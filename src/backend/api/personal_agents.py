@@ -12,6 +12,7 @@ from core.db.engine import get_db
 from core.infra.exceptions import BadRequestError
 from core.infra.responses import error_response, success_response
 from core.capabilities.agents.markdown import agent_filename, agent_to_markdown, parse_agents_upload
+from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
 from core.capabilities.agents.edition import UserAgentService
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -28,7 +29,7 @@ def _require_can_add_agent(user_id: str, db: Session) -> None:
 class AgentCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     avatar: Optional[str] = None
-    description: Optional[str] = Field("", max_length=20)
+    description: Optional[str] = Field("", max_length=AGENT_DESCRIPTION_MAX_LENGTH)
     system_prompt: str = ""
     welcome_message: Optional[str] = ""
     suggested_questions: Optional[List[str]] = Field(default_factory=list)
@@ -47,7 +48,7 @@ class AgentCreateRequest(BaseModel):
 class AgentUpdateRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=255)
     avatar: Optional[str] = None
-    description: Optional[str] = Field(None, max_length=20)
+    description: Optional[str] = Field(None, max_length=AGENT_DESCRIPTION_MAX_LENGTH)
     system_prompt: Optional[str] = None
     welcome_message: Optional[str] = None
     suggested_questions: Optional[List[str]] = None

@@ -1,3 +1,4 @@
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import {
   useEffect,
   useId,
@@ -19,7 +20,7 @@ import {
 } from '@ant-design/icons';
 
 import { answerUserQuestion, cancelUserQuestion } from '../../api';
-import { useChatStore, useUIStore } from '../../stores';
+import { useUIStore } from '../../stores';
 import type {
   UserQuestionAnswer,
   UserQuestionItem,
@@ -102,7 +103,7 @@ export function AnswerField({ variant, ...props }: AnswerFieldProps) {
  * request id; no synthetic continuation message is sent.
  */
 export function AskUserQuestionComposer() {
-  const currentChatId = useChatStore((state) => state.currentChatId);
+  const currentChatId = useConversationChatId();
   const request = useUIStore(
     (state) => state.pendingUserQuestions[currentChatId]?.[0],
   );

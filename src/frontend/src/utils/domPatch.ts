@@ -9,9 +9,16 @@ const ELEMENT_NODE = 1;
 const TEXT_NODE = 3;
 const COMMENT_NODE = 8;
 
-/** React portal 的挂载点：子树归 React 管，新 HTML 里它们是空壳，不能拿去覆盖。 */
-function isPortalTarget(el: Element): boolean {
-  return el.hasAttribute('data-jxcit') || el.hasAttribute('data-chart');
+/**
+ * React portal 的挂载点：子树归 React 管，新 HTML 里它们是空壳，不能拿去覆盖。
+ * 挂载点种类是节点身份的一部分：同位置的普通节点要整体替换，不能改属性后当挂载点
+ * 复用，否则它原有的子节点会留在 React 挂进来的内容旁边。
+ */
+const PORTAL_ATTRS = ['data-jxcit', 'data-chart'] as const;
+
+function portalAttr(node: Node): string | undefined {
+  if (node.nodeType !== ELEMENT_NODE) return undefined;
+  return PORTAL_ATTRS.find((name) => (node as Element).hasAttribute(name));
 }
 
 function syncAttributes(oldEl: Element, newEl: Element): void {
@@ -31,7 +38,7 @@ function syncAttributes(oldEl: Element, newEl: Element): void {
 
 function prepareNode(node: Node, textPatch?: TextPatch): Node {
   if (node.nodeType === TEXT_NODE) return textPatch?.(null, node as Text) ?? node;
-  if (node.nodeType === ELEMENT_NODE && isPortalTarget(node as Element)) return node;
+  if (portalAttr(node)) return node;
   for (const child of Array.from(node.childNodes)) {
     const prepared = prepareNode(child, textPatch);
     if (prepared !== child) node.replaceChild(prepared, child);
@@ -61,12 +68,13 @@ function morphNode(parent: Node, oldNode: Node, newNode: Node, textPatch?: TextP
   }
   const oldEl = oldNode as Element;
   const newEl = newNode as Element;
-  if (oldEl.tagName !== newEl.tagName) {
+  const portal = portalAttr(newEl);
+  if (oldEl.tagName !== newEl.tagName || portalAttr(oldEl) !== portal) {
     parent.replaceChild(prepareNode(newNode, textPatch), oldNode);
     return;
   }
   syncAttributes(oldEl, newEl);
-  if (isPortalTarget(oldEl)) return;
+  if (portal) return;
   morphChildren(oldEl, newEl, textPatch);
 }
 

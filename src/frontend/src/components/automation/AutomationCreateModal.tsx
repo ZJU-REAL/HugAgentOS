@@ -157,11 +157,11 @@ export function AutomationCreateModal({ open, onClose, onCreated, preset = null 
               ) : (
                 <span>{location === 'local' ? t('本机') : t('云端')}</span>
               )}
-              <span className="jx-automation-locationHint">
-                {location === 'local'
-                  ? t('在当前电脑执行；执行时电脑需开机且本机服务运行')
-                  : t('电脑关闭后仍可执行；无法直接访问本机文件')}
-              </span>
+              {location === 'local' && (
+                <span className="jx-automation-locationHint">
+                  {t('在当前电脑执行；执行时电脑需开机且本机服务运行')}
+                </span>
+              )}
             </div>
           </Form.Item>
           <Form.Item

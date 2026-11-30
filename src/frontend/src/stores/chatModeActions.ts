@@ -33,7 +33,6 @@ export function createChatModeActions({ set, get, initializeDraftRunTarget, sync
               messages: [],
               favorite: false,
               pinned: false,
-              businessTopic: '综合咨询',
               // New chats inherit the source chat's project binding, keeping plan/workflow under the current project
               ...(existing?.projectId
                 ? { projectId: existing.projectId, projectName: existing.projectName }
@@ -122,7 +121,6 @@ export function createChatModeActions({ set, get, initializeDraftRunTarget, sync
               messages: [],
               favorite: false,
               pinned: false,
-              businessTopic: '综合咨询',
             };
         // Site building is mutually exclusive with plan / workflow
         const nextChat: ChatItem = { ...base, id: targetId, updatedAt: now, siteChat: true };

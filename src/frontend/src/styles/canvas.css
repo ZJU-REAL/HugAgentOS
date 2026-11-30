@@ -383,8 +383,9 @@
   border-left: 0;
   box-shadow: -4px 0 24px rgba(18, 109, 255, .05);
   overflow: hidden;
-  /* 入场/出场由 App.tsx 的 motion SlidePanel 接管（CSS 入场动画已删，避免双播）。
-     这里只保留展开/收起的宽度过渡。 */
+  /* 入场/出场由 AppWorkspace 的 SlidePanel 接管：外层槽位宽度 0 → 目标宽度展开，
+     动画期间本元素被钉在目标宽度（inline min-width），完成后交还给槽位的 clamp 宽度
+     （CSS 入场动画已删，避免双播）。这里只保留展开/收起的宽度过渡。 */
   transition: width var(--motion-duration-slow) var(--motion-ease-brand-out);
   position: relative;
 }

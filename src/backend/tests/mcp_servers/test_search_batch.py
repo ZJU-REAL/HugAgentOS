@@ -1,6 +1,7 @@
 """Search contract tests: real async HTTP boundary, no external API calls."""
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -530,3 +531,146 @@ def test_search_transport_allows_structured_deadline_result():
     from core.llm.mcp.client import _http_transport_timeout
     assert _http_transport_timeout("internet_search", {}, 120) == 50.0
     assert _http_transport_timeout("internet_search", {"transport_timeout": 12}, 120) == 12.0
+
+
+def _priority_settings(monkeypatch, sites="kjj.ningbo.gov.cn"):
+    settings = {
+        "INTERNET_SEARCH_ENGINE": "langsearch",
+        "LANGSEARCH_API_KEY": "test",
+        "INTERNET_SEARCH_PRIORITY_SITES": sites,
+    }
+    monkeypatch.setattr(
+        "extensions.mcp_servers.internet_search_mcp.impl.get_runtime_value", settings.get
+    )
+
+
+def _langsearch_ok(values):
+    return httpx.Response(200, json={"code": 200, "data": {"webPages": {"value": values}}})
+
+
+def test_priority_sites_are_normalized_and_bounded():
+    from extensions.mcp_servers.internet_search_mcp.providers import (
+        MAX_PRIORITY_SITES,
+        parse_priority_sites,
+    )
+
+    assert parse_priority_sites(
+        "https://kjj.ningbo.gov.cn/col/a.html， www.ruankao.org.cn;KJJ.ningbo.gov.cn not_a_host\n"
+    ) == ("kjj.ningbo.gov.cn", "www.ruankao.org.cn")
+    assert parse_priority_sites("") == ()
+    many = ",".join(f"s{i}.example.org" for i in range(MAX_PRIORITY_SITES + 5))
+    assert len(parse_priority_sites(many)) == MAX_PRIORITY_SITES
+
+
+SITES = ("a.gov.cn", "b.org.cn")
+
+
+@pytest.mark.parametrize(
+    ("engine", "field", "value"),
+    [
+        ("langsearch", "includeDomains", list(SITES)),
+        ("tavily", "include_domains", list(SITES)),
+        ("baidu", "search_filter", {"match": {"site": list(SITES)}}),
+        ("deepseek", "query", "q site:a.gov.cn OR site:b.org.cn"),
+    ],
+)
+def test_site_restricted_requests(engine, field, value):
+    from extensions.mcp_servers.internet_search_mcp.providers import ProviderConfig, build_request
+
+    config = ProviderConfig(engine, "key")
+    _, _, payload = build_request(config, "q", SearchRequest(query="q"), SITES)
+    assert payload[field] == value
+    # Tavily's default "restrict" mode; the unrestricted pass supplies other sites.
+    assert "include_domains_mode" not in payload
+    _, _, plain = build_request(config, "q", SearchRequest(query="q"))
+    assert not {"includeDomains", "include_domains", "search_filter"} & plain.keys()
+
+
+def test_deepseek_site_clauses_respect_query_limit():
+    from extensions.mcp_servers.internet_search_mcp.providers import (
+        DEEPSEEK_QUERY_CHARS,
+        ProviderConfig,
+        QueryTooLong,
+        build_request,
+    )
+
+    config = ProviderConfig("deepseek", "key")
+    sites = tuple(f"site{i}.example.gov.cn" for i in range(10))
+    _, _, payload = build_request(config, "q", SearchRequest(query="q", topic="news"), sites)
+    assert len(payload["query"]) <= DEEPSEEK_QUERY_CHARS
+    assert payload["query"].startswith("q site:site0.example.gov.cn OR site:")
+    assert " after:" in payload["query"]
+    with pytest.raises(QueryTooLong):
+        build_request(config, "x" * 120, SearchRequest(query="x"), sites)
+
+
+def test_priority_site_results_come_first(monkeypatch):
+    _priority_settings(monkeypatch)
+
+    async def run():
+        payloads = []
+
+        def handler(request):
+            payload = json.loads(request.content)
+            payloads.append(payload)
+            if payload.get("includeDomains"):
+                return _langsearch_ok(
+                    [{"name": "公示", "url": "https://kjj.ningbo.gov.cn/a", "summary": "s"}]
+                )
+            return _langsearch_ok(
+                [
+                    {"name": "x", "url": "https://news.example.org/x", "summary": "s"},
+                    {"name": "dup", "url": "https://kjj.ningbo.gov.cn/a", "summary": "s"},
+                ]
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            service = SearchService(client)
+            result = await service.search(SearchRequest(query="公示", max_results=8))
+        assert sorted(bool(p.get("includeDomains")) for p in payloads) == [False, True]
+        assert result["status"] == "complete"
+        assert [r["url"] for r in result["results"]] == [
+            "https://kjj.ningbo.gov.cn/a",
+            "https://news.example.org/x",
+        ]
+        assert result["results"][0]["priority_site"] is True
+        assert "priority_site" not in result["results"][1]
+        assert result["priority_sites"]["sites"] == ["kjj.ningbo.gov.cn"]
+        assert result["priority_sites"]["query_statuses"][0]["returned_count"] == 1
+
+    asyncio.run(run())
+
+
+def test_failed_priority_pass_keeps_normal_results(monkeypatch):
+    _priority_settings(monkeypatch)
+
+    async def run():
+        def handler(request):
+            if json.loads(request.content).get("includeDomains"):
+                return httpx.Response(400, json={})
+            row = {"name": "x", "url": "https://news.example.org/x", "summary": "s"}
+            return _langsearch_ok([row])
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            result = await SearchService(client).search(SearchRequest(query="q"))
+        assert result["status"] == "partial"
+        assert result["query_statuses"][0]["status"] == "ok"
+        assert result["priority_sites"]["query_statuses"][0]["error_code"] == "http_400"
+        assert [r["url"] for r in result["results"]] == ["https://news.example.org/x"]
+
+    asyncio.run(run())
+
+
+def test_http_and_https_forms_are_one_source():
+    from extensions.mcp_servers.internet_search_mcp.merge import merge_sources
+
+    rows = [
+        {"title": "a", "url": "https://kjj.ningbo.gov.cn/a", "content": "x"},
+        {"title": "a", "url": "http://kjj.ningbo.gov.cn/a", "content": "x"},
+        {"title": "b", "url": "http://kjj.ningbo.gov.cn:8080/a", "content": "x"},
+    ]
+    result = merge_sources([{"results": rows}], 8)
+    assert [r["url"] for r in result["results"]] == [
+        "https://kjj.ningbo.gov.cn/a",
+        "http://kjj.ningbo.gov.cn:8080/a",
+    ]

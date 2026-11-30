@@ -5,6 +5,13 @@ import { savePendingScrollMessageTs, restoredEffort } from './chatSupport';
 import type { ChatState, ThinkingEffort } from './chatState';
 import type { ChatActionsContext } from './chatSupport';
 import { pickEvictableChats, touchRecentChat, trimEvictedMessages } from '../utils/chatMemoryEviction';
+import { isSideChat } from '../utils/sideChat';
+import { isConversationMounted } from '../utils/mountedConversations';
+
+/** Side chats are hidden children: whatever path writes the store, they never enter the sidebar order. */
+export function withoutSideChatOrder(store: ChatStoreData): ChatStoreData {
+  return store.order?.some(isSideChat) ? { ...store, order: store.order.filter((id) => !isSideChat(id)) } : store;
+}
 
 
 
@@ -20,6 +27,8 @@ export function createChatSelectionActions({ set, get, initializeDraftRunTarget,
       const chat = s.store.chats[id];
       // 只淘汰服务端有完整副本、且此刻没人在写的会话：切回时会从后端重新拉取。
       return id !== s.currentChatId
+        // A side chat open beside the current chat is on screen too.
+        && !isConversationMounted(id)
         && !!chat
         && s.backendSessionIds.has(id)
         && !s.sendingChatIds.has(id)
@@ -53,14 +62,15 @@ export function createChatSelectionActions({ set, get, initializeDraftRunTarget,
   };
 
   return {
-    setStore: (store) => {
+    setStore: (input) => {
+        const store = withoutSideChatOrder(input);
         set({ store, storeRef: store });
         saveChatStoreDebounced(get().currentUserId, store);
         initializeDraftRunTarget(get().currentChatId);
         publishCurrentChatUrl();
       },
     updateStore: (updater) => {
-        const next = updater(get().store);
+        const next = withoutSideChatOrder(updater(get().store));
         set({ store: next, storeRef: next });
         saveChatStoreDebounced(get().currentUserId, next);
         initializeDraftRunTarget(get().currentChatId);

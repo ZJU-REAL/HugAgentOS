@@ -91,7 +91,7 @@ const LATER = '2026-09-08T15:21:00.000000+00:00';
     chats: {
       c1: {
         id: 'c1', title: '旧对话', createdAt: 0, updatedAt: 0,
-        favorite: false, pinned: false, businessTopic: '综合咨询',
+        favorite: false, pinned: false,
         messages: [
           { role: 'user', content: 'Q', ts: 1_700_000_000_000, messageId: 'msg_old_q' },
           { role: 'assistant', content: 'A', ts: 1_700_000_000_000, messageId: 'msg_old_a' },

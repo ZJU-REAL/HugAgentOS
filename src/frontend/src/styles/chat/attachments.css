@@ -393,3 +393,11 @@ a.jx-fileCard--link:hover{
   margin-bottom:6px;
   justify-content:flex-end;
 }
+
+/* 深色模式：引用卡片的浅蓝渐变底在深色下会把正文（--color-text）衬成白底白字。
+   主对话与侧边对话的输入框共用这张卡片，改用令牌推导的半透明面。 */
+:root[data-theme='dark'] .jx-inputQuote{
+  border-color:color-mix(in srgb, var(--color-primary) 24%, transparent);
+  background:color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-container));
+  box-shadow:none;
+}

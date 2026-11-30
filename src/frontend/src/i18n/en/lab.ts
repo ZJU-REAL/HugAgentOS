@@ -198,7 +198,7 @@ export const LAB_DICT: Record<string, string> = {
   // ── AgentFormFields ───────────────────────────────────────────
   '请输入智能体名称': 'Please enter an agent name',
   '如：数据分析师': 'e.g.: Data Analyst',
-  '一句话描述智能体的用途，限 20 字': 'One-sentence description of the agent (max 20 chars)',
+  '一句话描述智能体的用途，限 {max} 字': 'One-sentence description of the agent (max {max} chars)',
   '角色设定 (System Prompt)': 'Role Prompt (System Prompt)',
   '请输入角色设定': 'Please enter a role prompt',
   '定义智能体的角色、专长和行为规范...': "Define the agent's role, expertise, and behavior guidelines...",
@@ -272,7 +272,6 @@ export const LAB_DICT: Record<string, string> = {
   '本机服务尚未就绪，请稍后重试': 'The local service is not ready. Please try again shortly.',
   '执行位置': 'Execution location',
   '在当前电脑执行；执行时电脑需开机且本机服务运行': 'Runs on this computer; keep it on with the local service running.',
-  '电脑关闭后仍可执行；无法直接访问本机文件': 'Runs even when this computer is off; cannot directly access local files.',
   '关联项目': 'Linked project',
   '选择任务需要访问的项目': 'Select the project this task needs to access',
   '请选择时区': 'Select a time zone',

@@ -14,6 +14,7 @@ import { SubagentSidebarPanel } from './SubagentSidebarPanel';
 import { CanvasPanel } from './CanvasPanel';
 import { CanvasTabBar } from './CanvasTabBar';
 import { PluginCanvasPanel } from './PluginCanvasPanel';
+import { SideChatPanel } from './SideChatPanel';
 import { canvasRenderer } from './customCanvasRegistry';
 
 export function RightSidebarPanel() {
@@ -118,6 +119,21 @@ function SidebarContent() {
     );
   }
   if (activeView === 'plugin') return <PluginCanvasPanel key={activeTabId} />;
+  if (activeView === 'sideChat') {
+    return (
+      <ContentErrorBoundary
+        resetKey={activeTabId || ''}
+        fallback={(
+          <aside className="jx-rightSidebar" role="alert">
+            <CanvasTabBar />
+            <div className="jx-rightSidebar-empty">{t('侧边对话暂时无法显示')}</div>
+          </aside>
+        )}
+      >
+        <SideChatPanel key={activeTabId} />
+      </ContentErrorBoundary>
+    );
+  }
   if (activeView === 'custom') return <CustomCanvasPanel key={activeTabId} />;
   // No evolution view: what a turn learned is now shown, and edited, inline on
   // the card itself. A side panel could only restate it one click further away.

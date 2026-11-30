@@ -1,0 +1,74 @@
+/* 侧边对话（在侧边提问）：右侧画布里的一段精简对话 */
+
+.jx-rightSidebar--sideChat {
+  position: relative;
+}
+
+.jx-sideChat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--color-bg-container);
+}
+
+.jx-sideChat-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px 8px;
+  flex: none;
+}
+
+.jx-sideChat-quote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid color-mix(in srgb, var(--color-text) 16%, transparent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.jx-sideChat-empty {
+  padding: 24px 8px;
+  color: var(--color-text-tertiary);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* 精简对话：没有主对话那层容器查询，视口铺满侧栏、左右留 16px */
+.jx-chatWrap--compact {
+  flex: 1;
+  gap: 0;
+}
+
+.jx-chatWrap--compact .jx-chatViewportFrame {
+  width: 100%;
+}
+
+.jx-chatWrap--compact .jx-chatViewport {
+  padding-left: 16px;
+  padding-right: 16px;
+  scrollbar-gutter: auto;
+}
+
+.jx-chatWrap--compact .jx-chatList {
+  max-width: none;
+}
+
+.jx-chatWrap--compact .jx-chatFooter {
+  max-width: none;
+  padding: 0 16px 16px;
+}
+
+.jx-chatWrap--compact .jx-inputArea {
+  padding-top: 8px;
+}

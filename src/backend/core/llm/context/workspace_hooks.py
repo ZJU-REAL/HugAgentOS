@@ -24,6 +24,12 @@ def append_reminder(invocation, text, origin):
 
 
 class WorkspacePinHook:
+    """Track the file_ids this run's tools return and nudge the agent to deliver them.
+
+    file_ids are collected per executed tool call (AFTER_TOOL), so tool results replayed
+    from earlier turns are never counted as this run's output.
+    """
+
     def __init__(self):
         self.seen = set()
         self.last_signature = ""
@@ -33,9 +39,19 @@ class WorkspacePinHook:
         self.last_signature = ""
         return Decision()
 
+    def observe_tool(self, invocation):
+        if invocation.operation_name in PIN_HINT_SKIP_TOOLS:
+            return Decision()
+        text = flatten_tool_output((invocation.data.get("tool_result") or {}).get("content"))
+        if '"file_id"' in text:
+            self.seen.update(FILE_ID_RE.findall(text))
+        return Decision()
+
     def finish(self, invocation):
         runtime = invocation.data.get("runtime", {})
-        if runtime.get("finish_pins_completed"):
+        # The fallback covers an agent that forgot to deliver. Once it chose files with
+        # pin_to_workspace, its selection stands: the files it left out are drafts.
+        if runtime.get("finish_pins_completed") or runtime.get("agent_pinned"):
             return Decision()
         remaining = sorted(self.seen - set(runtime.get("pinned_file_ids") or ()))
         return Decision.modify({"pin_file_ids": remaining}) if remaining else Decision()
@@ -43,13 +59,6 @@ class WorkspacePinHook:
     def __call__(self, invocation):
         if invocation.operation_name != "agent_reasoning":
             return Decision()
-        context = list(invocation.data.get("context") or ())
-        for block in content_blocks(context[-12:], "tool_result"):
-            if block.get("name", "") in PIN_HINT_SKIP_TOOLS:
-                continue
-            text = flatten_tool_output(block.get("output"))
-            if '"file_id"' in text:
-                self.seen.update(FILE_ID_RE.findall(text))
         unpinned = self.seen - set(invocation.data["runtime"].get("pinned_file_ids") or ())
         signature = ",".join(sorted(unpinned))
         if not unpinned or signature == self.last_signature:
@@ -110,6 +119,8 @@ class PlanStaleHook:
 def workspace_pin_hooks(*, allow_finish=False):
     policy = WorkspacePinHook()
     specs = (HookSpec("workspace_pin_reset", HookStage.BEFORE_RUN, policy.reset, failure_mode=FailureMode.OPEN),
+            HookSpec("workspace_pin_collect", HookStage.AFTER_TOOL, policy.observe_tool,
+                     failure_mode=FailureMode.OPEN),
             HookSpec("workspace_pin", HookStage.TRANSFORM_CONTEXT, policy, priority=200,
                      failure_mode=FailureMode.OPEN, mutable_fields=frozenset({"context_items"})))
     if allow_finish:

@@ -12,6 +12,7 @@ from core.db.models import Artifact, ChatSession, Project, ProjectFavorite, User
 from fastapi import HTTPException
 from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import Session
+from core.db.reserved_chats import ordinary_chat_filter
 
 
 class BaseProjectService:
@@ -126,6 +127,7 @@ class BaseProjectService:
                     ChatSession.project_id.in_(ids),
                     ChatSession.user_id == user_id,
                     ChatSession.deleted_at.is_(None),
+                    ordinary_chat_filter(ChatSession.chat_id),
                 )
                 .group_by(ChatSession.project_id)
                 .all()
@@ -337,6 +339,7 @@ class BaseProjectService:
                 ChatSession.project_id == project_id,
                 ChatSession.user_id == user_id,
                 ChatSession.deleted_at.is_(None),
+                ordinary_chat_filter(ChatSession.chat_id),
             )
             .scalar()
             or 0
@@ -459,6 +462,7 @@ class BaseProjectService:
             ChatSession.project_id == project_id,
             ChatSession.user_id == user_id,
             ChatSession.deleted_at.is_(None),
+            ordinary_chat_filter(ChatSession.chat_id),
         )
         total = query.count()
         rows = (

@@ -12,6 +12,7 @@ import { useAgentStore, type AvailableResources } from '../../stores/agentStore'
 import { PluginMarketplaceModal } from '../catalog/PluginMarketplaceModal';
 import { SkillMarketplaceModal } from '../catalog/SkillMarketplaceModal';
 import { t } from '../../i18n';
+import { AGENT_DESCRIPTION_MAX_LENGTH } from '../../utils/constants';
 
 const { TextArea } = Input;
 
@@ -134,8 +135,8 @@ export function AgentFormFields({ availableResources }: AgentFormFieldsProps) {
 
       <Form.Item name="description" label={t('简介')}>
         <Input
-          placeholder={t('一句话描述智能体的用途，限 20 字')}
-          maxLength={20}
+          placeholder={t('一句话描述智能体的用途，限 {max} 字', { max: AGENT_DESCRIPTION_MAX_LENGTH })}
+          maxLength={AGENT_DESCRIPTION_MAX_LENGTH}
           showCount
         />
       </Form.Item>

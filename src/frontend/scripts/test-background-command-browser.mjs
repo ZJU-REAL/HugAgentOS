@@ -68,7 +68,7 @@ window.logout=()=>useAuthStore.setState({authUser:null});
 function App(){
  const abortControllersRef=useRef(new Map()),interruptedNoticeShownRef=useRef(new Set()),reconcilingRef=useRef(new Set()),serverRunDiscoveryRef=useRef(new Set());
  window.watchdogBusy=()=>reconcilingRef.current.size;
- const following=createStreamFollowing({generateSummary:async()=>{},generateClassification:async()=>{},syncManualTitleToBackend:()=>{}});
+ const following=createStreamFollowing({generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
  const recovery=createStreamRecovery({abortControllersRef,interruptedNoticeShownRef,reconcilingRef,serverRunDiscoveryRef,
   processRegenerateStream:following.processRegenerateStream,reconcileDurableSteerQueue:async()=>{},settleQueuedMessageAfterRun:()=>{}});
  window.attach=()=>recovery.attachServerStartedRun('c');

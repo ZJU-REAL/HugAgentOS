@@ -132,7 +132,7 @@ def register_agent_api_tools(toolkit, scope: AgentApiExecutionScope, *, read_onl
         for ref in refs:
             workspace.pin(
                 file_id=ref["file_id"], name=ref["name"], mime_type=ref["mime_type"],
-                size=ref["size"], url=ref["url"],
+                size=ref["size"], url=ref["url"], by_agent=True,
             )
         return _resp_json({"ok": True, "pinned": refs, "pinned_count": len(workspace.get_pinned_file_ids())})
 

@@ -14,17 +14,19 @@ export async function sendPlanMode(
   effectiveApiUrl: string,
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
   generateSummary: (chatId: string) => Promise<void>,
-  directMessage?: string,
+  { chatId: currentChatId, directMessage }: { chatId: string; directMessage?: string },
   // suppressUserEcho: when the main agent automatically switches into plan mode it reuses this flow,
   // but no longer inserts a user bubble (the original user request that triggered this round is already in the session; directMessage is just the task text to be planned).
   opts: { suppressUserEcho?: boolean } = {},
 ) {
-  const { sending, addSendingChatId, removeSendingChatId, currentChatId, updateStore, currentPlanId, setCurrentPlanId } = useChatStore.getState();
+  const { sendingChatIds, addSendingChatId, removeSendingChatId, updateStore, setCurrentPlanId } = useChatStore.getState();
+  // currentPlanId is the plan of the chat on screen; another chat recovers its own below.
+  const currentPlanId = useChatStore.getState().currentChatId === currentChatId ? useChatStore.getState().currentPlanId : null;
   const { catalog } = useCatalogStore.getState();
   const draft = readComposer(chatDraftKey(currentChatId));
   const { input, uploadedFiles, importedSpaceFiles } = draft;
   const msg = directMessage?.trim() || input.trim();
-  if (!msg || sending) return;
+  if (!currentChatId || !msg || sendingChatIds.has(currentChatId)) return;
   if (!effectiveApiUrl) {
     message.error(t('请先在设置中配置 API 地址。'));
     return;
@@ -87,7 +89,7 @@ export async function sendPlanMode(
     updateStore((prev) => {
       const c = prev.chats[currentChatId];
       const nextChat: ChatItem = {
-        ...(c || { id: currentChatId, title: '新对话', createdAt: Date.now(), updatedAt: Date.now(), messages: [], favorite: false, pinned: false, businessTopic: '综合咨询' }),
+        ...(c || { id: currentChatId, title: '新对话', createdAt: Date.now(), updatedAt: Date.now(), messages: [], favorite: false, pinned: false }),
         messages: [...(c?.messages || []), userMsg],
         updatedAt: Date.now(),
         title: c?.title && c.title !== '新对话' ? c.title : msg.slice(0, 18) || '新对话',

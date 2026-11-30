@@ -74,6 +74,14 @@ SEED_CONFIGS: list[tuple[str, str | None, str, str, str, bool]] = [
         "internet_search",
         True,
     ),
+    (
+        "internet_search.priority_sites",
+        None,
+        "优先站点",
+        "填写后联网搜索优先检索这些站点，多个域名用逗号分隔；留空按常规搜索",
+        "internet_search",
+        False,
+    ),
     # sandbox / code execution. The admin toggle is the **sole authority** (no env fallback):
     # explicitly defaults to "true"; admins can turn it off in "System config", which writes "false" and persists.
     (
@@ -320,6 +328,7 @@ CONFIG_KEY_TO_ENV: dict[str, str] = {
     "internet_search.baidu_api_key": "BAIDU_API_KEY",
     "internet_search.langsearch_api_key": "LANGSEARCH_API_KEY",
     "internet_search.deepseek_api_key": "DEEPSEEK_SEARCH_API_KEY",
+    "internet_search.priority_sites": "INTERNET_SEARCH_PRIORITY_SITES",
     # Note: sandbox.code_capability_enable deliberately does **not** map to an env var —— the admin toggle is the sole
     # authority (plan B), explicitly seeded to "true", and env CODE_CAPABILITY_ENABLED is retired.
     **EDITION_CONFIG_KEY_TO_ENV,

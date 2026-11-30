@@ -15,6 +15,7 @@ import { projectOverviewId } from '../stores/chatStore';
 import { useProjectListBootstrap } from './useProjectListBootstrap';
 import { useAppBootstrap } from './useAppBootstrap';
 import { useChatRecovery } from './useChatRecovery';
+import { useSideChatHydration } from './useSideChatHydration';
 import { useChatSearch } from './useChatSearch';
 import { useChatViewport } from './useChatViewport';
 
@@ -149,14 +150,21 @@ export function useAppController() {
     startRenameChat, commitRenameChat,
     exportChatRecord,
     createChatShare,
-    generateSummary, generateClassification,
+    generateSummary,
     setPanelSafe,
   } = useChatActions(effectiveApiUrl);
 
   // ── Streaming hook ──
-  const { send: rawSend, abort, activateQueuedMessage, discardQueuedMessage, handleFileSelect, removeFile, regenerate, editAndResend, resumeRunIfAny, continueLoop } = useStreaming(
-    effectiveApiUrl, generateSummary, generateClassification,
-  );
+  // The streaming API is chat-id explicit. The main pane binds it to the current chat below;
+  // a side chat binds the same API to its own id (ChatStreamingContext, see App.tsx).
+  const streaming = useStreaming(effectiveApiUrl, generateSummary);
+  const { send: rawSend, activateQueuedMessage, discardQueuedMessage, handleFileSelect, removeFile, resumeRunIfAny, continueLoop } = streaming;
+  const abort = useCallback((chatId?: string) => streaming.abort(chatId || useChatStore.getState().currentChatId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [streaming.abort]);
+  const regenerate = (messageIndex: number) => streaming.regenerate(useChatStore.getState().currentChatId, messageIndex);
+  const editAndResend = (messageIndex: number, newContent: string) =>
+    streaming.editAndResend(useChatStore.getState().currentChatId, messageIndex, newContent);
 
   // Codex-style stop shortcut: Escape only targets the chat currently visible
   // in this tab. Popup/menu handlers can preventDefault first and retain their
@@ -166,9 +174,14 @@ export function useAppController() {
       if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return;
       if (!isConversationPath()) return;
       const state = useChatStore.getState();
-      if (!state.sendingChatIds.has(state.currentChatId)) return;
+      // Escape belongs to the conversation the focus is in: inside a side chat it stops
+      // that side chat's run, never the main one beside it.
+      const target = event.target instanceof Element ? event.target : null;
+      const sideChatId = target?.closest<HTMLElement>('.jx-sideChat[data-chat-id]')?.dataset.chatId;
+      const chatId = sideChatId || (target?.closest('.jx-canvasPanelSlot') ? '' : state.currentChatId);
+      if (!chatId || !state.sendingChatIds.has(chatId)) return;
       event.preventDefault();
-      abort(state.currentChatId);
+      abort(chatId);
     };
     window.addEventListener('keydown', handleEscape);
     return () => window.removeEventListener('keydown', handleEscape);
@@ -177,13 +190,14 @@ export function useAppController() {
   useProjectListBootstrap(authUserId);
 
   useChatRecovery(currentChatId, resumeRunIfAny);
+  useSideChatHydration(currentChatId);
 
   // A user-initiated send (Enter in the composer / clicking a follow-up question) is treated
   // as an explicit "take me to the bottom" intent: reset the scrolled-up flag so the
   // ResizeObserver below auto-scrolls to the bottom once the new message expands the list.
   const send = useCallback((text?: string) => {
     userScrolledUpRef.current = false;
-    return rawSend(text);
+    return rawSend({ chatId: useChatStore.getState().currentChatId, directMessage: text });
   }, [rawSend, userScrolledUpRef]);
 
   // 编辑重发同样是显式"带我去底部"的意图（点击编辑区按钮会被下面的捕获监听
@@ -223,7 +237,6 @@ export function useAppController() {
             messages: [],
             favorite: item.favorite,
             pinned: item.pinned,
-            businessTopic: item.businessTopic || '综合咨询',
           },
         },
         order: [item.id, ...prev.order.filter((x) => x !== item.id)],
@@ -322,6 +335,7 @@ export function useAppController() {
     panel,
     send,
     abort,
+    streaming,
     activateQueuedMessage,
     discardQueuedMessage,
     continueLoop,

@@ -315,7 +315,11 @@ class CompactingAgent(ManifestBoundAgent):
             len(self.state.context),
         )
 
-        history = self._history_for_summary()
+        from core.llm.context.parent_background import split_parent_background
+
+        # A side chat's parent background is re-read every turn: summarizing it into
+        # the side chat's own checkpoint would carry it twice from then on.
+        parent_background, history = split_parent_background(self._history_for_summary())
         try:
             from core.llm.context.compaction import CompactionPhase
             from core.harness.registry.compaction import run_compaction, run_mid_turn_compaction
@@ -346,7 +350,7 @@ class CompactingAgent(ManifestBoundAgent):
             logger.warning("[compaction] failed; preserving context for final budget admission")
             return
 
-        await self._apply_replacement(replacement)
+        await self._apply_replacement(replacement, head=parent_background)
 
     async def _context_offload_notice(self, dropped: list[Any]) -> str:
         if not self.offloader or not dropped:
@@ -380,7 +384,9 @@ class CompactingAgent(ManifestBoundAgent):
         history.extend(msg_to_history_dict(m) for m in self.state.context)
         return history
 
-    async def _apply_replacement(self, replacement: List[Dict[str, Any]]) -> None:
+    async def _apply_replacement(
+        self, replacement: List[Dict[str, Any]], head: Dict[str, Any] | None = None
+    ) -> None:
         """Install the compacted history, spilling what was dropped to the sandbox.
 
         The offload pointer is added to the in-memory copy only — the checkpoint
@@ -403,6 +409,10 @@ class CompactingAgent(ManifestBoundAgent):
                 summary_row["content"] = f"{summary_row.get('content') or ''}" + notice
 
         # Summary first, recent steps after it, matching checkpoint replay order.
+        # ``head`` (a side chat's parent background) is re-read every turn and never
+        # persisted; it stays ahead of the summary for the rest of this turn only.
+        if head is not None:
+            replacement = [dict(head), *replacement]
         self.state.summary = ""
         self.state.context = await run_db(session_to_msgs, replacement)
         self._jx_observation = None

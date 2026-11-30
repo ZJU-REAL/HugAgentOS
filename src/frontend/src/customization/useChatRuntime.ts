@@ -9,6 +9,7 @@ import { answerUserQuestion, confirmFileWrite, getApiUrl } from '../api';
 import type { useAppController } from '../hooks/useAppController';
 import type { ChatActions, ChatRuntime } from '@hugagent/chat-sdk/react';
 import { toMessageView } from './chatView';
+import { isSideChat } from '../utils/sideChat';
 
 export function useHostChatRuntime(state: ReturnType<typeof useAppController>): ChatRuntime {
   const currentId = useChatStore(s => s.currentChatId);
@@ -28,6 +29,7 @@ export function useHostChatRuntime(state: ReturnType<typeof useAppController>): 
       messages: Object.freeze((chat?.messages || []).map(toMessageView)),
     }),
     conversations: Object.freeze(Object.values(chats)
+      .filter(item => !isSideChat(item.id))
       .map(item => Object.freeze({ id: item.id, title: item.title }))),
     attachments: Object.freeze(draft.uploadedFiles.map((file, index) => Object.freeze({
       index, name: file.name, size: file.size, uploading: draft.uploadingFiles.has(file),

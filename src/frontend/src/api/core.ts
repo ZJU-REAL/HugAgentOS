@@ -80,14 +80,12 @@ export interface SessionListResponse {
 export interface CreateSessionRequest {
   metadata?: Record<string, unknown>;
   title?: string;
-  business_topic?: string;
 }
 
 export interface UpdateSessionRequest {
   title?: string;
   pinned?: boolean;
   favorite?: boolean;
-  business_topic?: string;
 }
 
 export interface UserPreferences {
@@ -363,7 +361,6 @@ export function toChatItem(raw: JsonObject): ChatItem {
     messages: [],
     favorite: Boolean(raw.favorite),
     pinned: Boolean(raw.pinned),
-    businessTopic: typeof raw.business_topic === 'string' ? raw.business_topic : undefined,
     automationTaskId: typeof metadata.automation_task_id === 'string' ? metadata.automation_task_id : undefined,
     automationRun: metadata.automation_run === true,
     agentId: typeof metadata.agent_id === 'string' ? metadata.agent_id : undefined,

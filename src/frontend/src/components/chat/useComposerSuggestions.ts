@@ -15,7 +15,7 @@ export function useComposerSuggestions(state: ComposerState, {
   const {
     input, installedPlugins, skills, canInitProject, referencedChats,
     activeLocalMode, planModeAllowed, planMode,
-    workflowModeOn, showLoopEntry, loopMode, _currentChat, currentChatId,
+    workflowModeOn, showLoopEntry, loopMode, _currentChat, currentChatId, compact,
   } = state;
   // `/` 面板里的「引用会话」候选。按当前项目范围从后端取，只含标题级信息。
   const [referencableChats, setReferencableChats] = useState<ReferencableChat[]>([]);
@@ -70,7 +70,7 @@ export function useComposerSuggestions(state: ComposerState, {
           description: t('压缩当前对话上下文'),
           command: { id: 'context-compact', label: t('压缩上下文'), message: '/compact' } });
       }
-      const actions: SlashEntry[] = currentChatId
+      const actions: SlashEntry[] = currentChatId && !compact
         && ['fork', '创建聊天分支'].some((alias) => alias.includes(query.trim()))
         ? [{ kind: 'chat_action', action: 'fork', id: 'fork', name: t('创建聊天分支'),
             description: t('为此聊天创建分支') }]
@@ -89,7 +89,7 @@ export function useComposerSuggestions(state: ComposerState, {
         }));
       return [...actions, ...commands, ...pluginEntries, ...skillEntries, ...chatEntries];
     },
-    [input, installedPlugins, skills, canInitProject, referencableChats, referencedChats, currentChatId],
+    [input, installedPlugins, skills, canInitProject, referencableChats, referencedChats, currentChatId, compact],
   );
 
   // `@` is a launcher first and an agent search second: an empty query shows the
@@ -113,12 +113,12 @@ export function useComposerSuggestions(state: ComposerState, {
       description: t('计划模式：AI 将自动分解任务为多步骤并逐步执行'),
       active: planMode,
     }] : []),
-    {
+    ...(!compact ? [{
       id: 'workflow' as const,
       name: t('工作流模式'),
       description: t('工作流模式：面对成百上千个同类工作项时，AI 会写一段作业脚本交给后台并发处理，进度记在台账上，中断可续跑'),
       active: workflowModeOn,
-    },
+    }] : []),
     ...(showLoopEntry ? [{
       id: 'loop' as const,
       name: t('自主循环'),
@@ -134,6 +134,7 @@ export function useComposerSuggestions(state: ComposerState, {
     workflowModeOn,
     showLoopEntry,
     loopMode,
+    compact,
   ]);
 
   const {

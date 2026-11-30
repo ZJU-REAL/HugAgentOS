@@ -67,7 +67,7 @@ window.fetch=async input=>{
  }
  return new Response(JSON.stringify({code:0,data:{items:[]}}),{headers:{'Content-Type':'application/json'}});
 };
-const following=createStreamFollowing({generateClassification:async()=>{},generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
+const following=createStreamFollowing({generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
 const response=new Response(new ReadableStream({start(c){
  c.enqueue(enc.encode(frame({type:'run_started',run_id:'run-1',message_id:'answer',started_at:1000,event_offset:1})
  +frame({type:'thinking',structured_reasoning:!inline,delta:scenario==='no-reasoning'?'':'准备下一批',event_offset:2})

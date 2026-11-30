@@ -24,6 +24,15 @@ def test_pin_appends_and_dedups():
     assert "mime_type" not in items[0]
 
 
+def test_agent_pinned_only_set_by_the_agents_own_pin():
+    workspace.init_state()
+    workspace.pin("auto", name="notes.md")  # Write auto-pin / sub-agent / finish fallback
+    assert workspace.agent_pinned() is False
+    workspace.pin("auto", name="notes.md", by_agent=True)  # agent re-pins an auto-pinned file
+    assert workspace.agent_pinned() is True
+    assert workspace.get_pinned_file_ids() == ["auto"]
+
+
 def test_pin_without_init_returns_false():
     # Reset the contextvar by initializing then we'd need a separate context;
     # here we rely on a fresh test process where no init has happened — but

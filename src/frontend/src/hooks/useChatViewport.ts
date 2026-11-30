@@ -109,6 +109,9 @@ export function useChatViewport(currentChatId: string, hasMessages: boolean, cha
     const handler = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
+      // Main chat and an open side chat each run this hook: only clicks in this viewport count.
+      const viewport = chatListRef.current;
+      if (viewport && !viewport.contains(target)) return;
       // .jx-msgActionBtn / .jx-editMessage：点「编辑消息」展开编辑框、点「取消」收起
       // 都会播放高度动画，ResizeObserver 会误判为流式增高而滚到底部 —— 预置脱离跟随。
       if (target.closest('.jx-plan-stepHeader, .jx-plan-stepsToggle, .jx-tcr-header, .jx-trs-head, .jx-msgActionBtn, .jx-editMessage, .jx-conversationNav-button')) {

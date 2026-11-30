@@ -265,16 +265,21 @@ def delete_chat(chat_id, user=None, db=None):
     if not can_delete_session(db, user_id, session):
         raise HTTPException(status_code=403, detail="共享会话仅创建者或项目管理员可删")
 
+    from core.chat.side_chats import child_side_chat_ids
     from core.llm.mcp.chat_sessions import invalidate_chat
-    invalidate_chat(chat_id)
+    # Soft-deleting the parent also soft-deletes its side chats (repository cascade).
+    deleted_ids = [chat_id, *child_side_chat_ids(db, chat_id)]
+    for deleted_id in deleted_ids:
+        invalidate_chat(deleted_id)
     chat_service.delete_session_force(chat_id, actor_user_id=user_id)
     # The upload snapshots go with the chat; My Space keeps its own copy. Best effort: the
     # chat is already deleted, a failed cleanup only leaves storage behind.
-    try:
-        from core.files.artifacts.chat_snapshots import release_chat_snapshots
-        from core.files.storage import get_storage
-        release_chat_snapshots(db, chat_id, get_storage())
-    except Exception:
-        db.rollback()
-        logger.warning("Failed to release upload snapshots of chat %s", chat_id, exc_info=True)
+    for deleted_id in deleted_ids:
+        try:
+            from core.files.artifacts.chat_snapshots import release_chat_snapshots
+            from core.files.storage import get_storage
+            release_chat_snapshots(db, deleted_id, get_storage())
+        except Exception:
+            db.rollback()
+            logger.warning("Failed to release upload snapshots of chat %s", deleted_id, exc_info=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

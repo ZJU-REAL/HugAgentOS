@@ -215,3 +215,32 @@ def test_subagent_prompt_kind_has_three_independent_filesystem_parts():
 
     assert [part["part_id"] for part in parts] == ["explorer", "reviewer", "worker"]
     assert all(part["content"].strip() for part in parts)
+
+
+def test_subagent_table_folds_and_truncates_description_to_the_shared_limit():
+    from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
+
+    long_desc = "第一行|带竖线\n第二行" + "字" * (AGENT_DESCRIPTION_MAX_LENGTH * 2)
+    section = build_subagent_prompt_section(
+        [{"agent_id": "a1", "name": "长简介", "description": long_desc, "extra_config": {}}]
+    )
+    row = next(line for line in section.splitlines() if line.startswith("| a1 |"))
+    desc_cell = row.split(" | ")[2]
+
+    assert "\n" not in desc_cell and "第一行\\|带竖线 第二行" in desc_cell
+    assert desc_cell.endswith("…")
+    assert len(desc_cell) == AGENT_DESCRIPTION_MAX_LENGTH + 1
+
+
+def test_user_agent_api_accepts_description_up_to_the_shared_limit():
+    import pytest
+    from pydantic import ValidationError
+
+    from api.personal_agents import AgentCreateRequest, AgentUpdateRequest
+    from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
+
+    ok = "字" * AGENT_DESCRIPTION_MAX_LENGTH
+    assert AgentCreateRequest(name="n", description=ok).description == ok
+    assert AgentUpdateRequest(description=ok).description == ok
+    with pytest.raises(ValidationError):
+        AgentUpdateRequest(description=ok + "字")

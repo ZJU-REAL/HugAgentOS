@@ -330,3 +330,41 @@ button.jx-runMonitor-row:disabled { cursor: default; }
   --ripple-color: var(--color-primary);
   --ripple-scale: 2.5;
 }
+
+/* ── Side chats: the row reopens it, a trailing button deletes it (shown on hover / focus) ── */
+.jx-runMonitor-sideRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.jx-runMonitor-sideRow > .jx-runMonitor-row { flex: 1 1 auto; }
+.jx-runMonitor-sideDelete {
+  position: absolute;
+  right: 4px;
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-container);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.jx-runMonitor-sideRow:hover .jx-runMonitor-sideDelete,
+.jx-runMonitor-sideRow:focus-within .jx-runMonitor-sideDelete {
+  opacity: 1;
+  pointer-events: auto;
+}
+.jx-runMonitor-sideDelete:hover { color: var(--color-error-text); }
+.jx-runMonitor-sideDelete:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+@media (hover: none) {
+  .jx-runMonitor-sideDelete { opacity: 1; pointer-events: auto; }
+}

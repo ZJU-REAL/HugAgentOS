@@ -33,16 +33,6 @@ export function buildSearchChatItems(
 
 export type HistoryGroupKey = 'today' | 'yesterday' | 'week' | 'month' | 'older';
 
-export function inferBusinessTopic(text: string): string {
-  const q = text.toLowerCase();
-  if (/政策|条例|条款|法规|依据|适用范围/.test(q)) return '政策解读';
-  if (/办理|流程|审批|申报|事项|材料清单/.test(q)) return '事项办理';
-  if (/对照|差异|比对|对比/.test(q)) return '材料比对';
-  if (/知识库|检索|文档|引用|出处/.test(q)) return '知识检索';
-  if (/统计|图表|数据|趋势|分析|报表/.test(q)) return '数据分析';
-  return '综合咨询';
-}
-
 export function matchesTimeFilter(ts: number, filter: HistoryTimeFilter): boolean {
   if (filter === 'all') return true;
   const now = new Date();

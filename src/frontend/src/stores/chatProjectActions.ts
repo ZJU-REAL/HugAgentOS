@@ -24,7 +24,6 @@ export function createChatProjectActions({ set, get }: ChatActionsContext): Pick
               messages: [],
               favorite: false,
               pinned: false,
-              businessTopic: '综合咨询',
               projectId,
               projectName,
             };
@@ -53,7 +52,6 @@ export function createChatProjectActions({ set, get }: ChatActionsContext): Pick
           messages: [],
           favorite: false,
           pinned: false,
-          businessTopic: '综合咨询',
         };
         const nextChat: ChatItem = { ...base, updatedAt: now };
         if (target === 'local') nextChat.runTarget = 'local';

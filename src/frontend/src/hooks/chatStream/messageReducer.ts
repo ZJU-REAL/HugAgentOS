@@ -295,7 +295,9 @@ export function appendArtifactsToStreamToolCalls(s: ChatStreamState, artifacts: 
         const canvas = useCanvasStore.getState();
         // Don't steal focus from a different file the user is actively viewing —
         // only auto-open if Canvas is closed or already showing this same artifact.
-        if (!canvas.isOpen || !canvas.artifact || canvas.artifact.file_id === latestHtml.file_id) {
+        // An open side chat is the user typing beside this chat: leave it in front.
+        if (canvas.activeView !== 'sideChat'
+            && (!canvas.isOpen || !canvas.artifact || canvas.artifact.file_id === latestHtml.file_id)) {
             canvas.openCanvas({ ...latestHtml, chat_id: s.chatId });
         }
     }

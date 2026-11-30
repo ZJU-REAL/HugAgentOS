@@ -8,24 +8,13 @@ from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from core.auth.edition import resolve_project_access
-from core.db.reserved_chats import reserved_chat_error, reserved_chat_owner
+from core.chat.session_preferences import inherit_session_preferences
+from core.db.reserved_chats import reserved_chat_error, reserved_chat_owner, side_chat
 from core.db.models import ChatMessage, ChatRun, ChatSession, Project
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-# These are conversation preferences, not task execution or sharing state.
-SESSION_FIELDS = {
-    "agent_id",
-    "agent_name",
-    "businessTopic",
-    "chat_mode",
-    "mode_slug",
-    "model_name",
-    "model_provider_id",
-    "thinking",
-    "thinking_effort",
-}
 MESSAGE_FIELDS = {
     "segments",
     "attachments",
@@ -115,6 +104,8 @@ class ChatForkService:
         if reserved_chat_owner(source_id):
             from fastapi import HTTPException
             raise HTTPException(status_code=403, detail=reserved_chat_error(source_id))
+        if side_chat(source_id):
+            raise ChatForkError(409, "fork_source_invalid", "侧边对话不能创建分支")
         destination_id = (
             "chat_" + uuid5(NAMESPACE_URL, f"hugagent/chat-fork/{user_id}/{request_id}").hex
         )
@@ -152,11 +143,7 @@ class ChatForkService:
             rows = self._prefix(source_id, through_message_id)
             ids = {row.message_id: "msg_" + uuid4().hex for row in rows}
             now = datetime.now(timezone.utc)
-            metadata = {
-                key: deepcopy(value)
-                for key, value in (source.extra_data or {}).items()
-                if key in SESSION_FIELDS
-            }
+            metadata = inherit_session_preferences(source.extra_data)
             metadata.update(
                 {
                     "title_manually_set": True,
@@ -241,40 +228,7 @@ class ChatForkService:
     def _prefix(self, source_id, through_message_id):
         # Snapshot all rows with a single SELECT. Do not copy checkpoints: their
         # summaries can contain facts beyond an earlier fork boundary.
-        # Observe a running writer before reading its mutable rows. If it finishes
-        # while this transaction reads history, the captured boundary stays safe.
-        active = (
-            self.db.query(ChatRun)
-            .filter(
-                ChatRun.chat_id == source_id,
-                ChatRun.writer_slot == "main",
-            )
-            .first()
-        )
-        rows = (
-            self.db.query(ChatMessage)
-            .filter(
-                ChatMessage.chat_id == source_id,
-                ChatMessage.role != "system",
-            )
-            .order_by(ChatMessage.chat_seq)
-            .all()
-        )
-        active_seq = None
-        if active is not None:
-            active_seq = active.user_chat_seq or active.assistant_chat_seq
-            if active_seq is None:
-                positions = [
-                    r.chat_seq
-                    for r in rows
-                    if r.message_id in (active.message_id, active.user_message_id)
-                ]
-                active_seq = min(positions) if positions else 0
-        candidates = [
-            r
-            for r in rows
-            if r.role == "assistant" and (active_seq is None or r.chat_seq < active_seq)
-        ]
+        rows, candidates = settled_assistant_candidates(self.db, source_id)
         if through_message_id:
             target = next((r for r in rows if r.message_id == through_message_id), None)
             if target is None:
@@ -288,3 +242,45 @@ class ChatForkService:
         if target is None:
             raise ChatForkError(409, "fork_empty", "当前聊天还没有可创建分支的完整回复")
         return [r for r in rows if r.chat_seq <= target.chat_seq]
+
+
+def settled_assistant_candidates(db: Session, chat_id: str):
+    """A chat's non-system rows, and its assistant rows settled before any running writer.
+
+    Shared by forks and side chats (``core.chat.side_chats``) to pick a safe boundary.
+    Observe a running writer before reading its mutable rows. If it finishes while this
+    transaction reads history, the captured boundary stays safe.
+    """
+    active = (
+        db.query(ChatRun)
+        .filter(
+            ChatRun.chat_id == chat_id,
+            ChatRun.writer_slot == "main",
+        )
+        .first()
+    )
+    rows = (
+        db.query(ChatMessage)
+        .filter(
+            ChatMessage.chat_id == chat_id,
+            ChatMessage.role != "system",
+        )
+        .order_by(ChatMessage.chat_seq)
+        .all()
+    )
+    active_seq = None
+    if active is not None:
+        active_seq = active.user_chat_seq or active.assistant_chat_seq
+        if active_seq is None:
+            positions = [
+                r.chat_seq
+                for r in rows
+                if r.message_id in (active.message_id, active.user_message_id)
+            ]
+            active_seq = min(positions) if positions else 0
+    candidates = [
+        r
+        for r in rows
+        if r.role == "assistant" and (active_seq is None or r.chat_seq < active_seq)
+    ]
+    return rows, candidates

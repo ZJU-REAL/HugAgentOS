@@ -11,8 +11,10 @@ import '../../styles/chat/grapheme-reveal.css';
 // 引用标记正则与解析都取自 utils/citations 的唯一真源 —— 这里曾经维护过一份副本，
 // 两边一旦不同步就会出现「一处认得、另一处不认」的漏标记。
 const markerRe = citationMarkerRe;
-// 流式输出中被截断的尾部半截标记（渲染前剪掉，防闪烁）
-const PARTIAL_TAIL_RE = /\[ref:[^\]]*$|\[[^[\]]*\]\(\s*cite:[^)]*$|\[\[\s*e?\d*\]?$/i;
+// 流式输出时扣住结尾处任何未闭合的 `[…` / `[…]` / `[…](…`（引用标记与普通链接
+// 一视同仁），`[[…` 分支兜旧的双链写法；只看当前行且限长，落单的 `[` 在换行或
+// 超长后照常显示。
+const STREAMING_TAIL_RE = /\[\[\s*e?\d*\]?$|\[[^[\]\n]{0,120}(?:\](?:\([^()\n]{0,300})?)?$/;
 // 这些锚文本视为"纯句末标注"→ 渲染成紧凑角标而非文字链接。
 // 模型并不总按提示词写「来源」，实际还见过出处/参考/引用/详见/source/ref 等同义写法，
 // 漏一个就会在正文里留下一个孤零零的「出处」二字。
@@ -82,7 +84,7 @@ const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
   // 命中 citations 的保留原样；未命中的旧格式/裸标整体剥掉，未命中的
   // [锚文本](cite:eN) 保留锚文本（退化为普通文字，信息不丢）。
   const normalizedText = useMemo(() => {
-    const stripped = messageIsStreaming ? text.replace(PARTIAL_TAIL_RE, '') : text;
+    const stripped = messageIsStreaming ? text.replace(STREAMING_TAIL_RE, '') : text;
     return stripped.replace(markerRe(), (match, ...groups) => {
       const { id, label } = markerParts([match, groups[0], groups[1], groups[2], groups[3]] as unknown as RegExpMatchArray);
       if (citations.find(c => c.id === id)) return match;

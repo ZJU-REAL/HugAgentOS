@@ -135,7 +135,7 @@ try {
       // Phones drop the jump rail so the message column can use the full width.
       if (window.innerWidth <= 960) return !nav || getComputedStyle(nav).display === 'none';
       const viewport = document.querySelector('.jx-chatViewport').getBoundingClientRect();
-      return nav && Math.abs(nav.getBoundingClientRect().right - (viewport.right - 8)) < 2;
+      return nav && Math.abs(nav.getBoundingClientRect().left - (viewport.left + 8)) < 2;
     });
     const bounds = await page.evaluate(() => {
       const pane = document.querySelector('.jx-content').getBoundingClientRect();

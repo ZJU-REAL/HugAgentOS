@@ -4,28 +4,31 @@ import { t } from '../i18n';
 import { steerChatRun, getChatRunSteers, withdrawChatRunSteer, getActiveChatRun } from '../api';
 import { useChatStore, useAuthStore } from '../stores';
 import { reloadChatHistory } from './useChatInit';
-import { chatInvocationMessageProps, createQueuedChatTurn, hasChatInvocation, normalizeChatInvocation, queuedChatInvocation, type ChatInvocationContext } from '../utils/chatInvocation';
+import { chatInvocationMessageProps, createQueuedChatTurn, hasChatInvocation, normalizeChatInvocation, queuedChatInvocation } from '../utils/chatInvocation';
+import { isConversationMounted } from '../utils/mountedConversations';
 import { newMessageUid } from '../utils/messageIdentity';
 import type { ChatMessage } from '../types';
 import type { QueuedChatMessage } from '../stores/chatStore';
-import type { StreamingContext } from './streamingContext';
+import type { SendTarget, StreamingContext } from './streamingContext';
+
+/** The current chat, or another conversation rendered on screen (an open side chat). */
+function isChatOnScreen(chatId: string): boolean {
+  return useChatStore.getState().currentChatId === chatId || isConversationMounted(chatId);
+}
 
 export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersRef' | 'smartSend'>) {
 
 
-  function queueDuringRun(
-    directMessage?: string,
-    invocationOverride?: ChatInvocationContext,
-  ) {
+  function queueDuringRun({ chatId, directMessage, invocationOverride }: SendTarget) {
     const state = useChatStore.getState();
-    const draft = readComposer(chatDraftKey(state.currentChatId));
+    const draft = readComposer(chatDraftKey(chatId));
     const content = (directMessage ?? draft.input).trim();
-    if (!content) return;
-    if (state.planMode || state.loopMode) {
+    if (!chatId || !content) return;
+    if (chatId === state.currentChatId && (state.planMode || state.loopMode)) {
       message.info(t('当前运行模式暂不支持追加消息'));
       return;
     }
-    if (state.queuedMessages[state.currentChatId]) {
+    if (state.queuedMessages[chatId]) {
       message.info(t('已有一条待发送消息，请先编辑或删除'));
       return;
     }
@@ -36,7 +39,7 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
       source: draft,
       invocationOverride,
     });
-    state.setQueuedMessage(state.currentChatId, queued);
+    state.setQueuedMessage(chatId, queued);
     if (directMessage === undefined) {
       draft.consume(draft, ['text', 'invocation']);
       // The quote now travels with the queued turn, not the next one typed.
@@ -56,18 +59,18 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
     store.clearActiveRun(chatId);
     store.setQueuedMessage(chatId, null);
 
-    if (store.currentChatId !== chatId) {
+    if (!isChatOnScreen(chatId)) {
       store.setQueuedMessage(chatId, { ...queued, status: 'queued' });
       return;
     }
 
     window.setTimeout(() => {
       const latest = useChatStore.getState();
-      if (latest.currentChatId !== chatId || latest.sendingChatIds.has(chatId)) {
+      if (!isChatOnScreen(chatId) || latest.sendingChatIds.has(chatId)) {
         latest.setQueuedMessage(chatId, { ...queued, status: 'queued' });
         return;
       }
-      void ctx.smartSend(queued.content, queuedChatInvocation(queued));
+      void ctx.smartSend({ chatId, directMessage: queued.content, invocationOverride: queuedChatInvocation(queued) });
     }, 0);
   }
 
@@ -98,7 +101,7 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
     // turn it into a new local send merely because the source SSE ended.
     if (queued.status === 'steering' && queued.targetRunId) return;
 
-    if (autoSend && store.currentChatId === chatId) {
+    if (autoSend && isChatOnScreen(chatId)) {
       sendQueuedAsNextTurn(chatId, queued);
       return;
     }
@@ -112,16 +115,16 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
   }
 
 
-  async function activateQueuedMessage(chatId?: string) {
+  async function activateQueuedMessage(chatId: string) {
     const state = useChatStore.getState();
-    const targetId = chatId || state.currentChatId;
+    const targetId = chatId;
     const queued = state.queuedMessages[targetId];
     if (!queued || queued.status === 'applied') return;
 
     if (!state.sendingChatIds.has(targetId)) {
       state.setQueuedMessage(targetId, null);
-      if (state.currentChatId === targetId) {
-        await ctx.smartSend(queued.content, queuedChatInvocation(queued));
+      if (isChatOnScreen(targetId)) {
+        await ctx.smartSend({ chatId: targetId, directMessage: queued.content, invocationOverride: queuedChatInvocation(queued) });
       }
       return;
     }
@@ -221,9 +224,9 @@ export function createStreamQueue(ctx: Pick<StreamingContext, 'abortControllersR
   }
 
 
-  async function discardQueuedMessage(chatId?: string) {
+  async function discardQueuedMessage(chatId: string) {
     const state = useChatStore.getState();
-    const targetId = chatId || state.currentChatId;
+    const targetId = chatId;
     const queued = state.queuedMessages[targetId];
     if (!queued || queued.status === 'applied') return;
     const activeRun = state.activeRuns[targetId];

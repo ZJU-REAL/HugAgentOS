@@ -4,19 +4,19 @@ import { prepareChatAttachments, type ChatAttachment } from '../utils/chatAttach
 import { message } from 'antd';
 import { t } from '../i18n';
 import { authFetch, getFollowUpQuestions, isLocalProject, projectTargetHeaders, chatTargetHeaders, registerLocalChat } from '../api';
-import { inferBusinessTopic } from '../utils/history';
 import { resolveSiteModeActive, resolveWorkflowModeActive } from '../utils/chatMode';
 import { composeCommandMessage, seedChatTitle } from '../utils/projectCommands';
 import { useChatStore, useCatalogStore, useChatModeStore, useUIStore, useModelCapabilitiesStore } from '../stores';
 import { isThinkingMode } from '../stores/chatStore';
 import { processChatStream } from './chatStream';
-import { captureChatInvocation, chatInvocationMessageProps, chatInvocationRequestFields, normalizeChatInvocation, type ChatInvocationContext } from '../utils/chatInvocation';
+import { captureChatInvocation, chatInvocationMessageProps, chatInvocationRequestFields, normalizeChatInvocation } from '../utils/chatInvocation';
 import { acknowledgeUserMessage, newMessageUid } from '../utils/messageIdentity';
 import { quoteToWire } from '../utils/quotedFollowUp';
 import type { ChatItem, ChatMessage } from '../types';
-import type { StreamingContext } from './streamingContext';
+import type { SendTarget, StreamingContext } from './streamingContext';
+import { isSideChat } from '../utils/sideChat';
 
-export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRef' | 'effectiveApiUrl' | 'followUpAbortRef' | 'generateClassification' | 'generateSummary' | 'processChatStreamWithHandoffRecovery' | 'settleQueuedMessageAfterRun'>) {
+export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRef' | 'effectiveApiUrl' | 'followUpAbortRef' | 'generateSummary' | 'processChatStreamWithHandoffRecovery' | 'settleQueuedMessageAfterRun'>) {
 
 
   /** 流式期间用户手动重命名过、但当时后端会话尚未创建（PATCH 被跳过）——
@@ -30,7 +30,6 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       body: JSON.stringify({
         title: chat.title,
         metadata: {
-          businessTopic: chat.businessTopic || '综合咨询',
           ...(chat.agentId ? { agent_id: chat.agentId } : {}),
           ...(chat.agentName ? { agent_name: chat.agentName } : {}),
           ...(chat.planChat ? { plan_chat: true } : {}),
@@ -42,12 +41,20 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
   }
 
 
-  async function send(directMessage?: string, invocationOverride?: ChatInvocationContext) {
-    const { sending, addSendingChatId, removeSendingChatId, chatMode, modeSlug: pickedModeSlug, currentChatId, updateStore, addBackendSessionId, addLoadedMsgId } = useChatStore.getState();
+  async function send({ chatId, directMessage, invocationOverride }: SendTarget) {
+    const state = useChatStore.getState();
+    const { addSendingChatId, removeSendingChatId, updateStore, addBackendSessionId, addLoadedMsgId } = state;
+    const targetChat = state.store.chats[chatId];
+    const isCurrent = chatId === state.currentChatId;
+    // The global mode / effort pickers belong to the chat on screen. Any other chat (a side
+    // chat streaming beside it) sends with what its own record says.
+    const chatMode = isCurrent ? state.chatMode : targetChat?.thinkingEffort ?? state.chatMode;
+    const pickedModeSlug = isCurrent ? state.modeSlug : targetChat?.modeSlug ?? 'standard';
+    const sideChat = isSideChat(chatId);
     // Without mode switching the server holds the user to their default mode anyway; send
     // and record that mode so the composer, history and reruns all agree.
     const modeSlug = useChatModeStore.getState().effectiveSlug(pickedModeSlug);
-    const draft = readComposer(chatDraftKey(currentChatId));
+    const draft = readComposer(chatDraftKey(chatId));
     const { input, activeSkill, activePlugin, activeConnector, activeMention, activeCommand } = draft;
     // A queued replay owns its captured message, not the next turn currently being edited.
     const usesDraft = invocationOverride === undefined;
@@ -61,7 +68,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
     // 直接指定的整条消息，不受输入框里的 chip 影响。
     const currentCommand = directMessage ? null : activeCommand;
     const msg = directMessage?.trim() || composeCommandMessage(input, currentCommand);
-    if (!msg || sending) return;
+    if (!chatId || !msg || state.sendingChatIds.has(chatId)) return;
     if (!ctx.effectiveApiUrl) {
       message.error(t('请先在设置中配置 API 地址。'));
       useCatalogStore.getState().setPanel('settings');
@@ -81,22 +88,22 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
 
     // Preserve the site conversation marker for UI/history. Working rules are provided
     // on demand by the sites plugin's site-builder skill, never spliced into user messages.
-    const siteMode = resolveSiteModeActive(useChatStore.getState().store.chats[currentChatId], msg);
+    const siteMode = resolveSiteModeActive(useChatStore.getState().store.chats[chatId], msg);
 
     // Snapshot the chat id — user may switch chats mid-stream, but this stream
     // continues writing to the chat it was started in.
-    const streamChatId = currentChatId;
+    const streamChatId = chatId;
     addSendingChatId(streamChatId);
     // New send round: clear any leftover "pending confirm" queue from the previous round
     useUIStore.getState().clearPendingConfirm(streamChatId);
     // …and the previous round's settled plan bar (a new turn starts a fresh plan, if any)
     useChatStore.getState().setPlanProgress(streamChatId, null);
 
-    const effectiveProjectId = useChatStore.getState().store.chats[currentChatId]?.projectId;
+    const effectiveProjectId = useChatStore.getState().store.chats[chatId]?.projectId;
     let attachments: ChatAttachment[];
     try {
       attachments = await prepareChatAttachments(
-        uploadedFiles, draft.uploads, importedSpaceFiles, ctx.effectiveApiUrl, currentChatId, effectiveProjectId,
+        uploadedFiles, draft.uploads, importedSpaceFiles, ctx.effectiveApiUrl, chatId, effectiveProjectId,
       );
     } catch (error) {
       message.error(error instanceof Error ? error.message : t('文件上传失败，请重试'));
@@ -108,7 +115,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       directMessage ? ['invocation', 'attachments', 'references'] : undefined,
     );
     // After sending a message, auto-collapse the "prompt hub" sidebar
-    if (useUIStore.getState().promptHubOpen) {
+    if (isCurrent && useUIStore.getState().promptHubOpen) {
       useUIStore.getState().setPromptHubOpen(false);
     }
 
@@ -140,31 +147,29 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
     };
 
     updateStore((prev) => {
-      const c = prev.chats[currentChatId];
-      const inferredTopic = c?.businessTopic && c.businessTopic !== '综合咨询' ? c.businessTopic : inferBusinessTopic(msg);
+      const c = prev.chats[chatId];
       const nextChat: ChatItem = {
         ...(c || {
-          id: currentChatId,
+          id: chatId,
           title: '新对话',
           createdAt: Date.now(),
           updatedAt: Date.now(),
           messages: [],
           favorite: false,
           pinned: false,
-          businessTopic: '综合咨询',
         }),
         messages: [...(c?.messages || []), userMsg],
         updatedAt: Date.now(),
-        title: c?.title && c.title !== '新对话' ? c.title : seedChatTitle(msg, '新对话'),
-        businessTopic: inferredTopic,
+        title: c?.title && (c.title !== '新对话' || sideChat) ? c.title : seedChatTitle(msg, '新对话'),
         // 发送即落当前模式与思考强度：首条消息前 setModeSlug/setChatMode 没有记录
         // 可写，这里补上，刷新/切对话后模式位和强度档才恢复得回来。
         modeSlug,
         thinkingEffort: chatMode,
       };
       return {
-        chats: { ...prev.chats, [currentChatId]: nextChat },
-        order: [currentChatId, ...(prev.order || []).filter((x) => x !== currentChatId)],
+        chats: { ...prev.chats, [chatId]: nextChat },
+        // A side chat is hidden: it never enters (or reorders) the sidebar history.
+        order: sideChat ? prev.order : [chatId, ...(prev.order || []).filter((x) => x !== chatId)],
       };
     });
 
@@ -178,7 +183,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       const abortController = new AbortController();
       ctx.abortControllersRef.current.set(streamChatId, abortController);
 
-      const currentChat = useChatStore.getState().store.chats[currentChatId];
+      const currentChat = useChatStore.getState().store.chats[chatId];
       const agentId = currentChat?.agentId || undefined;
       const workflowChat = resolveWorkflowModeActive(currentChat);
       const modelCaps = useModelCapabilitiesStore.getState();
@@ -188,9 +193,9 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
 
       // 本地项目对话，或用户在运行位置选择器选了「本机」的普通对话 → 本机执行面。
       const runTargetLocal =
-        (useChatStore.getState().store.chats[currentChatId] as { runTarget?: string } | undefined)
+        (useChatStore.getState().store.chats[chatId] as { runTarget?: string } | undefined)
           ?.runTarget === 'local';
-      if (isLocalProject(effectiveProjectId) || (!effectiveProjectId && runTargetLocal)) registerLocalChat(currentChatId);
+      if (isLocalProject(effectiveProjectId) || (!effectiveProjectId && runTargetLocal)) registerLocalChat(chatId);
 
       // 锁死强度的模式按模式默认档上行：切回历史对话恢复模式时，chatMode 可能
       // 还停在别的对话选的档位，不能把它带进锁档模式（显式选模式时 ChatModeSwitch
@@ -201,11 +206,11 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(effectiveProjectId ? projectTargetHeaders(effectiveProjectId) : chatTargetHeaders(currentChatId)),
+          ...(effectiveProjectId ? projectTargetHeaders(effectiveProjectId) : chatTargetHeaders(chatId)),
         },
         body: JSON.stringify({
           stream: true,
-          chat_id: currentChatId,
+          chat_id: chatId,
           message: wireMsg,
           model_name: 'qwen',
           ...(selectedModelProviderId ? { model_provider_id: selectedModelProviderId } : {}),
@@ -243,9 +248,9 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
         if (messages === chat.messages) return prev;
         return { ...prev, chats: { ...prev.chats, [streamChatId]: { ...chat, messages } } };
       });
-      addBackendSessionId(currentChatId);
-      syncManualTitleToBackend(currentChatId);
-      if (!compactCommand) void ctx.generateSummary(currentChatId);
+      addBackendSessionId(chatId);
+      syncManualTitleToBackend(chatId);
+      if (!compactCommand && !sideChat) void ctx.generateSummary(chatId);
 
       const outcome = await ctx.processChatStreamWithHandoffRecovery(r, streamChatId, {
         enableThinking: isThinkingMode(chatMode),
@@ -253,16 +258,12 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       });
       streamOutcome = outcome;
 
-      addBackendSessionId(currentChatId);
-      addLoadedMsgId(currentChatId);
-      syncManualTitleToBackend(currentChatId);
-
-      if (!compactCommand) {
-        setTimeout(() => ctx.generateClassification(currentChatId), 800);
-      }
+      addBackendSessionId(chatId);
+      addLoadedMsgId(chatId);
+      syncManualTitleToBackend(chatId);
 
       if (!compactCommand && outcome.metaMessageId && outcome.metaFollowUps.length === 0) {
-        const _pollChatId = currentChatId;
+        const _pollChatId = chatId;
         const _pollMsgId = outcome.metaMessageId;
 
         // Supersede any prior polling still running for this chat (rare —
@@ -331,7 +332,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
     } catch (e) {
       if (!(e instanceof StreamDisconnectedError)) {
       useChatStore.getState().updateStore((prev) => {
-        const c = prev.chats[currentChatId];
+        const c = prev.chats[chatId];
         if (!c) return { chats: prev.chats, order: prev.order };
         const msgs = [...(c.messages || [])];
         const last = msgs[msgs.length - 1];
@@ -345,7 +346,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
           );
           msgs[msgs.length - 1] = { ...last, isStreaming: false, toolCalls: finalizedTools };
         }
-        return { chats: { ...prev.chats, [currentChatId]: { ...c, messages: msgs } }, order: prev.order };
+        return { chats: { ...prev.chats, [chatId]: { ...c, messages: msgs } }, order: prev.order };
       });
       }
       if (e instanceof StreamDisconnectedError) {

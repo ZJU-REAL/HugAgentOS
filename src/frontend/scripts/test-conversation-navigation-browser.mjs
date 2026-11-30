@@ -119,14 +119,14 @@ try {
   await page.waitForFunction(() => {
     const nav = document.querySelector('.jx-conversationNav').getBoundingClientRect();
     const chat = document.querySelector('.jx-content').getBoundingClientRect();
-    return nav.right <= chat.right && nav.right >= chat.right - 16;
+    return nav.left >= chat.left && nav.left <= chat.left + 16;
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('.jx-content').evaluate(el => { el.style.width = '100%'; });
   await question(3).focus();
   await page.keyboard.press('Enter');
   await page.screenshot({ path: resolve(output, 'mobile.png'), animations: 'disabled' });
-  assert.ok(await nav.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth));
+  assert.ok(await nav.evaluate(el => el.getBoundingClientRect().left >= 0));
 
   await page.getByRole('button', { name: 'Switch chat', exact: true }).click();
   await nav.getByRole('button', { name: '跳转到：Other chat', exact: true }).waitFor();

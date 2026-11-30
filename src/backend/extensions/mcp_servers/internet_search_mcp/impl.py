@@ -17,7 +17,14 @@ from core.config.store.runtime_env import get_runtime_value
 
 from .merge import merge_sources
 from .models import SearchRequest
-from .providers import KEY_NAMES, ProviderConfig, QueryTooLong, build_request, normalize_response
+from .providers import (
+    KEY_NAMES,
+    ProviderConfig,
+    QueryTooLong,
+    build_request,
+    normalize_response,
+    parse_priority_sites,
+)
 
 logger = logging.getLogger(__name__)
 BATCH_TIMEOUT = 45.0
@@ -52,6 +59,18 @@ def retry_delay(response: httpx.Response, attempt: int) -> float:
     return delay + random.uniform(0, 0.75)
 
 
+def _statuses(outcomes: list[dict]) -> list[dict]:
+    return [
+        {
+            "index": index,
+            "status": "error" if "error_code" in outcome else "ok",
+            "returned_count": len(outcome["results"]),
+            **({"error_code": outcome["error_code"]} if "error_code" in outcome else {}),
+        }
+        for index, outcome in enumerate(outcomes)
+    ]
+
+
 class SearchService:
     """Owns process-local backpressure; the server lifespan owns the HTTP client."""
 
@@ -63,7 +82,11 @@ class SearchService:
 
     async def search(self, request: SearchRequest) -> dict:
         queries = request.query_list()
-        if self._pending + len(queries) > MAX_PENDING:
+        sites = parse_priority_sites(get_runtime_value("INTERNET_SEARCH_PRIORITY_SITES") or "")
+        # Each query gets a site-restricted pass beside the unrestricted one.
+        scopes = ((), sites) if sites else ((),)
+        calls = len(queries) * len(scopes)
+        if self._pending + calls > MAX_PENDING:
             raise RuntimeError("Search capacity is busy; retry later")
         engine = (get_runtime_value("INTERNET_SEARCH_ENGINE") or "tavily").strip().lower()
         if engine not in KEY_NAMES:
@@ -84,15 +107,19 @@ class SearchService:
             (get_runtime_value("INTERNET_SEARCH_AUTO_PARAMETERS") or "").strip().lower()
             in {"1", "true", "yes", "on"},
         )
-        self._pending += len(queries)
+        self._pending += calls
         tasks = []
         try:
             deadline = asyncio.get_running_loop().time() + self.batch_timeout
-            tasks = [
-                asyncio.create_task(self._query(config, query, request, deadline))
-                for query in queries
+            groups = [
+                [
+                    asyncio.create_task(self._query(config, query, request, deadline, scope))
+                    for query in queries
+                ]
+                for scope in scopes
             ]
-            outcomes = await asyncio.gather(*tasks)
+            tasks = [task for group in groups for task in group]
+            gathered = [await asyncio.gather(*group) for group in groups]
         finally:
             for task in tasks:
                 if not task.done():
@@ -102,33 +129,31 @@ class SearchService:
                     if tasks:
                         await asyncio.gather(*tasks, return_exceptions=True)
             finally:
-                self._pending -= len(queries)
-        statuses = [
-            {
-                "index": index,
-                "status": "error" if "error_code" in outcome else "ok",
-                "returned_count": len(outcome["results"]),
-                **({"error_code": outcome["error_code"]} if "error_code" in outcome else {}),
-            }
-            for index, outcome in enumerate(outcomes)
-        ]
-        failures = sum("error_code" in outcome for outcome in outcomes)
-        return {
-            "status": (
-                "error" if failures == len(queries) else "partial" if failures else "complete"
-            ),
+                self._pending -= calls
+        outcomes, priority = gathered[0], gathered[1] if sites else []
+        failures = sum("error_code" in outcome for outcome in (*outcomes, *priority))
+        result = {
+            "status": "error" if failures == calls else "partial" if failures else "complete",
             "queries": queries,
             "provider": engine,
-            "query_statuses": statuses,
-            **merge_sources(outcomes, request.max_results),
+            "query_statuses": _statuses(outcomes),
+            **merge_sources(outcomes, request.max_results, priority),
         }
+        if sites:
+            result["priority_sites"] = {"sites": list(sites), "query_statuses": _statuses(priority)}
+        return result
 
     async def _query(
-        self, config: ProviderConfig, query: str, options: SearchRequest, deadline: float
+        self,
+        config: ProviderConfig,
+        query: str,
+        options: SearchRequest,
+        deadline: float,
+        sites: tuple[str, ...] = (),
     ) -> dict:
         try:
             async with asyncio.timeout_at(deadline):
-                url, headers, payload = build_request(config, query, options)
+                url, headers, payload = build_request(config, query, options, sites)
                 for attempt in range(MAX_RETRIES + 1):
                     # Waiting and backoff are covered by the deadline. Never sleep holding a slot.
                     async with self._slots:
@@ -160,7 +185,12 @@ class SearchService:
         except (ValueError, TypeError, AttributeError):
             code = "invalid_response"
         # Do not expose upstream bodies, request headers, or credential-bearing exception messages.
-        logger.warning("Search query failed provider=%s code=%s", config.engine, code)
+        logger.warning(
+            "Search query failed provider=%s code=%s priority_sites=%s",
+            config.engine,
+            code,
+            bool(sites),
+        )
         return {"results": [], "error_code": code, "upstream_truncated": None}
 
     async def _post(self, url: str, headers: dict, payload: dict, timeout: float):

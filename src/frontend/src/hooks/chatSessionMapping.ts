@@ -27,7 +27,6 @@ export function sessionToChatItem(s: any, prior?: ChatItem): ChatItem {
     messages: [],
     favorite: !!s.favorite,
     pinned: !!s.pinned,
-    businessTopic: meta.businessTopic || '综合咨询',
     agentId: meta.agent_id || undefined,
     agentName: meta.agent_name || undefined,
     planChat: meta.plan_chat === true ? true : undefined,

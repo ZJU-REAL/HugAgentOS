@@ -4,6 +4,7 @@ import { isOlderContextUsage } from '../utils/contextUsageSnapshot';
 import { saveChatStoreDebounced } from '../storage';
 import type { ChatStore as ChatStoreData } from '../types';
 import { saveQueuedMessages } from './chatSupport';
+import { isSideChat } from '../utils/sideChat';
 import type { ChatState } from './chatState';
 import type { ChatActionsContext } from './chatSupport';
 
@@ -29,13 +30,16 @@ export function createChatRunActions({ set, get }: ChatActionsContext): Pick<Cha
     const scope = useTaskNotificationStore.getState().scope;
     const { items, recent, statuses } = await listSidebarChatRuns(windowSeconds);
     if (get().currentUserId !== owner || useTaskNotificationStore.getState().scope !== scope) return;
-    useTaskNotificationStore.getState().observe(statuses.map(row => ({
+    // Side chats are hidden children of a main chat: their runs show in the parent's run
+    // monitor, never as sidebar status, task reminders or discovered sidebar entries.
+    useTaskNotificationStore.getState().observe(statuses.filter(row => !isSideChat(row.chat_id)).map(row => ({
       key: 'chat:' + row.chat_id, id: row.run_id, messageId: row.message_id,
       status: normalizeTaskStatus(row.status), startedAt: Date.parse(row.created_at), updatedAt: Date.parse(row.updated_at),
       // Mark-read goes back to the backend that reported the run (desktop dual mode).
       target: row.target, read: row.read,
     })));
     const running = new Set(items.map((item) => item.chat_id));
+    // (side chats stay in remoteRunningChatIds: the parent's side chat card reads it for its timer)
     const lit = get().remoteRunningChatIds;
     if (running.size !== lit.size || [...running].some((id) => !lit.has(id))) set({ remoteRunningChatIds: running });
     if (!discover || get().currentUserId !== owner) return;
@@ -45,7 +49,7 @@ export function createChatRunActions({ set, get }: ChatActionsContext): Pick<Cha
     // the live ones, and the ones that started and ended since the last check.
     const missing = new Map<string, 'local' | undefined>();
     for (const { chat_id, target } of [...items, ...recent]) {
-      if (!get().store.chats[chat_id] && !discovery.seen.has(chat_id)) missing.set(chat_id, target);
+      if (!isSideChat(chat_id) && !get().store.chats[chat_id] && !discovery.seen.has(chat_id)) missing.set(chat_id, target);
     }
     if (!missing.size) return;
     for (const [id, target] of missing) {

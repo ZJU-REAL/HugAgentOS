@@ -7,22 +7,22 @@ import { cancelChatRun, getActiveChatRun, cancelPlanApi } from '../api';
 import { useChatStore, useAuthStore } from '../stores';
 import { isThinkingMode } from '../stores/chatStore';
 import { markRunCancelledByUser } from './chatStream';
-import { type ChatInvocationContext } from '../utils/chatInvocation';
+import { isSideChat } from '../utils/sideChat';
 import { sendPlanMode } from './planSend';
 import { sendLoopMode, continueLoop as continueLoopImpl } from './useLoopMode';
 import { useLoopStore } from '../stores/loopStore';
 import { newMessageUid } from '../utils/messageIdentity';
 import type { ChatMessage } from '../types';
-import type { StreamingContext } from './streamingContext';
+import type { SendTarget, StreamingContext } from './streamingContext';
 
 export function createStreamEditing(ctx: Pick<StreamingContext, 'abortControllersRef' | 'effectiveApiUrl' | 'followUpAbortRef' | 'generateSummary' | 'processRegenerateStream' | 'queueDuringRun' | 'send'>) {
 
 
   /** Regenerate the last assistant response */
-  async function regenerate(messageIndex: number) {
-    const { sending, addSendingChatId, removeSendingChatId, currentChatId, truncateMessagesFrom } = useChatStore.getState();
-    if (sending) return;
-    const streamChatId = currentChatId;
+  async function regenerate(chatId: string, messageIndex: number) {
+    const { sendingChatIds, addSendingChatId, removeSendingChatId, truncateMessagesFrom } = useChatStore.getState();
+    if (!chatId || sendingChatIds.has(chatId)) return;
+    const streamChatId = chatId;
     addSendingChatId(streamChatId);
 
     const abortController = new AbortController();
@@ -54,15 +54,15 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
 
 
   /** Edit a user message and regenerate */
-  async function editAndResend(messageIndex: number, newContent: string) {
-    const { sending, addSendingChatId, removeSendingChatId, currentChatId, truncateMessagesFrom, setEditingMessageUid } = useChatStore.getState();
-    if (!newContent.trim()) return;
+  async function editAndResend(chatId: string, messageIndex: number, newContent: string) {
+    const { addSendingChatId, removeSendingChatId, truncateMessagesFrom, setEditingMessageUid } = useChatStore.getState();
+    if (!chatId || !newContent.trim()) return;
 
     // 编辑重发是**破坏性**的：后端 delete_messages_from 会把这条之后的消息全部硬删，
     // 撤不回来。编辑第一轮时，后面几十轮问答会一声不响地消失（问题 24）。
     // 所以在动手之前先把代价说清楚，让用户自己决定。
     {
-      const chat = useChatStore.getState().store.chats[currentChatId];
+      const chat = useChatStore.getState().store.chats[chatId];
       const msgs = chat?.messages || [];
       const droppedRounds = msgs.slice(messageIndex + 1).filter((m) => m.role === 'user').length;
       if (droppedRounds > 0) {
@@ -80,14 +80,14 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
         if (!confirmed) return;
       }
     }
-    if (sending) {
+    if (useChatStore.getState().sendingChatIds.has(chatId)) {
       // 正在流式输出时点「发送」：先停止当前回答再编辑重发（对齐主流产品行为），
       // 而不是静默吞掉点击。abort 触发本地 AbortError → 原流的 finally 清理
       // sendingChatIds；等一拍让清理落地后继续。
-      abort(currentChatId);
+      abort(chatId);
       await new Promise((res) => setTimeout(res, 250));
     }
-    const streamChatId = currentChatId;
+    const streamChatId = chatId;
     addSendingChatId(streamChatId);
     setEditingMessageUid(null);
 
@@ -121,7 +121,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
         const msgs = [...(c?.messages || []), userMsg];
         return {
           chats: { ...prev.chats, [streamChatId]: { ...c, messages: msgs, updatedAt: Date.now() } },
-          order: [streamChatId, ...(prev.order || []).filter(x => x !== streamChatId)],
+          order: isSideChat(streamChatId) ? prev.order : [streamChatId, ...(prev.order || []).filter(x => x !== streamChatId)],
         };
       });
 
@@ -143,28 +143,33 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
   }
 
 
-  async function smartSend(directMessage?: string, invocationOverride?: ChatInvocationContext) {
-    const { planMode, loopMode, sending } = useChatStore.getState();
-    const draft = readComposer(chatDraftKey(useChatStore.getState().currentChatId));
+  async function smartSend(target: SendTarget) {
+    const { chatId, directMessage } = target;
+    const state = useChatStore.getState();
+    if (!chatId) return;
+    const sending = state.sendingChatIds.has(chatId);
+    // Plan / loop are composer modes of the chat on screen; any other chat sends plainly.
+    const isCurrent = chatId === state.currentChatId;
+    const draft = readComposer(chatDraftKey(chatId));
     const compactCommand = (directMessage?.trim() || composeCommandMessage(draft.input, draft.activeCommand)) === '/compact';
     if (sending && compactCommand) {
       void message.info(t('请等待当前回复结束后再压缩上下文'));
       return;
     }
     if (sending) {
-      ctx.queueDuringRun(directMessage, invocationOverride);
+      ctx.queueDuringRun(target);
       return;
     }
     if (compactCommand) {
-      return ctx.send(directMessage, invocationOverride);
+      return ctx.send(target);
     }
-    if (planMode) {
-      return sendPlanMode(ctx.effectiveApiUrl, ctx.abortControllersRef, ctx.generateSummary, directMessage);
+    if (isCurrent && state.planMode) {
+      return sendPlanMode(ctx.effectiveApiUrl, ctx.abortControllersRef, ctx.generateSummary, { chatId, directMessage });
     }
-    if (loopMode) {
-      return sendLoopMode(ctx.abortControllersRef, directMessage);
+    if (isCurrent && state.loopMode) {
+      return sendLoopMode(ctx.abortControllersRef, { chatId, directMessage });
     }
-    return ctx.send(directMessage, invocationOverride);
+    return ctx.send(target);
   }
 
 
@@ -194,8 +199,9 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
    *  Actually kills the background task: first call /v1/chat-runs/{run_id}/cancel, then abort
    *  the local SSE connection.
    */
-  function abort(chatId?: string) {
-    const targetId = chatId || useChatStore.getState().currentChatId;
+  function abort(chatId: string) {
+    const targetId = chatId;
+    if (!targetId) return;
     const activeRun = useChatStore.getState().activeRuns[targetId];
     const uid = useAuthStore.getState().authUser?.user_id;
     if (activeRun?.runId) {
@@ -262,7 +268,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
   }
 
 
-  function continueLoop(chatId?: string) {
+  function continueLoop(chatId: string) {
     return continueLoopImpl(ctx.abortControllersRef, chatId);
   }
 return { regenerate, editAndResend, smartSend, abort, continueLoop };

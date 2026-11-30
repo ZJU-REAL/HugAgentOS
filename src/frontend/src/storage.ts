@@ -159,6 +159,10 @@ export function registerDeletedChatId(id: string) {
   sessionDeletedChatIds.add(id);
 }
 
+export function wasChatDeletedThisSession(id: string): boolean {
+  return sessionDeletedChatIds.has(id);
+}
+
 /** 已删除项目的 id。落 localStorage（按账号隔离）而不是只放内存：
  *  合并写盘是按 chat 的 updatedAt 取新者，而"解绑项目"并不改 updatedAt ——
  *  A 窗口删了项目、把 chat 的 projectId 摘掉写回磁盘后，还留着旧绑定的 B 窗口

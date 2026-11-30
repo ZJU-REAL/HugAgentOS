@@ -274,13 +274,19 @@ async def prepare_main(turn: MainTurn):
     )
     try:
         from core.chat.compaction.service import maybe_run_pre_turn_compaction
+        from core.llm.context.parent_background import split_parent_background
 
+        # A side chat's parent background is re-read every turn, like the session
+        # blocks below: compact only the side chat's own history, then put it back.
+        _parent_background, _own_history = split_parent_background(turn.session_messages)
         turn.session_messages, _ = await maybe_run_pre_turn_compaction(
             turn.context.get("chat_id"),
-            turn.session_messages,
+            _own_history,
             run_id=str(turn.context.get("run_id") or ""),
             **budget._pre_turn_compaction_inputs(turn.agent, turn.ctx_window, _actual_model),
         )
+        if _parent_background is not None:
+            turn.session_messages = [_parent_background, *turn.session_messages]
     except Exception as _pt_exc:  # noqa: BLE001
         from core.harness.hooks import HookPaused
 

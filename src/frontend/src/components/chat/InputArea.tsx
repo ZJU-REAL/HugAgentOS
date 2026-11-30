@@ -25,6 +25,7 @@ import { createComposerKeyHandler } from './composerKeyboard';
 import { ComposerAttachments } from './ComposerAttachments';
 import { useVoiceInput } from '../voice/useVoiceInput';
 import { useComposerStore } from '../../stores/composerStore';
+import { useConversationChatId, useIsCompactConversation } from '../../hooks/useConversationChatId';
 import { ComposerToolbar } from './ComposerToolbar';
 import { useComposerState } from './useComposerState';
 import { useComposerSuggestions } from './useComposerSuggestions';
@@ -36,10 +37,16 @@ function MainInputArea({
   placeholder = t('请输入你的问题，按Enter发送，Shift+Enter换行'),
   mobilePlaceholder,
   disableMention = false,
+  chatId: chatIdProp,
+  compact: compactProp,
 }: InputAreaProps) {
+  const scopeChatId = useConversationChatId();
+  const scopeCompact = useIsCompactConversation();
+  const chatId = chatIdProp ?? scopeChatId;
+  const compact = compactProp ?? scopeCompact;
 
   const options: ComposerOptions = {
-    disableMention, abort,
+    disableMention, abort, chatId, compact,
   };
   const state = useComposerState(options);
   const selectFiles: typeof handleFileSelect = (event, ref) => handleFileSelect(event, ref, state.draftKey);
@@ -164,10 +171,10 @@ function MainInputArea({
   };
 
   return (
-    <div className="jx-inputArea" {...dropProps}>
+    <div className={`jx-inputArea${compact ? ' jx-inputArea--compact' : ''}`} {...dropProps}>
       <DropOverlay active={dragActive} hint={t('松开即可添加为附件')} className="jx-inputArea-dropOverlay" iconSize={20} />
       <DropOverlay active={chatDragActive} hint={t('松开即可引用这段会话')} className="jx-inputArea-dropOverlay" iconSize={20} />
-      <LoopPlanBar onContinue={continueLoop} />
+      {!compact && <LoopPlanBar onContinue={continueLoop} />}
       <AnimatePresence initial={false}>
         {queuedMessage && (
           <motion.div
@@ -204,10 +211,10 @@ function MainInputArea({
       )}
       {/* 对话框上方独立一行：标准/极速二选一（常驻）+ 运行位置胶囊（仅桌面双模式）。
           极速与否决定整段对话的工具面和提示词，值得摆在框外常驻可见，而不是藏进下拉。 */}
-      <div className="jx-runTargetRow">
+      {!compact && <div className="jx-runTargetRow">
         <ChatModeSwitch />
         <DeploymentSwitcher />
-      </div>
+      </div>}
       <div className={`jx-composerWrap${planMode ? ' jx-composerWrap--plan' : ''}`}>
         <AgentMentionPopup
           visible={mentionVisible}

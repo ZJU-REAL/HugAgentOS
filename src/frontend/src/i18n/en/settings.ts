@@ -704,6 +704,9 @@ export const SETTINGS_DICT: Record<string, string> = {
     'Internet search engine (Tavily / Baidu / LangSearch / DeepSeek)',
   'DeepSeek Search API 服务密钥（DeepSeek 开放平台 API Key）':
     'DeepSeek Search API service key (DeepSeek platform API key)',
+  '优先站点': 'Priority Sites',
+  '填写后联网搜索优先检索这些站点，多个域名用逗号分隔；留空按常规搜索':
+    'Web search checks these sites first; separate domains with commas. Leave empty for normal search.',
   '主智能体代码执行能力': 'Main Agent Code Execution',
   '轮内压缩触发比例': 'In-turn Compression Threshold',
   '百度千帆': 'Baidu Qianfan',

@@ -14,14 +14,21 @@ import type { ComposerOptions } from './composerTypes';
 import { t } from '../../i18n';
 
 export function useComposerState({
-  abort,
+  abort, chatId, compact = false,
 }: ComposerOptions) {
   const {
-    sending: storeSending,
-    planMode, loopMode, setLoopMode, currentChat, enterChatMode, exitChatMode,
-    currentChatId, bindChatProject, unbindChatProject,
+    planMode: currentPlanMode, loopMode: currentLoopMode, setLoopMode, enterChatMode, exitChatMode,
+    bindChatProject, unbindChatProject,
     queuedMessages, updateQueuedMessage, activeRuns,
   } = useChatStore();
+  // The composer edits the conversation it is mounted in, not necessarily the current chat.
+  const currentChatId = chatId;
+  const isCurrentChat = useChatStore((s) => s.currentChatId === chatId);
+  const storeSending = useChatStore((s) => s.sendingChatIds.has(chatId));
+  const chatRecord = useChatStore((s) => s.store.chats[chatId]);
+  // Plan / loop / workflow are modes of the main conversation; a compact (side) composer is plain chat.
+  const planMode = !compact && isCurrentChat && currentPlanMode;
+  const loopMode = !compact && isCurrentChat && currentLoopMode;
   // Autonomous-loop capability bit (enabled by default): without permission the "autonomous loop" toggle is hidden
   const loopCapEnabled = useAuthStore((s) => s.authUser?.can_run_autonomous_loop);
   // Lab permission (undefined defaults to enabled): the autonomous loop is an experimental ability, only shown in lab users' chats
@@ -29,7 +36,7 @@ export function useComposerState({
   // Which apps are open to the current user (same allowed_apps gate as the "App Center")
   const allowedApps = useAuthStore((s) => s.authUser?.allowed_apps ?? null);
   const isAppAllowed = (id: string) => !Array.isArray(allowedApps) || allowedApps.includes(id);
-  const planModeAllowed = !Array.isArray(allowedApps) || allowedApps.includes('plan_mode');
+  const planModeAllowed = !compact && (!Array.isArray(allowedApps) || allowedApps.includes('plan_mode'));
   // Skill list (for the skills submenu of the "+" menu)
   const skills = useCatalogStore((s) => s.catalog.skills);
   // Enabled MCP servers are user-facing "connectors" in the composer.
@@ -53,9 +60,13 @@ export function useComposerState({
   const sending = storeSending;
   const draftKey = chatDraftKey(currentChatId);
   const visibleKey = useComposerStore(s => s.activeKey);
+  const hasScope = useComposerStore(s => !!s.scopes[draftKey]);
   useLayoutEffect(() => {
+    // Only the main composer is "the" active draft (file drops, app actions target it); a
+    // compact composer just makes sure its own draft scope exists.
+    if (compact) { if (!hasScope) useComposerStore.getState().ensure(draftKey); return; }
     if (visibleKey !== draftKey) useComposerStore.getState().activate(draftKey);
-  }, [draftKey, visibleKey]);
+  }, [compact, draftKey, visibleKey, hasScope]);
   const {
     input, setInput, quotedFollowUp, setQuotedFollowUp,
     activeSkill, setActiveSkill, activePlugin, setActivePlugin,
@@ -65,14 +76,14 @@ export function useComposerState({
   } = useComposerDraft(draftKey);
   const { promptHubOpen, setPromptHubOpen } = useUIStore();
   const isCE = useEditionStore((s) => s.edition === 'ce');
-  const _currentChat = currentChat();
-  const workflowModeOn = resolveWorkflowModeActive(_currentChat);
+  const _currentChat = chatRecord;
+  const workflowModeOn = !compact && resolveWorkflowModeActive(_currentChat);
   const isSiteChat = !!_currentChat?.siteChat;
   // Whether the "autonomous loop" entry is shown: normal chat (not plan/project page)
   // + has the loop capability bit + has lab permission. When eligible it no longer occupies
   // the toolbar but is tucked into the "+" attachment menu, visible to lab users only.
   const showLoopEntry =
-    !planMode && loopCapEnabled !== false && labEnabled !== false;
+    !compact && !planMode && loopCapEnabled !== false && labEnabled !== false;
   // 当前部署能否读图：主模型原生多模态，或后台配了「图像理解（视觉桥）」角色。
   // 未加载完成时按 true 处理，避免首屏闪出一句「不识图」又立刻收回。
   const canReadImage = useModelCapabilitiesStore(
@@ -97,7 +108,7 @@ export function useComposerState({
   // 壳选完把路径以 hugagent:local-folder 事件回抛到页面；这里建项目、刷新列表并
   // 文件夹菜单创建项目后，绑定当前统一会话。
   useEffect(() => {
-    if (!isDesktopShell || !localCapable) return;
+    if (compact || !isDesktopShell || !localCapable) return;
     const onFolder = (e: Event) => {
       const path = (e as CustomEvent<string>).detail;
       if (!path) return;
@@ -114,7 +125,7 @@ export function useComposerState({
     };
     window.addEventListener('hugagent:local-folder', onFolder as EventListener);
     return () => window.removeEventListener('hugagent:local-folder', onFolder as EventListener);
-  }, [isDesktopShell, localCapable]);
+  }, [compact, isDesktopShell, localCapable]);
 
   const commandProjectId = _currentChat?.projectId;
   const [loadedCommandProject, setLoadedCommandProject] = useState<ProjectDetail | null>(null);
@@ -137,7 +148,7 @@ export function useComposerState({
     hasCapability: !!(activeSkill || activePlugin || activeConnector || activeMention
       || _currentChat?.agentId),
     specialMode: !!(planMode || workflowModeOn || loopMode),
-  });
+  }) && !compact;
 
   // ── Project binding (toolbar "Project" selector dropdown, to the right of the Prompt Hub) ──
   const boundProjectId = _currentChat?.projectId;
@@ -171,6 +182,7 @@ export function useComposerState({
 
 
   return {
+    compact, isCurrentChat,
     draftKey,
     input, setInput, quotedFollowUp, setQuotedFollowUp, activeSkill, setActiveSkill,
     activePlugin, setActivePlugin, activeConnector, setActiveConnector, activeMention,

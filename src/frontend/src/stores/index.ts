@@ -16,3 +16,4 @@ export { usePluginStore } from './pluginStore';
 export { usePluginUiStore } from './pluginUiStore';
 export { useChatModeStore } from './chatModeStore';
 export { useSidebarOrderStore } from './sidebarOrderStore';
+export { useSideChatStore } from './sideChatStore';

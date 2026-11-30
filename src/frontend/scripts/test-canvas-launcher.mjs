@@ -4,7 +4,9 @@ import {chromium} from 'playwright';
 import {mkdir, readFile} from 'node:fs/promises';
 const output='node_modules/.tmp/canvas-launcher';
 await mkdir(output,{recursive:true});
-await build({stdin:{contents:
+// The lazily loaded side chat tab pulls a composer whose voice capture imports its worklet with `?url`.
+const assetUrl={name:'asset-url',setup(b){b.onResolve({filter:/[?]url$/},args=>({path:args.path,namespace:'asset-url'}));b.onLoad({filter:/.*/,namespace:'asset-url'},()=>({contents:'export default "/mock-worklet.js"',loader:'js'}));}};
+await build({plugins:[assetUrl],stdin:{contents:
 "import React from 'react';import {createRoot} from 'react-dom/client';import {RightSidebarPanel} from './src/components/canvas/RightSidebarPanel';import {useCanvasStore} from './src/stores/canvasStore';import './src/styles/variables.css';import './src/styles/canvas.css';import {useCanvasLauncherStore} from './src/components/canvas/canvasLauncherStore';window.launcherStore=useCanvasLauncherStore;window.canvasStore=useCanvasStore;useCanvasStore.getState().openCanvas({file_id:'fixture',name:'示例.txt',url:'/files/fixture'});createRoot(document.getElementById('root')).render(<React.StrictMode><RightSidebarPanel/></React.StrictMode>);",
 resolveDir:process.cwd(),loader:'tsx'},bundle:true,jsx:'automatic',format:'esm',define:{'import.meta.env':'{}'},loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},outfile:output+'/fixture.js'});
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});

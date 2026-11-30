@@ -1,3 +1,4 @@
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useMemo } from 'react';
 import { useComposerDraft, chatDraftKey } from '../../stores/composerStore';
 import { useChatStore, useModelCapabilitiesStore } from '../../stores';
@@ -28,13 +29,13 @@ export const CONTEXT_CATEGORIES: Array<{ key: keyof ContextBreakdown; label: str
 
 /** Context usage of the current chat, shared by the composer gauge and the run monitor. */
 export function useContextUsageView(draftKey?: string) {
-  const currentChatId = useChatStore((s) => s.currentChatId);
-  const messages = useChatStore((s) => (s.currentChatId ? s.store.chats[s.currentChatId]?.messages : undefined));
+  const currentChatId = useConversationChatId();
+  const messages = useChatStore((s) => (currentChatId ? s.store.chats[currentChatId]?.messages : undefined));
   const compaction = useChatStore((s) => (
-    s.currentChatId ? s.contextCompactions[s.currentChatId] : undefined
+    currentChatId ? s.contextCompactions[currentChatId] : undefined
   ));
   const contextUsage = useChatStore((s) => (
-    s.currentChatId ? s.contextUsages[s.currentChatId] : undefined
+    currentChatId ? s.contextUsages[currentChatId] : undefined
   ));
   const { input: draft, uploadedFiles, importedSpaceFiles } = useComposerDraft(draftKey ?? chatDraftKey(currentChatId));
 

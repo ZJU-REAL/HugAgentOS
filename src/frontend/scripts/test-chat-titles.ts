@@ -24,7 +24,7 @@ globalThis.fetch = async input => {
 };
 const sender = createStreamSend({effectiveApiUrl: '/api', abortControllersRef: {current: new Map()},
   followUpAbortRef: {current: new Map()}, generateSummary: id => syncConversationTitle('/api', id),
-  generateClassification: async () => {}, settleQueuedMessageAfterRun: () => {},
+  settleQueuedMessageAfterRun: () => {},
   processChatStreamWithHandoffRecovery: (response, id, options) => processChatStream(response, {chatId: id, ...options}),
 });
 const sending = sender.send('请分析本季度销售数据');

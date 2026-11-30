@@ -5,7 +5,7 @@ from core.infra.time import utc_now
 import uuid
 
 from features.automation import scheduling
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.orm import Session
 
 from features.automation.models import ScheduledTask, ScheduledTaskRun
@@ -248,8 +248,9 @@ class AutomationService:
             if (row.extra_data or {}).get("automation_task_id") == task_id
         )
         if chat_ids:
+            # Side chats opened on these chats go with them (as ``ChatSessionRepository.soft_delete`` does).
             self.db.query(ChatSession).filter(
-                ChatSession.chat_id.in_(chat_ids),
+                or_(ChatSession.chat_id.in_(chat_ids), ChatSession.parent_chat_id.in_(chat_ids)),
                 ChatSession.user_id == user_id,
                 ChatSession.deleted_at.is_(None),
             ).update({ChatSession.deleted_at: utc_now()}, synchronize_session=False)

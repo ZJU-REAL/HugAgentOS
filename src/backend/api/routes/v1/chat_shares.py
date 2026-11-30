@@ -321,6 +321,10 @@ async def create_chat_share(
 
     按 expiry_option（3d/15d/3m/permanent）设置有效期，记录创建者并写入其分享历史。需登录。
     """
+    from core.db.reserved_chats import side_chat
+
+    if side_chat(request.chat_id):
+        raise BadRequestError("侧边对话不能分享，请在原对话中分享")
     now = utc_now()
     expires_at, ttl_seconds = _resolve_expiry(request.expiry_option, now)
     share_id = secrets.token_urlsafe(18)

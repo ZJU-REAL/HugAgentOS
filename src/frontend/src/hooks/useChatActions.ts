@@ -1,3 +1,4 @@
+import { isSideChat } from '../utils/sideChat';
 import { syncConversationTitle } from './chatTitle';
 import { useShallow } from 'zustand/react/shallow';
 import { message } from 'antd';
@@ -5,7 +6,6 @@ import { t } from '../i18n';
 import { authFetch } from '../api';
 import { buildHistorySegments } from '../utils/segments';
 import { triggerPdfDownload, toSafeFileName } from '../utils/export';
-import { SUMMARY_MAX_ROUNDS } from '../utils/constants';
 import { formatDateKey, parseServerTime } from '../utils/date';
 import { useChatStore, useCatalogStore, useUIStore, useAutomationChatStore } from '../stores';
 import { usePageConfigStore } from '../stores/pageConfigStore';
@@ -76,9 +76,8 @@ export function useChatActions(effectiveApiUrl: string) {
       if (patch.title !== undefined) backendPatch.title = patch.title;
       if (patch.pinned !== undefined) backendPatch.pinned = patch.pinned;
       if (patch.favorite !== undefined) backendPatch.favorite = patch.favorite;
-      if (patch.businessTopic !== undefined || patch.titleManuallySet !== undefined) {
+      if (patch.titleManuallySet !== undefined) {
         backendPatch.metadata = {
-          businessTopic: patch.businessTopic ?? latestChat?.businessTopic ?? '综合咨询',
           ...(latestChat?.agentId ? { agent_id: latestChat.agentId } : {}),
           ...(latestChat?.agentName ? { agent_name: latestChat.agentName } : {}),
           ...(latestChat?.planChat ? { plan_chat: true } : {}),
@@ -269,33 +268,10 @@ export function useChatActions(effectiveApiUrl: string) {
     return payload?.data as { share_id: string; preview_url: string; expires_at?: string | null; expiry_option: '3d' | '15d' | '3m' | 'permanent' };
   }
 
+  // Side chats are hidden: no generated title, no business-topic classification.
   function generateSummary(chatId: string) {
+    if (isSideChat(chatId)) return Promise.resolve();
     return syncConversationTitle(effectiveApiUrl, chatId);
-  }
-
-  async function generateClassification(chatId: string) {
-    const chat = chats()[chatId];
-    if (!chat || !effectiveApiUrl) return;
-    const userMessages = chat.messages.filter(m => m.role === 'user');
-    const assistantMessages = chat.messages.filter(m => m.role === 'assistant');
-    if (userMessages.length === 0 || assistantMessages.length === 0) return;
-    const exchangeCount = Math.min(userMessages.length, assistantMessages.length);
-    if (exchangeCount > SUMMARY_MAX_ROUNDS) return;
-
-    try {
-      const response = await authFetch(`${effectiveApiUrl}/v1/classify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: chat.messages.map(m => ({ role: m.role, content: m.content })) })
-      });
-      if (!response.ok) return;
-      const data = await response.json();
-      if (data?.data?.enabled === false) return;
-      const topic = data?.data?.topic;
-      if (topic) patchChat(chatId, { businessTopic: topic });
-    } catch (error) {
-      console.warn('Failed to classify conversation:', error);
-    }
   }
 
   return {
@@ -310,6 +286,5 @@ export function useChatActions(effectiveApiUrl: string) {
     exportChatRecord,
     createChatShare,
     generateSummary,
-    generateClassification,
   };
 }

@@ -95,11 +95,11 @@ async def apply_reasoning_hooks(adapter, agent, input_kwargs, plain, restore_con
 
 async def finish_context_hooks(adapter, agent, output, plain):
     from core.harness.hooks import HookStage
-    from core.llm.runtime.workspace import get_pinned_file_ids
+    from core.llm.runtime.workspace import agent_pinned, get_pinned_file_ids
     result = await adapter._stage(HookStage.BEFORE_FINISH, agent, operation_name="agent_reply",
         data={"output": plain(output), "metadata": {},
               "identity": {"chat_id": getattr(agent.state, "chat_id", None), "user_id": getattr(agent.state, "user_id", None)},
-              "runtime": {"pinned_file_ids": list(get_pinned_file_ids()),
+              "runtime": {"pinned_file_ids": list(get_pinned_file_ids()), "agent_pinned": agent_pinned(),
                           "finish_pins_completed": getattr(adapter, "finish_pins_completed", False)}})
     if result.data.get("continue_run"):
         return True

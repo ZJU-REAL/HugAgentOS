@@ -262,6 +262,7 @@ def register_pin_to_workspace(
                     mime_type=item.get("mime_type"),
                     size=item.get("size"),
                     url=item.get("url"),
+                    by_agent=True,
                 )
 
         result: Dict[str, Any] = {
