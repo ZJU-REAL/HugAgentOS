@@ -1,7 +1,8 @@
 """Deterministic source selection and explicit content budgets."""
 
+from collections.abc import Sequence
 from datetime import datetime, timezone
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from urllib.parse import urlsplit, urlunsplit
 
 SUMMARY_CHARS = 2000
@@ -22,17 +23,27 @@ def url_key(url: str) -> str | None:
         port = parsed.port
         if port and (parsed.scheme.lower(), port) not in {("http", 80), ("https", 443)}:
             host += f":{port}"
-        return urlunsplit((parsed.scheme.lower(), host, parsed.path, parsed.query, parsed.fragment))
+        # Sites often index the same page over both schemes; the kept source keeps its own URL.
+        return urlunsplit(("https", host, parsed.path, parsed.query, parsed.fragment))
     except ValueError:
         return None
 
 
-def merge_sources(batches: list[dict], limit: int) -> dict:
+def merge_sources(
+    batches: Sequence[dict], limit: int, priority_batches: Sequence[dict] = ()
+) -> dict:
+    """Round-robin by query; every priority-site row is taken before any unrestricted row.
+
+    ``priority_batches[i]`` and ``batches[i]`` answer the same query ``i``.
+    """
     selected: dict[str, dict] = {}
     seen: set[str] = set()
     invalid = 0
     retrieved_at = datetime.now(timezone.utc).isoformat()
-    for row in zip_longest(*(batch["results"] for batch in batches)):
+    priority_rows = zip_longest(*(batch["results"] for batch in priority_batches))
+    rows = zip_longest(*(batch["results"] for batch in batches))
+    tiers = chain(((True, row) for row in priority_rows), ((False, row) for row in rows))
+    for priority, row in tiers:
         for index, item in enumerate(row):
             if item is None:
                 continue
@@ -65,6 +76,7 @@ def merge_sources(batches: list[dict], limit: int) -> dict:
             if len(selected) < limit:
                 selected[key] = {
                     **item,
+                    **({"priority_site": True} if priority else {}),
                     "matched_queries": [index],
                     "retrieved_at": retrieved_at,
                     "content_truncated": False,
@@ -82,7 +94,7 @@ def merge_sources(batches: list[dict], limit: int) -> dict:
             source["content_truncated"] |= len(kept) < len(value)
             remaining -= len(kept)
         source["matched_queries"].sort()
-    upstream = [batch.get("upstream_truncated") for batch in batches]
+    upstream = [batch.get("upstream_truncated") for batch in chain(priority_batches, batches)]
     return {
         "results": sources,
         "results_limited": len(seen) > len(sources),

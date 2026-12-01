@@ -9,10 +9,15 @@ export function requestChatRerun(
   signal: AbortSignal,
   newContent?: string,
 ): Promise<Response> {
-  const { chatMode } = useChatStore.getState();
+  const state = useChatStore.getState();
+  // Same rule as a send: the global pickers belong to the chat on screen; any other chat
+  // (a side chat beside it) reruns with what its own record says.
+  const isCurrent = chatId === state.currentChatId;
+  const record = state.store.chats[chatId];
+  const chatMode = isCurrent ? state.chatMode : record?.thinkingEffort ?? state.chatMode;
   const caps = useModelCapabilitiesStore.getState();
   const modeStore = useChatModeStore.getState();
-  const modeSlug = modeStore.effectiveSlug(useChatStore.getState().modeSlug);
+  const modeSlug = modeStore.effectiveSlug(isCurrent ? state.modeSlug : record?.modeSlug ?? 'standard');
   const mode = modeStore.modeOf(modeSlug);
   return authFetch(`${getApiUrl()}/v1/chats/${encodeURIComponent(chatId)}/${newContent === undefined ? 'regenerate' : 'edit'}`, {
     method: 'POST',

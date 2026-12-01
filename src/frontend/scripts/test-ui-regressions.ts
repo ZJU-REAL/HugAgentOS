@@ -63,7 +63,7 @@ import type { ChatItem, ChatMessage } from '../src/types';
 {
   const chat = (over: Partial<ChatItem>): ChatItem => ({
     id: 'c', title: '编辑站点：官网', createdAt: 0, updatedAt: 0, messages: [],
-    favorite: false, pinned: false, businessTopic: '综合咨询', ...over,
+    favorite: false, pinned: false, ...over,
   });
   const msg: ChatMessage = { role: 'user', uid: 'm1', content: 'hi', ts: 1 };
 
@@ -128,7 +128,7 @@ import type { ChatItem, ChatMessage } from '../src/types';
   const { mergeChatStores, registerUnboundProject } = await import('../src/storage');
   const chat = (over: Partial<ChatItem>): ChatItem => ({
     id: 'c1', title: '新对话', createdAt: 0, updatedAt: 0, messages: [],
-    favorite: false, pinned: false, businessTopic: '综合咨询', ...over,
+    favorite: false, pinned: false, ...over,
   });
 
   // A 窗口删掉项目 p1（解绑不改 updatedAt）；B 窗口内存里还留着旧绑定。
@@ -322,9 +322,12 @@ import type { ChatItem, ChatMessage } from '../src/types';
     /onViewportMount=\{state.handleContentRef\}/,
     '滚动容器必须通过回调 ref 交给 state，元素出现后依赖它的 effect 才会重跑',
   );
+  // The message list + viewport moved into ConversationView; ChatArea hands it the mount callback.
   const chatAreaSource = readFileSync('src/components/chat/ChatArea.tsx', 'utf8');
-  assert.match(chatAreaSource, /className="jx-chatViewport" ref=\{mountViewport\}/, '真实聊天滚动容器必须提供挂载回调');
-  assert.match(chatAreaSource, /onViewportMount\?\.\(element\)/, '滚动容器挂载必须传递给父级状态');
+  assert.match(chatAreaSource, /onViewportMount=\{onViewportMount\}/, '主对话必须把滚动容器的挂载回调交给 ConversationView');
+  const conversationSource = readFileSync('src/components/chat/ConversationView.tsx', 'utf8');
+  assert.match(conversationSource, /className="jx-chatViewport" ref=\{mountViewport\}/, '真实聊天滚动容器必须提供挂载回调');
+  assert.match(conversationSource, /onViewportMount\?\.\(element\)/, '滚动容器挂载必须传递给父级状态');
   for (const dep of [
     /content\.addEventListener\('wheel'[\s\S]{0,900}?\}, \[contentEl\]\);/,
     /new ResizeObserver\([\s\S]{0,600}?\}, \[chatSurface, currentChatId, hasMessages, contentEl\]\);/,

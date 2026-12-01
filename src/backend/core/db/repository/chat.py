@@ -136,7 +136,12 @@ class ChatSessionRepository:
         if not session:
             return False
 
-        session.deleted_at = utc_now()
+        now = utc_now()
+        session.deleted_at = now
+        # Side chats go with their parent (``core.chat.side_chats``).
+        self.db.query(ChatSession).filter(
+            ChatSession.parent_chat_id == chat_id, ChatSession.deleted_at.is_(None)
+        ).update({ChatSession.deleted_at: now}, synchronize_session=False)
         self.db.commit()
         return True
 

@@ -160,7 +160,6 @@ export interface ChatItem {
   messages: ChatMessage[];
   favorite?: boolean;
   pinned?: boolean;
-  businessTopic?: string;
   /** 用户手动重命名过：自动摘要标题不再覆盖；随会话 metadata.title_manually_set 持久化 */
   titleManuallySet?: boolean;
   /** Sub-agent binding (set when chat is started from a sub-agent) */

@@ -1,8 +1,10 @@
 """Provider wire formats. Language filtering is deliberately absent."""
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 from .models import SearchRequest
 
@@ -21,10 +23,42 @@ DEEPSEEK_QUERY_CHARS = 128
 DEEPSEEK_NEWS_DAYS = 30
 # rerank_score is 0–3 (>= 1.5 is "high quality"); only clearly irrelevant rows are dropped.
 DEEPSEEK_MIN_RERANK_SCORE = 0.5
+# Baidu accepts 100 sites and Tavily 300; a short list keeps the restricted pass meaningful.
+MAX_PRIORITY_SITES = 20
+_SITE_SEPARATORS = re.compile(r"[\s,，;；、]+")
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HOST = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})+$")
 
 
 class QueryTooLong(ValueError):
     pass
+
+
+def parse_priority_sites(raw: str) -> tuple[str, ...]:
+    """Reduce admin input (domains or full URLs) to distinct hosts, skipping invalid entries."""
+    sites: list[str] = []
+    for entry in _SITE_SEPARATORS.split(raw):
+        try:
+            host = urlsplit(entry if "://" in entry else f"//{entry}").hostname or ""
+        except ValueError:
+            continue
+        host = host.rstrip(".")
+        if _HOST.match(host) and host not in sites:
+            sites.append(host)
+    return tuple(sites[:MAX_PRIORITY_SITES])
+
+
+def _deepseek_site_query(query: str, sites: tuple[str, ...], suffix: str) -> str:
+    """Append as many ``site:`` clauses as the 128-character limit allows."""
+    fitted = ""
+    for site in sites:
+        clause = f"{fitted} OR site:{site}" if fitted else f"site:{site}"
+        if len(f"{query} {clause}{suffix}") > DEEPSEEK_QUERY_CHARS:
+            break
+        fitted = clause
+    if not fitted:
+        raise QueryTooLong("No priority site fits within the DeepSeek query limit")
+    return f"{query} {fitted}{suffix}"
 
 
 @dataclass(frozen=True)
@@ -36,25 +70,27 @@ class ProviderConfig:
 
 
 def build_request(
-    config: ProviderConfig, query: str, options: SearchRequest
+    config: ProviderConfig, query: str, options: SearchRequest, sites: tuple[str, ...] = ()
 ) -> tuple[str, dict, dict]:
+    """Build one provider request; non-empty ``sites`` restricts results to those hosts."""
     headers = {"Content-Type": "application/json"}
     if config.engine == "baidu":
         headers["X-Appbuilder-Authorization"] = f"Bearer {config.api_key}"
-        return (
-            BAIDU_SEARCH_URL,
-            headers,
-            {
-                "messages": [{"content": query, "role": "user"}],
-                "search_source": "baidu_search_v2",
-                "resource_type_filter": [{"type": "web", "top_k": options.max_results}],
-            },
-        )
+        payload = {
+            "messages": [{"content": query, "role": "user"}],
+            "search_source": "baidu_search_v2",
+            "resource_type_filter": [{"type": "web", "top_k": options.max_results}],
+        }
+        if sites:
+            payload["search_filter"] = {"match": {"site": list(sites)}}
+        return BAIDU_SEARCH_URL, headers, payload
     headers["Authorization"] = f"Bearer {config.api_key}"
     if config.engine == "deepseek":
+        suffix = ""
         if options.topic == "news":
             since = datetime.now(timezone.utc).date() - timedelta(days=DEEPSEEK_NEWS_DAYS)
-            query = f"{query} after:{since.isoformat()}"
+            suffix = f" after:{since.isoformat()}"
+        query = _deepseek_site_query(query, sites, suffix) if sites else f"{query}{suffix}"
         if len(query) > DEEPSEEK_QUERY_CHARS:
             raise QueryTooLong(f"DeepSeek queries are limited to {DEEPSEEK_QUERY_CHARS} characters")
         return (
@@ -68,16 +104,15 @@ def build_request(
             },
         )
     if config.engine == "langsearch":
-        return (
-            LANGSEARCH_SEARCH_URL,
-            headers,
-            {
-                "query": query,
-                "freshness": "noLimit",
-                "summary": True,
-                "count": options.max_results,
-            },
-        )
+        payload = {
+            "query": query,
+            "freshness": "noLimit",
+            "summary": True,
+            "count": options.max_results,
+        }
+        if sites:
+            payload["includeDomains"] = list(sites)
+        return LANGSEARCH_SEARCH_URL, headers, payload
     payload = {
         "query": query,
         "max_results": options.max_results,
@@ -88,6 +123,9 @@ def build_request(
     }
     if config.country and options.topic == "general":
         payload["country"] = config.country
+    if sites:
+        # Default include_domains_mode is "restrict"; the unrestricted pass supplies the rest.
+        payload["include_domains"] = list(sites)
     return TAVILY_SEARCH_URL, headers, payload
 
 

@@ -11,7 +11,7 @@ def test_update_session_merges_mode_flags_into_extra_data(db_session):
         "user_code_exec",
         "代码执行测试",
         extra_data={
-            "businessTopic": "综合咨询",
+            "model_name": "旧模型",
             "code_exec_chat": True,
             "plan_chat": True,
             "agent_id": "agent_demo",
@@ -22,11 +22,11 @@ def test_update_session_merges_mode_flags_into_extra_data(db_session):
     updated = chat_service.update_session(
         session.chat_id,
         "user_code_exec",
-        {"extra_data": {"businessTopic": "产业分析"}},
+        {"extra_data": {"model_name": "新模型"}},
     )
 
     assert updated is not None
-    assert updated.extra_data["businessTopic"] == "产业分析"
+    assert updated.extra_data["model_name"] == "新模型"
     assert updated.extra_data["code_exec_chat"] is True
     assert updated.extra_data["plan_chat"] is True
     assert updated.extra_data["agent_id"] == "agent_demo"
@@ -49,12 +49,12 @@ def test_update_session_still_updates_scalar_fields(db_session):
         {
             "title": "新标题",
             "favorite": True,
-            "extra_data": {"businessTopic": "运行调试"},
+            "extra_data": {"model_name": "调试模型"},
         },
     )
 
     assert updated is not None
     assert updated.title == "新标题"
     assert updated.favorite is True
-    assert updated.extra_data["businessTopic"] == "运行调试"
+    assert updated.extra_data["model_name"] == "调试模型"
     assert updated.extra_data["code_exec_chat"] is True

@@ -1,3 +1,4 @@
+import { isSideChat } from '../../utils/sideChat';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
@@ -36,11 +37,13 @@ interface MessageBubbleProps {
 export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, send, exportChatRecord, regenerate, editAndResend }: MessageBubbleProps) {
   const publicChat = usePublicChat();
   const { ref: contentRef, toolbar: selectionMenu } = useMessageSelection(m, currentChatId);
-  const shareSelectionMode = useChatStore((s) => s.shareSelectionMode);
+  // Share selection belongs to the main conversation; a side chat beside it never shows the checkboxes.
+  const shareSelectionMode = useChatStore((s) => s.shareSelectionMode) && !isSideChat(currentChatId);
   const selectedShareMessageUids = useChatStore((s) => s.selectedShareMessageUids);
   const toggleShareMessageUid = useChatStore((s) => s.toggleShareMessageUid);
   const shareSelected = selectedShareMessageUids.has(m.uid);
-  const sending = useChatStore((s) => s.sending);
+  // This bubble's own conversation: a side chat streams independently of the main chat.
+  const sending = useChatStore((s) => s.sendingChatIds.has(currentChatId));
   const inherited = isForkedHistory(m);
   const [isFresh] = useState(() => hasMessageEntrance(m.uid));
   useEffect(() => { completeMessageEntrance(m.uid); }, [m.uid]);
@@ -48,7 +51,8 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
   const toolMessageIdentity = useMemo<ToolMessageIdentity>(
     () => ({
       chatId: currentChatId, messageId: m.messageId, messageUid: m.uid, readOnly: inherited,
-      ...(canRerun ? {
+      // The mode picker belongs to the main chat; a side chat cannot switch it from a card.
+      ...(canRerun && !isSideChat(currentChatId) ? {
         rerunWithMode: (modeSlug: string) => {
           // 先把模式位落到这段对话上（重答请求读的就是它），再按原有链路重答这一轮。
           useChatStore.getState().setModeSlug(modeSlug);

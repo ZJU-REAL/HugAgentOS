@@ -49,6 +49,8 @@ interface ComposerState {
   scopes: Record<string, string>;
   drafts: Record<string, ComposerDraft>;
   activate: (key: string, initial?: Partial<ComposerDraft>) => void;
+  /** Create the draft scope if missing without making it the main composer (a side chat's composer). */
+  ensure: (key: string, initial?: Partial<ComposerDraft>) => void;
   resetForUser: (userId: string | null) => void;
   remove: (key: string) => void;
   transfer: (from: string, to: string) => void;
@@ -59,6 +61,12 @@ export const useComposerStore = create<ComposerState>((set, get) => ({
     if (s.scopes[key]) return { activeKey: key };
     const ownerId = String(++nextDraftId);
     return { activeKey: key, scopes: { ...s.scopes, [key]: ownerId },
+      drafts: { ...s.drafts, [ownerId]: { ...emptyDraft(), ...initial } } };
+  }),
+  ensure: (key, initial) => set(s => {
+    if (s.scopes[key]) return s;
+    const ownerId = String(++nextDraftId);
+    return { scopes: { ...s.scopes, [key]: ownerId },
       drafts: { ...s.drafts, [ownerId]: { ...emptyDraft(), ...initial } } };
   }),
   resetForUser: userId => {

@@ -97,6 +97,11 @@ def _ensure_plan_session(
     """
     if not chat_id:
         return None
+    from core.db.reserved_chats import side_chat
+
+    # Side chats are created only through their own endpoint (they need ``side_of``).
+    if side_chat(chat_id):
+        return None
     try:
         svc = ChatService(db)
         svc.ensure_session(

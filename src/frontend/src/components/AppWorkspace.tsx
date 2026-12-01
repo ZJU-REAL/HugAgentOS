@@ -33,7 +33,6 @@ import { t } from '../i18n';
 import { useProjectStore } from '../stores/projectStore';
 import { useRunMonitorStore } from '../stores/runMonitorStore';
 import { resolvePlanModeActive } from '../utils/chatMode';
-import { TOPIC_TAG_COLORS } from '../utils/constants';
 import { RightSidebarPanel } from './canvas';
 import { RunMonitorGlyph, RunMonitorRail } from './monitor';
 import { PromptHubPanel } from './chat';
@@ -64,7 +63,6 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
       title: current.title,
       projectId: current.projectId,
       agentName: current.agentName,
-      businessTopic: current.businessTopic,
       planModeActive: resolvePlanModeActive(current),
       hasMessages: current.messages.length > 0,
     };
@@ -221,9 +219,6 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
                 closes plan mode the header must stop claiming the chat is still in it. */}
               {chat?.planModeActive && (
                 <Tag className="jx-headerTopicTag" color="blue">{t('计划模式')}</Tag>
-              )}
-              {chat?.businessTopic && (
-                <Tag className="jx-headerTopicTag" color={TOPIC_TAG_COLORS[chat.businessTopic] || 'default'}>{chat.businessTopic}</Tag>
               )}
               <button
                 type="button"

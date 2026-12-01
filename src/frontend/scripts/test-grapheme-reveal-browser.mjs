@@ -32,10 +32,12 @@ function Fixture(){
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `;
-const result=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,
- format:'esm',jsx:'automatic',outfile:'fixture.js',define:{'import.meta.env':'{}'},loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-const js=result.outputFiles.find(f=>f.path.endsWith('.js')).text;
-const css=result.outputFiles.find(f=>f.path.endsWith('.css'))?.text||'';
+// splitting keeps dynamic imports as real ES modules. A single-file bundle
+// wraps them in esbuild's async init helpers, and the i18n top-level await
+// then deadlocks on the import cycle through the API client.
+const result=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,splitting:true,
+ format:'esm',jsx:'automatic',outdir:'fixture-out',entryNames:'fixture',define:{'import.meta.env':'{}'},loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
+const assets=new Map(result.outputFiles.map(f=>['/'+f.path.split('/').pop(),f.text]));
 let stream;
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://localhost');
@@ -47,8 +49,7 @@ const server=createServer(async(req,res)=>{
   let body='';for await(const chunk of req)body+=chunk;
   stream.write('data: '+body+'\n\n');res.end('ok');return;
  }
- if(url.pathname==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js);return;}
- if(url.pathname==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css);return;}
+ if(assets.has(url.pathname)){res.setHeader('Content-Type',url.pathname.endsWith('.css')?'text/css':'text/javascript');res.end(assets.get(url.pathname));return;}
  if(url.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:20000,data:[]}));return;}
  res.setHeader('Content-Type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>');
 });
@@ -149,6 +150,7 @@ try{
  console.log('PASS bounded burst, terminal flush, compact DOM and history');
  await page.close();
 
+ const emit=(p,data)=>p.request.post(url+'/emit',{data});
  const start=async(reducedMotion='no-preference')=>{
   const p=await browser.newPage({reducedMotion});
   p.on('pageerror',e=>errors.push(e.message));
@@ -178,6 +180,54 @@ try{
  assert.equal(await diagram.locator('.jx-mermaid .jx-grapheme').count(),0);
  await diagram.close();
  console.log('PASS deferred Mermaid chart rendering');
+
+ // A network chunk can end inside a citation marker that opens a list item.
+ // The half-written marker must never be shown as text, and the finished
+ // marker must not inherit the text container that sat at the same position.
+ const leading=await start();
+ await emit(leading,{type:'meta',citations:[{id:'e1',title:'镇海通知',snippet:'证据正文',url:'https://example.com',source_type:'internet'}]});
+ const settled=async marker=>{
+  await leading.waitForFunction(marker=>document.querySelector('.jx-msgText')?.textContent.includes(marker),marker);
+  await leading.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  return leading.locator('.jx-msgText').evaluate(el=>el.textContent);
+ };
+ await emit(leading,{type:'content',delta:'调整内容\n\n- [镇海区'});
+ assert.ok(!(await settled('调整内容')).includes('[镇海区'),'an unclosed bracket at the stream tail is withheld');
+ await emit(leading,{type:'content',delta:'多所初中]('});
+ await emit(leading,{type:'content',delta:'\n\n第二段'});
+ const unclosed=await settled('第二段');
+ assert.ok(unclosed.includes('[镇海区多所初中]('),'a bracket that never closes is released once the line ends');
+ await emit(leading,{type:'content_replace',content:'调整内容\n\n- [镇海区'});
+ await settled('调整内容');
+ await emit(leading,{type:'content',delta:'多所初中]('});
+ await leading.waitForTimeout(150);
+ await emit(leading,{type:'content',delta:'cite:e1)向家长发出通知'});
+ await settled('向家长发出通知');
+ await leading.locator('.jx-msgText li .jx-citeRef').waitFor();
+ const item=await leading.locator('.jx-msgText li').evaluate(li=>({
+  text:li.textContent,
+  strayText:[...li.querySelectorAll('[data-jxcit]')].map(el=>[...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('')).join(''),
+ }));
+ assert.ok(!item.text.includes('['),'no half-written marker text remains in the list item: '+item.text);
+ assert.equal(item.strayText,'','citation placeholder holds only the citation chip');
+ await emit(leading,'[DONE]');
+ await leading.locator('.jx-bubble.streaming').waitFor({state:'hidden'});
+ await leading.close();
+ console.log('PASS citation marker split across frames at the start of a list item');
+
+ // A fence whose language arrives in a later frame first renders as a plain
+ // code block at the same position as the chart placeholder.
+ const lateLang=await start();
+ await emit(lateLang,{type:'content',delta:'\x60\x60\x60'});
+ await lateLang.locator('.jx-msgText .jx-mdCode').waitFor();
+ await emit(lateLang,{type:'content',delta:'mermaid\ngraph LR; A-->B\n\x60\x60\x60'});
+ await lateLang.locator('.jx-mermaid').waitFor();
+ assert.equal(await lateLang.locator('.jx-mermaid .jx-mdCode, .jx-mermaid pre').count(),0,'chart placeholder does not keep the earlier code block');
+ await emit(lateLang,'[DONE]');
+ await lateLang.locator('.jx-mermaid svg.flowchart').waitFor({timeout:30000});
+ assert.equal(await lateLang.locator('.jx-mermaid pre').count(),0);
+ await lateLang.close();
+ console.log('PASS Mermaid fence whose language arrives in a later frame');
  const restored=await start();
  await restored.request.post(url+'/emit',{data:{type:'run_snapshot',event_offset:10,state:{
   run_id:'restore-run',message_id:'restore-message',started_at:1,event_offset:10,terminal:false,signals:{},

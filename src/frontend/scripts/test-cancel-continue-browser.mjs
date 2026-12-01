@@ -21,7 +21,7 @@ import './src/styles/variables.css';
 const base=${JSON.stringify(baseUrl)};
 const initial=useChatStore.getState().store;
 useChatStore.setState({store:{...initial,chats:{'chat-1':{id:'chat-1',title:'Resume',messages:[]}},order:['chat-1']},currentChatId:'chat-1'});
-const following=createStreamFollowing({generateClassification:async()=>{},generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
+const following=createStreamFollowing({generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
 let controller;
 let active;
 let userCancelled=false;

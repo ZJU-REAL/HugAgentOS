@@ -38,6 +38,17 @@ RUNTIME_CHAT_NAMESPACES: tuple[str, ...] = ("pa_chat_task_",)
 BACKGROUND_CHAT_PREFIX = "internal_"
 
 
+# Side chats (``core.chat.side_chats``): hidden child conversations opened from a passage
+# of an ordinary chat. Like background run chats they stay reachable by id through normal
+# owner access (messages, stream, delete), but no ordinary listing shows them; their
+# parent lists them instead. They are not forkable and not shareable.
+SIDE_CHAT_PREFIX = "side_"
+
+
+def side_chat(chat_id: Optional[str]) -> bool:
+    return str(chat_id or "").startswith(SIDE_CHAT_PREFIX)
+
+
 def runtime_chat(chat_id: Optional[str]) -> bool:
     return str(chat_id or "").startswith(RUNTIME_CHAT_NAMESPACES)
 
@@ -51,8 +62,9 @@ def reserved_chat_owner(chat_id: Optional[str]) -> Optional[str]:
 
 
 def ordinary_chat_filter(chat_id_column):
-    """SQL clause keeping only chats outside every reserved namespace and background run chats."""
-    hidden = (*RESERVED_CHAT_NAMESPACES, BACKGROUND_CHAT_PREFIX)
+    """SQL clause keeping only chats outside every reserved namespace, background run chats
+    and side chats."""
+    hidden = (*RESERVED_CHAT_NAMESPACES, BACKGROUND_CHAT_PREFIX, SIDE_CHAT_PREFIX)
     return and_(*(~chat_id_column.startswith(prefix) for prefix in hidden))
 
 

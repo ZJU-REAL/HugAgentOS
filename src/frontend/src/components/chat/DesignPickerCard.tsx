@@ -1,9 +1,10 @@
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useEffect, useState } from 'react';
 import { Image, message } from 'antd';
 import { AnimatePresence, motion } from 'motion/react';
 import { BgColorsOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { EASE } from '../../utils/motionTokens';
-import { useChatStore, useUIStore } from '../../stores';
+import { useUIStore } from '../../stores';
 import { submitDesignPick } from '../../api';
 import { buildFileUrl } from '../../utils/constants';
 import { t } from '../../i18n';
@@ -17,7 +18,7 @@ import { t } from '../../i18n';
  * (decision: choice/skip) wakes the coroutine, and the agent resumes in place with the chosen option.
  */
 export function DesignPickerCard() {
-  const currentChatId = useChatStore((s) => s.currentChatId);
+  const currentChatId = useConversationChatId();
   const info = useUIStore((s) => s.pendingDesignPick[currentChatId]);
   const setPendingDesignPick = useUIStore((s) => s.setPendingDesignPick);
   const [busy, setBusy] = useState(false);

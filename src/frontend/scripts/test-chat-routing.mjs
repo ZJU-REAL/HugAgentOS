@@ -52,7 +52,6 @@ const { useProjectStore } = await import('./src/stores/projectStore');
 
 const chat = (id, messages) => ({
   id, title: id, createdAt: 1, updatedAt: 1, messages, favorite: false, pinned: false,
-  businessTopic: '综合咨询',
 });
 
 useChatStore.setState({

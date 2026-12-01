@@ -20,7 +20,7 @@ export function ComposerToolbar({ state, editor, options, fileInputRef, showStop
   fileInputRef: InputAreaProps['fileInputRef']; showStopButton: boolean; composerHasContent: boolean; voice?: VoiceInputState;
 }) {
   const { isCE, isAppAllowed, promptHubOpen, setPromptHubOpen, planMode, workflowModeOn,
-    onCloseMode, showLoopEntry, loopMode, setLoopMode, uploadingFiles } = state;
+    onCloseMode, showLoopEntry, loopMode, setLoopMode, uploadingFiles, compact } = state;
   const { forkPending, sendFromComposer } = editor;
   const { abort } = options;
   const toolbarRef = useCompactComposerToolbar();
@@ -31,7 +31,7 @@ export function ComposerToolbar({ state, editor, options, fileInputRef, showStop
           <ComposerAttachmentMenu state={state} editor={editor} options={options} fileInputRef={fileInputRef} />
           {/* 提示词中心：社区版没有这个能力；商业版按 Config「权限配置 → 应用可见范围」
               的 prompt_hub 位放行（allowed_apps 为空 = 不限制，等同全员可见）。 */}
-          {!isCE && isAppAllowed('prompt_hub') && (
+          {!compact && !isCE && isAppAllowed('prompt_hub') && (
             <button
               type="button"
               className={`jx-composerChip jx-promptHubBtn${promptHubOpen ? ' active' : ''}`}
@@ -45,8 +45,9 @@ export function ComposerToolbar({ state, editor, options, fileInputRef, showStop
             </button>
           )}
 
-          <ComposerProjectMenu state={state} />
-          <ApprovalPill />
+          {/* A side chat inherits its parent's project and approval policy; it has no controls of its own. */}
+          {!compact && <ComposerProjectMenu state={state} />}
+          {!compact && <ApprovalPill />}
           {/* Active modes always retain a keyboard-accessible exit. */}
           {planMode && (
             <ComposerModeChip
@@ -81,7 +82,7 @@ export function ComposerToolbar({ state, editor, options, fileInputRef, showStop
         </div>
         <div className="jx-composerPrimary">
           {/* 模型 + 思考强度：两级菜单，收起态一个 chip 同时报出两者 */}
-          <ModelEffortChip />
+          {!compact && <ModelEffortChip />}
 
           {/* Context-usage ring: estimated context-window occupancy for the current conversation */}
           {/* 上下文用量条是装饰性的：它要遍历整轮工具结果算 token，成本随内容涨。

@@ -2,7 +2,13 @@ import { useEffect, useEffectEvent } from 'react';
 import { getPendingConfirm, getPendingUserQuestions, listPendingConfirms, listPendingUserQuestions, mergePendingUserQuestionRecovery } from '../api';
 import { isLocalDraftChat, useAuthStore, useUIStore } from '../stores';
 import type { UserQuestionRequest } from '../types';
-export function useChatRecovery(currentChatId: string, resumeRunIfAny: (id: string) => unknown) {
+/**
+ * Per-conversation recovery, keyed by chat id: re-follow a run the backend still has in
+ * progress, and restore that chat's pending confirmations / questions. The main pane runs
+ * it for the current chat; an open side chat runs it for its own id, so reopening a side
+ * chat that is still generating resumes its live stream.
+ */
+export function useConversationRecovery(currentChatId: string, resumeRunIfAny: (id: string) => unknown) {
   const authUserId = useAuthStore(s => s.authUser?.user_id);
   const resumeCurrentRun = useEffectEvent((id: string) => { void resumeRunIfAny(id); });
   // ── Resume: when switching/refreshing into a chat, re-subscribe if the backend still has a run in progress ──
@@ -47,6 +53,11 @@ export function useChatRecovery(currentChatId: string, resumeRunIfAny: (id: stri
     ]);
     return () => { cancelled = true; };
   }, [currentChatId, authUserId]);
+}
+
+export function useChatRecovery(currentChatId: string, resumeRunIfAny: (id: string) => unknown) {
+  const authUserId = useAuthStore(s => s.authUser?.user_id);
+  useConversationRecovery(currentChatId, resumeRunIfAny);
 
   // ── §13: light up sidebar blue dots in one pass after first paint/refresh (no need to open each chat) ──
   useEffect(() => {

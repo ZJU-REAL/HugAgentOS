@@ -1,3 +1,4 @@
+import { withoutSideChatOrder } from './chatSelectionActions';
 import { saveChatStoreDebounced } from '../storage';
 import type { ChatStore as ChatStoreData } from '../types';
 import { resolveModeSlug, resolvePlanModeActive } from '../utils/chatMode';
@@ -106,7 +107,7 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
         // First hydration after the upgrade: drop any pre-userscoped global keys
         // so they can't be observed by anyone after this point.
         purgeLegacyUnscopedKeys();
-        const store = loadChatStore(userId);
+        const store = withoutSideChatOrder(loadChatStore(userId));
         // 「当前开着哪段会话」的真源是地址栏；地址上没有会话 id（首页 `/`）就是一段新草稿
         const currentChatId = chatIdFromPath() || newDraftChatId(userId);
         const pendingScroll = loadPendingScrollMessageTs(userId);
@@ -148,7 +149,7 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
         // 非要刷新才对得上。只读不写，避免两个窗口互相唤醒写盘。
         unsubscribeExternalChanges?.();
         unsubscribeExternalChanges = subscribeChatStoreChanges(userId, (disk) => {
-          const merged = mergeChatStores(get().store, disk, { preferAllIds: get().sendingChatIds });
+          const merged = withoutSideChatOrder(mergeChatStores(get().store, disk, { preferAllIds: get().sendingChatIds }));
           set({ store: merged, storeRef: merged });
         });
       },

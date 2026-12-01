@@ -89,7 +89,19 @@ export interface CanvasSubagentTab {
   target: SubagentPanelTarget;
 }
 
-export type RightSidebarView = 'file' | 'ontology' | 'plugin' | 'subagent' | 'custom' | 'empty';
+/** A side chat ("在侧边提问") shown beside the parent conversation it was asked from. */
+export interface SideChatPanelTarget {
+  chatId: string;
+  parentChatId: string;
+}
+
+export interface CanvasSideChatTab {
+  id: string;
+  kind: 'sideChat';
+  target: SideChatPanelTarget;
+}
+
+export type RightSidebarView = 'file' | 'ontology' | 'plugin' | 'subagent' | 'custom' | 'sideChat' | 'empty';
 
 /** A view registered by a feature module (see components/canvas/customCanvasRegistry.ts). */
 export interface CustomPanelTarget {
@@ -125,11 +137,12 @@ export interface CanvasPluginTab {
   target: PluginPanelTarget;
 }
 
-export type CanvasTab = CanvasFileTab | CanvasOntologyTab | CanvasPluginTab | CanvasSubagentTab | CanvasCustomTab;
+export type CanvasTab = CanvasFileTab | CanvasOntologyTab | CanvasPluginTab | CanvasSubagentTab | CanvasCustomTab | CanvasSideChatTab;
 
 export const fileTabId = (file: Pick<CanvasArtifact, 'origin' | 'file_id'>) => `file:${file.origin || 'cloud'}:${file.file_id}`;
 export const subagentTabId = (target: Pick<SubagentPanelTarget, 'chatId' | 'messageUid' | 'toolId'>) =>
   `subagent:${JSON.stringify([target.chatId, target.messageUid, target.toolId])}`;
+export const sideChatTabId = (chatId: string) => `sideChat:${chatId}`;
 const ontologyTabId = (chatId: string) => `ontology:${chatId}`;
 const pluginTabId = (target: PluginPanelTarget) =>
   target.resource
@@ -144,6 +157,7 @@ export interface DerivedView {
   pluginTarget: PluginPanelTarget | null;
   subagentTarget: SubagentPanelTarget | null;
   customTarget: CustomPanelTarget | null;
+  sideChatTarget: SideChatPanelTarget | null;
   openSeq: number;
 }
 
@@ -153,6 +167,7 @@ export function derive(tabs: CanvasTab[], activeTabId: string | null): DerivedVi
     activeView: active ? active.kind : 'empty',
     subagentTarget: active?.kind === 'subagent' ? active.target : null,
     customTarget: active?.kind === 'custom' ? active.target : null,
+    sideChatTarget: active?.kind === 'sideChat' ? active.target : null,
     artifact: active && active.kind === 'file' ? active.artifact : null,
     ontologyTarget: active && active.kind === 'ontology' ? active.target : null,
     pluginTarget: active && active.kind === 'plugin' ? active.target : null,
@@ -194,6 +209,8 @@ export interface CanvasState extends DerivedView {
   /** One tab per renderer: reopening activates it and updates its title. */
   openCustom: (target: CustomPanelTarget) => void;
   openPluginView: (target: PluginPanelTarget) => void;
+  /** One tab per side chat: reopening focuses it. */
+  openSideChat: (target: SideChatPanelTarget) => void;
   updatePluginView: (patch: Partial<PluginPanelTarget>, tabId?: string | null) => void;
   activateTab: (tabId: string, pane?: CanvasPaneId) => void;
   closeTab: (tabId: string) => void;
@@ -261,6 +278,13 @@ export const useCanvasStore = create<CanvasState>((set) => ({
     const id = subagentTabId(target);
     const index = state.tabs.findIndex((tab) => tab.id === id);
     const tab: CanvasSubagentTab = { id, kind: 'subagent', target };
+    const tabs = index >= 0 ? replaceAt(state.tabs, index, tab) : [...state.tabs, tab];
+    return selectTab(state, tabs, id);
+  }),
+  openSideChat: (target) => set((state) => {
+    const id = sideChatTabId(target.chatId);
+    const index = state.tabs.findIndex((tab) => tab.id === id);
+    const tab: CanvasSideChatTab = { id, kind: 'sideChat', target };
     const tabs = index >= 0 ? replaceAt(state.tabs, index, tab) : [...state.tabs, tab];
     return selectTab(state, tabs, id);
   }),

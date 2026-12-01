@@ -8,6 +8,8 @@ import {
   GlobalOutlined,
 } from '@ant-design/icons';
 import { Dropdown } from 'antd';
+import { motion, useReducedMotion } from 'motion/react';
+import { SPRING } from '../../utils/motionTokens';
 import { useCallback, useEffect, useRef } from 'react';
 
 import './CanvasTabBar.css';
@@ -43,6 +45,10 @@ export function CanvasTabBar({ controlsOnly = false, onWidthChange }: {
   const setCanvasFullscreen = useCanvasPane((state) => state.setCanvasFullscreen);
   const toggleCanvasFullscreen = useCanvasPane((state) => state.toggleCanvasFullscreen);
   const activeTabRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
+  // The active tab's pill is one shared element: switching tabs slides it across.
+  const ink = <motion.span className="jx-canvasTab-ink" layoutId={`canvasTabInk:${pane}`} aria-hidden
+    transition={reducedMotion ? { duration: 0 } : SPRING.ink} />;
   const barRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!controlsOnly || !barRef.current || !onWidthChange) return;
@@ -128,6 +134,7 @@ export function CanvasTabBar({ controlsOnly = false, onWidthChange }: {
                 handleActivate(tab.id);
               }}
             >
+              {isActive && ink}
               <div className="jx-canvasTab-content">
               <span className="jx-canvasTab-icon" aria-hidden="true">{agent ? <AgentIcon agent={agent} size={18} /> : tabIcon(tab)}</span>
               <span className="jx-canvasTab-title">{title}</span>
@@ -151,6 +158,7 @@ export function CanvasTabBar({ controlsOnly = false, onWidthChange }: {
           );
         })}
         {launcherOpen && <div ref={activeTabRef} className="jx-canvasTab is-active" data-active="" role="tab" aria-selected="true">
+          {ink}
           <div className="jx-canvasTab-content">
             <span className="jx-canvasTab-icon"><GlobalOutlined /></span>
             <span className="jx-canvasTab-title">{t('新标签页')}</span>

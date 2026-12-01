@@ -23,6 +23,7 @@ import { useCatalogStore } from '../../stores/catalogStore';
 import { MonitorCard } from './MonitorCard';
 import { MonitorFileRow } from './MonitorFileRow';
 import { ScheduledTaskCard } from './ScheduledTaskCard';
+import { SideChatCard } from './SideChatCard';
 import { cachePerTool, collectFiles, collectSubagents, collectTurnCapabilities, countToolCalls, type MonitorSubagent } from './runMonitorData';
 import { isLiveCommand, isLiveJob, useBackgroundTasks } from './useBackgroundTasks';
 import { useChatProject } from './useChatProject';
@@ -272,7 +273,7 @@ function EnvironmentCard({ projectId }: { projectId: string }) {
 /**
  * Run monitor inside the conversation pane, right of the messages: one card per
  * concern (scheduled task runs, project environment, the latest turn's skills / plugins /
- * connectors, context, sub-agents, output and input files,
+ * connectors, context, sub-agents, side chats, output and input files,
  * background tasks).
  * Cards with nothing to show stay hidden. Rows open their sub-agent session or
  * file in the canvas; the rail hides when the pane is too narrow for both.
@@ -322,6 +323,8 @@ export function RunMonitorRail() {
           ))}
         </MonitorCard>
       )}
+
+      <SideChatCard chatId={chatId} activeTabId={activeTabId} />
 
       {files.output.length > 0 && (
         <MonitorCard title={t('产出文件')}>

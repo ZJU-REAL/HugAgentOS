@@ -33,7 +33,8 @@ export function ComposerAttachmentMenu({ state, editor, options, fileInputRef }:
   const planActive = isModeOn('plan');
   const workflowActive = isModeOn('workflow');
   const activeSuffix = t('（已开启）');
-  const modeItems = [
+  // Modes belong to the main conversation; a compact (side chat) composer is plain chat.
+  const modeItems = state.compact ? [] : [
     ...(isAppAllowed('plan_mode') ? [{
       key: 'mode-plan',
       icon: <OrderedListOutlined />,

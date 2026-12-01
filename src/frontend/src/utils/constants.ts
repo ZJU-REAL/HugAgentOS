@@ -40,27 +40,18 @@ export const TOOL_NAME_OVERRIDES: Record<string, string> = {
   ...EDITION_TOOL_NAME_OVERRIDES,
 };
 
-export const TOPIC_TAG_COLORS: Record<string, string> = {
-  '综合咨询': 'default',
-  '政策解读': 'blue',
-  '事项办理': 'cyan',
-  '材料比对': 'purple',
-  '知识检索': 'geekblue',
-  '数据分析': 'green',
-};
-
 export function isCatalogKind(kind: PanelKey): kind is CatalogKind {
   return kind === 'skills' || kind === 'agents' || kind === 'mcp' || kind === 'kb';
 }
-
-/** Max rounds to refresh the summary title */
-export const SUMMARY_MAX_ROUNDS = 3;
 
 /** The skill marketplace's fixed 8 categories (the only selectable set). See the backend constant of the same name in core/services/marketplace_service.py. */
 export const MARKETPLACE_CATEGORIES = [
   '写作助手', '文档处理', '数据分析', '政策产业',
   '营销创意', '法务合规', '办公效率', '研发效率',
 ] as const;
+
+/** Agent description limit; matches AGENT_DESCRIPTION_MAX_LENGTH in core/capabilities/agents/base_constants.py. */
+export const AGENT_DESCRIPTION_MAX_LENGTH = 200;
 
 /** The sub-agent marketplace's fixed 9 categories. See the backend constant of the same name in core/services/agent_market_categories.py. */
 export const AGENT_MARKETPLACE_CATEGORIES = [

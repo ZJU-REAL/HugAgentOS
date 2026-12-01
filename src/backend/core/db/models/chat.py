@@ -51,6 +51,14 @@ class ChatSession(ChatSessionEditionFields, Base):
         UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
     last_message_at = Column(UTCDateTime(timezone=True))
+    # Side chats (``core.chat.side_chats``): the ordinary chat this hidden child was opened
+    # from. Anchor details live in ``metadata.side_of``; this column only serves listing a
+    # parent's side chats and cascading the parent's deletion.
+    parent_chat_id = Column(
+        String(64),
+        ForeignKey("chat_sessions.chat_id", ondelete="CASCADE"),
+        nullable=True,
+    )
     # Relationships
     user = relationship("UserShadow", back_populates="chat_sessions")
     messages = relationship(
@@ -86,6 +94,7 @@ class ChatSession(ChatSessionEditionFields, Base):
         ),
         Index("idx_chat_sessions_metadata_gin", "metadata", postgresql_using="gin"),
         Index("idx_chat_sessions_last_message_at", "last_message_at"),
+        Index("idx_chat_sessions_parent_chat_id", "parent_chat_id"),
         # Inbound channel message → locate/reuse the session: (channel_id, external_conversation_id)
         Index(
             "idx_chat_sessions_channel_conv",

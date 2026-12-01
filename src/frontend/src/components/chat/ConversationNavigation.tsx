@@ -19,7 +19,7 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
   const anchors = turns.map((turn) => turn.uid).join(',');
   const [activeUid, setActiveUid] = useState<string | null>(null);
   const [previewUid, setPreviewUid] = useState<string | null>(null);
-  const [position, setPosition] = useState<{ top: number; right: number; height: number } | null>(null);
+  const [position, setPosition] = useState<{ top: number; left: number; height: number } | null>(null);
   const railRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -36,11 +36,11 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
       const height = Math.max(0, rect.height - 32);
       const nextPosition = {
         top: rect.top + 16 + height / 2,
-        right: Math.max(0, window.innerWidth - rect.right) + 8,
+        left: Math.max(0, rect.left) + 8,
         height: Math.min(360, height),
       };
       setPosition((previous) => previous?.top === nextPosition.top
-        && previous.right === nextPosition.right && previous.height === nextPosition.height
+        && previous.left === nextPosition.left && previous.height === nextPosition.height
         ? previous : nextPosition);
       // Last question above the reading line owns the following answer, even a very long one.
       const readingLine = rect.top + Math.min(96, height * 0.25);
@@ -109,7 +109,7 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
       ref={railRef}
       className="jx-conversationNav"
       aria-label={t('当前会话导航')}
-      style={{ top: position.top, right: position.right, maxHeight: position.height }}
+      style={{ top: position.top, left: position.left, maxHeight: position.height }}
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           setPreviewUid(null);
@@ -132,7 +132,7 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
         return (
           <Popover
             key={turn.uid}
-            placement="left"
+            placement="right"
             trigger={['hover', 'focus']}
             open={previewUid === turn.uid}
             onOpenChange={(open) => setPreviewUid((current) => open ? turn.uid : current === turn.uid ? null : current)}

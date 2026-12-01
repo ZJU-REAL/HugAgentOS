@@ -77,3 +77,13 @@
   line-height:1;
   white-space:nowrap;
 }
+
+.jx-selectionToolbarBtn:disabled{
+  opacity:.4;
+  cursor:not-allowed;
+}
+
+.jx-selectionToolbarBtn:disabled:hover{
+  background:transparent;
+  color:var(--color-text-tertiary);
+}

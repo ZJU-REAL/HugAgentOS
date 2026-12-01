@@ -156,7 +156,7 @@ def test_metadata_patch_refreshes_stale_state_and_keeps_a_manual_title(env, monk
             row.extra_data = {**(row.extra_data or {}), **fields.get("extra_data", {})}
             self.db.commit()
         monkeypatch.setattr(ChatService, "update_session_fields", update)
-        result = sessions.update_chat("chat", UpdateChatRequest(metadata={"businessTopic": "分析", "title_manually_set": False}),
+        result = sessions.update_chat("chat", UpdateChatRequest(metadata={"model_name": "m", "title_manually_set": False}),
                                       user=SimpleNamespace(user_id="alice"), db=stale)
         assert result["data"]["title"] == "人工标题"
         assert result["data"]["metadata"]["title_manually_set"] is True

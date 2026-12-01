@@ -1,12 +1,10 @@
 import { useContext } from 'react';
 import { UNSAFE_LocationContext } from 'react-router';
-import { message } from 'antd';
-import { t } from '../../../i18n';
 import { isConversationPath } from '../../../routing/navigation';
 import { useChatStore } from '../../../stores';
 import { useCanvasStore, type CanvasArtifact } from '../../../stores/canvasStore';
-import { chatDraftKey, readComposer } from '../../../stores/composerStore';
 import type { QuotedFollowUp } from '../../../types';
+import { quoteInto } from '../../../utils/quotedFollowUp';
 
 /**
  * The chat this canvas sits beside, i.e. the composer a quote should land in. The
@@ -29,18 +27,9 @@ export function fileQuote(artifact: Pick<CanvasArtifact, 'file_id' | 'name'>, te
   };
 }
 
-/** The chat API's limit on `quoted_follow_up.text`. */
-const QUOTE_MAX_CHARS = 8000;
-
 /** Put a quote (and optionally a ready-to-edit prompt) into that chat's composer. Never sends. */
 export function quoteIntoChat(chatId: string, quote: QuotedFollowUp, prompt?: string): boolean {
-  if (quote.text.length > QUOTE_MAX_CHARS) {
-    message.warning(t('选中的内容超过 {n} 字，请缩小范围后再引用', { n: QUOTE_MAX_CHARS }));
-    return false;
-  }
-  const composer = readComposer(chatDraftKey(chatId));
-  composer.setQuotedFollowUp(quote);
-  if (prompt) composer.patch({ input: prompt, document: null });
+  if (!quoteInto(chatId, quote, prompt)) return false;
   // A fullscreen canvas hides the composer the quote just went into.
   const canvas = useCanvasStore.getState();
   if (canvas.isFullscreen) canvas.setCanvasFullscreen(false);

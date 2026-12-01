@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 import core.chat.service as chat_services_ChatService_module
 from core.chat.schemas import ChatRequest
 from core.auth.backend import UserContext
-from core.db.reserved_chats import reserved_chat_error, reserved_chat_owner
+from core.db.reserved_chats import reserved_chat_error, reserved_chat_owner, side_chat
 from core.chat.context import generate_smart_title
 from core.infra.logging import get_logger
 from core.models.config import ModelConfigService
@@ -74,6 +74,13 @@ def _ensure_chat_session(
 ):
     if reserved_chat_owner(chat_id):
         raise HTTPException(status_code=403, detail=reserved_chat_error(chat_id))
+    if side_chat(chat_id):
+        # A side chat exists only through POST /v1/chats/{parent}/side-chats, which
+        # records its parent and anchor; a stream must never mint one implicitly.
+        from core.chat.side_chats import side_of
+
+        if side_of(chat_service.session_repo.get_by_id(chat_id)) is None:
+            raise HTTPException(status_code=404, detail="侧边对话不存在，请从原对话重新打开")
     extra_data: Dict[str, Any] = {"chat_id": chat_id}
     if agent_id:
         extra_data["agent_id"] = agent_id
@@ -136,7 +143,10 @@ def load_session_messages(
     # Cross-turn tool results are not truncated. See core/chat/compaction/service.py.
     from core.chat.compaction.service import load_session_history
 
+    from core.chat.side_chats import side_chat_history
+
     messages = load_session_history(chat_service, chat_id, user_id)
     if messages is None:
         raise HTTPException(status_code=404, detail=f"Session {chat_id} not found")
-    return messages
+    # A side chat sees its parent's history up to the anchor as read-only background.
+    return side_chat_history(chat_service, chat_id, user_id, messages)

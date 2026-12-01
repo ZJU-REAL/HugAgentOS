@@ -253,7 +253,6 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 会话与消息 | `chat_runs.py` | `/v1/chat-runs` | `POST /{run_id}/cancel`、`POST /{run_id}/steer`、`GET /{run_id}/steers`、`DELETE /{run_id}/steer/{steer_id}` | 用户 |
 | 会话与消息 | `chat_shares.py` | `/v1/chat-shares` | `POST /`、`GET /{share_id}`、`POST /{share_id}/revoke` | 用户 |
 | 会话与消息 | `summary.py` | `/v1/summary` | `POST /`（会话标题摘要） | 用户 |
-| 会话与消息 | `classify.py` | `/v1/classify` | `POST /`（业务主题分类） | 用户 |
 | 用户与偏好 | `users.py` | `/v1` | `GET/PATCH /me`、`POST /me/avatar`、`GET/PUT /users/{id}/preferences` | 用户 |
 | 用户与偏好 | `me.py` | `/v1/me` | `GET /teams`、`GET /teams/{id}/members`、`GET /users/search` | 用户 |
 | 用户与偏好 | `me_capabilities.py` | `/v1/me` | `POST /mcp-servers`、`POST /skills/upload`（个人自定义能力） | 用户 |

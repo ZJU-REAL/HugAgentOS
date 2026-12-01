@@ -9,20 +9,28 @@ export interface FollowStreamOptions {
   seedFrom?: ChatMessage;
 }
 
+/** Which conversation a send writes to. The composer draft read is that chat's draft. */
+export interface SendTarget {
+  chatId: string;
+  /** A whole message chosen elsewhere (a follow-up question, a queued turn); skips the draft text. */
+  directMessage?: string;
+  /** Replay a captured invocation (queued turn) instead of the draft's chips. */
+  invocationOverride?: ChatInvocationContext;
+}
+
 export interface StreamingContext {
   effectiveApiUrl: string;
   generateSummary: (chatId: string) => Promise<void>;
-  generateClassification: (chatId: string) => Promise<void>;
   abortControllersRef: React.RefObject<Map<string, AbortController>>;
   followUpAbortRef: React.RefObject<Map<string, AbortController>>;
   interruptedNoticeShownRef: React.RefObject<Set<string>>;
   reconcilingRef: React.RefObject<Set<string>>;
-  queueDuringRun: (directMessage?: string, invocationOverride?: ChatInvocationContext) => void;
+  queueDuringRun: (target: SendTarget) => void;
   settleQueuedMessageAfterRun: (chatId: string, assistantUid?: string, autoSend?: boolean) => void;
   reconcileDurableSteerQueue: (chatId: string, runId: string) => Promise<void>;
   syncManualTitleToBackend: (chatId: string) => void;
-  send: (directMessage?: string, invocationOverride?: ChatInvocationContext) => Promise<void>;
+  send: (target: SendTarget) => Promise<void>;
   processRegenerateStream: (response: Response, chatId: string, opts?: FollowStreamOptions) => Promise<ChatStreamOutcome>;
   processChatStreamWithHandoffRecovery: (response: Response, chatId: string, { enableThinking, pendingNotice, signal, seedFrom }?: FollowStreamOptions) => Promise<ChatStreamOutcome>;
-  smartSend: (directMessage?: string, invocationOverride?: ChatInvocationContext) => Promise<void>;
+  smartSend: (target: SendTarget) => Promise<void>;
 }

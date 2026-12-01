@@ -3,7 +3,10 @@
 .jx-canvasTabs--strip .jx-canvasTabs-list { flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .jx-canvasTabs--strip .jx-canvasTab { position: relative; display: flex; flex: 0 1 auto; width: auto; min-width: 80px; max-width: 170px; height: 28px; margin: 0; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--color-text-secondary); font-size: 13px; cursor: pointer; user-select: none; }
 .jx-canvasTabs--strip .jx-canvasTab:hover { background: var(--color-bg-gray); }
-.jx-canvasTabs--strip .jx-canvasTab.is-active { background: var(--color-bg-gray); color: var(--color-text); }
+.jx-canvasTabs--strip .jx-canvasTab.is-active { background: transparent; color: var(--color-text); }
+/* Active pill: one shared element per pane that slides between tabs (CanvasTabBar ink). */
+.jx-canvasTabs--strip .jx-canvasTab-ink { position: absolute; inset: 0; border-radius: inherit; background: var(--color-bg-gray); pointer-events: none; }
+.jx-canvasTabs--strip .jx-canvasTab-content { position: relative; }
 .jx-canvasTabs--strip .jx-canvasTab-content { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; }
 .jx-canvasTabs--strip .jx-canvasTab-title { flex: 1 1 auto; overflow: hidden; padding-right: 0; font-weight: 400; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; mask-image: none; }
 .jx-canvasTabs--strip .jx-canvasTab-icon { display: inline-flex; flex: none; width: 16px; height: 16px; margin: 0; }

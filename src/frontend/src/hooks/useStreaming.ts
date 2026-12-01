@@ -8,11 +8,11 @@ import { createStreamSend } from './streamSend';
 import { createStreamFollowing } from './streamFollowing';
 import { createStreamEditing } from './streamEditing';
 import { createStreamRecovery } from './streamRecovery';
+import { mountedConversationIds } from '../utils/mountedConversations';
 
 export function useStreaming(
 effectiveApiUrl: string,
-generateSummary: (chatId: string) => Promise<void>,
-generateClassification: (chatId: string) => Promise<void>
+generateSummary: (chatId: string) => Promise<void>
 ) {
 
   const { handleFileSelect, removeFile } = useComposerFiles(effectiveApiUrl);
@@ -57,10 +57,9 @@ generateClassification: (chatId: string) => Promise<void>
 
   const queue = createStreamQueue({
     abortControllersRef,
-    smartSend: (...args) => editing.smartSend(...args)
+    smartSend: (target) => editing.smartSend(target)
   });
   const following = createStreamFollowing({
-    generateClassification,
     generateSummary,
     syncManualTitleToBackend: (...args) => sending.syncManualTitleToBackend(...args)
   });
@@ -68,7 +67,6 @@ generateClassification: (chatId: string) => Promise<void>
     abortControllersRef,
     effectiveApiUrl,
     followUpAbortRef,
-    generateClassification,
     generateSummary,
     processChatStreamWithHandoffRecovery: following.processChatStreamWithHandoffRecovery,
     settleQueuedMessageAfterRun: queue.settleQueuedMessageAfterRun
@@ -106,9 +104,11 @@ generateClassification: (chatId: string) => Promise<void>
         if (!last || now - last < RUN_STALL_MS) return;
         void recovery.reconcileStalledRun(cid);
       });
-      // 后台标签页不必占着这一发：切回来时 currentChatId 的 effect 本来就会补跟随
-      if (currentChatId && typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
-        void recovery.attachServerStartedRun(currentChatId);
+      // 后台标签页不必占着这一发：切回来时 currentChatId 的 effect 本来就会补跟随。
+      // 屏幕上开着的侧边对话同样要补：它和主对话并行跑，各自的服务端轮次各自跟随。
+      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
+        const visible = new Set([currentChatId, ...mountedConversationIds()].filter(Boolean));
+        visible.forEach((cid) => { void recovery.attachServerStartedRun(cid); });
       }
     }, RUN_WATCH_EVERY_MS);
     return () => window.clearInterval(timer);
@@ -116,6 +116,8 @@ generateClassification: (chatId: string) => Promise<void>
   }, []);
 
 
+  // Every entry point names the conversation it acts on; callers bind their own chat id
+  // (the main pane passes currentChatId, a side chat passes its side id).
   return {
     send: editing.smartSend,
     abort: editing.abort,

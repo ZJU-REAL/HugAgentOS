@@ -1,8 +1,8 @@
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useState } from 'react';
 import { message } from 'antd';
 import { t } from '../../i18n';
 import { steerLoop } from '../../api';
-import { useChatStore } from '../../stores';
 import { useLoopStore } from '../../stores/loopStore';
 import './loop.css';
 
@@ -18,7 +18,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 interface LoopPlanBarProps {
   /** "Continue" a stopped/disconnected and unfinished loop (resume the same loop_id from its breakpoint). */
-  onContinue?: (chatId?: string) => void;
+  onContinue?: (chatId: string) => void;
 }
 
 /**
@@ -26,7 +26,7 @@ interface LoopPlanBarProps {
  * requirement checklist + which step it's on (✓ done / ▶ in progress / ○ to-do). Replaces the old "round N" table.
  */
 export default function LoopPlanBar({ onContinue }: LoopPlanBarProps) {
-  const currentChatId = useChatStore((s) => s.currentChatId);
+  const currentChatId = useConversationChatId();
   const livePlan = useLoopStore((s) => s.livePlan);
   const clearLivePlan = useLoopStore((s) => s.clearLivePlan);
   const [collapsed, setCollapsed] = useState(false);
@@ -73,7 +73,7 @@ export default function LoopPlanBar({ onContinue }: LoopPlanBarProps) {
           <button
             className="loop-planbar-continue"
             title={t('从断点继续这个循环')}
-            onClick={(e) => { e.stopPropagation(); onContinue?.(currentChatId ?? undefined); }}
+            onClick={(e) => { e.stopPropagation(); onContinue?.(currentChatId); }}
           >▶ {t('继续')}</button>
         )}
         {!running && (

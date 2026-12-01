@@ -1,4 +1,33 @@
+import { message } from 'antd';
+import { t } from '../i18n';
+import { chatDraftKey, readComposer } from '../stores/composerStore';
 import type { QuotedFollowUp, QuoteSource } from '../types';
+
+/** The chat API's limit on `quoted_follow_up.text` (and a side chat's `quote.text`). */
+export const QUOTE_MAX_CHARS = 8000;
+
+/** Whether a quote fits the API limit; warns the user (with the fix) when it does not. */
+export function validateQuote(quote: QuotedFollowUp): boolean {
+  if (!quote.text.trim()) return false;
+  if (quote.text.length > QUOTE_MAX_CHARS) {
+    message.warning(t('选中的内容超过 {n} 字，请缩小范围后再引用', { n: QUOTE_MAX_CHARS }));
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Put a quote (and optionally a ready-to-edit prompt) into that chat's composer draft. Never
+ * sends. Works for any conversation, on screen or not: the main chat, a side chat, or the
+ * parent of the side chat the quote was taken from.
+ */
+export function quoteInto(chatId: string, quote: QuotedFollowUp, prompt?: string): boolean {
+  if (!chatId || !validateQuote(quote)) return false;
+  const composer = readComposer(chatDraftKey(chatId));
+  composer.setQuotedFollowUp(quote);
+  if (prompt) composer.patch({ input: prompt, document: null });
+  return true;
+}
 
 type WireQuoteSource =
   | { kind: 'message'; ts: number }

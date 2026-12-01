@@ -1,9 +1,10 @@
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useState } from 'react';
 import { message } from 'antd';
 import { AnimatePresence, motion } from 'motion/react';
 import { SafetyCertificateFilled, CloseOutlined } from '@ant-design/icons';
 import { EASE } from '../../utils/motionTokens';
-import { useChatStore, useUIStore } from '../../stores';
+import { useUIStore } from '../../stores';
 import { confirmFileWrite } from '../../api';
 import type { FileConfirmDecision } from '../../types';
 import { t } from '../../i18n';
@@ -37,7 +38,7 @@ const OP_LABEL: Record<string, string> = {
  * no resume run is started, the model does not retry.
  */
 export function FileConfirmBar() {
-  const currentChatId = useChatStore((s) => s.currentChatId);
+  const currentChatId = useConversationChatId();
   const queue = useUIStore((s) => s.pendingConfirm[currentChatId]);
   const enqueuePendingConfirm = useUIStore((s) => s.enqueuePendingConfirm);
   const resolvePendingConfirm = useUIStore((s) => s.resolvePendingConfirm);

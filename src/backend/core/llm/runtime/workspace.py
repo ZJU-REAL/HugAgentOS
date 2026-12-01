@@ -33,6 +33,7 @@ class _WorkspaceState(TypedDict, total=False):
     pinned: List[_PinnedItem]
     seen: set  # set[str] — file_ids already pinned, for dedup
     active: bool  # True once pin_to_workspace has been invoked at all
+    agent_pinned: bool  # True once the agent itself delivered a file via pin_to_workspace
 
 
 _workspace_var: ContextVar[Optional[_WorkspaceState]] = ContextVar(
@@ -41,7 +42,7 @@ _workspace_var: ContextVar[Optional[_WorkspaceState]] = ContextVar(
 
 
 def _new_state() -> _WorkspaceState:
-    return {"pinned": [], "seen": set(), "active": False}
+    return {"pinned": [], "seen": set(), "active": False, "agent_pinned": False}
 
 
 def init_state() -> _WorkspaceState:
@@ -98,14 +99,21 @@ def pin(
     mime_type: Optional[str] = None,
     size: Optional[int] = None,
     url: Optional[str] = None,
+    by_agent: bool = False,
 ) -> bool:
-    """Add a file to the workspace. Returns False on dedup or no active state."""
+    """Add a file to the workspace. Returns False on dedup or no active state.
+
+    ``by_agent`` marks the agent's own pin_to_workspace choice, as opposed to automatic
+    pins (Write/Edit, sub-agent hand-back, the finish fallback).
+    """
     state = _workspace_var.get()
     if state is None:
         return False
     fid = (file_id or "").strip()
     if not fid:
         return False
+    if by_agent:
+        state["agent_pinned"] = True
     seen: set = state.setdefault("seen", set())
     if fid in seen:
         return False
@@ -118,6 +126,12 @@ def pin(
         "url": url,
     })
     return True
+
+
+def agent_pinned() -> bool:
+    """True iff the agent itself pinned a file with pin_to_workspace this run."""
+    state = _workspace_var.get()
+    return bool(state and state.get("agent_pinned"))
 
 
 def get_pinned() -> List[Dict[str, Any]]:

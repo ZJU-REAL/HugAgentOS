@@ -8,7 +8,7 @@ import { newMessageUid } from '../utils/messageIdentity';
 import type { ChatMessage } from '../types';
 import type { StreamingContext, FollowStreamOptions } from './streamingContext';
 
-export function createStreamFollowing(ctx: Pick<StreamingContext, 'generateClassification' | 'generateSummary' | 'syncManualTitleToBackend'>) {
+export function createStreamFollowing(ctx: Pick<StreamingContext, 'generateSummary' | 'syncManualTitleToBackend'>) {
 
 
   async function processRegenerateStream(
@@ -21,9 +21,6 @@ export function createStreamFollowing(ctx: Pick<StreamingContext, 'generateClass
     useChatStore.getState().addBackendSessionId(chatId);
     useChatStore.getState().addLoadedMsgId(chatId);
     ctx.syncManualTitleToBackend(chatId);
-    if (outcome.settled) {
-      setTimeout(() => ctx.generateClassification(chatId), 800);
-    }
     return outcome;
   }
 

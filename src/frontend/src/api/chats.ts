@@ -121,7 +121,6 @@ export async function updateSession(chatId: string, data: UpdateSessionRequest):
     messages: [],
     favorite: Boolean(payload.favorite),
     pinned: Boolean(payload.pinned),
-    businessTopic: undefined,
   };
 }
 

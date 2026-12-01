@@ -2,6 +2,8 @@
 
 from typing import Any, Dict, List, Optional
 
+from core.capabilities.agents.base_constants import agent_description_for_prompt
+
 
 def _collapse_ids(ids: List[str], *, min_group: int = 3) -> str:
     """Render an id list, folding same-prefix families into ``prefix-*（N 个）``.
@@ -77,7 +79,7 @@ def build_subagent_prompt_section(
     rows = []
     shared_agents = []
     for a in visible_agents:
-        desc = a.get("description", "")
+        desc = agent_description_for_prompt(a.get("description"))
         tools = _get_tools_desc(a)
         has_shared = (a.get("extra_config") or {}).get("shared_context", False)
         ctx_col = "继承主对话" if has_shared else "独立简报"

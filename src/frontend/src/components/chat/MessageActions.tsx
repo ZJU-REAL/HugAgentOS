@@ -1,3 +1,4 @@
+import { isSideChat } from '../../utils/sideChat';
 import { Button, Input } from 'antd';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import React, { useEffect, useRef, useState } from 'react';
@@ -100,6 +101,7 @@ interface MessageActionsProps {
   editAndResend?: (messageIndex: number, newContent: string) => void;
 }
 export function MessageActions({ m, messageIndex, currentChatId, exportChatRecord, regenerate, editAndResend }: MessageActionsProps) {
+  const sideChat = isSideChat(currentChatId);
   const duration = m.role === 'assistant' ? formatDuration(m.durationMs) : null;
   const copiedMsg = useChatStore((s) => s.copiedMsg);
   const setCopiedMsg = useChatStore((s) => s.setCopiedMsg);
@@ -257,16 +259,17 @@ export function MessageActions({ m, messageIndex, currentChatId, exportChatRecor
                   {disliked ? <DislikeFilled /> : <DislikeOutlined />}
                 </button>
               </>)}
-              {m.messageId && (
+              {m.messageId && !sideChat && (
                 <ForkChatButton chatId={currentChatId} messageId={m.messageId} />
               )}
             </>)}
-            {m.role === 'assistant' && (
+            {/* Export and share belong to the main conversation; a side chat is a scratch thread beside it. */}
+            {m.role === 'assistant' && !sideChat && (
               <button className="jx-msgActionBtn" title={t('导出为PDF文件')} aria-label={t('导出为PDF文件')} onClick={() => { void exportChatRecord(currentChatId); }}>
                 <ExportOutlined />
               </button>
             )}
-            {m.role === 'assistant' && (
+            {m.role === 'assistant' && !sideChat && (
               <button
                 className={`jx-msgActionBtn${shareSelectionMode ? ' active-share' : ''}`}
                 title={t('生成分享链接')}

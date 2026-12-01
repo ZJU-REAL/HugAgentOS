@@ -91,15 +91,15 @@ export async function processLoopStream(
  */
 export async function sendLoopMode(
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
-  directMessage?: string,
+  { chatId: currentChatId, directMessage }: { chatId: string; directMessage?: string },
 ) {
   const {
-    sending, addSendingChatId, removeSendingChatId,
-    currentChatId, updateStore, chatMode,
+    sendingChatIds, addSendingChatId, removeSendingChatId,
+    updateStore, chatMode,
   } = useChatStore.getState();
   const draft = readComposer(chatDraftKey(currentChatId));
   const msg = directMessage?.trim() || draft.input.trim();
-  if (!msg || sending) return;
+  if (!msg || sendingChatIds.has(currentChatId)) return;
   if (!currentChatId) {
     message.error(t('请先新建或选择一个对话。'));
     return;
@@ -114,7 +114,7 @@ export async function sendLoopMode(
   updateStore((prev) => {
     const c = prev.chats[currentChatId];
     const nextChat: ChatItem = {
-      ...(c || { id: currentChatId, title: '新对话', createdAt: Date.now(), updatedAt: Date.now(), messages: [], favorite: false, pinned: false, businessTopic: '综合咨询' }),
+      ...(c || { id: currentChatId, title: '新对话', createdAt: Date.now(), updatedAt: Date.now(), messages: [], favorite: false, pinned: false }),
       messages: [...(c?.messages || []), userMsg],
       updatedAt: Date.now(),
       title: c?.title && c.title !== '新对话' ? c.title : msg.slice(0, 18) || '新对话',
@@ -182,11 +182,11 @@ export async function sendLoopMode(
  */
 export async function continueLoop(
   abortControllersRef: React.MutableRefObject<Map<string, AbortController>>,
-  chatId?: string,
+  chatId: string,
 ) {
-  const { currentChatId, sending, addSendingChatId, removeSendingChatId } = useChatStore.getState();
-  const targetId = chatId || currentChatId;
-  if (!targetId || sending) return;
+  const { sendingChatIds, addSendingChatId, removeSendingChatId } = useChatStore.getState();
+  const targetId = chatId;
+  if (!targetId || sendingChatIds.has(targetId)) return;
   const lp = useLoopStore.getState().livePlan;
   if (!lp || lp.chatId !== targetId || !lp.loopId) {
     message.error(t('找不到可继续的循环'));

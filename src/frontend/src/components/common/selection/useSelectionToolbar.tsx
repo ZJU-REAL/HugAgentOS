@@ -17,6 +17,9 @@ export interface SelectionAction {
   label: string;
   icon: ReactNode;
   run: (selection: SelectionSnapshot) => void;
+  /** Shown but not clickable; `hint` says why. */
+  disabled?: boolean;
+  hint?: string;
 }
 
 interface ToolbarPosition {
@@ -207,11 +210,17 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
           key={action.key}
           type="button"
           className="jx-selectionToolbarBtn"
-          title={action.label}
-          onMouseDown={(event) => trigger(event, (selection) => {
+          title={action.hint ?? action.label}
+          disabled={action.disabled}
+          aria-disabled={action.disabled || undefined}
+          data-action={action.key}
+          onMouseDown={(event) => action.disabled ? event.preventDefault() : trigger(event, (selection) => {
             action.run(selection);
-            // The action has taken the selection elsewhere (usually the composer).
+            // The action has taken the selection elsewhere (a composer, a side chat): drop it
+            // here too. Left selected, the mouseup that ends this click lands on the text the
+            // toolbar was covering and would show the toolbar again over a finished action.
             hide();
+            window.getSelection()?.removeAllRanges();
           })}
         >
           <span className="jx-selectionToolbarIcon">{action.icon}</span>

@@ -41,6 +41,7 @@ def reset_pin_state(monkeypatch):
     Returns the collected list of pin calls."""
     import core.llm.runtime.workspace as ws
     monkeypatch.setattr(ws, "get_pinned_file_ids", lambda: [])
+    monkeypatch.setattr(ws, "agent_pinned", lambda: False)
     pinned_calls: list[dict] = []
     monkeypatch.setattr(ws, "pin", lambda fid, **kw: pinned_calls.append({"file_id": fid, **kw}) or True)
     monkeypatch.setattr(ws, "mark_active", lambda: None)

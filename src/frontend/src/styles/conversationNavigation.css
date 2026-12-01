@@ -23,9 +23,9 @@
 .jx-conversationNav-button {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   width: 32px;
-  min-height: 24px;
+  min-height: 20px;
   padding: calc(var(--space-xs) * 1.5) var(--space-xs);
   border: 0;
   border-radius: var(--radius-xs);
@@ -34,23 +34,23 @@
 }
 
 .jx-conversationNav-mark {
-  width: 16px;
-  height: 3px;
-  border-radius: var(--radius-xs);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--color-border);
-  transition: width var(--motion-duration-fast) var(--motion-ease-standard),
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard),
     background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
 .jx-conversationNav-button:hover .jx-conversationNav-mark,
 .jx-conversationNav-button:focus-visible .jx-conversationNav-mark {
-  width: 22px;
-  background: var(--color-text-secondary);
+  transform: scale(1.34);
+  background: var(--color-text-tertiary);
 }
 
 .jx-conversationNav-button[aria-current="location"] .jx-conversationNav-mark {
-  width: 24px;
-  background: var(--color-text);
+  transform: scale(1.34);
+  background: var(--color-text-secondary);
 }
 
 .jx-conversationNav-button:focus-visible {

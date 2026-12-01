@@ -272,7 +272,6 @@ Auth column legend: "User" = session cookie or personal API key (`get_current_us
 | Chat & messages | `chat_runs.py` | `/v1/chat-runs` | `POST /{run_id}/cancel`, `POST /{run_id}/steer`, `GET /{run_id}/steers`, `DELETE /{run_id}/steer/{steer_id}` | User |
 | Chat & messages | `chat_shares.py` | `/v1/chat-shares` | `POST /`, `GET /{share_id}`, `POST /{share_id}/revoke` | User |
 | Chat & messages | `summary.py` | `/v1/summary` | `POST /` (chat title summarization) | User |
-| Chat & messages | `classify.py` | `/v1/classify` | `POST /` (business-topic classification) | User |
 | User & preferences | `users.py` | `/v1` | `GET/PATCH /me`, `POST /me/avatar`, `GET/PUT /users/{id}/preferences` | User |
 | User & preferences | `me.py` | `/v1/me` | `GET /teams`, `GET /teams/{id}/members`, `GET /users/search` | User |
 | User & preferences | `me_capabilities.py` | `/v1/me` | `POST /mcp-servers`, `POST /skills/upload` (personal custom capabilities) | User |

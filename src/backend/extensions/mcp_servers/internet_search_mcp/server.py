@@ -53,6 +53,7 @@ async def internet_search(
     可使用英文技术关键词，回答语言遵循用户要求，不限制来源语言。
     search_depth 控制服务商检索深度，不代表完成多轮研究。
     返回日期、内容截断、结果数量限制及各查询状态；部分失败保留成功来源。
+    管理员配置了优先站点时，这些站点的来源排在前面并标记 priority_site。
     """
     request = SearchRequest(
         query=query,

@@ -1,6 +1,6 @@
 import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
 import { useEffect, useRef, useState } from 'react';
-import { AppstoreOutlined, FileOutlined, GlobalOutlined, MessageOutlined, ArrowRightOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, FileOutlined, GlobalOutlined, MessageOutlined, ArrowRightOutlined, PicRightOutlined } from '@ant-design/icons';
 import { apiRequest, unwrapData, uploadFile } from '../../api';
 import type { ModuleContribution } from '../../plugin-ui/types';
 import type { ResourceBinding } from '../../plugin-ui/module/resource';
@@ -15,6 +15,9 @@ import { CanvasTabBar } from './CanvasTabBar';
 import { tabTitle, tabIcon } from './canvasTabPresentation';
 import { useCanvasLauncherStore } from './canvasLauncherStore';
 import { useCanvasGuard } from './useCanvasGuard';
+import { useCanvasChatId } from './selection/canvasChat';
+import { useSideChatStore } from '../../stores/sideChatStore';
+import { isSideChat } from '../../utils/sideChat';
 import './CanvasLauncher.css';
 
 export function CanvasLauncher() {
@@ -35,6 +38,13 @@ export function CanvasLauncher() {
   const navigateBound = useCanvasLauncherStore(s => activeTabId ? s.navigations[activeTabId] : undefined);
   const dismiss = useCanvasLauncherStore(s => s.dismiss);
   const guard = useCanvasGuard();
+  // A blank side chat belongs to the conversation this canvas sits beside, once that
+  // conversation is on the server and has a finished answer to anchor to.
+  const parentChatId = useCanvasChatId();
+  const sideChatReady = useChatStore(s => !!parentChatId && !isSideChat(parentChatId)
+    && s.backendSessionIds.has(parentChatId)
+    && !!s.store.chats[parentChatId]?.messages.some(m => m.role === 'assistant' && !m.isStreaming));
+  const sideChatOpening = useSideChatStore(s => !!parentChatId && !!s.opening[parentChatId]);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !busy) dismiss();
@@ -47,7 +57,14 @@ export function CanvasLauncher() {
     if (id === activeTabId) { dismiss(); return; }
     guard(() => { dismiss(); useCanvasStore.getState().activateTab(id, pane); });
   };
-  const openPanel = (panel: 'ability_center' | 'chat') => guard(() => {
+  const openSideChat = () => {
+    if (!parentChatId || !sideChatReady) return;
+    guard(() => {
+      dismiss();
+      void useSideChatStore.getState().open(parentChatId, undefined, null);
+    });
+  };
+  const openPanel = (panel: 'chat') => guard(() => {
     dismiss();
     useCanvasStore.getState().closeCanvas();
     useCatalogStore.getState().setPanel(panel);
@@ -125,7 +142,10 @@ export function CanvasLauncher() {
       <div className="jx-canvasLauncher-tools">
         <button disabled={busy} onClick={() => guard(() => fileInput.current?.click())}><FileOutlined aria-hidden /><span>{t('文件')}</span></button>
         <button disabled={busy} onClick={() => openPanel('chat')}><MessageOutlined aria-hidden /><span>{t('返回对话')}</span></button>
-        <button disabled={busy} onClick={() => openPanel('ability_center')}><AppstoreOutlined aria-hidden /><span>{t('能力中心')}</span></button>
+        <button disabled={busy || !sideChatReady || sideChatOpening} onClick={openSideChat}
+          title={sideChatReady ? t('在侧边开一段对话，能看到当前对话的上下文，不影响主对话') : t('当前对话有回答后才能打开侧边对话')}>
+          <PicRightOutlined aria-hidden /><span>{t('侧边对话')}</span>
+        </button>
         {modules.map(({ slug, module }) => <button key={slug + ':' + module.id} disabled={busy} onClick={() => void openModule(slug, module)}>
           {module.icon ? <img src={module.icon} alt="" /> : <GlobalOutlined aria-hidden />}<span>{resolveText(module.title)}</span>
         </button>)}
