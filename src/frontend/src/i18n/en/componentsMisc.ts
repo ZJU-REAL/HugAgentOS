@@ -101,7 +101,6 @@ export const COMPONENTS_MISC_DICT: Record<string, string> = {
   '远程': 'Remote',
   '今天想从哪里开始？': 'Where would you like to start today?',
   '插件把成套的技能与连接器打包成一个整体，安装后即可整组启用。': 'Plugins bundle sets of skills and connectors into one package that you can enable as a whole once installed.',
-  '按计划自动执行任务，也可随时手动触发；在对话中描述即可快速创建': 'Run tasks automatically on a schedule or trigger them manually anytime; describe one in a chat to create it quickly',
   '退出登录不会丢失任何数据，重新登录后可继续使用。': 'Signing out won\'t lose any data. Sign in again to pick up where you left off.',
   '认证与会话': 'Authentication & Sessions',
   '用户与个人中心': 'Users & Profile',

@@ -3,7 +3,7 @@ hardcoded channels into configurable multiple targets.
 
 Storage location: ``ScheduledTask.extra_data["delivery_targets"]`` (a list), with
 elements like:
-    {"type": "inapp"}                                             # in-app: notification center + chat history + sidebar
+    {"type": "inapp"}                                             # in-app: the run conversation + task list reminder
     {"type": "channel", "channel_id": "chan_…", "conversation_id": "oc_…"}  # IM conversation (Feishu, etc.)
     {"type": "email", "to": "a@b.com"}                            # reserved, delivery not yet implemented
 
@@ -50,10 +50,6 @@ def build_delivery_targets(
             {"type": "channel", "channel_id": cid, "conversation_id": conv},
         ]
     return [{"type": "inapp"}]
-
-
-def has_inapp(targets: List[Dict[str, Any]]) -> bool:
-    return any(t.get("type") == "inapp" for t in targets)
 
 
 def describe_targets(targets: List[Dict[str, Any]]) -> str:

@@ -8,31 +8,22 @@ from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
-from redis.exceptions import RedisError
 
 from core.auth.backend import UserContext, get_current_user
-from core.config.settings import settings
-from core.infra.redis import get_redis
+from core.chat import share_store
+from core.chat.share_snapshot import build_share_extras
+from core.db.threads import run_in_session
 from core.infra.exceptions import AccessDeniedError, AppException, BadRequestError
-from core.infra.logging import get_logger
 from core.infra.responses import created_response, success_response
 from core.infra.time import utc_now
 
 router = APIRouter(prefix="/v1/chat-shares", tags=["Chat Shares"])
-logger = get_logger(__name__)
 
 SHARE_EXPIRY_OPTION = Literal["3d", "15d", "3m", "permanent"]
 SHARE_DURATION_SECONDS = {
     "3d": 3 * 24 * 60 * 60,
     "15d": 15 * 24 * 60 * 60,
 }
-SHARE_REDIS_PREFIX = "chat_share:"
-SHARE_META_REDIS_PREFIX = "chat_share_meta:"
-SHARE_HISTORY_REDIS_PREFIX = "chat_share_history:"
-_MEMORY_SHARE_PAYLOADS: dict[str, dict] = {}
-_MEMORY_SHARE_METADATA: dict[str, dict] = {}
-_MEMORY_SHARE_HISTORY: dict[str, list[tuple[float, str]]] = {}
-_REDIS_FALLBACK_EXCEPTIONS = (RedisError, OSError, TimeoutError)
 
 
 class ShareMessageItem(BaseModel):
@@ -41,6 +32,10 @@ class ShareMessageItem(BaseModel):
     is_markdown: bool = False
     created_at: Optional[str] = None
     plan_data: Optional[Any] = None  # structured plan card data (preview / executing / complete)
+    # The stored message this item copies. Tool records and files are read from it.
+    message_id: Optional[str] = Field(None, max_length=64)
+    # Files the sender's page shows on this message; each one is checked before it is shared.
+    file_ids: List[str] = Field(default_factory=list, max_length=100)
 
 
 class CreateChatShareRequest(BaseModel):
@@ -49,18 +44,9 @@ class CreateChatShareRequest(BaseModel):
     items: List[ShareMessageItem] = Field(..., min_length=1)
     expiry_option: SHARE_EXPIRY_OPTION = "15d"
     origin_message_ts: Optional[int] = None
-
-
-def _share_key(share_id: str) -> str:
-    return f"{SHARE_REDIS_PREFIX}{share_id}"
-
-
-def _share_meta_key(share_id: str) -> str:
-    return f"{SHARE_META_REDIS_PREFIX}{share_id}"
-
-
-def _share_history_key(user_id: str) -> str:
-    return f"{SHARE_HISTORY_REDIS_PREFIX}{user_id}"
+    # A share carries the replies' tool records and output files; API callers may turn them off.
+    include_tool_calls: bool = True
+    include_files: bool = True
 
 
 class ShareRecordItem(BaseModel):
@@ -77,23 +63,6 @@ class ShareRecordItem(BaseModel):
     status: Literal["valid", "expired"]
     view_count: int = 0
     revoked: bool = False
-
-
-def _resolve_share_status(payload: dict, now: datetime) -> Literal["valid", "expired"]:
-    if payload.get("revoked"):
-        return "expired"
-
-    expires_at_raw = payload.get("expires_at")
-    if not expires_at_raw:
-        return "valid"
-    try:
-        expires_at = datetime.fromisoformat(expires_at_raw) if isinstance(expires_at_raw, str) else None
-    except ValueError:
-        expires_at = None
-
-    if expires_at and expires_at > now:
-        return "valid"
-    return "expired"
 
 
 def _add_months(base: datetime, months: int) -> datetime:
@@ -114,204 +83,6 @@ def _resolve_expiry(option: SHARE_EXPIRY_OPTION, now: datetime) -> tuple[Optiona
     return now + timedelta(seconds=ttl_seconds), ttl_seconds
 
 
-def _use_memory_share_store() -> bool:
-    return settings.session.store_type == "memory"
-
-
-def _prune_memory_shares(now: datetime) -> None:
-    expired_share_ids = [
-        share_id
-        for share_id, payload in _MEMORY_SHARE_PAYLOADS.items()
-        if _resolve_share_status(payload, now) == "expired"
-    ]
-    for share_id in expired_share_ids:
-        _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-        _MEMORY_SHARE_METADATA.pop(share_id, None)
-
-    if not expired_share_ids:
-        return
-
-    expired_set = set(expired_share_ids)
-    for user_id, history in list(_MEMORY_SHARE_HISTORY.items()):
-        next_history = [(score, share_id) for score, share_id in history if share_id not in expired_set]
-        if next_history:
-            _MEMORY_SHARE_HISTORY[user_id] = next_history
-        else:
-            _MEMORY_SHARE_HISTORY.pop(user_id, None)
-
-
-async def _set_share_payload(share_id: str, payload: dict, ttl_seconds: Optional[int]) -> None:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        _MEMORY_SHARE_PAYLOADS[share_id] = payload
-        return
-
-    redis = get_redis()
-    try:
-        if ttl_seconds is None:
-            await redis.set(_share_key(share_id), json.dumps(payload, ensure_ascii=False))
-        else:
-            await redis.set(_share_key(share_id), json.dumps(payload, ensure_ascii=False), ex=ttl_seconds)
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_store_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    _MEMORY_SHARE_PAYLOADS[share_id] = payload
-
-
-async def _set_share_metadata(share_id: str, metadata: dict) -> None:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        _MEMORY_SHARE_METADATA[share_id] = metadata
-        return
-
-    redis = get_redis()
-    try:
-        await redis.set(_share_meta_key(share_id), json.dumps(metadata, ensure_ascii=False))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    _MEMORY_SHARE_METADATA[share_id] = metadata
-
-
-async def _append_share_history(user_id: str, share_id: str, score: float) -> None:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        history = _MEMORY_SHARE_HISTORY.setdefault(user_id, [])
-        history = [
-            (existing_score, existing_share_id)
-            for existing_score, existing_share_id in history
-            if existing_share_id != share_id
-        ]
-        history.append((score, share_id))
-        history.sort(key=lambda item: item[0], reverse=True)
-        _MEMORY_SHARE_HISTORY[user_id] = history
-        return
-
-    redis = get_redis()
-    try:
-        await redis.zadd(_share_history_key(user_id), {share_id: score})
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_fallback_to_memory", user_id=user_id, share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    history = _MEMORY_SHARE_HISTORY.setdefault(user_id, [])
-    history = [(existing_score, existing_share_id) for existing_score, existing_share_id in history if existing_share_id != share_id]
-    history.append((score, share_id))
-    history.sort(key=lambda item: item[0], reverse=True)
-    _MEMORY_SHARE_HISTORY[user_id] = history
-
-
-async def _get_share_payload(share_id: str) -> Optional[str]:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        payload = _MEMORY_SHARE_PAYLOADS.get(share_id)
-        return json.dumps(payload, ensure_ascii=False) if payload else None
-
-    redis = get_redis()
-    try:
-        return await redis.get(_share_key(share_id))
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_payload_read_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    payload = _MEMORY_SHARE_PAYLOADS.get(share_id)
-    return json.dumps(payload, ensure_ascii=False) if payload else None
-
-
-async def _get_share_metadata(share_id: str) -> Optional[str]:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        metadata = _MEMORY_SHARE_METADATA.get(share_id)
-        return json.dumps(metadata, ensure_ascii=False) if metadata else None
-
-    redis = get_redis()
-    try:
-        return await redis.get(_share_meta_key(share_id))
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_read_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    metadata = _MEMORY_SHARE_METADATA.get(share_id)
-    return json.dumps(metadata, ensure_ascii=False) if metadata else None
-
-
-async def _delete_share_payload(share_id: str) -> None:
-    if _use_memory_share_store():
-        _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.delete(_share_key(share_id))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_payload_delete_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-
-
-async def _delete_share_metadata(share_id: str) -> None:
-    if _use_memory_share_store():
-        _MEMORY_SHARE_METADATA.pop(share_id, None)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.delete(_share_meta_key(share_id))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_delete_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _MEMORY_SHARE_METADATA.pop(share_id, None)
-
-
-def _drop_from_memory_history(user_id: str, share_id: str) -> None:
-    history = _MEMORY_SHARE_HISTORY.get(user_id)
-    if not history:
-        return
-    next_history = [(score, existing_share_id) for score, existing_share_id in history if existing_share_id != share_id]
-    if next_history:
-        _MEMORY_SHARE_HISTORY[user_id] = next_history
-    else:
-        _MEMORY_SHARE_HISTORY.pop(user_id, None)
-
-
-async def _remove_share_history(user_id: str, share_id: str) -> None:
-    if _use_memory_share_store():
-        _drop_from_memory_history(user_id, share_id)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.zrem(_share_history_key(user_id), share_id)
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_delete_fallback_to_memory", user_id=user_id, share_id=share_id, error=str(exc))
-
-    _drop_from_memory_history(user_id, share_id)
-
-
-async def _list_share_ids(user_id: str) -> list[str]:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        return [share_id for _, share_id in _MEMORY_SHARE_HISTORY.get(user_id, [])]
-
-    redis = get_redis()
-    try:
-        share_ids = await redis.zrevrange(_share_history_key(user_id), 0, -1)
-        return list(share_ids)
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_read_fallback_to_memory", user_id=user_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    return [share_id for _, share_id in _MEMORY_SHARE_HISTORY.get(user_id, [])]
-
-
 @router.post("", status_code=status.HTTP_201_CREATED, summary="生成会话分享链接")
 async def create_chat_share(
     request: CreateChatShareRequest,
@@ -320,11 +91,25 @@ async def create_chat_share(
     """生成会话分享链接：把传入的消息快照存入分享库并返回预览 URL。
 
     按 expiry_option（3d/15d/3m/permanent）设置有效期，记录创建者并写入其分享历史。需登录。
+    include_tool_calls / include_files 默认打开：工具调用记录与输出文件从该会话已保存的消息里读取，
+    文件只保留分享人有权读取、且确实出现在该条消息里的。
     """
     from core.db.reserved_chats import side_chat
 
     if side_chat(request.chat_id):
         raise BadRequestError("侧边对话不能分享，请在原对话中分享")
+    items = [item.model_dump() for item in request.items]
+    extras = dict(
+        user_id=str(user.user_id),
+        chat_id=request.chat_id,
+        items=items,
+        include_tool_calls=request.include_tool_calls,
+        include_files=request.include_files,
+    )
+    if request.include_tool_calls or request.include_files:
+        items = await run_in_session(build_share_extras, **extras)
+    else:
+        items = build_share_extras(None, **extras)
     now = utc_now()
     expires_at, ttl_seconds = _resolve_expiry(request.expiry_option, now)
     share_id = secrets.token_urlsafe(18)
@@ -333,7 +118,9 @@ async def create_chat_share(
         "chat_id": request.chat_id,
         "origin_message_ts": request.origin_message_ts,
         "title": request.title,
-        "items": [item.model_dump() for item in request.items],
+        "items": items,
+        "include_tool_calls": request.include_tool_calls,
+        "include_files": request.include_files,
         "created_by": user.user_id,
         "created_by_username": user.username,
         "created_at": now.isoformat(),
@@ -341,7 +128,7 @@ async def create_chat_share(
         "expiry_option": request.expiry_option,
     }
 
-    await _set_share_payload(share_id, payload, ttl_seconds)
+    await share_store.set_payload(share_id, payload, ttl_seconds)
     metadata = {
         "share_id": share_id,
         "chat_id": request.chat_id,
@@ -356,8 +143,8 @@ async def create_chat_share(
         "view_count": 0,
         "revoked": False,
     }
-    await _set_share_metadata(share_id, metadata)
-    await _append_share_history(user.user_id, share_id, now.timestamp())
+    await share_store.set_metadata(share_id, metadata)
+    await share_store.append_history(user.user_id, share_id, now.timestamp())
 
     return created_response(
         data={
@@ -375,12 +162,12 @@ async def list_chat_shares(
     user: UserContext = Depends(get_current_user),
 ):
     """列出当前用户创建的全部分享记录，并按当前时间标注 valid / expired 状态。需登录。"""
-    share_ids = await _list_share_ids(user.user_id)
+    share_ids = await share_store.list_share_ids(user.user_id)
     now = utc_now()
     records: List[dict] = []
 
     for share_id in share_ids:
-        raw = await _get_share_metadata(share_id)
+        raw = await share_store.get_metadata(share_id)
         if not raw:
             continue
         try:
@@ -390,7 +177,7 @@ async def list_chat_shares(
 
         payload["view_count"] = max(0, int(payload.get("view_count") or 0))
         payload["revoked"] = bool(payload.get("revoked"))
-        payload["status"] = _resolve_share_status(payload, now)
+        payload["status"] = share_store.resolve_status(payload, now)
         records.append(ShareRecordItem(**payload).model_dump())
 
     return success_response(data={"items": records}, message="Chat share records retrieved successfully")
@@ -402,7 +189,7 @@ async def get_chat_share(share_id: str):
 
     链接失效、已撤销或不存在均返回 404；每次成功读取会把浏览计数加一。
     """
-    raw = await _get_share_payload(share_id)
+    raw = await share_store.get_payload(share_id)
     if not raw:
         raise AppException(code=40001, message="链接已失效", status_code=404)
 
@@ -411,7 +198,7 @@ async def get_chat_share(share_id: str):
     except json.JSONDecodeError as exc:
         raise AppException(code=50001, message="分享内容损坏", status_code=500) from exc
 
-    raw_meta = await _get_share_metadata(share_id)
+    raw_meta = await share_store.get_metadata(share_id)
     metadata = None
     if raw_meta:
         try:
@@ -424,7 +211,7 @@ async def get_chat_share(share_id: str):
 
     if isinstance(metadata, dict):
         metadata["view_count"] = max(0, int(metadata.get("view_count") or 0)) + 1
-        await _set_share_metadata(share_id, metadata)
+        await share_store.set_metadata(share_id, metadata)
 
     return success_response(data=payload, message="Chat share retrieved successfully")
 
@@ -438,7 +225,7 @@ async def revoke_chat_share(
 
     仅链接创建者可操作（非属主 403）；记录保留，可再通过 restore 恢复。需登录。
     """
-    raw_meta = await _get_share_metadata(share_id)
+    raw_meta = await share_store.get_metadata(share_id)
     if not raw_meta:
         raise AppException(code=40001, message="链接不存在或已失效", status_code=404)
 
@@ -452,7 +239,7 @@ async def revoke_chat_share(
 
     metadata["revoked"] = True
     metadata["view_count"] = max(0, int(metadata.get("view_count") or 0))
-    await _set_share_metadata(share_id, metadata)
+    await share_store.set_metadata(share_id, metadata)
 
     return success_response(
         data={"share_id": share_id, "status": "expired"},
@@ -469,7 +256,7 @@ async def restore_chat_share(
 
     仅创建者可操作（非属主 403）；若链接已超过有效期则无法恢复，返回 400。需登录。
     """
-    raw_meta = await _get_share_metadata(share_id)
+    raw_meta = await share_store.get_metadata(share_id)
     if not raw_meta:
         raise AppException(code=40001, message="链接不存在或已失效", status_code=404)
 
@@ -495,7 +282,7 @@ async def restore_chat_share(
 
     metadata["revoked"] = False
     metadata["view_count"] = max(0, int(metadata.get("view_count") or 0))
-    await _set_share_metadata(share_id, metadata)
+    await share_store.set_metadata(share_id, metadata)
 
     return success_response(
         data={"share_id": share_id, "status": "valid"},
@@ -512,7 +299,7 @@ async def delete_chat_share(
 
     仅创建者可操作（非属主 403）；与撤销不同，删除不可恢复。需登录。
     """
-    raw_meta = await _get_share_metadata(share_id)
+    raw_meta = await share_store.get_metadata(share_id)
     if not raw_meta:
         raise AppException(code=40001, message="分享记录不存在", status_code=404)
 
@@ -524,9 +311,9 @@ async def delete_chat_share(
     if metadata.get("created_by") != user.user_id:
         raise AccessDeniedError("无权操作该分享链接")
 
-    await _delete_share_payload(share_id)
-    await _delete_share_metadata(share_id)
-    await _remove_share_history(user.user_id, share_id)
+    await share_store.delete_payload(share_id)
+    await share_store.delete_metadata(share_id)
+    await share_store.remove_history(user.user_id, share_id)
 
     return success_response(
         data={"share_id": share_id},

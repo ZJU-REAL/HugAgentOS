@@ -188,8 +188,10 @@ export function FirstRunSetup({ user, onComplete }: FirstRunSetupProps) {
   // has nothing to grow from unless conversations are allowed to settle into
   // memory. Rather than let it run and quietly find nothing, the switch is
   // unavailable until both hold.
-  // Without the evolution-console permission the wizard neither shows nor writes memory/evolution.
-  const evolutionAllowed = user.can_use_evolution !== false;
+  // Without the memory permission the wizard neither shows nor writes memory (nor evolution,
+  // which grows from memory); without the evolution permission it leaves evolution alone.
+  const memoryAllowed = user.can_use_memory !== false;
+  const evolutionAllowed = memoryAllowed && user.can_use_evolution !== false;
   const memoryReady = memoryAvailable && embeddingAvailable && memoryEnabled;
   const evolutionAvailable = memoryReady && memoryWriteEnabled;
   const evolutionActive = evolutionAvailable && evolutionEnabled;
@@ -469,13 +471,13 @@ export function FirstRunSetup({ user, onComplete }: FirstRunSetupProps) {
         await saveServiceGroup(parserGroup);
       } else if (step === 4) {
         await Promise.all([
-          ...(evolutionAllowed ? [
+          ...(memoryAllowed ? [
             updateMemorySettings(memoryReady),
             updateMemoryWriteSettings(memoryReady && memoryWriteEnabled),
-            // Written on every pass, including when it resolves to false, so the
-            // wizard is what decides this rather than the stored default.
-            updateEvolutionPrefs({ enabled: evolutionActive }),
           ] : []),
+          // Written on every pass, including when it resolves to false, so the
+          // wizard is what decides this rather than the stored default.
+          ...(evolutionAllowed ? [updateEvolutionPrefs({ enabled: evolutionActive })] : []),
         ]);
       } else {
         await completeFirstRunSetup();
@@ -887,7 +889,7 @@ export function FirstRunSetup({ user, onComplete }: FirstRunSetupProps) {
 
   const renderIntelligence = () => (
     <div className="jx-firstRun-featureGrid">
-      {evolutionAllowed && (
+      {memoryAllowed && (
       <div className={`jx-firstRun-feature${memoryAvailable && embeddingAvailable && memoryEnabled
         ? ' jx-firstRun-feature--active'
         : ''}`}>
@@ -914,7 +916,7 @@ export function FirstRunSetup({ user, onComplete }: FirstRunSetupProps) {
               <Switch size="small" checked={memoryWriteEnabled} onChange={setMemoryWriteEnabled} />
             </label>
           )}
-          {memoryReady && (
+          {memoryReady && evolutionAllowed && (
             <>
               <label className="jx-firstRun-subSwitch">
                 <span>{t('启动进化')}</span>

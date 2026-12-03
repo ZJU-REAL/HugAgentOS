@@ -120,7 +120,7 @@ def update_memory_settings(
         from core.auth.capabilities import require_capability
 
         require_capability(
-            db, str(user.user_id), "can_use_evolution", "未开通进化控制台，无法开启长期记忆"
+            db, str(user.user_id), "can_use_memory", "未开通记忆管理，无法开启长期记忆"
         )
     if patch:
         MemorySettingsService(db).validate_patch(patch)
@@ -167,7 +167,7 @@ def _graph_scope(db: Session, user_id: str, project_id: Optional[str]):
         from core.projects.edition import project_memory_policy
 
         # get_user_settings gates the personal branch; project policy needs the same gate.
-        if not user_has_capability(db, user_id, "can_use_evolution"):
+        if not user_has_capability(db, user_id, "can_use_memory"):
             return False, user_id
 
         return project_memory_policy(db, project_id, user_id) or (False, user_id)

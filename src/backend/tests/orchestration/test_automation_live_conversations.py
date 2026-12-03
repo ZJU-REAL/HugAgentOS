@@ -81,7 +81,7 @@ async def test_running_scheduled_conversation_can_replay_progress_and_be_stopped
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -134,13 +134,10 @@ async def test_scheduled_prompt_accepts_instruction_and_delivers_final_segment(
     scheduler = AutomationScheduler()
     notices = []
 
-    async def noop(*args):
-        return None
-
     async def notify(*args):
         notices.append(args)
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", notify)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", notify)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -165,7 +162,7 @@ async def test_scheduled_prompt_accepts_instruction_and_delivers_final_segment(
             assert run.result_summary == "Revised risk report"
             history, _, _ = ChatService(db).list_messages(chat_id, "owner")
             assert any(row.content == "Focus on risks" for row in history)
-        assert notices[0][4] == "Revised risk report"
+        assert notices[0][2] == "Revised risk report"
     finally:
         release.set()
         if not executing.done():
@@ -193,7 +190,7 @@ async def test_scheduler_waits_for_explicit_stop_without_execution_deadline(live
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.sleep(0.6)
@@ -254,9 +251,6 @@ async def test_stopping_scheduler_preserves_durable_child_for_recovery(live_env,
 
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
 
     from tests.orchestration.automation_test_support import request
     request(task_id, "owner")
@@ -341,7 +335,7 @@ async def test_scheduled_tool_result_is_durable_before_next_model_round(
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(reached.wait(), 5)

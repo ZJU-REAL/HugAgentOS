@@ -2,35 +2,33 @@ import { UserMarkdownBlock } from './components/chat/UserMarkdownBlock';
 import { useEffect, useMemo, useState } from 'react';
 import CitationMarkdownBlock from './components/citation/CitationMarkdownBlock';
 import { PlanCard } from './components/chat/PlanCard';
-import type { PlanCardProps } from './components/chat/PlanCard';
+import { SharedFiles } from './components/share/SharedFiles';
+import { renderSharedToolRecord } from './components/share/SharedToolRecord';
+import type { ShareMessageItem, SharePayload } from './components/share/shareTypes';
 import { formatDateTime } from './utils/date';
 import { staggerStyle } from './utils/motionTokens';
 import { usePageConfig, usePageConfigPolling } from './hooks/usePageConfig';
 import { t } from './i18n';
 import { API_BASE } from './utils/apiBase';
 
-type ShareMessageItem = {
-  role: 'user' | 'assistant';
-  content: string;
-  is_markdown?: boolean;
-  created_at?: string | null;
-  plan_data?: Omit<PlanCardProps, 'isStreaming'> | null;
-};
-
-type SharePayload = {
-  share_id: string;
-  title: string;
-  created_at: string;
-  expires_at?: string | null;
-  expiry_option?: '3d' | '15d' | '3m' | 'permanent';
-  created_by_username?: string;
-  items: ShareMessageItem[];
-};
-
-
 function formatShareExpiry(value?: string | null) {
   if (!value) return t('长期');
   return formatDateTime(value, '');
+}
+
+function ShareItemBody({ item }: { item: ShareMessageItem }) {
+  if (item.role === 'user') return item.content ? <UserMarkdownBlock text={item.content} /> : null;
+  const renderText = (text: string, key?: string) => (
+    <CitationMarkdownBlock key={key} text={text} isMarkdown={Boolean(item.is_markdown)} citations={[]} />
+  );
+  if (!item.tool_record) return item.content ? renderText(item.content) : null;
+  const { nodes, textIncluded } = renderSharedToolRecord(item.tool_record, renderText);
+  return (
+    <>
+      {nodes}
+      {!textIncluded && item.content && renderText(item.content, 'content')}
+    </>
+  );
 }
 
 export default function SharePreviewApp() {
@@ -186,12 +184,9 @@ export default function SharePreviewApp() {
                     isStreaming={false}
                   />
                 )}
-                {item.content && (
-                  item.role === 'user' ? <UserMarkdownBlock text={item.content} /> : <CitationMarkdownBlock
-                    text={item.content}
-                    isMarkdown={Boolean(item.is_markdown)}
-                    citations={[]}
-                  />
+                <ShareItemBody item={item} />
+                {item.files && item.files.length > 0 && (
+                  <SharedFiles shareId={payload.share_id} files={item.files} />
                 )}
               </div>
             </div>

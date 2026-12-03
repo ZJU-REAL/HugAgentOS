@@ -289,7 +289,7 @@ Auth column legend: "User" = session cookie or personal API key (`get_current_us
 | File text | `file_text.py` (registered by the file router) | `/v1/file` | `GET/PUT /{file_id}/text` (UTF-8 content and revision-aware saving) | User; saving requires write permission |
 | Files | `file_parse.py` | `/v1/file` | `POST /parse` (document parsing) | User |
 | Content blocks | `content.py` | `/v1/content` | `GET /docs` (public read); `PUT /docs/{block_id}` (ADMIN), `GET /prompts/export` / `POST /prompts/import` (ADMIN or CONFIG) | Public / ADMIN / CONFIG |
-| Automation | `automations.py` | `/v1/automations` | `GET/POST /`, `POST /{task_id}/trigger`, `GET /notifications/list` | User |
+| Automation | `automations.py` | `/v1/automations` | `GET/POST /`, `POST /{task_id}/trigger` | User |
 | Plan mode | `plans.py` | `/v1/plans` | `POST /generate`, `POST /{plan_id}/execute`, `POST /{plan_id}/cancel` | User |
 | System info | `config.py` | `/v1/config` | `GET /tool-names` (tool display-name map, public) | Public |
 | System info | `meta.py` | `/v1/meta` | `GET /edition` (edition/mode/feature-flag booleans; public probe, never exposes license details) | Public |

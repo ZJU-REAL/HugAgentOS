@@ -328,9 +328,9 @@ export function useChatInit() {
     let cancelled = false;
 
     // If this chat isn't in the backend session list we fetched on startup,
-    // it might be an automation-generated chat, a notification-linked chat,
-    // or any chat we haven't "seen" before. Try to hydrate its session
-    // metadata from GET /v1/chats/{id} before loading messages.
+    // it might be an automation-generated chat or any chat we haven't "seen"
+    // before. Try to hydrate its session metadata from GET /v1/chats/{id}
+    // before loading messages.
     // If the chat also isn't in the local store (i.e. a brand-new local chat
     // the user hasn't typed into yet), the 404 response short-circuits us.
     const hydrateSessionIfMissing = async (): Promise<boolean> => {

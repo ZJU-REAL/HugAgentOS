@@ -10,9 +10,20 @@ import { formatDateKey, parseServerTime } from '../utils/date';
 import { useChatStore, useCatalogStore, useUIStore, useAutomationChatStore } from '../stores';
 import { usePageConfigStore } from '../stores/pageConfigStore';
 import { useProjectStore } from '../stores/projectStore';
-import type { ChatItem, ChatMessage } from '../types';
+import type { ChatItem, ChatMessage, ShareExpiryOption } from '../types';
+import { collectMessageArtifacts } from '../utils/messageArtifacts';
 import { confirmDeleteChat } from '../utils/conversationDeletion';
 import { ensureFullMessages, reloadChatHistory } from './useChatInit';
+
+/** Files a share may carry for one message: a reply's delivered files, or a question's server-side uploads. */
+function shareableFileIds(msg: ChatMessage): string[] {
+  const ids = msg.role === 'assistant'
+    ? collectMessageArtifacts(msg).filter((file) => file.origin !== 'local').map((file) => file.file_id)
+    : (msg.attachments || [])
+        .filter((file) => file.file_id && file.origin !== 'local')
+        .map((file) => String(file.file_id));
+  return Array.from(new Set(ids));
+}
 
 export function useChatActions(effectiveApiUrl: string) {
   // Actions only: reading chat data through getState() keeps the root App from
@@ -219,7 +230,11 @@ export function useChatActions(effectiveApiUrl: string) {
     message.success(t('对话已导出为 PDF'));
   }
 
-  async function createChatShare(chatId: string, selectedUids: string[], expiryOption: '3d' | '15d' | '3m' | 'permanent') {
+  async function createChatShare(
+    chatId: string,
+    selectedUids: string[],
+    expiryOption: ShareExpiryOption,
+  ) {
     const target = chats()[chatId];
     if (!target) throw new Error(t('当前会话不存在'));
 
@@ -234,6 +249,10 @@ export function useChatActions(effectiveApiUrl: string) {
           is_markdown: Boolean(msg.isMarkdown),
           created_at: new Date(msg.ts).toISOString(),
           ...(planSeg?.planData ? { plan_data: planSeg.planData } : {}),
+          // The server reads tool records and files from this stored message and
+          // checks every proposed file; a reply not yet saved shares its text only.
+          ...(msg.messageId ? { message_id: msg.messageId } : {}),
+          file_ids: shareableFileIds(msg),
         };
       });
 
@@ -251,6 +270,9 @@ export function useChatActions(effectiveApiUrl: string) {
         title: target.title || '分享会话',
         items,
         expiry_option: expiryOption,
+        // A share always carries the reply's tool records and output files.
+        include_tool_calls: true,
+        include_files: true,
       }),
     });
 
@@ -265,7 +287,7 @@ export function useChatActions(effectiveApiUrl: string) {
       throw new Error(payload?.message || detailStr || `HTTP ${response.status}`);
     }
 
-    return payload?.data as { share_id: string; preview_url: string; expires_at?: string | null; expiry_option: '3d' | '15d' | '3m' | 'permanent' };
+    return payload?.data as { share_id: string; preview_url: string; expires_at?: string | null; expiry_option: ShareExpiryOption };
   }
 
   // Side chats are hidden: no generated title, no business-topic classification.

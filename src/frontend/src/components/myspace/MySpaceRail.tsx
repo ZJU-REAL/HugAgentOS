@@ -1,5 +1,4 @@
 import {
-BellOutlined,
 BookOutlined,
 RobotOutlined,
 CloudOutlined,
@@ -7,7 +6,6 @@ SearchOutlined,
 ShareAltOutlined,
 StarOutlined,
 } from '@ant-design/icons';
-import { Badge } from 'antd';
 import { useState } from 'react';
 import { t } from '../../i18n';
 import { useKbTab } from '../../routing/subPages';
@@ -19,7 +17,6 @@ import type { MySpaceTab } from '../../types';
 const NAV_ITEMS: Array<{ key: MySpaceTab; label: string; icon: React.ReactNode }> = [
   { key: 'favorites', label: t('会话收藏'), icon: <StarOutlined /> },
   { key: 'shares', label: t('分享记录'), icon: <ShareAltOutlined /> },
-  { key: 'notifications', label: t('消息通知'), icon: <BellOutlined /> },
 ];
 
 /** 我的空间的模块导航；桌面与窄屏抽屉共用同一份路由。 */
@@ -28,7 +25,6 @@ export function MySpaceRail() {
   const setTab = useMySpaceStore((s) => s.setTab);
   const assetScope = useMySpaceStore((s) => s.assetScope);
   const setAssetScope = useMySpaceStore((s) => s.setAssetScope);
-  const notifUnreadCount = useMySpaceStore((s) => s.notifUnreadCount);
   const openSearch = useMySpaceStore((s) => s.openSearch);
   const kbTab = useKbTab();
   const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenancy : true));
@@ -114,9 +110,6 @@ export function MySpaceRail() {
           >
             <span className="jx-msRail-icon">{item.icon}</span>
             <span>{item.label}</span>
-            {item.key === 'notifications' && notifUnreadCount > 0 && (
-              <Badge count={notifUnreadCount} size="small" overflowCount={99} />
-            )}
           </button>
         ))}
 

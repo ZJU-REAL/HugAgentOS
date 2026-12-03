@@ -11,6 +11,7 @@ import { MessageArtifacts } from './MessageArtifacts';
 import { MessageInheritedCards } from './MessageInheritedCards';
 import { useMessageSelection } from './useMessageSelection';
 import { useChatStore } from '../../stores';
+import { useShowMemoryNotice } from '../../stores/memoryNoticeStore';
 import type { ChatMessage } from '../../types';
 import { isForkedHistory } from '../../utils/forkHistory';
 import { completeMessageEntrance, hasMessageEntrance } from '../../utils/messageIdentity';
@@ -36,6 +37,8 @@ interface MessageBubbleProps {
  */
 export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, send, exportChatRecord, regenerate, editAndResend }: MessageBubbleProps) {
   const publicChat = usePublicChat();
+  // 「本轮新增记忆」 is display only: hiding it never stops memory from being written.
+  const showMemoryNotice = useShowMemoryNotice();
   const { ref: contentRef, toolbar: selectionMenu } = useMessageSelection(m, currentChatId);
   // Share selection belongs to the main conversation; a side chat beside it never shows the checkboxes.
   const shareSelectionMode = useChatStore((s) => s.shareSelectionMode) && !isSideChat(currentChatId);
@@ -142,7 +145,7 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
           </motion.div>
         )}
 
-        {m.role === 'assistant' && m.evolution && !inherited && (
+        {m.role === 'assistant' && m.evolution && !inherited && showMemoryNotice && (
           <EvolutionCard
             summary={m.evolution}
             chatId={currentChatId}

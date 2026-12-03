@@ -183,11 +183,13 @@ _MARKET_SPLIT_STEPS = (
     ("data-repair:mktperm02", lambda conn: copy_permission_bits(conn, PLUGIN_AGENT_MARKET_SPLIT)),
     ("data-repair:evoperm01", lambda conn: grant_bit_to_all_roles(conn, "can_use_evolution")),
     ("data-repair:modeperm01", lambda conn: grant_bit_to_all_roles(conn, "can_switch_chat_mode")),
+    ("data-repair:memperm01", lambda conn: copy_permission_bit(conn, "can_use_evolution", "can_use_memory")),
 )
 
 
 def copy_market_permissions_once(conn: sa.engine.Connection) -> bool:
-    """SQLite twin of migrations ``mktperm01``, ``mktperm02``, ``evoperm01`` and ``modeperm01``.
+    """SQLite twin of migrations ``mktperm01``, ``mktperm02``, ``evoperm01``, ``modeperm01``
+    and ``memperm01``.
 
     SQLite databases skip alembic.
 

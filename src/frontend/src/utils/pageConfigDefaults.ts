@@ -63,6 +63,8 @@ export interface PageConfig {
   chat: {
     /** Whether the run monitor rail starts expanded in a chat; a user's own page setting overrides it. */
     run_monitor_open_by_default: boolean;
+    /** Whether a turn shows the memories it wrote (「本轮新增记忆」); a user's own setting overrides it. */
+    show_memory_notice: boolean;
   };
 }
 
@@ -141,7 +143,7 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
       settings: '',
       my_space: '',
       projects: '把对话、文件和指令打包成专属工作空间',
-      automation: '按计划自动执行任务，也可随时手动触发；在对话中描述即可快速创建',
+      automation: '',
       sites: '在对话里描述需求，AI 生成完整网站并一键发布，由平台托管、凭链接即可访问',
     },
     admin_header: {
@@ -178,6 +180,7 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
   },
   chat: {
     run_monitor_open_by_default: true,
+    show_memory_notice: true,
   },
 };
 
@@ -229,6 +232,7 @@ export function mergePageConfig(remote: Partial<PageConfig> | null | undefined):
     auth: { ...DEFAULT_PAGE_CONFIG.auth, ...(remote.auth || {}) },
     chat: {
       run_monitor_open_by_default: remote.chat?.run_monitor_open_by_default !== false,
+      show_memory_notice: remote.chat?.show_memory_notice !== false,
     },
   };
 }

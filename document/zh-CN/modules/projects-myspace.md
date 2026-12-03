@@ -4,7 +4,7 @@
 
 HugAgentOS 提供两级个人化工作区：
 
-- **我的空间（MySpace）**：用户的文件资产中枢——上传文件、AI 会话产物、个人文件夹树、会话收藏、分享记录与消息通知；
+- **我的空间（MySpace）**：用户的文件资产中枢——上传文件、AI 会话产物、个人文件夹树、会话收藏与分享记录；
 - **项目（Projects）**：工作空间——把一组文件（挂钩文件夹）+ 一段项目指令（instructions）+ 独立记忆作用域组合起来，在项目内发起的所有对话自动携带这些上下文。项目分 `personal` / `team` 两种（团队项目依赖团队体系，属商业版 EE）。
 
 二者通过**文件夹强挂钩**打通：项目不是独立的文件容器，而是直接挂在我的空间（或团队空间）的某个文件夹上，项目文件操作本质就是该文件夹下的 artifact 操作。
@@ -127,9 +127,9 @@ teams ─────────┬── team_members（role: owner/admin/memb
 
 ### 前端
 
-`src/frontend/src/components/myspace/MySpacePanel.tsx` 四个 Tab：**文件资产**（assets）、**会话收藏**（favorites）、**分享记录**（shares）、**消息通知**（notifications）。子组件：
+`src/frontend/src/components/myspace/MySpacePanel.tsx` 三个 Tab：**文件资产**（assets）、**会话收藏**（favorites）、**分享记录**（shares）。子组件：
 
-- `DocumentList.tsx` / `ImageGrid.tsx` / `FavoriteList.tsx` / `NotificationList.tsx` / `ResourceCard.tsx`；
+- `DocumentList.tsx` / `ImageGrid.tsx` / `FavoriteList.tsx` / `ResourceCard.tsx`；
 - `personal/`：个人文件夹创建与移动弹窗；
 - `team/`：团队作用域树、面包屑、移动到团队、权限管理弹窗（商业版 EE）；
 - 状态：`stores/mySpaceStore.ts`。

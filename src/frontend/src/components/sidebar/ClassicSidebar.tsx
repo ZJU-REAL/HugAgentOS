@@ -7,7 +7,7 @@ import { Layout, Tooltip } from 'antd';
 import { usePageConfig } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
 import { usePanel } from '../../routing/usePanel';
-import { useMySpaceStore, useUIStore } from '../../stores';
+import { useUIStore } from '../../stores';
 import { ChatSidebar } from './ChatSidebar';
 import type { SidebarProps } from './sidebarTypes';
 import { SidebarUtilities } from './SidebarUtilities';
@@ -15,7 +15,6 @@ import '../../styles/classic-sidebar.css';
 
 export function ClassicSidebar(actions: SidebarProps) {
   const [moduleCollapsed, setModuleCollapsed] = useState(() => window.matchMedia('(max-width: 960px)').matches);
-  const count = useMySpaceStore(s => s.notifUnreadCount);
   const { primary, more } = useModuleNavigation();
   const panel = usePanel();
   const select: SidebarProps['onSetPanel'] = (target, sub) => {
@@ -26,7 +25,7 @@ export function ClassicSidebar(actions: SidebarProps) {
     }
   };
   const navigation = (expanded: boolean) => <ClassicNavigation primary={primary} more={more}
-    panel={panel} expanded={expanded} count={count} onSelect={select} />;
+    panel={panel} expanded={expanded} onSelect={select} />;
   const collapsed = useUIStore(s => s.siderCollapsed);
   const setCollapsed = useUIStore(s => s.setSiderCollapsed);
   const openSearch = useUIStore(s => s.openSearchModal);

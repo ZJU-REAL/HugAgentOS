@@ -30,7 +30,7 @@ async def test_failed_launch_releases_the_accepted_writer(live_env, monkeypatch)
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     await execute_queued(scheduler, task_id, "owner")
     with factory() as db:
         run = db.get(ChatRun, accepted_id)
@@ -54,9 +54,6 @@ async def test_cancelled_launch_releases_the_accepted_writer(live_env, monkeypat
 
     monkeypatch.setattr(admission, "start_run", cancelled_launch)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
 
     with pytest.raises(asyncio.CancelledError):
         await execute_queued(scheduler, task_id, "owner")
@@ -90,7 +87,7 @@ async def test_scheduler_passes_explicit_agents_through_main_runtime_context(liv
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     await execute_queued(scheduler, task_id, "owner")
     assert captured["enabled_agents"] == ["analyst"]
     assert captured["enabled_skills"] == ["research"]
@@ -155,7 +152,7 @@ async def test_unconfigured_task_runs_with_defaults_as_available_not_invoked(liv
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     await execute_queued(scheduler, task_id, "owner")
     assert captured["enabled_mcps"] == ["site_publish", "web_search"]
     assert captured["enabled_skills"] == ["report-skill"]

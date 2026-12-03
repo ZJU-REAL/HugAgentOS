@@ -9,9 +9,11 @@ import {
   KeyOutlined, LinkOutlined, LockOutlined, LogoutOutlined, LayoutOutlined, RobotOutlined,
   UserOutlined,
   ExperimentOutlined,
+  RiseOutlined,
 } from '@ant-design/icons';
 import { AnimatePresence, motion } from 'motion/react';
 import { useSettingsStore, useAuthStore, useCatalogStore, useEditionStore, usePluginStore } from '../../stores';
+import { useMemoryNoticeStore, useShowMemoryNotice } from '../../stores/memoryNoticeStore';
 import { DUR, EASE, SLIDE_EASE } from '../../utils/motionTokens';
 import { resolveAvatarUrl } from '../../utils/avatar';
 import {
@@ -51,7 +53,8 @@ interface SectionDef {
 const SETTINGS_SECTIONS: SectionDef[] = [
   { id: 'profile', label: t('个人信息'), icon: <UserOutlined /> },
   { id: 'session', label: t('页面设置'), icon: <LayoutOutlined /> },
-  { id: 'memory', label: t('进化控制台'), icon: <DatabaseOutlined /> },
+  { id: 'memory', label: t('记忆管理'), icon: <DatabaseOutlined /> },
+  { id: 'evolution', label: t('进化控制台'), icon: <RiseOutlined /> },
   { id: 'enabled', label: t('已启用清单'), icon: <AppstoreOutlined /> },
 ];
 
@@ -113,8 +116,11 @@ export default function SettingsPage() {
   const { authUser, doLogout, setAvatarUrl, setAuthUser, loggingOut } = useAuthStore();
   const apiKeyEnabled = authUser?.can_use_api_key === true;
   const channelBotEnabled = authUser?.can_create_channel_bot === true;
-  // 进化控制台 (long-term memory + evolution) is on unless an administrator turned it off.
+  // 记忆管理 (long-term memory) and 进化控制台 (evolution) are each on unless an administrator turned it off.
+  const memoryAllowed = authUser?.can_use_memory !== false;
   const evolutionAllowed = authUser?.can_use_evolution !== false;
+  const showMemoryNotice = useShowMemoryNotice();
+  const setShowMemoryNotice = useMemoryNoticeStore((s) => s.setUserPref);
   const chatModesAllowed = authUser?.can_manage_chat_modes === true;
   // Organization management is exposed only when the edition capability is active.
   const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenancy : true));
@@ -146,7 +152,7 @@ export default function SettingsPage() {
     if (isCE && sysAccess) base = [...base, SYS_MODEL_SECTION, SYS_SERVICE_SECTION];
     if (isCE) base = [...base, MY_LOGS_SECTION];
     return base;
-  }, [apiKeyEnabled, channelBotEnabled, chatModesAllowed, evolutionAllowed, multiTenancy, isCE, sysAccess]);
+  }, [apiKeyEnabled, channelBotEnabled, chatModesAllowed, evolutionAllowed, memoryAllowed, multiTenancy, isCE, sysAccess]);
   const [editingNickname, setEditingNickname] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [savingNickname, setSavingNickname] = useState(false);
@@ -614,9 +620,9 @@ export default function SettingsPage() {
         )}
 
         {/* ── Memory settings ─────────────────────────────────── */}
-        {evolutionAllowed && activeSection === 'memory' && (
+        {memoryAllowed && activeSection === 'memory' && (
         <section id="section-memory" className="jx-settings-section">
-        <h3 className="jx-settings-section-title">{t('进化控制台')}</h3>
+        <h3 className="jx-settings-section-title">{t('记忆管理')}</h3>
         <div className="jx-settings-card">
           {/* Memory write */}
           <div className={`jx-settings-row${shakeRowKey === 'memoryWrite' ? ' jx-anim-shake' : ''}`}>
@@ -684,13 +690,35 @@ export default function SettingsPage() {
             )}
           </AnimatePresence>
 
-        </div>
+          <div className="jx-settings-divider" />
 
+          {/* Display only: hiding the notice never stops memory from being written. */}
+          <div className="jx-settings-row">
+            <div className="jx-settings-rowLeft">
+              <span id="jx-memoryNotice-label" className="jx-settings-rowLabel">{t('在对话中显示新增记忆')}</span>
+              <span className="jx-settings-rowDesc">
+                {t('回答写入长期记忆后，在回答下方显示「本轮新增记忆」，可就地修改或删除。关闭后记忆照常写入，只是不再提示')}
+              </span>
+            </div>
+            <Switch
+              checked={showMemoryNotice}
+              onChange={setShowMemoryNotice}
+              aria-labelledby="jx-memoryNotice-label"
+            />
+          </div>
+
+        </div>
+        </section>
+        )}
+
+        {/* ── Evolution console ───────────────────────────────── */}
+        {evolutionAllowed && activeSection === 'evolution' && (
+        <section id="section-evolution" className="jx-settings-section">
         {/* One switch governs evolution entirely — both what the system
             distils for this user and whether their conversations serve as
             evidence. The master toggle and its fine-grained scoping live
             together in the panel. */}
-        <h3 className="jx-settings-section-title" style={{ marginTop: 24 }}>
+        <h3 className="jx-settings-section-title">
           {t('进化配置')}
         </h3>
         <div className="jx-settings-card jx-settings-card--padded">

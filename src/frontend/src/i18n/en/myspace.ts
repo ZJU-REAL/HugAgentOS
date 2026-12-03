@@ -45,7 +45,6 @@ export const MYSPACE_DICT: Record<string, string> = {
   '文件资产': 'File Assets',
   '云文档': 'Cloud Docs',
   '会话收藏': 'Saved Chats',
-  '消息通知': 'Notifications',
 
   // ── Tab descriptions ────────────────────────────────────────────────
   '汇集与AI会话过程中上传或生成的各类文档与图片，可按需加入你创建的私有知识库': 'All documents and images uploaded or generated during AI conversations, ready to add to your private knowledge bases.',
@@ -151,19 +150,12 @@ export const MYSPACE_DICT: Record<string, string> = {
   // ── ImageGrid ────────────────────────────────────────────────────────
   '移至文件夹': 'Move to Folder',
 
-  // ── Notifications ────────────────────────────────────────────────────
-  '暂无通知': 'No notifications',
-  '删除通知': 'Delete Notification',
-  '确定要删除这条通知吗？': 'Delete this notification?',
+  // ── Shared list labels ───────────────────────────────────────────────
   '批量删除': 'Delete Selected',
-  '确定要删除选中的 {n} 条通知吗？': 'Delete the {n} selected notification(s)?',
-  '全部删除': 'Delete All',
   '全选': 'Select All',
   '反选': 'Invert Selection',
-  '全部标为已读': 'Mark All as Read',
   '成功': 'Success',
   '失败': 'Failed',
-  '标为已读': 'Mark as Read',
 
   '文件范围': 'File Scope',
   '个人文件': 'Personal Files',

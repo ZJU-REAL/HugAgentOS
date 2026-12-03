@@ -735,6 +735,9 @@ export const SETTINGS_DICT: Record<string, string> = {
     'Candidates take effect only after review and verification. Turning participation off does not retroactively withdraw evidence already contributed.',
   // GCE evolution console (settings section)
   '进化控制台': 'Evolution console',
+  '记忆管理': 'Memory',
+  '在对话中显示新增记忆': 'Show new memories in chat',
+  '回答写入长期记忆后，在回答下方显示「本轮新增记忆」，可就地修改或删除。关闭后记忆照常写入，只是不再提示': 'When an answer writes long-term memory, show “Remembered from this turn” below it so you can edit or delete it in place. When off, memory is still written; you just aren’t notified',
   '待我批准的能力': 'Capabilities awaiting your approval',
   '当同类任务反复出现，系统会把稳定的做法整理成能力候选，等你确认。':
     'When similar tasks recur, the system distils the stable approach into a capability candidate for you to confirm.',

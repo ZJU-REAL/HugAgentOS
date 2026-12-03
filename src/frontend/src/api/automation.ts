@@ -1,4 +1,4 @@
-import type { AutomationTask, AutomationRun, AutomationNotification } from '../types';
+import type { AutomationTask, AutomationRun } from '../types';
 import { apiRequest, isHybridDual, registerLocalChat, unwrapData } from './core';
 
 // ── Automation API ──────────────────────────────────────────────
@@ -135,32 +135,4 @@ export async function getAutomationRuns(taskId: string, limit?: number): Promise
     if (target === 'local' && run.chat_id) registerLocalChat(run.chat_id);
     return { ...run, task_id: taskId };
   });
-}
-export async function getAutomationNotifications(): Promise<AutomationNotification[]> {
-  const fetchSide = async (local: boolean) => {
-    const res = await apiRequest<unknown>('/v1/automations/notifications/list', undefined, local ? 'local' : undefined);
-    return unwrapData<AutomationNotification[]>(res).map(item => {
-      if (local && item.chat_id) registerLocalChat(item.chat_id);
-      return local ? { ...item, id: `local:${item.id}`, task_id: `local:${item.task_id}` } : item;
-    });
-  };
-  if (!isHybridDual()) { automationUnavailable = []; return fetchSide(false); }
-  return availableAutomationSides(fetchSide);
-}
-async function changeNotifications(ids: string[], action: 'read' | 'delete'): Promise<void> {
-  const groups = isHybridDual() ? [false, true] : [false];
-  await Promise.all(groups.map(async local => {
-    const selected = ids.filter(id => (automationTarget(id) === 'local') === local);
-    if (!selected.length) return;
-    await apiRequest(`/v1/automations/notifications/${action}`, {
-      method: 'POST',
-      body: JSON.stringify({ ids: selected.map(id => local ? id.slice(6) : id) }),
-    }, local ? 'local' : undefined);
-  }));
-}
-export async function markNotificationsRead(ids: string[]): Promise<void> {
-  return changeNotifications(ids, 'read');
-}
-export async function deleteNotifications(ids: string[]): Promise<void> {
-  return changeNotifications(ids, 'delete');
 }

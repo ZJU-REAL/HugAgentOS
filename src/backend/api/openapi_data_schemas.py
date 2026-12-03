@@ -47,6 +47,7 @@ _CAPABILITY_FLAGS: Tuple[str, ...] = (
     "can_switch_model",
     "can_use_voice",
     "can_use_evaluation",
+    "can_use_memory",
     "can_use_evolution",
     "can_run_autonomous_loop",
     "can_manage_chat_modes",
@@ -116,6 +117,27 @@ DATA_COMPONENTS: Dict[str, Dict[str, Any]] = {
             "is_markdown": {"type": "boolean"},
             "created_at": {"type": "string", "format": "date-time"},
             "plan_data": {"type": "object", "additionalProperties": True},
+            "tool_record": {
+                "type": "object",
+                "description": "Tool calls of this reply, when the share includes them.",
+                "properties": {
+                    "tool_calls": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+                    "segments": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+                },
+            },
+            "files": {
+                "type": "array",
+                "description": "Files a visitor may download via /v1/chat-shares/{share_id}/files/{file_id}.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "file_id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "mime_type": {"type": "string"},
+                        "size": {"type": "integer"},
+                    },
+                },
+            },
         },
     },
     "ShareRecordItem": {

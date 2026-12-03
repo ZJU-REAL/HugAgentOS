@@ -142,6 +142,9 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
         # Whether the run monitor rail (context / files / sub-agents cards right of the
         # messages) starts expanded in a chat. A user's own page setting overrides it.
         "run_monitor_open_by_default": True,
+        # Whether a turn shows the memories it wrote (「本轮新增记忆」) under the answer.
+        # Display only; memory writing is unaffected. A user's own setting overrides it.
+        "show_memory_notice": True,
     },
 }
 

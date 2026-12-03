@@ -1,5 +1,5 @@
 import { TaskStatusDot } from './TaskStatusDot';
-import { taskIndicator, useTaskNotificationStore } from '../../stores/taskNotificationStore';
+import { latestDayUnread, taskIndicator, useTaskNotificationStore } from '../../stores/taskNotificationStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useEvaluationStore } from '../../stores/evaluationStore';
 import { DeleteOutlined, EditOutlined, EllipsisOutlined, ExportOutlined, PushpinFilled, PushpinOutlined, RobotOutlined, SortAscendingOutlined, StarFilled, StarOutlined } from '@ant-design/icons';
@@ -69,13 +69,8 @@ export function ChatSidebarItem({ item, groupItems, scopeKey, dragScopeRef, acti
     // A newly admitted run supersedes a previous verdict before the next poll arrives.
     return notice && (!(sendingChatIds.has(id) || remoteRunningChatIds.has(id)) || notice.status === 'running') ? [notice] : [];
   });
-  // A scheduled task groups many runs: only the latest day's verdicts stay unread,
-  // so reading today's runs clears the dot without opening every older one.
-  const latestDay = statusChatIds && groupNotices.length
-    ? new Date(Math.max(...groupNotices.map(n => n.updatedAt))).toDateString() : null;
-  const indicator = taskIndicator(latestDay
-    ? groupNotices.map(n => n.seen || new Date(n.updatedAt).toDateString() === latestDay ? n : { ...n, seen: true })
-    : groupNotices, running, waitingForAnswer || waitingForConfirmation);
+  const indicator = taskIndicator(statusChatIds ? latestDayUnread(groupNotices) : groupNotices,
+    running, waitingForAnswer || waitingForConfirmation);
 
 
   // 会话评价: this conversation has an answer still waiting for an evaluation.
