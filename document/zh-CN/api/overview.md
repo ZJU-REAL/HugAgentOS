@@ -270,7 +270,7 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 文件文本 | `file_text.py`（由 file 路由注册） | `/v1/file` | `GET/PUT /{file_id}/text`（UTF-8 正文与版本校验保存） | 用户，保存须有写权限 |
 | 文件 | `file_parse.py` | `/v1/file` | `POST /parse`（文档解析） | 用户 |
 | 内容块 | `content.py` | `/v1/content` | `GET /docs`（公开读）；`PUT /docs/{block_id}`（ADMIN）、`GET /prompts/export` / `POST /prompts/import`（ADMIN 或 CONFIG） | 公开 / ADMIN / CONFIG |
-| 自动化 | `automations.py` | `/v1/automations` | `GET/POST /`、`POST /{task_id}/trigger`、`GET /notifications/list` | 用户 |
+| 自动化 | `automations.py` | `/v1/automations` | `GET/POST /`、`POST /{task_id}/trigger` | 用户 |
 | 计划模式 | `plans.py` | `/v1/plans` | `POST /generate`、`POST /{plan_id}/execute`、`POST /{plan_id}/cancel` | 用户 |
 | 系统信息 | `config.py` | `/v1/config` | `GET /tool-names`（工具显示名映射，公开） | 公开 |
 | 系统信息 | `meta.py` | `/v1/meta` | `GET /edition`（版本/模式/能力位布尔表，公开探针，绝不暴露 license 详情） | 公开 |

@@ -11,18 +11,9 @@ import { useEditionStore } from '../../stores';
 import { stablePublicOrigin, useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { resolveAgentApiEndpoint } from '../../utils/agentApiExamples';
 import { copyToClipboard } from '../../utils/clipboard';
+import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from '../common/apiKeyExpiry';
 
 const { Text, Paragraph } = Typography;
-
-// Expiry options (days). null = never expires.
-const EXPIRY_OPTIONS: { label: string; value: number | 'never' }[] = [
-  { label: t('7 天'), value: 7 },
-  { label: t('30 天'), value: 30 },
-  { label: t('90 天'), value: 90 },
-  { label: t('180 天'), value: 180 },
-  { label: t('365 天'), value: 365 },
-  { label: t('永不过期'), value: 'never' },
-];
 
 function fmtDate(s?: string | null): string {
   if (!s) return '—';
@@ -44,7 +35,7 @@ export function ApiKeyPanel() {
   const [loading, setLoading] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
-  const [expiry, setExpiry] = useState<number | 'never'>(30);
+  const [expiry, setExpiry] = useState<ApiKeyExpiry>(DEFAULT_API_KEY_EXPIRY);
   const [forGateway, setForGateway] = useState(false);
   const [creating, setCreating] = useState(false);
   const [plaintext, setPlaintext] = useState<string | null>(null);
@@ -76,11 +67,11 @@ export function ApiKeyPanel() {
   const handleCreate = useCallback(async () => {
     setCreating(true);
     try {
-      const expiresInDays = expiry === 'never' ? null : expiry;
+      const expiresInDays = expiryToDays(expiry);
       const created = await createApiKey(name.trim() || 'API Key', expiresInDays, modelGatewayEnabled && forGateway);
       setCreateOpen(false);
       setName('');
-      setExpiry(30);
+      setExpiry(DEFAULT_API_KEY_EXPIRY);
       setForGateway(false);
       setPlaintext(created.api_key ?? null);
       await reload();
@@ -286,7 +277,7 @@ export function ApiKeyPanel() {
             style={{ width: '100%' }}
             value={expiry}
             onChange={(v) => setExpiry(v)}
-            options={EXPIRY_OPTIONS}
+            options={apiKeyExpiryOptions()}
           />
         </div>
         {modelGatewayEnabled && (

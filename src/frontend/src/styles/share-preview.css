@@ -24,6 +24,137 @@
   animation-delay: calc(var(--stagger-i, 0) * 60ms);
 }
 
+/* 工具调用记录：每次调用一行文字，展开看完整输入与输出（只有产物——文件——才做卡片） */
+.jx-shareTool {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.jx-shareToolSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--color-text-secondary);
+}
+.jx-shareToolSummary::-webkit-details-marker { display: none; }
+.jx-shareToolSummary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.jx-shareTool[open] > .jx-shareToolSummary::before { transform: rotate(45deg); }
+.jx-shareToolSummary:hover { color: var(--color-text); }
+.jx-shareToolSummary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+.jx-shareToolName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.jx-shareToolStatus { color: var(--color-error-text); }
+.jx-shareTool[data-status='interrupted'] .jx-shareToolStatus { color: var(--color-warning-text); }
+.jx-shareToolDuration {
+  margin-left: auto;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.jx-shareToolBody {
+  display: grid;
+  gap: 12px;
+  padding: 4px 0 12px 14px;
+}
+.jx-shareToolLabel {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-tertiary);
+}
+.jx-shareToolCode {
+  margin: 0;
+  max-height: 480px;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-layout);
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+.jx-shareToolEmpty { color: var(--color-text-tertiary); }
+.jx-shareToolSteps {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--color-text-secondary);
+}
+
+/* 输出的文件：产物做卡片，访客凭分享链接下载 */
+.jx-shareFiles {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.jx-shareFile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-container);
+}
+.jx-shareFileIcon { flex: none; display: inline-flex; }
+.jx-shareFileText {
+  flex: 1 1 max(160px, 50%);
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.jx-shareFileName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+}
+.jx-shareFileSize {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.jx-shareFileLinks {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  max-width: 100%;
+  margin-left: auto;
+  font-size: 13px;
+}
+.jx-shareFileLinks a { color: var(--color-primary); }
+
 /* 骨架屏即时呈现，不参与入场编排（避免 骨架→内容 两次重播上浮） */
 .jx-shareCardSkeleton,
 .jx-shareCardSkeleton .jx-shareMeta,
@@ -57,5 +188,8 @@
   }
   .jx-shareMessage {
     break-inside: avoid;
+  }
+  .jx-shareFileLinks {
+    display: none !important;
   }
 }

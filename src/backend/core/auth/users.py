@@ -112,8 +112,8 @@ class UserService:
         if result["memory_enabled"] or result["memory_write_enabled"]:
             from core.auth.capabilities import meta_has_capability
 
-            if not meta_has_capability(self.db, user_id, metadata, "can_use_evolution"):
-                # Without the evolution console the user has no long-term memory at all.
+            if not meta_has_capability(self.db, user_id, metadata, "can_use_memory"):
+                # Without the memory permission the user has no long-term memory at all.
                 result["memory_enabled"] = result["memory_write_enabled"] = False
         return result
 

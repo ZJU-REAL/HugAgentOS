@@ -23,7 +23,7 @@ function upstream(kind) {
     else if (path.endsWith('/catalog')) data = { skills: [], mcp: [], agents: [], kb: [] };
     else if (path.endsWith('/sync-status')) data = { ready: true, partial: false };
     else if (path === '/api/v1/projects') data = { items: [{ project_id: kind + '-project', name: 'E2E ' + kind + ' project', kind: kind === 'local' ? 'local' : 'personal', permission: 'admin' }], pagination: { total_items: 1 } };
-    else if (path === '/api/v1/automations' || path === '/api/v1/automations/notifications/list') data = [];
+    else if (path === '/api/v1/automations') data = [];
     else if (path === '/api/v1/chats/e2e-existing-chat') data = { chat_id: 'e2e-existing-chat', title: 'E2E existing chat', metadata: {}, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' };
     else if (/chats|tasks|notifications|models|agents|installed|contributions|automations|teams|folders|skills/.test(path)) data = { items: [], models: [], count: 0 };
     res.writeHead(200, { 'content-type': 'application/json' });

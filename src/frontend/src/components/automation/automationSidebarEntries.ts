@@ -7,15 +7,21 @@ interface AutomationSidebarEntry {
   chatIds: string[];
 }
 
+/** The task-list entry a conversation belongs to, or null when it is not listed there. */
+export function automationGroupKey(chat: ChatItem): string | null {
+  if (!isAutomationHistoryChat(chat)) return null;
+  if (chat.automationTaskId === 'new' && chat.messages.length === 0) return null;
+  // Setup conversations and legacy runs have no individual task identity.
+  return chat.automationTaskId && chat.automationTaskId !== 'new'
+    ? `task:${chat.automationTaskId}` : `chat:${chat.id}`;
+}
+
 /** Keep a stable conversation as the sidebar anchor; navigation opens the newest execution. */
 export function buildAutomationSidebarEntries(chats: ChatItem[]): AutomationSidebarEntry[] {
   const groups = new Map<string, ChatItem[]>();
   for (const chat of chats) {
-    if (!isAutomationHistoryChat(chat)) continue;
-    if (chat.automationTaskId === 'new' && chat.messages.length === 0) continue;
-    // Setup conversations and legacy runs have no individual task identity.
-    const key = chat.automationTaskId && chat.automationTaskId !== 'new'
-      ? `task:${chat.automationTaskId}` : `chat:${chat.id}`;
+    const key = automationGroupKey(chat);
+    if (!key) continue;
     const group = groups.get(key);
     if (group) group.push(chat);
     else groups.set(key, [chat]);

@@ -20,7 +20,8 @@
   flex-wrap: wrap;
   gap: 12px;
 }
-.jx-agentApi-create { align-items: flex-end; }
+.jx-agentApi-create { flex-direction: column; align-items: stretch; }
+.jx-agentApi-create .jx-agentApi-field { flex: none; }
 .jx-agentApi-field {
   display: flex;
   flex-direction: column;
@@ -50,7 +51,6 @@
 .jx-agentApi-callDetail > .ant-btn { justify-self: start; }
 @media (max-width: 600px) {
   .jx-agentApi-body { max-height: calc(100dvh - 150px); }
-  .jx-agentApi-create > .ant-btn { width: 100%; }
   .jx-agentApi-filters .ant-select { flex-basis: 100%; }
   .jx-agentApi-section .ant-segmented { max-width: 100%; overflow-x: auto; }
 }

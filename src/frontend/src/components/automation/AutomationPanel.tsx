@@ -54,10 +54,8 @@ export function AutomationPanel() {
   // 任务详情是一页：/automation/<任务id>，可直接分享给同事
   const routeTaskId = useRouteSubs()[0] ?? null;
 
-  const { title, subtitle } = usePanelHeader('automation', {
-    title: t('定时任务'),
-    subtitle: t('按计划自动执行任务，也可随时手动触发；在对话中描述即可快速创建'),
-  });
+  // 页头只有标题，新建按钮与标题同一行；不再展示副标题。
+  const { title } = usePanelHeader('automation', { title: t('定时任务') });
 
   const [tab, setTab] = useState<AutomationTab>('tasks');
   const [keyword, setKeyword] = useState('');
@@ -190,10 +188,7 @@ export function AutomationPanel() {
     <div className="jx-agentPage jx-automationPage">
       {availabilityWarning && <Alert type="warning" showIcon title={t(availabilityWarning)} />}
       <div className="jx-agentPage-header">
-        <div>
-          <div className="jx-agentPage-title">{title}</div>
-          {subtitle ? <div className="jx-agentPage-subtitle">{subtitle}</div> : null}
-        </div>
+        <div className="jx-agentPage-title">{title}</div>
         <div className="jx-automation-headerRight">
           <div className="jx-automation-createActions">
             <Button icon={<MessageOutlined />} onClick={() => void startAutomationCreationInChat()}>

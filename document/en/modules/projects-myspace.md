@@ -4,7 +4,7 @@
 
 HugAgentOS provides two tiers of personal workspace:
 
-- **MySpace**: the user's file asset hub — uploads, AI conversation outputs, a personal folder tree, chat favorites, share records, and notifications;
+- **MySpace**: the user's file asset hub — uploads, AI conversation outputs, a personal folder tree, chat favorites, and share records;
 - **Projects**: workspaces — a set of files (a linked folder) + project instructions + an isolated memory scope, automatically carried into every conversation started inside the project. Projects come in two kinds, `personal` and `team` (team projects depend on the teams system, Enterprise Edition, EE).
 
 The two are connected through **strong folder linking**: a project is not a separate file container — it hangs directly off a folder in MySpace (or team space), so project file operations are simply artifact operations under that folder.
@@ -136,9 +136,9 @@ File uploads go through the unified `POST /v1/file/upload` (with optional `folde
 
 ### Frontend
 
-`src/frontend/src/components/myspace/MySpacePanel.tsx` has four tabs: **File assets** (assets), **Chat favorites** (favorites), **Shares** (shares), and **Notifications** (notifications). Subcomponents:
+`src/frontend/src/components/myspace/MySpacePanel.tsx` has three tabs: **File assets** (assets), **Chat favorites** (favorites), and **Shares** (shares). Subcomponents:
 
-- `DocumentList.tsx` / `ImageGrid.tsx` / `FavoriteList.tsx` / `NotificationList.tsx` / `ResourceCard.tsx`;
+- `DocumentList.tsx` / `ImageGrid.tsx` / `FavoriteList.tsx` / `ResourceCard.tsx`;
 - `personal/`: personal folder creation and move modals;
 - `team/`: team scope tree, breadcrumb, move-to-team, permission modals (Enterprise Edition, EE);
 - State: `stores/mySpaceStore.ts`.

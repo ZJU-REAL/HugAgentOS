@@ -16,7 +16,7 @@
  *   pluginUi      plugin UI contributions
  *   files         uploads, MySpace, personal folders
  *   plans         plan mode, batch jobs, commands
- *   automation    scheduled tasks and notifications
+ *   automation    scheduled tasks and their runs
  *   projects      projects, desktop local permissions, tool approval mode
  *   integrations  DingTalk / Lark / email / Yida accounts, channel bots, WeChat binding
  *   loops         autonomous loops

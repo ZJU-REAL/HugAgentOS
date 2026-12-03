@@ -35,7 +35,6 @@ Tasks live in the `scheduled_tasks` table (`ScheduledTask` in `edition_ee/db/mod
 | `POST ""` / `GET ""` / `GET /{task_id}` / `PATCH /{task_id}` / `DELETE /{task_id}` | Task CRUD |
 | `POST /{task_id}/pause` / `resume` / `trigger` | Pause / resume / fire manually |
 | `GET /{task_id}/runs` | Run history (`scheduled_task_runs` table: status, duration, result summary, linked chat) |
-| `GET /notifications/list` / `POST /notifications/read` / `delete` | Automation result notifications (Redis list `jx:notifications:{user_id}`, latest 50 kept, 7-day TTL) |
 
 ### Scheduling mechanics (automation_scheduler.py)
 
@@ -57,7 +56,7 @@ Scheduled prompts and ordinary conversations share admission, capability resolut
 
 Scheduled Tasks is a dedicated module under src/frontend/src/components/automation/. Its sidebar groups conversations by task ID and shows one entry per scheduled task, keeping distinct tasks separate even when their names match. New executions update the entry's latest activity time; clicking it opens the newest execution. The right control panel retains individual executions, and choosing a historical run keeps the same task selected in the sidebar. Setup conversations remain separate, and empty setup conversations are hidden. The oldest conversation anchors each entry, preserving its ordering, pin, favorite, and rename actions. Export and delete apply to the selected execution, or the newest execution when the task is not open; deleting one conversation does not delete the scheduled task. All Tasks opens configuration, status, and run history in the content area. Creating through chat first persists a conversation owned by Scheduled Tasks, references the installed task-management plugin, and prefills an editable template. Task conversations are excluded from the ordinary chat sidebar.
 
-Execution conversations use /automation/:taskId/conversations/:chatId, with new as the task segment for setup conversations. Reloads, browser history, search hits, and notifications preserve task ownership. Search opens the exact matching conversation instead of the latest run. The run monitor rail beside an execution conversation shows a scheduled-task card listing every run, newest first. automationStore owns the single task list; automationChatStore owns the current run group and task pin/favorite preferences.
+Execution conversations use /automation/:taskId/conversations/:chatId, with new as the task segment for setup conversations. Reloads, browser history and search hits preserve task ownership. While a run result is unread, the Scheduled Tasks icon in the module rail shows the number of tasks with unread results; opening the run clears it, using the same read state as the task list's unread dots. Search opens the exact matching conversation instead of the latest run. The run monitor rail beside an execution conversation shows a scheduled-task card listing every run, newest first. automationStore owns the single task list; automationChatStore owns the current run group and task pin/favorite preferences.
 
 Opening the right-side Canvas in an execution conversation temporarily hides the run timeline to make room for the conversation and Canvas. Collapsing Canvas restores the timeline and preserves the current task, selected execution, and conversation.
 
@@ -90,7 +89,7 @@ POST /v1/automations
 }
 ```
 
-Every morning an Industry morning brief execution conversation is created. The sidebar keeps one task entry, while the right panel lets users choose results from different dates. Notifications appear in the bell.
+Every morning an Industry morning brief execution conversation is created. The sidebar keeps one task entry, while the right panel lets users choose results from different dates. A new result puts an unread badge on the Scheduled Tasks icon.
 
 ## Source map
 

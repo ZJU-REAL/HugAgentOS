@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 
 import type {
-  AutomationNotification,
   AutomationTask,
   MySpaceTab,
   PersonalFolderNode,
@@ -11,13 +10,10 @@ import {
   copyArtifactToPersonalFolder,
   createPersonalFolder,
   deleteArtifact,
-  deleteNotifications,
   deletePersonalFolder,
   getArtifacts,
-  getAutomationNotifications,
   getFavoriteChats,
   listPersonalFolderTree,
-  markNotificationsRead,
   moveArtifactToPersonalFolder,
   renamePersonalFolder,
   updateSession,
@@ -160,10 +156,6 @@ interface MySpaceState {
   clearPendingFolder: () => void;
   personalFolderTree: PersonalFolderNode[];
   personalChildFolders: PersonalFolderNode[];
-  notifications: AutomationNotification[];
-  notifLoading: boolean;
-  notifUnreadCount: number;
-  notifSelectedIds: Set<string>;
   /** `sub` 是该模块内的下级页（知识库的公共 / 私有），要随这一次跳转一起给出。 */
   setTab: (tab: MySpaceTab, sub?: string) => void;
   /** 地址已经是目标模块时（直接打开链接、前进后退）只把数据切过去，不再跳一次。 */
@@ -190,16 +182,6 @@ interface MySpaceState {
   moveArtifactsToPersonalFolderAction: (artifactIds: string[], folderId: string | null) => Promise<number>;
   copyArtifactsToPersonalFolderAction: (artifactIds: string[], folderId: string | null) => Promise<number>;
   uploadPersonalFile: (file: File) => Promise<void>;
-  fetchNotifications: () => Promise<void>;
-  markNotificationRead: (id: string) => Promise<void>;
-  markAllNotificationsRead: () => Promise<void>;
-  markSelectedNotificationsRead: () => Promise<void>;
-  deleteNotification: (id: string) => Promise<void>;
-  deleteSelectedNotifications: () => Promise<void>;
-  toggleNotifSelected: (id: string) => void;
-  toggleNotifSelectAll: () => void;
-  clearNotifSelection: () => void;
-  setNotifUnreadCount: (count: number) => void;
 }
 
 export const useMySpaceStore = create<MySpaceState>((set, get) => ({
@@ -224,10 +206,6 @@ export const useMySpaceStore = create<MySpaceState>((set, get) => ({
   pendingFolder: null,
   personalFolderTree: [],
   personalChildFolders: [],
-  notifications: [],
-  notifLoading: false,
-  notifUnreadCount: 0,
-  notifSelectedIds: new Set<string>(),
 
   setTab: (tab, sub) => {
     navigateTo(pathForPanel('my_space', tab, sub));
@@ -235,14 +213,9 @@ export const useMySpaceStore = create<MySpaceState>((set, get) => ({
   },
 
   syncTab: (tab) => {
-    const previous = get().tab;
     set({ tab, page: 1, favPage: 1, resources: [], favorites: [], hasMore: false, favHasMore: false });
-    if (previous === 'notifications' && tab !== 'notifications') {
-      set({ notifSelectedIds: new Set<string>() });
-    }
     if (tab === 'favorites') void get().fetchFavorites(true);
     if (tab === 'assets') void get().fetchResources(true);
-    if (tab === 'notifications') void get().fetchNotifications();
   },
   setSearchKeyword: (searchKeyword) => set({ searchKeyword }),
   setGlobalQuery: (globalQuery) => set({ globalQuery }),
@@ -438,96 +411,4 @@ export const useMySpaceStore = create<MySpaceState>((set, get) => ({
       await state.fetchResources();
     }
   },
-
-  fetchNotifications: async () => {
-    set({ notifLoading: true });
-    try {
-      const notifications = await getAutomationNotifications();
-      set({
-        notifications,
-        notifUnreadCount: notifications.filter((item) => !item.read).length,
-        notifLoading: false,
-      });
-    } catch (error) {
-      console.error('Failed to fetch notifications:', error);
-      set({ notifLoading: false });
-    }
-  },
-  markNotificationRead: async (id) => {
-    await markNotificationsRead([id]);
-    set((state) => {
-      const notifications = state.notifications.map((item) => (
-        item.id === id ? { ...item, read: true } : item
-      ));
-      return { notifications, notifUnreadCount: notifications.filter((item) => !item.read).length };
-    });
-  },
-  markAllNotificationsRead: async () => {
-    const ids = get().notifications.filter((item) => !item.read).map((item) => item.id);
-    if (ids.length === 0) return;
-    await markNotificationsRead(ids);
-    set((state) => ({
-      notifications: state.notifications.map((item) => ({ ...item, read: true })),
-      notifUnreadCount: 0,
-    }));
-  },
-  markSelectedNotificationsRead: async () => {
-    const { notifSelectedIds, notifications } = get();
-    const ids = notifications
-      .filter((item) => notifSelectedIds.has(item.id) && !item.read)
-      .map((item) => item.id);
-    if (ids.length === 0) return;
-    await markNotificationsRead(ids);
-    const selected = new Set(ids);
-    set((state) => {
-      const updated = state.notifications.map((item) => (
-        selected.has(item.id) ? { ...item, read: true } : item
-      ));
-      return {
-        notifications: updated,
-        notifUnreadCount: updated.filter((item) => !item.read).length,
-        notifSelectedIds: new Set<string>(),
-      };
-    });
-  },
-  deleteNotification: async (id) => {
-    await deleteNotifications([id]);
-    set((state) => {
-      const notifications = state.notifications.filter((item) => item.id !== id);
-      const selected = new Set(state.notifSelectedIds);
-      selected.delete(id);
-      return {
-        notifications,
-        notifUnreadCount: notifications.filter((item) => !item.read).length,
-        notifSelectedIds: selected,
-      };
-    });
-  },
-  deleteSelectedNotifications: async () => {
-    const ids = Array.from(get().notifSelectedIds);
-    if (ids.length === 0) return;
-    await deleteNotifications(ids);
-    const selected = new Set(ids);
-    set((state) => {
-      const notifications = state.notifications.filter((item) => !selected.has(item.id));
-      return {
-        notifications,
-        notifUnreadCount: notifications.filter((item) => !item.read).length,
-        notifSelectedIds: new Set<string>(),
-      };
-    });
-  },
-  toggleNotifSelected: (id) => set((state) => {
-    const selected = new Set(state.notifSelectedIds);
-    if (selected.has(id)) selected.delete(id);
-    else selected.add(id);
-    return { notifSelectedIds: selected };
-  }),
-  toggleNotifSelectAll: () => set((state) => {
-    const ids = state.notifications.map((item) => item.id);
-    const allSelected = ids.length > 0 && ids.every((id) => state.notifSelectedIds.has(id));
-    return { notifSelectedIds: allSelected ? new Set<string>() : new Set(ids) };
-  }),
-  clearNotifSelection: () => set({ notifSelectedIds: new Set<string>() }),
-  setNotifUnreadCount: (notifUnreadCount) => set({ notifUnreadCount }),
 }));

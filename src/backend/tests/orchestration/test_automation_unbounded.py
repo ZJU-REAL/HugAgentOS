@@ -189,7 +189,7 @@ async def test_orphan_recovery_observes_child_without_creating_duplicate(live_en
     async def noop(*args):
         pass
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     try:
         await asyncio.wait_for(entered.wait(), 5)
         await scheduler._dispatch_pending()
@@ -261,13 +261,13 @@ async def test_recovery_delivers_original_result_before_later_user_message(live_
     async def notify(*args):
         notices.append(args)
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", notify)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", notify)
     await scheduler._dispatch_pending()
     await asyncio.wait_for(asyncio.gather(*scheduler._executions), 5)
     with factory() as db:
         runs = AutomationService(db).get_task_runs(task_id, "owner")
         assert runs[0].result_summary == "Scheduled report"
-    assert notices[0][4] == "Scheduled report"
+    assert notices[0][2] == "Scheduled report"
 
 
 @pytest.mark.asyncio

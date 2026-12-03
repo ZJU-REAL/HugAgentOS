@@ -65,7 +65,7 @@ SSE streams bypass the JSON channel of `api.ts`; they are consumed directly from
 | `kb/` | KB creation and reindex modals |
 | `lab/` | Lab: automation cards / create / detail / panel |
 | `memory/` | Memory facts list |
-| `myspace/` | MySpace: document / favorite / image / notification lists and the main panel |
+| `myspace/` | MySpace: document / favorite / image lists and the main panel |
 | `projects/` | Project workspaces: cards, detail panel, right rail, memories modal |
 | `settings/` | Settings modal, personal API-key panel, teams section |
 | `share/` | Share records page |

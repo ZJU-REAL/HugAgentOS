@@ -6,7 +6,6 @@ import { useAutomationChatStore } from '../stores/automationChatStore';
 import { useAutomationStore } from '../stores/automationStore';
 import { useCanvasStore } from '../stores/canvasStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
-import { useMySpaceStore } from '../stores/mySpaceStore';
 import { useRunMonitorOpenByDefault, useRunMonitorStore } from '../stores/runMonitorStore';
 import { useAutomationConversations } from './useAutomationConversations';
 import { usePageConfigAll } from './usePageConfig';
@@ -80,9 +79,8 @@ export function useAppBootstrap(chatSurface: boolean) {
     void fetchEdition();
   }, [fetchEdition]);
 
-  // ── Notification polling (60s) — updates the sidebar badge on My Space ──
-  // Refresh all tasks so newly completed runs appear without reloading the page.
-  const fetchNotifCount = useMySpaceStore((s) => s.fetchNotifications);
+  // Refresh all tasks every 60s so newly completed runs appear without reloading the page.
+  // The 定时任务 badge itself follows the run reminders (useAutomationUnreadCount).
   const fetchTasks = useAutomationStore(s => s.fetchTasks);
   const localReady = useDeploymentModeStore(s => s.localReady);
   useAutomationConversations(authUserId, panel === 'automation', localReady);
@@ -92,15 +90,10 @@ export function useAppBootstrap(chatSurface: boolean) {
   }, [authUserId]);
   useEffect(() => {
     if (!authUserId) return;
-    // Initial fetch
-    void fetchNotifCount();
     void fetchTasks();
-    const timer = setInterval(() => {
-      void fetchNotifCount();
-      void fetchTasks();
-    }, 60_000);
+    const timer = setInterval(() => void fetchTasks(), 60_000);
     return () => clearInterval(timer);
-  }, [authUserId, fetchNotifCount, fetchTasks, localReady]);
+  }, [authUserId, fetchTasks, localReady]);
 
   // Right-side content belongs to the current main panel/chat. Clear it when
   // context changes so a file or ontology result never leaks into another chat.

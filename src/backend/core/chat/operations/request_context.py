@@ -79,7 +79,7 @@ def build_ctx(
                     memory_write_enabled = bool(project_ctx.pop("_memory_write_enabled", True))
                     from core.auth.capabilities import user_has_capability
 
-                    if not user_has_capability(_db, str(db_user_id), "can_use_evolution"):
+                    if not user_has_capability(_db, str(db_user_id), "can_use_memory"):
                         memory_enabled = memory_write_enabled = False
         except HTTPException:
             raise

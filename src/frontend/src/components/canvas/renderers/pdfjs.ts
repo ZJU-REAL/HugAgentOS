@@ -1,4 +1,6 @@
-import type * as PdfJs from 'pdfjs-dist';
+// Legacy build: the default one calls Promise.withResolvers and other APIs
+// missing before Chrome 119, and some deployments still run Chrome 108.
+import type * as PdfJs from 'pdfjs-dist/legacy/build/pdf.mjs';
 
 export type PdfJsModule = typeof PdfJs;
 export type PdfDocument = PdfJs.PDFDocumentProxy;
@@ -35,10 +37,10 @@ let loading: Promise<{ lib: PdfJsModule; worker: PdfJs.PDFWorker }> | undefined;
  */
 function loadPdfJs() {
   loading ??= Promise.all([
-    import('pdfjs-dist'),
+    import('pdfjs-dist/legacy/build/pdf.mjs'),
     // Bundled by Vite as a .js worker (an emitted .mjs would need a JS MIME type
     // from every static server).
-    import('pdfjs-dist/build/pdf.worker.min.mjs?worker'),
+    import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker'),
   ]).then(([lib, worker]) => ({ lib, worker: lib.PDFWorker.create({ port: new worker.default() }) }));
   loading.catch(() => { loading = undefined; });
   return loading;

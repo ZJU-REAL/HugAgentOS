@@ -11,43 +11,39 @@ from orchestration.automations.automation_scheduler import AutomationScheduler
 pytest_plugins = ["tests.orchestration.test_automation_live_conversations"]
 
 
-async def test_swallowed_notification_cancel_cannot_start_channel_delivery(monkeypatch):
+async def test_swallowed_send_cancel_cannot_start_next_channel_delivery(monkeypatch):
     from integrations.channels import outbound
 
     monkeypatch.setattr(module, "DELIVERY_TIMEOUT_SECONDS", 0.01)
     resumed, stopped = asyncio.Event(), asyncio.Event()
     calls = []
 
-    async def notification(*args):
+    async def send(channel, *args, **kwargs):
+        calls.append(channel)
+        # A channel library that swallows the deadline's cancellation and returns late.
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             await resumed.wait()
         stopped.set()
-
-    async def send(*args, **kwargs):
-        calls.append(args)
         return True
 
     monkeypatch.setattr(outbound, "deliver_to_conversation", send)
-    monkeypatch.setattr(module, "notify_inapp", notification)
     await module.deliver_result(
-        "u",
         "t",
         "n",
-        "success",
         "text",
         metadata={
             "delivery_targets": [
-                {"type": "inapp"},
-                {"type": "channel", "channel_id": "c", "conversation_id": "room"},
+                {"type": "channel", "channel_id": name, "conversation_id": "room"}
+                for name in ("first", "second")
             ]
         },
     )
     resumed.set()
     await asyncio.wait_for(stopped.wait(), 1)
     await asyncio.sleep(0)
-    assert calls == []
+    assert calls == ["first"]
 
 
 async def test_artifact_download_does_not_block_deadline_or_send_late(monkeypatch):
@@ -71,10 +67,8 @@ async def test_artifact_download_does_not_block_deadline_or_send_late(monkeypatc
     monkeypatch.setattr(outbound, "deliver_to_conversation", send)
     try:
         await module.deliver_result(
-            "u",
             "t",
             "n",
-            "success",
             "text",
             "chat",
             {
@@ -100,12 +94,12 @@ async def test_delivery_error_keeps_committed_success(live_env, monkeypatch):
     async def prompt(**kwargs):
         return "chat", "answer", {}
 
-    async def fail(*args):
+    def fail(*args):
         raise RuntimeError("delivery unavailable")
 
     monkeypatch.setattr(automation_conversation, "execute_prompt", prompt)
     scheduler = AutomationScheduler()
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", fail)
+    monkeypatch.setattr("features.automation.delivery_targets.resolve_delivery_targets", fail)
     await execute_queued(scheduler, task_id, "owner")
     with factory() as db:
         service = AutomationService(db)
@@ -136,7 +130,7 @@ async def test_stale_executor_cannot_update_task_or_notify(live_env, monkeypatch
 
     monkeypatch.setattr(automation_conversation, "execute_prompt", prompt)
     scheduler = AutomationScheduler()
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", notify)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", notify)
     await execute_queued(scheduler, task_id, "owner")
     with factory() as db:
         service = AutomationService(db)
@@ -161,10 +155,8 @@ async def test_channel_exception_does_not_skip_other_targets(monkeypatch):
 
     monkeypatch.setattr(outbound, "deliver_to_conversation", send)
     await module.deliver_result(
-        "u",
         "t",
         "n",
-        "success",
         "text",
         metadata={
             "delivery_targets": [

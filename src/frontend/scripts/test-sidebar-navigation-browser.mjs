@@ -14,7 +14,6 @@ import {AppThemeProvider} from './src/AppThemeProvider';
 import './src/styles/index';
 import {usePanel} from './src/routing/usePanel';
 import AppCenter from './src/components/docs/AppCenterPanel';
-import {useMySpaceStore} from './src/stores/mySpaceStore';
 import {useUIStore} from './src/stores/uiStore';
 import {Sidebar} from './src/components/sidebar/Sidebar';
 import {useAuthStore} from './src/stores/authStore';
@@ -29,7 +28,6 @@ window.__sidebarNavigation={layout:layout=>useSidebarLayoutStore.setState({layou
 lab:lab_enabled=>useAuthStore.setState({authUser:{...useAuthStore.getState().authUser,lab_enabled}}),
 environment:provisionMode=>useDeploymentModeStore.setState({provisionMode}),
 collapse:value=>useUIStore.setState({siderCollapsed:value}),theme:value=>useUIStore.getState().setThemeMode(value),open:path=>router.navigate(path)};
-useMySpaceStore.setState({notifUnreadCount:7});
 const noop=()=>{};
 function Fixture(){useApplicationDirectory();const panel=usePanel();return <AppThemeProvider><div className="jx-appShell" style={{height:'100%',display:'flex'}}><Sidebar onNewChat={()=>router.navigate('/')}
 onNewProjectChat={noop} onDeleteChat={noop} onTogglePinned={noop} onToggleFavorite={noop}

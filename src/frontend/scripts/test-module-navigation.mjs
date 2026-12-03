@@ -28,7 +28,7 @@ import { AbilityCenterPage } from './src/components/catalog/AbilityCenterPage';
 import { useAppBootstrap } from './src/hooks/useAppBootstrap';
 import { useChatSearch } from './src/hooks/useChatSearch';
 import { SearchModal } from './src/components/sidebar/SearchModal';
-import { NotificationList } from './src/components/myspace/NotificationList';
+import { useTaskNotificationStore } from './src/stores/taskNotificationStore';
 import { usePanel } from './src/routing/usePanel';
 import { bindRouter,chatIdFromPath,isConversationPath,navigateTo } from './src/routing/navigation';
 import { readComposer } from './src/stores/composerStore';
@@ -41,9 +41,9 @@ useEditionStore.setState({loaded:true,features:{multi_tenancy:true},edition:'ee'
 const chat = (id,title,extra={}) => ({id,title,createdAt:1,updatedAt:1,messages:[{role:'user',content:'hello'}],...extra});
 useChatStore.setState({chatsLoading:false,currentUserId:'test-user',currentChatId:'normal-one',backendSessionIds:new Set(['normal-one','task-chat']),store:{chats:{'normal-one':chat('normal-one','Normal conversation'),'task-chat':chat('task-chat','Task execution',{automationTaskId:'task-one',automationRun:true}),'setup-chat':chat('setup-chat','Unfinished setup',{automationTaskId:'new'})},order:['normal-one','task-chat','setup-chat']}});
 const actions = {onNewChat:()=>useChatStore.getState().newChat(),onNewProjectChat:()=>{},onDeleteChat:confirmDeleteChat,onTogglePinned:()=>{},onToggleFavorite:()=>{},onStartRename:()=>{},onCommitRename:()=>{},onExportChat:()=>{},onSelectChat:id=>useChatStore.getState().setCurrentChatId(id),onSetPanel:(panel,sub)=>useCatalogStore.getState().setPanel(panel,sub)};
-function Shell(){useAppBootstrap(isConversationPath());useChatSearch(); const panel=usePanel();const location=useLocation();useEffect(()=>{const id=chatIdFromPath(location.pathname);if(id)useChatStore.getState().adoptChatFromUrl(id);},[location.pathname]);return <Layout className="jx-appShell" style={{height:'100vh'}}><Sidebar {...actions}/><SearchModal onNewChat={actions.onNewChat} onSelectChat={actions.onSelectChat} onSelectSearchResult={item=>actions.onSelectChat(item.id)}/><main className="jx-panel" style={{flex:1,minWidth:0,overflow:'auto'}}><button aria-label="Open navigation" onClick={()=>useUIStore.getState().setSiderCollapsed(false)}>Menu</button>{panel==='ability_center'?<AbilityCenterPage/>:panel==='my_space'?<NotificationList/>:<Outlet/>}</main></Layout>;}
+function Shell(){useAppBootstrap(isConversationPath());useChatSearch(); const panel=usePanel();const location=useLocation();useEffect(()=>{const id=chatIdFromPath(location.pathname);if(id)useChatStore.getState().adoptChatFromUrl(id);},[location.pathname]);return <Layout className="jx-appShell" style={{height:'100vh'}}><Sidebar {...actions}/><SearchModal onNewChat={actions.onNewChat} onSelectChat={actions.onSelectChat} onSelectSearchResult={item=>actions.onSelectChat(item.id)}/><main className="jx-panel" style={{flex:1,minWidth:0,overflow:'auto'}}><button aria-label="Open navigation" onClick={()=>useUIStore.getState().setSiderCollapsed(false)}>Menu</button>{panel==='ability_center'?<AbilityCenterPage/>:<Outlet/>}</main></Layout>;}
 const router=createBrowserRouter([{path:'/',element:<Shell/>,children:[{index:true,element:<p>Workspace</p>},{path:'*',element:<p>Module content</p>}]}]);bindRouter(router);
-window.__navigation={selectTask:()=>useChatStore.getState().setCurrentChatId('task-chat'),unresolvedTask:()=>{useChatStore.getState().adoptChatFromUrl('unresolved-task-chat');navigateTo('/automation/task-one/conversations/unresolved-task-chat');},theme:mode=>useUIStore.getState().setThemeMode(mode),loaded:id=>!!useChatStore.getState().store.chats[id],owner:id=>useChatStore.getState().store.chats[id]?.automationTaskId,plugin:()=>readComposer().activePlugin};
+window.__navigation={finishTaskRun:()=>useTaskNotificationStore.getState().observe([{key:'chat:task-chat',id:'run-task',messageId:'task-answer',status:'completed',startedAt:Date.parse('2026-09-30T10:00:00Z'),updatedAt:Date.parse('2026-09-30T10:01:00Z'),read:false}]),readTaskRun:()=>useTaskNotificationStore.getState().markSeen('chat:task-chat','run-task',false),selectTask:()=>useChatStore.getState().setCurrentChatId('task-chat'),unresolvedTask:()=>{useChatStore.getState().adoptChatFromUrl('unresolved-task-chat');navigateTo('/automation/task-one/conversations/unresolved-task-chat');},theme:mode=>useUIStore.getState().setThemeMode(mode),loaded:id=>!!useChatStore.getState().store.chats[id],owner:id=>useChatStore.getState().store.chats[id]?.automationTaskId,plugin:()=>readComposer().activePlugin};
 createRoot(document.getElementById('root')).render(<AppThemeProvider><RouterProvider router={router}/></AppThemeProvider>);
 `,resolveDir:process.cwd(),loader:'tsx'},outdir:output,entryNames:'fixture',splitting:true,bundle:true,jsx:'automatic',format:'esm',define:{'import.meta.env':'{}'},loader:{'.css':'css','.svg':'dataurl','.woff2':'dataurl','.woff':'dataurl','.ttf':'dataurl'}});
 const origin='http://127.0.0.1:5199';
@@ -65,7 +65,6 @@ try{
    if(url.pathname==='/api/v1/agents/available-resources')data={skills:[],mcp_servers:[],plugins:[],ontology_tags:[]};
    if(url.pathname==='/api/v1/plugins/installed')data={items:[plugin]};
    if(url.pathname==='/api/v1/automations')data=[task];
-   if(url.pathname.includes('/notifications'))data=[{id:'notif-one',task_name:'Daily report notification',summary:'Task finished',task_id:'task-one',chat_id:'notification-chat',read:true,status:'success',timestamp:'2026-09-30T10:00:00Z'}];
    if(url.pathname==='/api/v1/chats' && route.request().method()==='POST')data={chat_id:'created-setup',title:'新建定时任务',created_at:'2026-09-30T10:00:00Z',metadata:JSON.parse(route.request().postData()).metadata};
    if(url.pathname==='/api/v1/chats/search')data={items:[{chat_id:'task-chat',title:'Search task execution',created_at:'2026-09-30T10:00:00Z',metadata:{automation_task_id:'task-one',automation_run:true}}],total:1};
    if(url.pathname==='/api/v1/automations/task-one/runs')data=[{run_id:'run-other',chat_id:'other-chat',status:'success'}];
@@ -77,6 +76,13 @@ try{
  await page.goto(origin+'/');
  await page.getByText('Normal conversation',{exact:true}).waitFor({timeout:7000});
  assert.equal(await page.locator('.jx-moduleSidebar').getByText('Task execution',{exact:true}).count(),0,'普通会话列表不混入任务结果');
+ await page.evaluate(()=>window.__navigation.finishTaskRun());
+ const taskBadge=page.locator('.jx-moduleRail').getByRole('button',{name:'定时任务',exact:true}).locator('.ant-badge-count');
+ await taskBadge.waitFor({timeout:7000});
+ assert.equal((await taskBadge.textContent()).trim(),'1','未读的定时任务结果在定时任务图标上提示');
+ assert.equal(await page.locator('.jx-moduleRail').getByRole('button',{name:'我的空间',exact:true}).locator('.ant-badge-count').count(),0,'我的空间不再有通知角标');
+ await page.evaluate(()=>window.__navigation.readTaskRun());
+ await taskBadge.waitFor({state:'detached'});
  await page.getByRole('button',{name:'能力中心',exact:true}).click();
  const categories=page.locator('.jx-moduleCategories');
  await categories.getByRole('button',{name:'智能体',exact:true}).waitFor();
@@ -158,9 +164,6 @@ try{
  await page.getByPlaceholder('搜索对话标题或内容…').fill('Search task');
  await page.getByText('Search task execution',{exact:true}).click();
  await page.waitForURL('**/automation/task-one/conversations/task-chat');
- await page.getByRole('button',{name:'我的空间',exact:true}).click();
- await page.locator('.jx-mySpace-notifCard').getByText('Daily report notification',{exact:true}).click();
- await page.waitForURL('**/automation/task-one/conversations/notification-chat');
  await page.evaluate(()=>window.__navigation.selectTask());
  await page.getByRole('button',{name:'对话',exact:true}).click();
  assert.equal(new URL(page.url()).pathname,'/c/normal-one','从任务会话回普通对话模块');
@@ -207,5 +210,5 @@ try{
  await deletingRow.waitFor({state:'detached'});
  assert.equal(await page.evaluate(()=>window.__navigation.owner('task-chat')),undefined,'删除执行会话清理本地状态');
  assert.deepEqual(errors,[],'模块切换没有浏览器运行时错误');
- console.log('module navigation: 四类能力、任务创建与归属、搜索和通知入口、桌面与窄屏通过');
+ console.log('module navigation: 四类能力、任务创建与归属、搜索、定时任务未读角标、桌面与窄屏通过');
 }catch(error){console.error('UI:',await browser.contexts()[0]?.pages()[0]?.locator('body').innerText());throw error;}finally{await browser.close();}

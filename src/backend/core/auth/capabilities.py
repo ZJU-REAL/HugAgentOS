@@ -19,7 +19,8 @@ console's user, team, and role management panels:
 | ``can_switch_model`` | bool | ``False``     | User-side chat model switching                 |
 | ``can_use_evaluation`` | bool | ``False``   | Task evaluation card, reminder and history marks |
 | ``can_use_personal_agent`` | bool | ``False`` | EE account permission for the shared Personal Agent module |
-| ``can_use_evolution`` | bool | ``True``   | Evolution console: long-term memory and evolution |
+| ``can_use_memory``  | bool | ``True``   | Memory management: long-term memory (read and write) |
+| ``can_use_evolution`` | bool | ``True``   | Evolution console: evolution prefs and personal approvals |
 | ``can_use_intent_router`` | bool | ``False`` | "智能路由" chat mode: per-turn intent recognition picks the mode |
 | ``can_switch_chat_mode`` | bool | ``True`` | Pick the chat mode in the composer; without it the user is held to ``default_chat_mode`` |
 | ``default_chat_mode`` | str/None | ``None`` | Chat mode slug a user starts in (``None`` = 标准模式) |
@@ -109,8 +110,11 @@ BOOL_CAPABILITY_DEFAULTS: Dict[str, bool] = {
     "can_use_voice": False,  # Dictation is opt-in, including for administrators.
     # 会话评价：评价卡片（采纳 / 需修改 / 不满意）、「温馨提醒」浮窗与历史对话待评价标记。
     "can_use_evaluation": False,
-    # 进化控制台：长期记忆（读写）、进化配置与「待我批准的能力」。关闭后这些一并停用。
-    # On by default so upgrading changes nobody's memory; migration evoperm01 grants it to roles.
+    # 记忆管理：长期记忆（读取与写入）。关闭后入口隐藏，长期记忆停用，已有记忆保留。
+    # Split from can_use_evolution; migration memperm01 copied every existing setting.
+    "can_use_memory": True,
+    # 进化控制台：进化配置与「待我批准的能力」。关闭后这些一并停用。
+    # On by default so upgrading changes nobody's evolution; migration evoperm01 grants it to roles.
     "can_use_evolution": True,
     "can_run_autonomous_loop": True,  # long-running autonomous loop (open in CE, enabled by default, can be disabled per user/team)
     # 自定义对话模式：授予后「设置 → 模式选择」出现，可自建仅本人可见的模式
