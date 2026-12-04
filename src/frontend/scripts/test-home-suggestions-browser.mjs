@@ -1,12 +1,13 @@
 // Personal homepage questions: real welcome page and admin editor against a mocked API.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { access, mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
 
 const output = resolve('node_modules/.tmp/home-suggestions');
 await mkdir(output, { recursive: true });
+const hasAdmin = await access('src/components/admin/PageConfigEditor.tsx').then(() => true, () => false);
 await build({
   stdin: { contents: `
 import './src/styles/index.ts';
@@ -16,7 +17,7 @@ import { AppThemeProvider } from './src/AppThemeProvider';
 import { setHybridDual, setCapabilityPlaneReady } from './src/api';
 import { ChatWelcome } from './src/components/chat/ChatWelcome';
 import { useChatWelcome } from './src/components/chat/useChatWelcome';
-import { PageConfigEditor } from './src/components/admin/PageConfigEditor';
+${hasAdmin ? "import { PageConfigEditor } from './src/components/admin/PageConfigEditor';" : ''}
 import { PublicChatContext } from './src/public-chat/PublicChatContext';
 import { useAuthStore } from './src/stores/authStore';
 import { usePageConfigStore } from './src/stores/pageConfigStore';
@@ -42,7 +43,7 @@ function Fixture() {
     <div style={{ display: view === 'home' || view === 'public' ? 'block' : 'none', height: '100vh' }}>
       {view === 'public' ? <PublicChatContext.Provider value={publicChat}><Home id={id} /></PublicChatContext.Provider> : <Home id={id} />}
     </div>
-    {view === 'admin' && <PageConfigEditor token="test" />}
+    ${hasAdmin ? '{view === "admin" && <PageConfigEditor token="test" />}' : ''}
   </AppThemeProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
@@ -50,7 +51,6 @@ createRoot(document.getElementById('root')).render(<Fixture />);
   outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
-  external: ['/icons/*', '/home/*'],
   alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
   plugins: [{ name: 'vite-parity', setup(builder) {
     // esbuild deadlocks on import cycles through the top-level await that loads the English dictionary.
@@ -60,6 +60,7 @@ createRoot(document.getElementById('root')).render(<Fixture />);
       assert.notEqual(contents, source);
       return { loader: 'ts', contents: `import { EN_DICT } from './en';\n${contents}` };
     });
+    builder.onResolve({ filter: /^\/(icons|home)\// }, ({ path }) => ({ path, external: true }));
     builder.onResolve({ filter: /\?url$/ }, ({ path }) => ({ path, namespace: 'url' }));
     builder.onLoad({ filter: /.*/, namespace: 'url' }, () => ({ contents: 'export default ""' }));
   } }],
@@ -202,7 +203,7 @@ try {
     await t.expectShown(['换一批']);
     await t.close();
   }
-  { // administrator switch: off for a saved config without the key, kept by saving
+  if (hasAdmin) { // administrator switch: off for a saved config without the key, kept by saving
     const t = await open({ search: '?view=admin&ai=0' });
     await t.start();
     await t.page.getByText('首页内容', { exact: true }).click();
@@ -226,12 +227,14 @@ try {
     await t.expectShown([long, '专属二', '专属三']);
     assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal scroll');
     await t.shoot(`home-${colorScheme}-${width}`);
-    await t.page.evaluate(() => window.fixture.setView('admin'));
-    await t.page.getByText('首页内容', { exact: true }).click();
-    await sleep(500); // expand animation
-    await t.page.getByRole('switch', { name: '由 AI 自主生成建议问题' }).scrollIntoViewIfNeeded();
-    await t.shoot(`admin-${colorScheme}-${width}`);
+    if (hasAdmin) {
+      await t.page.evaluate(() => window.fixture.setView('admin'));
+      await t.page.getByText('首页内容', { exact: true }).click();
+      await sleep(500); // expand animation
+      await t.page.getByRole('switch', { name: '由 AI 自主生成建议问题' }).scrollIntoViewIfNeeded();
+      await t.shoot(`admin-${colorScheme}-${width}`);
+    }
     await t.close();
   }
-  console.log('PASS: personal homepage questions, fallback, failure, slow answer, account switch and admin switch.');
+  console.log('PASS: personal homepage questions, fallback, failure, slow answer, account switch' + (hasAdmin ? ' plus the admin switch.' : '.'));
 } finally { await browser.close(); }
