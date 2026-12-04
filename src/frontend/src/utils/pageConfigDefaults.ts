@@ -27,6 +27,8 @@ export interface PageConfig {
     show_suggestions: boolean;
     /** Questions are displayed three at a time and can be rotated with “换一批”. */
     suggested_questions: string[];
+    /** Show each user questions generated from their own conversations; the list above is the fallback. */
+    ai_suggestions: boolean;
   };
   navigation: {
     panel_titles: Record<string, string>;
@@ -114,6 +116,7 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
       '分析这组经营数据的趋势、异常和可能原因',
       '检索相关政策依据，并给出可核验的来源',
     ],
+    ai_suggestions: false,
   },
   navigation: {
     panel_titles: {
@@ -200,6 +203,7 @@ export function mergePageConfig(remote: Partial<PageConfig> | null | undefined):
         remote.homepage?.suggested_questions,
         DEFAULT_PAGE_CONFIG.homepage.suggested_questions,
       ),
+      ai_suggestions: remote.homepage?.ai_suggestions === true,
     },
     navigation: {
       panel_titles: {
@@ -237,7 +241,7 @@ export function mergePageConfig(remote: Partial<PageConfig> | null | undefined):
   };
 }
 
-function normalizeSuggestedQuestions(value: unknown, fallback: string[]): string[] {
+export function normalizeSuggestedQuestions(value: unknown, fallback: string[]): string[] {
   if (!Array.isArray(value)) return [...fallback];
   const seen = new Set<string>();
   const questions: string[] = [];

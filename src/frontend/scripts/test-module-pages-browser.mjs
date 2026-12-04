@@ -124,7 +124,8 @@ try {
     for (const fullscreen of [false, true]) {
       await page.evaluate(() => window.__workbench.preview());
       await page.locator('.jx-canvas').waitFor();
-      assert.equal(await page.locator('.jx-runMonitor-schedule').isVisible(), false, 'Canvas narrows the column, so the scheduled-task card leaves with the rail');
+      // The rail updates after the Canvas mounts and the column width is measured.
+      await page.locator('.jx-runMonitor-schedule').waitFor({state:'hidden'});
       if (fullscreen) {
         await page.getByRole('button',{name:'全屏',exact:true}).click();
         await page.getByRole('button',{name:'退出全屏',exact:true}).waitFor();

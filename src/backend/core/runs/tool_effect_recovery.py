@@ -42,6 +42,7 @@ async def replay_tool_intent(intent: ToolIntent) -> dict[str, Any]:
     """Rebuild the frozen chat tool surface and invoke one adapter, without an LLM call."""
 
     from core.llm.factory import create_agent_executor
+    from core.llm.factory.prompts.scheduled_task import is_scheduled_task_turn
     from core.llm.mcp.manager import close_clients
 
     def _replay_context(db):
@@ -94,6 +95,7 @@ async def replay_tool_intent(intent: ToolIntent) -> dict[str, Any]:
             project_ctx=context.get("project_ctx"),
             channel_origin=context.get("channel_origin"),
             automation_run=bool(context.get("automation_run")),
+            scheduled_task_turn=is_scheduled_task_turn(context),
             ontology_runtime=context.get("ontology_runtime"),
         )
         state = agent.state

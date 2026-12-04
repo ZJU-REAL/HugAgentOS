@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from core.capabilities.skills.binary_files import is_binary_value
 from core.capabilities.skills.deps.detector import detect_dependencies
 from core.capabilities.skills.registry import load_skill_metadata_from_str
+from core.capabilities.mcp import user_grants
 from core.db.models import AdminMcpServer, AdminSkill
 from core.infra.exceptions import BadRequestError
 from core.infra.time import utc_now
@@ -236,6 +237,9 @@ def _apply_mcp(
         # manifest list would strip every parameter, so merge by name instead:
         # manifest text wins, captured schemas survive.
         fields["tools_json"] = merge_tool_metadata(existing.tools_json, tools_meta)
+        if existing.url != mc.url:
+            # Sign-ins belong to the old address; users authorize the new one again.
+            user_grants.forget(db, [server_id])
         for key, val in fields.items():
             setattr(existing, key, val)
         for col in ("args", "env_vars", "headers", "tools_json"):

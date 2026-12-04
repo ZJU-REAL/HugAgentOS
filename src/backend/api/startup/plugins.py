@@ -154,7 +154,7 @@ def _seed_default_plugins():
     from orchestration.workers.edition_startup import bootstrap_edition_plugins
     from core.capabilities.plugins.management import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS, ensure_default_plugins_bootstrapped
     from features.workbench.ui.contributions import refresh_builtin_ui_contributions
-    from core.capabilities.plugins.management.defaults import ensure_visualize_plugin_bootstrapped
+    from core.capabilities.plugins.management.defaults import backfill_builtin_plugin_presentation, ensure_visualize_plugin_bootstrapped
 
     db = SessionLocal()
     try:
@@ -174,6 +174,7 @@ def _seed_default_plugins():
         # 每次启动与 bundle 清单对齐，存量安装（列为 NULL）和改过 ui 声明
         # 未抬版本的 bundle 才能在重启后拿到最新界面贡献。
         refresh_builtin_ui_contributions(db)
+        backfill_builtin_plugin_presentation(db)
     except Exception as exc:
         logger.error("[startup] default plugin bootstrap failed: %s", exc)
         # These plugins preserve advertised edition capabilities. Do not report

@@ -17,6 +17,7 @@ from api.startup.workers import (
     _shutdown_kb_wiki_worker,
     _startup_channel_manager,
     _startup_distillation_scheduler,
+    _startup_home_suggestions_scheduler,
     _shutdown_pools,
 )
 from api.startup.bootstrap import (
@@ -195,6 +196,7 @@ def _startup_steps():
         (_startup_kb_index_worker, _shutdown_kb_index_worker, False, _SERVICE_ONLY, _PER_WORKER),
         (_startup_distillation_scheduler, None, False, _SERVICE_ONLY, _PER_WORKER),
         (_startup_evolution_scheduler, None, False, _SERVICE_ONLY, _PER_WORKER),
+        (_startup_home_suggestions_scheduler, None, False, _SERVICE_ONLY, _PER_WORKER),
         (_startup_memory_ttl_scheduler, None, False, _ALL_ROLES, _PER_WORKER),
         (
             _startup_memory_outbox_worker,

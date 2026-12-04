@@ -114,6 +114,10 @@ async def test_startup_includes_visualize_in_all_profiles(monkeypatch, local, ed
         'core.capabilities.plugins.management.defaults.ensure_visualize_plugin_bootstrapped',
         lambda db: calls.append(db),
     )
+    monkeypatch.setattr(
+        'core.capabilities.plugins.management.defaults.backfill_builtin_plugin_presentation',
+        lambda db: 0,
+    )
     await startup._startup_seed_default_plugins()
     assert calls == [session]
 

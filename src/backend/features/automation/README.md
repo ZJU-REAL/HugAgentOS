@@ -17,3 +17,5 @@ P5 边界待办：桌面工具执行器当前反向调用本模块的路由与�
 执行器只持有租约令牌，不持有调度器；站内通知与渠道投递都由 `automation_delivery` 负责。
 
 接纳由 admission.admit 管理：条件更新消费触发信号并插入 pending 记录，同事务提交；禁止恢复独立清空触发信号或提前推进排期的旧路径。
+
+`task_history.list_task_history` 为智能体工具 `list_task_history` 提供查询：由当前会话定位任务并校验归属，只返回该任务以往的成功结果，供推荐、选题类任务避免重复。模块在 `extension.register_tools` 中注册查询，工具本身位于 `core/llm/tools/task_history_tool.py`，只在定时执行时装配；它不依赖可选的“定时任务”插件。清理引用标记复用 **automation → integrations.channels** 的文本函数。

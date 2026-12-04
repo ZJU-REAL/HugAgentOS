@@ -144,13 +144,9 @@ def working_days_between(start: datetime, end: datetime) -> int:
     first, last = _local_date(start), _local_date(end)
     if last <= first:
         return 0
-    days = 0
-    cursor = first + timedelta(days=1)
-    while cursor <= last:
-        if cursor.weekday() < 5:
-            days += 1
-        cursor += timedelta(days=1)
-    return days
+    # Closed form: statistics over a long history ask this for every answer in it.
+    weeks, rest = divmod((last - first).days, 7)
+    return weeks * 5 + sum((first.weekday() + day) % 7 < 5 for day in range(1, rest + 1))
 
 
 def reminder_cutoff(now: Optional[datetime] = None) -> datetime:

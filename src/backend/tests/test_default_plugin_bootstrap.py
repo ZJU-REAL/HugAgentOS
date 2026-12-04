@@ -113,7 +113,11 @@ async def test_ce_compose_startup_runs_default_plugin_bootstrap(monkeypatch):
         "refresh_builtin_ui_contributions",
         lambda db: calls.append(("refresh_ui", db)) or 0,
     )
+    monkeypatch.setattr(
+        'core.capabilities.plugins.management.defaults.backfill_builtin_plugin_presentation',
+        lambda db: calls.append(("presentation", db)) or 0,
+    )
 
     await app_module._startup_seed_default_plugins()
 
-    assert calls == [session, ("visualize", session), ("refresh_ui", session), "close"]
+    assert calls == [session, ("visualize", session), ("refresh_ui", session), ("presentation", session), "close"]

@@ -68,6 +68,7 @@ TOOL_DISPLAY_NAMES: Dict[str, str] = {
     "get_agents": "查询可用智能体",
     "get_mcp_tools": "查询 MCP 工具列表",
     "search_knowledge_base": "知识库搜索",
+    "list_task_history": "查询任务历史",
     # Sub-agent dispatch
     "call_subagent": "调用子智能体",
     # Skill system

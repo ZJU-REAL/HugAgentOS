@@ -29,6 +29,7 @@ from .skill_tool import (
 from .chat_history_tool import register_chat_history_tools
 from .pin_tool import register_pin_to_workspace
 from .read_artifact_tool import register_read_artifact
+from .task_history_tool import register_task_history_tool
 
 __all__ = [
     "register_bash",
@@ -43,5 +44,6 @@ __all__ = [
     "register_sandbox_get_artifact",
     "register_sandbox_put_artifact",
     "register_sandboxed_view_text_file",
+    "register_task_history_tool",
     "register_write",
 ]

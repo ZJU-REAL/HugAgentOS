@@ -18,6 +18,9 @@
 .jx-tmH1 { margin: 0; font-size: 1.375rem; font-weight: 600; color: var(--color-text); }
 .jx-tmLive { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--color-text-secondary); }
 .jx-tmLive i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.jx-tmRangeSelect { min-width: 128px; }
+.jx-tmListNote { margin-bottom: 8px; }
+.jx-tmPager { margin-top: 8px; }
 .jx-tmTypeSelect { min-width: 160px; }
 .jx-tmTaskSearch { width: 288px; max-width: 100%; }
 

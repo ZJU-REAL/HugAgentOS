@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional
 from core.auth.backend import UserContext, get_current_user
 from core.capabilities.catalog.runtime import get_runtime_catalog
 from core.db.engine import get_db
+from core.harness.registry.execution_catalog import local_plugin_configs
 from core.infra.exceptions import BadRequestError
 from core.infra.responses import success_response
 from core.capabilities.catalog.overrides import CatalogService
@@ -129,7 +130,10 @@ def update_catalog_item(
 
     item_exists = any(item.get("id") == id for item in base_items)
     # Private items (skill/mcp self-added by a user) are not in the global catalog, but their owner may still override enable/disable
-    if not item_exists and not _is_owned_capability(db, user.user_id, normalized_kind, id):
+    if not item_exists and not _is_owned_capability(db, user.user_id, normalized_kind, id) and not (
+        # Connectors packaged in a plugin installed on this device have no database row.
+        normalized_kind == "mcp" and id in local_plugin_configs(str(user.user_id), enabled_only=False)
+    ):
         raise BadRequestError(
             message="Item not found in catalog",
             data={

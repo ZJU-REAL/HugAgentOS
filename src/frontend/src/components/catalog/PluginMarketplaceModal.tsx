@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppstoreOutlined, KeyOutlined } from '@ant-design/icons';
+import { KeyOutlined } from '@ant-design/icons';
 import { Button, Empty, Form, Input, Modal, Tag, message } from 'antd';
 import { installPlugin, listPlugins } from '../../api';
 import type {
@@ -9,6 +9,7 @@ import type {
 } from '../../types';
 import { t } from '../../i18n';
 import { LoadError } from '../common/LoadState';
+import { PluginAvatar } from './PluginIconPicker';
 
 interface PluginMarketplaceModalProps {
   open: boolean;
@@ -145,9 +146,7 @@ export function PluginMarketplaceModal({
               {availableItems.map((plugin) => (
                 <div key={plugin.slug} className="jx-mcp-card">
                   <div className="jx-mcp-cardTop">
-                    <div className="jx-mcp-iconWrap jx-mcp-iconFallback">
-                      <AppstoreOutlined style={{ color: 'var(--color-tint-purple)' }} />
-                    </div>
+                    <PluginAvatar icon={plugin.icon} size={28} round />
                     <div className="jx-mcp-cardNameGroup">
                       <span className="jx-mk-cardName" title={plugin.name}>{plugin.name}</span>
                       {plugin.category && <Tag>{plugin.category}</Tag>}

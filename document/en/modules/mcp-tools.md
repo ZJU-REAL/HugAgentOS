@@ -393,6 +393,10 @@ CIMD needs the authorization server to reach this deployment's HTTPS URL from it
 
 Same-origin deployments automatically use `/api/v1/mcp-market/oauth/callback` on the browser origin. Cross-origin frontend/backend deployments must set `MCP_OAUTH_PUBLIC_BASE_URL` to the browser-reachable API base so callback URLs are never reflected from an untrusted Host header.
 
+#### MCPs bundled in plugins
+
+Plugin manifests rarely declare OAuth, so the plugin detail page sends each remote MCP one unauthenticated request and lists those that answer 401 under "Account connection". Each user signs in with their own account. Tokens are encrypted in `mcp_user_grants`, keyed by connector and user, so a plugin installed globally by an administrator never shares an account. If the provider doesn't support automatic registration, users can enter their own OAuth App. Sign-ins survive plugin upgrades, and end when the connector's address changes or the plugin is uninstalled.
+
 User APIs live under `/v1/mcp-market` and cover browsing, details, private installation, submission, and withdrawal. For compatibility with existing clients, system-config management APIs retain the `/v1/admin/mcp-market` prefix, but they belong to `/config` authorization (`CONFIG_TOKEN` / `can_system_config`) and cover publishing, global installation, review, visibility, revalidation, suspension, and removal. To avoid remote-code-execution exposure, the marketplace accepts only remote `streamable_http` / `sse` MCP servers. Stdio capabilities should be distributed through reviewed plugins, where the plugin installation lifecycle controls their code and dependencies.
 
 ### Data boundaries
@@ -441,6 +445,7 @@ docker-compose up -d --build mcp
 | `src/backend/core/capabilities/mcp/service.py` | DB-driven server config service (30 s cache) |
 | `src/backend/features/marketplace/` | Marketplace publishing, review, installation, visibility, and security controls |
 | `src/backend/core/capabilities/mcp/oauth.py` | OAuth 2.1 login, SDK metadata discovery, encrypted token storage, and refresh |
+| `src/backend/core/capabilities/mcp/plugin_oauth.py`, `user_grants.py` | Sign-in for plugin-bundled MCPs and per-user tokens |
 | `src/backend/core/capabilities/mcp/oauth_client.py` | Fixed callback URL, CIMD client metadata document, and authorization-server inspection |
 | `src/backend/features/marketplace/mcp_oauth_clients.py` | Client registration modes and shared admin OAuth Apps |
 | `src/backend/features/marketplace/` | Periodic remote tool-snapshot revalidation and drift monitoring |

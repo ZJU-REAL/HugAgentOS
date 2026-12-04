@@ -34,9 +34,6 @@ export function SkillLibraryDetail({ selectedItem, selectedKind, navDir, closeDe
             <div className="jx-sk-detailHeading">
               <div className="jx-sk-detailHeadingMain">
                 <span className="jx-sk-detailName">{selectedItem.name}</span>
-                <Tag className="jx-sk-tag" color={selectedItem.enabled ? 'blue' : 'default'}>
-                  {selectedItem.enabled ? t('已启用') : t('未启用')}
-                </Tag>
               </div>
               {version && <span className="jx-sk-version">v{version}</span>}
             </div>

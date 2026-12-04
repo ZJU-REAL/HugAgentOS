@@ -8,6 +8,7 @@ import os
 from typing import Any, Dict
 
 from core.llm.factory.defaults import _WORKFLOW_MODE_HINT
+from core.llm.factory.prompts.scheduled_task import attach_scheduled_task
 from core.llm.factory.request import AgentRequest
 from core.llm.runtime.project_environment import validate_project_environment
 from core.ontology.runtime_pack import render_runtime_prompt
@@ -471,6 +472,15 @@ async def system_prompt(
                 _elapsed(),
                 request.chat_id,
             )
+
+        system_prompt = await attach_scheduled_task(
+            request,
+            system_prompt,
+            toolkit=toolkit,
+            hidden_tools=_ontology_hidden_tools,
+            manifest_builder=_manifest_builder,
+            log=_log,
+        )
 
     return (
         _agent_ref,

@@ -190,6 +190,8 @@ export const TOOL_DICT: Record<string, string> = {
   '发布了站点': 'Published a site',
   '正在查阅历史对话': 'Reading past chats',
   '查阅了历史对话': 'Read past chats',
+  '正在查阅任务历史': 'Reading task history',
+  '查阅了任务历史': 'Read task history',
   '正在读取项目说明': 'Reading project instructions',
   '读取了项目说明': 'Read project instructions',
   '正在更新项目说明': 'Updating project instructions',

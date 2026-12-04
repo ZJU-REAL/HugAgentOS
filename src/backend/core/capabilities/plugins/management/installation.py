@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.capabilities.mcp import user_grants
 from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from core.infra.exceptions import ResourceNotFoundError
 from core.infra.time import utc_now
@@ -148,6 +149,7 @@ def apply_normalized(
         )
         plugin_projection._purge_sandbox_skill_files(stale_skill_ids)
     if stale_server_ids:
+        user_grants.forget(db, stale_server_ids)
         (
             db.query(AdminMcpServer)
             .filter(
