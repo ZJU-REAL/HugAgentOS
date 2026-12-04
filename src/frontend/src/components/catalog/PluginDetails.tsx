@@ -1,26 +1,31 @@
 import { PluginUpgradeCard } from '../../workbench/PluginUpgradeCard';
-import { sourceLabel } from './pluginLabels';
 import { motion } from 'motion/react';
-import { Switch, Tag, Typography, Button, Popconfirm, Alert } from 'antd';
+import { Switch, Typography, Button, Popconfirm, Alert } from 'antd';
 import { LeftOutlined, DeleteOutlined, BulbOutlined, ApiOutlined } from '@ant-design/icons';
 import { t } from '../../i18n';
 import { stripMarkdown } from '../../utils/markdown';
 import { staggerStyle } from '../../utils/motionTokens';
 import { DRILL_IN_DETAIL } from '../../utils/motionVariants';
 import { PluginAccountConnection } from './PluginAccountConnection';
+import { PluginMcpAuthorizationPanel } from './PluginMcpAuthorization';
+import type { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
 import { PluginAvatar } from './PluginIconPicker';
 import type { InstalledPluginDetail, PluginSkillComponent, PluginMcpComponent } from '../../types';
+import { CardTail } from '../common/CardTail';
 import { MarkdownHtml } from '../common/MarkdownHtml';
 export type SelectedComponent = { kind: 'skill'; data: PluginSkillComponent } | { kind: 'mcp'; data: PluginMcpComponent };
 type NavDir = 'detail' | 'list' | null;
+type McpAuth = ReturnType<typeof usePluginMcpAuthorization>;
 
 export function PluginIcon({ icon, size = 28, round = true }: { icon?: string | null; size?: number; round?: boolean }) {
   return <PluginAvatar icon={icon} size={size} round={round} />;
 }
 
-export function PluginComponentDetail({component, navDir, backToPlugin, setToolDetail}: {
+export function PluginComponentDetail({component, navDir, backToPlugin, setToolDetail, onToggleComponent, mcpAuth}: {
   component: SelectedComponent; navDir: NavDir; backToPlugin: () => void;
   setToolDetail: (tool: { name: string; description?: string }) => void;
+  onToggleComponent: (component: SelectedComponent, enabled: boolean) => Promise<void>;
+  mcpAuth: McpAuth;
 }) {
     const isSkill = component.kind === 'skill';
     const name = component.data.name;
@@ -34,13 +39,13 @@ export function PluginComponentDetail({component, navDir, backToPlugin, setToolD
             {isSkill ? <BulbOutlined style={{ color: 'var(--color-warning)' }} /> : <ApiOutlined style={{ color: 'var(--color-success)' }} />}
           </div>
           <span className="jx-mcp-detailName">{name}</span>
-          <Tag style={component.data.enabled
-            ? { background: 'var(--color-primary-bg)', color: 'var(--color-primary)', border: 'none' }
-            : { background: 'var(--color-bg-gray)', color: 'var(--color-text-placeholder)', border: 'none' }}>
-            {component.data.enabled ? t('已启用') : t('未启用')}
-          </Tag>
           <div style={{ flex: 1 }} />
-          <Tag>{isSkill ? t('技能') : 'MCP'}</Tag>
+          <span className="jx-mcp-enableLabel">{t('启用')}</span>
+          <Switch
+            checked={component.data.enabled}
+            disabled={component.kind === 'mcp' && component.data.locked}
+            onChange={(v) => void onToggleComponent(component, v)}
+          />
         </div>
 
         <div className="jx-mcp-stickyBody">
@@ -70,8 +75,10 @@ export function PluginComponentDetail({component, navDir, backToPlugin, setToolD
           ) : (
             (() => {
               const mc = component.data;
+              const needsLogin = mcpAuth.items.some((item) => item.server_id === mc.server_id && item.reachable && !item.authorized);
               return (
                 <div className="jx-mcp-detailBody">
+                  {!mc.needs_runtime && <PluginMcpAuthorizationPanel auth={mcpAuth} serverId={mc.server_id} />}
                   <h4>{t('工具列表')}（{mc.tools.length}）</h4>
                   {mc.needs_runtime && (
                     <Typography.Paragraph type="warning" style={{ fontSize: 13 }}>
@@ -79,7 +86,7 @@ export function PluginComponentDetail({component, navDir, backToPlugin, setToolD
                     </Typography.Paragraph>
                   )}
                   {mc.tools.length === 0 ? (
-                    <Typography.Text type="secondary">{t('暂未发现工具（可能尚未连接）')}</Typography.Text>
+                    <Typography.Text type="secondary">{needsLogin ? t('登录后才能获取工具') : t('暂未发现工具（可能尚未连接）')}</Typography.Text>
                   ) : (
                     <div className="jx-mcp-grid" style={{ marginTop: 8 }}>
                       {mc.tools.map((tool) => (
@@ -104,19 +111,19 @@ export function PluginComponentDetail({component, navDir, backToPlugin, setToolD
 
 }
 
-export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle, handleUninstall, openComponent, onUpgradeChanged}: {
+export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle, handleUninstall, openComponent, onToggleComponent, onUpgradeChanged, mcpAuth}: {
   pluginDetail: InstalledPluginDetail; navDir: NavDir; backToList: () => void;
   handleToggle: (id: string, enabled: boolean) => Promise<void>;
   handleUninstall: (id: string, name: string) => Promise<void>;
   openComponent: (component: SelectedComponent) => void;
+  onToggleComponent: (component: SelectedComponent, enabled: boolean) => Promise<void>;
   onUpgradeChanged?: () => Promise<void>;
+  mcpAuth: McpAuth;
 }) {
     const d = pluginDetail;
     const skills: PluginSkillComponent[] = d.skills;
     const mcps: PluginMcpComponent[] = d.mcp;
-    const srcLabel = sourceLabel(d.source);
     const dropped = d.import_report?.dropped;
-    const isInstalled = true;
 
     return (
       <motion.div key="plugin" className="jx-mcp-detailPage" {...(navDir === 'detail' ? DRILL_IN_DETAIL : { initial: false })}>
@@ -127,7 +134,6 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
           <PluginIcon icon={d.icon} size={28} />
           <span className="jx-mcp-detailName">{d.name}</span>
           <span className="jx-mcp-version" style={{ marginLeft: 4 }}>v{d.version}</span>
-          {srcLabel && <Tag color="purple" style={{ marginLeft: 6 }}>{srcLabel}</Tag>}
           <div style={{ flex: 1 }} />
           <span className="jx-mcp-enableLabel">{t('启用')}</span>
           <Switch
@@ -148,7 +154,6 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
           <div className="jx-sk-metaCard">
             <h4 className="jx-sk-metaName">{d.name}</h4>
             <p className="jx-sk-metaDesc">{stripMarkdown(d.description) || t('暂无描述')}</p>
-            {d.category && <Tag>{d.category}</Tag>}
           </div>
 
           {!d.is_global && <PluginUpgradeCard installId={d.install_id} onChanged={onUpgradeChanged} />}
@@ -156,6 +161,11 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
           {/* Account connection (per-user OAuth device flow): when a plugin declares a connection, the one-time authorization is completed here.
               It used to be under "Settings → Integrations"; now it's consolidated into the corresponding plugin detail page. */}
           {d.connection && <PluginAccountConnection key={d.install_id} connection={d.connection} />}
+
+          {/* Connectors of third-party services: each user signs in with their own account. */}
+          {mcps.some((m) => m.transport !== 'stdio') && (
+            <PluginMcpAuthorizationPanel auth={mcpAuth} />
+          )}
 
           {/* Admin config (read-only on the user side: only see whether it's provisioned, can't modify; if not configured, prompt to contact the admin) */}
           {d.admin_config && (
@@ -187,13 +197,7 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
                     name={s.name}
                     desc={stripMarkdown(s.description) || t('点击查看详情')}
                     onClick={() => openComponent({ kind: 'skill', data: s })}
-                    tags={isInstalled && (
-                      <Tag style={{ marginLeft: 8, ...(s.enabled
-                        ? { background: 'var(--color-primary-bg)', color: 'var(--color-primary)', border: 'none' }
-                        : { background: 'var(--color-bg-gray)', color: 'var(--color-text-placeholder)', border: 'none' }) }}>
-                        {s.enabled ? t('已启用') : t('未启用')}
-                      </Tag>
-                    )}
+                    tail={<CardTail checked={s.enabled} onChange={(v) => void onToggleComponent({ kind: 'skill', data: s }, v)} />}
                   />
                 ))}
               </div>
@@ -211,12 +215,11 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
                     idx={idx}
                     icon={<ApiOutlined style={{ color: 'var(--color-success)' }} />}
                     name={m.name}
-                    desc={isInstalled ? t('{n} 个工具', { n: m.tools?.length ?? 0 }) : (m.note || t('点击查看详情'))}
+                    desc={m.needs_runtime && m.locked
+                      ? t('该 MCP 为 stdio 类型，需运行时环境，已安装但默认禁用。')
+                      : t('{n} 个工具', { n: m.tools?.length ?? 0 })}
                     onClick={() => openComponent({ kind: 'mcp', data: m })}
-                    tags={<>
-                      <Tag style={{ marginLeft: 8 }}>{m.transport === 'stdio' ? 'stdio' : t('远程')}</Tag>
-                      {m.needs_runtime && <Tag color="orange" style={{ marginLeft: 4 }}>{t('需运行时')}</Tag>}
-                    </>}
+                    tail={<CardTail checked={m.enabled} disabled={m.locked} onChange={(v) => void onToggleComponent({ kind: 'mcp', data: m }, v)} />}
                   />
                 ))}
               </div>
@@ -238,12 +241,12 @@ export function PluginDetailView({pluginDetail, navDir, backToList, handleToggle
 
 }
 
-// Skill/MCP component card inside plugin details (shared card skeleton; tags are injected by the caller per type).
-function ComponentCard({ idx, icon, name, tags, desc, onClick }: {
+// Skill/MCP component card inside plugin details (shared card skeleton).
+function ComponentCard({ idx, icon, name, tail, desc, onClick }: {
   idx: number;
   icon: React.ReactNode;
   name: string;
-  tags?: React.ReactNode;
+  tail?: React.ReactNode;
   desc: React.ReactNode;
   onClick: () => void;
 }) {
@@ -252,7 +255,7 @@ function ComponentCard({ idx, icon, name, tags, desc, onClick }: {
       <div className="jx-mcp-cardTop">
         {icon}
         <span className="jx-mcp-cardName" style={{ marginLeft: 8 }}>{name}</span>
-        {tags}
+        {tail}
       </div>
       <div className="jx-mcp-cardDesc">{desc}</div>
     </div>

@@ -10,6 +10,9 @@ GET    /v1/plugins/{slug}                   marketplace plugin detail (component
 POST   /v1/plugins/{slug}/install           install from the plugin marketplace (private, owner = current user)
 POST   /v1/plugins/import                   upload a .zip to import an external plugin (native/CC/Codex)
 DELETE /v1/plugins/installed/{id}           uninstall
+GET    /v1/plugins/installed/{id}/mcp-auth  connectors that need a login, and whether I signed in
+POST   /v1/plugins/installed/{id}/mcp/{server_id}/oauth/start  sign in to one connector (browser OAuth)
+DELETE /v1/plugins/installed/{id}/mcp/{server_id}/oauth        sign out of it
 PATCH  /v1/plugins/installed/{id}/enable    overall on/off switch
 PATCH  /v1/plugins/installed/{id}/meta      edit my imported plugin's display metadata (name/category/icon)
 
@@ -30,15 +33,16 @@ from features.marketplace import plugin_market
 
 import json
 import logging
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.deps import require_system_settings
 from core.auth.backend import UserContext, get_current_user
 from core.auth.capabilities import can_manage_owned, require_capability, resolve_user_capabilities
+from core.capabilities.mcp import oauth_client, plugin_oauth
 from core.db.engine import get_db
 from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
 from core.infra.responses import created_response, success_response
@@ -111,12 +115,57 @@ def get_installed_detail(
     # 云端同步来的插件在本机业务库里查不到，走登记表那份，否则详情页直接 404。
     from features.desktop.capabilities import device_catalog
 
-    projected = device_catalog.plugin_detail(install_id, user_id=str(user.user_id))
+    projected = device_catalog.plugin_detail(install_id, user_id=str(user.user_id), db=db)
     if projected is not None:
         return success_response(data=projected)
     return success_response(
         data=ps.get_installed_detail(db, install_id, owner_user_id=str(user.user_id))
     )
+
+
+@router.get("/installed/{install_id}/mcp-auth", summary="插件连接器的登录状态")
+async def get_mcp_authorization(install_id: str, user: UserContext = Depends(get_current_user)):
+    items = await plugin_oauth.authorization_status(install_id, str(user.user_id))
+    return success_response(data={"items": items})
+
+
+class StartMcpOAuthRequest(BaseModel):
+    scopes: List[str] = Field(default_factory=list, max_length=50)
+    client_id: str = Field("", max_length=512)
+    client_secret: str = Field("", max_length=2000)
+
+
+@router.post("/installed/{install_id}/mcp/{server_id}/oauth/start", summary="登录插件连接器")
+async def start_mcp_oauth(
+    install_id: str,
+    server_id: str,
+    body: StartMcpOAuthRequest,
+    request: Request,
+    user: UserContext = Depends(get_current_user),
+):
+    """Poll ``/v1/mcp-market/oauth/status/{flow_id}`` like a marketplace install."""
+    target = plugin_oauth.PluginGrantTarget(
+        install_id, server_id, str(user.user_id), [s.strip() for s in body.scopes if s.strip()]
+    )
+    return success_response(
+        data=await plugin_oauth.start(
+            target,
+            api_base=oauth_client.public_api_base(request),
+            client_id=body.client_id,
+            client_secret=body.client_secret,
+        )
+    )
+
+
+@router.delete("/installed/{install_id}/mcp/{server_id}/oauth", summary="退出插件连接器的登录")
+def revoke_mcp_oauth(
+    install_id: str,
+    server_id: str,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    plugin_oauth.revoke(db, install_id, server_id, str(user.user_id))
+    return success_response(data={"server_id": server_id, "authorized": False})
 
 
 @router.get("/feishu-cli/app/status", summary="查询飞书插件共享应用初始化状态")

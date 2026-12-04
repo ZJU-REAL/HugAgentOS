@@ -153,10 +153,6 @@
   white-space: nowrap;
 }
 
-.jx-sk-detailHeading .jx-sk-tag {
-  flex-shrink: 0;
-}
-
 .jx-sk-detailHeading .jx-sk-version {
   display: block;
   margin: 2px 0 0;

@@ -70,6 +70,43 @@ export async function getInstalledPluginDetail(installId: string): Promise<Insta
   return unwrapData<InstalledPluginDetail>(wrapped);
 }
 
+/** A plugin connector that asks for a login, and whether the current user has signed in. */
+export interface PluginMcpAuthorization {
+  server_id: string;
+  name: string;
+  authorized: boolean;
+  /** False when the service did not answer, so whether it needs a login is unknown. */
+  reachable: boolean;
+}
+
+export async function getPluginMcpAuthorization(
+  installId: string,
+  signal?: AbortSignal,
+): Promise<PluginMcpAuthorization[]> {
+  const wrapped = await apiRequest<unknown>(`/v1/plugins/installed/${encodeURIComponent(installId)}/mcp-auth`, { signal });
+  return unwrapData<{ items: PluginMcpAuthorization[] }>(wrapped).items || [];
+}
+
+/** Start browser consent for a plugin connector; poll it with getMcpMarketOAuthStatus. */
+export async function startPluginMcpOAuth(
+  installId: string,
+  serverId: string,
+  input: { scopes?: string[]; client_id?: string; client_secret?: string } = {},
+): Promise<{ flow_id: string; authorization_url: string; status: string }> {
+  const wrapped = await apiRequest<unknown>(
+    `/v1/plugins/installed/${encodeURIComponent(installId)}/mcp/${encodeURIComponent(serverId)}/oauth/start`,
+    { method: 'POST', body: JSON.stringify(input) },
+  );
+  return unwrapData<{ flow_id: string; authorization_url: string; status: string }>(wrapped);
+}
+
+export async function revokePluginMcpOAuth(installId: string, serverId: string): Promise<void> {
+  await apiRequest(
+    `/v1/plugins/installed/${encodeURIComponent(installId)}/mcp/${encodeURIComponent(serverId)}/oauth`,
+    { method: 'DELETE' },
+  );
+}
+
 export async function installPlugin(
   slug: string,
   secrets: Record<string, string> = {},

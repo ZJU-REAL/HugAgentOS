@@ -7,6 +7,24 @@ from features.desktop.capabilities.paths import capabilities_enabled
 # ── 插件 ──────────────────────────────────────────────────────────────
 
 
+def _presentation(inst) -> Dict[str, Any]:
+    """名称、分类和图标：用户设置 → 安装记录 → 内置默认值。"""
+    from core.capabilities.plugins.packaging.definitions import BUILTIN_PLUGIN_MARKET_META
+
+    custom = inst.payload.get("presentation") or {}
+    default = BUILTIN_PLUGIN_MARKET_META.get(inst.key) or {}
+    name = custom.get("display_name") or inst.display_name
+    if not name or name == inst.key:
+        name = default.get("display_name") or inst.key
+    return {
+        "name": name,
+        "category": str(
+            custom.get("category", inst.payload.get("category") or default.get("category")) or ""
+        ),
+        "icon": custom.get("icon") or default.get("icon"),
+    }
+
+
 def plugin_entries(user_id=None) -> List[Dict[str, Any]]:
     """云端账号的插件投影成 ``/v1/plugins/installed`` 的条目结构。"""
     if not capabilities_enabled():
@@ -22,11 +40,9 @@ def plugin_entries(user_id=None) -> List[Dict[str, Any]]:
             {
                 "install_id": str(inst.payload.get("cloud_install_id") or inst.install_id),
                 "slug": inst.key,
-                "name": inst.payload.get("presentation", {}).get("display_name") or inst.display_name or inst.key,
+                **_presentation(inst),
                 "version": inst.version or "",
                 "description": inst.description or "",
-                "category": str(inst.payload.get("presentation", {}).get("category", inst.payload.get("category")) or ""),
-                "icon": inst.payload.get("presentation", {}).get("icon"),
                 "source": inst.source,
                 "enabled": enabled_for(inst, user_id),
                 # 本机可用性：文件已就绪才谈得上调用，与用户的开关无关。
@@ -104,6 +120,16 @@ def _component_skill(profile: str, skill_id: str) -> Optional[Dict[str, Any]]:
     }
 
 
+def _connector_switches(db, user_id) -> Dict[str, bool]:
+    """用户对连接器的个人开关，与运行时装配读同一份。"""
+    if db is None or not user_id:
+        return {}
+    from core.capabilities.catalog.overrides import CatalogService
+
+    overrides = CatalogService(db).get_user_overrides(user_id, "mcp")["mcps"]
+    return {item["id"]: bool(item["enabled"]) for item in overrides}
+
+
 def _component_connector(server_id: str, known: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     entry = known.get(server_id, {})
     return {
@@ -115,11 +141,12 @@ def _component_connector(server_id: str, known: Dict[str, Dict[str, Any]]) -> Di
         "url": None,
         "enabled": bool(entry.get("enabled", True)),
         "needs_runtime": entry.get("transport") == "stdio",
+        "locked": bool(entry.get("locked")),
         "tools": list(entry.get("tools") or []),
     }
 
 
-def plugin_detail(install_id_or_slug: str, user_id=None) -> Optional[Dict[str, Any]]:
+def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Dict[str, Any]]:
     """云端投影插件的详情：它的技能与连接器都从登记表取，界面才不会是个空壳。"""
     if not capabilities_enabled():
         return None
@@ -146,16 +173,19 @@ def plugin_detail(install_id_or_slug: str, user_id=None) -> Optional[Dict[str, A
     known = {c["server_id"]: c for c in catalog._managed_connectors()}
     if profile == "local":
         from features.desktop.capabilities.local_plugin_runtime import configs
-        known.update(configs(user_id or inst.payload.get("owner_user_id"), enabled_only=False))
+        owner = user_id or inst.payload.get("owner_user_id")
+        switches = _connector_switches(db, owner)
+        for sid, entry in configs(owner, enabled_only=False).items():
+            # 包里声明默认关闭的连接器不会装配，个人开关也打不开它。
+            allowed = bool(entry.get("enabled", True))
+            known[sid] = {**entry, "enabled": allowed and switches.get(sid, True), "locked": not allowed}
     return {
         "install_id": str(inst.payload.get("cloud_install_id") or inst.install_id),
         "slug": inst.key,
-        "name": inst.payload.get("presentation", {}).get("display_name") or inst.display_name or inst.key,
+        **_presentation(inst),
         "is_global": bool(inst.payload.get("shared_installation")),
         "version": inst.version or "",
         "description": inst.description or "",
-        "category": str(inst.payload.get("presentation", {}).get("category", inst.payload.get("category")) or ""),
-        "icon": inst.payload.get("presentation", {}).get("icon"),
         "source": inst.source,
         "import_report": inst.payload.get("import_report", {}),
         "skills": skills,

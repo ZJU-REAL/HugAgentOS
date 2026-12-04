@@ -55,6 +55,9 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
         "show_logo": True,
         "logo_url": "/icon.png",
         "show_suggestions": True,
+        # Nightly personal questions (core.chat.home_suggestions). They are stored per user,
+        # never in this publicly readable block.
+        "ai_suggestions": False,
         "suggested_questions": [
             "分析新能源汽车产业链的关键环节与代表企业",
             "对比两份产业政策，提炼支持方向和申报条件",

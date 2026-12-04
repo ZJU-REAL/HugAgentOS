@@ -46,6 +46,23 @@ HugAgentOS 提供**两个相互独立的管理入口**，分别面向内容运�
 
 「页面配置」还负责首页首屏内容：欢迎主标题与副标题可编辑；可启停透明底品牌图标并指定图片地址；可启停建议问题、按行维护问题池（前台每次展示 3 条并支持「换一批」）。首页默认采用暖灰白背景和现代中文无衬线字体栈。首页快捷卡的后台配置已下线，首屏的场景引导统一由建议问题承担；插件仍可通过 `ui.contributes.shortcuts` 贡献首页入口，随插件安装出现、卸载消失。
 
+### 根据用户近期对话生成的建议问题
+
+`page_config.homepage.ai_suggestions` 开启后（默认关闭），系统每晚 04:45 为近 7 天有对话的用户各生成 6–9 个个性化建议问题，显示在该用户的首页；没有个性化问题的用户仍使用管理员维护的问题池。任务触发时才读取开关，`show_suggestions` 关闭时同样不执行。
+
+- **读取范围**：该用户本人最近 10 段云端对话的标题和本人消息。已删除或归档的会话、定时任务、渠道机器人、API 与公开链接的会话，以及有其他成员参与过的团队会话都不读取；桌面端在本机执行的对话留在本机，也不参与。
+- **存放与访问**：问题只存于 `users_shadow.metadata.home_suggestions`，不写入免登录可读的 `page_config`。本人通过 `GET /v1/home-suggestions` 读取。是否启用只由管理员决定，用户侧没有开关。
+- **失败处理**：生成失败或没有可用结果时保留上一次的问题，单个用户失败不影响其他用户。
+- **环境变量**：`HOME_SUGGESTIONS_ENABLED`、`HOME_SUGGESTIONS_CRON`、`HOME_SUGGESTIONS_TZ`、`HOME_SUGGESTIONS_MAX_USERS`，见[环境变量](../deployment/environment-variables.md)。
+
+手动为一个用户生成（不受管理员开关限制），在后端容器内执行：
+
+```bash
+python -c "import asyncio; from core.chat.home_suggestions import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
+```
+
+社区版包含接口与任务，但没有页面配置的管理入口，因此开关保持关闭。
+
 ## 后端管理路由分组
 
 ### 技能管理（admin_skills / admin_skill_drafts）（商业版 EE：content_admin）

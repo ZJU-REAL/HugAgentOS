@@ -74,3 +74,37 @@ def test_packaged_compose_host_reaches_the_local_plane(client, index_db, monkeyp
     sid = service.install("local-u1", str(root))["components"]["mcp"][0]
     # The manifest names the compose service ``mcp``; a local plane listens on loopback.
     assert local_plugin_runtime.configs("local-u1")[sid]["url"] == f"http://127.0.0.1:{PORTS['automation_task']}/mcp"
+
+
+def test_packaged_connector_follows_the_personal_switch(installed):
+    """The connector has no database row, yet its switch saves, reads back and reaches assembly."""
+    from api.middleware.error_handler import setup_error_handlers
+    from api.routes.v1 import catalog_mutations, plugins
+    from core.auth.backend import UserContext, get_current_user
+    from core.db.engine import get_db
+    from core.db.models.identity import UserShadow
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    result, factory = installed
+    sid = result["components"]["mcp"][0]
+    with factory() as db:
+        if db.get(UserShadow, "local-u1") is None:
+            db.add(UserShadow(user_id="local-u1", user_center_id="local-u1", username="local-u1"))
+            db.commit()
+        app = FastAPI()
+        setup_error_handlers(app)
+        app.include_router(plugins.router)
+        app.include_router(catalog_mutations.router, prefix="/v1/catalog")
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user] = lambda: UserContext(
+            user_id="local-u1", user_center_id="local-u1", username="local-u1")
+        api = TestClient(app)
+        for value in (False, True):
+            saved = api.patch(f"/v1/catalog/mcp/{sid}", json={"enabled": value})
+            assert saved.status_code == 200, saved.text
+            detail = api.get(f"/v1/plugins/installed/{result['install_id']}/detail").json()["data"]
+            connector = next(item for item in detail["mcp"] if item["server_id"] == sid)
+            assert (connector["enabled"], connector["locked"]) == (value, False)
+            assert (sid in catalog_resolver.resolve_all_runtime_enabled(db, "local-u1")[2]) is value
+        assert api.patch("/v1/catalog/mcp/unknown", json={"enabled": True}).status_code == 400

@@ -302,17 +302,6 @@
   overflow-wrap: anywhere;
 }
 
-.jx-mcp-enabledTag.ant-tag {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 400;
-  border-radius: 4px;
-  padding: 1px 4px;
-  line-height: 18px;
-  /* 启用状态颜色由 inline style 切换，这里给过渡（对 inline 值同样生效） */
-  transition: var(--motion-transition-hover);
-}
-
 .jx-mcp-cardDesc {
   font-size: 14px;
   color: var(--color-text-placeholder);
@@ -491,4 +480,21 @@
   flex: 1 1 240px;
   min-width: 0;
   color: var(--color-text-secondary);
+}
+
+/* ── Plugin connector sign-in (shell: .jx-conn in settings.css) ── */
+.jx-pluginAuth {
+  margin-top: 12px;
+}
+
+.jx-conn-logo--mcp {
+  background: var(--color-primary);
+  font-size: 20px;
+}
+
+.jx-pluginAuth-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
 }

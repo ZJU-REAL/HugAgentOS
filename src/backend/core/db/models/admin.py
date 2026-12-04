@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Column,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -158,6 +159,22 @@ class AdminMcpServer(Base):
         Index("idx_admin_mcp_servers_owner_user_id", "owner_user_id"),
         Index("idx_admin_mcp_servers_source_plugin", "source_plugin"),
     )
+
+
+class McpUserGrant(Base):
+    """One user's OAuth sign-in to a plugin-provided MCP (encrypted token bundle)."""
+
+    __tablename__ = "mcp_user_grants"
+
+    server_id = Column(
+        String(100), ForeignKey("admin_mcp_servers.server_id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id = Column(
+        String(64), ForeignKey("users_shadow.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    bundle = Column(Text, nullable=False)
+    created_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class InstalledPlugin(Base):

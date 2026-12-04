@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
+from core.capabilities.mcp import user_grants
 from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.time import utc_now
@@ -46,6 +47,15 @@ def uninstall_plugin(
         db.query(AdminSkill)
         .filter(AdminSkill.source_plugin == slug, _owner_filter(AdminSkill))
         .delete(synchronize_session=False)
+    )
+    user_grants.forget(
+        db,
+        [
+            server_id
+            for (server_id,) in db.query(AdminMcpServer.server_id).filter(
+                AdminMcpServer.source_plugin == slug, _owner_filter(AdminMcpServer)
+            )
+        ],
     )
     n_mcp = (
         db.query(AdminMcpServer)

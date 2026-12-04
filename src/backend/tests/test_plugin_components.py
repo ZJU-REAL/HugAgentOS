@@ -369,6 +369,39 @@ def test_market_meta_seed_override_and_install(db_session):
     assert plugin_market.resolve_market_meta(db_session, "automation")["display_name"] == "定时任务管理"
 
 
+def test_existing_builtin_installations_receive_default_presentation(db_session):
+    from core.capabilities.plugins.management.defaults import backfill_builtin_plugin_presentation
+
+    def add(slug, **values):
+        row = InstalledPlugin(install_id=f"{slug}@{OWNER}", slug=slug, owner_user_id=OWNER, **values)
+        db_session.add(row)
+        return row
+
+    stale = add("browser-automation", name="browser-automation", source="builtin")
+    edited = add("automation", name="我的任务", category="", icon="/custom.svg", source="builtin")
+    imported = add("email", name="email", source="imported_codex")
+    db_session.commit()
+
+    assert backfill_builtin_plugin_presentation(db_session) == 1
+    assert (stale.name, stale.category) == ("浏览器自动化", "效率工具")
+    assert stale.icon == "/home/plugins/browser-automation.svg"
+    assert (edited.name, edited.category, edited.icon) == ("我的任务", "", "/custom.svg")
+    assert (imported.name, imported.icon) == ("email", None)
+    assert backfill_builtin_plugin_presentation(db_session) == 0
+
+
+def test_every_bundled_plugin_has_a_name_and_an_existing_icon():
+    from pathlib import Path
+
+    from core.capabilities.plugins.packaging.definitions import BUILTIN_PLUGIN_MARKET_META
+
+    public = Path(__file__).resolve().parents[2] / "frontend/public"
+    for plugin_dir in plugin_sources.iter_plugin_dirs():
+        meta = BUILTIN_PLUGIN_MARKET_META[plugin_dir.name]
+        assert meta["display_name"]
+        assert (public / meta["icon"].lstrip("/")).is_file()
+
+
 def test_market_meta_rejects_unknown_slug(db_session):
     with pytest.raises(Exception):
         plugin_market.set_market_meta(db_session, "no-such-plugin", display_name="x")
@@ -402,9 +435,9 @@ def test_market_meta_icon_validation(db_session):
     # Oversized data URIs are rejected
     with pytest.raises(BadRequestError):
         plugin_market.set_market_meta(db_session, "automation", icon="data:image/png;base64," + "A" * 300_000)
-    # Empty clears the override
+    # Clearing the override restores the bundled icon
     plugin_market.set_market_meta(db_session, "automation", icon="")
-    assert "icon" not in plugin_market.resolve_market_meta(db_session, "automation")
+    assert plugin_market.resolve_market_meta(db_session, "automation")["icon"] == "/home/plugins/automation.svg"
 
 
 def test_capability_logo_tool_ownership(tmp_path, db_session):

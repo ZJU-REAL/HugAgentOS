@@ -22,10 +22,10 @@ import {useDeploymentModeStore} from './src/stores/deploymentModeStore';
 import {reloadDirectory} from './src/workbench/catalog';
 import {SidebarLayoutSetting} from './src/components/settings/SidebarLayoutSetting';
 import {useApplicationDirectory} from './src/workbench/catalog';
-useAuthStore.setState({authUser:{user_id:'wb-reader',allowed_apps:null}});
+useAuthStore.setState({authUser:{user_id:'wb-reader',allowed_apps:null,lab_enabled:true,sites_enabled:true}});
 void useSidebarLayoutStore.getState().load('wb-reader');
 window.__sidebarNavigation={layout:layout=>useSidebarLayoutStore.setState({layout}),reload:()=>{reloadDirectory();},
-lab:lab_enabled=>useAuthStore.setState({authUser:{...useAuthStore.getState().authUser,lab_enabled}}),
+capabilities:capabilities=>useAuthStore.setState({authUser:{...useAuthStore.getState().authUser,...capabilities}}),
 environment:provisionMode=>useDeploymentModeStore.setState({provisionMode}),
 collapse:value=>useUIStore.setState({siderCollapsed:value}),theme:value=>useUIStore.getState().setThemeMode(value),open:path=>router.navigate(path)};
 const noop=()=>{};
@@ -35,7 +35,7 @@ onStartRename={noop} onCommitRename={noop} onExportChat={noop} onSelectChat={noo
 <main style={{flex:1,overflow:'auto'}}>{panel==='app_center'?<AppCenter/>:panel==='settings'?<SidebarLayoutSetting/>:<h1>{panel}</h1>}</main></div></AppThemeProvider>}
 const router=createBrowserRouter([{path:'*',element:<Fixture/>}]);
 bindRouter(router);createRoot(document.getElementById('root')).render(<RouterProvider router={router}/>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'), bundle: true,
+`, resolveDir: process.cwd(), loader: 'tsx' }, outdir: output, entryNames: 'fixture', bundle: true, splitting: true,
 format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{}' },
 loader: { '.css': 'css', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
 await writeFile(resolve(output, 'index.html'), '<html><head><style>#root{height:100%}</style><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0;height:100vh"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
@@ -68,7 +68,10 @@ try {
  await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
  await page.context().route(origin + '/**', async route => {
   const path = new URL(route.request().url()).pathname;
-  if (['/fixture.js','/fixture.css'].includes(path)) return route.fulfill({contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript', body: await readFile(resolve(output, path.slice(1)))});
+  if (path.endsWith('.js') || path.endsWith('.css')) return route.fulfill({
+   contentType: path.endsWith('.css') ? 'text/css' : 'text/javascript',
+   body: await readFile(resolve(output, path.slice(1))),
+  });
   if (path.startsWith('/home/')) return route.fulfill({contentType: 'image/svg+xml', body: await readFile(resolve('public', path.slice(1))).catch(() => '<svg xmlns="http://www.w3.org/2000/svg"/>')});
   if (!path.startsWith('/api/')) return route.fulfill({contentType: 'text/html', body: path.startsWith('/destination/') ? '<h1>Report destination</h1>' : await readFile(resolve(output, 'index.html'))});
   requests.push(path);
@@ -145,9 +148,11 @@ try {
    await page.keyboard.press('Escape');
   }
  }
- await page.evaluate(() => {window.__sidebarNavigation.layout('modern'); window.__sidebarNavigation.lab(false);});
- await more(['项目','应用中心']); await page.keyboard.press('Escape');
- await page.evaluate(() => {window.__sidebarNavigation.lab(true); window.__sidebarNavigation.environment('local_only');});
+ await page.evaluate(() => {window.__sidebarNavigation.layout('modern'); window.__sidebarNavigation.capabilities({lab_enabled:false});});
+ await more(['项目','站点','应用中心']); await page.keyboard.press('Escape');
+ await page.evaluate(() => window.__sidebarNavigation.capabilities({lab_enabled:true,sites_enabled:false}));
+ await more(['项目','应用中心','实验室']); await page.keyboard.press('Escape');
+ await page.evaluate(() => {window.__sidebarNavigation.capabilities({sites_enabled:true}); window.__sidebarNavigation.environment('local_only');});
  await page.getByRole('button', {name: '能力中心', exact: true}).waitFor();
  assert.equal(await page.locator('.jx-moduleRail').getByRole('button', {name: '我的空间', exact: true}).count(), 0);
  await more(); await page.keyboard.press('Escape');

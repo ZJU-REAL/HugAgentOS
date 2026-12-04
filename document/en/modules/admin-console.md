@@ -46,6 +46,23 @@ The CE/EE assignment of backend admin routes has one composed source of truth �
 
 Page Configuration also owns the homepage's first-screen content. Administrators can edit both greeting lines, enable or disable the transparent brand mark and set its image URL, enable or disable suggested questions, and maintain the question pool one item per line (the homepage shows three at a time with a batch refresh control). The homepage defaults to a warm off-white canvas and a modern Chinese sans-serif stack. Administrator-managed homepage shortcut cards have been retired — suggested questions are now the single first-screen entry point, while plugins can still contribute homepage entries through `ui.contributes.shortcuts`, which appear and disappear with the plugin.
 
+### Suggested questions generated from each user's recent conversations
+
+With `page_config.homepage.ai_suggestions` on (off by default), a job at 04:45 every night generates 6–9 personal suggested questions for each user who had a conversation in the last 7 days. They appear on that user's homepage; users without personal questions keep the pool maintained by the administrator. The switch is read when the job fires, and the job also does nothing while `show_suggestions` is off.
+
+- **What is read**: titles and the user's own messages from their 10 most recent cloud conversations. Deleted or archived chats, scheduled tasks, channel-bot chats, API and public-link chats, and team chats in which another member has taken part are left out. Conversations executed on a user's desktop stay on that machine and are not used.
+- **Storage and access**: questions live only in `users_shadow.metadata.home_suggestions`, never in `page_config`, which is readable without login. Users read their own through `GET /v1/home-suggestions`. Only the administrator decides whether the feature is on; users have no switch.
+- **Failures**: when generation fails or yields nothing usable, the previous questions stay; one user's failure does not affect the others.
+- **Environment variables**: `HOME_SUGGESTIONS_ENABLED`, `HOME_SUGGESTIONS_CRON`, `HOME_SUGGESTIONS_TZ`, `HOME_SUGGESTIONS_MAX_USERS`; see [Environment variables](../deployment/environment-variables.md).
+
+To generate for one user by hand (ignores the admin switch), run inside the backend container:
+
+```bash
+python -c "import asyncio; from core.chat.home_suggestions import generate_for_user; print(asyncio.run(generate_for_user('<user_id>')))"
+```
+
+The community edition ships the endpoints and the job but has no page-configuration console, so the switch stays off there.
+
 ## Backend admin route groups
 
 ### Skill management (admin_skills / admin_skill_drafts) (Enterprise Edition: content_admin)

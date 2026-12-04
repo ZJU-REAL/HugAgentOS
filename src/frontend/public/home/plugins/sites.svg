@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="2 2 44 44" fill="none">
+<circle cx="24" cy="24" r="17" fill="#1AA7EC"/>
+<ellipse cx="24" cy="24" rx="8" ry="17" fill="#5BE0C2"/>
+<path d="M8 18.5h32M8 29.5h32" stroke="#FFF" stroke-width="2.6"/>
+</svg>

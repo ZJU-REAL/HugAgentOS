@@ -135,6 +135,9 @@
   align-items:center;
 }
 
+/* Keeps its height while the first personal questions load, so the composer does not move. */
+.jx-homeSuggestions--pending{ visibility:hidden; }
+
 .jx-homeSuggestionList{
   width:min(760px, 100%);
   display:flex;

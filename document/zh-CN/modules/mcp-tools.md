@@ -342,6 +342,10 @@ CIMD 要求授权服务器能从自身网络访问到本部署的 HTTPS 地址�
 
 同源部署会自动使用浏览器当前站点的 `/api/v1/mcp-market/oauth/callback`；前后端跨域部署必须设置 `MCP_OAUTH_PUBLIC_BASE_URL` 为浏览器可访问的 API 基址，避免从请求 `Host` 反射不可信回调地址。
 
+#### 插件自带的 MCP
+
+插件清单通常不声明 OAuth，所以插件详情页会向插件里的远程 MCP 发一次未登录请求，返回 401 的列在「账号连接」里。每个用户用自己的账号登录，令牌加密存入 `mcp_user_grants`（按连接器和用户区分），管理员全局安装的插件也不会共用账号。服务方不支持自动注册时，用户可填写自己的 OAuth App。升级插件会保留登录；连接器地址变更或卸载插件后登录失效。
+
 用户接口前缀为 `/v1/mcp-market`，覆盖列表、详情、私有安装、提交和撤回；系统配置管理接口为兼容现有客户端保留 `/v1/admin/mcp-market` 前缀，覆盖发布、全局安装、审核、可见范围、复检、封禁和移除，但鉴权归属 `/config` 的 `CONFIG_TOKEN` / `can_system_config`。为避免远程代码执行风险，市场只接收 `streamable_http` / `sse` 远程 MCP；需要 stdio 的能力应随已审核插件发布，由插件安装链路管理其代码和依赖。
 
 ### 数据边界
@@ -390,6 +394,7 @@ docker-compose up -d --build mcp
 | `src/backend/core/capabilities/mcp/service.py` | DB 驱动的 Server 配置服务（30s 缓存） |
 | `src/backend/features/marketplace/` | 市场发布、审核、安装、可见性与安全控制 |
 | `src/backend/core/capabilities/mcp/oauth.py` | OAuth 2.1 登录、SDK 元数据发现、加密令牌存储与刷新 |
+| `src/backend/core/capabilities/mcp/plugin_oauth.py`、`user_grants.py` | 插件自带 MCP 的登录流程与按用户保存的令牌 |
 | `src/backend/core/capabilities/mcp/oauth_client.py` | 固定回调地址、CIMD 客户端元数据文档、授权服务器能力检测 |
 | `src/backend/features/marketplace/mcp_oauth_clients.py` | 客户端注册方式与管理员统一 OAuth App |
 | `src/backend/features/marketplace/` | 远程工具快照定期复检与漂移监控 |

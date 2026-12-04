@@ -14,7 +14,7 @@ from core.harness.registry.marketplace_catalog import marketplace_catalog
 from core.infra.crypto import decrypt_secret, encrypt_secret
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.ephemeral import get_ephemeral_state
-from core.capabilities.mcp.management import mcp_oauth_bundle_storage_key, probe_mcp_connectivity, validate_remote_mcp_url
+from core.capabilities.mcp.management import mcp_oauth_bundle_storage_key, probe_mcp_connectivity, refresh_mcp_caches, validate_remote_mcp_url
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata
 from sqlalchemy.orm import Session
 from core.capabilities.mcp import oauth_client, oauth_storage, private_servers
@@ -40,6 +40,8 @@ class OAuthInstallFlow:
     client_secret: str = ""
     # Set for a user's self-service private MCP instead of a marketplace install.
     private_target: Optional[Dict[str, Any]] = None
+    # Set when a user signs in to a plugin's connector (``plugin_oauth.PluginGrantTarget``).
+    grant_target: Any = None
     created_at: float = field(default_factory=time.time)
     status: str = "starting"
     authorization_url: str = ""
@@ -144,7 +146,7 @@ async def start_oauth_install(
         client_id=client_id.strip(),
         client_secret=client_secret.strip(),
     )
-    return await _launch(flow)
+    return await launch(flow)
 
 
 async def start_private_oauth(
@@ -169,10 +171,10 @@ async def start_private_oauth(
         client_secret=client_secret.strip(),
         private_target=dict(target),
     )
-    return await _launch(flow)
+    return await launch(flow)
 
 
-async def _launch(flow: OAuthInstallFlow) -> Dict[str, str]:
+async def launch(flow: OAuthInstallFlow) -> Dict[str, str]:
     """Run the flow in the background and hand back once the authorize URL is known."""
     flow_id = flow.flow_id
     process_state().flows[flow_id] = flow
@@ -249,7 +251,9 @@ async def run_flow(flow: OAuthInstallFlow) -> None:
     from core.db.threads import run_in_session
 
     try:
-        if flow.private_target is not None:
+        if flow.grant_target is not None:
+            method, candidate, runtime_url, policy = await run_in_session(flow.grant_target.inputs)
+        elif flow.private_target is not None:
             method, candidate, runtime_url, policy = _private_inputs(flow)
         else:
             method, candidate, runtime_url, policy = await run_in_session(_flow_inputs, flow)
@@ -358,6 +362,12 @@ async def run_flow(flow: OAuthInstallFlow) -> None:
         bundle = storage.capture_context(provider)
         flow.status = "installing"
         await store_flow_status(flow)
+        if flow.grant_target is not None:
+            flow.result = await run_in_session(flow.grant_target.save, bundle, candidate.tools_json)
+            refresh_mcp_caches()
+            flow.status = "completed"
+            await store_flow_status(flow)
+            return
         if flow.private_target is not None:
             headers = dict(flow.private_target.get("headers") or {})
             headers[mcp_oauth_bundle_storage_key()] = json.dumps(

@@ -314,6 +314,7 @@ class McpServerConfigService:
     ) -> Dict[str, dict]:
         """Return the private MCPs a given user added themselves (owner_user_id == user_id).
 
+        Also returns the global plugin MCPs the user signed in to, carrying that user's own tokens.
         Queried from the DB on each call (the count is small), never cached globally, to avoid cross-user leakage. Only remote HTTP/SSE
         transports (the user entry point does not allow stdio).
         """
@@ -327,6 +328,9 @@ class McpServerConfigService:
                     q = q.filter(AdminMcpServer.is_enabled.is_(True))
                 for row in q.order_by(AdminMcpServer.sort_order, AdminMcpServer.server_id).all():
                     owned[row.server_id] = self._row_to_config(row)
+                from core.capabilities.mcp import user_grants
+
+                user_grants.attach(session, user_id, owned, self._row_to_config)
         except Exception as exc:
             if strict:
                 raise

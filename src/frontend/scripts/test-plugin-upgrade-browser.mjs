@@ -92,7 +92,7 @@ try{
   assert.equal(request.headers.authorization,scenario.admin?'Bearer fixture-admin':undefined);
   assert.equal(request.path.includes('/admin/plugin-upgrades/'),!!scenario.admin);
   assert.equal(await page.getByText('无法读取升级状态。',{exact:true}).count(),0);
-  if(!scenario.admin)assert.equal(await page.getByText('已启用',{exact:true}).count(),1);
+  if(!scenario.admin)assert.equal(await page.locator('.jx-mcp-card').getByRole('switch',{checked:true}).count(),1);
  }
  // Both local and cloud approval POSTs must use the same installation namespace.
  for(const scenario of [

@@ -177,6 +177,13 @@ KIND_SPECS: Dict[str, KindSpec] = {
         "default - 任务计划清单",
         "顶层对话注册 update_plan 工具时追加的计划清单说明",
     ),
+    "automation_task": KindSpec(
+        ("automation_task",),
+        "single",
+        "定时任务",
+        "default - 定时任务",
+        "定时任务自动执行时追加的说明：推荐、选题类任务先用 list_task_history 查历史，避免重复",
+    ),
     "code_exec": KindSpec(
         ("code_exec", "system"),
         "concat",

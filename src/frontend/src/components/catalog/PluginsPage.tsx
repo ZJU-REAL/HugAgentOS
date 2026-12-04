@@ -1,4 +1,4 @@
-import { sourceLabel } from './pluginLabels';
+import { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
 import { PluginComponentDetail, PluginDetailView, PluginIcon, type SelectedComponent } from './PluginDetails';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
@@ -21,7 +21,7 @@ import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { COMPACT_MODAL_PROPS } from '../common/modalLayout';
 import {
   listPlugins, getInstalledPluginDetail,
-  installPlugin, importPlugin, uninstallPlugin, setPluginEnabled, setInstalledPluginMeta,
+  installPlugin, importPlugin, uninstallPlugin, setPluginEnabled, setInstalledPluginMeta, updateCatalogItem,
 } from '../../api';
 import type {
   PluginListItem, InstalledPluginItem, InstalledPluginDetail,
@@ -148,6 +148,18 @@ export function PluginsPage() {
     setComponent(null);
   }, []);
 
+  const openInstallId = pluginDetail?.mcp.some((m) => m.transport !== 'stdio') ? pluginDetail.install_id : null;
+  const mcpAuth = usePluginMcpAuthorization(openInstallId, async () => {
+    if (!openInstallId) return;
+    // Signing in discovers the connector's tools: refresh the plugin and the open connector.
+    const detail = await getInstalledPluginDetail(openInstallId);
+    setPluginDetail((prev) => (prev?.install_id === openInstallId ? detail : prev));
+    setComponent((prev) => {
+      const data = prev?.kind === 'mcp' ? detail.mcp.find((m) => m.server_id === prev.data.server_id) : undefined;
+      return data ? { kind: 'mcp', data } : prev;
+    });
+  });
+
   // ── Install / import / uninstall / toggle ──
   const doInstall = useCallback(async (slug: string, name: string, secrets: Record<string, string>) => {
     setBusySlug(slug);
@@ -217,6 +229,32 @@ export function PluginsPage() {
     } catch (e) { message.error((e as Error).message || t('操作失败')); }
   }, [afterChange, pluginDetail]);
 
+  // Personal switch for one skill or connector of the open plugin; it writes the same override as the skill and connector libraries.
+  const handleToggleComponent = useCallback(async (target: SelectedComponent, enabled: boolean) => {
+    const id = target.kind === 'skill' ? target.data.skill_id : target.data.server_id;
+    const apply = (value: boolean) => {
+      setPluginDetail((prev) => prev && {
+        ...prev,
+        skills: prev.skills.map((s) => (target.kind === 'skill' && s.skill_id === id ? { ...s, enabled: value } : s)),
+        mcp: prev.mcp.map((m) => (target.kind === 'mcp' && m.server_id === id ? { ...m, enabled: value } : m)),
+      });
+      setComponent((prev) => {
+        if (prev?.kind === 'skill' && target.kind === 'skill' && prev.data.skill_id === id) return { kind: 'skill', data: { ...prev.data, enabled: value } };
+        if (prev?.kind === 'mcp' && target.kind === 'mcp' && prev.data.server_id === id) return { kind: 'mcp', data: { ...prev.data, enabled: value } };
+        return prev;
+      });
+    };
+    apply(enabled);
+    try {
+      await updateCatalogItem(target.kind === 'skill' ? 'skills' : 'mcp', id, enabled);
+    } catch (e) {
+      apply(!enabled);
+      message.error((e as Error).message || t('操作失败'));
+      return;
+    }
+    await afterChange();
+  }, [afterChange]);
+
   // ── Filter ──
   const query = manageQuery.trim().toLowerCase();
   const installedSlugs = useMemo(() => new Set(installed.map((p) => p.slug)), [installed]);
@@ -244,8 +282,6 @@ export function PluginsPage() {
             <ApiOutlined style={{ color: '#22c55e' }} />
           </div>
           <span className="jx-mcp-detailName">{toolDetail.name}</span>
-          <div style={{ flex: 1 }} />
-          <Tag>{t('工具')}</Tag>
         </div>
         <div className="jx-mcp-stickyBody">
           <div className="jx-sk-metaCard">
@@ -258,8 +294,8 @@ export function PluginsPage() {
     );
   }
 
-  if (level === 'component' && component) return <PluginComponentDetail component={component} navDir={navDir} backToPlugin={backToPlugin} setToolDetail={setToolDetail} />;
-  if (level === 'plugin' && pluginDetail) return <PluginDetailView pluginDetail={pluginDetail} navDir={navDir} backToList={backToList} handleToggle={handleToggle} handleUninstall={handleUninstall} openComponent={openComponent} onUpgradeChanged={async () => { await afterChange(); setPluginDetail(await getInstalledPluginDetail(pluginDetail.install_id)); }} />;
+  if (level === 'component' && component) return <PluginComponentDetail component={component} navDir={navDir} backToPlugin={backToPlugin} setToolDetail={setToolDetail} onToggleComponent={handleToggleComponent} mcpAuth={mcpAuth} />;
+  if (level === 'plugin' && pluginDetail) return <PluginDetailView pluginDetail={pluginDetail} navDir={navDir} backToList={backToList} handleToggle={handleToggle} handleUninstall={handleUninstall} openComponent={openComponent} onToggleComponent={handleToggleComponent} onUpgradeChanged={async () => { await afterChange(); setPluginDetail(await getInstalledPluginDetail(pluginDetail.install_id)); }} mcpAuth={mcpAuth} />;
 
   // ════════════ List (first level) ════════════
   return (
@@ -326,7 +362,6 @@ export function PluginsPage() {
                   <div className="jx-mcp-cardNameGroup">
                     <span className="jx-mcp-cardName">{p.name}</span>
                     <DeviceCapabilityBadge kind="plugin" runtimeName={p.slug} />
-                    {sourceLabel(p.source) && <Tag color="purple">{sourceLabel(p.source)}</Tag>}
                   </div>
                   {/* Users can enable/disable for themselves (global plugins are also a personal switch, not affecting each other);
                       non-global plugins can be uninstalled directly on the card, without entering the detail page first. */}

@@ -54,6 +54,7 @@ def build_default_tool_recovery_registry() -> ToolRecoveryRegistry:
         "Read",
         "read_project_instructions",
         "list_sites",
+        "list_task_history",
         "Glob",
         "Grep",
         "view_text_file",

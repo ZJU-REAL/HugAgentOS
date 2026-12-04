@@ -89,12 +89,6 @@
     white-space:nowrap;
   }
 
-  .jx-abilityCenter .jx-sk-detailHeading .jx-sk-tag{
-    flex-shrink:0;
-    padding:0 7px;
-    line-height:20px;
-  }
-
   .jx-abilityCenter .jx-sk-detailHeading .jx-sk-version{
     margin:2px 0 0;
     color:var(--color-text-placeholder);

@@ -46,6 +46,7 @@ class AgentRequest:
     project_environment: Optional[Any] = None
     channel_origin: Optional[Dict[str, Any]] = None
     automation_run: bool = False
+    scheduled_task_turn: bool = False
     read_only: bool = False
     allow_bash: bool = True
     approval_mode: Optional[str] = None

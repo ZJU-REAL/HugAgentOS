@@ -20,6 +20,7 @@ export async function runMcpOAuthPopup(
   attempt: McpOAuthAttempt,
   started: { flow_id: string; authorization_url: string },
   onStage: (stage: string) => void,
+  onAuthorizationUrl?: (url: string) => void,
 ): Promise<{ server_id?: string; action?: string }> {
   const { popup } = attempt;
   if (!popup) throw new Error(t('浏览器阻止了 OAuth 登录窗口，请允许弹窗后重试'));
@@ -32,6 +33,7 @@ export async function runMcpOAuthPopup(
   let authorizationUrl = started.authorization_url || '';
   if (authorizationUrl) {
     popup.location.href = authorizationUrl;
+    onAuthorizationUrl?.(authorizationUrl);
   } else {
     message.info(t('正在与服务方建立安全连接，请稍候…'));
   }
@@ -44,6 +46,7 @@ export async function runMcpOAuthPopup(
     if (!authorizationUrl && status.authorization_url) {
       authorizationUrl = status.authorization_url;
       popup.location.href = authorizationUrl;
+      onAuthorizationUrl?.(authorizationUrl);
     }
     // popup.closed is not a cancel signal: consent pages that send
     // Cross-Origin-Opener-Policy sever the popup, which then reads as closed

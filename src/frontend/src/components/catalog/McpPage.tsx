@@ -195,13 +195,6 @@ export function McpPage() {
           </button>
           <McpIcon id={selectedItem.id} icon={selectedItem.icon} />
           <span className="jx-mcp-detailName">{selectedItem.name}</span>
-          <Tag className="jx-mcp-enabledTag"
-            style={selectedItem.enabled
-              ? { background: 'var(--color-primary-bg)', color: 'var(--color-primary)', border: 'none' }
-              : { background: 'var(--color-bg-gray)', color: 'var(--color-text-placeholder)', border: 'none' }
-            }>
-            {selectedItem.enabled ? t('已启用') : t('未启用')}
-          </Tag>
           {version && <span className="jx-mcp-version" style={{ marginLeft: 4 }}>v{version}</span>}
           <div style={{ flex: 1 }} />
           <span className="jx-mcp-enableLabel">{t('启用')}</span>

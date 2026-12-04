@@ -99,6 +99,7 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 | `turbo` | 极速模式（对话模式选「极速」时，`factory/build.py` 以该提示词**整体替换**主系统提示词）。工具集由 Config「系统配置 → 极速模式」动态配置（`turbo.mcp_server_ids`，默认联网搜索/网页抓取/知识库检索三件套，**独立于能力目录的启停**）；用户显式呼唤的技能 / @子智能体 / 插件可临时入场（`turbo.manual_invoke_enable`）；迭代上限可配（`turbo.max_iters`，默认 4）。单一真源为 `prompt_version_service.render_turbo_system_prompt()` | DB `turbo` 激活版本 → `prompts/prompt_text/turbo/turbo.system.md` → 硬编码兜底 |
 | `intent_router` | 用户意图识别（智能路由 `mode_slug=auto` 每轮识别时追加在主请求末尾的策略正文：判断原则 + 「智能保持」原则）。候选清单、当前模式和只输出 JSON 的要求由 `core/chat/mode_route_decision.py` 运行时拼在后面 | DB `intent_router` 激活版本 → `prompts/prompt_text/intent_router/intent_router.system.md` |
 | `evaluation_gate` | 回答评价判定（评价判定开启时，每条回答完成后判断要不要请用户评价的判断原则）。本会话已评价 / 已判定过的回答标注和只输出 JSON 的要求由 `core/chat/evaluation_gate.py` 运行时追加 | DB `evaluation_gate` 激活版本 → `prompts/prompt_text/evaluation_gate/evaluation_gate.system.md` |
+| `automation_task` | 定时任务（定时任务自动触发的主智能体在挂载 `list_task_history` 工具时追加；用户追问、子智能体和循环任务都不带） | DB `automation_task` 激活版本 → `prompts/prompt_text/automation_task/automation_task.system.md` |
 
 子智能体不走版本池整版拼装：`prompt_runtime.py::build_subagent_system_prompt()` 以用户自定义 `system_prompt` 为核心，复用激活版本（或文件）的 `20_tools_policy` / `65_citations` / `60_format` 分段组装，详见 [对话与智能体编排](chat.md)。
 
