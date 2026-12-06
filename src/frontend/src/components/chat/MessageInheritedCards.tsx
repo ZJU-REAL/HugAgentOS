@@ -1,4 +1,3 @@
-import { CheckCircleFilled } from '@ant-design/icons';
 import { t } from '../../i18n';
 import type { ChatMessage } from '../../types';
 
@@ -8,24 +7,9 @@ interface MessageInheritedCardsProps { m: ChatMessage }
 export function MessageInheritedCards({ m }: MessageInheritedCardsProps) {
   const entries = m.evolution?.state === 'settled' ? m.evolution.entries ?? [] : [];
   return <>
-    {entries.length > 0 && (
-      <section className="jx-evolutionCard">
-        <header className="jx-evolutionCard-head">
-          <span className="jx-evolutionCard-title"><CheckCircleFilled /> {t('历史记忆（只读）')}</span>
-        </header>
-        <ul className="jx-evolutionCard-entries">
-          {entries.map((entry, index) => <li className="jx-evolutionCard-entry" key={index}>
-            <span className="jx-evolutionCard-layer">{entry.layer}</span>
-            <div className="jx-evolutionCard-entryBody">
-              <p className="jx-evolutionCard-entryText">{entry.text}</p>
-              {(entry.why || entry.applies_to) && <p className="jx-evolutionCard-entryMeta">
-                {entry.applies_to && <span>{t('适用于')}：{entry.applies_to}</span>}
-                {entry.why && <span>{t('原因')}：{entry.why}</span>}
-              </p>}
-            </div>
-          </li>)}
-        </ul>
-      </section>
-    )}
+    {entries.length > 0 && <details className="jx-foldLine">
+      <summary>{t('历史记忆（只读）')}</summary>
+      <ul>{entries.map((entry, index) => <li key={index} title={[entry.applies_to, entry.why].filter(Boolean).join('，') || undefined}>{entry.text}</li>)}</ul>
+    </details>}
   </>;
 }

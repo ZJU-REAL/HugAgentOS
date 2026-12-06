@@ -1,26 +1,18 @@
 import { useConversationChatId } from '../../hooks/useConversationChatId';
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
 } from 'react';
-import { Button, message } from 'antd';
-import {
-  CheckOutlined,
-  CloseOutlined,
-  DownOutlined,
-  EditOutlined,
-  LeftOutlined,
-  RightOutlined,
-  UpOutlined,
-} from '@ant-design/icons';
+import { Button, Checkbox, message } from 'antd';
+import { ArrowRight, ChevronDown, Pencil } from 'lucide-react';
 
 import { answerUserQuestion, cancelUserQuestion } from '../../api';
 import { useUIStore } from '../../stores';
+import { AskCard, IconButton } from '../ui';
 import type {
   UserQuestionAnswer,
   UserQuestionItem,
@@ -55,8 +47,6 @@ function isComplete(draft: AnswerDraft | undefined): boolean {
 }
 
 interface AnswerFieldProps {
-  /** `inline` borrows the custom row's chrome; `block` carries its own frame. */
-  variant: 'inline' | 'block';
   value: string;
   placeholder: string;
   disabled: boolean;
@@ -71,18 +61,13 @@ interface AnswerFieldProps {
  * box. Mirror and textarea must keep identical type, padding and wrapping —
  * a mismatch makes the box the wrong height for the text being typed.
  */
-export function AnswerField({ variant, ...props }: AnswerFieldProps) {
+function AnswerField(props: AnswerFieldProps) {
   return (
-    <div
-      className={
-        'jx-askQ-field'
-        + (variant === 'inline' ? ' jx-askQ-field--inline' : ' jx-askQ-field--block')
-      }
-    >
-      <div aria-hidden className="jx-askQ-fieldMirror">{`${props.value}\n`}</div>
+    <div className="jx-answerField">
+      <div aria-hidden>{`${props.value}\n`}</div>
       <textarea
+        className="jx-answerField-input"
         autoFocus={props.autoFocus}
-        className="jx-askQ-fieldInput"
         rows={1}
         maxLength={2000}
         value={props.value}
@@ -128,9 +113,7 @@ function RequestComposer({ chatId, request, resolveRequest }: RequestComposerPro
   // Collapsed to the header strip so the conversation above stays readable
   // while the user decides; drafts survive because the state lives here.
   const [minimized, setMinimized] = useState(false);
-  const panelRef = useRef<HTMLElement>(null);
-  const accessibleId = useId();
-  const titleId = `${accessibleId}-title`;
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const questions = request.questions;
   const question = questions[questionIndex] as UserQuestionItem | undefined;
@@ -303,199 +286,61 @@ function RequestComposer({ chatId, request, resolveRequest }: RequestComposerPro
   };
 
   const isLast = questionIndex === questions.length - 1;
+  const count = questions.length > 1 ? `${questionIndex + 1}/${questions.length}` : undefined;
+  const title = <><span>{question.question}</span>{count && <small>{count}</small>}</>;
 
-  return (
-    <section
-      ref={panelRef}
-      className={'jx-askQ' + (minimized ? ' jx-askQ--minimized' : '')}
-      role="dialog"
-      aria-labelledby={titleId}
-      aria-busy={busy}
-    >
-      <header className="jx-askQ-header">
-        <div className="jx-askQ-heading">
-          {question.header && (
-            <div className="jx-askQ-eyebrow">{question.header}</div>
-          )}
-          <h2 id={titleId} className="jx-askQ-title">{question.question}</h2>
-        </div>
-        <div className="jx-askQ-headerActions">
-          <button
-            type="button"
-            className="jx-askQ-iconButton"
-            aria-label={minimized ? t('展开提问') : t('收起提问')}
-            title={minimized ? t('展开提问') : t('收起提问')}
-            aria-expanded={!minimized}
-            disabled={busy}
-            onClick={() => setMinimized((current) => !current)}
-          >
-            {minimized ? <UpOutlined /> : <DownOutlined />}
-          </button>
-          <button
-            type="button"
-            className="jx-askQ-iconButton"
-            aria-label={t('取消本次提问')}
-            title={t('取消本次提问')}
-            disabled={busy}
-            onClick={() => void cancel()}
-          >
-            <CloseOutlined />
-          </button>
-        </div>
-      </header>
+  if (minimized) {
+    return <div ref={panelRef}><AskCard className="jx-question is-min" title={<>{title}
+      <Button size="small" onClick={() => setMinimized(false)}>{t('回答')}</Button></>} /></div>;
+  }
 
-      {!minimized && (
-        <>
-          <div className="jx-askQ-body">
-            {question.description && (
-              <div className="jx-askQ-detail">{question.description}</div>
-            )}
-            <div
-              className="jx-askQ-options"
-              role={multiSelect ? 'group' : 'radiogroup'}
-              aria-label={question.question}
-            >
-              {question.options.map((option, optionIndex) => {
-                const selected = draft.selected.includes(option.id);
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    role={multiSelect ? 'checkbox' : 'radio'}
-                    aria-checked={selected}
-                    data-question-focus={optionIndex === 0 ? 'true' : undefined}
-                    className={
-                      'jx-askQ-option'
-                      + (selected ? ' jx-askQ-option--selected' : '')
-                    }
-                    disabled={busy}
-                    onClick={() => toggleOption(option.id)}
-                  >
-                    {multiSelect ? (
-                      <span
-                        className={
-                          'jx-askQ-checkbox'
-                          + (selected ? ' jx-askQ-checkbox--checked' : '')
-                        }
-                        aria-hidden="true"
-                      >
-                        {selected && <CheckOutlined />}
-                      </span>
-                    ) : (
-                      <span className="jx-askQ-number" aria-hidden="true">
-                        {optionIndex + 1}
-                      </span>
-                    )}
-                    <span className="jx-askQ-optionCopy">
-                      <span className="jx-askQ-optionLabel">{option.label}</span>
-                      {option.recommended && (
-                        <span className="jx-askQ-badge">{t('推荐')}</span>
-                      )}
-                      {option.description && (
-                        <span className="jx-askQ-optionDesc">{option.description}</span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
+  const answerText = (item: UserQuestionItem) => {
+    const answer = drafts[item.id];
+    if (!answer || answer.skipped) return t('跳过');
+    return [...item.options.filter((option) => answer.selected.includes(option.id)).map((option) => option.label), answer.custom.trim()]
+      .filter(Boolean).join('、');
+  };
+  const next = questions.slice(questionIndex + 1);
+  const field = <AnswerField value={draft.custom} disabled={busy} autoFocus={!hasOptions}
+    placeholder={hasOptions ? t('自定义回答') : feedback ? t('请输入回答或跳过') : t('请输入回答…')}
+    onChange={draftCustom} onKeyDown={onFieldKeyDown} />;
 
-              {hasOptions ? (
-                <div
-                  className={
-                    'jx-askQ-customRow'
-                    + (draft.custom ? ' jx-askQ-customRow--active' : '')
-                  }
-                >
-                  {multiSelect ? (
-                    <span
-                      className={
-                        'jx-askQ-checkbox'
-                        + (draft.custom ? ' jx-askQ-checkbox--checked' : '')
-                      }
-                      aria-hidden="true"
-                    >
-                      {!!draft.custom && <CheckOutlined />}
-                    </span>
-                  ) : (
-                    <span className="jx-askQ-number" aria-hidden="true">
-                      <EditOutlined />
-                    </span>
-                  )}
-                  <AnswerField
-                    variant="inline"
-                    value={draft.custom}
-                    disabled={busy}
-                    placeholder={t('可以补充选项之外的要求…')}
-                    onChange={draftCustom}
-                    onKeyDown={onFieldKeyDown}
-                  />
-                </div>
-              ) : (
-                <AnswerField
-                  variant="block"
-                  autoFocus
-                  value={draft.custom}
-                  disabled={busy}
-                  placeholder={t('请输入回答…')}
-                  onChange={draftCustom}
-                  onKeyDown={onFieldKeyDown}
-                />
-              )}
-            </div>
-          </div>
-
-          <footer className="jx-askQ-footer">
-            {questions.length > 1 && (
-              <div className="jx-askQ-pager">
-                <button
-                  type="button"
-                  className="jx-askQ-iconButton"
-                  aria-label={t('上一题')}
-                  title={t('上一题')}
-                  disabled={questionIndex === 0 || busy}
-                  onClick={() => goTo(questionIndex - 1)}
-                >
-                  <LeftOutlined />
-                </button>
-                <span className="jx-askQ-progress">
-                  {t('{current} / {total}', {
-                    current: questionIndex + 1,
-                    total: questions.length,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  className="jx-askQ-iconButton"
-                  aria-label={t('下一题')}
-                  title={t('下一题')}
-                  disabled={isLast || busy}
-                  onClick={() => goTo(questionIndex + 1)}
-                >
-                  <RightOutlined />
-                </button>
-              </div>
-            )}
-            <div className="jx-askQ-feedback" role="status">
-              {feedback === 'unanswered' && t('请先作答，或跳过这一题。')}
-              {feedback === 'incomplete' && t('还有问题没有作答。')}
-            </div>
-            <div className="jx-askQ-actions">
-              <Button size="small" disabled={busy} onClick={skip}>
-                {t('跳过此题')}
-              </Button>
-              <Button
-                size="small"
-                type="primary"
-                loading={busy}
-                disabled={busy}
-                onClick={continueFlow}
-              >
-                {isLast ? t('提交回答') : t('下一题')}
-              </Button>
-            </div>
-          </footer>
-        </>
-      )}
-    </section>
-  );
+  return <div ref={panelRef} role="dialog" aria-label={question.question} aria-busy={busy}>
+    <AskCard className="jx-question" title={<>{title}
+      <IconButton label={t('收起提问')} icon={<ChevronDown />} disabled={busy} onClick={() => setMinimized(true)} /></>}
+      actions={<>
+        {(multiSelect || !hasOptions || isLast) && <Button type="primary" loading={busy} onClick={continueFlow}>
+          {isLast ? t('提交') : t('确定')}
+        </Button>}
+        <Button type="text" disabled={busy} onClick={skip}>{t('跳过')}</Button>
+        {next.length > 0 && <span className="jx-question-next">{t('后续问题：{list}', { list: next.map((item) => item.header || item.question).join('、') })}</span>}
+        {feedback && <span className="jx-askError" role="status">{feedback === 'unanswered' ? t('请先作答，或跳过这一题。') : t('还有问题没有作答。')}</span>}
+        <Button type="text" className="jx-question-cancel" disabled={busy} onClick={() => void cancel()}>{t('由助手决定')}</Button>
+      </>}>
+      {questions.slice(0, questionIndex).map((item, index) => <div key={item.id} className="jx-question-done">
+        <span>{item.header || item.question}</span><strong>{answerText(item)}</strong>
+        <IconButton label={t('修改此题')} icon={<Pencil />} disabled={busy} onClick={() => goTo(index)} />
+      </div>)}
+      {question.description && <p>{question.description}</p>}
+      {hasOptions && <div className="jx-question-options" role={multiSelect ? 'group' : 'radiogroup'} aria-label={question.question}>
+        {question.options.map((option, index) => {
+          const selected = draft.selected.includes(option.id);
+          const detail = [option.recommended ? t('推荐') : '', option.description].filter(Boolean).join('，');
+          const copy = <><span>{option.label}</span>{detail && <small>{detail}</small>}</>;
+          return multiSelect
+            ? <Checkbox key={option.id} checked={selected} disabled={busy} onChange={() => toggleOption(option.id)}>{copy}</Checkbox>
+            : <button key={option.id} type="button" className="jx-question-option" role="radio" aria-checked={selected} disabled={busy}
+              data-question-focus={index === 0 ? 'true' : undefined} onClick={() => toggleOption(option.id)}>
+              <span className="jx-step-mark" aria-hidden="true">{index + 1}</span>{copy}
+            </button>;
+        })}
+      </div>}
+      {!hasOptions && <div className={`jx-question-answer${feedback ? ' is-error' : ''}`}>{field}</div>}
+    </AskCard>
+    {hasOptions && <div className="jx-composerWrap jx-question-custom">
+      {field}
+      <button type="button" className="jx-sendBtn" aria-label={isLast ? t('提交回答') : t('下一题')}
+        disabled={busy || !draft.custom.trim()} onClick={continueFlow}><ArrowRight /></button>
+    </div>}
+  </div>;
 }

@@ -339,6 +339,14 @@ async def test_admin_publish_links_existing_global_instance_without_duplication(
         include_disabled=True,
     )
     assert listed["items"][0]["installed"] is True
+    assert "tools" in listed["items"][0]
+    summary = mcp_listing.list_market_items(
+        db, owner_user_id=None, viewer_user_id=None, include_disabled=True, summary=True
+    )
+    item = summary["items"][0]
+    assert "tools" not in item and item["user_intro"] == ""
+    assert item["tool_count"] == listed["items"][0]["tool_count"]
+    assert item["version_id"] == listed["items"][0]["version_id"]
 
 
 @pytest.mark.asyncio

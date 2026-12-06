@@ -1,6 +1,6 @@
 /**
  * LocalEngine: attach to (or start) the shared headless engine on this machine and bind the
- * current directory to a backend local project (DESIGN.md §8.1, §8.2).
+ * current directory to a backend local project.
  */
 import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';

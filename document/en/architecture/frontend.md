@@ -11,12 +11,11 @@ The frontend lives in `src/frontend/` and is a React 19 + TypeScript single-page
 | Shell | Trigger | Responsibility |
 |---|---|---|
 | `App.tsx` | default | The main chat application: sidebar, chat area, capability center, MySpace, projects, lab, etc. |
-| `AdminApp.tsx` (Enterprise Edition, EE) | path `/admin` | Content console: skills, prompts, knowledge bases, agents, MCP, billing |
-| `ConfigApp.tsx` (Enterprise Edition, EE) | path `/config` | System console: users, teams, invite codes, security audit, license |
+| `ConfigApp.tsx` (Enterprise Edition, EE) | path `/config` | The single back-office console: content management (skills, prompts, knowledge bases, agents, MCP, billing) plus users, teams, invite codes, security audit, license |
 | `ApiDocApp.tsx` | path `/api-docs` | Public API documentation page |
 | `SharePreviewApp.tsx` | query param `?share` | Read-only chat-share preview page |
 
-The CE derived tree physically removes `AdminApp.tsx` / `ConfigApp.tsx` together with `components/admin/` and `components/config/` (declared in `ce/manifest.yaml`) and ships a slimmed-down `main.tsx` via overlay.
+The CE derived tree physically removes `ConfigApp.tsx` together with `components/admin/` and `components/config/` (declared in `ce/manifest.yaml`) and ships a slimmed-down `main.tsx` via overlay.
 
 ## Module navigation and responsibilities
 

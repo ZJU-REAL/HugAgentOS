@@ -1,12 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { message } from 'antd';
 import { useChatStore } from '../../stores';
 import { readComposer, useComposerStore, type ComposerDraft } from '../../stores/composerStore';
 import { snapshotComposer, restoreComposer, sameDocument } from './composerDocument';
 import type { UserAgentItem } from '../../stores/agentStore';
 import type { InstalledPluginItem, ReferencableChat } from '../../types';
-import type { MentionCandidate } from '../agent';
-import type { SlashEntry } from './SkillSlashPopup';
+import type { MentionCandidate } from './useAgentMention';
+import { referenceSpaceFile } from '../myspace/spaceFilesApi';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { useChatFork } from '../../hooks/useChatFork';
 import { classifyForkCommand } from '../../utils/chatForkCommands';
@@ -16,11 +17,11 @@ import '../../styles/composer-rich.css';
 import { t } from '../../i18n';
 import {
   moveCaretToEnd, removeChipsOfType,
-  insertChipAtCursor, removeQueryAtCursor, resetQueryAtCursor, CHAT_CHIP_ICON,
+  insertChipAtCursor, removeQueryAtCursor, CHAT_CHIP_ICON,
 } from './composerEditorDom';
 import type { ComposerState } from './useComposerState';
 import type { ComposerSuggestions } from './useComposerSuggestions';
-import type { InputAreaProps } from './composerTypes';
+import type { InputAreaProps, SlashEntry } from './composerTypes';
 
 export function useComposerEditor(state: ComposerState, suggestions: ComposerSuggestions, {
   inputRef, fileInputRef, send,
@@ -31,7 +32,7 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     setMySpaceImportOpen, setLoopMode, onEnterMode, canInitProject, addReferencedChat, currentChatId,
   } = state;
   const {
-    mentionInputChange, slashInputChange, setMentionVisible, showMentionAgentPicker, setSlashVisible,
+    mentionInputChange, slashInputChange, setMentionVisible, setSlashVisible,
   } = suggestions;
   const onMentionInput = useStableCallback(mentionInputChange);
   const onSlashInput = useStableCallback(slashInputChange);
@@ -57,6 +58,9 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     let dirty = false;
     const actions = readComposer(draftKey);
     let suggestedInput = actions.input;
+    // The ProseMirror doc matching the stored draft document. Comparing nodes with
+    // `eq` replaces serializing and stringifying the whole document per keystroke.
+    let publishedDoc: ProseMirrorNode | null = null;
     const rich = createRichEditor(editorHostRef.current, () => {
       if (restoring) return;
       dirty = true;
@@ -68,9 +72,11 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
       const seen = seenDraftRef.current;
       // External prompt replacement or send consumption wins over a departing editor.
       if (seen?.key === draftKey && (before.input !== seen.input || before.document !== seen.document)) return;
+      if (publishedDoc && rich.state.doc.eq(publishedDoc)) return;
       const next = snapshotComposer(rich);
-      if (sameDocument(before.document, next.document ?? null)) return;
+      if (sameDocument(before.document, next.document ?? null)) { publishedDoc = rich.state.doc; return; }
       dirty = false;
+      publishedDoc = rich.state.doc;
       // Publish ownership and document synchronously: an upload completion in this same
       // frame must observe any newer edit before consuming its captured turn.
       seenDraftRef.current = { ...before, ...next };
@@ -95,6 +101,9 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
       restoring = true;
       cancelAnimationFrame(frame); frame = 0; dirty = false;
       restoreComposer(rich, draft);
+      // Chip reconciliation may still change the doc; only a doc equal to the
+      // restored draft document may skip the snapshot.
+      publishedDoc = null;
       suggestedInput = draft.input;
       restoring = false;
       seenDraftRef.current = readComposer(draftKey);
@@ -160,20 +169,10 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     applyMention(agent);
   }
 
-  /** Run a first-level `@` launcher action without leaving the typed trigger behind. */
+  /** Run the picked `@` candidate without leaving the typed trigger behind. */
   function onMentionCandidateSelect(candidate: MentionCandidate) {
     if (candidate.kind === 'agent') {
       onMentionSelect(candidate.agent);
-      return;
-    }
-
-    if (candidate.action.id === 'agents') {
-      const ed = editorRef.current;
-      if (ed) {
-        resetQueryAtCursor(ed, '@');
-        syncText();
-      }
-      showMentionAgentPicker();
       return;
     }
 
@@ -182,6 +181,13 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
     setMentionVisible(false);
     syncText();
 
+    if (candidate.kind === 'file') {
+      const { space, path } = candidate.file;
+      referenceSpaceFile(space, path)
+        .then((file) => readComposer(draftKey).addImportedSpaceFiles([file]))
+        .catch((error: unknown) => { void message.error(error instanceof Error ? error.message : String(error)); });
+      return;
+    }
     if (candidate.action.id === 'files') {
       if (activeLocalMode) fileInputRef.current?.click();
       else setMySpaceImportOpen(true);
@@ -355,7 +361,7 @@ export function useComposerEditor(state: ComposerState, suggestions: ComposerSug
       return;
     }
     if (entry.kind === 'command') {
-      if (!canInitProject) return;
+      if (isProjectInitCommand(entry.command.message) && !canInitProject) return;
       onSlashSelectCommand(entry.command);
       return;
     }

@@ -248,14 +248,16 @@ export function getMyUsage(q: MyLogQuery = {}): Promise<MyLogPage<MyUsageItem>> 
 
 export async function getMyUsageSummary(
   groupBy: 'day' | 'model' = 'day',
+  dateFrom?: string,
 ): Promise<MyUsageSummaryItem[]> {
-  const wrapped = await apiRequest<unknown>(`/v1/me/logs/usage/summary?group_by=${groupBy}`);
+  const path = `/v1/me/logs/usage/summary?${new URLSearchParams({ group_by: groupBy, ...(dateFrom && { date_from: dateFrom }) })}`;
+  const wrapped = await apiRequest<unknown>(path);
   const data = unwrapData<MyUsageSummaryItem[]>(wrapped);
   const cloud = (Array.isArray(data) ? data : []).map((it) => ({ ...it, origin: 'cloud' as 'cloud' | 'local' }));
   if (!isHybridDual()) return cloud;
   try {
     const lw = await apiRequest<unknown>(
-      `/v1/me/logs/usage/summary?group_by=${groupBy}`,
+      path,
       undefined,
       'local',
     );

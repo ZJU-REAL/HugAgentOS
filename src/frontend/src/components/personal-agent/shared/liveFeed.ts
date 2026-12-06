@@ -6,9 +6,20 @@ import { parseSSE } from '../../../utils/sse';
  * load everything, so nothing changed while disconnected is missed; `down` means the connection dropped and is being
  * re-established. `changed` names topics: a conversation id when its messages changed, `operation:<id>` when a session
  * operation's receipt changed, `device:<id>` / `device:<id>:<chat>` when a linked computer's chat list or one of its
- * chats changed. Tasks, computers and settings change without a topic of their own.
+ * chats changed. Tasks, computers and settings change without a topic of their own (see `signalScope`).
  */
 type PersonalSignal = { type: 'ready' } | { type: 'changed'; topics: string[] } | { type: 'down' };
+
+/**
+ * What a `changed` signal touches. `state`: tasks, computers or settings (no topic of their own; the server sends
+ * an empty list, or adds `state` when such a change was merged with others). `conversations`: conversation ids whose
+ * messages changed. `channels`: the channel bot list. Device, operation and computer-screen topics are left out:
+ * their own views follow them.
+ */
+export function signalScope(topics: string[]) {
+  const conversations = topics.filter(topic => !topic.includes(':') && topic !== 'state' && topic !== 'channels' && topic !== 'computer');
+  return { state: !topics.length || topics.includes('state'), conversations, channels: topics.includes('channels') };
+}
 type Listener = (signal: PersonalSignal) => void;
 
 const listeners = new Set<Listener>();

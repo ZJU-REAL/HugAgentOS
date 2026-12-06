@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Button, Input, Modal, Select, message } from 'antd';
-import { EditOutlined, ExclamationCircleOutlined, FieldTimeOutlined, HeartOutlined, MessageOutlined, SendOutlined } from '@ant-design/icons';
-import { SettingRow } from '../settings/SettingRow';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, Input, Select, Tooltip, message } from 'antd';
+import { Check, Pencil, Trash2 } from 'lucide-react';
+import { SkeletonLines } from '../../common/LoadState';
+import { IconButton, Row } from '../../ui';
 import { personalApi, errorText, type HeartbeatOutcome, type HeartbeatUnavailable, type PersonalChannel, type PersonalHeartbeat as Heartbeat } from '../api';
-import { formatShortDateTime } from '../../../utils/date';
+import { when } from '../shared/when';
 import { t } from '../../../i18n';
 
 const CHECKLIST = '/workspace/HEARTBEAT.md';
@@ -14,37 +15,30 @@ const TIMES = Array.from({ length: 48 }, (_, index) => {
   return { value, label: value };
 });
 const OUTCOMES: Record<HeartbeatOutcome, string> = {
-  quiet: '没有需要提醒的事',
-  alert: '发送了提醒',
-  delegated: '安排了一个后台任务去处理',
-  duplicate: '与之前的提醒相同，未重复发送',
-  failed: '主动服务失败，下次会再试',
-  stale: '等待过久，已跳过',
-  skipped: '已跳过',
-  reported: '发送了汇总',
-  nothing: '没有需要告诉你的事',
-  task_failed: '处理失败，下次会再试',
+  quiet: '无需提醒',
+  alert: '已发送提醒',
+  delegated: '已安排后台任务',
+  duplicate: '与上次相同，未重复发送',
+  failed: '检查失败，下次重试',
+  stale: '等待超时，已跳过',
+  skipped: '跳过',
+  reported: '已发送汇总',
+  nothing: '无需提醒',
+  task_failed: '检查失败，下次重试',
 };
 const SKIPS: Record<string, string> = {
-  empty_checklist: '清单为空，未运行',
-  proactive_running: '上一次主动服务还没结束',
-  paused: '智能体已暂停',
-  busy: '正在回复消息，稍后再做',
-  daily_limit: '已达今日上限',
+  empty_checklist: '清单为空，未检查',
+  proactive_running: '上次检查未结束，已跳过',
+  paused: '智能体已暂停，已跳过',
+  busy: '正在回复消息，稍后检查',
+  daily_limit: '今日次数已用完',
   no_permission: '没有使用权限',
 };
 const UNAVAILABLE: Record<HeartbeatUnavailable, string> = {
-  email: '邮箱未连接，邮箱相关的事项暂时不会处理',
-  channel: '没有可用的私聊，结果只会显示在网页',
+  email: '邮箱未绑定，不会检查邮件',
+  channel: '无可用私聊，仅在此处显示',
 };
 const UNAVAILABLE_ORDER: HeartbeatUnavailable[] = ['email', 'channel'];
-
-function lastLine(heartbeat: Heartbeat) {
-  const last = heartbeat.last;
-  if (!last) return t('还没有运行过。');
-  const what = last.outcome === 'skipped' && last.reason ? t(SKIPS[last.reason] || OUTCOMES.skipped) : t(OUTCOMES[last.outcome] || OUTCOMES.skipped);
-  return t('上次 {time}：{what}', { time: formatShortDateTime(last.at), what });
-}
 
 /** Every half hour except the other run's time: the morning and evening runs cannot be the same. */
 function timesExcept(taken: string) {
@@ -56,76 +50,103 @@ interface PersonalHeartbeatProps {
   name: string;
   save: (patch: Record<string, unknown>) => Promise<void>;
   onChange: () => Promise<void>;
+  onEmail: () => void;
+  onChannels: () => void;
 }
 
-/** Proactive service settings: the agent goes through HEARTBEAT.md each morning, evening and idle spell, and is quiet unless there is something to tell. */
-export function PersonalHeartbeat({ heartbeat, name, save, onChange }: PersonalHeartbeatProps) {
+/** Reminders: the agent goes through HEARTBEAT.md each morning, evening and idle spell, and is quiet unless there is something to tell. */
+export function PersonalHeartbeat({ heartbeat, name, save, onChange, onEmail, onChannels }: PersonalHeartbeatProps) {
   const [bots, setBots] = useState<PersonalChannel[]>([]);
-  const [editing, setEditing] = useState(false);
   const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
   useEffect(() => { personalApi.channels().then(setBots).catch(() => setBots([])); }, []);
   const beat = (patch: Record<string, unknown>) => save({ heartbeat: patch });
   const hours = heartbeat.active_hours;
   // "Web only" is the owner's choice, not something missing: the backend's answer can lag the choice by half a minute.
   const unavailable = UNAVAILABLE_ORDER.filter(key => heartbeat.unavailable?.includes(key) && !(key === 'channel' && heartbeat.channel_id === WEB_ONLY));
-  const reduced = (heartbeat.proactive?.backoff ?? 0) > 0;
+  const last = heartbeat.last;
+  const result = last && t(last.outcome === 'skipped' && last.reason ? SKIPS[last.reason] || OUTCOMES.skipped : OUTCOMES[last.outcome] || OUTCOMES.skipped);
 
   async function runNow() {
-    setRunning(true);
-    try { await personalApi.runHeartbeat(); message.success(t('{name} 正在按清单把你的事过一遍。有需要告诉你的事才会发消息。', { name })); await onChange(); }
-    catch (exc) { message.error(errorText(exc)); }
+    setRunning(true); setError('');
+    try { await personalApi.runHeartbeat(); message.success(t('{name} 已开始检查，有需要时会通知你', { name })); await onChange(); }
+    catch (exc) { setError(errorText(exc)); }
     finally { setRunning(false); }
   }
 
   return <>
-    <SettingRow icon={<HeartOutlined />} label={t('主动服务')}
-      description={<>{t('每天早上、晚上和你空闲时，我会按清单把你的事过一遍。没事不打扰。想停掉某一类，从清单里删掉；清空清单就不再主动服务。')}<br />{lastLine(heartbeat)}
-        {heartbeat.next_run && <> · {t('下次 {time}', { time: formatShortDateTime(heartbeat.next_run) })}</>}
-        {reduced && <><br />{t('最近的提醒没有回应，已减少主动服务的次数。')}</>}</>} />
-    <SettingRow icon={<FieldTimeOutlined />} label={t('主动服务时间')} description={t('早上和晚上各一次。实际时间可能晚半小时以内。')}
-      control={<span className="pa-heartbeat-times">
-        <Select aria-label={t('早上时间')} style={{ width: 88 }} value={hours.start} options={timesExcept(hours.end)} onChange={value => void beat({ active_hours: { ...hours, start: value } })} />
-        <span aria-hidden="true">–</span>
-        <Select aria-label={t('晚上时间')} style={{ width: 88 }} value={hours.end} options={timesExcept(hours.start)} onChange={value => void beat({ active_hours: { ...hours, end: value } })} />
-      </span>} />
-    <SettingRow icon={<MessageOutlined />} label={t('主动消息推送到')} description={t('主动服务的汇总和定时任务结果会发到这里的私聊。群聊不会收到。')}
-      control={<Select aria-label={t('主动消息推送到')} style={{ width: 216 }} value={heartbeat.channel_id || ''}
-        options={[{ value: '', label: t('自动（最近私聊的机器人）') }, ...bots.map(bot => ({ value: bot.channel_id, label: bot.display_name || t('我的机器人') })), { value: WEB_ONLY, label: t('只在网页显示') }]}
-        onChange={value => void beat({ channel_id: value || null })} />} />
-    <SettingRow icon={<EditOutlined />} label={t('主动服务清单')}
-      description={<>{t('每行写一件要留意的事。可以改、删、加自己的。')}
-        {unavailable.map(key => <span key={key} className="pa-set-note" role="status"><ExclamationCircleOutlined aria-hidden="true" />{t(UNAVAILABLE[key])}</span>)}</>}
-      control={<span className="pa-heartbeat-times">
-        <Button onClick={() => setEditing(true)}>{t('编辑清单')}</Button>
-        <Button icon={<SendOutlined />} loading={running} onClick={() => void runNow()}>{t('立即运行一次')}</Button>
-      </span>} />
-    <ChecklistEditor open={editing} onClose={() => setEditing(false)} />
+    <div className="pa-sentence">{t('每天')}
+      <Select aria-label={t('早上时间')} value={hours.start} options={timesExcept(hours.end)} onChange={value => void beat({ active_hours: { ...hours, start: value } })} />{t('和')}
+      <Select aria-label={t('晚上时间')} value={hours.end} options={timesExcept(hours.start)} onChange={value => void beat({ active_hours: { ...hours, end: value } })} />{t('检查，提醒发送到')}
+      <Select aria-label={t('主动消息推送到')} popupMatchSelectWidth={false} value={heartbeat.channel_id || ''}
+        options={[{ value: '', label: t('最近私聊的机器人') }, ...bots.map(bot => ({ value: bot.channel_id, label: bot.display_name || t('我的机器人') })), { value: WEB_ONLY, label: t('只在这里显示') }]}
+        onChange={value => void beat({ channel_id: value || null })} />
+    </div>
+    {unavailable.map(key => <div className="pa-note" key={key} role="status"><span>{t(UNAVAILABLE[key])}</span>
+      <Button size="small" onClick={key === 'email' ? onEmail : onChannels}>{key === 'email' ? t('绑定') : t('接入频道')}</Button></div>)}
+    {(heartbeat.proactive?.backoff ?? 0) > 0 && <div className="pa-note" role="status">{t('近期提醒未获回应，已降低检查频率')}</div>}
+    <section className="pa-block">
+      <header><h2>{t('检查清单')}</h2>
+        <Tooltip title={heartbeat.next_run ? t('下次 {time}', { time: when(heartbeat.next_run, true) }) : undefined}><Button size="small" loading={running} onClick={() => void runNow()}>{t('立即检查')}</Button></Tooltip></header>
+      {error && <span className="pa-error" role="alert">{error}</span>}
+      <Checklist />
+    </section>
+    {last && <section className="pa-block"><header><h2>{t('最近一次')}</h2></header>
+      <div className="pa-last"><span>{when(last.at, true)}</span><span>{result}</span></div></section>}
   </>;
 }
 
-function ChecklistEditor({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [text, setText] = useState('');
-  const [etag, setEtag] = useState<string>();
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setLoading(true);
-    personalApi.workspaceFile(CHECKLIST)
-      .then(file => { setText(file.content || ''); setEtag(file.etag); })
-      // A missing file starts empty; saving creates it.
-      .catch(() => { setText(''); setEtag(undefined); })
-      .finally(() => setLoading(false));
-  }, [open]);
+/** A line of the checklist file that is one thing to watch; anything else in the file is left alone. */
+const ITEM = /^(\s*[-*]\s+(?:\[[ x]\]\s+)?)(.+)$/;
 
-  async function submit() {
+/** HEARTBEAT.md as a list: each line is one thing to watch, changed in place. */
+function Checklist() {
+  const [text, setText] = useState<string>();
+  const [etag, setEtag] = useState<string>();
+  const [editing, setEditing] = useState<{ line: number; text: string }>();
+  const [added, setAdded] = useState('');
+  const [saving, setSaving] = useState(false);
+  const load = useCallback(async () => {
+    // A missing file starts empty; saving creates it.
+    try { const file = await personalApi.workspaceFile(CHECKLIST); setText(file.content || ''); setEtag(file.etag); }
+    catch { setText(''); setEtag(undefined); }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  if (text === undefined) return <SkeletonLines rows={4} />;
+  const lines = text.split('\n');
+  async function write(next: string[]) {
     setSaving(true);
-    try { await personalApi.saveWorkspaceFile(CHECKLIST, text, etag); message.success(t('已保存')); onClose(); }
-    catch (exc) { message.error(errorText(exc)); }
-    finally { setSaving(false); }
+    try { const file = await personalApi.saveWorkspaceFile(CHECKLIST, next.join('\n'), etag); setText(next.join('\n')); setEtag(file.etag); return true; }
+    catch (exc) {
+      const changed = exc instanceof Error && exc.message === 'File changed since it was opened';
+      message.error(changed ? t('清单已被修改，已重新加载') : errorText(exc));
+      if (changed) await load();
+      return false;
+    } finally { setSaving(false); }
   }
-  return <Modal open={open} title={t('主动服务清单')} onCancel={onClose} onOk={() => void submit()} okText={t('保存')} confirmLoading={saving} width={560} destroyOnHidden>
-    <p className="pa-hint">{t('例：有等待我批准超过 2 小时的任务时提醒我。需要查邮箱或网页的事，会安排一个后台任务去处理。')}</p>
-    <Input.TextArea aria-label={t('主动服务清单')} value={text} disabled={loading} autoSize={{ minRows: 8, maxRows: 18 }} onChange={event => setText(event.target.value)} />
-  </Modal>;
+  async function commit() {
+    if (!editing) return;
+    const value = editing.text.trim();
+    const prefix = ITEM.exec(lines[editing.line])?.[1] || '- ';
+    if (!value || await write(lines.map((line, index) => index === editing.line ? prefix + value : line))) setEditing(undefined);
+  }
+  async function add() {
+    const value = added.trim();
+    if (!value) return;
+    const body = lines.slice();
+    while (body.length && !body[body.length - 1].trim()) body.pop();
+    if (await write([...body, '- ' + value, ''])) setAdded('');
+  }
+  return <div className="pa-checklist" aria-busy={saving}>
+    {lines.map((line, index) => {
+      const item = ITEM.exec(line);
+      if (!item) return null;
+      if (editing?.line === index) return <div className="pa-inline" key={index}><Input autoFocus aria-label={t('检查事项')} value={editing.text} disabled={saving} onChange={event => setEditing({ line: index, text: event.target.value })}
+        onPressEnter={() => void commit()} onKeyDown={event => { if (event.key === 'Escape') setEditing(undefined); }} /><IconButton label={t('保存')} icon={<Check />} disabled={saving} onClick={() => void commit()} /></div>;
+      return <Row key={index} title={<span title={item[2]}>{item[2]}</span>} actions={<>
+        <IconButton label={t('编辑')} icon={<Pencil />} onClick={() => setEditing({ line: index, text: item[2] })} />
+        <IconButton label={t('删除')} icon={<Trash2 />} disabled={saving} onClick={() => void write(lines.filter((_, at) => at !== index))} /></>} />;
+    })}
+    <Input aria-label={t('添加事项')} placeholder={t('添加事项')} value={added} disabled={saving} onChange={event => setAdded(event.target.value)} onPressEnter={() => void add()} />
+  </div>;
 }

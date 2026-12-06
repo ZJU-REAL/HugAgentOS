@@ -24,7 +24,7 @@ Whenever an `AppException` subclass is raised, `error_handler` produces the stan
 
 `data` carries per-exception context fields (see the "Extra fields" column below). When troubleshooting, hand the `trace_id` to operations for log lookup first.
 
-> **Exception**: `HTTPException`s raised directly from FastAPI dependencies (e.g. the 401 from `require_admin`, some 401s from `get_current_user`) bypass `error_handler` and return FastAPI's native `{"detail": ...}` shape — `get_current_user` nests the envelope trio (`code`/`message`/`data`) inside `detail`. The frontend handles both shapes.
+> **Exception**: `HTTPException`s raised directly from FastAPI dependencies (e.g. the 401 from `require_config`, some 401s from `get_current_user`) bypass `error_handler` and return FastAPI's native `{"detail": ...}` shape — `get_current_user` nests the envelope trio (`code`/`message`/`data`) inside `detail`. The frontend handles both shapes.
 
 The actual response when hitting a protected endpoint without logging in (`core/auth/backend.py`, non-envelope shape):
 
@@ -38,7 +38,7 @@ The actual response when hitting a protected endpoint without logging in (`core/
 }
 ```
 
-A mismatched `require_admin` / `require_config` token is even simpler: just `{"detail": "Unauthorized"}` (HTTP 401); if the corresponding token env var is unset, the response is `{"detail": "... not configured"}` (HTTP 503).
+A mismatched `require_config` token is even simpler: just `{"detail": "Unauthorized"}` (HTTP 401); if the corresponding token env var is unset, the response is `{"detail": "... not configured"}` (HTTP 503).
 
 ## Code Classification Scheme
 

@@ -84,8 +84,6 @@ export interface AuthUser extends EditionAuthUserFields {
   can_use_personal_agent?: boolean;
   /** Whether the user may enter the /config system settings console without a token (default false) */
   can_system_config?: boolean;
-  /** Whether the user may enter the /admin content management console without a token (default false) */
-  can_content_manage?: boolean;
   /** CE bootstrap accounts must replace the temporary default password before normal use. */
   must_change_password?: boolean;
   /** CE bootstrap owner must finish the browser first-run setup before entering the app shell. */

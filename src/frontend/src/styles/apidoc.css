@@ -1,46 +1,48 @@
-/* API 文档页样式（原 ApiDocPanel 全内联 style，抽 class 以支持 :hover/transition） */
-
-/* 左/中栏导航条目：选中态 + hover 过渡（选中只变色不变字重，避免文字宽度跳动） */
-.jx-apidoc-navItem {
-  cursor: pointer;
-  border-left: 3px solid transparent;
-  transition:
-    background var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard);
+/* 接口文档 */
+.jx-apiDoc{display:flex;flex-direction:column;height:100vh;background:var(--color-bg-layout);color:var(--color-text);}
+.jx-apiDoc>header{display:flex;flex:none;align-items:center;gap:4px;height:44px;padding:0 12px;}
+.jx-apiDoc>header>img{width:22px;height:22px;object-fit:contain;}
+.jx-apiDoc>header>strong{flex:1;margin-left:4px;font-weight:500;}
+.jx-apiDocBody{display:flex;flex:1;min-height:0;padding:0 8px 8px 0;}
+.jx-apiDocBody>nav{display:flex;flex:0 0 256px;flex-direction:column;box-sizing:border-box;min-height:0;padding:0 8px 8px;overflow:auto;}
+.jx-apiDocBody>nav>.ant-input-affix-wrapper{position:sticky;top:0;z-index:1;flex:none;margin-bottom:8px;padding-block:1px;border-radius:16px;}
+.jx-apiDocBody>nav .jx-row{min-height:32px;}
+.jx-apiDocItem.jx-row{gap:8px;padding-left:20px;}
+.jx-apiDocItem small{width:36px;font-size:12px;color:var(--color-text-tertiary);}
+.jx-apiDocBody>main{display:flex;flex:1;min-width:0;overflow:auto;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-container);}
+.jx-apiDocBody>main>section{flex:1 1 0;min-width:0;padding:32px 36px 48px;}
+.jx-apiDocBody>main>aside{display:flex;flex:0 0 40%;flex-direction:column;gap:16px;box-sizing:border-box;max-width:440px;min-width:0;padding:28px;border-left:1px solid var(--color-border);}
+.jx-apiDocBody>main>:is(section,aside){align-self:flex-start;min-height:100%;box-sizing:border-box;}
+.jx-apiDocBody h1{margin:0 0 12px;font-size:20px;line-height:28px;font-weight:500;}
+.jx-apiDocBody h2{margin:0;font-size:14px;line-height:24px;font-weight:500;}
+.jx-apiDocBody p{margin:0;color:var(--color-text-secondary);}
+.jx-apiDocBody code{font-family:inherit;overflow-wrap:anywhere;}
+.jx-apiPath{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-apiPath>code{color:var(--color-text);}
+.jx-apiDocBody .jx-apiNote{margin-top:8px;white-space:pre-wrap;}
+.jx-apiFields{margin-top:24px;}
+.jx-apiField{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:4px 16px;padding:9px 0;border-bottom:1px solid var(--color-border);}
+.jx-apiField>span{min-width:0;overflow-wrap:anywhere;}
+.jx-apiField>span:last-child{color:var(--color-text-secondary);}
+.jx-apiField small{margin-left:8px;font-size:13px;color:var(--color-text-tertiary);}
+.jx-apiField b{margin-left:8px;font-weight:400;}
+.jx-apiExpand{margin-left:8px;padding:0;border:0;background:none;color:var(--color-primary-text);cursor:pointer;}
+.jx-apiCode>header{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:32px;}
+.jx-apiCode>header>h2{flex:1;font-weight:400;}
+.jx-apiCode>pre{max-height:420px;margin:8px 0 0;padding:10px 12px;overflow:auto;border-radius:10px;background:var(--color-fill-hover);font-family:var(--font-family-mono);font-size:12px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-apiGuide ol{display:flex;flex-direction:column;gap:24px;margin:24px 0 0;padding:0;list-style:none;counter-reset:step;}
+.jx-apiGuide li{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding-left:28px;counter-increment:step;}
+.jx-apiGuide li::before{content:counter(step);position:absolute;left:0;line-height:24px;color:var(--color-text-tertiary);}
+.jx-apiGuide li>p{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-apiGuide dl{display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px;margin:0;}
+.jx-apiGuide dt{color:var(--color-text-tertiary);}
+.jx-apiGuide dd{margin:0;overflow-wrap:anywhere;}
+@media (max-width:960px){
+  .jx-apiDocBody{flex-direction:column;padding:0 8px 8px;overflow:auto;}
+  .jx-apiDocBody>nav{flex:none;max-height:40vh;padding:0 0 8px;}
+  .jx-apiDocBody>main{flex:none;flex-direction:column;overflow:visible;}
+  .jx-apiDocBody>main>section{padding:20px 16px;}
+  .jx-apiDocBody>main>:is(section,aside){flex:none;align-self:stretch;min-height:0;}
+  .jx-apiDocBody>main>aside{max-width:none;padding:16px;border-left:0;border-top:1px solid var(--color-border);}
 }
-.jx-apidoc-navItem:hover {
-  background: var(--color-fill-hover);
-}
-
-/* 左栏：分组 */
-.jx-apidoc-groupItem {
-  padding: 10px 16px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--color-text);
-}
-.jx-apidoc-groupItem.active,
-.jx-apidoc-groupItem.active:hover {
-  background: var(--color-primary-light);
-  border-left-color: var(--color-primary);
-  color: var(--color-primary);
-}
-
-/* 中栏：接口条目 */
-.jx-apidoc-epItem {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--color-border);
-}
-.jx-apidoc-epItem.active,
-.jx-apidoc-epItem.active:hover {
-  background: var(--color-primary-light);
-  border-left-color: var(--color-primary);
-}
-
-/* 顶栏筛选计数：数值变化 keyed 淡入 */
-.jx-apidoc-countFade {
-  display: inline-block;
-  animation: jx-kf-fadeIn var(--motion-duration-normal) var(--motion-ease-standard) both;
-}
+.jx-apiGuide .ant-segmented{max-width:100%;overflow-x:auto;}

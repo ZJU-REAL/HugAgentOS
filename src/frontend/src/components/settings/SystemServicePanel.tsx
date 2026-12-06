@@ -1,208 +1,110 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Input, Select, Space, Typography, message } from 'antd';
-import { ThunderboltOutlined } from '@ant-design/icons';
-import {
-  getMyServiceConfigs,
-  testMyServiceConfig,
-  updateMyServiceConfigs,
-  type ServiceConfigGroup,
-  type ServiceConfigItem,
-} from '../../api';
+import { Button, Input, Segmented, Select, Switch, message } from 'antd';
+import { RefreshCw } from 'lucide-react';
+import { getMyServiceConfigs, testMyServiceConfig, updateMyServiceConfigs, type ServiceConfigGroup, type ServiceConfigItem } from '../../api';
 import { t } from '../../i18n';
-import {
-  INTERNET_SEARCH_ENGINES,
-  isInternetSearchConfigVisible,
-} from '../../utils/internetSearchConfig';
+import { INTERNET_SEARCH_ENGINES, isInternetSearchConfigVisible } from '../../utils/internetSearchConfig';
+import { Blank, IconButton, Page } from '../ui';
+import { SetRow } from './SetRow';
 
-const { Text } = Typography;
+const PARSE_METHODS = [{ value: 'auto', label: t('自动') }, { value: 'ocr', label: 'OCR' }, { value: 'txt', label: t('文本') }];
+const BOOLEAN_KEYS = new Set(['file_parser.formula_enable', 'file_parser.table_enable', 'sandbox.code_capability_enable']);
 
-// Enum-type config items → dropdown options (everything else is a text/password input box)
-const ENUM_OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
-  'internet_search.engine': [
-    ...INTERNET_SEARCH_ENGINES.map((engine) => ({
-      value: engine.value,
-      label: t(engine.label),
-    })),
-  ],
-  'file_parser.parse_method': [
-    { value: 'auto', label: 'auto' },
-    { value: 'ocr', label: 'ocr' },
-    { value: 'txt', label: 'txt' },
-  ],
-};
-
-const BOOLEAN_CONFIG_KEYS = new Set([
-  'file_parser.formula_enable',
-  'file_parser.table_enable',
-  'sandbox.code_capability_enable',
-]);
-
-function isBooleanConfig(item: ServiceConfigItem): boolean {
+function isBoolean(item: ServiceConfigItem): boolean {
   const value = (item.config_value ?? '').trim().toLowerCase();
-  return BOOLEAN_CONFIG_KEYS.has(item.config_key) || value === 'true' || value === 'false';
+  return BOOLEAN_KEYS.has(item.config_key) || value === 'true' || value === 'false';
 }
 
-/**
- * "Settings → System Management → Service Configs" panel (whitelisted service configs pushed down in CE).
- *
- * Generic grouped editor: the backend /v1/me/system/service-configs only returns whitelisted groups
- * (internet search / file parsing / knowledge base / sandbox / context), with keys masked;
- * values kept at the **** mask are skipped by the backend on submit (the mask is never written back as the real key).
- */
+function ValueField({ item, value, onChange }: { item: ServiceConfigItem; value: string; onChange: (value: string) => void }) {
+  const label = t(item.display_name);
+  if (item.config_key === 'internet_search.engine') {
+    return <Select value={value || undefined} aria-label={label} popupMatchSelectWidth={false} onChange={onChange}
+      options={INTERNET_SEARCH_ENGINES.map(engine => ({ value: engine.value, label: t(engine.label) }))} />;
+  }
+  if (item.config_key === 'file_parser.parse_method') return <Segmented value={value || 'auto'} options={PARSE_METHODS} onChange={onChange} />;
+  const props = { value, placeholder: t('未配置'), 'aria-label': label, onChange: (event: { target: { value: string } }) => onChange(event.target.value) };
+  return item.is_secret ? <Input.Password {...props} autoComplete="new-password" /> : <Input {...props} />;
+}
+
+/** 社区版的外部服务。密钥只回显掩码，没改过的掩码后端不会写回。 */
 export function SystemServicePanel() {
   const [groups, setGroups] = useState<ServiceConfigGroup[]>([]);
-  const [loading, setLoading] = useState(false);
-  // config_key → the value being edited (only records items the user changed; only these are submitted on save)
+  const [failed, setFailed] = useState(false);
+  /** 改过但还没保存的值 */
   const [edited, setEdited] = useState<Record<string, string>>({});
-  const [savingGroup, setSavingGroup] = useState<string | null>(null);
-  const [testingGroup, setTestingGroup] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState('');
+  const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
 
   const reload = useCallback(async () => {
-    setLoading(true);
     try {
       setGroups(await getMyServiceConfigs());
       setEdited({});
-    } catch (e) {
-      message.error(t('加载服务配置失败：{msg}', { msg: (e as Error).message }));
-    } finally {
-      setLoading(false);
+      setResults({});
+      setFailed(false);
+    } catch {
+      setFailed(true);
     }
   }, []);
-
   useEffect(() => { void reload(); }, [reload]);
 
-  const valueOf = (item: ServiceConfigItem): string =>
-    edited[item.config_key] ?? (item.config_value ?? '');
-
-  const visibleItems = (group: ServiceConfigGroup): ServiceConfigItem[] => {
+  const valueOf = (item: ServiceConfigItem) => edited[item.config_key] ?? item.config_value ?? '';
+  const visible = (group: ServiceConfigGroup) => {
     if (group.group_key !== 'internet_search') return group.items;
-    const engineItem = group.items.find(
-      (item) => item.config_key === 'internet_search.engine',
-    );
-    const engine = engineItem ? valueOf(engineItem) : 'tavily';
-    return group.items.filter((item) => (
-      isInternetSearchConfigVisible(item.config_key, engine)
-    ));
+    const engine = group.items.find(item => item.config_key === 'internet_search.engine');
+    return group.items.filter(item => isInternetSearchConfigVisible(item.config_key, engine ? valueOf(engine) : 'tavily'));
   };
+  const changes = groups.flatMap(visible).filter(item => item.config_key in edited).map(item => ({ key: item.config_key, value: edited[item.config_key] }));
 
-  const handleSave = async (group: ServiceConfigGroup) => {
-    const items = visibleItems(group)
-      .filter((i) => i.config_key in edited)
-      .map((i) => ({ key: i.config_key, value: edited[i.config_key] }));
-    if (!items.length) {
-      message.info(t('没有改动需要保存'));
-      return;
-    }
-    setSavingGroup(group.group_key);
+  const save = async () => {
+    setSaving(true);
     try {
-      await updateMyServiceConfigs(items);
-      message.success(t('{label} 配置已保存（约 30 秒内生效）', { label: t(group.label) }));
+      await updateMyServiceConfigs(changes);
+      message.success(t('已保存，约 30 秒后生效'));
       await reload();
-    } catch (e) {
-      message.error((e as Error).message);
+    } catch (error) {
+      message.error((error as Error).message);
     } finally {
-      setSavingGroup(null);
+      setSaving(false);
     }
   };
-
-  const handleTest = async (group: ServiceConfigGroup) => {
-    setTestingGroup(group.group_key);
+  const test = async (key: string) => {
+    setTesting(key);
+    let result: { ok: boolean; text: string };
     try {
-      const r = await testMyServiceConfig(group.group_key);
-      if (r.success) {
-        message.success(t('{label} 连通性正常（{ms}ms）', { label: t(group.label), ms: String(r.latency_ms) }));
-      } else {
-        message.error(t('{label} 连通性失败：{msg}', { label: t(group.label), msg: r.error || '' }));
-      }
-    } catch (e) {
-      message.error((e as Error).message);
-    } finally {
-      setTestingGroup(null);
+      const response = await testMyServiceConfig(key);
+      result = response.success ? { ok: true, text: t('正常') } : { ok: false, text: response.error || t('连接失败') };
+    } catch (error) {
+      result = { ok: false, text: (error as Error).message };
     }
+    setResults(previous => ({ ...previous, [key]: result }));
+    setTesting('');
   };
 
-  return (
-    <div className="jx-sysPanel">
-      <div className="jx-sysPanel-toolbar">
-        <Text type="secondary">
-          {t('搜索引擎密钥、文件解析等个人使用相关的服务配置；保存后约 30 秒内生效，无需重启。')}
-        </Text>
-        <Button onClick={() => void reload()} loading={loading}>{t('刷新')}</Button>
-      </div>
-      {groups.map((group) => (
-        <div key={group.group_key} className="jx-sysPanel-group">
-          <div className="jx-sysPanel-groupHeader">
-            <h4 className="jx-sysPanel-subtitle">{t(group.label)}</h4>
-            <Space size="small">
-              {group.testable && (
-                <Button
-                  size="small"
-                  icon={<ThunderboltOutlined />}
-                  loading={testingGroup === group.group_key}
-                  onClick={() => void handleTest(group)}
-                >
-                  {t('测试')}
-                </Button>
-              )}
-              <Button
-                size="small"
-                type="primary"
-                loading={savingGroup === group.group_key}
-                onClick={() => void handleSave(group)}
-              >
-                {t('保存')}
-              </Button>
-            </Space>
+  return <Page title={t('外部服务')} width="set" actions={<>
+    <IconButton label={t('刷新')} icon={<RefreshCw />} onClick={() => void reload()} />
+    <Button type="primary" disabled={!changes.length} loading={saving} onClick={() => void save()}>{t('保存')}</Button>
+  </>}>
+    {failed && <Blank error inline title={t('服务配置加载失败')} onRetry={() => void reload()} />}
+    {groups.map(group => {
+      const items = visible(group);
+      const fields = items.filter(item => !isBoolean(item));
+      // 测试按钮跟在最能说明问题的那一项后面：密钥或地址
+      const testAt = group.testable ? fields.find(item => item.is_secret || /url|endpoint|host/.test(item.config_key)) ?? fields[0] : undefined;
+      const result = results[group.group_key];
+      return <section key={group.group_key} className="jx-serviceGroup">
+        <h2>{t(group.label)}</h2>
+        {fields.map(item => <SetRow key={item.config_key} label={<span title={item.description ? t(item.description) : undefined}>{t(item.display_name)}</span>}>
+          <div className="jx-setInline">
+            <ValueField item={item} value={valueOf(item)} onChange={value => setEdited(previous => ({ ...previous, [item.config_key]: value }))} />
+            {item === testAt && <Button size="small" loading={testing === group.group_key} onClick={() => void test(group.group_key)}>{t('测试')}</Button>}
+            {item === testAt && result && <span className={result.ok ? 'jx-setNote' : 'jx-setError'} role="status">{result.text}</span>}
           </div>
-          {visibleItems(group).map((item) => (
-            <div key={item.config_key} className="jx-sysPanel-row">
-              <div className="jx-sysPanel-rowLabel">
-                <Text>{t(item.display_name)}</Text>
-                {item.description && (
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t(item.description)}</Text>
-                )}
-              </div>
-              {isBooleanConfig(item) ? (
-                <Select
-                  size="small"
-                  style={{ width: 260 }}
-                  value={valueOf(item).toLowerCase() || undefined}
-                  options={[
-                    { value: 'true', label: t('启用') },
-                    { value: 'false', label: t('禁用') },
-                  ]}
-                  onChange={(v) => setEdited((prev) => ({ ...prev, [item.config_key]: v }))}
-                />
-              ) : ENUM_OPTIONS[item.config_key] ? (
-                <Select
-                  size="small"
-                  style={{ width: 260 }}
-                  value={valueOf(item) || undefined}
-                  options={ENUM_OPTIONS[item.config_key]}
-                  onChange={(v) => setEdited((prev) => ({ ...prev, [item.config_key]: v as string }))}
-                />
-              ) : item.is_secret ? (
-                <Input.Password
-                  size="small"
-                  style={{ width: 260 }}
-                  value={valueOf(item)}
-                  placeholder={t('未配置')}
-                  autoComplete="new-password"
-                  onChange={(e) => setEdited((prev) => ({ ...prev, [item.config_key]: e.target.value }))}
-                />
-              ) : (
-                <Input
-                  size="small"
-                  style={{ width: 260 }}
-                  value={valueOf(item)}
-                  placeholder={t('未配置')}
-                  onChange={(e) => setEdited((prev) => ({ ...prev, [item.config_key]: e.target.value }))}
-                />
-              )}
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
+        </SetRow>)}
+        {items.filter(isBoolean).map(item => <label key={item.config_key} className="jx-setInline" title={item.description ? t(item.description) : undefined}>
+          <Switch size="small" checked={valueOf(item).toLowerCase() === 'true'}
+            onChange={value => setEdited(previous => ({ ...previous, [item.config_key]: String(value) }))} />{t(item.display_name)}</label>)}
+      </section>;
+    })}
+  </Page>;
 }

@@ -1,6 +1,6 @@
 /**
  * Which command runs the Python server (`hugagent-server`), shared by the local engine spawn
- * and the `hugagent serve|onboard|doctor` forwarding (DESIGN.md §8.1):
+ * and the `hugagent serve|onboard|doctor` forwarding:
  *   1. HUGAGENT_ENGINE_CMD, a JSON array such as ["python3", "/repo/src/backend/cli.py"];
  *   2. `hugagent-server` on PATH;
  *   3. [${HUGAGENT_PYTHON:-python3}, "$HUGAGENT_REPO/src/backend/cli.py"] when HUGAGENT_REPO is set.

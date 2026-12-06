@@ -1,5 +1,5 @@
-import { CheckCircleFilled, DeleteOutlined, EditOutlined } from '@ant-design/icons';
-import { motion } from 'motion/react';
+import { Button, Input } from 'antd';
+import { ChevronDown, ChevronRight, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import {
@@ -10,6 +10,7 @@ import {
   updateProfileField,
 } from '../../api';
 import { useEvolutionSettlement, applySettlement } from '../../hooks/useEvolutionSettlement';
+import { IconButton } from '../ui';
 import { t } from '../../i18n';
 import type { EvolutionMemoryEntry, EvolutionSummary } from '../../types';
 
@@ -33,12 +34,6 @@ interface EvolutionCardProps {
  * the moment they see it wrong is one they stop trusting, and their only other
  * option — wiping the layer — is not a correction.
  */
-const LAYER_LABEL: Record<string, string> = {
-  L1: '用户画像',
-  L2: '做法沉淀',
-  L3: '图谱关系',
-};
-
 function MemoryRow({
   entry,
   messageId,
@@ -53,7 +48,7 @@ function MemoryRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(entry.text);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState<'save' | 'remove' | null>(null);
 
   const isProfile = entry.layer === 'L1';
   const isGraph = entry.layer === 'L3';
@@ -66,7 +61,7 @@ function MemoryRow({
       return;
     }
     setBusy(true);
-    setError('');
+    setFailed(null);
     try {
       if (isProfile) {
         await updateProfileField(entry.handle, text, messageId);
@@ -80,7 +75,7 @@ function MemoryRow({
       onChanged(text);
       setEditing(false);
     } catch {
-      setError(t('修改失败，请重试'));
+      setFailed('save');
     } finally {
       setBusy(false);
     }
@@ -88,7 +83,7 @@ function MemoryRow({
 
   const remove = async () => {
     setBusy(true);
-    setError('');
+    setFailed(null);
     try {
       if (isProfile) {
         await deleteProfileField(entry.handle, messageId);
@@ -99,95 +94,35 @@ function MemoryRow({
       }
       onRemoved();
     } catch {
-      setError(t('删除失败，请重试'));
+      setFailed('remove');
       setBusy(false);
     }
   };
 
-  return (
-    <li className={`jx-evolutionCard-entry${busy ? ' is-busy' : ''}`}>
-      <span className={`jx-evolutionCard-layer is-${entry.layer.toLowerCase()}`}>
-        {t(LAYER_LABEL[entry.layer] ?? entry.layer)}
-      </span>
-
-      <div className="jx-evolutionCard-entryBody">
-        {editing ? (
-          <textarea
-            className="jx-evolutionCard-editor"
-            value={draft}
-            rows={2}
-            autoFocus
-            disabled={busy}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void save();
-              }
-              if (e.key === 'Escape') {
-                setEditing(false);
-                setDraft(entry.text);
-              }
-            }}
-          />
-        ) : (
-          <p className="jx-evolutionCard-entryText">{entry.text}</p>
-        )}
-
-        {/* The reason is what tells a reader where the rule stops applying, so
-            it is shown next to the rule rather than hidden in a detail panel. */}
-        {!editing && (entry.why || entry.applies_to) && (
-          <p className="jx-evolutionCard-entryMeta">
-            {entry.applies_to && <span>{t('适用于')}：{entry.applies_to}</span>}
-            {entry.why && <span>{t('原因')}：{entry.why}</span>}
-          </p>
-        )}
-
-        {error && <p className="jx-evolutionCard-entryError">{error}</p>}
+  const note = [entry.applies_to, entry.why].filter(Boolean).join('，');
+  const error = failed && <span className="jx-askError" role="alert">{failed === 'save' ? t('保存失败') : t('删除失败')}
+    <Button size="small" onClick={() => { void (failed === 'save' ? save() : remove()); }}>{t('重试')}</Button></span>;
+  if (editing) {
+    return <li className="jx-memory-edit">
+      <Input.TextArea autoFocus autoSize value={draft} disabled={busy} aria-label={t('编辑这条记忆')}
+        onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void save(); }
+          if (event.key === 'Escape') { setEditing(false); setDraft(entry.text); }
+        }} />
+      <div>
+        <Button type="primary" size="small" loading={busy} onClick={() => { void save(); }}>{t('保存')}</Button>
+        <Button type="text" size="small" disabled={busy} onClick={() => { setEditing(false); setDraft(entry.text); }}>{t('取消')}</Button>
+        {error || (note && <small>{note}</small>)}
       </div>
-
-      <div className="jx-evolutionCard-entryActions">
-        {editing ? (
-          <>
-            <button type="button" onClick={() => void save()} disabled={busy}>
-              {t('保存')}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setEditing(false);
-                setDraft(entry.text);
-              }}
-              disabled={busy}
-            >
-              {t('取消')}
-            </button>
-          </>
-        ) : (
-          <>
-            {!isGraph && (
-              <button
-                type="button"
-                aria-label={t('编辑这条记忆')}
-                onClick={() => setEditing(true)}
-                disabled={busy}
-              >
-                <EditOutlined />
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label={t('删除这条记忆')}
-              onClick={() => void remove()}
-              disabled={busy}
-            >
-              <DeleteOutlined />
-            </button>
-          </>
-        )}
-      </div>
-    </li>
-  );
+    </li>;
+  }
+  return <li className="jx-memory-row jx-revealHost" title={note || undefined}>
+    <span>{entry.text}</span>
+    {!isGraph && <IconButton className="jx-reveal" label={t('编辑这条记忆')} icon={<Pencil />} disabled={busy} onClick={() => setEditing(true)} />}
+    <IconButton className="jx-reveal" label={t('删除这条记忆')} icon={<Trash2 />} disabled={busy} onClick={() => { void remove(); }} />
+    {error}
+  </li>;
 }
 
 export function EvolutionCard({ summary, chatId, messageId }: EvolutionCardProps) {
@@ -195,6 +130,7 @@ export function EvolutionCard({ summary, chatId, messageId }: EvolutionCardProps
   // immediately instead of waiting for a refetch.
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [removed, setRemoved] = useState<string[]>([]);
+  const [open, setOpen] = useState(false);
 
   // Settlement finishes after the stream closed; poll until it lands, then patch
   // the transcript. Nothing renders while it is pending.
@@ -213,34 +149,16 @@ export function EvolutionCard({ summary, chatId, messageId }: EvolutionCardProps
 
   if (entries.length === 0) return null;
 
-  return (
-    // Appears the way the follow-up questions do: absent until the background
-    // settlement lands, then it fades in. No placeholder, no spinner.
-    <motion.section
-      className="jx-evolutionCard"
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.24, ease: 'easeOut' }}
-    >
-      <header className="jx-evolutionCard-head">
-        <span className="jx-evolutionCard-title">
-          <CheckCircleFilled />
-          <span>{t('本轮新增记忆')}</span>
-        </span>
-        <span className="jx-evolutionCard-gain">+{entries.length}</span>
-      </header>
-
-      <ul className="jx-evolutionCard-entries">
-        {entries.map((entry) => (
-          <MemoryRow
-            key={entry.handle}
-            entry={{ ...entry, text: edits[entry.handle] ?? entry.text }}
-            messageId={messageId ?? summary.message_id}
-            onChanged={(text) => setEdits((prev) => ({ ...prev, [entry.handle]: text }))}
-            onRemoved={() => setRemoved((prev) => [...prev, entry.handle])}
-          />
-        ))}
-      </ul>
-    </motion.section>
-  );
+  return <section className="jx-foldLine jx-memory">
+    <button type="button" className="jx-foldLine-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      {t('新增 {n} 条记忆', { n: entries.length })}{open ? <ChevronDown className="jx-chevron" /> : <ChevronRight className="jx-chevron" />}
+    </button>
+    {open && <ul>
+      {entries.map((entry) => <MemoryRow key={entry.handle}
+        entry={{ ...entry, text: edits[entry.handle] ?? entry.text }}
+        messageId={messageId ?? summary.message_id}
+        onChanged={(text) => setEdits((prev) => ({ ...prev, [entry.handle]: text }))}
+        onRemoved={() => setRemoved((prev) => [...prev, entry.handle])} />)}
+    </ul>}
+  </section>;
 }

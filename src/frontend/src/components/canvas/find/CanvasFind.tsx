@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseOutlined, DownOutlined, SearchOutlined, UpOutlined } from '@ant-design/icons';
+import { ChevronDown, ChevronUp, LoaderCircle, Search, X } from 'lucide-react';
 import { t } from '../../../i18n';
+import { IconButton } from '../../ui';
 import { useCanvasPane, useCanvasPaneId } from '../useCanvasPane';
 import { paneElements, useCanvasDocument, usePaneSurface, type FindHit } from '../canvasDocument';
 import { domFindSource } from './domFindSource';
@@ -22,9 +23,13 @@ function ownsShortcut(anchor: Element | null) {
   return (!active || active === document.body) && pane.matches(':hover');
 }
 
+/** The result list is for jumping around; past this many it stops being readable. */
+const LISTED_HITS = 100;
+
 /**
- * Header button + floating find bar for the pane. Matches are painted with the
- * CSS Custom Highlight API so renderer DOM is never mutated.
+ * Dock button; while open the find bar takes the dock's place and the results list
+ * floats over the page. Matches are painted with the CSS Custom Highlight API so
+ * renderer DOM is never mutated.
  */
 export function CanvasFind() {
   const paneId = useCanvasPaneId();
@@ -56,7 +61,8 @@ export function CanvasFind() {
 
   const close = useCallback(() => {
     setOpen(false);
-    buttonRef.current?.focus();
+    // The dock is hidden while the find bar stands in for it.
+    requestAnimationFrame(() => buttonRef.current?.focus());
   }, []);
 
   useEffect(() => {
@@ -134,43 +140,24 @@ export function CanvasFind() {
     };
   }, [current, hits, open, paneId, paintTick]);
 
-  const step = (delta: number) => {
-    if (hits.length === 0) return;
-    const next = (current + delta + hits.length) % hits.length;
-    setCurrent(next);
-    void hits[next].reveal().then(() => setPaintTick((tick) => tick + 1));
+  const goTo = (index: number) => {
+    setCurrent(index);
+    void hits[index].reveal().then(() => setPaintTick((tick) => tick + 1));
   };
-
-  const status = !query
-    ? ''
-    : searching && hits.length === 0
-      ? t('正在查找…')
-      : hits.length === 0
-        ? t('无结果')
-        : `${current + 1}/${hits.length}`;
+  const step = (delta: number) => {
+    if (hits.length) goTo((current + delta + hits.length) % hits.length);
+  };
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="jx-canvas-actionBtn"
-        aria-label={t('在文件中查找')}
-        title={t('在文件中查找')}
-        aria-pressed={open}
-        onClick={() => {
-          if (open) { close(); return; }
-          setOpen(true);
-          focusInput();
-        }}
-      >
-        <SearchOutlined />
-      </button>
+      <IconButton ref={buttonRef} label={t('在文件中查找')} icon={<Search />} active={open}
+        onClick={() => { setOpen(true); focusInput(); }} />
       {open && surface && createPortal(
-        <div className="jx-canvasFind" role="search" style={{ top: surface.top + 8 }} data-find-skip>
+        <div className="jx-dock jx-canvasFind" role="search" data-find-skip>
+          <Search aria-hidden />
           <input
-            ref={inputRef}
             className="jx-canvasFind-input"
+            ref={inputRef}
             value={query}
             placeholder={t('查找')}
             aria-label={t('查找内容')}
@@ -181,14 +168,24 @@ export function CanvasFind() {
               if (event.key === 'Escape') { event.preventDefault(); close(); }
             }}
           />
-          <span className="jx-canvasFind-count" role="status" aria-live="polite">{status}</span>
-          <button type="button" className="jx-canvas-actionBtn" aria-label={t('上一个')} title={t('上一个 (Shift+Enter)')}
-            disabled={hits.length === 0} onClick={() => step(-1)}><UpOutlined /></button>
-          <button type="button" className="jx-canvas-actionBtn" aria-label={t('下一个')} title={t('下一个 (Enter)')}
-            disabled={hits.length === 0} onClick={() => step(1)}><DownOutlined /></button>
-          <button type="button" className="jx-canvas-actionBtn" aria-label={t('关闭查找')} title={t('关闭查找 (Esc)')}
-            onClick={close}><CloseOutlined /></button>
+          <span className="jx-canvasFind-count" role="status" aria-live="polite">
+            {!query ? '' : searching && !hits.length ? <LoaderCircle className="jx-viewerState-spin" aria-label={t('正在查找…')} />
+              : hits.length ? `${current + 1} / ${hits.length}` : t('无结果')}
+          </span>
+          <IconButton label={t('上一个')} icon={<ChevronUp />} disabled={!hits.length} onClick={() => step(-1)} />
+          <IconButton label={t('下一个')} icon={<ChevronDown />} disabled={!hits.length} onClick={() => step(1)} />
+          <IconButton label={t('关闭查找')} icon={<X />} onClick={close} />
         </div>,
+        surface.dock,
+      )}
+      {open && surface && hits.length > 1 && createPortal(
+        <ul className="jx-canvasPopover jx-canvasFind-results" aria-label={t('查找结果')} data-find-skip>
+          {hits.slice(0, LISTED_HITS).map((hit, index) => <li key={index}>
+            <button type="button" className={index === current ? 'is-on' : ''} aria-current={index === current || undefined} onClick={() => goTo(index)}>
+              <span>{hit.text}</span>{hit.page && <small>{hit.page}</small>}
+            </button>
+          </li>)}
+        </ul>,
         surface.pane,
       )}
     </>

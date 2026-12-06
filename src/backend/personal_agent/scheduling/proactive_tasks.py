@@ -1,7 +1,7 @@
 """Limits of a proactive task: the task a heartbeat turn starts, while the user has not taken it over.
 
 Which task is one is decided by ``schedules.is_proactive``. This module holds what the limits
-share (PROACTIVE_DESIGN §6): the drafts folder, and how such a task ends when it
+share: the drafts folder, and how such a task ends when it
 fails. Nobody asked for the task, so its failure is counted and nobody is messaged.
 """
 import logging

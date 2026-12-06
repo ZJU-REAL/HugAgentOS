@@ -7,12 +7,13 @@ import { langFromPath } from '../../../utils/codeExecParser';
 import { highlightSyntax } from '../../../utils/syntaxHighlight';
 import { useSyntaxHighlighting } from '../../../utils/syntaxHighlighting';
 import { loadJsonPref, saveJsonPref } from '../../../storage';
+import { DockButton, DockGroup, DockSlot, ViewerLoading, ViewerMessage } from '../../file/viewer';
 import { previewErrorMessage } from './previewError';
 import './TextRenderers.css';
 
 // Highlighting multi-megabyte logs costs seconds of main-thread time for little value.
 const MAX_HIGHLIGHT_CHARS = 300_000;
-const WRAP_PREF_KEY = 'jx_canvas_code_wrap';
+export const WRAP_PREF_KEY = 'jx_canvas_code_wrap';
 
 function useRemoteText(url: string, maxBytes: number) {
   const [content, setContent] = useState('');
@@ -63,14 +64,6 @@ function splitHighlightedLines(html: string): string[] {
   return lines;
 }
 
-function WrapGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M2 3.5h12M2 8h9.5a2.5 2.5 0 0 1 0 5H8m0 0 1.75-1.75M8 13l1.75 1.75M2 12.5h3.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 export function TextRenderer({ url, name, maxBytes }: { url: string; name: string; maxBytes: number }) {
   const { content, loading, error } = useRemoteText(url, maxBytes);
   const [wrap, setWrap] = useState(() => loadJsonPref(WRAP_PREF_KEY, { wrap: false }).wrap);
@@ -94,23 +87,14 @@ export function TextRenderer({ url, name, maxBytes }: { url: string; name: strin
     });
   };
 
-  if (error) return <div className="jx-canvas-error">{error}</div>;
-  if (loading) return <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{t('正在加载…')}</span></div>;
+  if (error) return <ViewerMessage text={error} reload />;
+  if (loading) return <ViewerLoading />;
   return (
     <div className={`jx-codeView jx-canvas-fadeIn${wrap ? ' jx-codeView--wrap' : ''}`}>
-      <div className="jx-codeView-toolbar" data-find-skip>
-        <button
-          type="button"
-          className="jx-canvas-actionBtn"
-          aria-pressed={wrap}
-          aria-label={t('自动换行')}
-          title={wrap ? t('关闭自动换行') : t('自动换行')}
-          onClick={toggleWrap}
-        >
-          <WrapGlyph />
-        </button>
-        {language !== 'text' && <span className="jx-codeView-lang">{language}</span>}
-      </div>
+      <DockSlot><DockGroup>
+        {language !== 'text' && <span className="jx-dock-note">{language}</span>}
+        <DockButton active={wrap} onClick={toggleWrap}>{t('换行')}</DockButton>
+      </DockGroup></DockSlot>
       <pre className="jx-codeView-pre">
         <code
           className="hljs jx-codeView-code"
@@ -125,14 +109,14 @@ export function TextRenderer({ url, name, maxBytes }: { url: string; name: strin
 export function MarkdownRenderer({ url, maxBytes }: { url: string; maxBytes: number }) {
   const { content, loading, error } = useRemoteText(url, maxBytes);
 
-  if (error) return <div className="jx-canvas-error">{error}</div>;
-  if (loading) return <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{t('正在加载…')}</span></div>;
+  if (error) return <ViewerMessage text={error} reload />;
+  if (loading) return <ViewerLoading />;
   return (
     <CitationMarkdownBlock
       text={content}
       isMarkdown
       citations={[]}
-      className="jx-canvas-markdown jx-md jx-canvas-fadeIn"
+      className="jx-canvas-prose jx-canvas-markdown jx-md jx-canvas-fadeIn"
     />
   );
 }

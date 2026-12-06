@@ -50,64 +50,14 @@
   column-gap:10px;
 }
 
-.jx-shareCheckboxWrap{
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  width:20px;
-  min-width:20px;
-  padding-top:8px;
-  animation:jx-kf-fadeIn var(--motion-duration-fast) var(--motion-ease-standard) both;
-}
-
-.jx-shareCheckbox{
-  appearance:none;
-  -webkit-appearance:none;
-  width:18px;
-  height:18px;
-  margin:0;
-  border-radius:5px;
-  border:1px solid var(--color-fill-deep);
-  background:var(--color-bg-container);
-  box-shadow:0 1px 2px rgba(15, 23, 42, .04);
-  cursor:pointer;
-  position:relative;
-  transition:border-color .18s ease, background-color .18s ease, box-shadow .18s ease, transform .18s ease;
-}
-
-.jx-shareCheckbox:hover{
-  border-color:var(--color-fill-deep);
-  background:var(--color-bg-container);
-  box-shadow:0 1px 3px rgba(15, 23, 42, .08);
-}
-
-.jx-shareCheckbox:checked{
-  border-color:var(--color-primary);
-  background:var(--color-primary);
-  box-shadow:0 2px 6px rgba(79, 124, 255, .22);
-}
-
-.jx-shareCheckbox:checked::after{
-  content:'';
-  position:absolute;
-  left:6px;
-  top:2px;
-  width:4px;
-  height:9px;
-  border:solid var(--color-text-white);
-  border-width:0 2px 2px 0;
-  transform:rotate(45deg);
-}
+.jx-shareCheckboxWrap{padding-top:8px;}
+.jx-msgInner.is-unselected>.jx-msgContent{opacity:.45;}
 
 /* 用户消息：右对齐 */
 
 .jx-msg.user{
   align-items:flex-end;
 }
-
-/* 头像：完全隐藏 */
-
-.jx-avatar{ display:none; }
 
 /* msgContent：Assistant 占满全宽，User 最宽 80% */
 
@@ -134,23 +84,20 @@
 
 .jx-bubble{
   position:relative;
+  box-sizing:border-box;
+  padding:9px 16px;
+  border:1px solid var(--color-border);
+  border-radius:20px;
+  background:var(--color-bubble);
+  color:var(--color-text);
+  font-size:14px;
+  line-height:22px;
+  white-space:pre-wrap;
+  word-break:break-word;
   overflow:hidden;
   -webkit-user-select:text !important;
   user-select:text !important;
   cursor:text;
-  padding:10px 14px;
-  border-radius:var(--radius-md);
-  border:1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
-  background:color-mix(in srgb, var(--color-fill-hover) 96%, transparent);
-  line-height:1.74;
-  font-size:14px;
-  white-space:pre-wrap;
-  word-break:break-word;
-  color:color-mix(in srgb, var(--color-text) 80%, transparent);
-  box-shadow:none;
-  display:inline-block;
-  letter-spacing:.003em;
-  font-weight:400;
 }
 
 /* markdown 气泡：HTML 元素间的 \n 不应被 pre-wrap 渲染为换行 */
@@ -160,47 +107,8 @@
   display:block;
 }
 
-/* User bubble 颜色（浅灰 ChatGPT 风格，已在上面默认） */
-
-.jx-bubble.user{
-  background:color-mix(in srgb, var(--color-fill-hover) 92%, transparent);
-  color:color-mix(in srgb, var(--color-text) 78%, transparent);
-  border-color:color-mix(in srgb, var(--color-text) 7.5%, transparent);
-  box-shadow:none;
-  font-size:15px;
-  line-height:1.78;
-}
-
-.jx-userQuote{
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-  margin-bottom:10px;
-  padding:8px 10px;
-  border-radius:12px;
-  background:color-mix(in srgb, var(--color-bg-container) 46%, transparent);
-  border:1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-}
-
-.jx-userQuoteLabel{
-  font-size:11px;
-  font-weight:600;
-  color:color-mix(in srgb, var(--color-text-tertiary) 88%, transparent);
-  line-height:1.2;
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
-}
-
-.jx-userQuoteText{
-  font-size:12px;
-  line-height:1.55;
-  color:color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
-  display:-webkit-box;
-  -webkit-line-clamp:2;
-  -webkit-box-orient:vertical;
-  overflow:hidden;
-}
+.jx-userQuote{display:flex;flex-direction:column;margin-bottom:4px;color:var(--color-text-tertiary);}
+.jx-userQuoteText{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 
 /* ── Assistant 消息：无气泡，直接渲染文字 ── */
 
@@ -391,3 +299,8 @@
 @media (prefers-reduced-motion: reduce) {
   @keyframes jx-userBubbleEnter { from, to { opacity:1; transform:none; } }
 }
+
+.jx-msgInner.user.share-selectable>.jx-msgContent{justify-self:end;}
+/* 用户消息中文件卡片靠右对齐 */
+
+.jx-userAttachments{display:flex;flex-direction:column;align-self:flex-end;width:300px;max-width:100%;}

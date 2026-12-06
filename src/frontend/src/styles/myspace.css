@@ -1,7 +1,43 @@
-@import './myspace/layout.css';
-@import './myspace/files.css';
-@import './myspace/assets.css';
-@import './myspace/feedback.css';
-@import './myspace/responsive.css';
-@import './myspace/navigation.css';
-@import './myspace/mobile.css';
+/* 文件列表。打开画布时列表变窄，按 pane 容器收紧（见 ui.css）。 */
+.jx-space{container:pane / inline-size;min-height:100%;}
+.jx-spacePage .jx-section+.jx-section{margin-top:-8px;}
+.jx-spacePage .jx-row{min-height:38px;}
+.jx-spacePage.is-images{max-width:1096px;}
+.jx-spacePlace{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;}
+.jx-spacePlace>svg{color:var(--color-text-tertiary);}
+.jx-spaceReadOnly{font-size:13px;color:var(--color-text-tertiary);white-space:nowrap;}
+.jx-spaceUsage{display:flex;justify-content:space-between;gap:24px;}
+.jx-spaceMore.ant-btn{align-self:flex-start;margin-left:2px;}
+.jx-spaceName>[role=alert]{display:block;padding:4px 12px 4px 40px;color:var(--color-error-text);}
+.jx-spaceName .ant-input{height:32px;margin:0 -8px;width:calc(100% + 16px);}
+.jx-spaceName .jx-rowTitle{overflow:visible;}
+.jx-spacePicked{/* layout-ok: wraps as a whole */position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:56px;padding:8px 4px 8px 12px;border-top:1px solid var(--color-border);background:var(--color-bg-container);}
+.jx-spacePicked>span{flex:1 1 auto;white-space:nowrap;}
+
+/* 图片：同一高度、宽度随图 */
+.jx-spaceImages{display:flex;flex-wrap:wrap;gap:16px 12px;padding:0 12px;}
+.jx-spaceImages>figure{position:relative;display:flex;flex-direction:column;gap:6px;max-width:min(360px,100%);margin:0;border-radius:10px;cursor:pointer;}
+.jx-spaceImages>figure:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;}
+.jx-spaceImages img,.jx-spaceImageBlank{display:block;min-width:116px;max-width:100%;height:168px;border-radius:10px;background:var(--color-fill-hover);object-fit:cover;}
+.jx-spaceImageBlank{width:180px;}
+.jx-spaceImages figcaption{width:0;min-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-spaceImageActions{/* layout-ok: two icon buttons over one picture */position:absolute;top:8px;right:8px;display:flex;gap:4px;}
+.jx-spaceImageActions .ant-btn{background:var(--color-bg-elevated);}
+
+/* 成员权限 */
+.jx-spaceMembers{display:flex;flex-direction:column;gap:2px;width:280px;max-height:min(420px,70vh);margin:-6px;overflow:auto;}
+.jx-spaceMembers>.ant-input-affix-wrapper{margin-bottom:4px;border-bottom:1px solid var(--color-border);border-radius:0;}
+.jx-spaceMembers svg{color:var(--color-text-secondary);}
+
+/* 收藏旁边的对话预览 */
+.jx-spacePreviewState{padding:28px 36px;}
+.jx-spacePreview{flex:1;min-height:0;}
+.jx-spacePreview .jx-chatFooter{display:none;}
+
+/* 搜索 */
+.jx-spaceSearch .ant-modal-container,.jx-spaceSearch .ant-modal-content{padding:6px;}
+.jx-spaceSearch .ant-input-affix-wrapper{height:44px;margin-bottom:6px;border-bottom:1px solid var(--color-border);border-radius:0;}
+.jx-spaceSearch .ant-input-prefix svg{color:var(--color-text-secondary);}
+.jx-spaceSearch .jx-list{max-height:min(520px,60vh);overflow:auto;}
+.jx-spaceSearch p{margin:0;padding:10px 12px;}
+.jx-spaceMobileTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}

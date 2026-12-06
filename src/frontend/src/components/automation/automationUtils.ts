@@ -1,6 +1,6 @@
 import type { ChannelConversation } from '../../api';
 import { getLang, t } from '../../i18n';
-import type { AutomationRun,AutomationRunStatus } from '../../types';
+import type { AutomationRun, AutomationRunStatus, AutomationTask } from '../../types';
 
 /** A distinguishable label for a channel conversation: bot name · group/direct chat · the real Feishu conversation ID.
  *  Don't use the first message content (title, e.g. "hello") -- it can collide and can't tell conversations apart. */
@@ -38,16 +38,6 @@ export function summarizeRun(run: AutomationRun): string {
   return String(run.result_summary || t('执行完成，可进入对话查看完整输出与附件结果。')).replace(/\s+/g, ' ').trim();
 }
 
-/** Status modifier classes for the run dot (`.jx-automation-runDot`), shared by the task
- *  detail page and the aggregated run list. The running state additionally carries the
- *  `.jx-anim-ripple` motion primitive; colour/spread live in automation.css. */
-export const RUN_STATUS_CLASS: Record<AutomationRunStatus, string> = {
-  pending: 'is-running',
-  running: 'is-running jx-anim-ripple',
-  success: 'is-success',
-  failed: 'is-failed',
-};
-
 /** Convert a 5-field cron expression to a human-readable Chinese string. */
 export function cronToHumanReadable(cron: string): string {
   const parts = cron.trim().split(/\s+/);
@@ -61,6 +51,7 @@ export function cronToHumanReadable(cron: string): string {
     '5': t('周五'), '6': t('周六'), '0': t('周日'), '7': t('周日'),
   };
 
+  if (hour === '*') return t('每小时第 {m} 分', { m: minute });
   // Every N hours
   if (hour.startsWith('*/')) {
     const n = hour.slice(2);
@@ -102,21 +93,21 @@ export function formatRunDuration(durationMs?: number | null): string {
   return m > 0 ? t('{h} 小时 {m} 分', { h: hours, m }) : t('{h} 小时', { h: hours });
 }
 
-/** Format ISO date string to relative time (e.g., "in 2 hours"). */
-export function formatRelativeTime(isoStr: string): string {
-  const target = new Date(isoStr).getTime();
-  const now = Date.now();
-  const diffMs = target - now;
+/** 一个任务什么时候执行，例如「每天 08:00」「12-28 09:00」「手动」。 */
+export function scheduleLabel(task: Pick<AutomationTask, 'schedule_type' | 'cron_expression'>): string {
+  if (task.schedule_type === 'manual') return t('手动');
+  if (task.schedule_type === 'recurring') return cronToHumanReadable(task.cron_expression);
+  const [minute, hour, day, month] = task.cron_expression.split(/\s+/).map(part => part.padStart(2, '0'));
+  return `${month}-${day} ${hour}:${minute}`;
+}
 
-  if (diffMs < 0) return t('已过期');
-
-  const minutes = Math.floor(diffMs / 60000);
-  if (minutes < 1) return t('即将执行');
-  if (minutes < 60) return t('{n} 分钟后', { n: minutes });
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return t('{n} 小时后', { n: hours });
-  const days = Math.floor(hours / 24);
-  return t('{n} 天后', { n: days });
+/** 列表里的执行耗时：0:36、2:14、1:02:05。 */
+export function formatRunClock(durationMs?: number | null): string {
+  if (!durationMs || durationMs < 0) return '';
+  const total = Math.round(durationMs / 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const minutes = Math.floor(total / 60);
+  return minutes < 60 ? `${minutes}:${pad(total % 60)}` : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(total % 60)}`;
 }
 
 /**
@@ -136,5 +127,3 @@ export function formatTimezone(tz?: string | null): string {
   if (!tz) return TIMEZONE_LABEL['Asia/Shanghai'];
   return TIMEZONE_LABEL[tz] || tz;
 }
-
-export const SCHEDULE_TYPE_LABEL = { recurring: t('周期执行'), once: t('单次执行'), manual: t('手动执行') };

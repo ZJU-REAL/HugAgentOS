@@ -50,7 +50,7 @@ Paginated endpoints nest `items` + `pagination` inside `data`, produced by `pagi
 }
 ```
 
-> Note: `HTTPException`s raised directly from FastAPI dependencies (e.g. a failed ADMIN_TOKEN check) return FastAPI's native `{"detail": ...}` shape and bypass the envelope; the frontend handles both shapes (`api.ts` reads both `payload.data.login_url` and `payload.detail.data.login_url`).
+> Note: `HTTPException`s raised directly from FastAPI dependencies (e.g. a failed CONFIG_TOKEN check) return FastAPI's native `{"detail": ...}` shape and bypass the envelope; the frontend handles both shapes (`api.ts` reads both `payload.data.login_url` and `payload.detail.data.login_url`).
 
 ## Authentication
 
@@ -61,9 +61,7 @@ The backend runs several parallel authentication mechanisms, each covering a dif
 | **Session cookie** | `Cookie: jx_session=<token>` (set automatically on login) | All end-user-facing `/v1/*` endpoints (chats, projects, kb, memories, …) | `get_current_user`: cookie → Redis session lookup |
 | **Personal API key** | `Authorization: Bearer sk-jx-...` | Same user identity as a session cookie; intended for scripts / third-party integrations | Recognized by the `sk-jx-` prefix; plaintext returned only once at creation, DB stores SHA256 only (`core/auth/api_keys.py`); self-managed at `/v1/me/api-keys` |
 | **Bearer token (mock/remote mode)** | `Authorization: Bearer <token>` | `AUTH_MODE=mock` (development: any token, or none, resolves to the mock user) or `remote` (verified against the user center) | Fallback branch of `get_current_user`; not accepted under `AUTH_MODE=session` |
-| **ADMIN_TOKEN** | `Authorization: Bearer <ADMIN_TOKEN>` | `/admin` console backend (`/v1/admin/skills`, `/v1/admin/kb`, …) and content-block write endpoints | `require_admin` (env var `ADMIN_TOKEN`) |
-| **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>` | `/config` console backend (`/v1/config/*`, `/v1/models`, `/v1/service-configs`, some `/v1/admin/*` observability endpoints) | `require_config` (env var `CONFIG_TOKEN`) |
-| **ADMIN or CONFIG (either)** | Same as above | Prompt snapshot export/import (`/v1/content/prompts/export|import`) | `require_admin_or_config` |
+| **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`, or a session cookie of a user with the `can_system_config` capability (implied by `super_admin`) | `/config` console backend: content management (`/v1/admin/skills`, `/v1/admin/kb`, …, content-block write endpoints, prompt snapshot export/import `/v1/content/prompts/export|import`) and system configuration (`/v1/config/*`, `/v1/models`, `/v1/service-configs`, `/v1/admin/*` observability endpoints) | `require_config` (env var `CONFIG_TOKEN`) |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | Internal site, browser and security-tool service calls; requests are rejected when unset | `features/sites/api/internal_site_auth.py`, `internal_security.py` |
 
 Resolution order in `get_current_user`: **cookie session → API-key Bearer (`sk-jx-` prefix) → mock/remote Bearer**. A Bearer that looks like an API key but fails validation gets an immediate 401 — it is never silently downgraded to anonymous.
@@ -75,9 +73,9 @@ Failed token checks are written to the audit log (`AuditLogRepository.log_denial
 curl http://localhost:3000/api/v1/chats \
   -H "Authorization: Bearer sk-jx-xxxxxxxx"
 
-# As the admin console (ADMIN_TOKEN)
+# As the console (CONFIG_TOKEN)
 curl http://localhost:3000/api/v1/admin/skills \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
+  -H "Authorization: Bearer $CONFIG_TOKEN"
 ```
 
 ## Unified response endpoint
@@ -261,7 +259,7 @@ The remaining SSE endpoints reuse the same wire format: plan-mode streams additi
 
 The single source of truth for route registration is `src/backend/api/routes/v1/__init__.py`: the `CE_ROUTERS` tuple lists Community Edition routes, and `EE_ROUTERS` lists Enterprise Edition routes together with their license feature flags. EE routes are physically removed from the CE source tree (the registry silently skips them); in an EE deployment, license feature flags act as a second guard — **requests to an unlicensed feature uniformly return HTTP 402 / code 40201** (see [License](../editions/license.md) for the mechanism).
 
-Auth column legend: "User" = session cookie or personal API key (`get_current_user`); "ADMIN" / "CONFIG" mean the corresponding Bearer token.
+Auth column legend: "User" = session cookie or personal API key (`get_current_user`); "CONFIG" means the `CONFIG_TOKEN` Bearer token or a session with the `can_system_config` capability.
 
 ### Community Edition (CE) routes
 
@@ -288,7 +286,7 @@ Auth column legend: "User" = session cookie or personal API key (`get_current_us
 | Files | `file_upload.py` | `/v1/file` | `POST /upload`, `PUT /{file_id}` | User |
 | File text | `file_text.py` (registered by the file router) | `/v1/file` | `GET/PUT /{file_id}/text` (UTF-8 content and revision-aware saving) | User; saving requires write permission |
 | Files | `file_parse.py` | `/v1/file` | `POST /parse` (document parsing) | User |
-| Content blocks | `content.py` | `/v1/content` | `GET /docs` (public read); `PUT /docs/{block_id}` (ADMIN), `GET /prompts/export` / `POST /prompts/import` (ADMIN or CONFIG) | Public / ADMIN / CONFIG |
+| Content blocks | `content.py` | `/v1/content` | `GET /docs` (public read); `PUT /docs/{block_id}` (CONFIG), `GET /prompts/export` / `POST /prompts/import` (CONFIG) | Public / CONFIG |
 | Automation | `automations.py` | `/v1/automations` | `GET/POST /`, `POST /{task_id}/trigger` | User |
 | Plan mode | `plans.py` | `/v1/plans` | `POST /generate`, `POST /{plan_id}/execute`, `POST /{plan_id}/cancel` | User |
 | System info | `config.py` | `/v1/config` | `GET /tool-names` (tool display-name map, public) | Public |
@@ -302,15 +300,15 @@ The last column is the license feature flag declared in `EE_ROUTERS`; `—` mean
 | Group | Module | Prefix | Representative endpoints | Auth | Feature |
 |---|---|---|---|---|---|
 | Audit | `audit.py` | `/v1/audit` | `GET /logs`, `GET /logs/export/csv`, `GET /stats` | User | `audit` |
-| Content admin | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`, `POST /upload`, `PUT /{skill_id}/toggle` | ADMIN | `content_admin` |
-| Content admin | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`, `POST /{kb_id}/documents`, `GET /{kb_id}/chunks` | ADMIN | `content_admin` |
+| Content admin | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`, `POST /upload`, `PUT /{skill_id}/toggle` | CONFIG | `content_admin` |
+| Content admin | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`, `POST /{kb_id}/documents`, `GET /{kb_id}/chunks` | CONFIG | `content_admin` |
 | Content admin | `admin_prompts.py` | `/v1/admin/prompts` | `GET /parts`, `GET/POST /versions`, `POST /preview` | CONFIG | `content_admin` |
 | Content admin | `admin_mcp_servers.py` | `/v1/admin/mcp-servers` | `GET/POST /`, `POST /{server_id}/test`, `POST /reload-pool` | CONFIG | `content_admin` |
-| Content admin | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`, `PUT /{agent_id}/toggle`, `GET /export` | ADMIN | `content_admin` |
-| Content admin | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`, `POST /{draft_id}/approve` (skill distillation review) | ADMIN | `content_admin` |
-| User feedback | `edition_ee/routes/feedbacks.py`, `admin_feedbacks.py` | `/v1/feedbacks`, `/v1/admin/feedbacks` | User form/screenshot submission; admin filtering, rejection, approval, and GitHub Issue publishing | User / ADMIN | `content_admin` |
-| Content admin | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`, `POST /rebuild` (sandbox dependency rebuild) | ADMIN | `content_admin` |
-| Content admin | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`, `POST /submissions/{id}/approve` (listing review) | ADMIN | `content_admin` |
+| Content admin | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`, `PUT /{agent_id}/toggle`, `GET /export` | CONFIG | `content_admin` |
+| Content admin | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`, `POST /{draft_id}/approve` (skill distillation review) | CONFIG | `content_admin` |
+| User feedback | `edition_ee/routes/feedbacks.py`, `admin_feedbacks.py` | `/v1/feedbacks`, `/v1/admin/feedbacks` | User form/screenshot submission; admin filtering, rejection, approval, and GitHub Issue publishing | User / CONFIG | `content_admin` |
+| Content admin | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`, `POST /rebuild` (sandbox dependency rebuild) | CONFIG | `content_admin` |
+| Content admin | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`, `POST /submissions/{id}/approve` (listing review) | CONFIG | `content_admin` |
 | Billing | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`, `GET /summary`, `GET /models` | CONFIG | `billing` |
 | Billing | `admin_billing.py` | `/v1/admin/billing` | `GET /summary`, `GET/POST /pricing` | CONFIG | `billing` |
 | Observability & audit | `admin_chat_history.py` | `/v1/admin/chat-history` | `GET /sessions`, `GET /export` (org-wide chat review) | CONFIG | `audit` |

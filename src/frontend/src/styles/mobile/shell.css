@@ -38,124 +38,51 @@
 
   .jx-primaryPane.is-canvasOpen{visibility:hidden;}
 
-  .jx-canvasPanelSlot{
-    position:absolute;
-    inset:0;
-    z-index:50;
-    width:100% !important;
-    max-width:none !important;
-    height:100%;
-  }
-
-  .jx-canvasPanelSlot > .jx-canvas,
-  .jx-canvasPanelSlot > .jx-rightSidebar{
-    width:100% !important;
-    min-width:0 !important;
-    max-width:none !important;
-  }
-
-  .jx-canvasTabs-fullscreen{
+  .jx-runMonitorToggle.jx-iconBtn.ant-btn,
+  .jx-rightSidebarToggle.jx-iconBtn.ant-btn{
     display:none;
   }
 
-  .jx-appShell > .jx-sider{
-    position:fixed !important;
-    inset:0 auto 0 0;
-    z-index:1002;
-    width:min(280px, 84vw) !important;
-    min-width:min(280px, 84vw) !important;
-    max-width:min(280px, 84vw) !important;
-    height:100dvh !important;
-    flex:0 0 min(280px, 84vw) !important;
-    border-right:1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-    border-bottom:none;
-    box-shadow:18px 0 44px rgba(15,23,42,.16);
-    transform:translateX(0);
-    visibility:visible;
-    transition:transform .24s ease, visibility .24s ease !important;
+  /* 手机顶栏：菜单、居中的名称、新建对话 */
+  .jx-frameTop,
+  .jx-chatTopbarProject,
+  .jx-chatTopbarSep{
+    display:none;
   }
 
-
-
-  .jx-appShell > .jx-sider.ant-layout-sider-collapsed{
-    width:0 !important;
-    min-width:0 !important;
-    max-width:0 !important;
-    flex-basis:0 !important;
-    border:0;
-    box-shadow:none;
-    transform:translateX(-100%);
-    visibility:hidden;
-    pointer-events:none;
-  }
-
-  .jx-mobileSidebarBackdrop{
-    position:fixed;
-    inset:0;
-    z-index:1001;
-    display:block;
-    width:100%;
-    height:100%;
+  .jx-appMainLayout{
     padding:0;
+  }
+
+  .jx-primaryPane > .jx-mainRow{
     border:0;
-    background:rgba(15,23,42,.28);
-    cursor:pointer;
+    border-radius:0;
   }
 
-  .jx-mobileHeader{
-    position:relative;
-    z-index:30;
-    display:flex;
-    flex:0 0 58px;
-    width:100%;
-    height:58px;
-    align-items:center;
-    padding:0 18px;
-    background:var(--color-bg-container);
-    box-sizing:border-box;
-  }
-
-  .jx-mobileMenuBtn{
-    appearance:none;
-    display:grid;
-    width:30px;
-    height:34px;
-    padding:0;
-    place-items:center;
-    border:0;
-    border-radius:8px;
-    background:transparent;
-    color:var(--color-text);
-    font-size:24px;
-    cursor:pointer;
-  }
-
-  .jx-mobileMenuBtn:active{
-    background:var(--color-fill-hover);
-  }
-
-  .jx-mobileMenuBtn:focus-visible{
-    outline:2px solid rgba(18,109,255,.32);
-    outline-offset:2px;
-  }
-
+  .jx-mobileHeader,
   .jx-chatTopbar{
-    min-height:58px;
+    display:flex;
+    flex:none;
+    align-items:center;
     gap:8px;
-    padding:8px 16px;
+    height:calc(52px + var(--jx-safe-t));
+    padding:var(--jx-safe-t) max(4px, var(--jx-safe-r)) 0 max(4px, var(--jx-safe-l));
     box-sizing:border-box;
+    background:var(--color-bg-container);
+    font-size:14px;
+    line-height:20px;
   }
 
-  .jx-chatTopbar .jx-mobileMenuBtn{
-    flex:0 0 30px;
+  :is(.jx-mobileHeader,.jx-chatTopbar) > .jx-chatTopbarTitle{
+    flex:1;
+    text-align:center;
   }
 
-  .jx-rightSidebarToggle.ant-btn{
-    display:none;
-  }
-
-  .jx-recommendBanner{
-    display:none;
+  .jx-mobileMenuBtn.jx-iconBtn.ant-btn,
+  .jx-mobileNewChatBtn.jx-iconBtn.ant-btn{
+    display:inline-flex;
+    width:var(--jx-touch-min);
+    height:var(--jx-touch-min);
   }
 }
 

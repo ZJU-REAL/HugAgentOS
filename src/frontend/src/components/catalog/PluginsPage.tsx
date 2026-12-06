@@ -1,485 +1,197 @@
-import { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
-import { PluginComponentDetail, PluginDetailView, PluginIcon, type SelectedComponent } from './PluginDetails';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
-import { Tag, Input, Button, Modal, Form, Popconfirm, message, Empty, Spin, Dropdown } from 'antd';
-import {
-  SearchOutlined, LeftOutlined, ApiOutlined, DeleteOutlined, PlusOutlined, DownOutlined,
-  AppstoreAddOutlined, EditOutlined, UploadOutlined, CheckCircleOutlined, WarningOutlined, StopOutlined,
-} from '@ant-design/icons';
-import { t } from '../../i18n';
-import { stripMarkdown } from '../../utils/markdown';
-import { DeviceCapabilityBadge } from './DeviceCapabilityBadge';
-import { useCatalogStore, useAuthStore, usePluginStore, usePluginUiStore } from '../../stores';
-import { staggerStyle } from '../../utils/motionTokens';
-import { DRILL_IN_BACK, DRILL_IN_DETAIL } from '../../utils/motionVariants';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Dropdown, Form, Input, Segmented, message, type MenuProps } from 'antd';
+import { CloudUpload, Pencil, Plus, Power, Store, Trash2, Upload } from 'lucide-react';
+import { getInstalledPluginDetail, importPlugin, setInstalledPluginMeta, setPluginEnabled, uninstallPlugin, updateCatalogItem } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
-import { ABILITY_TAB_TITLE } from './abilityTabs';
-import { PluginIconPicker } from './PluginIconPicker';
-import { CardTail } from '../common/CardTail';
+import { t } from '../../i18n';
+import { useAuthStore, useCatalogStore, usePluginStore, usePluginUiStore } from '../../stores';
+import type { InstalledPluginDetail, InstalledPluginItem, PluginImportReport } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
-import { COMPACT_MODAL_PROPS } from '../common/modalLayout';
-import {
-  listPlugins, getInstalledPluginDetail,
-  installPlugin, importPlugin, uninstallPlugin, setPluginEnabled, setInstalledPluginMeta, updateCatalogItem,
-} from '../../api';
-import type {
-  PluginListItem, InstalledPluginItem, InstalledPluginDetail,
-  PluginImportReport, PluginRequiredSecret,
-} from '../../types';
+import { AskCard, confirmDanger } from '../ui';
+import { ABILITY_TAB_TITLE } from './abilityTabs';
+import { CapabilityChanges } from './CapabilityChanges';
+import { CapabilityComposer } from './CapabilityComposer';
+import { CapabilityLibrary, DetailError, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
+import { LibraryEmpty } from './LibraryEmpty';
+import { PluginComponentDetail, PluginDetailView, type SelectedComponent } from './PluginDetails';
+import { PluginAvatar, PluginIconPicker } from './PluginIconPicker';
+import { useDeviceCapability } from './useDeviceCapability';
+import { useLibraryPage, type LibraryTab } from './useLibraryPage';
+import { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
+import { searchGroups } from './library/selection';
+import { usePluginMarket } from './usePluginMarket';
 
-type Level = 'list' | 'plugin' | 'component';
-function normSecret(s: string | PluginRequiredSecret): PluginRequiredSecret {
-  return typeof s === 'string' ? { key: s, label: s, required: true } : s;
-}
+const componentId = (component: SelectedComponent) => (component.kind === 'skill' ? component.data.skill_id : component.data.server_id);
 
 export function PluginsPage() {
-  const fetchCatalog = useCatalogStore((s) => s.fetchCatalog);
-  const { manageQuery, setManageQuery, panelEntryNonce } = useCatalogStore();
-  const canImportPlugin = useAuthStore((s) => s.authUser?.can_import_plugin === true);
-  const canInstallMarketPlugin = useAuthStore((s) => s.authUser?.can_install_market_plugin === true);
-  const { title, subtitle } = usePanelHeader('plugins', {
-    title: t(ABILITY_TAB_TITLE.plugins),
-    subtitle: t('插件把成套的技能与连接器打包成一个整体，安装后即可整组启用。'),
-  });
+  const fetchCatalog = useCatalogStore(state => state.fetchCatalog);
+  const installed = usePluginStore(state => state.installed);
+  const { title } = usePanelHeader('plugins', { title: t(ABILITY_TAB_TITLE.plugins) });
+  const canImport = useAuthStore(state => state.authUser?.can_import_plugin === true);
+  const canInstall = useAuthStore(state => state.authUser?.can_install_market_plugin === true);
+  const device = useDeviceCapability('plugin');
+  const { tab, setTab, query, setQuery } = useLibraryPage();
+  const [loading, setLoading] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [detail, setDetail] = useState<InstalledPluginDetail | null>(null);
+  const [detailError, setDetailError] = useState('');
+  const [component, setComponent] = useState<{ kind: SelectedComponent['kind']; id: string } | null>(null);
+  const [task, setTask] = useState<{ id: string; kind: 'rename' | 'changes' } | null>(null);
+  const [report, setReport] = useState<{ id: string; report: PluginImportReport } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
-  const [loading, setLoading] = useState(false);
-  const [market, setMarket] = useState<PluginListItem[]>([]);
-  const installed = usePluginStore((state) => state.installed);
-  const [busySlug, setBusySlug] = useState<string | null>(null);
-  const [searchVisible, setSearchVisible] = useState(false);
-  const [marketOpen, setMarketOpen] = useState(false);
-  const [navDir, setNavDir] = useState<'detail' | 'list' | null>(null);
-
-  // drill-in：list → plugin → component
-  const [level, setLevel] = useState<Level>('list');
-  const [pluginDetail, setPluginDetail] = useState<InstalledPluginDetail | null>(null);
-  const [component, setComponent] = useState<SelectedComponent | null>(null);
-  const [toolDetail, setToolDetail] = useState<{ name: string; description?: string } | null>(null);
-
-  // Credentials / import report modals
-  const [secretPlugin, setSecretPlugin] = useState<{ slug: string; name: string; secrets: PluginRequiredSecret[] } | null>(null);
-  const [secretForm] = Form.useForm();
-  const [report, setReport] = useState<{ name: string; report: PluginImportReport } | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
-
-  const refresh = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [m] = await Promise.all([listPlugins(), usePluginStore.getState().fetchInstalled(true)]);
-      setMarket(m);
-    } catch (e) {
-      message.error((e as Error).message || t('加载插件失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  const refresh = useCallback(() => usePluginStore.getState().fetchInstalled(true).finally(() => setLoading(false)), []);
   useEffect(() => { void refresh(); }, [refresh]);
+  // 装、卸、启停都会影响技能和连接器目录、插件自带的界面，一起重新读
+  const afterChange = useCallback(() => Promise.all([refresh(), fetchCatalog(), usePluginUiStore.getState().fetchContributions(true)]), [refresh, fetchCatalog]);
 
-  // List refresh and catalog refresh are independent, run in parallel (used after install/uninstall).
-  // Also force-refresh the shared pluginStore so the chat input's "+" / "/" menus sync immediately.
-  const afterChange = useCallback(async () => {
-    await Promise.all([
-      refresh(),
-      fetchCatalog().catch(() => {}),
-      // 插件的界面贡献随安装/卸载生效或消失，和插件列表一起强制重拉。
-      usePluginUiStore.getState().fetchContributions(true),
-    ]);
-  }, [refresh, fetchCatalog]);
-
-  // ── Display metadata edit (my imported/private plugins only; name/category are
-  // UI config — the Agent Plugins standard plugin.json carries no display fields) ──
-  const [metaTarget, setMetaTarget] = useState<InstalledPluginItem | null>(null);
-  const [metaBusy, setMetaBusy] = useState(false);
-  const [metaForm] = Form.useForm();
-
-  const openMeta = useCallback((p: InstalledPluginItem) => {
-    setMetaTarget(p);
-    metaForm.setFieldsValue({ display_name: p.name || '', category: p.category || '', icon: p.icon || '' });
-  }, [metaForm]);
-
-  const submitMeta = useCallback(async () => {
-    if (!metaTarget) return;
-    const values = await metaForm.validateFields().catch(() => null);
-    if (!values) return;
-    setMetaBusy(true);
-    try {
-      await setInstalledPluginMeta(metaTarget.install_id, {
-        display_name: values.display_name ?? '',
-        category: values.category ?? '',
-        icon: values.icon ?? '',
-      });
-      message.success(t('展示信息已保存'));
-      setMetaTarget(null);
-      await afterChange();
-    } catch (e) {
-      message.error((e as Error).message || t('保存失败'));
-    } finally {
-      setMetaBusy(false);
-    }
-  }, [metaTarget, metaForm, afterChange]);
-
-  // ── Navigation ──
-  const openInstalled = useCallback(async (installId: string) => {
-    try {
-      const d = await getInstalledPluginDetail(installId);
-      setPluginDetail(d);
-      setNavDir('detail');
-      setLevel('plugin');
-    } catch (e) { message.error((e as Error).message || t('加载详情失败')); }
-  }, []);
-
-  const openComponent = useCallback((c: SelectedComponent) => {
-    setComponent(c);
-    setNavDir('detail');
-    setLevel('component');
-  }, []);
-
-  const backToList = useCallback(() => {
-    setNavDir('list');
-    setLevel('list');
-    setPluginDetail(null);
-  }, []);
-
-  const backToPlugin = useCallback(() => {
-    setNavDir('list');
-    setLevel('plugin');
-    setComponent(null);
-  }, []);
-
-  const openInstallId = pluginDetail?.mcp.some((m) => m.transport !== 'stdio') ? pluginDetail.install_id : null;
-  const mcpAuth = usePluginMcpAuthorization(openInstallId, async () => {
-    if (!openInstallId) return;
-    // Signing in discovers the connector's tools: refresh the plugin and the open connector.
-    const detail = await getInstalledPluginDetail(openInstallId);
-    setPluginDetail((prev) => (prev?.install_id === openInstallId ? detail : prev));
-    setComponent((prev) => {
-      const data = prev?.kind === 'mcp' ? detail.mcp.find((m) => m.server_id === prev.data.server_id) : undefined;
-      return data ? { kind: 'mcp', data } : prev;
-    });
+  const begin = (id: string, kind: NonNullable<typeof task>['kind']) => { selection.select(id); setTask({ id, kind }); };
+  const toggle = async (plugin: InstalledPluginItem) => {
+    try { await setPluginEnabled(plugin.install_id, plugin.enabled === false); await afterChange(); await loadDetail(); }
+    catch (error) { message.error((error as Error).message || t('操作失败')); }
+  };
+  const remove = (plugin: InstalledPluginItem) => confirmDanger({
+    title: t('卸载“{name}”？', { name: plugin.name }), content: t('它的技能和连接器会一起移除。'), okText: t('卸载'),
+    onOk: async () => {
+      try { await uninstallPlugin(plugin.install_id); selection.close(); await afterChange(); }
+      catch (error) { message.error((error as Error).message || t('卸载失败')); }
+    },
   });
-
-  // ── Install / import / uninstall / toggle ──
-  const doInstall = useCallback(async (slug: string, name: string, secrets: Record<string, string>) => {
-    setBusySlug(slug);
-    try {
-      const res = await installPlugin(slug, secrets);
-      message.success(t('插件已安装：{name}', { name }));
-      setReport({ name, report: res.import_report });
-      await afterChange();
-    } catch (e) {
-      message.error((e as Error).message || t('安装失败'));
-    } finally {
-      setBusySlug(null);
-    }
-  }, [afterChange]);
-
-  const handleInstall = useCallback((p: PluginListItem) => {
-    const secrets = (p.required_secrets || []).map(normSecret);
-    if (secrets.length > 0) {
-      setSecretPlugin({ slug: p.slug, name: p.name, secrets });
-      secretForm.resetFields();
-      return;
-    }
-    void doInstall(p.slug, p.name, {});
-  }, [secretForm, doInstall]);
-
-  const submitSecretInstall = useCallback(async () => {
-    if (!secretPlugin) return;
-    const values = await secretForm.validateFields().catch(() => null);
-    if (!values) return;
-    await doInstall(secretPlugin.slug, secretPlugin.name, values as Record<string, string>);
-    setSecretPlugin(null);
-  }, [secretPlugin, secretForm, doInstall]);
-
-  const handleImportFile = useCallback(async (file: File) => {
-    setLoading(true);
-    try {
-      const res = await importPlugin(file, {});
-      message.success(t('已导入插件：{name}', { name: res.name }));
-      setReport({ name: res.name, report: res.import_report });
-      await afterChange();
-    } catch (e) {
-      message.error((e as Error).message || t('导入失败'));
-    } finally {
-      setLoading(false);
-    }
-  }, [afterChange]);
-
-  const handleUninstall = useCallback(async (installId: string, name: string) => {
-    try {
-      await uninstallPlugin(installId);
-      message.success(t('已卸载：{name}', { name }));
-      // When uninstalling from the detail page, return to the list; when uninstalling directly from a list card, stay on the list (avoid a pointless back animation).
-      if (level !== 'list') backToList();
-      await afterChange();
-    } catch (e) { message.error((e as Error).message || t('卸载失败')); }
-  }, [afterChange, backToList, level]);
-
-  const handleToggle = useCallback(async (installId: string, enabled: boolean) => {
-    try {
-      await setPluginEnabled(installId, enabled);
-      // Refresh the list (the installed item's enabled flag changed) + catalog + shared store; also refresh the detail when it's open.
-      await afterChange();
-      if (pluginDetail && pluginDetail.install_id === installId) {
-        const d = await getInstalledPluginDetail(installId).catch(() => null);
-        if (d) setPluginDetail(d);
-      }
-    } catch (e) { message.error((e as Error).message || t('操作失败')); }
-  }, [afterChange, pluginDetail]);
-
-  // Personal switch for one skill or connector of the open plugin; it writes the same override as the skill and connector libraries.
-  const handleToggleComponent = useCallback(async (target: SelectedComponent, enabled: boolean) => {
-    const id = target.kind === 'skill' ? target.data.skill_id : target.data.server_id;
-    const apply = (value: boolean) => {
-      setPluginDetail((prev) => prev && {
-        ...prev,
-        skills: prev.skills.map((s) => (target.kind === 'skill' && s.skill_id === id ? { ...s, enabled: value } : s)),
-        mcp: prev.mcp.map((m) => (target.kind === 'mcp' && m.server_id === id ? { ...m, enabled: value } : m)),
-      });
-      setComponent((prev) => {
-        if (prev?.kind === 'skill' && target.kind === 'skill' && prev.data.skill_id === id) return { kind: 'skill', data: { ...prev.data, enabled: value } };
-        if (prev?.kind === 'mcp' && target.kind === 'mcp' && prev.data.server_id === id) return { kind: 'mcp', data: { ...prev.data, enabled: value } };
-        return prev;
-      });
+  const menuOf = (plugin: InstalledPluginItem): MenuProps['items'] => [
+    device(plugin.slug).installId && { key: 'changes', icon: <CloudUpload />, label: t('提交到云端'), onClick: () => begin(plugin.install_id, 'changes') },
+    !plugin.is_global && { key: 'rename', icon: <Pencil />, label: t('编辑名称和图标'), onClick: () => begin(plugin.install_id, 'rename') },
+    { key: 'power', icon: <Power />, label: plugin.enabled === false ? t('启用') : t('停用'), onClick: () => void toggle(plugin) },
+    ...(plugin.is_global ? [] : [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('卸载'), onClick: () => remove(plugin) }]),
+  ].filter(Boolean) as MenuProps['items'];
+  const rowOf = (plugin: InstalledPluginItem): LibraryRow => {
+    const { note, installId } = device(plugin.slug);
+    return {
+      id: plugin.install_id, name: plugin.name, icon: <PluginAvatar icon={plugin.icon} name={plugin.name} />, menu: menuOf(plugin), note,
+      action: installId ? <Button size="small" onClick={() => begin(plugin.install_id, 'changes')}>{t('提交')}</Button> : undefined,
     };
+  };
+
+  const plugins = sortCapabilitiesByCreation(installed);
+  const needle = query.trim().toLowerCase();
+  const matched = plugins.filter(plugin => !needle || `${plugin.name} ${plugin.description} ${plugin.slug}`.toLowerCase().includes(needle));
+  const on = matched.filter(plugin => plugin.enabled !== false);
+  const groups: LibraryGroup[] = [
+    { key: 'mine', title: t('我的'), rows: on.filter(plugin => !plugin.is_global).map(rowOf) },
+    { key: 'company', title: t('公司'), rows: on.filter(plugin => plugin.is_global).map(rowOf) },
+    { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(plugin => plugin.enabled === false).map(rowOf) },
+  ];
+  const market = usePluginMarket({
+    active: canInstall && (tab === 'market' || !!needle), scopeLabel: t('仅自己可用'),
+    onInstalled: result => { setReport({ id: result.install_id, report: result.import_report }); void afterChange(); },
+    open: entry => {
+      const plugin = plugins.find(item => item.slug === entry.slug);
+      return plugin && (() => { setTab('installed'); setQuery(''); selection.select(plugin.install_id); });
+    },
+  });
+  const { groups: marketGroups, filter } = useMarketGroups(market, query);
+  const inMarket = tab === 'market';
+  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
+  const selection = useLibrarySelection(shown);
+  if (task && task.id !== selection.id) setTask(null);
+  const selected = inMarket ? undefined : plugins.find(plugin => plugin.install_id === selection.id);
+  const selectedId = selected?.install_id ?? '';
+  const doing = task && task.id === selectedId ? task.kind : undefined;
+
+  const latest = useRef('');
+  const loadDetail = useCallback(async () => {
+    if (!selectedId) return;
+    latest.current = selectedId;
+    setDetailError('');
+    try { const value = await getInstalledPluginDetail(selectedId); if (latest.current === selectedId) setDetail(value); }
+    catch (error) { if (latest.current === selectedId) setDetailError((error as Error).message || t('加载详情失败')); }
+  }, [selectedId]);
+  useEffect(() => { setDetail(null); setComponent(null); void loadDetail(); }, [loadDetail]);
+
+  const authId = detail?.mcp.some(item => item.transport !== 'stdio') ? detail.install_id : null;
+  // 登录后才能读到连接器的工具
+  const mcpAuth = usePluginMcpAuthorization(authId, loadDetail);
+  const opened: SelectedComponent | undefined = (() => {
+    if (!detail || !component) return undefined;
+    const skill = component.kind === 'skill' ? detail.skills.find(item => item.skill_id === component.id) : undefined;
+    const mcp = component.kind === 'mcp' ? detail.mcp.find(item => item.server_id === component.id) : undefined;
+    return skill ? { kind: 'skill', data: skill } : mcp ? { kind: 'mcp', data: mcp } : undefined;
+  })();
+
+  // 单独开关插件里的一项，和技能页、连接器页是同一个开关
+  const toggleComponent = async (target: SelectedComponent, enabled: boolean) => {
+    const id = componentId(target);
+    const apply = (value: boolean) => setDetail(current => current && {
+      ...current,
+      skills: current.skills.map(item => (target.kind === 'skill' && item.skill_id === id ? { ...item, enabled: value } : item)),
+      mcp: current.mcp.map(item => (target.kind === 'mcp' && item.server_id === id ? { ...item, enabled: value } : item)),
+    });
     apply(enabled);
+    try { await updateCatalogItem(target.kind === 'skill' ? 'skills' : 'mcp', id, enabled); await afterChange(); }
+    catch (error) { apply(!enabled); message.error((error as Error).message || t('操作失败')); }
+  };
+
+  const importFile = async (file?: File) => {
+    if (!file) return;
+    setImporting(true);
     try {
-      await updateCatalogItem(target.kind === 'skill' ? 'skills' : 'mcp', id, enabled);
-    } catch (e) {
-      apply(!enabled);
-      message.error((e as Error).message || t('操作失败'));
-      return;
-    }
-    await afterChange();
-  }, [afterChange]);
+      const result = await importPlugin(file, {});
+      message.success(t('已导入插件：{name}', { name: result.name }));
+      setReport({ id: result.install_id, report: result.import_report });
+      await afterChange();
+      setTab('installed');
+      setQuery('');
+      selection.select(result.install_id);
+    } catch (error) { message.error((error as Error).message || t('导入失败')); }
+    finally { setImporting(false); }
+  };
+  const pickFile = () => fileInput.current?.click();
+  const addMenu: MenuProps['items'] = [
+    ...(canImport ? [{ key: 'import', icon: <Upload />, label: t('导入插件包'), onClick: pickFile }] : []),
+    ...(canInstall ? [{ key: 'market', icon: <Store />, label: t('从市场安装'), onClick: () => setTab('market') }] : []),
+  ];
+  const problems = selected && report?.id === selectedId ? [
+    ...(report.report.adapted || []).map(item => `${item.name}${t('：')}${item.note || t('装上了，默认停用')}`), ...(report.report.dropped || []).map(item => `${item.type}/${item.name}${t('：')}${item.reason}`),
+  ] : [];
 
-  // ── Filter ──
-  const query = manageQuery.trim().toLowerCase();
-  const installedSlugs = useMemo(() => new Set(installed.map((p) => p.slug)), [installed]);
-  const matchText = useCallback((s: string) => !query || s.toLowerCase().includes(query), [query]);
-  const shownInstalled = useMemo(
-    () => sortCapabilitiesByCreation(installed.filter((p) => matchText(`${p.name} ${p.description} ${p.slug}`))),
-    [installed, matchText],
-  );
-  const shownMarket = useMemo(
-    () => market.filter((p) => !installedSlugs.has(p.slug) && matchText(`${p.name} ${p.description} ${p.slug} ${p.category}`)),
-    [market, installedSlugs, matchText],
-  );
-  // The "plugin library" header count only reflects installed plugins (in-library cards); the plugin marketplace is in a modal and not counted.
-  const totalCount = installed.length;
-
-  // ════════════ Tool detail (fourth level): full-page display like the skill detail ════════════
-  if (toolDetail) {
-    return (
-      <motion.div key="tool" className="jx-mcp-detailPage" {...(navDir === 'detail' ? DRILL_IN_DETAIL : { initial: false })}>
-        <div className="jx-mcp-stickyHeader">
-          <button className="jx-mcp-backBtn jx-mcp-backBtn--inline" onClick={() => setToolDetail(null)}>
-            <LeftOutlined style={{ fontSize: 14 }} />
-          </button>
-          <div className="jx-mcp-iconWrap jx-mcp-iconFallback">
-            <ApiOutlined style={{ color: '#22c55e' }} />
-          </div>
-          <span className="jx-mcp-detailName">{toolDetail.name}</span>
-        </div>
-        <div className="jx-mcp-stickyBody">
-          <div className="jx-sk-metaCard">
-            <p className="jx-sk-metaDesc" style={{ whiteSpace: 'pre-wrap' }}>
-              {stripMarkdown(toolDetail.description) || t('暂无描述')}
-            </p>
-          </div>
-        </div>
-      </motion.div>
-    );
-  }
-
-  if (level === 'component' && component) return <PluginComponentDetail component={component} navDir={navDir} backToPlugin={backToPlugin} setToolDetail={setToolDetail} onToggleComponent={handleToggleComponent} mcpAuth={mcpAuth} />;
-  if (level === 'plugin' && pluginDetail) return <PluginDetailView pluginDetail={pluginDetail} navDir={navDir} backToList={backToList} handleToggle={handleToggle} handleUninstall={handleUninstall} openComponent={openComponent} onToggleComponent={handleToggleComponent} onUpgradeChanged={async () => { await afterChange(); setPluginDetail(await getInstalledPluginDetail(pluginDetail.install_id)); }} mcpAuth={mcpAuth} />;
-
-  // ════════════ List (first level) ════════════
-  return (
-    <motion.div key="list" className="jx-mcp-page" {...(navDir === 'list' ? DRILL_IN_BACK : { initial: false })}>
-      <div className="jx-mcp-header">
-        <div>
-          <h2 className="jx-mcp-title">
-            {title}
-            <span className="jx-sectionTitleCount">{t('（共 {n} 项）', { n: totalCount })}</span>
-          </h2>
-          {subtitle ? <p className="jx-mcp-subtitle">{subtitle}</p> : null}
-        </div>
-        <div className="jx-mcp-headerRight">
-          {searchVisible ? (
-            <Input allowClear placeholder={t('搜索插件关键词')} className="jx-mcp-searchInput"
-              value={manageQuery} onChange={(e) => setManageQuery(e.target.value)} autoFocus
-              prefix={<SearchOutlined style={{ color: '#B3B3B3' }} />}
-              onBlur={() => { if (!manageQuery) setSearchVisible(false); }} />
-          ) : (
-            <div className="jx-mcp-searchBox" onClick={() => setSearchVisible(true)}>
-              <SearchOutlined style={{ color: '#B3B3B3', fontSize: 14 }} />
-              <span className="jx-mcp-searchPlaceholder">{t('搜索插件关键词')}</span>
-            </div>
-          )}
-          {(canImportPlugin || canInstallMarketPlugin) && (
-            <>
-              {canImportPlugin && (
-                <input ref={importInputRef} type="file" accept=".zip" style={{ display: 'none' }}
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleImportFile(f); e.target.value = ''; }} />
-              )}
-              <Dropdown
-                menu={{ items: [
-                  canInstallMarketPlugin ? { key: 'market', icon: <AppstoreAddOutlined />, label: t('从插件市场获取'), onClick: () => setMarketOpen(true) } : null,
-                  canImportPlugin ? { key: 'upload', icon: <UploadOutlined />, label: t('导入插件包（zip）'), onClick: () => importInputRef.current?.click() } : null,
-                ] }}
-              >
-                <Button type="primary" icon={<PlusOutlined />} style={{ marginLeft: 8 }}>
-                  {t('添加插件')} <DownOutlined />
-                </Button>
-              </Dropdown>
-            </>
-          )}
-        </div>
-      </div>
-
-      <Spin spinning={loading}>
-        {/* Installed plugins (card grid consistent with the skill library / MCP library). The plugin marketplace is moved into a modal, opened per permission. */}
-        {shownInstalled.length === 0 ? (
-          <Empty
-            description={canInstallMarketPlugin
-              ? t('还没有安装插件，点击右上角「添加插件」从插件市场获取')
-              : canImportPlugin ? t('还没有安装插件，点击右上角「添加插件」导入插件包') : t('还没有可用插件')}
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            style={{ marginTop: 40 }}
-          />
-        ) : (
-          <div className="jx-mcp-grid jx-anim-stagger" style={{ '--stagger-step': '30ms' } as React.CSSProperties}
-            key={`pi-${panelEntryNonce}`}>
-            {shownInstalled.map((p, idx) => (
-              <div key={p.install_id} className="jx-mcp-card jx-card-lift" style={staggerStyle(idx)}
-                onClick={() => void openInstalled(p.install_id)}>
-                <div className="jx-mcp-cardTop">
-                  <PluginIcon icon={p.icon} />
-                  <div className="jx-mcp-cardNameGroup">
-                    <span className="jx-mcp-cardName">{p.name}</span>
-                    <DeviceCapabilityBadge kind="plugin" runtimeName={p.slug} />
-                  </div>
-                  {/* Users can enable/disable for themselves (global plugins are also a personal switch, not affecting each other);
-                      non-global plugins can be uninstalled directly on the card, without entering the detail page first. */}
-                  <CardTail
-                    checked={p.enabled !== false}
-                    onChange={(v) => void handleToggle(p.install_id, v)}
-                    actions={!p.is_global && (
-                      <>
-                        <Button type="text" size="small" icon={<EditOutlined />}
-                          title={t('编辑展示信息')} onClick={(e) => { e.stopPropagation(); openMeta(p); }} />
-                        <Popconfirm title={t('确定卸载该插件？其技能与 MCP 将一并移除')}
-                          okText={t('卸载')} cancelText={t('取消')} okButtonProps={{ danger: true }}
-                          onConfirm={() => void handleUninstall(p.install_id, p.name)}>
-                          <Button type="text" size="small" danger icon={<DeleteOutlined />}
-                            title={t('卸载插件')} onClick={(e) => e.stopPropagation()} />
-                        </Popconfirm>
-                      </>
-                    )}
-                  />
-                </div>
-                <div className="jx-mcp-cardDesc">{stripMarkdown(p.description)}</div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Spin>
-
-      {/* Display metadata edit modal (my imported/private plugins) */}
-      <Modal open={!!metaTarget} title={t('编辑展示信息：{name}', { name: metaTarget?.name || '' })}
-        onCancel={() => setMetaTarget(null)} onOk={() => void submitMeta()} confirmLoading={metaBusy}
-        okText={t('保存')} width={440} destroyOnHidden>
-        <Form form={metaForm} layout="vertical">
-          <Form.Item name="icon" label={t('图标')}>
-            <PluginIconPicker />
-          </Form.Item>
-          <Form.Item name="display_name" label={t('展示名称')}>
-            <Input maxLength={60} />
-          </Form.Item>
-          <Form.Item name="category" label={t('分类')}>
-            <Input maxLength={30} placeholder={t('如：效率工具')} />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* Plugin marketplace modal (only openable by those with permission; modeled on the skill library's skill marketplace) */}
-      <Modal open={marketOpen} title={t('插件市场')} onCancel={() => setMarketOpen(false)}
-        footer={null} width={760} styles={{ body: { maxHeight: '62vh', overflow: 'auto' } }}>
-        {shownMarket.length === 0 ? (
-          <Empty description={t('插件市场暂无可安装的插件')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-        ) : (
-          <div className="jx-mcp-grid">
-            {shownMarket.map((p) => (
-              <div key={p.slug} className="jx-mcp-card">
-                <div className="jx-mcp-cardTop">
-                  <PluginIcon icon={p.icon} />
-                  <div className="jx-mcp-cardNameGroup">
-                    <span className="jx-mk-cardName" title={p.name}>{p.name}</span>
-                    {p.category && <Tag>{p.category}</Tag>}
-                  </div>
-                  <Button type="primary" size="small" loading={busySlug === p.slug}
-                    style={{ marginLeft: 'auto' }} onClick={() => void handleInstall(p)}>{t('安装')}</Button>
-                </div>
-                <div className="jx-mcp-cardDesc">{stripMarkdown(p.description)}</div>
-                <div style={{ marginTop: 6, display: 'flex', gap: 6 }}>
-                  <Tag color="blue">{t('技能')} {p.skills_count}</Tag>
-                  {(p.required_secrets || []).length > 0 && <Tag color="orange">{t('需凭据')}</Tag>}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Modal>
-
-      {/* Credentials modal */}
-      <Modal open={!!secretPlugin} title={t('配置凭据：{name}', { name: secretPlugin?.name || '' })}
-        onCancel={() => setSecretPlugin(null)} onOk={() => void submitSecretInstall()}
-        confirmLoading={!!busySlug} okText={t('安装')} destroyOnHidden>
-        <Form form={secretForm} layout="vertical">
-          {(secretPlugin?.secrets || []).map((f) => (
-            <Form.Item key={f.key} name={f.key} label={f.label || f.key}
-              rules={f.required ? [{ required: true, message: t('请输入 {label}', { label: f.label || f.key }) }] : []}>
-              <Input.Password autoComplete="off" placeholder={t('请输入 {label}', { label: f.label || f.key })} />
-            </Form.Item>
-          ))}
-        </Form>
-      </Modal>
-
-      {/* Import report modal */}
-      <Modal open={!!report} title={t('导入报告：{name}', { name: report?.name || '' })}
-        onCancel={() => setReport(null)}
-        footer={<Button type="primary" onClick={() => setReport(null)}>{t('知道了')}</Button>} width={560} {...COMPACT_MODAL_PROPS}>
-        {report && <ImportReportView report={report.report} />}
-      </Modal>
-    </motion.div>
-  );
+  return <>
+    <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : loading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
+      search={{ value: query, onChange: setQuery }}
+      tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
+      filter={inMarket && filter}
+      actions={addMenu.length > 0 && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />} loading={importing}>{t('导入')}</Button></Dropdown>}
+      empty={<LibraryEmpty query={query} title={t('暂无插件')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canImport ? pickFile : undefined} createText={t('导入插件包')} />}>
+      {!selected ? selection.id && market.detail(selection.id.replace(/^market:/, ''))
+        : doing === 'changes' ? <CapabilityChanges key={selectedId} name={selected.name} installId={device(selected.slug).installId ?? ''} onClose={() => setTask(null)} />
+          : doing === 'rename' ? <PluginNameForm key={selectedId} plugin={selected} onClose={() => setTask(null)} onSaved={async () => { setTask(null); await afterChange(); await loadDetail(); }} />
+            : opened ? <PluginComponentDetail component={opened} onBack={() => setComponent(null)} onToggle={(target, enabled) => void toggleComponent(target, enabled)} mcpAuth={mcpAuth} />
+              : detail ? <PluginDetailView pluginDetail={detail} menu={menuOf(selected)} mcpAuth={mcpAuth} onToggle={(target, enabled) => void toggleComponent(target, enabled)} openComponent={target => setComponent({ kind: target.kind, id: componentId(target) })}
+                onUpgradeChanged={async () => { await afterChange(); await loadDetail(); }}
+                footer={selected.enabled !== false && selected.callable !== false && <CapabilityComposer key={selectedId} placeholder={t('输入任务，使用“{name}”', { name: selected.name })} use={{ activePlugin: { id: selectedId, name: selected.name } }} />}>
+                {problems.length > 0 && <AskCard title={t('安装完成，{n} 项不可用', { n: problems.length })} actions={<Button type="primary" size="small" onClick={() => setReport(null)}>{t('知道了')}</Button>}>{problems.map(text => <div key={text}>{text}</div>)}</AskCard>}
+              </PluginDetailView>
+                : <LibraryDetail icon={<PluginAvatar icon={selected.icon} name={selected.name} size={24} />} title={selected.name} menu={menuOf(selected)}><DetailError reason={detailError} onRetry={() => void loadDetail()} /></LibraryDetail>}
+    </CapabilityLibrary>
+    <input ref={fileInput} type="file" accept=".zip" hidden onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ''; }} />
+  </>;
 }
 
-function ImportReportView({ report }: { report: PluginImportReport }) {
-  return (
-    <div>
-      <ReportGroup icon={<CheckCircleOutlined style={{ color: '#22c55e' }} />} title={t('已导入')}
-        rows={(report.imported || []).map((x) => `${x.type === 'skill' ? t('技能') : 'MCP'}：${x.name}`)} />
-      <ReportGroup icon={<WarningOutlined style={{ color: '#f59e0b' }} />} title={t('已适配（降级）')}
-        rows={(report.adapted || []).map((x) => `${x.name}：${x.note || t('已装上但默认禁用')}`)} />
-      <ReportGroup icon={<StopOutlined style={{ color: 'var(--color-error)' }} />} title={t('已丢弃（本平台不支持）')}
-        rows={(report.dropped || []).map((x) => `${x.type}/${x.name}：${x.reason}`)} />
-    </div>
-  );
-}
-
-function ReportGroup({ icon, title, rows }: { icon: React.ReactNode; title: string; rows: string[] }) {
-  if (rows.length === 0) return null;
-  return (
-    <div style={{ marginBottom: 14 }}>
-      <div style={{ fontWeight: 600, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>{icon}{title}（{rows.length}）</div>
-      <ul style={{ margin: 0, paddingLeft: 22, color: 'var(--color-text-secondary)', fontSize: 13, maxHeight: 200, overflowY: 'auto' }}>
-        {rows.map((r, i) => <li key={i}>{r}</li>)}
-      </ul>
-    </div>
-  );
+/** 改自己导入的插件在列表里的名称、图标和分类。 */
+function PluginNameForm({ plugin, onSaved, onClose }: { plugin: InstalledPluginItem; onSaved: () => Promise<void>; onClose: () => void }) {
+  const [form] = Form.useForm();
+  const [saving, setSaving] = useState(false);
+  const save = async (values: { display_name?: string; category?: string; icon?: string }) => {
+    setSaving(true);
+    try { await setInstalledPluginMeta(plugin.install_id, { display_name: values.display_name ?? '', category: values.category ?? '', icon: values.icon ?? '' }); await onSaved(); }
+    catch (error) { message.error((error as Error).message || t('保存失败')); setSaving(false); }
+  };
+  return <Form form={form} component={false} initialValues={{ display_name: plugin.name, category: plugin.category, icon: plugin.icon || '' }} onFinish={values => void save(values)}>
+    <LibraryDetail title={<>
+      <Form.Item name="icon" noStyle><PluginIconPicker /></Form.Item>
+      <Form.Item name="display_name" noStyle><Input className="jx-libName" autoFocus aria-label={t('名称')} maxLength={60} onPressEnter={form.submit} /></Form.Item>
+      <Form.Item name="category" noStyle><Input className="jx-libCategory" aria-label={t('分类')} placeholder={t('分类')} maxLength={30} onPressEnter={form.submit} /></Form.Item>
+    </>} actions={<>
+      <Button type="primary" size="small" loading={saving} onClick={form.submit}>{t('保存')}</Button>
+      <Button type="text" size="small" onClick={onClose}>{t('取消')}</Button>
+    </>} />
+  </Form>;
 }

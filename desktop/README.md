@@ -407,7 +407,7 @@ Linux 目标（`--target linux-*`）取目录里的 `.deb`，没有则取 `.AppI
 
 ### 小更新包（不带运行时）
 
-设计见 [UPDATE_SIZE_DESIGN.md](UPDATE_SIZE_DESIGN.md)。自动更新下发不含 Python 运行时的小包；
+自动更新下发不含 Python 运行时的小包；
 依赖指纹变化时，新版本首次启动会在停掉旧服务之前，从发布源下载
 `runtime-<target>-<fingerprint>.tar.gz`，并用包内 `runtime-manifest.json` 的 sha256 校验。
 

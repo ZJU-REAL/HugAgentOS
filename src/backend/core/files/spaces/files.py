@@ -35,12 +35,21 @@ class SpaceFiles:
 
     @authorized_operation
     def read(self, space, path):
+        key, info = self._readable(space, path)
+        return self.storage.download_bytes(key), info
+
+    @authorized_operation
+    def stat_file(self, space, path):
+        """``(storage_key, info)`` of a readable file, with the same checks as ``read``."""
+        return self._readable(space, path)
+
+    def _readable(self, space, path):
         grant = self.grant(space)
         key = grant.key(path)
         info = self.storage.stat_object(key)
         if info is None or info.is_directory:
             raise HTTPException(404, "File not found")
-        return self.storage.download_bytes(key), info
+        return key, info
 
     def occupied(self, space, path):
         """A file, directory marker or implicit directory already sits at ``path``."""

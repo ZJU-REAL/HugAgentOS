@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 
-import type { MarketPickItem } from './MarketPickerModal';
 import { t } from '../../i18n';
 
 /** Data helpers shared by the two chat-mode editors (see ChatModeFormFields). */
 
-export type ChatModeScope = 'private' | 'official';
+interface MarketPickItem { id: string; name?: string; description?: string }
 export type ChatModeEffort = 'fast' | 'medium' | 'high' | 'max';
 export type ChatModeOption = { value: string; label: string };
 
@@ -22,10 +21,10 @@ export interface ChatModeCapabilityOptions {
 }
 
 export const CHAT_MODE_EFFORT_OPTIONS: ChatModeOption[] = [
-  { value: 'fast', label: '快速（不思考）' },
-  { value: 'medium', label: '思考·中' },
-  { value: 'high', label: '思考·高' },
-  { value: 'max', label: '思考·超高' },
+  { value: 'fast', label: '快速' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+  { value: 'max', label: '超高' },
 ];
 
 export function chatModeEffortLabel(effort: string): string {

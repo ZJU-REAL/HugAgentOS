@@ -1,43 +1,20 @@
-/* Workbench application surfaces: the frame around a plugin or embedded page. */
-
-.jx-workspaceInstance { height: 100%; }
-.jx-workspaceInstance[hidden] { display: none; }
-
-.jx-workspaceFrame { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.jx-workspaceFrame-header {
-  display: flex; align-items: center; gap: 12px; min-width: 0;
-  padding: 12px 16px; border-bottom: 1px solid var(--color-border);
-}
-
-.jx-workspaceHeader { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
-.jx-workspaceHeader-title {
-  margin: 0; min-width: 0; overflow: hidden; color: var(--color-text);
-  font-size: .9375rem; font-weight: 600; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap;
-}
-.jx-workspaceHeader-title:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; border-radius: 2px; }
-.jx-workspaceHeader-views { display: flex; flex-wrap: wrap; gap: 4px; }
-.jx-workspaceHeader-view.jx-hostButton[aria-current='page'] { background: var(--color-primary-light); color: var(--color-primary-text); }
-
-/* Activity permissions sit between the header and the application, as one quiet line. */
-.jx-workspaceActivity { display: grid; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--color-border); }
-
-.jx-workspacePlugin { position: relative; flex: 1; min-height: 400px; }
-.jx-workspacePlugin > .jx-hostNotice--inline { margin: 8px 16px; }
-.jx-workspacePlugin-frame { display: block; width: 100%; height: 100%; min-height: 400px; border: 0; }
+/* 插件和外部应用：标题和工具在白卡外面的顶条上，卡里只有应用自己的页面 */
+.jx-workspaceInstance{height:100%;}
+.jx-workspaceInstance[hidden]{display:none;}
+.jx-workspaceEmbed-status~*{flex:none;}
+.jx-frameTools:has(.jx-workspaceEmbed-status)>.jx-frameTitle{flex:0 1 auto;font-weight:500;}
+.jx-workspaceFrame,.jx-workspaceEmbed{display:flex;flex-direction:column;height:100%;min-height:0;}
+.jx-workspaceHeader{display:flex;flex:1;align-items:center;gap:8px;min-width:0;}
+.jx-workspaceHeader-title{min-width:0;margin:0;font-size:14px;line-height:20px;font-weight:500;color:var(--color-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-workspaceHeader-title:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;border-radius:2px;}
+.jx-workspaceHeader-views{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;}
+.jx-workspaceHeader-view.jx-hostButton[aria-current='page']{background:var(--color-fill);color:var(--color-text);}
+.jx-workspacePlugin{position:relative;flex:1;min-height:400px;}
+.jx-workspacePlugin>.jx-hostNotice--inline{padding:8px 16px;}
+.jx-workspacePlugin-frame{display:block;width:100%;height:100%;min-height:400px;border:0;}
 /* The iframe must keep loading underneath to complete its handshake. */
-.jx-workspacePlugin-loading { position: absolute; inset: 0; z-index: 1; background: var(--color-bg-container); pointer-events: none; }
-
-.jx-workspaceEmbed { display: flex; flex-direction: column; width: 100%; min-height: 400px; }
-.jx-workspaceEmbed-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; }
-.jx-workspaceEmbed-bar + .jx-hostNotice { margin: 0 16px 8px; }
-.jx-workspaceEmbed-status {
-  display: inline-flex; flex: 1 1 200px; align-items: center; gap: 8px; min-width: 0;
-  color: var(--color-text-tertiary); font-size: .8125rem;
-}
-.jx-workspaceEmbed-status::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--color-fill-deep); }
-.jx-workspaceEmbed-status--success::before { background: var(--color-success); }
-.jx-workspaceEmbed-status--warning { color: var(--color-warning-text); }
-.jx-workspaceEmbed-status--warning::before { background: var(--color-warning); }
-.jx-workspaceEmbed-status--error { color: var(--color-error-text); }
-.jx-workspaceEmbed-status--error::before { border-radius: 1px; background: var(--color-error); }
-.jx-workspaceEmbed-frame { display: block; width: 100%; height: 70vh; min-height: 400px; border: 0; }
+.jx-workspacePlugin-loading{position:absolute;inset:0;z-index:1;background:var(--color-bg-container);pointer-events:none;}
+.jx-workspaceEmbed-status{flex:1;min-width:0;margin-left:8px;color:var(--color-text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-workspaceEmbed-status--success{visibility:hidden;}
+.jx-workspaceEmbed-status--error{color:var(--color-error-text);}
+.jx-workspaceEmbed-frame{display:block;flex:1;width:100%;min-height:400px;border:0;}

@@ -20,7 +20,8 @@ import {sourceLabel} from './sourceIdentity';
 import {combineExtensions} from './combineExtensions';
 import {WorkspaceRouteHeader} from './WorkspaceRouteHeader';
 import {selectedWorkspaceView} from './workspaceView';
-import {HostButton} from './ui';
+import {X} from 'lucide-react';
+import {FrameTop,IconButton} from '../components/ui';
 import './workspace.css';
 
 interface RuntimeDocument {launch:WorkspaceLaunch;item:CatalogItem}
@@ -78,15 +79,18 @@ function RuntimeFrame({entry,state,actions,route,ownerScope,active,hostNavigatio
  }}}),[entry,item.applicationKey,route]);
  const title=applicationText(item.declaration.title)+' · '+t(sourceLabel(launch.binding.origin));
  return <section aria-label={title} className="jx-workspaceFrame">
-  <header className="jx-workspaceFrame-header">
-   <WorkspaceRouteHeader active={active} hostNavigation={hostNavigation} title={title} path={route.path}
-    views={(item.declaration.views??[]).map(view=>({...view,title:applicationText(view.title)}))}
-    label={t('应用二级导航')} onNavigate={path=>openWorkspaceApplication(item.applicationKey,path)}/>
-   <HostButton tone="text" size="small" onClick={()=>void actions.close().then(ok=>{if(ok)navigateTo(pathForPanel('app_center'));})}>{t('关闭')}</HostButton>
-  </header>
-  <ActivityWorkspace context={activity} declared={[...(item.declaration.permissions??[])]} resourceId={resourceId} render={activityExtension=><PluginWorkspaceFrame
-   launch={launch} instanceId={entry.instanceId} signal={entry.signal} ownerScope={ownerScope} route={route} onReady={actions.ready} onLoading={actions.loading} onFailed={actions.failed} onRetry={actions.retry}
+  <ActivityWorkspace context={activity} declared={[...(item.declaration.permissions??[])]} resourceId={resourceId} render={(activityExtension,controls)=><>
+   {/* Only the visible instance owns the strip above the card; retained ones keep running without a header. */}
+   {active&&<FrameTop>
+    <WorkspaceRouteHeader active hostNavigation={hostNavigation} title={title} path={route.path}
+     views={(item.declaration.views??[]).map(view=>({...view,title:applicationText(view.title)}))}
+     label={t('应用二级导航')} onNavigate={path=>openWorkspaceApplication(item.applicationKey,path)}/>
+    {controls}
+    <IconButton label={t('关闭')} icon={<X/>} onClick={()=>void actions.close().then(ok=>{if(ok)navigateTo(pathForPanel('app_center'));})}/>
+   </FrameTop>}
+   <PluginWorkspaceFrame
+  launch={launch} instanceId={entry.instanceId} signal={entry.signal} ownerScope={ownerScope} route={route} onReady={actions.ready} onLoading={actions.loading} onFailed={actions.failed} onRetry={actions.retry}
    theme={themeMode==='dark'||(themeMode==='system'&&systemPrefersDark())?'dark':'light'} locale={getLang()}
-   extension={combineExtensions(state,navigation,...(launch.module.resource?[resources.extension]:[]),activityExtension)} />} />
+   extension={combineExtensions(state,navigation,...(launch.module.resource?[resources.extension]:[]),activityExtension)} /></>} />
  </section>;
 }

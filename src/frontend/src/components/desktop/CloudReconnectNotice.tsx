@@ -1,3 +1,4 @@
+import { Spin } from 'antd';
 import { useDelayedFlag } from '../../hooks/useDelayedFlag';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
@@ -9,5 +10,5 @@ export function CloudReconnectNotice() {
   // 一次续期抖动几秒内就恢复，不值得打断用户。
   const visible = useDelayedFlag(reconnecting, { showAfter: 3000, minVisible: 1000 });
   if (!visible) return null;
-  return <div className="jx-cloudReconnect" role="status">{t('与云端的连接已中断，正在自动重连…')}</div>;
+  return <div className="jx-cloudReconnect" role="status"><Spin size="small" />{t('与云端的连接已断开，正在重连')}</div>;
 }

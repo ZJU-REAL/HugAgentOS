@@ -213,6 +213,8 @@ export interface CanvasState extends DerivedView {
   openSideChat: (target: SideChatPanelTarget) => void;
   updatePluginView: (patch: Partial<PluginPanelTarget>, tabId?: string | null) => void;
   activateTab: (tabId: string, pane?: CanvasPaneId) => void;
+  /** Move a tab to the other half, splitting the panel if needed. */
+  moveTab: (tabId: string, pane: CanvasPaneId) => void;
   closeTab: (tabId: string) => void;
   reloadTab: (tabId: string) => void;
   setTabDirty: (tabId: string, dirty: boolean) => void;
@@ -374,6 +376,19 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   activateTab: (tabId, pane) => set(state => {
     if (!state.tabs.some(tab => tab.id === tabId)) return {};
     return selectTab(state, state.tabs, tabId, pane);
+  }),
+  moveTab: (tabId, pane) => set(state => {
+    const from = state.tabPanes[tabId];
+    if (!from || from === pane) return {};
+    const rest = state.tabs.filter(tab => tab.id !== tabId && state.tabPanes[tab.id] === from);
+    const left = state.paneTabs[from] === tabId ? rest.at(-1)?.id || null : state.paneTabs[from];
+    const tabs = clearDirty(state.tabs, state.paneTabs[pane]);
+    return {
+      tabs, isSplit: true, activePane: pane, activeTabId: tabId,
+      tabPanes: { ...state.tabPanes, [tabId]: pane },
+      paneTabs: { ...state.paneTabs, [from]: left, [pane]: tabId },
+      ...derive(tabs, tabId),
+    };
   }),
   closeTab: (tabId) => set(state => {
     const index = state.tabs.findIndex(tab => tab.id === tabId);

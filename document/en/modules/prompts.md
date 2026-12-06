@@ -114,7 +114,7 @@ Sub-agents do not use the full pool assembly: `prompt_runtime.py::build_subagent
 The Prompt Hub is an end-user template gallery stored in `ContentBlock(id="prompt_hub")`:
 
 - **Frontend read**: `GET /v1/content/docs` (no auth) returns the `prompt_hub` list; `src/frontend/src/components/chat/PromptHubPanel.tsx` renders it in the input area for one-click insertion.
-- **Admin write**: `PUT /v1/content/docs/prompt_hub` (`ADMIN_TOKEN`), edited via `src/frontend/src/components/admin/PromptHubEditor.tsx`.
+- **Admin write**: `PUT /v1/content/docs/prompt_hub` (`CONFIG_TOKEN`), edited via `src/frontend/src/components/admin/PromptHubEditor.tsx`.
 
 ## Cross-environment migration
 
@@ -127,7 +127,7 @@ Prompts live only in the database and never ship with code; migration across env
 | `GET /v1/content/prompts/export` | Export the `prompt_versions` + `prompt_hub` blocks as a snapshot JSON (decoupled from `page_config`, so no branding fields ride along) |
 | `POST /v1/content/prompts/import?overwrite=true` | Import a snapshot; **caches for** `prompt_version_service` and `prompt_runtime` **are invalidated automatically** — no backend restart needed |
 
-Both accept `ADMIN_TOKEN` or `CONFIG_TOKEN`. Snapshots are validated against `PROMPT_BLOCK_MAP`, so docs snapshots and prompt snapshots cannot be imported through the wrong endpoint.
+Both require `CONFIG_TOKEN` (or a session with the `can_system_config` capability). Snapshots are validated against `PROMPT_BLOCK_MAP`, so docs snapshots and prompt snapshots cannot be imported through the wrong endpoint.
 
 The same flow works for offline production (image-pack delivery, persistent DB volume): copy the snapshot in alongside the image pack and `curl -X POST .../v1/content/prompts/import` inside the backend container — no restart required. When migrating to a differently-branded environment, review the snapshot manually and rewrite brand-specific wording in context before importing (never do mechanical find-and-replace).
 

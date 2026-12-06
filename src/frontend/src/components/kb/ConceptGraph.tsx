@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import type { WikiGraphData, WikiGraphNode } from '../../types';
 import { t } from '../../i18n';
-import { graphStyleOf, type GraphTypeStyle } from './wikiGraphTheme';
 
 /**
  * 概念图谱可视化：交互式 SVG 力导向图（渲染逻辑移植自 WeKnora WikiBrowser）。
@@ -12,17 +11,14 @@ import { graphStyleOf, type GraphTypeStyle } from './wikiGraphTheme';
  * - 悬停高亮邻域（debounce 防抖，快速扫过不闪烁）；
  * - 单击选中并通知外部开详情抽屉，双击以该节点为中心展开（220ms 区分单双击）；
  * - 标签按缩放级别与连接度分级显隐，放大才看得到全部标签；
- * - 有未加载邻居的节点画虚线「待展开」外环。
  *
  * 不引第三方图库：单屏节点数被 overview/ego 分批取限制在几十到几百量级，
- * 自绘可完全套用 wikiGraphTheme 的类型配色。
+ * 自绘可直接用主题颜色。
  */
 
 interface ConceptGraphProps {
   data: WikiGraphData;
-  /** 当前中心节点 slug（ego 模式下不画待展开环） */
-  centerSlug?: string;
-  /** 详情抽屉正在看的节点，描一圈选中环 */
+  /** 详情抽屉正在看的节点，画成蓝色 */
   selectedSlug?: string;
   /** 单击节点：外部据此打开详情抽屉 */
   onSelectNode?: (node: WikiGraphNode) => void;
@@ -30,8 +26,6 @@ interface ConceptGraphProps {
   onExpandNode?: (node: WikiGraphNode) => void;
   /** 点击空白处：外部清除选中、关抽屉 */
   onClearSelect?: () => void;
-  /** 节点配色解析；不给就用知识库那套按页面类型的配色 */
-  styleOf?: (type: string) => GraphTypeStyle;
   /** 在边的中点画 edge.label；关系动词是实体关系图谱的主要信息，概念图谱不需要 */
   showEdgeLabels?: boolean;
 }
@@ -57,7 +51,6 @@ interface NodeEl {
   g: SVGGElement;
   circle: SVGCircleElement;
   text: SVGTextElement;
-  activeRing: SVGCircleElement;
   node: GNode;
 }
 
@@ -71,11 +64,11 @@ interface EdgeEl {
   target: string;
 }
 
-const EDGE_COLOR = '#C0C4CC';
-const EDGE_HL_FALLBACK = '#126DFF';
+const EDGE_COLOR = 'var(--color-fill-deep)';
+const EDGE_HL = 'currentColor';
 
 function nodeRadius(n: GNode): number {
-  return Math.max(8, Math.min(24, 8 + Math.log(n.linkCount + 1) * 4));
+  return Math.max(5, Math.min(11, 4 + Math.log(n.linkCount + 1) * 1.8));
 }
 
 /** 边线两端缩进到圆边界外一点，避免被节点盖住 */
@@ -105,18 +98,15 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
   function ConceptGraph(
     {
       data,
-      centerSlug,
       selectedSlug,
       onSelectNode,
       onExpandNode,
       onClearSelect,
-      styleOf: styleOfProp,
       showEdgeLabels,
     },
     ref,
   ) {
     const containerRef = useRef<HTMLDivElement>(null);
-    const styleOf = styleOfProp || graphStyleOf;
     // 关系名同时受「高亮态」和「当前缩放」两套规则约束，合并到一处上色避免互相覆盖
     const edgeLabelsVisibleRef = useRef(true);
 
@@ -152,7 +142,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
         ? adjacency.get(hoverSlug) || new Set<string>()
         : new Set<string>();
 
-      for (const { g, circle, activeRing, node } of nodeElsRef.current) {
+      for (const { g, circle, node } of nodeElsRef.current) {
         const r = nodeRadius(node);
         if (node.slug === slug || (hoverSlug && node.slug === hoverSlug)) {
           circle.setAttribute('r', String(r + 3));
@@ -170,26 +160,18 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
           circle.setAttribute('stroke-width', '2');
           g.style.opacity = '0.2';
         }
-        activeRing.style.opacity = node.slug === selectedRef.current ? '1' : '0';
+        circle.setAttribute('fill', node.slug === selectedRef.current ? 'var(--color-primary)' : 'currentColor');
       }
 
-      const focusColorOf = (focusSlug: string) => {
-        const el = nodeElsRef.current.find((n) => n.node.slug === focusSlug);
-        return el ? styleOf(el.node.type).stroke : EDGE_HL_FALLBACK;
-      };
       for (const e of edgeElsRef.current) {
         const onFocus =
           e.source === slug ||
           e.target === slug ||
           (hoverSlug && (e.source === hoverSlug || e.target === hoverSlug));
         if (onFocus) {
-          const focusSlug =
-            hoverSlug && (e.source === hoverSlug || e.target === hoverSlug)
-              ? hoverSlug
-              : slug;
-          e.line.setAttribute('stroke-opacity', '0.9');
-          e.line.setAttribute('stroke-width', '2');
-          e.line.setAttribute('stroke', focusColorOf(focusSlug));
+          e.line.setAttribute('stroke-opacity', '0.5');
+          e.line.setAttribute('stroke-width', '1.2');
+          e.line.setAttribute('stroke', EDGE_HL);
           e.labelOpacity = 1;
         } else {
           e.line.setAttribute('stroke-opacity', '0.08');
@@ -206,11 +188,11 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
         applyHighlight(selectedRef.current);
         return;
       }
-      for (const { g, circle, activeRing, node } of nodeElsRef.current) {
+      for (const { g, circle, node } of nodeElsRef.current) {
         circle.setAttribute('r', String(nodeRadius(node)));
         circle.setAttribute('stroke-width', '2');
         g.style.opacity = '1';
-        activeRing.style.opacity = '0';
+        circle.setAttribute('fill', 'currentColor');
       }
       for (const e of edgeElsRef.current) {
         e.line.setAttribute('stroke', EDGE_COLOR);
@@ -294,7 +276,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
       const nodeG = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       rootG.appendChild(nodeG);
 
-      // 邻接表：高亮与「待展开」环都要用
+      // 邻接表：高亮时用
       const adjacency = new Map<string, Set<string>>();
       for (const edge of graph.edges) {
         if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
@@ -359,55 +341,20 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
       edgeElsRef.current = edgeEls;
 
       const nodeEls: NodeEl[] = [];
-      const isEgo = graph.meta?.mode === 'ego';
 
       for (const n of nodes) {
         const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         g.style.cursor = 'pointer';
         g.style.transition = 'opacity 0.2s';
         const r = nodeRadius(n);
-        const style = styleOf(n.type);
-
-        // 「待展开」虚线环：库内连接度 > 当前画布可见邻居数，说明还有邻居没拉进来。
-        // ego 中心已拿到全部可达邻居，剩余差值是死链/被过滤页，不画以免误导。
-        const visibleNeighbors = adjacency.get(n.slug)?.size ?? 0;
-        const hiddenNeighbors = Math.max(0, n.linkCount - visibleNeighbors);
-        const isEgoCenter = isEgo && centerSlug === n.slug;
-        if (hiddenNeighbors > 0 && !isEgoCenter) {
-          const expansionRing = document.createElementNS(
-            'http://www.w3.org/2000/svg',
-            'circle',
-          );
-          expansionRing.setAttribute('r', String(r + 3));
-          expansionRing.setAttribute('fill', 'none');
-          expansionRing.setAttribute('stroke', style.stroke);
-          expansionRing.setAttribute('stroke-width', '1.5');
-          expansionRing.setAttribute('stroke-dasharray', '3 3');
-          expansionRing.setAttribute('pointer-events', 'none');
-          expansionRing.style.opacity = '0.55';
-          g.appendChild(expansionRing);
-        }
-
-        // 选中态外环
-        const activeRing = document.createElementNS(
-          'http://www.w3.org/2000/svg',
-          'circle',
-        );
-        activeRing.setAttribute('r', String(r + 5));
-        activeRing.setAttribute('fill', 'none');
-        activeRing.setAttribute('stroke', style.stroke);
-        activeRing.setAttribute('stroke-width', '2');
-        activeRing.style.opacity = '0';
-        activeRing.style.transition = 'opacity 0.2s';
-        g.appendChild(activeRing);
 
         const circle = document.createElementNS(
           'http://www.w3.org/2000/svg',
           'circle',
         );
         circle.setAttribute('r', String(r));
-        circle.setAttribute('fill', style.stroke);
-        circle.setAttribute('stroke', '#fff');
+        circle.setAttribute('fill', 'currentColor');
+        circle.setAttribute('stroke', 'var(--color-bg-container)');
         circle.setAttribute('stroke-width', '2');
         circle.style.transition = 'r 0.2s, stroke-width 0.2s, opacity 0.2s';
         g.appendChild(circle);
@@ -494,7 +441,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
           const p0 = getPoint(e);
           const startX = p0.x - n.x;
           const startY = p0.y - n.y;
-          circle.setAttribute('stroke', style.stroke);
+          circle.setAttribute('stroke', 'currentColor');
           circle.setAttribute('stroke-width', '3');
           const onMove = (ev: MouseEvent) => {
             const p = getPoint(ev);
@@ -516,7 +463,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
             disposersRef.current = disposersRef.current.filter((d) => d !== detach);
           };
           const onEnd = () => {
-            circle.setAttribute('stroke', '#fff');
+            circle.setAttribute('stroke', 'var(--color-bg-container)');
             circle.setAttribute('stroke-width', '2');
             detach();
           };
@@ -528,7 +475,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
         g.addEventListener('mousedown', onDragStart);
 
         nodeG.appendChild(g);
-        nodeEls.push({ g, circle, text, activeRing, node: n });
+        nodeEls.push({ g, circle, text, node: n });
       }
       nodeElsRef.current = nodeEls;
 

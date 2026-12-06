@@ -1,4 +1,4 @@
-import { ImportOutlined, PicRightOutlined, RedoOutlined } from '@ant-design/icons';
+import { CornerDownLeft, CornerUpLeft, PanelRight } from 'lucide-react';
 import { t } from '../../../i18n';
 import { useSideChatStore } from '../../../stores/sideChatStore';
 import { useCanvasStore } from '../../../stores/canvasStore';
@@ -25,7 +25,7 @@ export interface SelectionActionInput {
 
 /**
  * Every action the selection toolbar offers on a message, in one place.
- * Main chat: [在侧边提问, 追问]. Side chat: [追问 (into the side composer), 带回主对话].
+ * Main chat: [追问, 另开一边问]. Side chat: [追问 (into the side composer), 带回主对话].
  * Copy is built into the toolbar itself.
  */
 export function buildSelectionActions({ chatId, message, surface, parentChatId, canAskInSide = true }: SelectionActionInput): SelectionAction[] {
@@ -33,7 +33,7 @@ export function buildSelectionActions({ chatId, message, surface, parentChatId, 
   const followUp: SelectionAction = {
     key: 'quote',
     label: t('追问'),
-    icon: <RedoOutlined />,
+    icon: <CornerDownLeft />,
     run: ({ text }: SelectionSnapshot) => { quoteInto(chatId, fromMessage(text)); },
   };
   if (surface === 'side') {
@@ -42,7 +42,7 @@ export function buildSelectionActions({ chatId, message, surface, parentChatId, 
       actions.push({
         key: 'bringBack',
         label: t('带回主对话'),
-        icon: <ImportOutlined />,
+        icon: <CornerUpLeft />,
         // The source message lives in the side chat, so the parent gets the text alone.
         run: ({ text }: SelectionSnapshot) => {
           if (!quoteIntoChat(parentChatId, { text })) return;
@@ -55,10 +55,11 @@ export function buildSelectionActions({ chatId, message, surface, parentChatId, 
   }
   const blocked = !canAskInSide || !!message.isStreaming;
   return [
+    followUp,
     {
       key: 'sideChat',
       label: t('在侧边提问'),
-      icon: <PicRightOutlined />,
+      icon: <PanelRight />,
       disabled: blocked,
       hint: blocked
         ? (message.isStreaming ? t('回答生成完成后才能在侧边提问') : t('发送第一条消息后才能在侧边提问'))
@@ -67,6 +68,5 @@ export function buildSelectionActions({ chatId, message, surface, parentChatId, 
         void useSideChatStore.getState().open(chatId, message.messageId, fromMessage(text));
       },
     },
-    followUp,
   ];
 }

@@ -1,5 +1,5 @@
-import { Button } from 'antd';
 import { t } from '../../i18n';
+import { Blank } from '../ui/list';
 
 interface SkeletonLinesProps {
   rows?: number;
@@ -26,11 +26,7 @@ interface LoadErrorProps {
 
 /** A failed load: what failed, why, and a way to try again. */
 export function LoadError({ title, reason, onRetry, className }: LoadErrorProps) {
-  return (
-    <div className={`jx-loadError${className ? ` ${className}` : ''}`} role="alert">
-      <div className="jx-loadError-title">{title || t('加载失败')}</div>
-      {reason && <div className="jx-loadError-reason">{reason}</div>}
-      <Button size="small" onClick={onRetry}>{t('重试')}</Button>
-    </div>
-  );
+  return <div className={className}>
+    <Blank error title={title || t('加载失败')} detail={reason} onRetry={onRetry} />
+  </div>;
 }

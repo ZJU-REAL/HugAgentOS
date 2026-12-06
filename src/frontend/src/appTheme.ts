@@ -6,46 +6,88 @@ import { theme as antdTheme } from 'antd';
 import type { ThemeConfig } from 'antd';
 
 const sharedToken = {
-  colorWarning: '#F8AB42',
+  colorPrimary: '#126DFF',
+  colorInfo: '#126DFF',
   borderRadius: 10,
-  borderRadiusLG: 16,
-  borderRadiusSM: 6,
+  borderRadiusLG: 12,
+  borderRadiusSM: 8,
+  controlHeight: 32,
+  controlHeightSM: 26,
+  controlHeightLG: 40,
   fontFamily: 'var(--font-family)',
   fontSize: 14,
   fontSizeSM: 12,
   fontSizeLG: 16,
+  fontWeightStrong: 500,
+  boxShadow: 'var(--shadow-floating)',
+  boxShadowSecondary: 'var(--shadow-floating)',
+  boxShadowTertiary: 'none',
 };
 
+// 黑白灰加一个蓝：成功与警告不占颜色，红色只留给失败。
 const lightToken = {
-  colorPrimary: '#126DFF',
-  colorSuccess: '#02B589',
-  colorError: '#FC5D5D',
-  colorInfo: '#126DFF',
-  colorText: '#101828',
-  colorTextSecondary: '#475467',
-  colorTextTertiary: '#667085',
-  colorTextQuaternary: '#98A2B3',
-  colorBorder: '#DDE3EC',
-  colorBorderSecondary: '#E9EDF3',
+  colorSuccess: '#5C5C5C',
+  colorWarning: '#5C5C5C',
+  colorError: '#D92D20',
+  colorText: '#1C1C1C',
+  colorTextSecondary: '#5C5C5C',
+  colorTextTertiary: '#767676',
+  colorTextQuaternary: '#767676',
+  colorTextPlaceholder: '#767676',
+  colorBorder: '#DEDEDE',
+  colorBorderSecondary: '#ECECEC',
   colorBgContainer: '#FFFFFF',
-  colorBgLayout: '#F5F7FB',
+  colorBgLayout: '#FAFAFA',
+  colorFillAlter: 'transparent',
+  colorLink: '#0F62E6',
 };
 
 const darkToken = {
-  colorPrimary: '#3E8BFF',
-  colorSuccess: '#22C79D',
-  colorError: '#FF6B6B',
-  colorInfo: '#3E8BFF',
-  colorText: '#E8ECF4',
-  colorTextSecondary: '#B3BDCD',
-  colorTextTertiary: '#8792A4',
-  colorTextQuaternary: '#5F6B7D',
-  colorBorder: '#2B3442',
-  colorBorderSecondary: '#242C38',
-  colorBgContainer: '#161C25',
-  colorBgElevated: '#1C2330',
-  colorBgLayout: '#12171F',
-  colorBgSpotlight: '#1C2330',
+  colorSuccess: '#ACACAC',
+  colorWarning: '#ACACAC',
+  colorError: '#E5483C',
+  colorText: '#EDEDED',
+  colorTextSecondary: '#ACACAC',
+  colorTextTertiary: '#8A8A8A',
+  colorTextQuaternary: '#8A8A8A',
+  colorTextPlaceholder: '#8A8A8A',
+  colorBorder: '#363636',
+  colorBorderSecondary: '#262626',
+  colorBgContainer: '#151515',
+  colorBgElevated: '#1E1E1E',
+  colorBgLayout: '#0E0E0E',
+  colorBgSpotlight: '#2A2A2A',
+  colorFillAlter: 'transparent',
+  colorLink: '#7DB0FF',
+};
+
+// 组件级令牌引用 CSS 变量，深浅两档共用；结构上的微调在 styles/antd.css。
+const components: ThemeConfig['components'] = {
+  Button: {
+    borderRadius: 16, borderRadiusSM: 13, borderRadiusLG: 20, paddingInline: 14, paddingInlineSM: 10, fontWeight: 400, contentFontSizeSM: 13,
+    primaryShadow: 'none', defaultShadow: 'none', dangerShadow: 'none',
+    defaultHoverBg: 'var(--color-fill-hover)', defaultHoverColor: 'var(--color-text)', defaultHoverBorderColor: 'var(--color-control)',
+    defaultActiveBg: 'var(--color-fill)', defaultActiveColor: 'var(--color-text)', defaultActiveBorderColor: 'var(--color-control)',
+    textHoverBg: 'var(--color-fill-hover)',
+  },
+  Input: { activeShadow: 'none' },
+  InputNumber: { activeShadow: 'none' },
+  Select: { optionSelectedBg: 'transparent', optionSelectedFontWeight: 400, optionActiveBg: 'var(--color-fill-hover)', optionHeight: 30, optionPadding: '4px 10px' },
+  Segmented: { trackBg: 'var(--color-bg-container)', trackPadding: 1, itemSelectedBg: 'var(--color-fill)', itemHoverBg: 'transparent', itemColor: 'var(--color-text-secondary)', itemSelectedColor: 'var(--color-text)' },
+  Table: {
+    headerBg: 'transparent', headerColor: 'var(--color-text-tertiary)', headerSplitColor: 'transparent', rowHoverBg: 'var(--color-fill-hover)',
+    rowSelectedBg: 'var(--color-fill)', rowSelectedHoverBg: 'var(--color-fill)', cellPaddingBlock: 10, cellPaddingInline: 12, cellPaddingBlockMD: 8, cellPaddingInlineMD: 12, cellPaddingBlockSM: 6, cellPaddingInlineSM: 12,
+  },
+  Tabs: { inkBarColor: 'var(--color-text)', itemSelectedColor: 'var(--color-text)', itemColor: 'var(--color-text-secondary)', itemHoverColor: 'var(--color-text)', itemActiveColor: 'var(--color-text)' },
+  Menu: { itemBg: 'transparent', subMenuItemBg: 'transparent', itemSelectedBg: 'var(--color-fill)', itemSelectedColor: 'var(--color-text)', itemHoverBg: 'var(--color-fill-hover)', itemHeight: 30, itemBorderRadius: 8, activeBarBorderWidth: 0 },
+  Modal: { borderRadiusLG: 16, titleFontSize: 16 },
+  Checkbox: { borderRadiusSM: 4 },
+  Dropdown: { borderRadiusLG: 12, borderRadiusSM: 8, paddingBlock: 4, controlItemBgActive: 'var(--color-fill-hover)', controlItemBgActiveHover: 'var(--color-fill-hover)' },
+  Popover: { borderRadiusLG: 12 },
+  Card: { borderRadiusLG: 14 },
+  Switch: { trackHeight: 20, trackMinWidth: 34, handleSize: 16, handleShadow: 'none' },
+  Tag: { borderRadiusSM: 10, defaultBg: 'var(--color-fill-hover)', defaultColor: 'var(--color-text-secondary)' },
+  Tree: { nodeSelectedBg: 'var(--color-fill)', nodeHoverBg: 'var(--color-fill-hover)' },
 };
 
 // 模块级预建常量：同主题下引用稳定，ConfigProvider 无需重算派生 token。
@@ -54,10 +96,12 @@ const darkToken = {
 const LIGHT_THEME: ThemeConfig = {
   algorithm: antdTheme.defaultAlgorithm,
   token: { ...sharedToken, ...lightToken },
+  components,
 };
 const DARK_THEME: ThemeConfig = {
   algorithm: antdTheme.darkAlgorithm,
   token: { ...sharedToken, ...darkToken },
+  components,
 };
 const LIGHT_THEME_STILL: ThemeConfig = {
   ...LIGHT_THEME,

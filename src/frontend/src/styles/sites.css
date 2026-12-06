@@ -1,385 +1,60 @@
-/* 站点管理面板（侧边栏 → 站点） */
+/* 站点：左边列表，右边预览、数据、版本、设置 */
+.jx-sites-list{padding:20px 8px;}
+.jx-sites-list>header{display:flex;align-items:center;gap:2px;min-height:32px;padding:0 4px 12px 12px;}
+.jx-sites-list h1,.jx-sites-head h2{margin:0;font-size:20px;line-height:28px;font-weight:500;color:var(--color-text);}
+.jx-sites-list h1{flex:1;}
+.jx-sites-list .jx-pageSearch{width:150px;}
+.jx-sites-list .jx-row{min-height:36px;}
+.jx-sites-list .jx-rowEnd{font-size:13px;}
+.jx-sites-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0;padding:8px 12px;color:var(--color-text-secondary);}
+.jx-sites-detail .jx-sites-note{padding-inline:0;}
+.jx-sites-hint{margin:0;color:var(--color-text-tertiary);}
+.jx-sites-note.is-error,.jx-sites-hint.is-error{color:var(--color-error-text);}
 
-.jx-sites-body {
-  padding: var(--space-md) 0;
-}
+.jx-sites-detail{display:flex;flex-direction:column;gap:16px;flex:1;min-width:0;padding:20px 28px 0;}
+.jx-sites-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-sites-head>h2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-sites-head>span{color:var(--color-text-tertiary);}
+.jx-sites-head>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;}
+.jx-sites-tabs{display:flex;gap:2px;margin-left:-12px;overflow-x:auto;flex:none;scrollbar-width:none;}
+.jx-sites-tabs>button{flex:none;height:28px;padding:0 12px;border:0;border-radius:14px;background:none;font:inherit;color:var(--color-text-secondary);cursor:pointer;}
+.jx-sites-tabs>button:hover{background:var(--color-fill-hover);}
+.jx-sites-tabs>button[aria-selected=true]{background:var(--color-fill);color:var(--color-text);}
+.jx-sites-detail>.jx-list{margin:0 -12px;}
 
-.jx-sites-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-  max-width: 880px;
-}
+.jx-sites-preview{display:flex;flex-direction:column;align-items:center;flex:1;min-height:360px;border:1px solid var(--color-border);border-bottom:0;border-radius:12px 12px 0 0;overflow:hidden;}
+.jx-sites-preview>div{box-sizing:border-box;display:flex;align-items:center;gap:4px;width:100%;height:40px;padding:0 8px 0 14px;border-bottom:1px solid var(--color-border);}
+.jx-sites-preview>div>span{flex:1;min-width:0;color:var(--color-text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-sites-preview>iframe{flex:1;width:100%;border:0;background:var(--color-text-white);}
+.jx-sites-preview>iframe.is-phone{width:390px;max-width:100%;border-inline:1px solid var(--color-border);}
 
-/* The title column keeps a minimum width; beside an open canvas the buttons wrap below it. */
-.jx-sites-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
+.jx-sites-settings{max-width:640px;}
+.jx-sites-settings .ant-form-item{margin-bottom:12px;}
+.jx-sites-settings .jx-sites-hint{margin-left:12px;}
+.jx-sites-inline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-sites-inline>.ant-input-affix-wrapper,.jx-sites-inline>.ant-input{width:360px;max-width:100%;flex:0 1 auto;}
+.jx-sites-settings .jx-sites-inline>.ant-input-affix-wrapper{width:200px;}
+.jx-sites-pager{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:var(--color-text-secondary);font-variant-numeric:tabular-nums;}
+.jx-sites-data,.jx-sites-mcp{display:flex;flex-direction:column;gap:12px;padding-bottom:28px;}
+.jx-sites-mcp>.jx-list{margin:0 -12px;}
+.jx-sites-mcp>.jx-sites-add{align-self:flex-start;}
+.jx-sites-tool>.jx-rowTitle{flex:0 0 auto;min-width:136px;}
+.jx-sites-versions{--row-title:48px;}
+.jx-sites-tool>.jx-rowDetail{flex:1;}
+.jx-sites-toolForm{margin:6px 12px;padding:16px;border:1px solid var(--color-control);border-radius:14px;}
+.jx-sites-toolForm .ant-form-item{margin-bottom:12px;}
+.jx-sites-modalTitle{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.jx-sites-fields{display:flex;flex-direction:column;align-items:flex-start;gap:10px;}
+.jx-sites-fields>.ant-input{width:160px;}
+.jx-sites-fields>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-sites-fields>div>.ant-input{width:160px;}
+.jx-sites-fields>div>.ant-select{width:100px;}
+.jx-sites-history.ant-radio-group{display:flex;flex-direction:column;gap:8px;max-height:280px;margin-bottom:12px;overflow-y:auto;}
 
-.jx-sites-cardMain {
-  min-width: 0;
-  flex: 1 1 max(240px, 50%);
-}
-
-.jx-sites-cardHead {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin-bottom: var(--space-xs);
-}
-
-.jx-sites-cardTitle {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jx-sites-cardUrl {
-  display: inline-block;
-  font-size: 14px;
-  color: var(--color-primary);
-  margin-bottom: var(--space-xs);
-  word-break: break-all;
-}
-
-.jx-sites-cardUrl:hover {
-  color: var(--color-primary-hover);
-}
-
-.jx-sites-cardMeta {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.jx-sites-cardActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--space-sm);
-  flex-shrink: 0;
-  max-width: 100%;
-  margin-left: auto;
-  opacity: 0;
-  transition: opacity .15s ease;
-}
-.jx-sites-card:hover .jx-sites-cardActions,
-.jx-sites-card:focus-within .jx-sites-cardActions {
-  opacity: 1;
-}
-@media (pointer: coarse) {
-  .jx-sites-cardActions { opacity: 1; }
-}
-
-.jx-sites-passwordRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-}
-
-.jx-sites-passwordState {
-  color: var(--color-text-secondary);
-}
-
-/* 分享记录页的「已发布站点」区块 */
-.jx-shareSites {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-md);
-  margin-bottom: var(--space-md);
-  background: var(--color-bg-gray);
-}
-
-.jx-shareSitesTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-  margin-bottom: var(--space-sm);
-}
-
-.jx-shareSiteRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: 6px 0;
-  font-size: 13px;
-}
-
-.jx-shareSiteName {
-  font-weight: 500;
-  color: var(--color-text);
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jx-shareSiteUrl {
-  color: var(--color-primary);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jx-shareSiteViews {
-  color: var(--color-text-tertiary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.jx-shareSitesHint {
-  margin-top: var(--space-xs);
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-}
-
-/* ── 列表视图补充 ── */
-.jx-sites-search { margin-bottom: var(--space-lg); border-radius: var(--radius-lg); }
-.jx-sites-emptyTitle { font-size: 16px; font-weight: 600; color: var(--color-text); }
-.jx-sites-emptyDesc { margin-top: 4px; font-size: 13px; color: var(--color-text-secondary); }
-
-@media (max-width: 768px) {
-  .jx-sites-body {
-    padding-top: 4px;
-    overflow: visible;
-  }
-
-  .jx-sites-search {
-    margin-bottom: 14px;
-  }
-
-  .jx-sites-list {
-    gap: 12px;
-  }
-
-  .jx-sites-card {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 12px;
-    padding: 14px;
-  }
-
-  .jx-sites-cardHead {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .jx-sites-cardTitle {
-    min-width: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .jx-sites-cardUrl {
-    display: block;
-    max-width: 100%;
-  }
-
-  .jx-sites-cardMeta {
-    line-height: 1.65;
-    overflow-wrap: anywhere;
-  }
-
-  .jx-sites-cardActions {
-    width: 100%;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .jx-sites-cardActions .ant-btn {
-    margin: 0;
-  }
-
-  .jx-sites-manageModal .ant-modal {
-    max-width: calc(100vw - 24px);
-    margin: 12px auto;
-    padding-bottom: 0;
-  }
-
-  .jx-sites-manageModal .ant-modal-content {
-    padding: 18px 16px;
-  }
-
-  .jx-sites-manageModal .ant-modal-title {
-    padding-right: 24px;
-    overflow-wrap: anywhere;
-  }
-
-  .jx-sites-manageModal .ant-tabs-nav {
-    margin-bottom: 14px;
-  }
-
-  .jx-sites-manageModal .ant-tabs-nav-wrap {
-    overflow-x: auto;
-  }
-
-  .jx-sites-manageModal .ant-input-group-addon {
-    max-width: 112px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .jx-sites-list {
-    overflow: hidden;
-    gap: 0;
-    border: 1px solid color-mix(in srgb, var(--color-text) 6.5%, transparent);
-    border-radius: 22px;
-    background: color-mix(in srgb, var(--color-bg-container) 94%, transparent);
-    box-shadow: 0 12px 34px rgba(42,61,94,.075), 0 1px 2px rgba(15,23,42,.035);
-  }
-
-  .jx-sites-card {
-    padding: 18px 16px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-  }
-
-  .jx-sites-card + .jx-sites-card {
-    border-top: 1px solid color-mix(in srgb, var(--color-text) 7.5%, transparent);
-  }
-
-  .jx-sites-cardTitle {
-    color: var(--color-text);
-    font-size: 17px;
-    font-weight: 650;
-    line-height: 1.4;
-  }
-
-  .jx-sites-cardMeta {
-    color: var(--color-text-tertiary);
-    font-size: 13px;
-  }
-
-  /* 36px 低于触摸热区下限；站点卡片上的「打开 / 复制链接 / 编辑 / 管理 / 删除」
-     是这一页的全部操作，点不中就等于没有。 */
-  .jx-sites-cardActions .ant-btn {
-    min-height: 44px;
-    padding-inline: 14px;
-    border-radius: 12px;
-  }
-}
-
-/* ── 移动端站点预览（应用内打开 + 返回栏） ──────────────────────────────
-   站点是后端直出的独立页面（/site/<slug>/），一旦用 window.open 跳出去，
-   页面上就没有任何回到本应用的入口——部分移动浏览器还会把 _blank 当同标签
-   跳转，用户只剩浏览器后退键可用。这一层把站点套进 iframe，返回入口留在外面。
-   桌面不用它（新标签页本来就回得来）。 */
-.jx-sitePreview {
-  position: fixed;
-  inset: 0;
-  /* 高于侧栏抽屉（1002），否则抽屉会盖住返回栏 */
-  z-index: 1100;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-bg-container);
-}
-
-.jx-sitePreview-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  padding: calc(6px + var(--jx-safe-t, 0px)) max(8px, var(--jx-safe-r, 0px)) 6px max(8px, var(--jx-safe-l, 0px));
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-bg-container);
-}
-
-.jx-sitePreview-back,
-.jx-sitePreview-external {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-secondary);
-  /* 触摸热区下限，与 mobile.css 的 --jx-touch-min 同源 */
-  width: var(--jx-touch-min, 44px);
-  height: var(--jx-touch-min, 44px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  border-radius: 12px;
-  font-size: 16px;
-  cursor: pointer;
-}
-
-.jx-sitePreview-back:active,
-.jx-sitePreview-external:active {
-  background: var(--color-bg-gray);
-}
-
-.jx-sitePreview-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--color-text);
-  font-size: 15px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jx-sitePreview-frame {
-  flex: 1 1 auto;
-  width: 100%;
-  min-height: 0;
-  border: 0;
-  background: var(--color-bg-container);
-}
-
-/* Protocol endpoints open connection details, with the same address styling as sites. */
-.jx-sites-addressButton {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-}
-.jx-sites-cardHead { flex-wrap: wrap; }
-.jx-sites-cardTitle { max-width: 100%; }
-.jx-sites-connection { display: flex; flex-direction: column; gap: var(--space-md); }
-.jx-sites-connection label { display: flex; flex-direction: column; gap: var(--space-sm); }
-@media (min-width: 769px) {
-  .jx-sites-cardActions { max-width: 340px; }
-}
-
-.jx-sites-toolEditor {
-  margin-block: var(--space-md);
-  padding: var(--space-md);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.jx-sites-toolEditorHead { display: flex; justify-content: space-between; width: 100%; }
-
-@media (max-width: 768px) {
-  .jx-sites-cardActions { opacity: 1; justify-content: flex-start; }
-}
-
-/* ── Compact MCP tool editor: hint line instead of an Alert, tighter tool cards ── */
-.jx-sites-toolHint{
-  margin:0 0 4px;
-  color:var(--color-text-secondary);
-  font-size:13px;
-}
-.jx-sites-toolHint .anticon{ color:var(--color-primary); margin-right:4px; }
-.jx-sites-manageModal .jx-sites-toolEditor{
-  margin-block:12px;
-  padding:12px 16px 0;
-}
-.jx-sites-settingsFooter{ display:flex; justify-content:flex-end; }
+/* 还没有站点：直接说要做什么 */
+.jx-sites-first{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:20px;max-width:784px;margin:0 auto;padding:min(260px,26vh) 24px 24px;}
+.jx-sites-first>h1{margin:0 0 8px;font-size:24px;line-height:32px;font-weight:500;}
+.jx-sites-prompt{box-sizing:border-box;display:flex;align-items:flex-end;gap:8px;width:100%;padding:14px 8px 8px;border:1px solid var(--color-control);border-radius:24px;}
+.jx-sites-examples{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;}
+@media (max-width:960px){.jx-sites-detail{padding:12px 16px 0;}.jx-sites-list .jx-row{min-height:44px;}}
+@media (max-width:575px){.jx-sites-submit>.ant-row>.ant-form-item-label{display:none;}}

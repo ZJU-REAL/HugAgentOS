@@ -1,0 +1,17 @@
+/* 密钥、对话链接和调用示例，智能体与项目共用 */
+.jx-apiAccess{container:api-access / inline-size;display:flex;flex-direction:column;gap:8px;min-width:0;}
+.jx-apiAccess>header{display:flex;align-items:center;gap:4px;min-height:28px;}
+.jx-apiAccess h3{flex:1;margin:0;font-size:14px;line-height:20px;font-weight:500;color:var(--color-text);}
+.jx-apiAccess small{font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
+.jx-apiAccess .jx-list{margin:0 -8px;}
+.jx-apiAccess .jx-row{padding:4px 8px;}
+.jx-apiAccess .is-error{color:var(--color-error-text);}
+.jx-apiAccess pre{margin:0;padding:12px;overflow:auto;border-radius:12px;background:var(--color-bg-gray);font-size:12px;line-height:20px;}
+.jx-apiAccess-form,.jx-apiAccess-link{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-apiAccess-form>span{color:var(--color-text-tertiary);}
+.jx-apiAccess-form>.ant-input{flex:1 1 110px;width:auto;min-width:0;}
+.jx-apiAccess-link>span:first-child{flex:1 1 140px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-apiAccess-wide{display:none;}
+.jx-apiAccess-wide>span{margin-left:16px;}
+.jx-row:is(:hover,:focus-within) .jx-apiAccess-used{display:none;}
+@container api-access (min-width:560px){.jx-apiAccess-wide{display:inline;}}

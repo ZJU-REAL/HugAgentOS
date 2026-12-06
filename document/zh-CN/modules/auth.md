@@ -2,7 +2,7 @@
 
 > 最后更新：2026-07-21
 
-HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / Mock SSO / 企业 SSO / 个人 API-Key）、**管理凭证**（`ADMIN_TOKEN` 与 `CONFIG_TOKEN` 两类 Bearer 令牌）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
+HugAgentOS 的认证与权限体系覆盖三条互相独立的链路：**终端用户认证**（本地账号 / Mock SSO / 企业 SSO / 个人 API-Key）、**管理凭证**（`CONFIG_TOKEN` Bearer 令牌与 `can_system_config` 能力位）以及**资源级权限**（团队文件、项目、会话分享的细粒度访问控制）。整套实现集中在 `src/backend/core/auth/`，FastAPI 依赖注入入口在 `src/backend/api/deps.py`。
 
 社区版（CE）以单用户 / 单租户为中心；团队、邀请码、企业 SSO 等组织级能力属**商业版（EE）**，通过路由注册表（`api/routes/v1/__init__.py`）与 License 能力位双重门控，详见 [版本与授权](../editions/overview.md)。
 
@@ -153,19 +153,17 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 
 自助添加的私有 MCP / 技能记录 `owner_user_id` = 当前用户，**仅本人可见可用**（owner 隔离）。
 
-## 管理凭证：ADMIN_TOKEN 与 CONFIG_TOKEN
+## 管理凭证：CONFIG_TOKEN 与 can_system_config
 
-平台有两类互相独立的管理 Bearer 令牌，分别对应 `/admin`（运营管理台）与 `/config`（系统管理台）两个前端入口。依赖实现是 `api/deps.py` 的 `_require_token` 工厂，产出 `require_admin` 与 `require_config`；未配置对应环境变量时直接 503，token 不匹配时 401 并写审计（仅记录「带了 header 但 token 错误」的疑似攻击，不记录裸探测以防审计表被 DoS 放大）。
+平台只有一个后台入口 `/config`，内容管理与系统配置共用同一项权限。依赖实现是 `api/deps.py` 的 `_require_token_or_flag` 工厂，产出 `require_config`，按顺序放行：① `Authorization: Bearer <CONFIG_TOKEN>` 与环境变量一致；② 会话用户拥有 `can_system_config` 能力位（个人 → 角色 → 团队默认 → 系统默认解析，`super_admin` 隐含）；③ 桌面桥接注入的宿主身份拥有同一能力位。环境变量未配置且无会话授权时直接 503，token 不匹配时 401 并写审计（仅记录「带了 header 但 token 错误」的疑似攻击，不记录裸探测以防审计表被 DoS 放大）。
 
 实际门控范围（按各路由文件的依赖逐一核实）：
 
 | 凭证 | 门控的路由组 |
 |---|---|
-| `ADMIN_TOKEN`（`require_admin`） | `admin_skills`（技能管理）、`admin_skill_drafts`（蒸馏草稿审核）、`admin_marketplace`（市场上架审核）、`admin_kb`（公共知识库管理）、`admin_sandbox`（沙盒依赖重建）、`admin_agents`（子智能体）、`content.py` 中的内容块写入（如 `PUT /v1/content/docs/{block_id}`、操作手册上传） |
-| `CONFIG_TOKEN`（`require_config`） | `admin_prompts`（提示词管理）、`admin_mcp_servers`（MCP 管理）、`admin_billing` / `admin_usage_logs`（计费与用量）、`admin_logs` / `admin_chat_history`（调用日志与会话审查）、`config_users` / `config_teams` / `config_invites`（用户 / 团队 / 注册码）、`config_security`（安全管理台）、`config_license`（License）、`config_verify`（令牌校验）、`service_configs`（外部服务配置）、`models.py`（模型管理）、`content.py` 中的页面 / 应用配置写入 |
-| 两者皆可（`require_admin_or_config`） | 提示词快照导入 / 导出（`/v1/content/prompts/export|import`）——CLI 迁移脚本带 `ADMIN_TOKEN`，Config 后台带 `CONFIG_TOKEN` |
+| `CONFIG_TOKEN` 或 `can_system_config`（`require_config`） | 内容管理：`admin_skills`（技能管理）、`admin_skill_drafts`（蒸馏草稿审核）、`admin_marketplace`（市场上架审核）、`admin_kb`（公共知识库管理）、`admin_sandbox`（沙盒依赖重建）、`admin_agents`（子智能体）、`content.py` 中的内容块写入（如 `PUT /v1/content/docs/{block_id}`、操作手册上传）与提示词快照导入 / 导出（`/v1/content/prompts/export|import`）；系统配置：`admin_prompts`（提示词管理）、`admin_mcp_servers`（MCP 管理）、`admin_billing` / `admin_usage_logs`（计费与用量）、`admin_logs` / `admin_chat_history`（调用日志与会话审查）、`config_users` / `config_teams` / `config_invites`（用户 / 团队 / 注册码）、`config_security`（安全管理台）、`config_license`（License）、`config_verify`（令牌校验）、`service_configs`（外部服务配置）、`models.py`（模型管理）、`content.py` 中的页面 / 应用配置写入 |
 
-> 注意命名与凭证并不一一对应：`admin_prompts`、`admin_mcp_servers`、`admin_billing` 等虽以 `admin_` 命名，实际由 `CONFIG_TOKEN` 门控，对应面板也渲染在 `/config` 系统管理台。完整面板划分见 [管理台](admin-console.md)。
+> `admin_*` 路由文件名沿用历史命名，面板均渲染在 `/config` 管理台。完整面板划分见 [管理台](admin-console.md)。
 
 ## 个人 API-Key
 
@@ -192,7 +190,7 @@ Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用�
 
 ## 审计
 
-认证链路的关键事件全部落审计表（`audit_logs`）：登录成功 / 失败（`auth.login.*`）、管理令牌错误尝试（`admin.access_denied` / `config.access_denied`）、团队 / 文件 / super_admin 权限拒绝（`*.access_denied`，含所需权限与实际权限）。审计查询台属商业版 EE，见 [管理台](admin-console.md)。
+认证链路的关键事件全部落审计表（`audit_logs`）：登录成功 / 失败（`auth.login.*`）、管理令牌错误尝试（`config.access_denied`）、团队 / 文件 / super_admin 权限拒绝（`*.access_denied`，含所需权限与实际权限）。审计查询台属商业版 EE，见 [管理台](admin-console.md)。
 
 ## 相关源码
 

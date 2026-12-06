@@ -128,7 +128,6 @@ BOOL_CAPABILITY_DEFAULTS: Dict[str, bool] = {
     # EE account policy for Personal Agent; CE admits existing users when enabled.
     "can_use_personal_agent": False,
     "can_system_config": False,
-    "can_content_manage": False,
     # Security management plugin (security-manager): authorization flag for the agent side
     # to run read-only queries over global audit/invocation logs.
     # The internal_security routes check this; super_admin implicitly enables it.
@@ -213,8 +212,8 @@ ALL_APPS: str = "*"
 
 # Page-level admin permission flags (also members of BOOL_CAPABILITY_DEFAULTS, using the
 # same three-tier resolution).
-# The only difference from feature-module flags: ``super_admin`` implies both are True.
-PAGE_ADMIN_FLAGS: tuple[str, ...] = ("can_system_config", "can_content_manage")
+# The only difference from feature-module flags: ``super_admin`` implies them.
+PAGE_ADMIN_FLAGS: tuple[str, ...] = ("can_system_config",)
 
 # Marker key on a default layer meaning "this layer is authoritative": when present
 # (truthy), resolution uses that layer alone — every boolean flag the layer does not
@@ -239,13 +238,12 @@ def page_admin_flags(
     meta: Optional[Dict[str, Any]],
     caps: Dict[str, Any],
 ) -> Dict[str, bool]:
-    """Get the final effective values of the two page-level admin permissions from resolved capability flags ``caps``.
+    """Get the final effective values of the page-level admin permissions from resolved capability flags ``caps``.
 
-    - ``can_system_config`` → access to the ``/config`` system configuration console
-    - ``can_content_manage`` → access to the ``/admin`` content management console
+    - ``can_system_config`` → access to the ``/config`` console
 
     ``caps`` must be the result of ``resolve_capabilities(meta, team_defaults)``
-    (team defaults already merged in); when ``role == "super_admin"`` both are
+    (team defaults already merged in); when ``role == "super_admin"`` it is
     True. Shared by login/session serialization, reusing caps the caller has
     already computed.
     """

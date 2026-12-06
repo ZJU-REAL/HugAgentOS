@@ -1,19 +1,13 @@
 import { useState } from 'react';
-import {
-  CheckOutlined,
-  CloseOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  MoreOutlined,
-  SyncOutlined,
-} from '@ant-design/icons';
-import { Dropdown } from 'antd';
+import { Button } from 'antd';
+import { CornerDownRight, Pencil, X } from 'lucide-react';
+import { IconButton } from '../ui';
 import type { QueuedChatMessage } from '../../stores/chatStore';
 import { t } from '../../i18n';
 import { chatInvocationMessageProps, hasChatInvocation } from '../../utils/chatInvocation';
-import { UserMarkdownBlock } from './UserMarkdownBlock';
 import { RichTextField } from './RichTextField';
 import { InvocationBadges } from './InvocationBadges';
+import { ComposerStrip, Spinner } from './ComposerStrip';
 
 interface QueuedMessageCardProps {
   queued: QueuedChatMessage;
@@ -24,132 +18,36 @@ interface QueuedMessageCardProps {
   onEdit: (content: string) => void;
 }
 
-export function QueuedMessageCard({
-  queued,
-  running,
-  canSteer,
-  onSteer,
-  onDelete,
-  onEdit,
-}: QueuedMessageCardProps) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(queued.content);
-
-  const saveEdit = () => {
-    const next = draft.trim();
+/** 说完就排着：移上去能现在就发、改、取消。 */
+export function QueuedMessageCard({ queued, running, canSteer, onSteer, onDelete, onEdit }: QueuedMessageCardProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = () => {
+    const next = draft?.trim();
     if (!next) return;
     onEdit(next);
-    setEditing(false);
+    setDraft(null);
   };
-
-  const waitsForNextTurn = running && hasChatInvocation(queued.invocation);
-  let steerLabel = waitsForNextTurn ? t('本轮结束后发送') : t('立即开始');
-  if (queued.status === 'steering') steerLabel = t('正在插入…');
-  if (queued.status === 'applied') steerLabel = t('已发送，正在调整…');
-  const steerDisabled = queued.status !== 'queued' || (running && !canSteer);
-  const steerTitle = running && !canSteer
-    ? t('带附件、技能、连接器、插件或智能体的消息将在当前任务结束后发送')
-    : running
-      ? t('中止正在执行的工具，立即发送给模型')
-      : t('立即开始');
-  const invocation = queued.invocation;
-
-  return (
-    <div className={`jx-queuedMessage jx-queuedMessage--${queued.status}`}>
-      <div className="jx-queuedMessage-main">
-        <span className="jx-queuedMessage-indicator" aria-hidden="true">↳</span>
-        {editing ? (
-          <RichTextField className="jx-queuedMessage-editor" label={t('编辑消息')}
-            value={draft} onChange={setDraft} onSubmit={saveEdit}
-            onCancel={() => { setDraft(queued.content); setEditing(false); }} />
-
-        ) : (
-          <div className="jx-queuedMessage-body">
-            <InvocationBadges
-              {...chatInvocationMessageProps(invocation ?? {})}
-              className="jx-queuedMessage-badges"
-            />
-            <UserMarkdownBlock className="jx-queuedMessage-content jx-md" text={queued.content} />
-          </div>
-        )}
-      </div>
-      <div className="jx-queuedMessage-actions">
-        {editing ? (
-          <>
-            <button
-              type="button"
-              className="jx-queuedMessage-iconBtn"
-              onClick={saveEdit}
-              disabled={!draft.trim()}
-              aria-label={t('保存修改')}
-            >
-              <CheckOutlined />
-            </button>
-            <button
-              type="button"
-              className="jx-queuedMessage-iconBtn"
-              onClick={() => {
-                setDraft(queued.content);
-                setEditing(false);
-              }}
-              aria-label={t('取消编辑')}
-            >
-              <CloseOutlined />
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="jx-queuedMessage-steer"
-              onClick={onSteer}
-              disabled={steerDisabled}
-              title={steerTitle}
-            >
-              {queued.status === 'steering' && <SyncOutlined spin />}
-              {queued.status === 'applied' && <CheckOutlined />}
-              <span>{steerLabel}</span>
-            </button>
-            {queued.status !== 'applied' && (
-              <button
-                type="button"
-                className="jx-queuedMessage-iconBtn"
-                onClick={onDelete}
-                aria-label={t('删除待发送消息')}
-                title={t('删除')}
-              >
-                <DeleteOutlined />
-              </button>
-            )}
-            <Dropdown
-              trigger={['click']}
-              placement="topRight"
-              menu={{
-                items: [
-                  {
-                    key: 'edit',
-                    icon: <EditOutlined />,
-                    label: t('编辑消息'),
-                    disabled: queued.status !== 'queued',
-                    onClick: () => {
-                      setDraft(queued.content);
-                      setEditing(true);
-                    },
-                  },
-                ],
-              }}
-            >
-              <button
-                type="button"
-                className="jx-queuedMessage-iconBtn"
-                aria-label={t('更多操作')}
-              >
-                <MoreOutlined />
-              </button>
-            </Dropdown>
-          </>
-        )}
-      </div>
-    </div>
-  );
+  if (draft !== null) {
+    return <div className="jx-strip jx-queueEdit">
+      <CornerDownRight />
+      <RichTextField className="jx-queuedMessage-editor" label={t('编辑消息')} value={draft} onChange={setDraft}
+        onSubmit={save} onCancel={() => setDraft(null)} />
+      <Button type="text" size="small" onClick={() => setDraft(null)}>{t('取消')}</Button>
+      <Button type="primary" size="small" disabled={!draft.trim()} onClick={save}>{t('保存')}</Button>
+    </div>;
+  }
+  const waiting = running && (!canSteer || hasChatInvocation(queued.invocation));
+  const idle = queued.status === 'queued';
+  return <div className="jx-queuedMessage jx-revealHost">
+    <ComposerStrip revealActions
+      icon={idle ? <CornerDownRight /> : <Spinner />}
+      title={<><InvocationBadges {...chatInvocationMessageProps(queued.invocation ?? {})} /><span title={queued.content}>{queued.content}</span></>}
+      detail={!idle ? (queued.status === 'steering' ? t('正在插入') : t('正在继续执行')) : waiting ? t('本轮结束后发送') : undefined}
+      actions={queued.status !== 'applied' && <>
+        {idle && !waiting && <Button size="small" onClick={onSteer}
+          title={running ? t('中止正在执行的工具，立即发送给模型') : undefined}>{t('立即发送')}</Button>}
+        {idle && <IconButton label={t('编辑消息')} icon={<Pencil />} onClick={() => setDraft(queued.content)} />}
+        <IconButton label={t('删除待发送消息')} icon={<X />} onClick={onDelete} />
+      </>} />
+  </div>;
 }

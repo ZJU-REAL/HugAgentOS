@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
 import { Popover } from 'antd';
 import type { ChatMessage } from '../../types';
 import { t } from '../../i18n';
-import { buildConversationTurns } from '../../utils/conversationNavigation';
+import { reuseConversationTurns, type ConversationTurn } from '../../utils/conversationNavigation';
 import { flashElement } from '../../utils/scroll';
 import '../../styles/conversationNavigation.css';
 
@@ -15,7 +15,15 @@ interface ConversationNavigationProps {
 
 /** Mounted per chat so preview/focus state cannot leak to another conversation. */
 export function ConversationNavigation({ messages, chatListRef, hidden = false }: ConversationNavigationProps) {
-  const turns = useMemo(() => buildConversationTurns(messages), [messages]);
+  // `messages` changes on every streaming commit; keep the turn array (and each
+  // turn object) stable unless a title/preview actually changed, so the memoized
+  // rail items below skip re-rendering.
+  const [derived, setDerived] = useState(() => ({ messages, turns: reuseConversationTurns(null, messages) }));
+  let turns = derived.turns;
+  if (derived.messages !== messages) {
+    turns = reuseConversationTurns(derived.turns, messages);
+    setDerived({ messages, turns });
+  }
   const anchors = turns.map((turn) => turn.uid).join(',');
   const [activeUid, setActiveUid] = useState<string | null>(null);
   const [previewUid, setPreviewUid] = useState<string | null>(null);
@@ -87,7 +95,7 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
     else if (buttonRect.bottom > railRect.bottom) rail.scrollTop += buttonRect.bottom - railRect.bottom;
   }, [activeUid, anchors]);
 
-  const navigate = (uid: string) => {
+  const navigate = useCallback((uid: string) => {
     const list = chatListRef.current;
     const scroller = list?.closest<HTMLElement>('.jx-chatViewport');
     const target = list?.querySelector<HTMLElement>(`[data-message-uid="${uid}"]`);
@@ -100,7 +108,7 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
     flashElement(target);
-  };
+  }, [chatListRef]);
 
   if (hidden || !turns.length || !position || position.height < 44) return null;
 
@@ -127,40 +135,63 @@ export function ConversationNavigation({ messages, chatListRef, hidden = false }
         }
       }}
     >
-      {turns.map((turn, index) => {
-        const title = turn.title || t('第 {n} 轮对话', { n: index + 1 });
-        return (
-          <Popover
-            key={turn.uid}
-            placement="right"
-            trigger={['hover', 'focus']}
-            open={previewUid === turn.uid}
-            onOpenChange={(open) => setPreviewUid((current) => open ? turn.uid : current === turn.uid ? null : current)}
-            arrow={false}
-            mouseEnterDelay={0.12}
-            classNames={{ root: 'jx-conversationNav-popover' }}
-            content={(
-              <div className="jx-conversationNav-preview">
-                <div className="jx-conversationNav-title">{title}</div>
-                <div className="jx-conversationNav-summary">
-                  {turn.preview || t('暂无回复')}
-                </div>
-              </div>
-            )}
-          >
-            <button
-              type="button"
-              className="jx-conversationNav-button"
-              aria-label={t('跳转到：{title}', { title })}
-              aria-current={activeUid === turn.uid ? 'location' : undefined}
-              onClick={() => navigate(turn.uid)}
-            >
-              <span className="jx-conversationNav-mark" aria-hidden="true" />
-            </button>
-          </Popover>
-        );
-      })}
+      {turns.map((turn, index) => (
+        <ConversationNavItem
+          key={turn.uid}
+          turn={turn}
+          index={index}
+          active={activeUid === turn.uid}
+          previewOpen={previewUid === turn.uid}
+          setPreviewUid={setPreviewUid}
+          navigate={navigate}
+        />
+      ))}
     </nav>,
     document.body,
   );
 }
+
+interface ConversationNavItemProps {
+  turn: ConversationTurn;
+  index: number;
+  active: boolean;
+  previewOpen: boolean;
+  setPreviewUid: Dispatch<SetStateAction<string | null>>;
+  navigate: (uid: string) => void;
+}
+
+/** Memoized so a scroll step or streaming commit re-renders only the items whose state changed. */
+const ConversationNavItem = memo(function ConversationNavItem({
+  turn, index, active, previewOpen, setPreviewUid, navigate,
+}: ConversationNavItemProps) {
+  const title = turn.title || t('第 {n} 轮对话', { n: index + 1 });
+  return (
+    <Popover
+      placement="right"
+      trigger={['hover', 'focus']}
+      open={previewOpen}
+      onOpenChange={(open) => setPreviewUid((current) => open ? turn.uid : current === turn.uid ? null : current)}
+      arrow={false}
+      mouseEnterDelay={0.12}
+      classNames={{ root: 'jx-conversationNav-popover' }}
+      content={(
+        <div className="jx-conversationNav-preview">
+          <div className="jx-conversationNav-title">{title}</div>
+          <div className="jx-conversationNav-summary">
+            {turn.preview || t('暂无回复')}
+          </div>
+        </div>
+      )}
+    >
+      <button
+        type="button"
+        className="jx-conversationNav-button"
+        aria-label={t('跳转到：{title}', { title })}
+        aria-current={active ? 'location' : undefined}
+        onClick={() => navigate(turn.uid)}
+      >
+        <span className="jx-conversationNav-mark" aria-hidden="true" />
+      </button>
+    </Popover>
+  );
+});

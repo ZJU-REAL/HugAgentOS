@@ -138,7 +138,7 @@ try {
     } else if (scenario === 'slow') {
       assert.equal(queries.length, 0, 'rendering does not enumerate applications');
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name: '正在读取关联应用…'}).waitFor();
+      await page.getByRole('menuitem', {name: '正在获取应用列表'}).waitFor();
       assert.equal(queries.length, 1, 'discovery is now pending');
       const start = performance.now();
       assert.equal(await main.isEnabled(), true, 'default open must not wait for application discovery');
@@ -199,19 +199,19 @@ try {
       await card.getByRole('status').filter({hasText:'已打开文件'}).waitFor();
       assert.equal(opened.at(-1).application, 'app-59');
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name: 'Editor 0（默认）', exact: true}).waitFor();
+      await page.getByRole('menuitem', {name: /^Editor 0/}).waitFor();
       assert.equal(queries.length, 1, 'reopening the same menu reuses its result');
       await page.keyboard.press('Escape');
       await card.getByRole('button', {name: '打开所在文件夹', exact: true}).click();
       assert.equal(opened.at(-1).action, 'reveal');
     } else if (scenario === 'failure') {
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name: '重新读取关联应用'}).click();
+      await page.getByRole('menuitem', {name: '刷新应用列表'}).click();
       await page.getByRole('menuitem', {name: 'Editor 1', exact: true}).waitFor();
       assert.equal(queries.length, 2);
     } else if (scenario === 'empty') {
       await card.getByRole('button', {name: '打开选项', exact: true}).click();
-      await page.getByRole('menuitem', {name:'正在读取关联应用…'}).waitFor({state:'hidden'});
+      await page.getByRole('menuitem', {name:'正在获取应用列表'}).waitFor({state:'hidden'});
       assert.equal(iconQueries.length, 0, 'Empty application choices do not trigger icon work');
       assert.equal(await page.locator('.ant-dropdown-menu-item-divider').count(), 0,
         'A folder-only menu does not contain a trailing divider');

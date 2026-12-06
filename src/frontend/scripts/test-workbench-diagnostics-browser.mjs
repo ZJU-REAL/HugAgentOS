@@ -14,7 +14,6 @@ await mkdir(assets,{recursive:true});
 await build({stdin:{contents:`
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
-import {DiagnosticsPanel} from './src/workbench/DiagnosticsPanel';
 import {DiagnosticFailure} from './src/workbench/DiagnosticFailure';
 import {apiRequest} from './src/api';
 function Fixture(){
@@ -22,7 +21,7 @@ function Fixture(){
  const [attempts,setAttempts]=useState(0);
  async function open(){setAttempts(n=>n+1);try{await apiRequest('/v1/workbench/applications/external:absent/launch',{method:'POST',body:'{}'});}catch(e){setError(e);}}
  return <><button onClick={open}>Launch missing app</button><output aria-label="Attempts">{attempts}</output>
- {error && <DiagnosticFailure error={error} onRetry={open}/>}<DiagnosticsPanel token="wb19-http-config"/></>;
+ {error && <DiagnosticFailure error={error} onRetry={open}/>}</>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `,resolveDir:process.cwd(),loader:'tsx'},outfile:resolve(assets,'fixture.js'),
@@ -55,18 +54,15 @@ try {
  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),id);
  await page.getByRole('button',{name:'重试',exact:true}).click();
  await page.getByLabel('Attempts').filter({hasText:'2'}).waitFor();
- const panel=page.getByRole('region',{name:'应用诊断',exact:true});
- await panel.getByRole('button',{name:'刷新',exact:true}).click();
- await panel.getByText(id,{exact:true}).waitFor();
- await panel.getByLabel('用于权限检查的用户 ID').fill('wb19-http');
- await panel.getByRole('button',{name:'检查权限',exact:true}).click();
- await panel.getByText(/authorized/).first().waitFor();
- await panel.getByLabel('外部应用声明预检查（JSON）').fill(JSON.stringify({
- schemaVersion:'1.0.0',id:'valid_preview',title:'Preview',
- target:{kind:'external',mode:'browser',url:'https://reports.example.org'}}));
- await panel.getByRole('button',{name:'校验但不保存',exact:true}).click();
- await panel.getByText('配置有效。未保存任何变更。',{exact:true}).waitFor();
  const headers={'Authorization':'Bearer wb19-http-config','Content-Type':'application/json'};
+ const diagnostics=origin+'/api/v1/workbench/admin/diagnostics';
+ const report=(await(await fetch(diagnostics,{headers})).json()).data;
+ assert.ok(report.recent.some(receipt=>receipt.diagnosticId===id),'the failure the user saw is in the administrator report');
+ const access=(await(await fetch(diagnostics+'?user_id=wb19-http',{headers})).json()).data;
+ assert.ok(access.applications.some(item=>/authorized/.test(item.permissionStatus)));
+ const preview=await fetch(diagnostics+'/preview',{method:'POST',headers,body:JSON.stringify({declaration:{
+  schemaVersion:'1.0.0',id:'valid_preview',title:'Preview',target:{kind:'external',mode:'browser',url:'https://reports.example.org'}}})});
+ assert.equal(preview.status,200);
  const result=await fetch(origin+'/api/v1/workbench/admin/external-applications',{headers});
  assert.equal((await result.json()).data.items.length,0);
  assert.deepEqual(errors,[]);

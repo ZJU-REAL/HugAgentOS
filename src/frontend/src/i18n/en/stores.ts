@@ -13,13 +13,8 @@ export const STORES_DICT: Record<string, string> = {
   '已清除所有记忆': 'All memories cleared',
   '清除记忆失败': 'Failed to clear memories',
 
-  // automationChatStore / mySpaceStore / history — automation display
-
   // mySpaceStore — error
   '当前作用域不支持上传': 'Upload is not supported in the current scope',
-
-
-  // projectStore — error
 
   // pageConfigStore — builtin app names and descriptions
   '描述复杂任务，AI 自动分解为多步骤并逐步执行，适用于数据分析、报告生成、政策解读等场景':
@@ -29,10 +24,6 @@ export const STORES_DICT: Record<string, string> = {
   // homepage shortcut labels / capability cards
   '知识检索': 'Knowledge Search',
   '数据分析': 'Data Analysis',
-  // default app config
-  '企业调研': 'Company Research',
-
-  // chatStore — default chat title
 
   // constants — tool name overrides
   '读取文件': 'Read File',
@@ -42,14 +33,8 @@ export const STORES_DICT: Record<string, string> = {
   // roles — display labels
   '无权限': 'No Access',
 
-  // confirmDelete
-  '确定要删除{kind}「{name}」吗？此操作不可撤销。': 'Are you sure you want to delete {kind}"{name}"? This action cannot be undone.',
-
   // export
   '（该对话暂无消息）': '(No messages in this chat)',
   '助手': 'Assistant',
 
-  // fileParser
-
-  // citations
 };

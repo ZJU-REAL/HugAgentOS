@@ -1,40 +1,30 @@
 import { useState } from 'react';
-import { Alert, Segmented } from 'antd';
+import { LoaderCircle } from 'lucide-react';
 import type { RequestTarget } from '../../api';
+import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { DingTalkConnect } from '../settings/DingTalkConnect';
-import { LarkConnect } from '../settings/LarkConnect';
 import { EmailConnect } from '../settings/EmailConnect';
+import { LarkConnect } from '../settings/LarkConnect';
 import { YidaConnect } from '../settings/YidaConnect';
 import { LarkAppInitCard } from './LarkAppInitCard';
-import { t } from '../../i18n';
+import { LocationNote, LocationSwitch } from '../desktop/hybrid/LocationSwitch';
 
-const panels = { dingtalk: DingTalkConnect, lark: LarkConnect, email: EmailConnect, yida: YidaConnect };
+const PANELS = { dingtalk: DingTalkConnect, lark: LarkConnect, email: EmailConnect, yida: YidaConnect };
 
+/** 插件要用的账号。桌面双模式下本机和云端各连各的。 */
 export function PluginAccountConnection({ connection }: { connection: string }) {
   const { isDesktop, provisionMode, localReady } = useDeploymentModeStore();
   const dual = isDesktop && provisionMode === 'dual';
-  const localOnly = isDesktop && provisionMode === 'local_only';
   const [selected, setSelected] = useState<RequestTarget>('local');
-  const target: RequestTarget = dual ? selected : localOnly ? 'local' : 'cloud';
-  const Panel = panels[connection as keyof typeof panels];
+  const target: RequestTarget = dual ? selected : isDesktop && provisionMode === 'local_only' ? 'local' : 'cloud';
+  const Panel = PANELS[connection as keyof typeof PANELS];
   if (!Panel) return null;
-
-  return <div style={{ marginTop: 12 }}>
-    <h4 className="jx-sectionTitle">{t('账号连接')}</h4>
-    {dual && <Segmented
-      aria-label={t('账号连接位置')} value={target}
-      onChange={(value) => setSelected(value as RequestTarget)}
-      options={[{ label: t('本机'), value: 'local' }, { label: t('云端'), value: 'cloud' }]}
-      style={{ marginBottom: 12 }}
-    />}
-    <div className="jx-settings-card">
-      {dual && target === 'local' && !localReady
-        ? <Alert type="info" showIcon title={t('本机服务尚未就绪，请稍候重试。')} />
-        : <div key={target}>
-          {connection === 'lark' && <LarkAppInitCard target={target} />}
-          <Panel target={target} />
-        </div>}
-    </div>
-  </div>;
+  return <>
+    {dual && <div><LocationSwitch label={t('账号连接位置')} value={target} onChange={setSelected} /></div>}
+    {dual && target === 'local' && !localReady ? <LocationNote><LoaderCircle className="jx-spin" />{t('本机服务正在启动，请稍候')}</LocationNote> : <div key={target}>
+      {connection === 'lark' && <LarkAppInitCard target={target} />}
+      <Panel target={target} />
+    </div>}
+  </>;
 }

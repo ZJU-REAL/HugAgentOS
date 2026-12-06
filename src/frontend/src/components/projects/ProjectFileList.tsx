@@ -1,9 +1,11 @@
-import { memo, useMemo, useState } from 'react';
-import { Button, Tree } from 'antd';
-import { DeleteOutlined, EyeOutlined, FolderOutlined } from '@ant-design/icons';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { Tree } from 'antd';
+import { ChevronRight, Eye, Trash2 } from 'lucide-react';
 import type { DataNode } from 'antd/es/tree';
 import type { ProjectFileItem } from '../../types';
 import { t } from '../../i18n';
+import { formatDayLabel } from '../../utils/listTime';
+import { FileGlyph, IconButton } from '../ui';
 import { fmtBytes, leafName } from './projectFileDisplay';
 
 interface FileNode extends DataNode {
@@ -15,13 +17,17 @@ interface FileNode extends DataNode {
 interface Props {
   files: ProjectFileItem[];
   canEdit: boolean;
+  /** 搜索时直接展开所有文件夹 */
+  expandAll?: boolean;
   onPreview: (file: ProjectFileItem) => void;
   onDelete: (file: ProjectFileItem) => void;
   onDeleteFolder: (name: string) => void;
 }
 
+const viewportHeight = () => Math.max(240, window.innerHeight - 120);
+
 /** Mount controls only for viewport rows, even when one folder has thousands of files. */
-export default memo(function ProjectFileList({ files, canEdit, onPreview, onDelete, onDeleteFolder }: Props) {
+export default memo(function ProjectFileList({ files, canEdit, expandAll, onPreview, onDelete, onDeleteFolder }: Props) {
   const treeData = useMemo(() => {
     const folders = new Map<string, FileNode>();
     const roots: FileNode[] = [];
@@ -49,68 +55,48 @@ export default memo(function ProjectFileList({ files, canEdit, onPreview, onDele
   }, [files]);
 
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
+  const folderKeys = useMemo(() => {
+    const keys: React.Key[] = [];
+    const visit = (nodes: FileNode[]) => nodes.forEach(node => { if (!node.file) { keys.push(node.key); visit(node.children!); } });
+    if (expandAll) visit(treeData);
+    return keys;
+  }, [treeData, expandAll]);
+  useEffect(() => { if (expandAll) setExpandedKeys(folderKeys); }, [expandAll, folderKeys]);
+  // 列表占满资料栏；虚拟滚动需要一个确定的高度。
+  const [height, setHeight] = useState(viewportHeight);
+  useEffect(() => {
+    const update = () => setHeight(viewportHeight());
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
-  return (
-    <Tree<FileNode>
-      className="jx-projectRail-fileTree"
-      treeData={treeData}
-      height={320}
-      itemHeight={38}
-      switcherIcon={null}
-      virtual
-      blockNode
-      selectable={false}
-      expandedKeys={expandedKeys}
-      onExpand={setExpandedKeys}
-      onClick={(_, node) => {
-        if (node.file) return;
-        setExpandedKeys(previous => previous.includes(node.key)
-          ? previous.filter(key => key !== node.key)
-          : [...previous, node.key]);
-      }}
-      titleRender={(node) => {
-        const file = node.file;
-        if (!file) return (
-          <span className="jx-projectRail-groupHeader"
-            onFocus={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}>
-            <FolderOutlined />
-            <span className="jx-projectRail-groupName" title={String(node.title)}>{node.title as string}</span>
-            <span className="jx-projectRail-groupCount">{node.fileCount}</span>
-            {canEdit && (
-              <span className="jx-projectRail-rowActions">
-                <Button type="text" size="small" icon={<DeleteOutlined />} title={t('删除文件夹')}
-                  aria-label={t('删除文件夹')}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onDeleteFolder(node.folderPath!);
-                  }} />
-              </span>
-            )}
-          </span>
-        );
-        return (
-          // Inner buttons own focus and keyboard input. Letting those events reach
-          // Tree activates its first row and scrolls the file away before click.
-          <div className="jx-projectRail-fileItem"
-            onFocus={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}>
-            <button type="button" className="jx-projectRail-fileInfo jx-projectRail-filePreview"
-              onClick={() => onPreview(file)} title={file.name}>
-              <span className="jx-projectRail-fileName">{leafName(file)}</span>
-              <span className="jx-projectRail-fileMeta">{fmtBytes(file.size_bytes || 0)}</span>
-            </button>
-            <span className="jx-projectRail-rowActions">
-              <Button type="text" size="small" icon={<EyeOutlined />} title={t('预览')} aria-label={t('预览')}
-                onClick={() => onPreview(file)} />
-              {canEdit && (
-                <Button type="text" size="small" icon={<DeleteOutlined />} title={t('删除')} aria-label={t('删除')}
-                  onClick={() => onDelete(file)} />
-              )}
-            </span>
-          </div>
-        );
-      }}
-    />
-  );
+  return <Tree<FileNode> className="jx-projectFiles-tree" treeData={treeData} height={height} itemHeight={36} switcherIcon={null}
+    virtual blockNode selectable={false} expandedKeys={expandedKeys} onExpand={setExpandedKeys}
+    onClick={(_, node) => {
+      if (node.file) return;
+      setExpandedKeys(previous => previous.includes(node.key) ? previous.filter(key => key !== node.key) : [...previous, node.key]);
+    }}
+    titleRender={node => {
+      const file = node.file;
+      // 行内按钮自己接管焦点和键盘：事件冒到 Tree 会激活第一行，把目标滚走。
+      const guard = { onFocus: (event: React.FocusEvent) => event.stopPropagation(), onKeyDown: (event: React.KeyboardEvent) => event.stopPropagation() };
+      if (!file) return <span className="jx-projectFiles-row jx-revealHost is-folder" {...guard}>
+        <ChevronRight aria-hidden="true" className={expandedKeys.includes(node.key) ? 'is-open' : ''} />
+        <span className="jx-projectFiles-name" title={String(node.title)}>{node.title as string}</span>
+        <span className="jx-projectFiles-meta">{t('{n} 个', { n: node.fileCount! })}</span>
+        {canEdit && <span className="jx-projectFiles-actions jx-revealSwap">{/* layout-ok: one icon button */}
+          <IconButton label={t('删除文件夹')} icon={<Trash2 />} onClick={event => { event.stopPropagation(); onDeleteFolder(node.folderPath!); }} />
+        </span>}
+      </span>;
+      return <span className="jx-projectFiles-row jx-revealHost" {...guard}>
+        <button type="button" className="jx-projectFiles-open" onClick={() => onPreview(file)} title={file.name}>
+          <FileGlyph name={file.name} /><span className="jx-projectFiles-name">{leafName(file)}</span>
+        </button>
+        <span className="jx-projectFiles-meta"><time className="jx-revealHide">{formatDayLabel(file.created_at)}</time><span className="jx-revealSwap">{fmtBytes(file.size_bytes || 0)}</span></span>
+        <span className="jx-projectFiles-actions jx-revealSwap">{/* layout-ok: two icon buttons */}
+          <IconButton label={t('预览')} icon={<Eye />} onClick={() => onPreview(file)} />
+          {canEdit && <IconButton label={t('删除')} icon={<Trash2 />} onClick={() => onDelete(file)} />}
+        </span>
+      </span>;
+    }} />;
 });

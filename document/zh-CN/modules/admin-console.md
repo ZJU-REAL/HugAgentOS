@@ -2,22 +2,23 @@
 
 > 最后更新：2026-08-25
 
-HugAgentOS 提供**两个相互独立的管理入口**，分别面向内容运营和系统管理两类角色：
+HugAgentOS 只有**一个管理入口** `/config`，同时承载内容运营（功能更新、问题处置、技能、知识库、子智能体等「给用户看什么 / 用什么」）与系统管理（模型 / MCP / 提示词配置、用户与权限、监控计费、安全审计、License）：
 
-| 入口 | 前端 | 凭证 | 定位 |
-|---|---|---|---|
-| `/admin` 运营管理台 | `src/frontend/src/AdminApp.tsx` | `ADMIN_TOKEN` | 面向内容运营：功能更新、问题处置、技能、知识库、子智能体等「给用户看什么 / 用什么」 |
-| `/config` 系统管理台 | `src/frontend/src/ConfigApp.tsx` | `CONFIG_TOKEN` | 面向系统管理员：模型 / MCP / 提示词配置、用户与权限、监控计费、安全审计、License |
+| 入口 | 前端 | 凭证 |
+|---|---|---|
+| `/config` 管理台 | `src/frontend/src/ConfigApp.tsx` | `CONFIG_TOKEN`，或拥有 `can_system_config` 能力的登录用户（`super_admin` 隐含） |
 
-入口分流在 `src/frontend/src/main.tsx`：按 `window.location.pathname` 前缀渲染 `AdminApp`（`/admin`）、`ConfigApp`（`/config`）、`ApiDocApp`（`/api-docs`）或主应用。两台之间有互跳按钮（`/admin` 顶栏「系统配置」→ `/config`；`/config` 顶栏「内容管理」→ `/admin`）。两类令牌的鉴权机制见 [认证与权限](auth.md)。
+入口分流在 `src/frontend/src/main.tsx`：按 `window.location.pathname` 前缀渲染 `ConfigApp`（`/config`）、`ApiDocApp`（`/api-docs`）或主应用。后端所有管理路由统一使用 `require_config` 鉴权，机制见 [认证与权限](auth.md)。
+
+> 升级说明：原 `/admin` 运营管理台、`ADMIN_TOKEN` 与 `can_content_manage` 能力位已移除。数据库迁移会把已有的 `can_content_manage` 授权（用户、角色、团队）转为 `can_system_config`；未设置 `EMAIL_SECRET_KEY` 的部署需在升级前处理加密密钥，见 [环境变量](../deployment/environment-variables.md)。
 
 后端管理路由的 CE/EE 归属以 `src/backend/api/routes/v1/__init__.py` 与 `src/backend/edition_ee/routes/registry.py` 组成的注册表为唯一真源：CE 派生树**物理不包含** EE 路由文件（第一道防线），EE 部署再按 License 能力位（`content_admin` / `billing` / `audit` / `multi_tenancy` / `system_config`）做二次守卫（第二道防线，`edition_ee/licensing/deps.py::requires_feature`）。下文逐组标注。
 
-## /admin 运营管理台
+## 内容运营面板
 
-`AdminApp.tsx` 以 Tabs 组织十一个面板（组件在 `src/frontend/src/components/admin/`）：
+内容运营相关的十一个面板（组件在 `src/frontend/src/components/admin/`）：
 
-| Tab | 组件 | 后端路由 |
+| 面板 | 组件 | 后端路由 |
 |---|---|---|
 | 功能更新 | `UpdatesEditor` | `content.py`（`docs_updates` 内容块） |
 | 问题处置 | `FeedbackManager` | `edition_ee/routes/feedbacks.py`、`admin_feedbacks.py` |
@@ -30,7 +31,7 @@ HugAgentOS 提供**两个相互独立的管理入口**，分别面向内容运�
 | 子智能体 | `AdminAgentManager` | `admin_agents.py` |
 | 操作手册 | `ManualEditor` | `content.py`（manual PDF 上传） |
 
-## /config 系统管理台
+## 系统配置面板
 
 `ConfigApp.tsx` 以左侧 Menu 组织五组面板（组件在 `src/frontend/src/components/config/` 与复用的 `components/admin/`）：
 
@@ -42,7 +43,7 @@ HugAgentOS 提供**两个相互独立的管理入口**，分别面向内容运�
 | 安全管理 | 沙盒管理 / 审计日志 / 系统健康 | `config_security.py` |
 | 授权管理 | License | `config_license.py` |
 
-> 命名提示：`admin_prompts`、`admin_mcp_servers`、`admin_billing` 等路由文件虽以 `admin_` 命名，但鉴权依赖是 `require_config`（`CONFIG_TOKEN`），对应面板渲染在 `/config`——文件名前缀不代表凭证归属。
+> 命名提示：`admin_prompts`、`admin_mcp_servers`、`admin_billing` 等路由文件虽以 `admin_` 命名，鉴权依赖与其他管理路由一样都是 `require_config`，对应面板渲染在 `/config`——文件名前缀只是历史命名。
 
 「页面配置」还负责首页首屏内容：欢迎主标题与副标题可编辑；可启停透明底品牌图标并指定图片地址；可启停建议问题、按行维护问题池（前台每次展示 3 条并支持「换一批」）。首页默认采用暖灰白背景和现代中文无衬线字体栈。首页快捷卡的后台配置已下线，首屏的场景引导统一由建议问题承担；插件仍可通过 `ui.contributes.shortcuts` 贡献首页入口，随插件安装出现、卸载消失。
 
@@ -67,13 +68,13 @@ python -c "import asyncio; from core.chat.home_suggestions import generate_for_u
 
 ### 技能管理（admin_skills / admin_skill_drafts）（商业版 EE：content_admin）
 
-`/v1/admin/skills`（`api/routes/v1/admin_skills.py`，`ADMIN_TOKEN`）：技能全生命周期管理——CRUD、zip 上传、启停、排序、图标、依赖扫描与编辑、技能内单文件读写删、复刻内置技能、导入 / 导出。技能存于 `admin_skills` 表，技能体系详见 [Agent 技能](agent-skills.md)。
+`/v1/admin/skills`（`api/routes/v1/admin_skills.py`，`CONFIG_TOKEN`）：技能全生命周期管理——CRUD、zip 上传、启停、排序、图标、依赖扫描与编辑、技能内单文件读写删、复刻内置技能、导入 / 导出。技能存于 `admin_skills` 表，技能体系详见 [Agent 技能](agent-skills.md)。
 
-`/v1/admin/skill-drafts`（`features/distillation/api/admin_skill_drafts.py`，`ADMIN_TOKEN`）：自动蒸馏出的技能草稿审核——列表 / 计数 / 详情、先编辑后通过（approve）、驳回（reject）、删除，以及手动触发每日蒸馏扫描。
+`/v1/admin/skill-drafts`（`features/distillation/api/admin_skill_drafts.py`，`CONFIG_TOKEN`）：自动蒸馏出的技能草稿审核——列表 / 计数 / 详情、先编辑后通过（approve）、驳回（reject）、删除，以及手动触发每日蒸馏扫描。
 
 ### 市场审核（admin_marketplace）（商业版 EE：content_admin）
 
-`/v1/admin/marketplace`（`features/marketplace/api/admin_marketplace.py`，`ADMIN_TOKEN`）：两件事——
+`/v1/admin/marketplace`（`features/marketplace/api/admin_marketplace.py`，`CONFIG_TOKEN`）：两件事——
 
 1. **安装市场技能为全局技能**：浏览市场列表（标注「是否已全局安装」）、安装后 owner 为空、全员可用，可继续在「技能管理」编辑。
 2. **审核用户上架申请**：申请列表（按 status 过滤）、详情（含 SKILL.md 预览）、通过（上架，全员可装）、驳回 / 下架。
@@ -82,7 +83,7 @@ python -c "import asyncio; from core.chat.home_suggestions import generate_for_u
 
 登录用户可从左下角 `?` 菜单的「问题反馈」打开表单，提交类型、严重度、标题、详细描述及最多 8 张截图；支持选择、拖入与粘贴图片。用户端点为 `/v1/feedbacks`，截图在提交前可移除，提交后作为反馈证据保留。
 
-`/admin` 的「问题处置」通过 `/v1/admin/feedbacks` 提供分页筛选、详情查看、驳回、审核通过和失败重试。管理员先绑定 `owner/repository` 与具备 Issues 写权限的 GitHub Fine-grained PAT；令牌只保存在服务端，读取时仅返回脱敏提示。审核通过后，系统按“问题描述 / 反馈信息 / 截图”标准结构创建 GitHub Issue，并在反馈记录中保存仓库、Issue 编号和链接；远端失败时保留 `approved + failed` 状态供重试，幂等标记用于避免超时重试产生重复 Issue。
+`/config` 的「问题处置」通过 `/v1/admin/feedbacks` 提供分页筛选、详情查看、驳回、审核通过和失败重试。管理员先绑定 `owner/repository` 与具备 Issues 写权限的 GitHub Fine-grained PAT；令牌只保存在服务端，读取时仅返回脱敏提示。审核通过后，系统按“问题描述 / 反馈信息 / 截图”标准结构创建 GitHub Issue，并在反馈记录中保存仓库、Issue 编号和链接；远端失败时保留 `approved + failed` 状态供重试，幂等标记用于避免超时重试产生重复 Issue。
 
 GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变量作为 DB 未配置时的部署兜底，见 [环境变量参考](../deployment/environment-variables.md)。
 
@@ -93,7 +94,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 - **分段（parts）**：系统提示词按有序 `.md` 分段管理——列表 / 详情 / 保存 / 删除 / 排序 / 运行时预览。DB 记录覆盖文件系统兜底文件，删除 DB 记录即还原文件版本。
 - **版本池（versions）**：system / code_exec / distillation / plan_mode 四类提示词的多版本管理——CRUD、激活（activate）、从文件系统初始化（seed）。存储在 `ContentBlock(id="prompt_versions")`。
 
-另有跨环境迁移快照接口 `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import`（`content.py`，`ADMIN_TOKEN` 或 `CONFIG_TOKEN` 皆可）。详见 [提示词系统](prompts.md)。
+另有跨环境迁移快照接口 `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import`（`content.py`，`CONFIG_TOKEN`）。详见 [提示词系统](prompts.md)。
 
 ### MCP 管理（admin_mcp_servers）（商业版 EE：content_admin）
 
@@ -105,19 +106,19 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 
 ### 子智能体（admin_agents）（商业版 EE：content_admin）
 
-`/v1/admin/agents`（`api/routes/v1/admin_agents.py`，`ADMIN_TOKEN`）：管理员侧子智能体 CRUD（全员可见）、可绑定资源列表（available-resources）、启停切换、导入 / 导出。
+`/v1/admin/agents`（`api/routes/v1/admin_agents.py`，`CONFIG_TOKEN`）：管理员侧子智能体 CRUD（全员可见）、可绑定资源列表（available-resources）、启停切换、导入 / 导出。
 
 子智能体状态开关使用 `PUT /v1/admin/agents/{agent_id}/toggle`。切换和列表刷新期间，该智能体的开关显示处理中并阻止重复提交，避免连续点击把状态切回。
 
 ### 知识库管理（admin_kb）（商业版 EE：content_admin）
 
-`/v1/admin/kb`（`edition_ee/routes/admin_kb.py`，`ADMIN_TOKEN`）：自建**公共知识库**管理（`KBSpace.visibility == "public"`，归属系统属主），能力镜像用户态 `kb.py`——库 CRUD、AI 生成简介、文档上传 / 列表 / 原文预览（Office 转 PDF）/ 删除 / 重新索引、分块预览与逐块编辑（内容 / 标签 / 问题）。公共库对全部用户在能力目录可见、可被检索。Dify 模式下仅只读展示 Dify 数据集，写操作返回 409。详见 [知识库](knowledge-base.md)。
+`/v1/admin/kb`（`edition_ee/routes/admin_kb.py`，`CONFIG_TOKEN`）：自建**公共知识库**管理（`KBSpace.visibility == "public"`，归属系统属主），能力镜像用户态 `kb.py`——库 CRUD、AI 生成简介、文档上传 / 列表 / 原文预览（Office 转 PDF）/ 删除 / 重新索引、分块预览与逐块编辑（内容 / 标签 / 问题）。公共库对全部用户在能力目录可见、可被检索。Dify 模式下仅只读展示 Dify 数据集，写操作返回 409。详见 [知识库](knowledge-base.md)。
 
 ### 沙箱管理（admin_sandbox + config_security/sandbox）
 
 两个互补面板：
 
-- `/v1/admin/sandbox`（`features/sandbox_ops/api/admin_sandbox.py`，`ADMIN_TOKEN`，**商业版 EE：content_admin**）：聚合技能依赖清单预览、触发沙盒镜像重建 + 容器热切、重建历史与日志查询。
+- `/v1/admin/sandbox`（`features/sandbox_ops/api/admin_sandbox.py`，`CONFIG_TOKEN`，**商业版 EE：content_admin**）：聚合技能依赖清单预览、触发沙盒镜像重建 + 容器热切、重建历史与日志查询。
 - `/v1/config/security/sandbox/*`（`features/security_console/api/config_security.py`，`CONFIG_TOKEN`，**商业版 EE：system_config**）：只读安全视图——沙盒概览、运行实例列表 / 详情、快照、重建历史、脱敏配置。Provider 不支持的能力（如 ScriptRunner 无法枚举实例）返回 `code=42210`，前端置灰。
 
 详见 [沙箱](sandbox.md)。
@@ -147,8 +148,8 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 | 端点 | 凭证 | 说明 |
 |---|---|---|
 | `GET /docs`、`GET /docs/version` | 公开读 | 前台读取内容块 / 轻量轮询版本 |
-| `PUT /docs/{block_id}` | `ADMIN_TOKEN` | 写内容块：`docs_updates`（功能更新时间轴）、`prompt_hub`（提示词广场）；`docs_capabilities` 仅为旧快照与存量数据兼容保留，当前管理台不提供编辑入口，用户界面也不渲染 |
-| `POST /manual/upload`、`GET /manual` | `ADMIN_TOKEN` 写 | 操作手册 PDF |
+| `PUT /docs/{block_id}` | `CONFIG_TOKEN` | 写内容块：`docs_updates`（功能更新时间轴）、`prompt_hub`（提示词广场）；`docs_capabilities` 仅为旧快照与存量数据兼容保留，当前管理台不提供编辑入口，用户界面也不渲染 |
+| `POST /manual/upload`、`GET /manual` | `CONFIG_TOKEN` 写 | 操作手册 PDF |
 | `PUT /app_config`、`PUT /page_config`、`POST /page_config/assets/upload` | `CONFIG_TOKEN` | 应用配置 / 页面品牌与首页内容（logo、导航、文案、建议问题） |
 | `GET/POST /docs/export|import`、`GET/POST /prompts/export|import` | 管理凭证 | 内容 / 提示词快照迁移 |
 
@@ -172,7 +173,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 按《开源与商业化产品方案》第四章与路由注册表对齐：
 
 - **社区版（CE）保留**：`content.py` 内容块管理（品牌可定制）、`models.py` 模型管理、登录基础设施（`auth.py` 会话端点、mock SSO）。
-- **商业版（EE）**：完整内容管理台（问题反馈处置 / 技能 / 插件 / 草稿 / 市场 / 知识库 / 子智能体 / 提示词 / MCP / 沙盒依赖，`content_admin`）、系统管理台（服务配置 + 安全台，`system_config`）、审计与会话审查（`audit`）、团队计费与用量（`billing`）、用户 / 团队 / 注册码（`multi_tenancy`）。
+- **商业版（EE）**：完整内容管理面板（问题反馈处置 / 技能 / 插件 / 草稿 / 市场 / 知识库 / 子智能体 / 提示词 / MCP / 沙盒依赖，`content_admin`）、系统配置面板（服务配置 + 安全台，`system_config`）、审计与会话审查（`audit`）、团队计费与用量（`billing`）、用户 / 团队 / 注册码（`multi_tenancy`）。
 - `config_license`、`config_verify`、`auth` 显式豁免 License 守卫，保证「402 → 换证」的逃生通道始终可达。
 
 ## 相关源码
@@ -180,8 +181,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 | 主题 | 路径 |
 |---|---|
 | 前端入口分流 | `src/frontend/src/main.tsx` |
-| 运营管理台 | `src/frontend/src/AdminApp.tsx`、`src/frontend/src/components/admin/` |
-| 系统管理台 | `src/frontend/src/ConfigApp.tsx`、`src/frontend/src/components/config/` |
+| 管理台 | `src/frontend/src/ConfigApp.tsx`、`src/frontend/src/components/config/`、`src/frontend/src/components/admin/` |
 | 路由注册表（CE/EE 单一真源） | `src/backend/api/routes/v1/__init__.py` |
 | 管理凭证依赖 | `src/backend/api/deps.py` |
 | License 能力位 | `src/backend/edition_ee/licensing/features.py`、`src/backend/edition_ee/licensing/deps.py` |
@@ -199,13 +199,13 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 
 ## 市场单条导出（商业版 EE）
 
-在 `/admin` 的技能市场、插件市场和智能体市场中，点击条目上的「导出」即可下载该条目的 ZIP。技能和智能体的详情页也提供导出按钮。条目无需先安装，下架条目也可由管理员导出。
+在 `/config` 的技能市场、插件市场和智能体市场中，点击条目上的「导出」即可下载该条目的 ZIP。技能和智能体的详情页也提供导出按钮。条目无需先安装，下架条目也可由管理员导出。
 
 - 技能 ZIP 包含 `SKILL.md`、脚本、参考资料和二进制附件，可从技能上传入口重新导入。
 - 插件 ZIP 保留原始清单、运行时和资源文件；已从市场移除的技能不会导出。可从插件上传入口重新导入。
 - 智能体 ZIP 包含一个 YAML frontmatter Markdown 文件，保存系统提示词、模型参数、欢迎语、推荐问题和能力引用。可从智能体导入入口重新导入。技能、插件、工具和知识库的引用不会打包为依赖资源。
 
-导出读取市场条目的内容，不读取已安装实例的凭据。凭据文件、环境文件、缓存和符号链接不进入导出包。市场可见范围与安装状态不会随包迁移。下载接口沿用内容管理权限：
+导出读取市场条目的内容，不读取已安装实例的凭据。凭据文件、环境文件、缓存和符号链接不进入导出包。市场可见范围与安装状态不会随包迁移。下载接口沿用 `/config` 管理台权限（`require_config`）：
 
 | 对象 | GET 接口 |
 | --- | --- |

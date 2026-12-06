@@ -185,7 +185,7 @@ user   POST /v1/marketplace/submissions       ← snapshots the source skill's c
        DELETE /v1/marketplace/submissions/{id}    credential sections are stripped, and
                      │                            required_secrets travel in a sentinel
                      ▼                            file _required_secrets.json
-admin  GET  /v1/admin/marketplace/submissions            (/admin review console)
+admin  GET  /v1/admin/marketplace/submissions            (/config review console)
        POST /v1/admin/marketplace/submissions/{id}/approve → listed as source=community
        POST /v1/admin/marketplace/submissions/{id}/reject  → rejected; rejecting an
                                                              approved submission unpublishes it
@@ -195,7 +195,7 @@ Reviewers may correct the category (restricted to the 8 fixed values). The publi
 
 ### Marketplace visibility scope (EE)
 
-Items in the skill, plugin, and sub-agent marketplaces support scoped delivery: the default is `public` (visible to everyone), and admins can switch an individual item to `scoped` in the corresponding `/admin` marketplace UI, whitelisting principals of three kinds — **roles / teams / users** — where matching any one grants visibility (union semantics). The scope only affects marketplace browsing and installation (list, detail, and install endpoints share the same filter); it never retroactively affects already-installed instances, and admins can always see everything.
+Items in the skill, plugin, and sub-agent marketplaces support scoped delivery: the default is `public` (visible to everyone), and admins can switch an individual item to `scoped` in the corresponding `/config` marketplace UI, whitelisting principals of three kinds — **roles / teams / users** — where matching any one grants visibility (union semantics). The scope only affects marketplace browsing and installation (list, detail, and install endpoints share the same filter); it never retroactively affects already-installed instances, and admins can always see everything.
 
 ```
 admin  GET/PUT /v1/admin/marketplace/skills/{slug}/visibility          (skill marketplace)
@@ -208,7 +208,7 @@ Storage: `marketplace_listing_states.visibility` (missing row = public) plus the
 
 ## Admin skill management
 
-The `/admin` console's skill management maps to `api/routes/v1/admin_skills.py` (prefix `/v1/admin/skills`), covering the full lifecycle:
+The `/config` console's skill management maps to `api/routes/v1/admin_skills.py` (prefix `/v1/admin/skills`), covering the full lifecycle:
 
 - **Create/edit**: hand-written SKILL.md (`POST /`, `PUT /{id}`) or **zip upload** of an entire package (`POST /upload`, auto-detects directory prefixes, base64-encodes binaries into the DB, 200 MB cap);
 - **File-level management**: `GET/PUT/DELETE /{id}/files/{filename}` for inline editing of auxiliary files;
@@ -228,7 +228,7 @@ daily cron (default 02:30, DISTILL_CRON_EXPRESSION)
      trajectory pre-check → strict-JSON LLM distillation
      (model role 'skill_distiller', falling back to 'main_agent')
      → decision = new_skill / patch → writes admin_skill_drafts (with cost records)
-  → admins review drafts in /admin (api/routes/v1/admin_skill_drafts.py)
+  → admins review drafts in /config (api/routes/v1/admin_skill_drafts.py)
      approve → promoted to AdminSkill; reject / delete; manual trigger-daily-scan available
 ```
 

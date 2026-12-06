@@ -33,9 +33,8 @@ cd src/frontend && npm run lint
 ```
 src/frontend/src/
 ├── App.tsx              # 主应用壳
-├── AdminApp.tsx         # /admin 内容管理台（EE）
-├── ConfigApp.tsx        # /config 系统管理台（EE）
-├── main.tsx             # 入口路由（CE 派生树用 overlay 版本，不挂 admin/config）
+├── ConfigApp.tsx        # /config 后台管理台（EE，内容管理与系统配置合一）
+├── main.tsx             # 入口路由（CE 派生树用 overlay 版本，不挂 /config）
 ├── api.ts               # 类型化 API 客户端（信封解包）
 ├── types.ts             # 共享 TypeScript 类型
 ├── storage.ts           # localStorage 持久化
@@ -82,7 +81,7 @@ interface ApiEnvelope<T> {
 1. 在 `types.ts`（共享）或 `api.ts`（仅 API 层使用）定义请求 / 响应类型；
 2. 在 `api.ts` 加导出函数，内部走统一的请求封装（带认证、401 触发登录、信封解包），返回解包后的 `data`，参考既有函数（如 `getEditionInfo()`）；
 3. 组件 / store 只调 `api.ts` 函数，**不要**散落裸 `fetch`；
-4. 管理台（/admin、/config）走 `utils/adminApi.ts` 的 `adminFetch` / `configFetch`（token 由壳组件传入）。
+4. 管理台（/config）走 `utils/adminApi.ts` 的 `configFetch`（token 由壳组件传入）。
 
 错误处理统一经 `utils/apiError.ts`：`readErrorMessage()` 解析信封 / detail；HTTP 402（license 未授权）以 `LicenseError` **类型**识别（不是文案子串），并由 `licenseErrorMessage()` 附加「联系管理员激活 license」引导。
 
@@ -129,7 +128,7 @@ const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenan
 注意事项：
 
 - 前端隐藏**只是体验优化**，权限边界由后端 `requires_feature` 守卫（402）兜底——不要只做前端隐藏就当作安全措施；
-- 新增 EE 界面区块时：① 用上面的选择器按对应能力位门控；② 若整个页面属 EE（如 /admin、/config），无需 runtime 门控——CE 派生树直接物理排除组件目录并用 overlay 的 `main.tsx` 摘掉路由（见 [CE 构建管线](../editions/build-ce.md)）；
+- 新增 EE 界面区块时：① 用上面的选择器按对应能力位门控；② 若整个页面属 EE（如 /config），无需 runtime 门控——CE 派生树直接物理排除组件目录并用 overlay 的 `main.tsx` 摘掉路由（见 [CE 构建管线](../editions/build-ce.md)）；
 - 处理接口报错时记得识别 `LicenseError`（402），给出「联系管理员更新 license」而非笼统失败提示。
 
 ## 容器响应式布局

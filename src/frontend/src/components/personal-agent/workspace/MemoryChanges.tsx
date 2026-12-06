@@ -1,117 +1,87 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Select, Tag, message } from 'antd';
-import { CloseOutlined, DownOutlined, ReloadOutlined, RightOutlined, RollbackOutlined } from '@ant-design/icons';
-import { personalApi, errorText, type MemoryVersion, type MemoryVersionQuery } from '../api';
-import { LoadError, SkeletonLines } from '../../common/LoadState';
+import { Button, Select, message } from 'antd';
+import { ArrowLeft, X } from 'lucide-react';
+import { SkeletonLines } from '../../common/LoadState';
+import { Blank, IconButton, Row, Split, confirmDanger } from '../../ui';
+import { personalApi, errorText, type MemoryPage, type MemoryVersion, type MemoryVersionQuery } from '../api';
+import { when } from '../shared/when';
 import { t } from '../../../i18n';
 import { lineDiff } from './memoryText';
-import { WRITER_KEYS, fileLabel, formatTime, writerLabel } from './memoryLabels';
+import { WRITER_KEYS, changeText, fileLabel, pageTitle, writerLabel } from './memoryLabels';
 
 export interface ChangeFilter { path?: string; source_id?: string; writer?: string }
 
 const PAGE_SIZE = 30;
+/** Unchanged lines kept around a change, so it can be recognised. */
+const CONTEXT = 1;
+
+/** A changed line as it reads on the page: without list marks and source notes. */
+const plain = (text: string) => text.replace(/^\s*(?:[-*]|#{1,6})\s+/, '').replace(/\s*\[src:[^\]]*\]/g, '');
 
 function Diff({ before, after }: { before: string; after: string }) {
-  const lines = useMemo(() => lineDiff(before, after), [before, after]);
-  // Long unchanged runs collapse to their first and last two lines.
-  const shown: ({ kind: 'gap'; count: number } | (typeof lines)[number])[] = [];
-  let run: typeof lines = [];
-  const flush = () => {
-    if (run.length > 5) { shown.push(...run.slice(0, 2), { kind: 'gap', count: run.length - 4 }, ...run.slice(-2)); }
-    else shown.push(...run);
-    run = [];
-  };
-  for (const line of lines) {
-    if (line.kind === 'same') { run.push(line); continue; }
-    flush(); shown.push(line);
-  }
-  flush();
-  if (!lines.some((line) => line.kind !== 'same')) return <p className="pa-mem-hint">{t('内容没有变化')}</p>;
-  return <pre className="pa-mem-diff" aria-label={t('修改前后对比')}>{shown.map((line, index) => line.kind === 'gap'
-    ? <span key={index} className="pa-mem-diffGap">{t('… {n} 行未改动 …', { n: line.count })}</span>
-    : <span key={index} className={'pa-mem-diffLine pa-mem-diffLine--' + line.kind}>
-      <span className="pa-mem-diffMark" aria-hidden="true">{line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' '}</span>
-      <span className="pa-mem-srOnly">{line.kind === 'add' ? t('新增') : line.kind === 'del' ? t('删除') : ''}</span>
-      {line.text || ' '}
-    </span>)}</pre>;
+  const lines = useMemo(() => lineDiff(before, after).filter(line => line.kind !== 'same' || line.text.trim()), [before, after]);
+  if (!lines.some(line => line.kind !== 'same')) return <p className="pa-muted">{t('内容无变化')}</p>;
+  const near = (index: number) => lines.slice(Math.max(0, index - CONTEXT), index + CONTEXT + 1).some(line => line.kind !== 'same');
+  const shown: ({ gap: number; end: boolean; start: boolean } | (typeof lines)[number])[] = [];
+  let skipped = 0;
+  lines.forEach((line, index) => {
+    if (line.kind === 'same' && !near(index)) { skipped += 1; return; }
+    if (skipped) { shown.push({ gap: skipped, start: skipped === index, end: false }); skipped = 0; }
+    shown.push(line);
+  });
+  if (skipped) shown.push({ gap: skipped, start: false, end: true });
+  return <div className="pa-diff" aria-label={t('修改前后对比')}>{shown.map((line, index) => 'gap' in line
+    ? <small key={index}>{line.start ? t('上方 {n} 行未改动', { n: line.gap }) : line.end ? t('下方 {n} 行未改动', { n: line.gap }) : t('{n} 行未改动', { n: line.gap })}</small>
+    : line.kind === 'del' ? <del key={index}>{plain(line.text)}</del> : line.kind === 'add' ? <ins key={index}>{plain(line.text)}</ins> : <p key={index}>{plain(line.text)}</p>)}</div>;
 }
 
-function ChangeRow({ item, onReverted, onPath, onSource }: { item: MemoryVersion; onReverted: () => void; onPath: (path: string) => void; onSource: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<MemoryVersion | null>(null);
+function ChangeView({ item, pages, agentName, onReverted, onOpen, onSource, onBack }: { item: MemoryVersion; pages: MemoryPage[]; agentName: string; onReverted: () => void; onOpen: (path: string) => void; onSource: (id: string) => void; onBack: () => void }) {
+  const [detail, setDetail] = useState<MemoryVersion>();
   const [error, setError] = useState('');
-  const [confirming, setConfirming] = useState(false);
-  const [reverting, setReverting] = useState(false);
-  const [revertError, setRevertError] = useState('');
-
-  const toggle = async () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !detail) {
-      setError('');
-      try { setDetail(await personalApi.memoryVersion(item.id)); }
-      catch (exc) { setError(errorText(exc)); }
-    }
-  };
-
-  const revert = async () => {
-    setReverting(true); setRevertError('');
-    try {
-      await personalApi.revertMemoryVersion(item.id);
-      message.success(t('已撤销，撤销本身也记了一条修改'));
-      setConfirming(false);
-      onReverted();
-    } catch (exc) { setRevertError(errorText(exc)); }
-    finally { setReverting(false); }
-  };
-
-  const action = item.created ? t('新建') : item.deleted ? t('删除') : t('修改');
-  return <li className={'pa-mem-change' + (item.reverted_by ? ' is-reverted' : '')}>
-    <div className="pa-mem-changeHead">
-      <button type="button" className="pa-mem-changeToggle" aria-expanded={open} onClick={() => void toggle()}>
-        {open ? <DownOutlined aria-hidden="true" /> : <RightOutlined aria-hidden="true" />}
-        <Tag variant="filled" className={'pa-mem-writer pa-mem-writer--' + item.writer}>{writerLabel(item.writer)}</Tag>
-        <span className="pa-mem-changeAction">{action}</span>
-      </button>
-      <button type="button" className="pa-mem-link" onClick={() => onPath(item.file)}>{fileLabel(item.file)}</button>
-      {item.source_id && <button type="button" className="pa-mem-chip" title={t('只看这个来源的修改')} onClick={() => onSource(item.source_id as string)}>{item.source_id}</button>}
-      {item.reverted_by && <Tag variant="filled">{t('已撤销')}</Tag>}
-      <span className="pa-mem-changeTime">{formatTime(item.created_at)}</span>
-      {item.revertable && !confirming && <Button size="small" type="text" icon={<RollbackOutlined />} onClick={() => setConfirming(true)}>{t('撤销')}</Button>}
+  const [attempt, setAttempt] = useState(0);
+  const name = fileLabel(item.file, pages);
+  useEffect(() => {
+    const controller = new AbortController();
+    personalApi.memoryVersion(item.id, controller.signal).then(next => { setDetail(next); setError(''); }).catch((exc: unknown) => { if (!controller.signal.aborted) setError(errorText(exc)); });
+    return () => controller.abort();
+  }, [item.id, attempt]);
+  const revert = () => confirmDanger({
+    title: item.created ? t('删掉“{name}”？', { name }) : t('撤销“{name}”的这次改动？', { name }),
+    content: item.created ? t('此页面由该次修改新建，之后仍可恢复。') : t('恢复到 {time} 之前的内容，之后仍可撤销。', { time: when(item.created_at, true) }),
+    okText: item.created ? t('删除') : t('撤销'),
+    onOk: async () => { try { await personalApi.revertMemoryVersion(item.id); message.success(t('撤销了')); onReverted(); } catch (exc) { message.error(errorText(exc)); } },
+  });
+  return <article className="pa-view" aria-label={name}>
+    <div className="pa-scroll"><div className="pa-doc">
+      <header><IconButton className="pa-back" label={t('返回')} icon={<ArrowLeft />} onClick={onBack} /><h1>{name}</h1></header>
+      {error ? <Blank error title={error} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</Button>} /> : !detail ? <SkeletonLines rows={4} /> : <Diff before={detail.before ?? ''} after={detail.after ?? ''} />}
+    </div></div>
+    <div className="pa-bar" role="status">
+      <span>{changeText(item, agentName)}{t('，{time}', { time: when(item.created_at, true) })}</span>
+      {item.source_id && <Button type="text" size="small" aria-label={t('筛选来源 {id}', { id: item.source_id })} onClick={() => onSource(item.source_id!)}>{item.source_id}</Button>}
+      {!item.deleted && <Button type="text" size="small" onClick={() => onOpen(item.file)}>{item.revertable || item.reverted_by ? t('打开页面') : t('之后已有修改，请编辑页面')}</Button>}
+      {item.revertable && <Button size="small" onClick={revert}>{t('撤销')}</Button>}
     </div>
-    {confirming && <div className="pa-mem-confirm" role="group" aria-label={t('确认撤销')}>
-      <span>{item.created ? t('撤销后这个页面会被删除。修改记录会保留，之后还能再改回来。') : t('文件会回到这次修改之前的样子。修改记录会保留，之后还能再改回来。')}</span>
-      <span className="pa-mem-confirmActions">
-        <Button size="small" type="text" onClick={() => { setConfirming(false); setRevertError(''); }}>{t('取消')}</Button>
-        <Button size="small" danger type="primary" loading={reverting} onClick={() => void revert()}>{t('撤销这次修改')}</Button>
-      </span>
-      {revertError && <Alert className="pa-mem-confirmError" type="error" showIcon title={revertError} />}
-    </div>}
-    {open && <div className="pa-mem-changeBody">
-      {error ? <LoadError title={t('修改内容加载失败')} reason={error} onRetry={() => { setDetail(null); setOpen(false); void toggle(); }} />
-        : !detail ? <SkeletonLines rows={4} />
-        : <Diff before={detail.before ?? ''} after={detail.after ?? ''} />}
-      {!item.revertable && !item.reverted_by && <p className="pa-mem-hint">{t('这个文件之后又被改过，不能直接撤销；需要的话在页面里编辑原文。')}</p>}
-    </div>}
-  </li>;
+  </article>;
 }
 
 interface MemoryChangesProps {
   filter: ChangeFilter;
   onFilter: (filter: ChangeFilter) => void;
-  pageOptions: { value: string; label: string }[];
+  pages: MemoryPage[];
+  agentName: string;
+  onOpen: (path: string | null) => void;
 }
 
-/** The write log: who changed which memory file, when and from which source; diff and revert. */
-export function MemoryChanges({ filter, onFilter, pageOptions }: MemoryChangesProps) {
-  const [items, setItems] = useState<MemoryVersion[] | null>(null);
+/** The write log: who changed which page and when; each change can be read and taken back. */
+export function MemoryChanges({ filter, onFilter, pages, agentName, onOpen }: MemoryChangesProps) {
+  const [items, setItems] = useState<MemoryVersion[]>();
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
-
+  const [selected, setSelected] = useState<string>();
   const query = useCallback((n: number): MemoryVersionQuery => ({ ...filter, page: n, page_size: PAGE_SIZE }), [filter]);
-
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
       const data = await personalApi.memoryVersions(query(1), signal);
@@ -119,53 +89,39 @@ export function MemoryChanges({ filter, onFilter, pageOptions }: MemoryChangesPr
       setItems(data.items ?? []); setHasMore(!!data.has_more); setPage(1); setError('');
     } catch (exc) { if (!signal?.aborted) setError(errorText(exc)); }
   }, [query]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  const more = async () => {
+  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
+  async function more() {
     setLoadingMore(true);
     try {
       const data = await personalApi.memoryVersions(query(page + 1));
-      setItems((prev) => {
-        // New changes shift the pages while the owner reads: skip rows already shown.
-        const seen = new Set((prev ?? []).map((item) => item.id));
-        return [...(prev ?? []), ...(data.items ?? []).filter((item) => !seen.has(item.id))];
-      }); setHasMore(!!data.has_more); setPage(page + 1);
+      // New changes shift the pages while the owner reads: skip rows already shown.
+      setItems(previous => { const seen = new Set((previous ?? []).map(item => item.id)); return [...(previous ?? []), ...(data.items ?? []).filter(item => !seen.has(item.id))]; });
+      setHasMore(!!data.has_more); setPage(page + 1);
     } catch (exc) { message.error(t('更早的修改加载失败：{reason}', { reason: errorText(exc) })); }
     finally { setLoadingMore(false); }
-  };
+  }
+  const files = useMemo(() => {
+    const list = [...pages.map(item => ({ value: item.path, label: pageTitle(item) })), ...['/workspace/memory/_index.md', '/workspace/USER.md', '/workspace/MEMORY.md'].map(path => ({ value: path, label: fileLabel(path) }))];
+    return filter.path && !list.some(option => option.value === filter.path) ? [...list, { value: filter.path, label: fileLabel(filter.path) }] : list;
+  }, [pages, filter.path]);
+  const filtered = !!(filter.path || filter.writer || filter.source_id);
+  const current = items?.find(item => item.id === selected);
 
-  const options = useMemo(() => {
-    const list = [...pageOptions];
-    if (filter.path && !list.some((o) => o.value === filter.path)) list.push({ value: filter.path, label: fileLabel(filter.path) });
-    return list;
-  }, [pageOptions, filter.path]);
-
-  return <div className="pa-mem-changes">
+  return <Split width={264} list={<nav className="pa-mem-nav" aria-label={t('修改记录')}>
     <div className="pa-mem-filters">
-      <label className="pa-mem-field"><span>{t('文件')}</span>
-        <Select size="small" allowClear showSearch optionFilterProp="label" placeholder={t('全部文件')} value={filter.path}
-          options={options} onChange={(value?: string) => onFilter({ ...filter, path: value || undefined })} className="pa-mem-select" />
-      </label>
-      <label className="pa-mem-field"><span>{t('写入者')}</span>
-        <Select size="small" allowClear placeholder={t('全部')} value={filter.writer} className="pa-mem-select pa-mem-select--short"
-          options={WRITER_KEYS.map((key) => ({ value: key, label: writerLabel(key) }))}
-          onChange={(value?: string) => onFilter({ ...filter, writer: value || undefined })} />
-      </label>
-      {filter.source_id && <Tag className="pa-mem-filterTag" closable closeIcon={<CloseOutlined aria-label={t('清除来源筛选')} />}
-        onClose={() => onFilter({ ...filter, source_id: undefined })}>{t('来源：{id}', { id: filter.source_id })}</Tag>}
-      <Button size="small" type="text" icon={<ReloadOutlined />} aria-label={t('刷新')} onClick={() => void load()} />
+      <Select size="small" variant="borderless" showSearch popupMatchSelectWidth={false} optionFilterProp="label" aria-label={t('哪一页')} value={filter.path || ''}
+        options={[{ value: '', label: t('所有页面') }, ...files]} onChange={value => onFilter({ ...filter, path: value || undefined })} />
+      <Select size="small" variant="borderless" popupMatchSelectWidth={false} aria-label={t('谁改的')} value={filter.writer || ''}
+        options={[{ value: '', label: t('所有人') }, ...WRITER_KEYS.map(key => ({ value: key, label: writerLabel(key, agentName) }))]} onChange={value => onFilter({ ...filter, writer: value || undefined })} />
+      {filter.source_id && <span className="pa-chip">{t('来源 {id}', { id: filter.source_id })}<button type="button" className="pa-bare" aria-label={t('清除来源筛选')} onClick={() => onFilter({ ...filter, source_id: undefined })}><X /></button></span>}
     </div>
-    {error ? <LoadError title={t('修改记录加载失败')} reason={error} onRetry={() => void load()} />
+    {error ? <Blank error title={error} action={<Button size="small" onClick={() => void load()}>{t('重试')}</Button>} />
       : !items ? <SkeletonLines rows={6} />
-      : items.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filter.path || filter.writer || filter.source_id
-        ? t('没有符合筛选的修改') : t('还没有修改记录。智能体、Dreaming 或你改动记忆后，每一次都会记在这里，保留 30 天。')} />
-      : <ul className="pa-mem-changeList">{items.map((item) => <ChangeRow key={item.id} item={item} onReverted={() => void load()}
-        onPath={(path) => onFilter({ ...filter, path })} onSource={(id) => onFilter({ ...filter, source_id: id })} />)}</ul>}
-    {hasMore && <div className="pa-mem-more"><Button size="small" loading={loadingMore} onClick={() => void more()}>{t('加载更早的修改')}</Button></div>}
-  </div>;
+      : !items.length ? <Blank title={filtered ? t('无符合条件的修改') : t('暂无修改记录')} action={filtered ? <Button size="small" onClick={() => onFilter({})}>{t('清空筛选')}</Button> : undefined} />
+      : items.map(item => <Row key={item.id} className="pa-two-line" selected={item.id === current?.id} onClick={() => setSelected(item.id)} end={when(item.created_at)}
+        title={<>{fileLabel(item.file, pages)}<small>{changeText(item, agentName)}</small></>} />)}
+    {hasMore && !error && <Row muted title={loadingMore ? t('正在加载…') : t('更早的改动')} onClick={() => void more()} />}
+  </nav>}>
+    {current && <ChangeView key={current.id} item={current} pages={pages} agentName={agentName} onReverted={() => void load()} onOpen={onOpen} onSource={id => onFilter({ source_id: id })} onBack={() => setSelected(undefined)} />}
+  </Split>;
 }

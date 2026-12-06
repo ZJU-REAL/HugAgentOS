@@ -1,6 +1,5 @@
-import { Modal } from 'antd';
 import { SidebarLayoutGate } from './SidebarLayoutGate';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { useDelayedFlag } from '../hooks/useDelayedFlag';
 import { t } from '../i18n';
 import { useAuthStore } from '../stores/authStore';
@@ -8,8 +7,11 @@ import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import { AppLoadingSkeleton, AuthExpiredModal } from './common';
 import { CapabilitySyncGate } from './desktop/CapabilitySyncGate';
 import { CloudReconnectNotice } from './desktop/CloudReconnectNotice';
-import { FirstRunSetup } from './onboarding';
-import { PasswordManagementPanel } from './settings';
+import { AuthCard } from './onboarding/AuthCard';
+
+// One-off screens (first-run setup, forced password change) stay out of the boot bundle.
+const FirstRunSetup = lazy(() => import('./onboarding/FirstRunSetup').then(m => ({ default: m.FirstRunSetup })));
+const PasswordManagementPanel = lazy(() => import('./settings/PasswordManagementPanel').then(m => ({ default: m.PasswordManagementPanel })));
 export function AppAuthGate({ children }: { children: ReactNode }) {
   const { authUser, authChecking, authExpiredUrl, setAuthUser } = useAuthStore();
   const { isDesktop: isDesktopShell, provisionMode: desktopProvisionMode, capabilityGateOpen, loaded: deploymentModeLoaded } = useDeploymentModeStore();
@@ -24,19 +26,7 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
   }
 
   if (authUser.must_change_password) {
-    return (
-      <Modal
-        open
-        title={t('修改默认密码')}
-        footer={null}
-        closable={false}
-        mask={{ closable: false }}
-        keyboard={false}
-        width={480}
-      >
-        <PasswordManagementPanel forced />
-      </Modal>
-    );
+    return <AuthCard title={t('先换掉默认密码')}><Suspense fallback={null}><PasswordManagementPanel forced /></Suspense></AuthCard>;
   }
 
   // CE 首次配置向导（模型/搜索引擎等）只面向云端部署/Web 侧与桌面纯本机形态。
@@ -47,10 +37,12 @@ export function AppAuthGate({ children }: { children: ReactNode }) {
     }
     if (!(isDesktopShell && desktopProvisionMode === 'dual')) {
       return (
-        <FirstRunSetup
-          user={authUser}
-          onComplete={() => setAuthUser({ ...authUser, onboarding_required: false })}
-        />
+        <Suspense fallback={<AppLoadingSkeleton />}>
+          <FirstRunSetup
+            user={authUser}
+            onComplete={() => setAuthUser({ ...authUser, onboarding_required: false })}
+          />
+        </Suspense>
       );
     }
   }

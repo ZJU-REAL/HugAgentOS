@@ -1,4 +1,4 @@
-import {PROTOCOL_VERSION} from '@hugagent/workbench-protocol';
+import {PROTOCOL_VERSION} from './protocolVersion';
 import {validateMessage} from '@hugagent/workbench-protocol/message-bounds';
 import {workspaceErrorCode} from './workspaceErrorCode';
 export interface WorkspaceRoute {path:string;requestId:string}

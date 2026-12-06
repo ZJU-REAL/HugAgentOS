@@ -57,7 +57,7 @@ const builtins = ['chat','projects','my_space','ability_center','app_center','au
   declaration: {schemaVersion: '1.0.0', id, title: id, target: {kind: 'builtin', componentId: id}},
   availability: {available: true, reason: null}, navigation: {defaultPinned: false, forced: false},
 }));
-const browser = await chromium.launch({headless: true});
+const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM} : {})});
 const errors = [], requests = [];
 let total = 100;
 let savedLayout = 'modern';
@@ -116,11 +116,11 @@ try {
  }
  await page.locator('.jx-moduleSidebar').getByRole('button', {name: '应用中心', exact: true}).click();
  console.log('checking app center');
- const center = page.locator('.jx-agentPage');
+ const center = page.locator('.jx-page');
  const report = center.locator('[data-application-open="external:report_99"]');
  await report.waitFor();
  assert.equal(await center.getByRole('searchbox').count(), 0);
- assert.ok(await center.locator('.jx-agentPage-grid .jx-agentCard').count() >= 100);
+ assert.ok(await center.locator('.jx-appCenter [data-application-open]').count() >= 100);
  assert.equal(await center.getByRole('checkbox').count(), 0, 'app center cannot pin individual apps into sidebar');
  const popupPromise = page.waitForEvent('popup');
  await report.focus();
@@ -128,7 +128,8 @@ try {
  const popup = await popupPromise;
  await popup.waitForURL('**/destination/99');
  await popup.close();
- assert.equal(await center.locator('[data-application-open="external:report_0"]').isDisabled(), true, 'disabled app remains disabled');
+ assert.equal(await center.locator('[data-application-open="external:report_0"]').count(), 0, 'disabled app cannot be opened');
+ await center.locator('.jx-appCenter-off').filter({hasText: 'Report 0'}).waitFor();
  await center.locator('[data-application-open="' + pluginKey + '"]').waitFor();
  await page.getByRole('button', {name: '收起侧边栏', exact: true}).click();
  const menu = await more();
@@ -157,16 +158,17 @@ try {
  assert.equal(await page.locator('.jx-moduleRail').getByRole('button', {name: '我的空间', exact: true}).count(), 0);
  await more(); await page.keyboard.press('Escape');
  await page.evaluate(() => {window.__sidebarNavigation.environment('cloud_only'); window.__sidebarNavigation.open('/settings');});
- await page.getByRole('radio', {name: /经典模式/}).waitFor();
- const layoutApply = page.locator('.jx-layoutActions').getByRole('button');
- assert.equal(await layoutApply.isDisabled(), true, 'unchanged layout cannot be applied');
- await page.getByRole('radio', {name: /经典模式/}).check();
- await layoutApply.click();
- await page.getByRole('dialog').getByRole('button', {name: /取\s*消/}).click();
+ const classicChoice = page.getByRole('radio', {name: '经典', exact: true});
+ const applyLayout = page.getByRole('button', {name: /刷\s*新/});
+ await classicChoice.waitFor();
+ assert.equal(await applyLayout.count(), 0, 'unchanged layout offers nothing to apply');
+ await page.getByText('经典', {exact: true}).click();
+ await applyLayout.waitFor();
+ await page.getByRole('button', {name: /取\s*消/}).click();
  assert.equal(savedLayout, 'modern', 'cancel does not persist draft');
- await layoutApply.click();
+ await page.getByText('经典', {exact: true}).click();
  const reload = page.waitForEvent('load');
- await page.getByRole('dialog').getByRole('button', {name: '应用并刷新', exact: true}).click();
+ await applyLayout.click();
  await reload;
  await page.locator('.jx-classicShell').waitFor();
  assert.equal(savedLayout, 'classic', 'confirmation saves layout before reload');
@@ -174,12 +176,12 @@ try {
  await page.getByRole('menuitem', {name: '项目', exact: true}).click();
  const classicSecondary = page.locator('.jx-classicModuleShell');
  await classicSecondary.locator('button[aria-current=page]').filter({hasText: '项目'}).waitFor();
- await classicSecondary.getByRole('button', {name: '收起侧边栏', exact: true}).click();
+ await classicSecondary.getByRole('button', {name: '收起“更多”', exact: true}).click();
  await more();
  await page.getByRole('menuitem', {name: '项目', exact: true}).click();
  await classicSecondary.locator('button[aria-current=page]').filter({hasText: '项目'}).waitFor();
  await page.getByRole('menu').waitFor({state: 'hidden'});
- await page.waitForFunction(() => document.querySelector('.jx-classicModuleShell').getBoundingClientRect().width >= 239);
+ await page.waitForFunction(() => document.querySelector('.jx-classicModuleShell').getBoundingClientRect().width >= 207);
  await page.screenshot({path: resolve(output, 'classic.png'), animations: 'disabled'});
  await page.evaluate(() => {window.__sidebarNavigation.layout('classic'); window.__sidebarNavigation.collapse(true);});
  await more(); await page.keyboard.press('Escape');

@@ -1,3 +1,6 @@
+import { message } from 'antd';
+import { t } from '../i18n';
+
 /**
  * Copy text to the clipboard, compatible with non-secure contexts (HTTP / non-localhost).
  *
@@ -102,5 +105,13 @@ function execCommandCopyNode(node: HTMLElement, content?: { html: string; plainT
     selection?.removeAllRanges();
     document.body.removeChild(node);
   }
+  return ok;
+}
+
+/** 复制并提示结果。 */
+export async function copyWithFeedback(text: string): Promise<boolean> {
+  const ok = await copyToClipboard(text);
+  if (ok) message.success(t('已复制'));
+  else message.error(t('复制失败'));
   return ok;
 }

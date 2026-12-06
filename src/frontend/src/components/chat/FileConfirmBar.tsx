@@ -1,185 +1,105 @@
-import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useState } from 'react';
-import { message } from 'antd';
-import { AnimatePresence, motion } from 'motion/react';
-import { SafetyCertificateFilled, CloseOutlined } from '@ant-design/icons';
-import { EASE } from '../../utils/motionTokens';
+import { Button, Checkbox, message } from 'antd';
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useUIStore } from '../../stores';
 import { confirmFileWrite } from '../../api';
-import type { FileConfirmDecision } from '../../types';
+import { AskCard } from '../ui';
+import type { FileConfirmDecision, FileConfirmInfo } from '../../types';
 import { t } from '../../i18n';
 
-const OP_LABEL: Record<string, string> = {
-  write: t('写入文件'),
-  edit: t('修改文件'),
-  delete: t('删除文件'),
-  move: t('移动文件'),
-  mkdir: t('创建文件夹'),
-  // Automation (scheduled task) changes (kind === 'automation')
-  cron_create: t('创建定时任务'),
-  cron_update: t('修改定时任务'),
-  cron_delete: t('删除定时任务'),
-  // Local-mode (desktop) command execution on the real host (kind === 'local_cmd')
-  local_exec: t('在本机执行'),
-  local_read: t('读取本机文件'),
-  local_write: t('修改本机文件'),
+interface Wording { title: (name: string) => string; yes: string; no: string; danger?: boolean }
+
+const WORDING: Record<string, Wording> = {
+  write: { title: (name) => t('保存“{name}”？', { name }), yes: t('保存'), no: t('拒绝') },
+  edit: { title: (name) => t('修改“{name}”？', { name }), yes: t('修改'), no: t('拒绝') },
+  delete: { title: (name) => t('删除“{name}”？', { name }), yes: t('删除'), no: t('拒绝'), danger: true },
+  move: { title: (name) => t('移动“{name}”？', { name }), yes: t('移动'), no: t('拒绝') },
+  mkdir: { title: (name) => t('新建文件夹“{name}”？', { name }), yes: t('新建'), no: t('拒绝') },
+  cron_create: { title: () => t('新建定时任务？'), yes: t('新建定时任务'), no: t('拒绝') },
+  cron_update: { title: () => t('修改定时任务？'), yes: t('修改'), no: t('拒绝') },
+  cron_delete: { title: () => t('删除定时任务？'), yes: t('删除'), no: t('拒绝'), danger: true },
+  local_exec: { title: () => t('在本机执行命令？'), yes: t('运行'), no: t('拒绝') },
+  local_read: { title: (name) => t('读取本机文件“{name}”？', { name }), yes: t('读取'), no: t('拒绝') },
+  local_write: { title: (name) => t('修改本机文件“{name}”？', { name }), yes: t('修改'), no: t('拒绝') },
 };
 
+const fileName = (path: string) => path.split('/').filter(Boolean).pop() || path;
+
+/** 同一类文件写入可以一起确认；其他操作逐个问。 */
+function groupOf(queue: FileConfirmInfo[]): FileConfirmInfo[] {
+  const [head] = queue;
+  const batchable = (head.op === 'write' || head.op === 'edit') && (!head.kind || head.kind === 'myspace');
+  return batchable ? queue.filter((item) => item.kind === head.kind && (item.op === 'write' || item.op === 'edit')) : [head];
+}
+
 /**
- * Shared operation confirmation bar — floats above the input box (modeled on
- * the desktop permission-confirmation float bar).
+ * 需要用户确认的操作，贴在输入框上面。
  *
- * Shape: the tool coroutine that triggered the write is right now **suspended** in the
- * backend (`await event.wait()` in `_myspace_confirm.gate`); the original SSE stream has not
- * ended, it just temporarily has no new events. When the user clicks "Allow/Deny" → an
- * out-of-band `POST /file-confirm` wakes that coroutine: allow → the tool actually performs
- * this write once, in place; deny → the tool returns a rejection. Subsequent tool_result /
- * meta still keep coming from **that same original SSE stream** — no user message is re-sent,
- * no resume run is started, the model does not retry.
+ * 触发写入的工具协程此刻挂在后端等结果，原来的 SSE 流没有结束；这里的决定走旁路
+ * `POST /file-confirm` 唤醒它，后续结果仍从原来那条流回来，不会重发消息。
  */
 export function FileConfirmBar() {
-  const currentChatId = useConversationChatId();
-  const queue = useUIStore((s) => s.pendingConfirm[currentChatId]);
-  const enqueuePendingConfirm = useUIStore((s) => s.enqueuePendingConfirm);
-  const resolvePendingConfirm = useUIStore((s) => s.resolvePendingConfirm);
+  const chatId = useConversationChatId();
+  const queue = useUIStore((s) => s.pendingConfirm[chatId]);
+  const resolve = useUIStore((s) => s.resolvePendingConfirm);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<FileConfirmDecision | null>(null);
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
+  if (!queue?.length) return null;
 
-  // The queue head is the item currently awaiting confirmation; the rest count how many are
-  // queued behind it. One round of parallel tool calls registers N of them concurrently —
-  // they pop one by one, the next appears automatically after the head is decided, none lost.
-  // (The queue only holds approve/deny-semantic kinds; design_pick is split off at the entry
-  // into the pendingDesignPick single slot, rendered by DesignPickerCard, and never enters here.)
-  const info = queue && queue.length ? queue[0] : undefined;
-  const remaining = info ? queue.length - 1 : 0;
-  const isAuto = info?.kind === 'automation';
-  const isLocalCmd = info?.kind === 'local_cmd' || info?.kind?.startsWith('local_path:');
-  const isGenericTool = info?.kind === 'tool_permission' || info?.kind?.startsWith('tool:');
-  // Non-file permission domains are located by the backend-provided summary.
-  const detail = info
-    ? (isAuto || isLocalCmd || isGenericTool ? info.message || info.logicalPath : info.logicalPath)
-    : '';
+  const items = groupOf(queue);
+  const [head] = items;
+  const many = items.length > 1;
+  const isFile = !head.kind || head.kind === 'myspace' || head.op === 'local_read' || head.op === 'local_write';
+  const wording: Wording = WORDING[head.op] ?? { title: () => t('允许“{name}”？', { name: head.op }), yes: t('允许'), no: t('不允许') };
+  const chosen = items.filter((item) => !skipped.has(item.confirmId));
 
+  const send = async (item: FileConfirmInfo, decision: FileConfirmDecision) => {
+    const result = await confirmFileWrite(chatId, item.confirmId, decision);
+    resolve(chatId, item.confirmId);
+    if (result.stale) {
+      if (result.chat_interrupted) message.warning({ content: result.message || t('上次会话因服务端重启未完成，请重新发送您的消息'), duration: 6 });
+      else message.info(t('确认已超时'));
+    } else if (decision === 'allow_session') {
+      // 后端只放行同一权限域里的其他确认，没放行的要留着。
+      for (const id of result.cascaded ?? []) resolve(chatId, id);
+    }
+  };
   const decide = async (decision: FileConfirmDecision) => {
-    if (busy || !info) return;
+    if (busy) return;
     setBusy(true);
-    const head = info;
-    // Optimistically dequeue the head; on failure re-append to the tail for the user to retry.
-    // Both allow/deny merely wake the suspended tool coroutine; the real execution result comes
-    // back from the original SSE stream as a tool_result.
-    resolvePendingConfirm(currentChatId, head.confirmId);
+    setFailed(null);
     try {
-      const res = await confirmFileWrite(currentChatId, head.confirmId, decision);
-      if (res.stale) {
-        // Already dequeued, just give an explanation, don't re-append — re-appending would
-        // still fall through when the user clicks again.
-        // Plan F mid-stage: the backend distinguishes "ordinary timeout" from "agent task died
-        // due to server restart". The latter must re-send the message, otherwise the file never
-        // gets written — so use message.warning + a more specific description so the user
-        // immediately realizes they must resend.
-        if (res.chat_interrupted) {
-          message.warning({
-            content: res.message || t('上次会话因服务端重启未完成，请重新发送您的消息'),
-            duration: 6,
-          });
-        } else {
-          message.info(t('该确认已过期（可能超时），已为你关闭。如仍需要请重新发起。'));
-        }
-      } else if (decision === 'allow_session') {
-        // The backend cascade is permission-domain scoped. Remove only the
-        // confirmations it actually released; unrelated local/MySpace/
-        // automation prompts in the same chat must remain visible.
-        for (const confirmId of res.cascaded ?? []) {
-          resolvePendingConfirm(currentChatId, confirmId);
-        }
-        message.success(t('已允许本会话内的同类操作，后续不再逐项确认。'));
-      } else if (decision === 'deny') {
-        message.info(t('已拒绝本次操作。'));
-      }
-    } catch (e: unknown) {
-      // Real failure (network / invalid decision, etc.): re-append this item for the user to retry
-      enqueuePendingConfirm(currentChatId, head);
-      message.error(t('操作失败：{msg}', { msg: e instanceof Error ? e.message : String(e) }));
+      if (decision === 'allow_session') await send(head, decision);
+      else for (const item of items) await send(item, decision === 'allow' && skipped.has(item.confirmId) ? 'deny' : decision);
+      setSkipped(new Set());
+    } catch {
+      setFailed(decision);
     } finally {
       setBusy(false);
     }
   };
+  const toggle = (id: string) => setSkipped((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
 
-  // Entry keeps the .jx-confirmBar CSS animation; motion only adds two things:
-  // ① the exit of the whole confirmation bar (AnimatePresence + initial={false}, to avoid double-playing with the CSS entry)
-  // ② when confirming the queue item by item, crossfade the body by confirmId (card-swap feel)
-  return (
-    <AnimatePresence initial={false}>
-      {info && (
-        <motion.div
-          key="fileConfirmBar"
-          exit={{ opacity: 0, y: 8, transition: { duration: 0.15, ease: EASE.exit } }}
-        >
-          <div
-            className="jx-confirmBar"
-            role="alertdialog"
-            aria-label={t('操作确认')}
-          >
-            <span className="jx-confirmBar-icon" aria-hidden="true">
-              <SafetyCertificateFilled />
-            </span>
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={info.confirmId}
-                className="jx-confirmBar-body"
-                initial={{ opacity: 0, x: 6 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -6 }}
-                transition={{ duration: 0.15, ease: EASE.standard }}
-              >
-                <div className="jx-confirmBar-title">
-                  {t('需要你确认一项操作')}
-                  {remaining > 0 && (
-                    <span className="jx-confirmBar-count">
-                      {t('（还有 {n} 项排队，逐个确认）', { n: remaining })}
-                    </span>
-                  )}
-                </div>
-                <div className="jx-confirmBar-detail">
-                  <span className="jx-confirmBar-op">{OP_LABEL[info.op] || info.op}</span>
-                  <span className="jx-confirmBar-path" title={detail}>
-                    {detail}
-                  </span>
-                </div>
-                <div className="jx-confirmBar-hint">
-                  {t('助手即将执行以下操作。请查看操作内容，允许后将继续当前任务。')}
-                </div>
-              </motion.div>
-            </AnimatePresence>
-            <div className="jx-confirmBar-actions">
-              <button
-                type="button"
-                className="jx-confirmBar-btn jx-confirmBar-btn--ghost"
-                disabled={busy}
-                onClick={() => decide('deny')}
-              >
-                <CloseOutlined className="jx-confirmBar-btnIcon" />
-                {t('拒绝')}
-              </button>
-              <button
-                type="button"
-                className="jx-confirmBar-btn jx-confirmBar-btn--soft"
-                disabled={busy}
-                onClick={() => decide('allow_session')}
-              >
-                {t('本会话内同类操作均允许')}
-              </button>
-              <button
-                type="button"
-                className="jx-confirmBar-btn jx-confirmBar-btn--primary"
-                disabled={busy}
-                onClick={() => decide('allow')}
-              >
-                {t('允许并继续')}
-              </button>
-            </div>
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
+  return <AskCard className="jx-confirm" title={many ? t('保存 {n} 个文件？', { n: items.length }) : wording.title(fileName(head.logicalPath))}
+    actions={<>
+      <Button type="primary" danger={wording.danger} loading={busy} disabled={many && !chosen.length} onClick={() => { void decide('allow'); }}>
+        {many ? t('保存 {n} 个文件', { n: chosen.length }) : wording.yes}
+      </Button>
+      <Button disabled={busy} onClick={() => { void decide('deny'); }}>{wording.no}</Button>
+      <Button type="text" disabled={busy} onClick={() => { void decide('allow_session'); }}>{t('本对话内不再询问')}</Button>
+      {failed && <span className="jx-askError" role="alert">{t('提交失败，网络连接中断')}
+        <Button size="small" onClick={() => { void decide(failed); }}>{t('重试')}</Button></span>}
+    </>}>
+    {many ? items.map((item) => <Checkbox key={item.confirmId} checked={!skipped.has(item.confirmId)} disabled={busy}
+      onChange={() => toggle(item.confirmId)}>
+      <span title={item.logicalPath}>{fileName(item.logicalPath)}</span> <small>{item.op === 'write' ? t('新建') : t('修改')}</small>
+    </Checkbox>)
+      : isFile ? (head.logicalPath.includes('/') && <span className="jx-confirm-path">{head.logicalPath}</span>)
+        : <pre className="jx-confirm-detail">{head.message || head.logicalPath}</pre>}
+  </AskCard>;
 }

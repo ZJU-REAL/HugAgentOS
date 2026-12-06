@@ -82,7 +82,7 @@ export function createWeixinBindingFlow(actions: BindingActions) {
     clearTimers();
     const id = ++attempt;
     active = true;
-    publish({ open: true, phase: 'loading', image: '', tip: t('正在获取二维码…') });
+    publish({ open: true, phase: 'loading', image: '', tip: t('正在获取二维码') });
     // Expiry also bounds a stalled HTTP request. Late responses are ignored.
     expiryTimer = setTimeout(() => {
       if (current(id)) finish('expired', t('二维码已过期，请重试'));

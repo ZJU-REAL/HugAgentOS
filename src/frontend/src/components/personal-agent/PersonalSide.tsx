@@ -1,67 +1,68 @@
-import { useMemo } from 'react';
-import { Button, Tooltip } from 'antd';
-import { CloseOutlined, EditOutlined, SettingOutlined } from '@ant-design/icons';
-import { PersonalAvatar } from './shared/PersonalAvatar';
-import { ChannelEntry } from './channels/ChannelEntry';
-import { PersonalComputers } from './computer/PersonalComputers';
-import { RecentActivity } from './tasks/RecentActivity';
-import { PersonalSchedules } from './scheduling/PersonalSchedules';
-import { PersonalOutputs } from './workspace/PersonalOutputs';
-import { attentionCount, isTerminal } from './tasks/taskState';
-import { type PersonalMonitor, type PersonalTask, type PersonalConversation } from './api';
+import type { ReactNode } from 'react';
+import { Button } from 'antd';
+import { X } from 'lucide-react';
+import { IconButton } from '../ui';
 import { t } from '../../i18n';
+import { SkeletonLines } from '../common/LoadState';
+import { ChannelList } from './channels/ChannelList';
+import { PersonalComputers } from './computer/PersonalComputers';
+import { DeviceSessionList } from './computer/DeviceSessions';
+import type { DeviceSessionsState } from './computer/useDeviceSessions';
+import { ScheduleList } from './scheduling/ScheduleList';
+import { TaskList } from './tasks/TaskList';
+import { OutputList } from './workspace/OutputList';
+import { type ChannelType, type PersonalConversation, type PersonalDevice, type PersonalMonitor, type PersonalTask } from './api';
 
+export type SideTab = 'tasks' | 'files' | 'schedules' | 'computers' | 'channels';
+const TABS: { key: SideTab; label: string }[] = [
+  { key: 'tasks', label: '任务' }, { key: 'files', label: '文件' }, { key: 'schedules', label: '定时' }, { key: 'computers', label: '电脑' }, { key: 'channels', label: '频道' },
+];
 
-interface PersonalSideProps {
-  monitor?: PersonalMonitor;
-  name: string;
-  conversations?: PersonalConversation[];
-  selectedChatId?: string;
-  onSelectChat?: (id?: string) => void;
-  open: boolean;
-  onClose: () => void;
-  onProfile: () => void;
-  onSettings: () => void;
-  onOpenTask: (task: PersonalTask) => void;
-  onRefresh: () => Promise<void>;
-  onError: (exc: unknown) => void;
-  now: number;
+/** The side panel's tabs: in the frame's top bar beside the conversation, or inside the panel when it lies over it. */
+export function SideTabs({ value, attention, onChange }: { value: SideTab; attention: boolean; onChange: (tab: SideTab) => void }) {
+  return <div className="pa-tabs" role="tablist" aria-label={t('Personal Agent 状态')}>{TABS.map(tab => <Button key={tab.key} type="text" size="small" role="tab" aria-selected={tab.key === value}
+    className={tab.key === value ? 'is-on' : ''} onClick={() => onChange(tab.key)}>{t(tab.label)}{tab.key === 'tasks' && attention && tab.key !== value && <i className="pa-dot" aria-label={t('待处理')} />}</Button>)}</div>;
 }
 
-/** Status, channels, computers, activity, schedules and outputs, in the order a user scans them. */
-export function PersonalSide({ monitor, name, open, onClose, onProfile, onSettings, onOpenTask, onRefresh, onError, now, conversations = [], selectedChatId, onSelectChat }: PersonalSideProps) {
-  const tasks = useMemo(() => {
-    const rows = monitor?.tasks || [];
-    return [...rows.filter(task => !isTerminal(task)), ...rows.filter(isTerminal)];
-  }, [monitor?.tasks]);
-  const running = tasks.some(task => task.status === 'running' || task.status === 'queued');
-  const attention = attentionCount(tasks, monitor?.attention, now) > 0;
-  const status = running ? 'thinking' : attention ? 'attention' : 'idle';
-  const statusText = { thinking: t('思考中'), attention: t('等待你处理'), idle: t('随时待命') }[status];
+interface PersonalSideProps {
+  tab: SideTab;
+  onTab: (tab: SideTab) => void;
+  attention: boolean;
+  /** The panel lies over the conversation: it carries its own tabs and a close button. */
+  floating: boolean;
+  onClose: () => void;
+  monitor?: PersonalMonitor;
+  name: string;
+  conversations: PersonalConversation[];
+  selectedChatId?: string;
+  onSelectChat: (id?: string) => void;
+  binding?: ChannelType;
+  onBinding: (type?: ChannelType) => void;
+  pairing: boolean;
+  onPairing: (open: boolean) => void;
+  device?: PersonalDevice;
+  onDevice: (device?: PersonalDevice) => void;
+  sessions: DeviceSessionsState;
+  onOpenTask: (task: PersonalTask) => void;
+  onNewSchedule: () => void;
+  onRefresh: () => Promise<void>;
+  onError: (exc: unknown) => void;
+}
 
-  return <aside className={'pa-side' + (open ? ' pa-side--open' : '')} aria-label={t('Personal Agent 状态')}>
-    <header className="pa-side-profile">
-      <Tooltip title={t('修改头像与名称')}>
-        <button type="button" className="pa-side-avatar" onClick={onProfile} aria-label={t('修改头像与名称')}>
-          <PersonalAvatar avatar={monitor?.agent?.config.avatar} name={name} size={64} />
-          <span className="pa-side-avatar-edit"><EditOutlined /></span>
-        </button>
-      </Tooltip>
-      <div className="pa-side-identity">
-        <strong title={name}>{name}</strong>
-        <span className={'pa-side-status pa-side-status--' + status} aria-live="polite">{statusText}{status === 'thinking' && <span className="pa-side-ellipsis" aria-hidden="true" />}</span>
-      </div>
-      <Button type="text" icon={<SettingOutlined />} aria-label={t('设置')} onClick={onSettings} />
-      <Button type="text" className="pa-side-close" icon={<CloseOutlined />} aria-label={t('关闭')} onClick={onClose} />
-    </header>
-    <ChannelEntry agentName={name} conversations={conversations} selectedChatId={selectedChatId} onSelectChat={onSelectChat} />
-    <section className="pa-side-section" data-monitor-section="computers"><h3>{t('电脑')}</h3>
-      <PersonalComputers agentName={name} devices={monitor?.devices || []} devicesLoaded={!!monitor} status={monitor?.agent?.computer_status} onChange={onRefresh} />
-    </section>
-    {/* A section with nothing in it is left out. */}
-    {!!tasks.length && <section className="pa-side-section" data-monitor-section="tasks"><h3>{t('任务')}</h3><RecentActivity tasks={tasks} onOpen={onOpenTask} onDone={onRefresh} onError={onError} /></section>}
-    {!!monitor?.schedules?.length && <section className="pa-side-section" data-monitor-section="schedules"><h3>{t('定时任务')}</h3>
-      <PersonalSchedules items={monitor.schedules} onDone={onRefresh} onError={onError} /></section>}
-    {!!monitor?.outputs?.items.length && <section className="pa-side-section" data-monitor-section="outputs"><h3>{t('输出')}</h3><PersonalOutputs page={monitor.outputs} /></section>}
+/** What the agent is doing and what it works with, one subject at a time. */
+export function PersonalSide({ tab, onTab, attention, floating, onClose, monitor, name, conversations, selectedChatId, onSelectChat, binding, onBinding, pairing, onPairing, device, onDevice, sessions, onOpenTask, onNewSchedule, onRefresh, onError }: PersonalSideProps) {
+  const working = monitor?.tasks.find(task => task.status === 'running');
+  const views: Record<SideTab, ReactNode> = {
+    tasks: monitor && <TaskList tasks={monitor.tasks} onOpen={onOpenTask} onDone={onRefresh} onError={onError} />,
+    files: monitor && <OutputList page={monitor.outputs} />,
+    schedules: monitor && <ScheduleList items={monitor.schedules || []} onNew={onNewSchedule} onDone={onRefresh} onError={onError} />,
+    computers: device ? <DeviceSessionList name={device.name} sessions={sessions} onBack={() => onDevice(undefined)} />
+      : <PersonalComputers agentName={name} devices={monitor?.devices || []} devicesLoaded={!!monitor} status={monitor?.agent?.computer_status} activity={working?.progress || undefined}
+        pairing={pairing} onPairing={onPairing} onSessions={onDevice} onChange={onRefresh} />,
+    channels: <ChannelList agentName={name} conversations={conversations} selectedChatId={selectedChatId} onSelectChat={onSelectChat} binding={binding} onBinding={onBinding} />,
+  };
+  return <aside className={'pa-side' + (floating ? ' pa-side--floating' : '')} aria-label={t('Personal Agent 状态')}>
+    {floating && <header className="pa-side-top"><SideTabs value={tab} attention={attention} onChange={onTab} /><IconButton label={t('关闭')} icon={<X />} onClick={onClose} /></header>}
+    <div className="pa-side-body" data-monitor-section={tab}>{views[tab] || <SkeletonLines rows={6} />}</div>
   </aside>;
 }

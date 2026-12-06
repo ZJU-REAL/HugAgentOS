@@ -9,6 +9,7 @@ import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import { useRunMonitorOpenByDefault, useRunMonitorStore } from '../stores/runMonitorStore';
 import { useAutomationConversations } from './useAutomationConversations';
 import { usePageConfigAll } from './usePageConfig';
+import { usePolling } from './usePolling';
 import { resolveDocumentFavicon, useDocumentFavicon } from './useDocumentFavicon';
 import { isImeKey } from '../utils/ime';
 export function useAppBootstrap(chatSurface: boolean) {
@@ -89,11 +90,10 @@ export function useAppBootstrap(chatSurface: boolean) {
     useAutomationChatStore.getState().exitAutomationChat();
   }, [authUserId]);
   useEffect(() => {
-    if (!authUserId) return;
-    void fetchTasks();
-    const timer = setInterval(() => void fetchTasks(), 60_000);
-    return () => clearInterval(timer);
+    if (authUserId) void fetchTasks();
   }, [authUserId, fetchTasks, localReady]);
+  // Paused while the tab is hidden; refreshed once when it becomes visible again.
+  usePolling(() => fetchTasks(), { interval: 60_000, enabled: !!authUserId });
 
   // Right-side content belongs to the current main panel/chat. Clear it when
   // context changes so a file or ontology result never leaks into another chat.

@@ -117,12 +117,22 @@ class KBRepository:
         )
 
     def list_documents(
-        self, kb_id: str, page: int = 1, page_size: int = 20, keyword: Optional[str] = None
+        self,
+        kb_id: str,
+        page: int = 1,
+        page_size: int = 20,
+        keyword: Optional[str] = None,
+        statuses: Optional[List[str]] = None,
+        exclude_statuses: Optional[List[str]] = None,
     ) -> tuple[List[KBDocument], int]:
-        """List documents in a KB space, optionally filtered by title/filename keyword."""
+        """List documents in a KB space, optionally filtered by title/filename keyword and indexing status."""
         query = self.db.query(KBDocument).filter(
             KBDocument.kb_id == kb_id, KBDocument.deleted_at.is_(None)
         )
+        if statuses:
+            query = query.filter(KBDocument.indexing_status.in_(statuses))
+        if exclude_statuses:
+            query = query.filter(KBDocument.indexing_status.notin_(exclude_statuses))
         if keyword and keyword.strip():
             like = f"%{keyword.strip()}%"
             query = query.filter(

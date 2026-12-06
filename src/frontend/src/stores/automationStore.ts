@@ -16,9 +16,7 @@ interface AutomationState {
   tasks: AutomationTask[];
   loading: boolean;
   availabilityWarning: string;
-  createModalOpen: boolean;
 
-  setCreateModalOpen: (v: boolean) => void;
   setSelectedTaskId: (id: string | null) => void;
 
   fetchTasks: () => Promise<void>;
@@ -35,9 +33,7 @@ export const useAutomationStore = create<AutomationState>((set, get) => ({
   tasks: [],
   loading: false,
   availabilityWarning: '',
-  createModalOpen: false,
 
-  setCreateModalOpen: (v) => set({ createModalOpen: v }),
   // 打开 / 关闭任务详情 = 换地址（/automation/<任务id>），不在 store 里另存一份位置
   setSelectedTaskId: (id) => navigateTo(pathForPanel('automation', id)),
 
@@ -96,5 +92,5 @@ export const useAutomationStore = create<AutomationState>((set, get) => ({
     return updated;
   },
 
-  reset: () => { taskRequestVersion += 1; set({ tasks: [], availabilityWarning: '', loading: false, createModalOpen: false }); },
+  reset: () => { taskRequestVersion += 1; set({ tasks: [], availabilityWarning: '', loading: false }); },
 }));

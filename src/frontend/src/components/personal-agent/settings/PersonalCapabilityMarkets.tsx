@@ -1,6 +1,3 @@
-import { useState } from 'react';
-import { Button } from 'antd';
-import { ShopOutlined } from '@ant-design/icons';
 import { getMarketplaceSkills, getMarketplaceSkillDetail, installMarketplaceSkill } from '../../../api';
 import { useAuthStore } from '../../../stores';
 import { SkillMarketplaceModal } from '../../catalog/SkillMarketplaceModal';
@@ -17,25 +14,16 @@ const skillFetchers = {
 };
 const excludedPlugins = ['browser-automation'];
 
-export function PersonalCapabilityMarkets({ field, disabled, onImported }: {
-  field: CapabilityField;
-  disabled: boolean;
+/** The market for one kind of capability; what is added there is bound to the agent at once. */
+export function PersonalCapabilityMarkets({ market, onClose, onImported }: {
+  market?: CapabilityField;
+  onClose: () => void;
   onImported: (field: CapabilityField, id?: string) => void;
 }) {
   const user = useAuthStore(state => state.authUser);
-  const [market, setMarket] = useState<CapabilityField>();
-  const scopeLabel = t('导入后直接绑定到智能体，并同步到它的工作区。');
-  return <>
-    {field === 'mcp_ids' && canInstallFromMarket(user, field) && <Button disabled={disabled} icon={<ShopOutlined />} onClick={() => setMarket('mcp_ids')}>{t('从工具市场导入')}</Button>}
-    {field === 'skill_ids' && canInstallFromMarket(user, field) && <Button disabled={disabled} icon={<ShopOutlined />} onClick={() => setMarket('skill_ids')}>{t('从技能市场导入')}</Button>}
-    {field === 'plugin_ids' && canInstallFromMarket(user, field) && <Button disabled={disabled} icon={<ShopOutlined />} onClick={() => setMarket('plugin_ids')}>{t('从插件市场导入')}</Button>}
-    {market === 'skill_ids' && <SkillMarketplaceModal open onClose={() => setMarket(undefined)}
-      fetchers={skillFetchers} scopeLabel={scopeLabel}
-      onInstalled={result => onImported('skill_ids', result.id)} />}
-    {market === 'mcp_ids' && <McpMarketplaceModal open canInstall={canInstallFromMarket(user, 'mcp_ids')}
-      onClose={() => setMarket(undefined)} onInstalled={result => onImported('mcp_ids', result.server_id)} />}
-    {market === 'plugin_ids' && <PluginMarketplaceModal open onClose={() => setMarket(undefined)}
-      scopeLabel={scopeLabel} excludedSlugs={excludedPlugins}
-      onInstalled={result => onImported('plugin_ids', result.install_id)} />}
-  </>;
+  const scopeLabel = t('添加后直接供智能体使用');
+  if (market === 'skill_ids') return <SkillMarketplaceModal open onClose={onClose} fetchers={skillFetchers} scopeLabel={scopeLabel} onInstalled={result => onImported('skill_ids', result.id)} />;
+  if (market === 'mcp_ids') return <McpMarketplaceModal open canInstall={canInstallFromMarket(user, 'mcp_ids')} onClose={onClose} onInstalled={result => onImported('mcp_ids', result.server_id)} />;
+  if (market === 'plugin_ids') return <PluginMarketplaceModal open onClose={onClose} scopeLabel={scopeLabel} excludedSlugs={excludedPlugins} onInstalled={result => onImported('plugin_ids', result.install_id)} />;
+  return null;
 }

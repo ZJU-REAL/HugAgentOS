@@ -1,312 +1,217 @@
 .jx-panel[data-panel="personal_agent"]{height:100%;min-height:0;padding:0;max-width:none}
 
-/* ── Layout ─────────────────────────────────────────────────────────── */
-/* The header, the message list and the dock each span the whole panel and keep the conversation column with their
- * inline insets; the status panel is positioned over the right inset. Spanning the panel keeps the scrollbar at its
- * edge, and leaves no part of the scroller's own box beside the column: in WebKit (the desktop app) a drag that
- * strays onto that box selects from the first loaded message and scrolls up to it. */
-.pa-panel{--pa-column:760px;--pa-inset-left:20px;--pa-inset-right:364px;--pa-column-side:max(0px, (100% - var(--pa-inset-left) - var(--pa-inset-right) - var(--pa-column)) / 2);--pa-chat-bg:var(--color-personal-bg);--pa-assistant-bg:var(--color-personal-assistant);--pa-user-bg:var(--color-personal-user);--pa-chat-text:var(--color-personal-text);--pa-chat-link:var(--color-personal-link);--pa-composer-bg:var(--color-bg-elevated);--pa-composer-shadow:var(--shadow-personal-composer);background:var(--pa-chat-bg);display:flex;flex-direction:column;position:relative;min-height:0;height:100%;padding:12px 0 0;color:var(--color-text)}
-.pa-header,.pa-panel>.ant-alert{margin-left:calc(var(--pa-inset-left) + var(--pa-column-side));margin-right:calc(var(--pa-inset-right) + var(--pa-column-side))}
-.pa-messages-inner,.pa-dock{padding-left:calc(var(--pa-inset-left) + var(--pa-column-side));padding-right:calc(var(--pa-inset-right) + var(--pa-column-side))}
-.pa-header{box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:10px 4px 14px;font-size:16px}
-.pa-header strong{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-side-toggle{display:none;margin-left:auto}
-.pa-header>.pa-header-action{ /* layout-ok: icon-only button */flex-shrink:0;color:var(--color-text-secondary)}
-.pa-header>.pa-header-action:first-of-type{margin-left:auto}
-.pa-header-action~.pa-side-toggle{margin-left:0}
+/* ── Layout ─────────────────────────────────────────────────────────────
+ * The conversation and the side panel stand side by side. The scroller fills its whole side: the message list and the
+ * dock keep the conversation column with their own insets. That leaves no part of the scroller's own box beside the
+ * column: in WebKit (the desktop app) a drag that strays onto that box selects from the first loaded message and
+ * scrolls up to it. */
+.pa-panel{--pa-column:736px;--pa-inset-left:28px;--pa-inset-right:28px;--pa-column-side:max(0px,(100% - var(--pa-inset-left) - var(--pa-inset-right) - var(--pa-column)) / 2);position:relative;display:flex;height:100%;min-height:0;background:var(--color-bg-chat);color:var(--color-text);}
+.pa-panel--settings{flex-direction:column;}
+.pa-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;}
+.pa-scroll{flex:1;min-height:0;overflow:auto;}
+.pa-unavailable{flex:1;display:flex;align-items:center;justify-content:center;}
 
-/* ── Avatar ─────────────────────────────────────────────────────────── */
-.pa-avatar{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:28%;object-fit:cover;line-height:1;user-select:none;background:var(--color-bg-layout)}
-.pa-avatar--blue{background:var(--color-tint-blue-bg)}
-.pa-avatar--amber{background:var(--color-tint-amber-bg)}
-.pa-avatar--purple{background:var(--color-tint-purple-bg)}
-.pa-avatar--teal{background:var(--color-tint-teal-bg)}
-.pa-avatar--green{background:var(--color-tint-green-bg)}
-.pa-avatar--cyan{background:var(--color-tint-cyan-bg)}
+/* Shared small parts */
+.pa-grow{flex:1;}
+.pa-error{color:var(--color-error-text);overflow-wrap:anywhere;}
+.pa-muted{margin:0;padding:8px 12px;font-size:13px;color:var(--color-text-tertiary);}
+.pa-dot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--color-primary);}
+.pa-bare{display:inline-flex;align-items:center;padding:0;border:0;background:none;color:inherit;font:inherit;cursor:pointer;}
+.pa-bare:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;border-radius:4px;}
+.pa-actions{/* layout-ok: the buttons have a line of their own */display:flex;flex-wrap:wrap;gap:8px;}
+.pa-inline{display:flex;align-items:center;gap:8px;padding:4px 8px;}
+.pa-note{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0;}
+.pa-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--color-text-secondary);}
+.pa-card{display:flex;flex-direction:column;gap:14px;margin:12px 4px;padding:16px;border:1px solid var(--color-border);border-radius:14px;}
+.pa-card>header{display:flex;flex-wrap:wrap;align-items:center;gap:10px;}
+.pa-card>header>b{flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-more.ant-btn{align-self:flex-start;}
+.pa-scan{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-height:200px;text-align:center;}
+.pa-scan img{border-radius:8px;background:var(--delivery-art-white);}
+.pa-bar{display:flex;align-items:center;gap:4px;max-width:calc(100% - 24px);min-height:40px;padding:0 7px;box-sizing:border-box;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);white-space:nowrap;}
+.pa-bar>span{display:inline-flex;align-items:center;gap:8px;min-width:0;padding:0 10px;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-secondary);}
+.pa-bar>span.pa-error{color:var(--color-error-text);}
+.pa-bar>small{padding-right:8px;font-size:13px;color:var(--color-text-tertiary);}
+/* motion-keep: the only sign that something is still going on. */
+.pa-spin{flex:none;animation:pa-spin 1s linear infinite;}
+@keyframes pa-spin{to{transform:rotate(360deg)}}
+
+/* ── Top bar ────────────────────────────────────────────────────────── */
+.pa-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-title i{margin:0 6px;font-style:normal;color:var(--color-text-tertiary);}
+.pa-title-link{margin-right:20px;}
+.pa-tabs{display:inline-flex;align-items:center;gap:2px;min-width:0;}
+.pa-tabs>.ant-btn{gap:6px;padding:0 10px;}
+.pa-tabs>.ant-btn.is-on{background:var(--color-fill);color:var(--color-text);}
+/* Lines up with the side panel below it: its width less the toggle, the gap and the top bar's own padding. */
+.pa-top-side{box-sizing:border-box;flex:none;width:312px;margin-left:8px;}
+.jx-frameTop .pa-top-side+.pa-side-toggle{margin-right:-8px;}
 
 /* ── Messages ───────────────────────────────────────────────────────── */
-.pa-older{display:flex;justify-content:center;min-height:24px;font-size:12px;color:var(--color-text-tertiary)}
-.pa-messages{flex:1;display:flex;flex-direction:column;overflow:auto;padding-top:8px;min-height:0;scrollbar-gutter:stable}
-.pa-messages-inner{flex:1 0 auto;padding-bottom:20px;box-sizing:border-box}
-/* Confirmations and the composer stay pinned to the bottom of the scroller while messages pass under them. */
-.pa-dock{position:sticky;bottom:0;z-index:2;display:flex;flex-direction:column;box-sizing:border-box;background:var(--pa-chat-bg)}
-.pa-message{position:relative;margin:0 0 24px;max-width:100%;width:fit-content;overflow-wrap:anywhere;padding-right:36px;box-sizing:border-box}
-.pa-message-user{display:flex;flex-direction:column;align-items:flex-end;margin-left:auto;max-width:88%}
-.pa-message-assistant{max-width:80%}
-.pa-message-bubble{position:relative;min-width:0;max-width:100%;box-sizing:border-box;padding:14px 20px;border:0;border-radius:28px;color:var(--pa-chat-text)}
-.pa-message-assistant .pa-message-bubble{background:var(--pa-assistant-bg)}
-.pa-message-user .pa-message-bubble{background:var(--pa-user-bg)}
-/* Sent and not yet stored: the same bubble, quieter until the server takes it. */
-.pa-message-pending .pa-message-bubble{opacity:.6}
-.pa-message .pa-message-text{font-size:15px;line-height:1.65;color:inherit}
-.pa-message .pa-message-text p{margin:0 0 12px}
-.pa-message-text>:first-child,.pa-message-text>div>:first-child{margin-top:0}
-.pa-message-text>:last-child,.pa-message-text>div>:last-child{margin-bottom:0}
-.pa-message .pa-message-text :is(ul,ol){margin:12px 0;padding-left:24px}
-.pa-message .pa-message-text li+li{margin-top:10px}
-.pa-message .pa-message-text :is(h1,h2,h3,h4){font-size:1em;line-height:1.5;margin:18px 0 10px;font-weight:650}
-.pa-message .pa-message-text a{color:var(--pa-chat-link);text-underline-offset:3px;font-weight:400;border-bottom:0}
-.pa-message.pa-message-user .pa-message-text a{text-decoration:underline;color:inherit}
-.pa-message .pa-message-text strong{color:inherit;font-weight:650}
-.pa-message-text :is(pre,.jx-tableWrap){max-width:100%;overflow-x:auto}
-.pa-message-files{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.pa-message .pa-message-actions{position:absolute;top:50%;left:100%;right:auto;transform:translateY(-50%);margin:0;padding:0 0 0 4px;min-height:28px}
-.pa-message:hover .jx-msgActionBtn,.pa-message:focus-within .jx-msgActionBtn{opacity:1;pointer-events:auto}
-.pa-message-author{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--color-text-tertiary);margin-bottom:8px}
-.pa-message-assistant .pa-message-author{font-size:14px;font-weight:600;color:var(--color-text)}
-.pa-message-source{display:inline-flex;align-items:center;gap:4px;margin-left:4px;font-weight:400}
-.pa-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;min-height:320px;color:var(--color-text-tertiary);text-align:center}
-.pa-empty h2{margin:16px 0 0;font-size:22px;font-weight:600;color:var(--color-text)}
-.pa-empty p{margin:0;font-size:14px}
-.pa-attachment{display:inline-flex;gap:6px;margin-right:12px;font-size:13px}
-.pa-skeleton{height:100px}
+.pa-messages{flex:1;display:flex;flex-direction:column;min-height:0;overflow:auto;scrollbar-gutter:stable;}
+.pa-messages-inner,.pa-dock{padding-left:calc(var(--pa-inset-left) + var(--pa-column-side));padding-right:calc(var(--pa-inset-right) + var(--pa-column-side));}
+.pa-messages-inner{flex:1 0 auto;padding-top:24px;padding-bottom:20px;box-sizing:border-box;}
+.pa-older{display:flex;justify-content:center;min-height:24px;color:var(--color-text-tertiary);}
+.pa-older>span,.pa-typing{display:inline-flex;align-items:center;gap:8px;}
+.pa-typing{color:var(--color-text-tertiary);}
+.pa-message{position:relative;padding-bottom:28px;}
+.pa-message .jx-msg{content-visibility:visible;margin:0;}
+.pa-message .jx-msgContent{max-width:100%;}
+.pa-message .jx-msg.user .jx-msgContent{align-items:flex-end;max-width:85%;}
+.pa-message-pending{opacity:.5;}
+.pa-message-origin{margin-bottom:6px;font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
+.pa-message-user>.pa-message-origin{text-align:right;}
+.pa-message-text>:first-child,.pa-message-text>div>:first-child{margin-top:0;}
+.pa-message-text>:last-child,.pa-message-text>div>:last-child{margin-bottom:0;}
+.pa-message-files{display:flex;flex-direction:column;align-items:flex-end;gap:6px;}
+.pa-message-files>a{display:inline-flex;align-items:center;gap:6px;color:var(--color-text-secondary);overflow-wrap:anywhere;}
+/* Under the message, in the gap before the next one: showing it moves nothing. */
+.pa-message-actions{position:absolute;bottom:0;left:-6px;}
+.pa-message-user .pa-message-actions{left:auto;right:0;}
 
-/* ── Composer ───────────────────────────────────────────────────────── */
-.pa-composer{box-sizing:border-box;padding:10px 14px;border:1px solid transparent;border-radius:32px;background:var(--pa-composer-bg);box-shadow:var(--pa-composer-shadow);margin:12px 0 0;transition:border-color var(--motion-duration-fast) var(--motion-ease-standard)}
-.pa-composer:focus-within{border-color:color-mix(in srgb,var(--color-primary) 45%,transparent)}
-.pa-composer-input{display:flex;align-items:flex-end;gap:10px;min-width:0}
-.pa-composer .pa-composer-input textarea{flex:1;min-width:0;border:0;box-shadow:none!important;background:transparent;resize:none;padding:7px 0;font-size:16px;line-height:24px;color:var(--pa-chat-text)}
-.pa-composer .pa-composer-attach,.pa-composer .pa-composer-send{flex-shrink:0;width:38px;height:38px;box-shadow:none}
-.pa-composer .pa-composer-attach{font-size:20px;color:var(--pa-chat-text)}
-.pa-composer .pa-composer-send:disabled{background:var(--pa-user-bg);color:var(--color-text-tertiary);border-color:transparent;opacity:.45}
-.pa-composer .pa-composer-send:not(:disabled){background:var(--pa-user-bg);color:var(--pa-chat-text);border:0;font-size:19px}
-.pa-composer .pa-composer-send:not(:disabled):hover{background:color-mix(in srgb,var(--pa-user-bg) 85%,var(--pa-chat-link))}
-.pa-composer-files{display:flex;flex-wrap:wrap;gap:6px;padding:2px 4px 10px}
-.pa-composer-files .ant-btn{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
-.pa-composer-preferences{box-sizing:border-box;padding:8px 16px 12px}
-.pa-composer-preferences .jx-composerChip{font-size:11px;color:var(--color-text-tertiary)}
-.pa-confirmBar--full .jx-confirmBar-actions{width:100%}
-.pa-confirmBar-unasked{margin-top:4px;font-size:12px;font-weight:500;line-height:1.6;color:var(--color-text-secondary)}
-.pa-confirmBar-lines{margin:4px 0 0;padding:0;list-style:none;font-size:13px;line-height:1.6;color:var(--color-text);overflow-wrap:anywhere}
-.pa-confirmBar-bodyLabel{margin-top:8px;font-size:12px;line-height:1.6;color:var(--color-text-tertiary)}
-/* The whole text, scrolled inside a fixed height: never clamped. */
-.pa-confirmBar-text{margin-top:4px;max-height:240px;overflow-y:auto;padding:8px 12px;border-radius:var(--radius-xs);background:var(--color-bg-container);font-size:13px;line-height:1.6;color:var(--color-text);white-space:pre-wrap;overflow-wrap:anywhere}
-.pa-confirmBar-text:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
-.pa-task-dialog-actions .jx-confirmBar{margin:0}
+/* ── Dock: what waits for a decision, and the composer ──────────────── */
+/* Stays pinned to the bottom of the scroller while messages pass under it. */
+.pa-dock{position:sticky;bottom:0;z-index:2;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;padding-top:8px;padding-bottom:16px;background:var(--color-bg-chat);}
+.pa-decision .jx-ask>h2{display:flex;align-items:flex-start;gap:12px;}
+.pa-decision .jx-ask>h2>span:first-child{flex:1;min-width:0;overflow-wrap:anywhere;}
+.pa-decision .jx-ask{gap:10px;}
+.pa-decision-pager{display:inline-flex;align-items:center;flex:none;gap:2px;margin:-3px -6px;font-size:13px;font-weight:400;color:var(--color-text-tertiary);}
+.pa-decision p,.pa-decision ol{margin:0;line-height:22px;overflow-wrap:anywhere;}
+.pa-decision p+p,.pa-decision p+ol{margin-top:4px;}
+.pa-decision ol{padding-left:20px;max-height:220px;overflow:auto;color:var(--color-text);}
+.pa-decision p.pa-decision-warning{color:var(--color-error-text);}
+.pa-decision-lead{color:var(--color-text);}
+.pa-decision-text{max-height:220px;margin-top:4px;overflow:auto;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.pa-decision-text:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;border-radius:4px;}
+.pa-decision-foot{display:inline-flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;margin-left:auto;min-width:0;}
+.pa-decision-foot>small{font-size:13px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
 
-/* ── Needs your action ──────────────────────────────────────────────── */
-.pa-task-actions{display:flex;gap:6px;flex-wrap:wrap}
-/* A task's question uses the chat's .jx-askQ card; it docks above the composer, so the gap goes below it. */
-.pa-dock>.pa-question{margin:0 0 10px}
-.pa-question .jx-askQ-title{white-space:pre-wrap;overflow-wrap:anywhere}
+.pa-composer{padding:4px;border:1px solid var(--color-fill-hover);border-radius:24px;background:var(--color-composer);}
+.pa-composer-box{padding:14px 8px 8px 14px;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);transition:border-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.pa-composer-box:focus-within{border-color:var(--color-control);}
+.pa-composer-box textarea.ant-input{padding:0 6px 0 0;font-size:14px;line-height:22px;resize:none;}
+.pa-composer-tools{display:flex;align-items:center;gap:2px;margin:10px 0 0 -6px;}
+.pa-composer-context{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;min-height:34px;padding:0 14px;color:var(--color-text-secondary);}
+.pa-composer-context>span{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;}
+.pa-composer-context b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;}
+.pa-composer-context .pa-bare svg{width:14px;height:14px;}
+.pa-context-question{flex:1;gap:8px;min-width:0;text-align:left;}
+.pa-context-question>b{flex:1;}
+.pa-context-question>small{color:var(--color-text-tertiary);}
+.pa-sending.ant-btn{width:28px;min-width:28px;height:28px;}
+.pa-mode{display:flex;align-items:center;gap:16px;min-width:260px;}
+.pa-mode>span{flex:0 0 76px;}
+.pa-mode>small{flex:1;font-size:14px;color:var(--color-text-tertiary);}
+
+/* First use: the composer in the middle, and what is worth connecting under it */
+.pa-panel.is-new .pa-messages{justify-content:center;}
+.pa-panel.is-new .pa-messages-inner{display:none;}
+.pa-panel.is-new .pa-dock{position:static;gap:20px;padding-bottom:76px;}
+.pa-first{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px 32px;}
+.pa-first>div{display:flex;align-items:center;gap:12px;height:48px;padding:0 4px 0 12px;}
+.pa-first>div>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-first svg{color:var(--color-text-secondary);}
 
 /* ── Search ─────────────────────────────────────────────────────────── */
-.pa-search-group{margin-top:16px}
-.pa-search-group h4{margin:0 0 4px;font-size:12px;font-weight:500;color:var(--color-text-tertiary)}
-.pa-search-row.ant-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;height:auto;padding:8px;text-align:left;white-space:normal}
-.pa-search-title{color:var(--color-text);overflow-wrap:anywhere}
-.pa-search-row small{color:var(--color-text-tertiary)}
-.pa-search-error{margin:8px 0 0;color:var(--color-error-text)}
-.pa-search-empty{margin-top:24px}
+.pa-search .ant-modal-container{padding:0;overflow:hidden;}
+.pa-search .ant-input-affix-wrapper{height:44px;padding:0 16px;gap:8px;}
+.pa-search-body{max-height:min(480px,60vh);overflow:auto;padding:6px;border-top:1px solid var(--color-border);}
+.pa-search-body .jx-row{min-height:36px;}
+.pa-search-body p{margin:0;padding:8px 12px;color:var(--color-text-secondary);}
+.pa-search-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 12px;color:var(--color-error-text);}
+.pa-search-error>span{flex:1;}
 
-/* ── Side panel (status, channels, computers, activity, outputs) ────── */
-.pa-side{position:absolute;top:12px;right:20px;z-index:3;width:320px;max-height:calc(100vh - 110px);overflow:auto;background:var(--color-bg-container);border:1px solid var(--color-border);border-radius:var(--radius-lg);box-shadow:var(--shadow-card);padding:20px 16px 12px}
-.pa-side-profile{display:flex;align-items:center;gap:14px;padding:0 4px}
-.pa-side-avatar{position:relative;padding:0;border:0;background:none;cursor:pointer;border-radius:28%}
-.pa-side-avatar:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px}
-.pa-side-avatar-edit{position:absolute;right:-4px;bottom:-4px;display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:11px;background:var(--color-bg-elevated);color:var(--color-text-secondary);box-shadow:var(--shadow-dropdown);opacity:0;transition:opacity var(--motion-duration-fast) var(--motion-ease-standard)}
-.pa-side-avatar:hover .pa-side-avatar-edit,.pa-side-avatar:focus-visible .pa-side-avatar-edit{opacity:1}
-.pa-side-identity{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.pa-side-identity strong{font-size:18px;font-weight:600;line-height:1.3;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.pa-side-status{font-size:14px;color:var(--color-text-tertiary)}
-.pa-side-status--attention{color:var(--color-warning)}
-/* motion-keep: this is the only sign that the agent is still working; a frozen ellipsis reads as stuck. */
-.pa-side-ellipsis::after{content:'…';display:inline-block;animation:pa-blink 1.2s steps(4,end) infinite}
-@keyframes pa-blink{0%{opacity:.2}50%{opacity:1}100%{opacity:.2}}
-.pa-side-close{display:none}
+/* ── Side panel ─────────────────────────────────────────────────────── */
+.pa-side{flex:none;display:flex;flex-direction:column;width:348px;min-height:0;box-sizing:border-box;border-left:1px solid var(--color-border);background:var(--color-bg-container);}
+.pa-side-body{flex:1;min-height:0;overflow:auto;padding:4px 8px 16px;}
+.pa-side-body .jx-section{gap:0;}
+.pa-side-body .jx-sectionHead{min-height:38px;padding-top:8px;box-sizing:border-box;}
+.pa-side-body .jx-row{min-height:36px;gap:10px;}
+.pa-side-body .jx-ask{margin:4px;}
+.pa-side-body .pa-nested{padding-left:42px;}
+/* A channel's or an account's row: what is said about it follows the name. */
+.pa-side-body :is([data-channel]>.jx-row:has(.jx-rowDetail),.pa-account)>.jx-rowTitle{flex:0 1 auto;}
+.pa-side-body :is([data-channel]>.jx-row,.pa-account)>.jx-rowDetail{flex:1 1 0;}
+.pa-side-head{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 4px;}
+.pa-side-head>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-side-foot{display:flex;align-items:center;gap:2px;padding:10px 4px;color:var(--color-text-tertiary);}
+.pa-option{display:flex;align-items:center;justify-content:space-between;gap:24px;}
+.pa-screen-preview{display:block;width:calc(100% - 24px);margin:4px 12px 8px;padding:0;border:1px solid var(--color-border);border-radius:10px;overflow:hidden;background:var(--color-bg-layout);aspect-ratio:16/10;cursor:pointer;}
+.pa-screen-preview:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px;}
+.pa-screen-preview>*{display:block;width:100%;height:100%;object-fit:cover;}
+/* Over the conversation when there is no room beside it */
+.pa-side--floating{position:absolute;inset:0 0 0 auto;z-index:30;max-width:100%;box-shadow:var(--shadow-floating);}
+.pa-side-top{display:flex;align-items:center;gap:4px;min-height:44px;padding:0 8px;}
+.pa-side-top>.pa-tabs{flex:1;overflow:auto hidden;scrollbar-width:none;}
 
-.pa-side-channels{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px}
-.pa-side-chip{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:0;height:44px;padding:0 14px;border:0;border-radius:14px;background:var(--color-bg-layout);color:var(--color-text);font-size:14px;cursor:pointer;flex:1 1 auto;transition:background var(--motion-duration-fast) var(--motion-ease-standard)}
-.pa-side-chip span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-side-chip:hover{background:var(--color-fill-hover)}
-.pa-side-chip:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px}
-.pa-side-chip--wide{width:100%}
-.pa-side-chip--icon{flex:0 0 44px;padding:0}
-
-.pa-side-section{padding-top:18px}
-.pa-side-section h3{margin:0 0 6px;padding:0 4px;font-size:14px;font-weight:400;color:var(--color-text-tertiary)}
-
-.pa-side-row{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:6px 4px;border:0;border-radius:var(--radius-sm);background:none;color:var(--color-text);text-align:left}
-button.pa-side-row{cursor:pointer}
-button.pa-side-row:hover:not(:disabled){background:var(--color-bg-layout)}
-button.pa-side-row:disabled{cursor:default}
-.pa-side-icon{position:relative;display:flex;font-size:20px;color:var(--color-text-tertiary)}
-.pa-dot{position:absolute;right:-3px;bottom:-1px;width:8px;height:8px;border-radius:50%;background:var(--color-fill-heavy);box-shadow:0 0 0 2px var(--color-bg-container)}
-.pa-dot--on{background:var(--color-success)}
-.pa-side-text{display:flex;flex-direction:column;min-width:0;flex:1}
-.pa-side-text strong{font-size:15px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-side-text small{font-size:13px;color:var(--color-text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-side-thumb{flex-shrink:0;width:96px;height:60px;border-radius:8px;overflow:hidden;border:1px solid var(--color-border);background:var(--color-bg-layout)}
-.pa-side-thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.pa-side-thumb .jx-skeletonBlock{display:block;width:100%;height:100%}
-.pa-side-link,.pa-side-more{display:flex;align-items:center;gap:8px;width:100%;padding:8px 4px;border:0;background:none;font-size:14px;color:var(--color-text-tertiary);cursor:pointer;text-align:left;border-radius:var(--radius-sm)}
-.pa-side-link:hover,.pa-side-more:hover{color:var(--color-text);background:var(--color-bg-layout)}
-
-.pa-activity{list-style:none;margin:0;padding:0}
-.pa-activity>li{position:relative}
-.pa-activity-row{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:6px 4px;border:0;border-radius:var(--radius-sm);background:none;color:var(--color-text);font-size:15px;text-align:left;cursor:pointer}
-.pa-activity-row:hover{background:var(--color-bg-layout)}
-.pa-activity-row--static{cursor:default}
-.pa-activity-row--static:hover{background:none}
-.pa-activity-row small{flex-shrink:0;font-size:12px;color:var(--color-text-tertiary)}
-.pa-activity-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-activity-icon{flex-shrink:0;font-size:18px;color:var(--color-text-tertiary)}
-.pa-activity-icon--running{color:var(--color-primary)}
-.pa-activity-icon--warning{color:var(--color-warning)}
-.pa-activity-icon--error{color:var(--color-error)}
-.pa-schedule{display:flex;align-items:center}
-.pa-schedule>.pa-activity-row{flex:1;min-width:0}
-
-.pa-outputs{display:flex;flex-direction:column;gap:8px;min-width:0}
-.pa-output-rows{display:flex;flex-direction:column;min-width:0}
-
-/* ── Channels modal ─────────────────────────────────────────────────── */
-.pa-channel-mark{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;border-radius:28%;font-weight:600;line-height:1}
-.pa-channel-mark--blue{background:var(--color-tint-blue-bg);color:var(--color-tint-blue)}
-.pa-channel-mark--cyan{background:var(--color-tint-cyan-bg);color:var(--color-tint-cyan)}
-.pa-channel-mark--green{background:var(--color-tint-green-bg);color:var(--color-tint-green)}
-.pa-channel-mark--teal{background:var(--color-tint-teal-bg);color:var(--color-tint-teal)}
-.pa-channel-mark--purple{background:var(--color-tint-purple-bg);color:var(--color-tint-purple)}
-.pa-channel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
-.pa-channel-card{display:flex;flex-direction:column;gap:8px;padding:14px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-container)}
-.pa-channel-card header{display:flex;align-items:center;gap:10px}
-.pa-channel-card header strong{flex:1;font-size:14px}
-.pa-channel-state{font-size:12px;color:var(--color-text-placeholder)}
-.pa-channel-state--on{color:var(--color-success)}
-.pa-channel-bot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
-.pa-channel-bot span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-channel-bot em{margin-left:6px;font-style:normal;color:var(--color-text-placeholder)}
-
-/* ── Profile, settings, dialogs ─────────────────────────────────────── */
-.pa-profile{display:flex;flex-direction:column;align-items:center;gap:16px;padding:8px 0}
-.pa-profile-grid{display:grid;grid-template-columns:repeat(4,56px);gap:10px}
-.pa-profile-option{display:flex;align-items:center;justify-content:center;width:56px;height:56px;padding:0;border:2px solid transparent;border-radius:16px;background:none;cursor:pointer}
-.pa-profile-option:hover{border-color:var(--color-border)}
-.pa-profile-option--active{border-color:var(--color-primary)}
-/* Settings: grouped rows, label and description left, control right. */
-.pa-settings-modal .ant-modal-body{max-height:calc(100vh - 160px);overflow-y:auto;margin-right:-12px;padding-right:12px}
-.pa-settings{display:flex;flex-direction:column;gap:16px;padding-top:4px}
-.pa-set-hero{display:flex;align-items:center;gap:14px;width:100%;padding:12px 14px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-container);color:var(--color-text);text-align:left;cursor:pointer;transition:background var(--motion-duration-fast) var(--motion-ease-standard)}
-.pa-set-hero:hover{background:var(--color-bg-layout)}
-.pa-set-hero>.anticon{color:var(--color-text-placeholder)}
-.pa-set-group h3{margin:0 0 8px 4px;font-size:13px;font-weight:500;color:var(--color-text-tertiary)}
-.pa-set-card{border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-container);overflow:hidden}
-/* The label keeps a minimum width; on a narrow screen the control wraps below it instead of squeezing it. */
-.pa-set-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px 16px}
-.pa-set-row+.pa-set-row{border-top:1px solid var(--color-border)}
-.pa-set-row--stacked .pa-set-control{flex-basis:100%;padding-left:34px}
-.pa-set-icon{display:flex;flex-shrink:0;width:20px;justify-content:center;font-size:18px;color:var(--color-text-tertiary)}
-.pa-set-text{display:flex;flex-direction:column;gap:2px;flex:1 1 160px;min-width:0}
-.pa-set-text strong{font-size:14px;font-weight:500;color:var(--color-text)}
-.pa-set-text span{font-size:12px;color:var(--color-text-tertiary);line-height:1.5}
-/* layout-ok: one control per row; the row wraps, so the control moves below the label */
-.pa-set-control{flex-shrink:0;max-width:100%;margin-left:auto}
-/* layout-ok: one control per row; the row wraps, so the control moves below the label */
-.pa-set-action{margin-left:auto;flex-shrink:0;max-width:100%}
-.pa-set-model-options{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.pa-set-model-options>.ant-select{flex:1;min-width:150px}
-.pa-set-effort{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--color-text-tertiary)}
-.pa-set-effort .ant-select{width:132px}
-.pa-set-inline{display:flex;align-items:center;gap:10px}
-.pa-set-tags{display:flex;flex-wrap:wrap;gap:6px}
-.pa-set-tags .ant-tag{margin:0}
-.pa-set-muted{font-size:12px;color:var(--color-text-tertiary)}
-/* The email connector embedded in a row: no own padding, the row already has it. */
-.pa-set-control .jx-conn--compact{padding:0}
-.pa-set-control .jx-conn--compact .jx-conn-statusBar{padding:10px 12px;box-shadow:none}
-.pa-set-control .jx-conn--compact .jx-conn-form{margin-top:12px}
-.pa-heartbeat-times{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.pa-set-text .pa-set-note{display:flex;align-items:baseline;gap:4px;color:var(--color-text-secondary)}
-.pa-set-note>.anticon{flex-shrink:0;color:var(--color-warning)}
-.pa-pairing{display:flex;flex-direction:column;gap:10px}
-.pa-hint{font-size:12px;color:var(--color-text-tertiary);margin:4px 0 0}
-.pa-task-dialog-actions{display:flex;flex-direction:column;gap:6px;margin-bottom:8px;font-size:12px}
-.pa-task-dialog-actions p{margin:0;color:var(--color-text-secondary)}
-.pa-task-conversation{height:60vh;overflow:auto;padding:12px}
-.pa-task-conversation .jx-msgInner{width:100%}
-/* Cloud computer in the canvas: only the screen, framed simply. */
-.jx-rightSidebar--custom .jx-rightSidebar-body{display:flex;flex-direction:column;min-height:0}
-.pa-computer-canvas{display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;padding:16px}
-.pa-computer-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}
-.pa-computer-live{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;color:var(--color-text-tertiary)}
-.pa-computer-live i{width:8px;height:8px;flex-shrink:0;border-radius:50%;background:var(--color-success);box-shadow:0 0 0 3px color-mix(in srgb,var(--color-success) 20%,transparent)}
-.pa-computer-live--control{color:var(--color-primary)}
-.pa-computer-live--control i{background:var(--color-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--color-primary) 20%,transparent)}
-.pa-computer-notice{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--color-warning)}
+/* ── A task, and the agent's computer, in the canvas ────────────────── */
+.pa-task,.pa-computer{flex:1;display:flex;flex-direction:column;align-items:center;min-height:0;padding-bottom:12px;gap:10px;}
+.pa-task-conversation{flex:1;width:100%;min-height:0;box-sizing:border-box;overflow:auto;padding:24px max(16px,calc((100% - 640px) / 2)) 0;}
+.pa-task-conversation .jx-msg{content-visibility:visible;}
+.pa-task-conversation .jx-msgContent{max-width:100%;}
 /* The screen keeps one size. Status text floats over it, so nothing around it can move it. */
-.pa-screen{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:10px;border-radius:var(--radius-md);background:var(--color-bg-layout);outline:none;overflow:hidden;container-type:size;transition:box-shadow var(--motion-duration-fast) var(--motion-ease-standard)}
-.pa-screen--control{box-shadow:inset 0 0 0 2px var(--color-primary)}
-.pa-screen-frame{position:relative;width:min(100%,160cqh);aspect-ratio:16/10;border-radius:10px;overflow:hidden;border:1px solid color-mix(in srgb,var(--color-text) 10%,transparent);box-shadow:var(--shadow-card);background:var(--color-bg-container)}
-.pa-screen-poster{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;user-select:none}
-.pa-live-host{position:absolute;inset:0;opacity:0}
-.pa-live-host--ready{opacity:1}
-.pa-live-host canvas{display:block}
-.pa-screen-input{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;resize:none;pointer-events:none}
-.pa-screen-loading{position:absolute;inset:0}
-.pa-screen-status{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);margin:0;max-width:calc(100% - 24px);padding:4px 12px;border-radius:999px;font-size:12px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-secondary);background:color-mix(in srgb,var(--color-bg-elevated) 88%,transparent);box-shadow:var(--shadow-card);pointer-events:none}
-.pa-header-identity{display:flex;flex-direction:column;min-width:0;line-height:1.3}
-.pa-header-status{font-size:12px;color:var(--color-text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-typing{display:inline-flex;align-items:center;justify-content:center;min-width:64px;height:44px;box-sizing:border-box;padding:0 16px;border-radius:24px;background:var(--pa-assistant-bg);color:var(--color-text-tertiary)}
-.pa-typing-row{margin:0 0 24px}
-.pa-typing-dots{display:inline-flex;gap:4px}
-/* motion-keep: this is the visible indication that a reply is being prepared. */
-.pa-typing-dots i{width:7px;height:7px;border-radius:50%;background:currentColor;animation:pa-blink 1.2s infinite}
-.pa-typing-dots i:nth-child(2){animation-delay:.2s}
-.pa-typing-dots i:nth-child(3){animation-delay:.4s}
-@media(prefers-reduced-motion:reduce){.pa-typing-dots i{animation:none}}
-.pa-activity-text{display:flex;flex:1;flex-direction:column;min-width:0}
-.pa-activity-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pa-device-session-grid{display:grid;grid-template-columns:minmax(160px,220px) minmax(0,1fr);gap:16px}
+.pa-screen{position:relative;flex:1;align-self:stretch;min-height:0;display:flex;align-items:center;justify-content:center;margin:12px 12px 0;padding:8px;border-radius:12px;outline:none;overflow:hidden;container-type:size;}
+.pa-screen--control{box-shadow:inset 0 0 0 2px var(--color-primary);}
+.pa-screen-frame{position:relative;width:min(100%,160cqh);aspect-ratio:16/10;border-radius:8px;overflow:hidden;border:1px solid var(--color-border);background:var(--color-bg-container);}
+.pa-screen-poster{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;user-select:none;}
+.pa-live-host{position:absolute;inset:0;opacity:0;}
+.pa-live-host--ready{opacity:1;}
+.pa-live-host canvas{display:block;}
+.pa-screen-input{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;resize:none;pointer-events:none;}
+.pa-screen-loading{position:absolute;inset:0;}
+.pa-screen-status{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:inline-flex;align-items:center;gap:8px;max-width:calc(100% - 24px);padding:6px 14px;border-radius:999px;background:var(--color-bg-elevated);color:var(--color-text-secondary);pointer-events:none;}
 
-/* ── Canvas open or a narrow screen: one column, the status panel opens over it ── */
-/* Keyed on the canvas slot being in the layout, not on the store flag: the slot keeps its
- * width through its exit animation, and two columns in that narrow pane flash on close. */
-.jx-appMainLayout:has(>.jx-canvasPanelSlot) .pa-panel{--pa-inset-left:12px;--pa-inset-right:12px;padding-top:8px}
-.jx-appMainLayout:has(>.jx-canvasPanelSlot) :is(.pa-side-toggle,.pa-side-close){display:inline-flex}
-.jx-appMainLayout:has(>.jx-canvasPanelSlot) .pa-side{right:16px;z-index:30;width:min(320px,calc(100% - 32px));max-height:calc(100% - 24px)}
-.jx-appMainLayout:has(>.jx-canvasPanelSlot) .pa-side:not(.pa-side--open){display:none}
-@media(max-width:1100px){
-  .pa-panel{--pa-inset-left:12px;--pa-inset-right:12px;padding-top:8px}
-  .pa-side-toggle,.pa-side-close{display:inline-flex}
-  .pa-side{right:16px;z-index:30;width:min(320px,calc(100% - 32px));max-height:calc(100% - 24px)}
-  .pa-side:not(.pa-side--open){display:none}
+/* ── Settings and reminders ─────────────────────────────────────────── */
+.pa-avatar{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:50%;object-fit:cover;background:var(--color-fill-hover);color:var(--color-text-secondary);}
+.pa-identity{display:flex;align-items:center;gap:12px;min-height:40px;}
+.pa-identity h1{margin:0;font-size:20px;line-height:28px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-identity>.ant-input-affix-wrapper{max-width:240px;}
+.pa-avatars{display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
+.pa-avatars>div{display:grid;grid-template-columns:repeat(4,40px);gap:4px;}
+.pa-avatars>div>.ant-btn{width:40px;height:40px;}
+.pa-avatars .is-on{background:var(--color-fill);}
+.pa-set-group{display:flex;flex-direction:column;gap:20px;}
+.pa-rule{width:100%;margin:0;border:0;border-top:1px solid var(--color-border);}
+.pa-set{display:flex;align-items:flex-start;gap:8px 24px;}
+.pa-set>span{flex:0 0 72px;line-height:30px;color:var(--color-text-secondary);}
+.pa-set>div{flex:1;min-width:0;min-height:30px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.pa-chips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.pa-chip{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;height:28px;padding:0 12px;border:1px solid var(--color-control);border-radius:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pa-chip.is-noted{color:var(--color-text-tertiary);}
+/* Hover swaps the padding for the remove button, so the chip keeps its width. */
+.pa-chip>.pa-bare{width:0;opacity:0;margin:0 -3px;color:var(--color-text-tertiary);}
+.pa-chip>.pa-bare svg{width:14px;height:14px;}
+.pa-chip:is(:hover,:focus-within){padding-right:4px;}
+.pa-chip:is(:hover,:focus-within)>.pa-bare{width:14px;opacity:1;}
+@media (hover:none){.pa-chip{padding-right:4px;}.pa-chip>.pa-bare{width:14px;opacity:1;}}
+.pa-picker{width:280px;margin:-4px;}
+.pa-picker>.ant-input-affix-wrapper{padding:4px 6px 8px;border-radius:0;border-bottom:1px solid var(--color-border);}
+.pa-picker-list{display:flex;flex-direction:column;max-height:280px;overflow:auto;padding:6px 0;}
+.pa-picker-list .ant-checkbox-wrapper{margin:0;padding:5px 8px;border-radius:8px;}
+.pa-picker-list .ant-checkbox-wrapper:hover{background:var(--color-fill-hover);}
+.pa-picker>.ant-btn{display:flex;justify-content:space-between;}
+.pa-sentence{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:16px;}
+.pa-block{display:flex;flex-direction:column;gap:4px;}
+.pa-block>header{display:flex;align-items:center;min-height:32px;}
+.pa-block h2{flex:1;margin:0;font-size:14px;font-weight:500;}
+.pa-checklist{display:flex;flex-direction:column;}
+.pa-checklist>.jx-row{min-height:44px;margin:0 -12px;}
+.pa-checklist>.jx-row .jx-rowTitle{white-space:normal;}
+.pa-checklist>.pa-inline{margin:0 -12px;}
+.pa-checklist>.ant-input{margin-top:8px;}
+.pa-last{display:flex;gap:24px;line-height:36px;color:var(--color-text-secondary);}
+.pa-last>span:first-child{flex:0 0 80px;color:var(--color-text-tertiary);}
+
+/* On a phone the tools share the line with the menu button, in place of the platform's name. */
+.jx-mobileHeader:has(>.jx-frameTools)>:not(.jx-mobileMenuBtn,.jx-frameTools){display:none;}
+.jx-mobileHeader>.jx-frameTools{overflow:auto hidden;scrollbar-width:none;}
+.jx-mobileHeader>.jx-frameTools>.pa-tabs{flex:none;}
+.jx-mobileHeader>.jx-frameTools>.jx-iconBtn:last-child{position:sticky;right:0;background:var(--color-bg-container);}
+.jx-mobileHeader .pa-title-link{margin-right:8px;}
+@media (max-width:768px){
+  .pa-panel{--pa-inset-left:12px;--pa-inset-right:12px;flex-direction:column;}
+  .pa-side--floating{width:100%;border:0;}
+  .pa-decision-foot{margin-left:0;}
+  .pa-set{flex-direction:column;gap:4px;}
+  .pa-set>span{flex:none;}
 }
-@media(max-width:600px){
-  .pa-device-session-grid{grid-template-columns:minmax(0,1fr)}
-  .pa-device-session-grid>.ant-list{max-height:160px;overflow-y:auto}
-  .pa-channel-grid{grid-template-columns:minmax(0,1fr)}
-  .pa-messages-inner{--pa-column-side:2px;padding-bottom:0}
-  .pa-message-assistant{max-width:94%}
-  .pa-message-user{max-width:92%}
-  .pa-message-bubble{padding:12px 16px;border-radius:24px}
-  .pa-composer{padding:8px 10px}
-  .pa-composer-input{gap:6px}
-}
-
-.pa-activity-item--active .pa-activity-row{padding-right:36px}
-.pa-activity-item--active:hover .pa-activity-row,.pa-activity-item--active:focus-within .pa-activity-row{background:var(--color-bg-layout)}
-.pa-activity .pa-activity-stop{position:absolute;right:4px;top:50%;transform:translateY(-50%);opacity:0;pointer-events:none;color:var(--color-text-secondary)}
-.pa-activity>li:hover .pa-activity-stop,.pa-activity>li:focus-within .pa-activity-stop,.pa-activity .pa-activity-stop.ant-btn-loading{opacity:1;pointer-events:auto}
-@media (hover:none){.pa-activity .pa-activity-stop{opacity:1;pointer-events:auto}}
-
-.pa-delivery-artifacts{margin-top:10px;min-width:0;max-width:100%}
-.pa-message[data-delivery]{width:100%}
-
-/* ── Settings dialog: sections as vertical tabs (one group on screen at a time) ── */
-.pa-settings-tabs{min-height:360px}
-.pa-settings-tabs .ant-tabs-nav{min-width:128px}
-.pa-settings-tabs .ant-tabs-content-holder{min-width:0}
-.pa-settings-tabs .pa-set-group h3{display:none}
-@media (max-width:640px){
-  .pa-settings-tabs .ant-tabs-nav{min-width:0}
-}
-
-/* ── Device sessions dialog: fixed-height panes so the dialog fits the window ── */
-.pa-device-session-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-.pa-device-session-list{max-height:min(480px,calc(100vh - 280px));overflow-y:auto}
-.pa-device-session-pane{display:flex;flex-direction:column;gap:12px;min-width:0}
-.pa-device-session-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px}
-.pa-device-session-row>.ant-input,.pa-device-session-row>textarea.ant-input{flex:1 1 240px;min-width:0}
-/* layout-ok: two buttons; the row wraps, so the group moves below the input */
-.pa-device-session-buttons{flex:none;max-width:100%;margin-left:auto}
-.pa-device-session-messages{max-height:min(320px,calc(100vh - 420px));overflow-y:auto}

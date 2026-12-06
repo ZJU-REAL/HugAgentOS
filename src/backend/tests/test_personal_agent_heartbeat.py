@@ -1,5 +1,5 @@
 """Proactive checks: the agent goes through the user's list in the morning, in the evening and when the
-user is idle, and is quiet unless something needs the user (personal_agent/PROACTIVE_DESIGN.md)."""
+user is idle, and is quiet unless something needs the user."""
 import os
 import time
 from datetime import datetime, timedelta, timezone

@@ -1,0 +1,54 @@
+/* antd 的全局形态。颜色和尺寸令牌在 appTheme.ts，这里只放令牌管不到的结构。
+   各模块不要再单独覆写 antd 的弹窗、菜单、按钮外观。 */
+
+/* 按钮：确认删除用黑色实心；列表里的危险文字按钮与普通按钮同色，只靠文字说明后果 */
+.ant-btn.ant-btn-variant-solid.ant-btn-color-dangerous,
+.ant-btn.ant-btn-variant-solid.ant-btn-color-dangerous:not(:disabled):hover{background:var(--color-text);color:var(--color-bg-container);}
+.ant-btn.ant-btn-variant-solid.ant-btn-color-dangerous:not(:disabled):hover{opacity:.88;}
+.ant-btn.ant-btn-color-dangerous:is(.ant-btn-variant-text,.ant-btn-variant-outlined,.ant-btn-variant-link){color:var(--color-text-secondary);border-color:var(--color-control);}
+.ant-btn.ant-btn-color-dangerous:is(.ant-btn-variant-text,.ant-btn-variant-link){border-color:transparent;}
+.ant-btn.ant-btn-color-dangerous:is(.ant-btn-variant-text,.ant-btn-variant-outlined,.ant-btn-variant-link):not(:disabled):hover{color:var(--color-text);background:var(--color-fill-hover);}
+.ant-btn.ant-btn-variant-text{color:var(--color-text-secondary);}
+.ant-btn.ant-btn-variant-text:not(:disabled):hover{color:var(--color-text);}
+
+/* 菜单：灰色图标、统一行高，当前项只有一个勾，删除不变红 */
+.ant-dropdown .ant-dropdown-menu,.ant-dropdown-menu-submenu .ant-dropdown-menu,.ant-select-dropdown{padding:5px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);}
+.ant-dropdown-menu .ant-dropdown-menu-item,.ant-dropdown-menu .ant-dropdown-menu-submenu-title{min-height:30px;padding:4px 10px;border-radius:8px;font-size:14px;line-height:22px;color:var(--color-text);}
+.ant-dropdown-menu .ant-dropdown-menu-item-icon,.ant-dropdown-menu .ant-dropdown-menu-submenu-title>.anticon:first-child{min-width:16px;margin-inline-end:10px;font-size:16px;color:var(--color-text-secondary);}
+.ant-dropdown-menu .ant-dropdown-menu-item-danger,.ant-dropdown-menu .ant-dropdown-menu-item-danger:hover{color:var(--color-text) !important;background:transparent;}
+.ant-dropdown-menu .ant-dropdown-menu-item-danger:hover{background:var(--color-fill-hover) !important;}
+/* 当前项：右侧一个勾，不变色 */
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-selected{background:transparent;color:var(--color-text);}
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-selected:hover{background:var(--color-fill-hover);}
+.ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item.ant-dropdown-menu-item-selected::after{content:'';flex:none;width:8px;height:4px;margin:0 2px 3px 16px;align-self:center;border:solid var(--color-text-secondary);border-width:0 0 1.5px 1.5px;transform:rotate(-45deg);}
+.ant-dropdown-menu .ant-dropdown-menu-item-divider{margin:5px -5px;background:var(--color-border);}
+.ant-dropdown-menu .ant-dropdown-menu-item-group-title{padding:6px 10px 2px;font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
+.ant-dropdown-menu .ant-dropdown-menu-item-group-list{margin:0;}
+
+/* 弹窗 */
+.ant-modal .ant-modal-container{padding:20px;border:1px solid var(--color-border);}
+.ant-modal .ant-modal-title{font-weight:500;line-height:24px;}
+.ant-modal .ant-modal-close{top:16px;inset-inline-end:16px;width:28px;height:28px;border-radius:14px;}
+.ant-modal-confirm .ant-modal-confirm-body>.anticon{display:none;}
+.ant-modal-confirm .ant-modal-confirm-paragraph{max-width:100%;margin-inline-start:0 !important;row-gap:8px;}
+.ant-modal-confirm .ant-modal-confirm-content{color:var(--color-text-secondary);}
+
+/* 分段、标签、表格、卡片、开关 */
+.ant-segmented{border:1px solid var(--color-border);border-radius:16px;}
+.ant-segmented .ant-segmented-item,.ant-segmented .ant-segmented-thumb{border-radius:14px;box-shadow:none;}
+.ant-segmented .ant-segmented-item-label{min-height:28px;line-height:28px;padding:0 12px;}
+.ant-segmented.ant-segmented-sm .ant-segmented-item-label{min-height:22px;line-height:22px;padding:0 10px;}
+.ant-tag{border-color:transparent;}
+/* 标签没有颜色；失败才用红字 */
+.ant-tag:not(.ant-tag-checkable-checked){background:var(--color-fill-hover) !important;color:var(--color-text-secondary) !important;}
+.ant-tag:is(.ant-tag-error,.ant-tag-red){color:var(--color-error-text) !important;}
+.ant-table-wrapper .ant-table-thead>tr>:is(th,td){font-size:12px;font-weight:400;}
+.ant-table-wrapper .ant-table-thead>tr>th::before{display:none;}
+.ant-card:not(.ant-card-borderless){border-color:var(--color-border);}
+.ant-card,.ant-card-borderless{box-shadow:none !important;}
+.ant-badge .ant-badge-count{background:var(--color-primary);box-shadow:none;}
+.ant-alert{border-color:var(--color-border);background:var(--color-bg-container);border-radius:12px;}
+.ant-alert .ant-alert-icon{color:var(--color-text-secondary);}
+.ant-alert-error .ant-alert-title,.ant-alert-error .ant-alert-message{color:var(--color-error-text);}
+.ant-empty .ant-empty-image{display:none;}
+.ant-empty .ant-empty-description{color:var(--color-text-tertiary);}

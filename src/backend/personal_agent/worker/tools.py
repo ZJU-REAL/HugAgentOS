@@ -1,4 +1,4 @@
-"""The Worker's own tools: structured Reports and the guarded core ``Bash`` (SUPERAGENT_DESIGN §6.3, §8.2)."""
+"""The Worker's own tools: structured Reports and the guarded core ``Bash``."""
 import json
 import logging
 from contextlib import suppress

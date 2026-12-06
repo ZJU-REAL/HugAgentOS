@@ -72,7 +72,7 @@ def test_super_admin_implies_page_admin_flags(db):
     payload = account_capability_payload(db, "u1")
 
     assert payload["can_system_config"] is True
-    assert payload["can_content_manage"] is True
+    assert "can_content_manage" not in payload
 
 
 def test_me_returns_permissions_for_api_key_caller(db, monkeypatch):

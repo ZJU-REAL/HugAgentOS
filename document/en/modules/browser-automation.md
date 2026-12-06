@@ -30,7 +30,7 @@ Upgrade the database to `browserassets02` with `alembic upgrade head`. It adds r
 | `PLUGIN_RESOURCE_IDLE_SECONDS` | `1800` | Exit after no viewers or operations |
 | `PLUGIN_RESOURCE_TTL_SECONDS` | `86400` | Total resource lifetime |
 | `PLUGIN_RESOURCE_RECONCILE_SECONDS` | `30` | Invalid resource reconciliation interval |
-| `PLUGIN_RESOURCE_SECRET_KEY` | Empty | Stable encryption key; existing `EMAIL_SECRET_KEY` or `ADMIN_TOKEN` may be used |
+| `PLUGIN_RESOURCE_SECRET_KEY` | Empty | Stable encryption key; falls back to `EMAIL_SECRET_KEY` when unset |
 | `BACKEND_INTERNAL_TOKEN` | Existing internal callback configuration | Shared backend/built-in MCP invocation signing key; required in cloud deployments. Local runtime may use its random runner key |
 
 Local mode creates a random private data-directory encryption key when none is configured. Keep it to restore saved logins; never embed it in packages or source. Cloud mode refuses browser creation/actions without encryption and invocation signing keys.

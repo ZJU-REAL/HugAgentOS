@@ -1,4 +1,4 @@
-"""Personal Agent HealthBoard and per-run telemetry (SUPERAGENT_DESIGN §11.1, stage 1).
+"""Personal Agent HealthBoard and per-run telemetry.
 
 Same schema as the EE revision ``pahealth01``.
 

@@ -132,6 +132,8 @@ async function sample(page, selector, action, ms = 520) {
   }, { selector, action, ms });
 }
 
+/** The main area inside the frame's gutter. */
+const mainWidth = () => { const main = document.querySelector('.jx-appMainLayout'); return main.getBoundingClientRect().width - parseFloat(getComputedStyle(main).paddingRight); };
 const CANVAS = '.jx-canvasPanelSlot';
 const TOOL = '.jx-mainRow > div:last-child';
 const near = (a, b, tolerance = 1.5) => Math.abs(a - b) <= tolerance;
@@ -139,8 +141,8 @@ const near = (a, b, tolerance = 1.5) => Math.abs(a - b) <= tolerance;
 try {
   // ── Desktop: expand is the default ──
   const page = await openPage();
-  const layoutWidth = await page.evaluate(() => document.querySelector('.jx-appMainLayout').getBoundingClientRect().width);
-  const natural = Math.min(Math.max(400, layoutWidth * 0.58), layoutWidth - 420);
+  const layoutWidth = await page.evaluate(mainWidth);
+  const natural = Math.min(Math.max(400, layoutWidth * 0.66), layoutWidth - 420);
 
   let frames = await sample(page, CANVAS, ['setOpen', true]);
   const live = frames.filter(Boolean);
@@ -262,7 +264,7 @@ try {
   const narrow = await openPage({ width: 1000 });
   frames = await sample(narrow, CANVAS, ['setOpen', true], 400);
   const cover = frames.filter(Boolean);
-  const coverWidth = await narrow.evaluate(() => document.querySelector('.jx-appMainLayout').getBoundingClientRect().width);
+  const coverWidth = await narrow.evaluate(mainWidth);
   assert.equal(cover[0].motion, 'slide');
   assert.ok(cover.every(frame => near(frame.width, coverWidth)), 'overlay canvas is full width from the first frame');
   assert.ok(cover[0].opacity < 1);

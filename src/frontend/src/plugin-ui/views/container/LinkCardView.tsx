@@ -1,6 +1,6 @@
 /** External link card — a published site, a fetched page, any outbound URL. */
 
-import { ExportOutlined, LinkOutlined } from '@ant-design/icons';
+import { ExternalLink, Link } from 'lucide-react';
 
 import { t } from '../../../i18n';
 import { readText } from '../../pointer';
@@ -22,13 +22,13 @@ export function LinkCardView({ data, map }: ViewProps) {
 
   return (
     <a className="jx-pv-linkCard" href={url} target="_blank" rel="noopener noreferrer">
-      <span className="jx-pv-linkIcon"><LinkOutlined /></span>
+      <Link />
       <span className="jx-pv-linkBody">
         <strong>{title}</strong>
         {description && <small>{description}</small>}
         <span className="jx-pv-linkHost">{hostOf(url) || url}</span>
       </span>
-      <ExportOutlined className="jx-pv-linkGo" />
+      <ExternalLink className="jx-pv-linkGo" />
     </a>
   );
 }

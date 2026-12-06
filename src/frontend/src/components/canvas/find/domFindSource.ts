@@ -1,10 +1,11 @@
 import { scrollIntoPane, type FindSource } from '../canvasDocument';
-import { findTextRanges } from './textSearch';
+import { findTextMatches } from './textSearch';
 
 /** Find over whatever DOM the renderer produced (docx, markdown, code, editors). */
 export function domFindSource(root: HTMLElement): FindSource {
   return {
-    search: async (query) => findTextRanges(root, query).map((range) => ({
+    search: async (query) => findTextMatches(root, query).map(({ range, text }) => ({
+      text,
       range: () => range,
       reveal: async () => scrollIntoPane(range),
     })),

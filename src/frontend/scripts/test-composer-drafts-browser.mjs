@@ -62,10 +62,10 @@ function Fixture() {
   </main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'esm', jsx: 'automatic',
-outfile: 'fixture.js', define: { 'import.meta.env': '{}' },
+`, resolveDir: process.cwd(), loader: 'tsx' }, bundle:true,splitting:true, write: false, format: 'esm', jsx: 'automatic',
+outdir:'fixture',entryNames:'fixture', define: { 'import.meta.env': '{}' },
 loader: { '.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl' } });
-const js = bundle.outputFiles.find(f => f.path.endsWith('.js')).text;
+const scripts = new Map(bundle.outputFiles.filter(f => f.path.endsWith('.js')).map(f => ['/' + f.path.split('/').pop(), f.text]));
 const css = bundle.outputFiles.find(f => f.path.endsWith('.css'))?.text || '';
 const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
 try {
@@ -78,6 +78,8 @@ try {
  await page.addInitScript(() => window.addEventListener('unhandledrejection', e => console.error('REJECTION', e.reason?.stack || e.reason)));
 
  await page.route('**/*', route => {
+   const script = scripts.get(new URL(route.request().url()).pathname);
+   if (script) return route.fulfill({contentType:'text/javascript',body:script});
    if (route.request().url().endsWith('/v1/file/upload')) { pendingUploads.push(route); return; }
    if (route.request().url().endsWith('/v1/chats') && route.request().method()==='POST') {
      return route.fulfill({json:{code:20000,data:{id:'task-new',title:'新建定时任务',metadata:{automation_task_id:'new'}}}});
@@ -86,7 +88,7 @@ try {
  });
  await page.goto('http://drafts.test');
  await page.setContent('<style>' + css + '</style><div id="root"></div>');
- await page.addScriptTag({content: js, type:'module'});
+ await page.addScriptTag({url:'/fixture.js', type:'module'});
  const editor = page.locator('.jx-composerEditor');
  await editor.waitFor();
  await editor.pressSequentially('A 的未发送草稿');

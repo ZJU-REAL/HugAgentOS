@@ -2,23 +2,8 @@
  * Width-only breakpoints cannot account for their much smaller visible height. */
 
 @media (max-width:960px) and (max-height:700px){
-  .jx-mobileHeader{
-    flex-basis:54px;
-    height:54px;
-    padding:6px 16px;
-  }
-
   .jx-emptyPage--main .jx-heroBg{
     margin-top:clamp(12px, 4dvh, 28px);
-  }
-
-  .jx-mobileHeroText h1{
-    font-size:40px;
-  }
-
-  .jx-mobileHeroText p{
-    margin-top:8px;
-    font-size:14px;
   }
 
   .jx-emptyPage--main .jx-homeInput .jx-composer,
@@ -69,8 +54,6 @@
     padding-right:var(--jx-chat-wrap-right);
     padding-left:var(--jx-chat-wrap-left);
   }
-
-  /* 侧栏抽屉铺满整屏高，上下都要避让；左缘贴屏幕边要让开横屏刘海 */
 }
 
 /* ── 2. iOS 聚焦自动缩放 ─────────────────────────────────────────────
@@ -108,18 +91,10 @@
    重叠会让后一个按钮偷走前一个的边缘，比不扩还糟。 */
 
 @media (max-width: 960px){
-  .jx-modeSeatBtn,
-  .jx-searchBtn,
-  .jx-collapseBtn,
-  .jx-helpBtn,
   .jx-msgActionBtn{
     position:relative;
   }
 
-  .jx-modeSeatBtn::after,
-  .jx-searchBtn::after,
-  .jx-collapseBtn::after,
-  .jx-helpBtn::after,
   .jx-msgActionBtn::after{
     content:'';
     position:absolute;
@@ -131,10 +106,6 @@
     /* 纯命中层：不画任何东西，也不吃掉宿主按钮自己的 hover/active 反馈 */
     background:transparent;
     border-radius:inherit;
-  }
-
-  .jx-modeSeatBtn{
-    min-height:40px;
   }
 
   /* 消息底部的复制/赞踩/分享一排图标此前 26px，是全站最难点中的一处。
@@ -157,61 +128,6 @@
   .jx-followUpBtn{
     min-height:var(--jx-touch-min);
   }
-
-  /* 追问在手机上一行只放得下十几个字，省略号会把问题本身吃掉：放开到两行 */
-  .jx-followUpText{
-    white-space:normal;
-    display:-webkit-box;
-    -webkit-box-orient:vertical;
-    -webkit-line-clamp:2;
-  }
-
-  /* 侧栏抽屉：导航项与历史项是主要触摸目标，直接给足高度而不是靠命中层——
-     抽屉里纵向空间不紧张，撑高的同时节奏也更接近原生列表 */
-  .jx-appShell > .jx-sider .jx-navItem{
-    height:44px;
-    border-radius:14px;
-  }
-
-
-  .jx-appShell > .jx-sider .jx-newChatBtn{
-    height:44px;
-  }
-
-  /* 触屏历史行同时放大固定高度与最小高度，覆盖 sidebar-history.css 的 36px。 */
-  .jx-appShell > .jx-sider .jx-historyItem{
-    height:44px;
-    min-height:44px;
-    flex-shrink:0;
-  }
-
-  /* 分组折叠标题原 26px。它横向很长（267px），纵向补到 40 就足以稳稳点中，
-     再往上加会让三个分组头把历史列表挤出屏幕。 */
-  .jx-appShell > .jx-sider .jx-historyGroupHeader{
-    min-height:40px;
-  }
-
-
-
-  /* 对话页顶栏是 flex 容器，标题一长就把汉堡键压窄（实测被压到 30px）。
-     width 会被压缩，min-width 不会——两个都要写。 */
-  .jx-mobileMenuBtn{
-    width:var(--jx-touch-min);
-    min-width:var(--jx-touch-min);
-    height:var(--jx-touch-min);
-    min-height:var(--jx-touch-min);
-    flex:0 0 var(--jx-touch-min);
-  }
-
-  .jx-searchBtn,
-  .jx-collapseBtn,
-  .jx-helpBtn{
-    width:36px;
-    min-width:36px;
-    height:36px;
-    min-height:36px;
-  }
-
 }
 
 /* ── 4. 触屏交互态 ───────────────────────────────────────────────────
@@ -219,25 +135,6 @@
    不受影响，iPad 这类宽屏触摸设备也能覆盖到。 */
 
 @media (hover: none){
-  /* 悬停才浮现的行内操作在触屏上永远点不到（卡片尾部操作、代码块复制、工具结果里的
-     下载 / 预览、团队目录「更多」等）。这些都是功能入口而非装饰，触屏一律常显。
-     各自的隐藏规则特异性不一（单类到三级后代都有），这里用 !important 统一压住，
-     只限 hover:none，不影响鼠标设备。图片悬停遮罩、头像编辑遮罩会盖住内容，不在此列。 */
-  .jx-automation-card-actions,
-  .jx-cardTailActions,
-  .jx-ce-cardActionBtn,
-  .jx-ce-codeBarActions,
-  .jx-ce-fileDlIcon,
-  .jx-ce-filePreviewBtn,
-  .jx-chunkQuestionDel,
-  .jx-sites-cardActions,
-  .jx-team-tree-more,
-  .pa-output-action{
-    opacity:1 !important;
-    pointer-events:auto !important;
-    visibility:visible !important;
-  }
-
   /* 系统默认的灰色点击方块与本站自研的 :active 缩放反馈重复，且会在圆角控件外
      画出直角色块。关掉它，交互反馈全部交给 :active。 */
   a,
@@ -250,17 +147,7 @@
   }
 }
 
-/* ── 5. 抽屉滚动不串联 ──────────────────────────────────────────────
-   抽屉里的历史列表滚到头后，手势会继续传给底下的页面（滚动链），在 iOS 上
-   表现为整个抽屉跟着橡皮筋位移。contain 把滚动关在容器里。 */
-
-@media (max-width: 960px){
-  .jx-appShell > .jx-sider .jx-moduleSidebar{
-    overscroll-behavior:contain;
-  }
-}
-
-/* ── 6. 首屏空态的纵向配比 ──────────────────────────────────────────
+/* ── 5. 首屏空态的纵向配比 ──────────────────────────────────────────
    hero 若只用固定 margin-top 贴顶，富余空间会全部堆成它下方的一个空洞
    （393×852 实测约 370px，占屏高 43%），视觉上像没加载完。
 
@@ -304,6 +191,6 @@
    由 `components/lab/AutomationPanel.tsx` 自己 import，打包后它排在 mobile.css
    **之后**。实测现象是页头的两级选择器规则生效、单类规则（如 presetsNav 的
    display:none）被 automation.css 原样盖回。`body ` 把特异性抬到 0,1,1 即可稳赢。
-   同样由组件自行 import 的还有 sites.css / skill-distill.css，
+   同样由组件自行 import 的还有 sites.css，
    以后给这几页写移动端规则要一并注意。
    ══════════════════════════════════════════════════════════════════════ */

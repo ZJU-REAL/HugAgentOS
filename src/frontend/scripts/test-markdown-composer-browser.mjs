@@ -4,6 +4,9 @@ import { build } from 'esbuild';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+/** Document start / end: macOS editors use ⌘↑ / ⌘↓ where others use Ctrl+Home / End. */
+const DOC_START = process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home';
+const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 const output = resolve('node_modules/.tmp/markdown-composer-browser');
 await mkdir(output, { recursive: true });
 await build({
@@ -46,7 +49,7 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  outdir:output,entryNames:'fixture', bundle:true,splitting:true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
 });
@@ -61,7 +64,7 @@ try {
   await page.route(origin + '/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: await readFile(resolve(output, 'fixture.css')) });
-    if (path === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, 'fixture.js')) });
+    if (/^\/[\w-]+\.js$/.test(path)) return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, path.slice(1))) });
     if (path.startsWith('/api')) return route.fulfill({ json: { code: 20000, data: { items: [] } } });
     return route.fulfill({ contentType: 'text/html', body: '<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>' });
   });
@@ -90,6 +93,7 @@ try {
   await settleSelection();
   await editor.press('ArrowLeft');
   await editor.press('ArrowLeft');
+  await settleSelection();
   await editor.evaluate(el => {
     const data = new DataTransfer();
     data.setData('text/plain', '粘贴内容');
@@ -110,12 +114,12 @@ try {
       await reset();
       await editor.pressSequentially('前文后文');
       await settleSelection();
-      await editor.press('Control+Home');
+      await editor.press(DOC_START);
       if (position !== 'start') {
         await editor.press('ArrowRight');
         await editor.press('ArrowRight');
       }
-      if (position === 'end') await editor.press('Control+End');
+      if (position === 'end') await editor.press(DOC_END);
       if (position === 'selection') {
         await editor.press('Shift+ArrowRight');
         await editor.press('Shift+ArrowRight');
@@ -140,7 +144,7 @@ try {
   await reset();
   await editor.pressSequentially('前文后文');
   await settleSelection();
-  await editor.press('Control+Home');
+  await editor.press(DOC_START);
   await editor.press('ArrowRight');
   await editor.press('ArrowRight');
   await settleSelection();
@@ -262,16 +266,16 @@ try {
   await page.locator('.jx-bubble.user strong').waitFor();
   assert.deepEqual(await page.evaluate(() => window.smoke.sent), ['**加粗**']);
   await editor.pressSequentially('normal');
-  await editor.press('Control+a');
-  await editor.press('Control+b');
+  await editor.press('ControlOrMeta+a');
+  await editor.press('ControlOrMeta+b');
   assert.equal(await editor.locator('strong').innerText(), 'normal');
-  await editor.press('Control+i');
+  await editor.press('ControlOrMeta+i');
   await editor.locator('em').waitFor();
-  await editor.press('Control+z');
+  await editor.press('ControlOrMeta+z');
   assert.equal(await editor.locator('em').count(), 0);
-  await editor.press('Control+Shift+z');
+  await editor.press('ControlOrMeta+Shift+z');
   await editor.locator('em').waitFor();
-  await editor.press('Control+a');
+  await editor.press('ControlOrMeta+a');
   await editor.press('Backspace');
   await editor.pressSequentially('```');
   await editor.press('Space');
@@ -294,15 +298,15 @@ try {
   await page.waitForFunction(() => /\*\*网页粗体\*\*/.test(window.smoke.state().input));
   assert.match(await page.evaluate(() => window.smoke.state().input), /\*\*网页粗体\*\*/);
   assert.match(await editor.locator('pre').innerText(), /line1\n  line2/);
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.press('Enter');
   await page.reload();
   await page.locator('.jx-bubble.user strong').first().waitFor();
   assert.equal(await page.locator('.jx-bubble.user strong').last().innerText(), '网页粗体');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.locator('.jx-msg.user').first().hover();
-  await page.getByTitle('复制内容', { exact: true }).first().click();
-  await page.getByTitle('已复制', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '复制内容', exact: true }).first().click();
+  await page.getByRole('button', { name: '已复制', exact: true }).first().waitFor();
   const copied = await page.evaluate(async () => {
     const item = (await navigator.clipboard.read())[0];
     return { text: await (await item.getType('text/plain')).text(), html: await (await item.getType('text/html')).text() };
@@ -310,17 +314,17 @@ try {
   assert.equal(copied.text, '**加粗**');
   assert.match(copied.html, /<strong>加粗<\/strong>/);
   await page.locator('.jx-msg.user').first().hover();
-  await page.getByTitle('编辑消息', { exact: true }).first().click();
+  await page.getByRole('button', { name: '编辑消息', exact: true }).first().click();
   const edit = page.locator('.jx-editMessage [contenteditable="true"]');
   await edit.locator('strong').waitFor();
-  await edit.press('Control+a');
-  await edit.press('Control+i');
+  await edit.press('ControlOrMeta+a');
+  await edit.press('ControlOrMeta+i');
   await edit.press('Enter');
   assert.match(await page.evaluate(() => window.smoke.edited), /加粗/);
   await page.locator('.jx-msg.user').first().hover();
-  await page.getByTitle('编辑消息', { exact: true }).first().click();
+  await page.getByRole('button', { name: '编辑消息', exact: true }).first().click();
   await edit.locator('strong').waitFor();
-  await edit.press('Control+a');
+  await edit.press('ControlOrMeta+a');
   await edit.press('Backspace');
   await edit.pressSequentially('* edit first');
   await edit.press('Shift+Enter');
@@ -331,6 +335,7 @@ try {
 
   await page.evaluate(() => window.smoke.set('[ref:e9] <script>alert(1)</script>'));
   await editor.press('Enter');
+  await page.waitForFunction(() => [...document.querySelectorAll('.jx-bubble.user')].at(-1)?.innerText.includes('[ref:e9]'), {timeout: 2000});
   assert.match(await page.locator('.jx-bubble.user').last().innerText(), /\[ref:e9\]/);
   assert.equal(await page.locator('.jx-bubble.user script').count(), 0);
 
@@ -343,7 +348,7 @@ try {
   await editor.press('Backspace');
   await page.waitForFunction(() => window.smoke.state().activeMention === null);
   assert.equal(await page.evaluate(() => window.smoke.state().activeMention), null);
-  await editor.press('Control+z');
+  await editor.press('ControlOrMeta+z');
   await editor.locator('[data-chip="mention"]').waitFor();
   await page.waitForFunction(() => window.smoke.state().activeMention?.id === 'test-agent');
   assert.equal(await page.evaluate(() => window.smoke.state().activeMention.id), 'test-agent', 'undo restores authoritative chip state');
@@ -364,47 +369,49 @@ try {
   await editor.evaluate(el => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文' })));
   await page.evaluate(() => window.smoke.set(''));
   await page.evaluate(() => navigator.clipboard.writeText('**literal**'));
-  await editor.press('Control+Shift+v');
+  await editor.press('ControlOrMeta+Shift+v');
+  // Automated macOS Chromium sends the shortcut but no paste event; the shortcut already marked the next paste as plain.
+  if (process.platform === 'darwin') await editor.press('Meta+v');
   await page.waitForFunction(() => [...document.querySelectorAll('.jx-inputArea [contenteditable="true"]')].at(-1)?.innerText === '**literal**');
   assert.equal(await editor.locator('strong').count(), 0, 'plain paste bypasses Markdown and HTML conversion');
   assert.equal(await editor.innerText(), '**literal**');
 
   await page.evaluate(() => window.smoke.set('before ![alt](https://example.com/a.png) after'));
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.pressSequentially('!');
   await page.waitForFunction(() => /!\[alt\]\(https:\/\/example.com\/a.png\)/.test(window.smoke.state().input));
   assert.match(await page.evaluate(() => window.smoke.state().input), /!\[alt\]\(https:\/\/example.com\/a.png\)/, 'unsupported image keeps URL and Markdown');
   await page.evaluate(() => window.smoke.set('![alt][img]\n\n[img]: https://example.com/ref.png'));
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.pressSequentially('!');
   await page.waitForFunction(() => /https:\/\/example.com\/ref.png/.test(window.smoke.state().input));
   assert.match(await page.evaluate(() => window.smoke.state().input), /https:\/\/example.com\/ref.png/, 'reference image keeps resolved destination');
   await page.evaluate(() => window.smoke.set('<strong>literal HTML</strong>'));
   assert.equal(await editor.locator('strong').count(), 0);
   assert.match(await editor.innerText(), /<strong>literal HTML<\/strong>/);
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.pressSequentially('!');
   await page.waitForFunction(() => /<strong>literal HTML<\/strong>/.test(window.smoke.state().input));
   assert.match(await page.evaluate(() => window.smoke.state().input), /<strong>literal HTML<\/strong>/);
   await page.evaluate(() => window.smoke.set('```mermaid\ngraph TD; A-->B;\n```'));
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.press('Enter');
   await page.waitForFunction(() => [...document.querySelectorAll('.jx-bubble.user')].at(-1)?.innerText.includes('graph TD; A-->B;'), {timeout: 2000});
   assert.match(await page.locator('.jx-bubble.user').last().innerText(), /graph TD; A-->B;/);
   await page.evaluate(() => window.smoke.set('Secret draft'));
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.pressSequentially(' previous-user');
   await page.evaluate(() => window.smoke.setUser('other-user'));
   await page.evaluate(() => window.smoke.set('New user draft'));
-  await editor.press('Control+z');
+  await editor.press('ControlOrMeta+z');
   assert.equal(await editor.innerText(), 'New user draft', 'undo cannot restore previous account content');
   await page.evaluate(() => window.smoke.set('* send list'));
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.press('Enter');
   assert.match(await page.evaluate(() => window.smoke.sent.at(-1)), /send list/, 'Enter sends even inside a list');
   for (const markdown of ['## send heading', '> send quote', '- [ ] send task', '| A | B |\n| --- | --- |\n| send | table |']) {
     await page.evaluate(text => window.smoke.set(text), markdown);
-    await editor.press('Control+End');
+    await editor.press(DOC_END);
     await editor.press('Enter');
     assert.match(await page.evaluate(() => window.smoke.sent.at(-1)), /send/, 'Enter sends every Markdown structure');
   }

@@ -14,6 +14,7 @@ To test the full flow manually:
 import html
 import json
 import os
+from html import escape
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
@@ -273,7 +274,9 @@ def _render_legacy_mock_page(redirect: str, error: Optional[str]) -> str:
 
     Kept as the /mock-sso/login entry in mock mode to preserve the "previous state", decoupled from the new /login.
     """
-    error_html = f'<div class="error-row" id="formError" role="alert"{" hidden" if not error else ""}>{error or ""}</div>'
+    # Both come from the query string and land in HTML.
+    redirect, error = escape(redirect), escape(error or "")
+    error_html = f'<div class="error-row" id="formError" role="alert"{" hidden" if not error else ""}>{error}</div>'
     first = MOCK_USERS[0] if MOCK_USERS else {"username": "", "email": ""}
     option_items = "".join(
         f'<li><button type="button" class="username-option{" active" if i == 0 else ""}" '
@@ -583,8 +586,10 @@ async def mock_login_page(
     login_action = "login"
     register_action = "register"
 
-    login_error_html = f'<div class="error-row" id="loginError" role="alert"{" hidden" if not error else ""}>{error or ""}</div>'
-    register_error_html = f'<div class="error-row" id="registerError" role="alert"{" hidden" if not reg_error else ""}>{reg_error or ""}</div>'
+    # All three come from the query string and land in HTML.
+    redirect, error, reg_error = escape(redirect), escape(error or ""), escape(reg_error or "")
+    login_error_html = f'<div class="error-row" id="loginError" role="alert"{" hidden" if not error else ""}>{error}</div>'
+    register_error_html = f'<div class="error-row" id="registerError" role="alert"{" hidden" if not reg_error else ""}>{reg_error}</div>'
     register_tab_button = (
         f'<button type="button" class="tab-btn {register_active}" data-tab="register" data-i18n="注册">注册</button>'
         if show_register

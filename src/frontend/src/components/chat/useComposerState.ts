@@ -1,8 +1,10 @@
 import { chatDraftKey, useComposerDraft, useComposerStore } from '../../stores/composerStore';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { message } from 'antd';
-import { useChatStore, useUIStore, useCatalogStore, useAuthStore, usePluginStore, usePluginUiStore, useEditionStore } from '../../stores';
+import { useChatStore, useCatalogStore, useAuthStore, usePluginStore, usePluginUiStore, useEditionStore } from '../../stores';
 import { useProjectStore } from '../../stores/projectStore';
+import { projectOverviewId } from '../../stores/chatStore';
 import { projectCreationTargets, useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useAgentStore } from '../../stores/agentStore';
 import { useModelCapabilitiesStore } from '../../stores/modelCapabilitiesStore';
@@ -16,16 +18,39 @@ import { t } from '../../i18n';
 export function useComposerState({
   abort, chatId, compact = false,
 }: ComposerOptions) {
+  // Narrow selectors: a whole-store subscription re-rendered the composer on every
+  // streaming commit of any chat.
   const {
     planMode: currentPlanMode, loopMode: currentLoopMode, setLoopMode, enterChatMode, exitChatMode,
-    bindChatProject, unbindChatProject,
-    queuedMessages, updateQueuedMessage, activeRuns,
-  } = useChatStore();
+    bindChatProject, unbindChatProject, updateQueuedMessage,
+  } = useChatStore(useShallow((s) => ({
+    planMode: s.planMode, loopMode: s.loopMode, setLoopMode: s.setLoopMode,
+    enterChatMode: s.enterChatMode, exitChatMode: s.exitChatMode,
+    bindChatProject: s.bindChatProject, unbindChatProject: s.unbindChatProject,
+    updateQueuedMessage: s.updateQueuedMessage,
+  })));
+  const queuedMessage = useChatStore((s) => s.queuedMessages[chatId]);
+  const activeRunId = useChatStore((s) => s.activeRuns[chatId]?.runId);
   // The composer edits the conversation it is mounted in, not necessarily the current chat.
   const currentChatId = chatId;
   const isCurrentChat = useChatStore((s) => s.currentChatId === chatId);
   const storeSending = useChatStore((s) => s.sendingChatIds.has(chatId));
-  const chatRecord = useChatStore((s) => s.store.chats[chatId]);
+  // Only the chat fields the composer shows: the whole record changes on every
+  // streaming commit and re-rendered the composer with it.
+  const chatSummary = useChatStore(useShallow((s) => {
+    const chat = s.store.chats[chatId];
+    if (!chat) return null;
+    return {
+      projectId: chat.projectId,
+      projectName: chat.projectName,
+      agentId: chat.agentId,
+      agentName: chat.agentName,
+      siteChat: !!chat.siteChat,
+      workflowModeActive: resolveWorkflowModeActive(chat),
+      messageCount: chat.messages.length,
+      projectOverviewId: projectOverviewId(chat),
+    };
+  }));
   // Plan / loop / workflow are modes of the main conversation; a compact (side) composer is plain chat.
   const planMode = !compact && isCurrentChat && currentPlanMode;
   const loopMode = !compact && isCurrentChat && currentLoopMode;
@@ -74,11 +99,9 @@ export function useComposerState({
     activeCommand, setActiveCommand, referencedChats, addReferencedChat,
     removeReferencedChat, uploadedFiles, uploadingFiles, importedSpaceFiles,
   } = useComposerDraft(draftKey);
-  const { promptHubOpen, setPromptHubOpen } = useUIStore();
   const isCE = useEditionStore((s) => s.edition === 'ce');
-  const _currentChat = chatRecord;
-  const workflowModeOn = !compact && resolveWorkflowModeActive(_currentChat);
-  const isSiteChat = !!_currentChat?.siteChat;
+  const workflowModeOn = !compact && !!chatSummary?.workflowModeActive;
+  const isSiteChat = !!chatSummary?.siteChat;
   // Whether the "autonomous loop" entry is shown: normal chat (not plan/project page)
   // + has the loop capability bit + has lab permission. When eligible it no longer occupies
   // the toolbar but is tucked into the "+" attachment menu, visible to lab users only.
@@ -127,7 +150,7 @@ export function useComposerState({
     return () => window.removeEventListener('hugagent:local-folder', onFolder as EventListener);
   }, [compact, isDesktopShell, localCapable]);
 
-  const commandProjectId = _currentChat?.projectId;
+  const commandProjectId = chatSummary?.projectId;
   const [loadedCommandProject, setLoadedCommandProject] = useState<ProjectDetail | null>(null);
   const listedCommandProject = projects.find((p) => p.project_id === commandProjectId);
   // Existing chats can refer to projects outside the paginated selector list.
@@ -146,14 +169,14 @@ export function useComposerState({
     permission: commandProject?.permission,
     busy: sending,
     hasCapability: !!(activeSkill || activePlugin || activeConnector || activeMention
-      || _currentChat?.agentId),
+      || chatSummary?.agentId),
     specialMode: !!(planMode || workflowModeOn || loopMode),
   }) && !compact;
 
   // ── Project binding (toolbar "Project" selector dropdown, to the right of the Prompt Hub) ──
-  const boundProjectId = _currentChat?.projectId;
+  const boundProjectId = chatSummary?.projectId;
   const boundProjectName =
-    _currentChat?.projectName ||
+    chatSummary?.projectName ||
     projects.find((p) => p.project_id === boundProjectId)?.name ||
     '';
 
@@ -187,12 +210,12 @@ export function useComposerState({
     input, setInput, quotedFollowUp, setQuotedFollowUp, activeSkill, setActiveSkill,
     activePlugin, setActivePlugin, activeConnector, setActiveConnector, activeMention,
     setActiveMention, activeCommand, setActiveCommand, planMode, loopMode, setLoopMode,
-    currentChatId, bindChatProject, unbindChatProject, queuedMessages, updateQueuedMessage,
-    activeRuns, referencedChats, addReferencedChat, removeReferencedChat,
+    currentChatId, bindChatProject, unbindChatProject, queuedMessage, updateQueuedMessage,
+    activeRunId, referencedChats, addReferencedChat, removeReferencedChat,
     isAppAllowed, planModeAllowed, skills, connectors, projects,
     fetchProjects, setProjectCreateModalOpen, agents, fetchAgents, installedPlugins,
-    sending, uploadedFiles, uploadingFiles, importedSpaceFiles, promptHubOpen, setPromptHubOpen,
-    isCE, _currentChat, workflowModeOn, isSiteChat, showLoopEntry, canReadImage,
+    sending, uploadedFiles, uploadingFiles, importedSpaceFiles,
+    isCE, chatSummary, workflowModeOn, isSiteChat, showLoopEntry, canReadImage,
     imageInputRef, mySpaceImportOpen, setMySpaceImportOpen, projectOpen, setProjectOpen,
     attachOpen, setAttachOpen, activeLocalMode, isDesktopShell, canCreateCloudProject,
     canCreateLocalProject, canInitProject, boundProjectId, boundProjectName,

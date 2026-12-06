@@ -47,7 +47,7 @@ The edition boundary is aligned with the public pricing page. The table below re
 | Team collaboration | — | ➕ Teams, member management, team folders, permission matrix, team chat sharing |
 | Security & audit | — | ➕ Operation audit, chat history review, invocation logs, security console |
 | Billing & usage | ✅ View your own token usage | ➕ Billing reports (aggregation, model pricing, CSV export); quota enforcement (planned) |
-| Content admin console (/admin) | — (replaced by the personal capability hub) | ➕ Skills / prompt version canary / MCP / agents / KB management |
+| Console content management (/config) | — (replaced by the personal capability hub) | ➕ Skills / prompt version canary / MCP / agents / KB management |
 | System console (/config) | ✅ Prompt management: system/desktop versions, preview and snapshots (instance administrator required) | ➕ Users / teams / invites / security / service configs / License panel |
 | Branding | ⚠️ Rebrandable (attribution retained) | ➕ Full white-label |
 

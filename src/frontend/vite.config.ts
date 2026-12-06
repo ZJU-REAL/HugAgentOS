@@ -52,9 +52,6 @@ function univerHyphenationTrim(): PluginOption {
 }
 
 const REACT_RUNTIME = /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/
-// antd ships its own components and the rc-* primitives they are built on; the
-// two version together and are one cache unit.
-const ANT_DESIGN = /[\\/]node_modules[\\/](antd|@ant-design[\\/][^\\/]+|rc-[^\\/]+)[\\/]/
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -71,14 +68,14 @@ export default defineConfig(({ mode }) => {
           // 这几个包的版本远比业务代码稳定，单独成块后，发版只让业务块的哈希变化，
           // 依赖块继续命中浏览器长缓存（/assets/ 是 immutable），不必每次重下。
           //
-          // 名单只列主聊天入口本来就会加载的重包，且逐个量过：把 antd + rc-* 分出来
-          // 首屏多 4KB（gzip），但省掉每次发版重下 404KB；不分则相反。只被 /admin、
-          // /config 用到的模块不会因此被提到首屏——实测两种写法的首屏字节几乎相同，
-          // 说明 Rollup 已经把它们留在异步入口块里了。名单之外的包一律交给 Rollup。
+          // 名单只列主聊天入口本来就整包加载的包。antd 不在名单里：把 antd + rc-* 整体
+          // 归一块会把只有懒加载页面才用的组件（日期选择、表格、树、上传…）也拉进首屏
+          // 预加载。2026-12 实测去掉这条后首屏 JS 由 1.047MB 降到 0.950MB（gzip），
+          // 全部 JS 总量不变（Rollup 把共享的 antd 模块放进公共块，不会重复）。
+          // 名单之外的包一律交给 Rollup。
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return
             if (REACT_RUNTIME.test(id)) return 'vendor-react'
-            if (ANT_DESIGN.test(id)) return 'vendor-antd'
             if (id.includes('node_modules/marked/')) return 'vendor-marked'
             if (id.includes('node_modules/motion')) return 'vendor-motion'
           },

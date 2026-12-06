@@ -3,17 +3,19 @@
 <title>浏览器</title><link rel="stylesheet" href="vendor/chrome-tabs/chrome-tabs.css"><link rel="stylesheet" href="style.css">
 <script defer src="i18n.js"></script><script defer src="channel.js"></script><script defer src="control.js"></script><script defer src="viewport.js"></script><script defer src="tabs.js"></script><script defer src="touch.js"></script><script defer src="input.js"></script><script defer src="address.js"></script><script defer src="frames.js"></script><script defer src="browser.js"></script>
 </head><body>
-<div id="tabs" class="chrome-tabs" role="tablist" aria-label="浏览器标签页"><div class="chrome-tabs-content"></div><button id="tab-add" aria-label="新建标签页" title="新建标签页">＋</button></div>
-<nav aria-label="浏览器控制">
-<button id="back" title="后退" aria-label="后退" data-action="back">←</button><button id="forward" title="前进" aria-label="前进" data-action="forward">→</button><button id="reload" title="刷新" aria-label="刷新" data-action="reload">↻</button>
-<div id="navigate"><input id="address" aria-label="网页地址" placeholder="搜索 Bing 或输入网页地址"><button id="navigate-open" type="button" aria-label="打开网页">→</button></div>
-<button id="zoom-out" aria-label="缩小网页" title="缩小网页">−</button><button id="zoom-reset" aria-label="重置缩放" title="重置缩放">100%</button><button id="zoom-in" aria-label="放大网页" title="放大网页">＋</button>
-<span id="connection" role="status" title="正在连接浏览器">●</span>
-</nav>
+<div id="tabs" class="chrome-tabs" role="tablist" aria-label="浏览器标签页"><div class="chrome-tabs-content"></div><button id="tab-add" aria-label="新建标签页" title="新建标签页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button></div>
+<main>
 <div id="stage"><canvas id="screen" aria-label="浏览器页面" tabindex="0"></canvas><textarea id="keyboard" aria-label="浏览器输入" autocomplete="off" spellcheck="false"></textarea><div id="overlay">正在连接浏览器…</div></div>
 <div id="dialog" hidden role="dialog"><p id="dialog-message"></p><input id="dialog-text" aria-label="弹窗输入"><button id="dialog-accept">确认</button><button id="dialog-dismiss">取消</button></div>
 <div id="files"></div><input id="upload" type="file" multiple hidden>
 <p id="notice" role="status"></p>
+<nav aria-label="浏览器控制">
+<button id="back" title="后退" aria-label="后退" data-action="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 19-7-7 7-7M19 12H5"/></svg></button><button id="forward" title="前进" aria-label="前进" data-action="forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button><button id="reload" title="刷新" aria-label="刷新" data-action="reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg></button>
+<div id="navigate"><input id="address" aria-label="网页地址" placeholder="搜索 Bing 或输入网页地址"><button id="navigate-open" type="button" aria-label="打开网页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button></div>
+<button id="zoom-out" aria-label="缩小网页" title="缩小网页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button id="zoom-reset" aria-label="重置缩放" title="重置缩放">100%</button><button id="zoom-in" aria-label="放大网页" title="放大网页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+<span id="connection" role="status" title="正在连接浏览器"></span>
+</nav>
+</main>
 <template id="chrome-tab-template">
     <div class="chrome-tab">
       <div class="chrome-tab-dividers"></div>

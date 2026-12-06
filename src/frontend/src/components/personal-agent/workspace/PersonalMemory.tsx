@@ -1,53 +1,70 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Tag } from 'antd';
-import { BookOutlined, HistoryOutlined, MoonOutlined } from '@ant-design/icons';
-import { SettingGroup, SettingRow } from '../settings/SettingRow';
-import { personalApi, type MemoryPages, type PersonalDreamingStatus } from '../api';
+import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Button, message } from 'antd';
+import { ListChecks, RotateCw } from 'lucide-react';
+import { Blank, MoreMenu } from '../../ui';
+import { SkeletonLines } from '../../common/LoadState';
+import { personalApi, errorText, type MemoryLint, type MemoryPages } from '../api';
 import { t } from '../../../i18n';
-import { MemoryCenter, type MemoryTab } from './MemoryCenter';
-import { DREAMING_STATES, formatTime } from './memoryLabels';
+import { MemoryWiki } from './MemoryWiki';
+import { MemoryChanges, type ChangeFilter } from './MemoryChanges';
+import { PersonalDreaming } from './PersonalDreaming';
+import './memory-panel.css';
+
+type MemoryTab = 'pages' | 'changes' | 'dreaming';
 
 interface PersonalMemoryProps {
   /** The platform journal's write status from the monitor. */
   status?: { available: boolean; pending: number; retrying: number };
+  /** Where the top bar takes this view's own tabs. */
+  tools: HTMLElement | null;
+  name: string;
+  onTalk: () => void;
 }
 
-/** Settings group for the Personal Agent's memory wiki; the full view opens in the memory center. */
-export function PersonalMemory({ status }: PersonalMemoryProps) {
-  const [tab, setTab] = useState<MemoryTab | null>(null);
-  const [pages, setPages] = useState<MemoryPages | null>(null);
-  const [dreaming, setDreaming] = useState<PersonalDreamingStatus | null>(null);
+/** The owner's view of the agent's memory: its pages, every change to them, and the nightly tidying. */
+export function PersonalMemory({ status, tools, name, onTalk }: PersonalMemoryProps) {
+  const [tab, setTab] = useState<MemoryTab>('pages');
+  const [data, setData] = useState<MemoryPages>();
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState<ChangeFilter>({});
+  const [lint, setLint] = useState<MemoryLint>();
+  const [dirty, setDirty] = useState(false);
+  // Where the owner wants to go while a page has unsaved edits; the page asks before letting go.
+  const [leaving, setLeaving] = useState<() => void>();
+  const reload = useCallback(() => setRevision(value => value + 1), []);
 
-  // A summary only; failures leave the rows without counts, the memory center shows the errors.
   useEffect(() => {
-    if (tab !== null) return;
     const controller = new AbortController();
-    personalApi.memoryPages(controller.signal).then(setPages).catch(() => undefined);
-    personalApi.dreaming(controller.signal).then(setDreaming).catch(() => undefined);
+    personalApi.memoryPages(controller.signal).then(next => { setData(next); setError(''); })
+      .catch((exc: unknown) => { if (!controller.signal.aborted) setError(errorText(exc)); });
     return () => controller.abort();
-  }, [tab]);
+  }, [revision]);
 
-  const count = pages?.pages?.length ?? 0;
-  const pending = pages?.pages?.filter((p) => p.pending).length ?? 0;
-  const runState = dreaming?.status;
+  const guard = useCallback((action: () => void) => { if (dirty) setLeaving(() => action); else action(); }, [dirty]);
+  const leave = useCallback((go: boolean) => { const action = leaving; setLeaving(undefined); if (go) { setDirty(false); action?.(); } }, [leaving]);
+  const open = (path: string | null) => guard(() => { setSelected(path); setTab('pages'); });
+  const changesOf = (next: ChangeFilter) => guard(() => { setFilter(next); setTab('changes'); });
+  async function check() {
+    try { const result = await personalApi.memoryLint(); if (result.findings?.length) { setLint(result); open(null); } else { setLint(undefined); message.success(t('没有发现问题')); } }
+    catch (exc) { message.error(errorText(exc)); }
+  }
 
-  return <SettingGroup title={t('记忆')}>
-    {status && (!status.available || status.retrying > 0) && <Alert type="warning" showIcon
-      title={t('部分记忆等待写入，工作区恢复可用后会自动重试。')} />}
-    <SettingRow icon={<BookOutlined />} label={t('记忆页面')}
-      description={pages?.available === false ? t('当前部署未配置个人智能体工作区。')
-        : pages ? (count ? t('共 {n} 页', { n: count }) + (pending ? ' · ' + t('{n} 页待整理', { n: pending }) : '') + ' · ' + t('按人、组织、项目、主题与决定、做法分页记录，用到时才读。')
-          : t('还没有记忆页面。智能体干活时会把值得记住的事写成页面。'))
-        : t('按人、组织、项目、主题与决定、做法分页记录，用到时才读。')}
-      control={<Button size="small" onClick={() => setTab('wiki')}>{t('打开记忆')}</Button>} />
-    <SettingRow icon={<HistoryOutlined />} label={t('修改记录')}
-      description={t('谁在什么时候改了哪一页、依据哪条对话；可以查看对比并撤销，保留 30 天。')}
-      control={<Button size="small" onClick={() => setTab('changes')}>{t('查看')}</Button>} />
-    <SettingRow icon={<MoonOutlined />} label={t('Dreaming · 每晚整理记忆')}
-      description={dreaming ? t('下次整理：{time}', { time: formatTime(dreaming.next_run, dreaming.timezone) })
-        : t('读当天的对话补漏、核对白天写下的内容，再整理目录。')}
-      action={runState ? <Tag variant="filled" color={runState === 'failed' ? 'error' : 'default'}>{t(DREAMING_STATES[runState] || runState)}</Tag> : undefined}
-      control={<Button size="small" onClick={() => setTab('dreaming')}>{t('查看')}</Button>} />
-    <MemoryCenter open={tab !== null} tab={tab ?? 'wiki'} onTab={setTab} onClose={() => setTab(null)} />
-  </SettingGroup>;
+  const tabs: [MemoryTab, string][] = [['pages', t('页面')], ['changes', t('修改记录')], ['dreaming', t('每晚整理')]];
+  const bar = tools && createPortal(<>
+    <span role="tablist" aria-label={t('记忆')} className="pa-tabs">{tabs.map(([key, label]) => <Button key={key} type="text" size="small" role="tab" aria-selected={key === tab} className={key === tab ? 'is-on' : ''} onClick={() => guard(() => setTab(key))}>{label}</Button>)}</span>
+    {tab === 'pages' && <MoreMenu items={[{ key: 'check', icon: <ListChecks />, label: t('检查一遍'), onClick: () => void check() }, { key: 'refresh', icon: <RotateCw />, label: t('刷新'), onClick: reload }]} />}
+  </>, tools);
+  const pages = data?.pages || [];
+  const body = error ? <Blank error title={error} action={<Button size="small" onClick={reload}>{t('重新加载')}</Button>} />
+    : !data ? <SkeletonLines rows={8} />
+    : !data.available ? <Blank title={t('工作区未配置，请联系管理员')} />
+    : tab === 'changes' ? <MemoryChanges key={revision} filter={filter} onFilter={setFilter} pages={pages} agentName={name} onOpen={open} />
+    : tab === 'dreaming' ? <PersonalDreaming pages={pages} agentName={name} onChanged={reload} onOpen={open} />
+    : !pages.length ? <Blank title={t('暂无记忆')} action={<Button size="small" onClick={onTalk}>{t('前往对话', { name })}</Button>} />
+    : <MemoryWiki data={data} selected={selected} agentName={name} lint={lint} delayed={!!status && (!status.available || status.retrying > 0)}
+      onOpen={open} onChanges={changesOf} onDirty={setDirty} leaving={!!leaving} onLeave={leave} onSaved={reload} />;
+  return <>{bar}<div className="pa-mem">{body}</div></>;
 }

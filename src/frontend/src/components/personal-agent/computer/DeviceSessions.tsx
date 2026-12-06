@@ -1,98 +1,67 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, List, Modal, Space, Spin } from 'antd';
-import { personalApi, errorText } from '../api';
-import { subscribePersonalChanges, waitForTopic } from '../shared/liveFeed';
+import { useState } from 'react';
+import { Button, Input } from 'antd';
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, Pencil, RotateCw, SquarePen, Trash2 } from 'lucide-react';
+import { SkeletonLines } from '../../common/LoadState';
+import { Blank, IconButton, Row, confirmDanger } from '../../ui';
+import { PersonalComposer } from '../conversation/PersonalComposer';
+import { PersonalMessageRow } from '../conversation/PersonalMessageRow';
+import { useConversationScroll } from '../conversation/useConversationScroll';
 import { t } from '../../../i18n';
-interface Chat { chat_id: string; title: string }
-interface Message { message_id: string; role: string; content: string; chat_seq: number }
-interface Receipt { id?: string; status: string; result: unknown; deadline?: number }
+import type { DeviceChat, DeviceSessionsState } from './useDeviceSessions';
 
-export function DeviceSessions({ target, name, onClose }: { target: string; name: string; onClose: () => void }) {
-  const [chats, setChats] = useState<Chat[]>([]);const [page, setPage] = useState(1);const [more, setMore] = useState(false);const [chat, setChat] = useState<Chat | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);const [text, setText] = useState('');
-  const [error, setError] = useState('');const [busy, setBusy] = useState(false);const [run, setRun] = useState<{ id: string; chatId: string } | null>(null);
-  const alive = useRef(true);const refreshing = useRef(new Set<string>());const selectedId = useRef<string | null>(null);
-  selectedId.current = chat?.chat_id || null;
-  const operation = useCallback(async (operation: string, args: Record<string, unknown> = {}) => {
-    let receipt = await personalApi.sessionOperation<Receipt>({ target, operation, args, request_key: crypto.randomUUID() });
-    const end = Date.now() + 35000;
-    const waiting = () => ['queued', 'sent'].includes(receipt.status) && alive.current && Date.now() < end;
-    // The server signals when the computer's receipt lands. Listening starts before each read, so a receipt that
-    // lands in between is not missed.
-    while (waiting()) {
-      const stop = new AbortController();
-      const signalled = waitForTopic('operation:' + receipt.id, end - Date.now(), stop.signal);
-      receipt = await personalApi.sessionOperation<Receipt>(undefined, receipt.id);
-      if (waiting()) await signalled;
-      stop.abort();
-    }
-    if (receipt.status !== 'completed') throw new Error(t('操作尚未确认。请检查会话后再重试。') + ' ' + (receipt.id || ''));
-    if (receipt.result && typeof receipt.result === 'object' && ('error' in receipt.result || 'outcome_unknown' in receipt.result)) throw new Error(t('操作尚未确认。请检查会话后再重试。'));
-    return receipt.result;
-  }, [target]);
-  const act = useCallback(async (action: () => Promise<void>) => {
-    setBusy(true);setError('');
-    try { await action(); } catch (exc) { if (alive.current) setError(errorText(exc)); }
-    finally { if (alive.current) setBusy(false); }
-  }, []);
-  const load = useCallback(async (requestedPage = 1) => {
-    const result = await operation('chat.list', { page: requestedPage, page_size: 100 }) as { items: Chat[]; pagination: { has_next: boolean } };
-    if (alive.current) { setChats(result.items);setPage(requestedPage);setMore(result.pagination.has_next); }
-  }, [operation]);
-  const again = useRef(new Set<string>());
-  const refresh = useCallback(async (id: string): Promise<void> => {
-    // A change signalled during a read is read again once that read ends, not dropped.
-    if (refreshing.current.has(id)) { again.current.add(id); return; }
-    refreshing.current.add(id);
-    try {
-      const history = await operation('chat.history', { chat_id: id, page_size: 100, order: 'desc' }) as { items: Message[] };
-      const active = await operation('run.active', { chat_id: id }) as { run_id?: string } | null;
-      if (alive.current && selectedId.current === id) { setMessages([...history.items].sort((a, b) => a.chat_seq - b.chat_seq));setRun(active?.run_id ? { id: active.run_id, chatId: id } : null); }
-    } finally {
-      refreshing.current.delete(id);
-      if (again.current.delete(id) && alive.current && selectedId.current === id) await refresh(id);
-    }
-  }, [operation]);
-  useEffect(() => { alive.current = true;void act(() => load());return () => { alive.current = false; }; }, [act, load]);
-  const chatId = chat?.chat_id;
-  useEffect(() => {
-    if (!chatId) return;
-    void act(() => refresh(chatId));
-  }, [chatId, act, refresh]);
-  // The computer reports its own chat changes; only what changed is read again, and everything after a reconnect.
-  const pageRef = useRef(page);
-  pageRef.current = page;
-  useEffect(() => subscribePersonalChanges(signal => {
-    const failed = (exc: unknown) => { if (alive.current) setError(errorText(exc)); };
-    const selected = selectedId.current;
-    if (signal.type === 'down') return;
-    const all = signal.type === 'ready';
-    if (all || signal.topics.includes(target)) void load(pageRef.current).catch(failed);
-    if (selected && (all || signal.topics.includes(target + ':' + selected))) void refresh(selected).catch(failed);
-  }), [target, load, refresh]);
-  return <Modal open centered title={name + ' · ' + t('会话管理')} onCancel={onClose} footer={null} width={840}>
-    {error && <Alert type="error" title={error} style={{ marginBottom: 12 }} />}
-    <div className="pa-device-session-toolbar"><Button disabled={busy} onClick={() => void act(async () => { const created = await operation('chat.create', { title: t('新对话') }) as Chat;await load();setChat(created); })}>{t('新建对话')}</Button>
-      <Button disabled={busy} onClick={() => void act(() => load(page))}>{t('刷新')}</Button><Button disabled={busy || page === 1} onClick={() => void act(() => load(page - 1))}>{t('上一页')}</Button><Button disabled={busy || !more} onClick={() => void act(() => load(page + 1))}>{t('下一页')}</Button></div>
-    <Spin spinning={busy}><div className="pa-device-session-grid">
-      <List className="pa-device-session-list" dataSource={chats} renderItem={item => <List.Item><Button type={chat?.chat_id === item.chat_id ? 'primary' : 'text'} onClick={() => { setMessages([]);setRun(null);setChat(item); }}>{item.title}</Button></List.Item>} />
-      <div className="pa-device-session-pane">{chat && <>
-        <div className="pa-device-session-row">
-          <Input aria-label={t('会话名称')} value={chat.title} onChange={event => setChat({ ...chat, title: event.target.value })} />
-          <Space className="pa-device-session-buttons"><Button disabled={busy} onClick={() => void act(async () => { await operation('chat.update', { chat_id: chat.chat_id, title: chat.title });await load(); })}>{t('保存')}</Button>
-            <Button danger disabled={busy} onClick={() => Modal.confirm({ title: t('删除会话'), content: chat.title, onOk: () => act(async () => { await operation('chat.delete', { chat_id: chat.chat_id });setChat(null);setMessages([]);await load(); }) })}>{t('删除')}</Button></Space>
-        </div>
-        <div className="pa-device-session-messages">{messages.map(message => <div key={message.message_id}><strong>{message.role === 'user' ? t('你') : t('助手')}</strong><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message.content}</p></div>)}</div>
-        <div className="pa-device-session-row">
-          <Input.TextArea aria-label={t('发送消息')} autoSize={{ minRows: 1, maxRows: 4 }} value={text} onChange={event => setText(event.target.value)} />
-          <Space className="pa-device-session-buttons"><Button disabled={busy || !text.trim()} onClick={() => void act(async () => {
-            if (run?.chatId === chat.chat_id) await operation('run.steer', { run_id: run.id, message: text, steer_id: crypto.randomUUID(), delivery_mode: 'followUp' });
-            else { const started = await operation('chat.send', { chat_id: chat.chat_id, message: text }) as { run_id: string };if (selectedId.current === chat.chat_id) setRun({ id: started.run_id, chatId: chat.chat_id }); }
-            setText('');await refresh(chat.chat_id);
-          })}>{run ? t('追加任务') : t('发送')}</Button>
-            {run && <Button danger disabled={busy} onClick={() => void act(async () => { await operation('run.cancel', { run_id: run.id });await refresh(chat.chat_id); })}>{t('停止')}</Button>}</Space>
-        </div>
-      </>}</div>
-    </div></Spin>
-  </Modal>;
+/** The side panel while a computer's conversations are open. */
+export function DeviceSessionList({ name, sessions, onBack }: { name: string; sessions: DeviceSessionsState; onBack: () => void }) {
+  const [renaming, setRenaming] = useState<DeviceChat>();
+  const { chats, chat, busy, page, more } = sessions;
+  async function rename() {
+    if (renaming?.title.trim() && await sessions.rename(renaming, renaming.title.trim())) setRenaming(undefined);
+  }
+  const remove = (item: DeviceChat) => confirmDanger({ title: t('删除“{name}”？', { name: item.title }), content: t('{device} 上的该会话将被删除，且无法恢复。', { device: name }), onOk: async () => { await sessions.remove(item); } });
+  return <>
+    <header className="pa-side-head"><IconButton label={t('返回')} icon={<ArrowLeft />} onClick={onBack} /><span>{t('{name} 上的会话', { name })}</span></header>
+    {!chats ? (sessions.error ? <Blank error title={sessions.error} action={<Button size="small" onClick={sessions.reload}>{t('重试')}</Button>} /> : <SkeletonLines rows={4} />)
+      : !chats.length ? <Blank title={t('暂无会话')} action={<Button size="small" disabled={busy} onClick={sessions.create}>{t('新建对话')}</Button>} />
+      : chats.map(item => renaming?.chat_id === item.chat_id
+        ? <div className="pa-inline" key={item.chat_id}><Input autoFocus aria-label={t('会话名称')} value={renaming.title} disabled={busy} onChange={event => setRenaming({ ...item, title: event.target.value })}
+          onPressEnter={() => void rename()} onKeyDown={event => { if (event.key === 'Escape') setRenaming(undefined); }} />
+          <IconButton label={t('保存')} icon={<Check />} disabled={busy} onClick={() => void rename()} /></div>
+        : <Row key={item.chat_id} title={item.title || t('无标题')} selected={chat?.chat_id === item.chat_id} onClick={() => sessions.select(item)}
+          actions={<><IconButton label={t('重命名')} icon={<Pencil />} onClick={() => setRenaming(item)} /><IconButton label={t('删除')} icon={<Trash2 />} onClick={() => remove(item)} /></>} />)}
+    {chats && <footer className="pa-side-foot">
+      {(page > 1 || more) && <>
+        <IconButton label={t('上一页')} icon={<ChevronLeft />} disabled={busy || page === 1} onClick={() => sessions.turn(page - 1)} />
+        <span>{t('第 {n} 页', { n: page })}</span>
+        <IconButton label={t('下一页')} icon={<ChevronRight />} disabled={busy || !more} onClick={() => sessions.turn(page + 1)} /></>}
+      <span className="pa-grow" />
+      <IconButton label={t('刷新')} icon={<RotateCw />} disabled={busy} onClick={sessions.reload} />
+      <IconButton label={t('新建对话')} icon={<SquarePen />} disabled={busy} onClick={sessions.create} />
+    </footer>}
+  </>;
+}
+
+const noOlder = async () => {};
+
+/** One of the computer's conversations in the place of the agent's own. */
+export function DeviceConversation({ sessions }: { sessions: DeviceSessionsState }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const { setViewport, setContent, setDock, onScroll, stickToBottom } = useConversationScroll({ firstId: sessions.messages[0]?.message_id, hasOlder: false, loadingOlder: false, loadOlder: noOlder });
+  async function send() {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    stickToBottom();
+    if (await sessions.send(text.trim())) setText('');
+    setSending(false);
+  }
+  return <div ref={setViewport} className="pa-messages" onScroll={onScroll}>
+    <div ref={setContent} className="pa-messages-inner" role="log" aria-busy={sessions.busy}>
+      {sessions.busy && !sessions.messages.length && <SkeletonLines rows={4} />}
+      {sessions.messages.filter(row => row.content).map(row => <PersonalMessageRow key={row.message_id}
+        row={{ id: row.message_id, seq: row.chat_seq, role: row.role === 'user' ? 'user' : 'assistant', content: row.content, work_item_ids: [], task_links: [] }} />)}
+    </div>
+    <div ref={setDock} className="pa-dock">
+      <PersonalComposer label={t('发送消息')} placeholder={sessions.running ? t('追加任务') : t('发送到这台电脑')} value={text} onChange={setText} onSend={() => void send()}
+        onStop={sessions.running ? sessions.stop : undefined} sending={sending} error={sessions.error} onRetry={sessions.reload} />
+    </div>
+  </div>;
 }

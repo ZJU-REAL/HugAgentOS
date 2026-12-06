@@ -224,3 +224,45 @@
 }
 @keyframes jx-kf-agentTrace{ from{ stroke-dashoffset:100; } to{ stroke-dashoffset:0; } }
 @keyframes jx-kf-agentBreathe{ 0%,100%{ transform:scale(1); } 50%{ transform:scale(1.6); } }
+
+/* ── Agent plan card (AgentPlanCard) ──
+   The update_plan checklist inside the latest reply, above its tool calls.
+   A static bordered list, always open, neutral only: status reads from the
+   glyph's shape. */
+.jx-agentPlan{
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  margin:0 0 8px;
+  padding:12px 16px;
+  list-style:none;
+  border:1px solid var(--color-border);
+  border-radius:var(--radius-md);
+}
+.jx-agentPlan-step{
+  display:flex;
+  align-items:flex-start;
+  gap:12px;
+  min-width:0;
+  padding:4px 0;
+  font-size:15px;
+  line-height:24px;
+}
+.jx-agentPlan-lead{
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:16px;
+  height:24px;
+  color:var(--color-text-tertiary);
+}
+.jx-agentPlan-glyph{ display:block; }
+/* Long steps wrap so each one reads in full. */
+.jx-agentPlan-stepTitle{
+  min-width:0;
+  overflow-wrap:anywhere;
+  color:var(--color-text-tertiary);
+}
+.jx-agentPlan-step[data-status='in_progress'] .jx-agentPlan-stepTitle{ color:var(--color-text); }
+.jx-agentPlan-step[data-status='in_progress'] .jx-agentPlan-lead{ color:var(--color-text-secondary); }

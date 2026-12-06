@@ -111,7 +111,7 @@ try {
   mount('/');
   const action = suggestions.slashEntries.find((entry) => entry.kind === 'chat_action');
   assert.ok(action, 'fork is offered independently from project-only /init');
-  assert.equal(action.name, t('创建聊天分支'));
+  assert.equal(action.name, t('创建分支'));
   editor.onSlashEntrySelect(action);
   await settle();
   assert.equal(postCount, 1);

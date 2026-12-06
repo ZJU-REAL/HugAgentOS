@@ -1,4 +1,3 @@
-import workletUrl from './capture.worklet.js?url';
 import { encodeVoiceWav, MAX_VOICE_SECONDS } from './voiceWav';
 
 export class VoiceCapture {
@@ -18,7 +17,8 @@ export class VoiceCapture {
     const context = new AudioContext();
     this.context = context;
     await context.resume();
-    await context.audioWorklet.addModule(workletUrl);
+    // Served as its own file: an AudioWorklet module is loaded by URL, not bundled.
+    await context.audioWorklet.addModule(new URL('./capture.worklet.js', import.meta.url).href);
     if (this.cancelled) throw new DOMException('Cancelled', 'AbortError');
     const source = context.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(context, 'hugagent-voice-capture', { numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' });

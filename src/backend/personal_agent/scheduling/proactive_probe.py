@@ -2,8 +2,8 @@
 
 The probe sees only status and time: what failed, what has stood still, where a new message came in.
 It cannot see whether an answer is right. So its result is a list of leads for the model, not a
-verdict; the one decision it makes is that an idle check with nothing new does not run
-(PROACTIVE_DESIGN §3). Every query reads the owner's own rows only, by the same rules as the chat
+verdict; the one decision it makes is that an idle check with nothing new does not run.
+Every query reads the owner's own rows only, by the same rules as the chat
 sidebar (core/chat/sidebar_status.py): the owner's user id, ordinary chats, no background runs.
 
 A lead sends the model to read a chat. So no lead names a chat that someone else can write in: a
@@ -42,7 +42,7 @@ HOLLOW_CHARS = 20
 OPEN_WINDOW_SEC = 7 * 86400
 OPEN_OLD_SEC = 86400
 UNANSWERED_DAYS = 7
-# The weekly audit reviews more chats, chosen by time alone (PROACTIVE_DESIGN §10).
+# The weekly audit reviews more chats, chosen by time alone.
 AUDIT_CHATS = 10
 AUDIT_WINDOW_SEC = 7 * 86400
 # Windows whose check reviews chat contents.

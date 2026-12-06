@@ -1,6 +1,6 @@
 """Private owner and administrator upgrade decisions; candidate data never grants access."""
 
-from api.deps import require_admin
+from api.deps import require_config
 from features.workbench import plugin_upgrades
 from core.auth.backend import UserContext, require_auth
 from core.db.engine import get_db
@@ -60,14 +60,14 @@ def routes(route_class, require_json_write):
             )
         )
 
-    @router.get("/admin/plugin-upgrades/{install_id}", dependencies=[Depends(require_admin)])
+    @router.get("/admin/plugin-upgrades/{install_id}", dependencies=[Depends(require_config)])
     def admin_read(install_id: str, response: Response, db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "no-store"
         return success_response(data=plugin_upgrades.read(db, install_id, None))
 
     @router.post(
         "/admin/plugin-upgrades/{install_id}/decision",
-        dependencies=[Depends(require_admin), Depends(require_json_write)],
+        dependencies=[Depends(require_config), Depends(require_json_write)],
     )
     def admin_decide(
         install_id: str, body: UpgradeDecision, response: Response, db: Session = Depends(get_db)

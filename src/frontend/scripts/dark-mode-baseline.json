@@ -1,280 +1,34 @@
 {
-  "src/AdminApp.tsx": {
-    "js-inline-color": 9
-  },
-  "src/ApiDocApp.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/AdminAgentManager.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/AppConfigEditor.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/IconPicker.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/admin/KnowledgeBaseManager.tsx": {
-    "js-inline-color": 10
-  },
-  "src/components/admin/LoginView.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/ManualEditor.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/admin/McpServersEditor.tsx": {
-    "js-inline-color": 4
-  },
-  "src/components/admin/ModelsEditor.tsx": {
-    "js-inline-color": 5
-  },
-  "src/components/admin/PluginsEditor.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/SandboxDepsManager.tsx": {
-    "js-inline-color": 6
-  },
-  "src/components/admin/ServiceConfigsEditor.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/admin/SkillsEditor.tsx": {
-    "js-inline-color": 4
-  },
-  "src/components/agent/AgentFormFields.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/agent/AgentMarketplaceModal.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/agent/AgentPanel.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/apidoc/ApiDocPanel.tsx": {
-    "js-inline-color": 5
-  },
-  "src/components/catalog/CatalogPanel.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/catalog/LarkAppInitCard.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/catalog/McpPage.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/catalog/PluginIconPicker.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/catalog/PluginsPage.tsx": {
-    "js-inline-color": 5
-  },
-  "src/components/catalog/SkillMarketplaceModal.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/catalog/SkillsPage.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/chat/PromptHubPanel.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/common/DshIcons.tsx": {
-    "js-inline-color": 4
-  },
-  "src/components/common/MarketPickerModal.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/config/ChatHistoryPanel.tsx": {
-    "js-inline-color": 3
-  },
-  "src/components/config/ConfigLoginView.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/config/SandboxInstanceManager.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/config/SecurityAuditLogsPanel.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/config/SkillCallLogsPanel.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/config/SubAgentLogsPanel.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/config/SystemHealthPanel.tsx": {
-    "js-inline-color": 4
-  },
-  "src/components/config/UsageLogsPanel.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/kb/ReindexModal.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/kb/wikiGraphTheme.ts": {
-    "js-inline-color": 14
-  },
-  "src/components/loop/loop.css": {
-    "css-literal-color": 4
-  },
-  "src/components/memory/FactsList.tsx": {
-    "js-inline-color": 4
-  },
-  "src/components/onboarding/FirstRunSetup.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/ontology/OntologyManager.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/projects/ProjectMemoriesModal.tsx": {
-    "js-inline-color": 1
-  },
-  "src/components/settings/SettingsModal.tsx": {
-    "js-inline-color": 2
-  },
-  "src/components/sidebar/SearchModal.tsx": {
-    "js-inline-color": 1
-  },
   "src/components/tool/ToolOutputRenderer.tsx": {
     "js-inline-color": 7
   },
   "src/components/tool/renderers/KBRenderer.tsx": {
     "js-inline-color": 1
   },
-  "src/edition-ee/myspace/TeamScopeTree.tsx": {
-    "js-inline-color": 1
-  },
-  "src/edition-ee/settings/TeamsSection.tsx": {
-    "js-inline-color": 1
-  },
   "src/stores/authStore.ts": {
     "js-inline-color": 1
   },
-  "src/styles/admin.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/automation/cards.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/automation/creation.css": {
-    "css-literal-color": 2
-  },
-  "src/styles/automation/detail.css": {
-    "css-literal-color": 3
-  },
-  "src/styles/automation/overview.css": {
-    "css-literal-color": 2
-  },
-  "src/styles/canvas.css": {
-    "css-literal-color": 6
-  },
-  "src/styles/chat/attachments.css": {
-    "css-literal-color": 12
-  },
-  "src/styles/chat/composer-editor.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/chat/composer-layout.css": {
-    "css-literal-color": 8
-  },
-  "src/styles/chat/import-browser.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/chat/message-actions.css": {
-    "css-literal-color": 10
-  },
-  "src/styles/chat/message-details.css": {
-    "css-literal-color": 6
-  },
   "src/styles/chat/messages.css": {
-    "css-literal-color": 5
-  },
-  "src/styles/chat/prompt-hub.css": {
-    "css-literal-color": 7
-  },
-  "src/styles/chat/prompt-library.css": {
-    "css-literal-color": 4
+    "css-literal-color": 2
   },
   "src/styles/chat/rich-content.css": {
     "css-literal-color": 1
   },
   "src/styles/chat/shell.css": {
-    "css-literal-color": 5
-  },
-  "src/styles/chat/toolbar-controls.css": {
-    "css-literal-color": 5
-  },
-  "src/styles/chat/toolbar-popovers.css": {
     "css-literal-color": 3
-  },
-  "src/styles/chat/welcome.css": {
-    "css-literal-color": 4
   },
   "src/styles/common.css": {
     "css-literal-color": 8
   },
-  "src/styles/evolution.css": {
-    "css-literal-color": 7
-  },
-  "src/styles/kb-wiki.css": {
-    "css-literal-color": 5
-  },
-  "src/styles/mcp.css": {
-    "css-literal-color": 3
-  },
-  "src/styles/mobile/chat.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/mobile/controls.css": {
-    "css-literal-color": 2
-  },
-  "src/styles/mobile/shell.css": {
-    "css-literal-color": 3
-  },
   "src/styles/mobile/surfaces.css": {
-    "css-literal-color": 7,
+    "css-literal-color": 3,
     "css-var-literal-color": 1
   },
-  "src/styles/mobile/workspaces.css": {
-    "css-literal-color": 4
-  },
-  "src/styles/myspace/assets.css": {
-    "css-literal-color": 17
-  },
-  "src/styles/myspace/feedback.css": {
-    "css-literal-color": 7
-  },
-  "src/styles/myspace/files.css": {
-    "css-literal-color": 8
-  },
-  "src/styles/myspace/layout.css": {
-    "css-literal-color": 5
-  },
-  "src/styles/onboarding.css": {
-    "css-literal-color": 35
-  },
-  "src/styles/ontology.css": {
-    "css-literal-color": 36
-  },
-  "src/styles/plan.css": {
-    "css-literal-color": 9
-  },
-  "src/styles/search-modal.css": {
-    "css-literal-color": 4
-  },
   "src/styles/settings.css": {
-    "css-literal-color": 17
-  },
-  "src/styles/sites.css": {
-    "css-literal-color": 1
-  },
-  "src/styles/skill-distill.css": {
     "css-literal-color": 2
   },
-  "src/styles/team-folder.css": {
-    "css-literal-color": 9
-  },
   "src/styles/tool.css": {
-    "css-literal-color": 13,
+    "css-literal-color": 9,
     "css-var-literal-color": 5
   }
 }

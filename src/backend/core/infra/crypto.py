@@ -6,7 +6,7 @@ password) — it must be encrypted before being written to
 ``cryptography.Fernet`` (AES128-CBC + HMAC, with a built-in version prefix and
 integrity check); the key is derived from a deployment-level secret:
 
-    EMAIL_SECRET_KEY  →  otherwise ADMIN_TOKEN  →  otherwise a fixed dev placeholder (local dev only, with a warning)
+    EMAIL_SECRET_KEY  →  otherwise a fixed dev placeholder (local dev only, with a warning)
 
 Derivation uses SHA256 → urlsafe-base64 into a 32-byte Fernet key, so a
 deployment secret of any length works. Changing the deployment secret makes old
@@ -25,8 +25,9 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# Local-dev fallback key: used only when neither EMAIL_SECRET_KEY nor ADMIN_TOKEN is configured; emits a warning.
-# In production always configure EMAIL_SECRET_KEY (or at least ADMIN_TOKEN), otherwise moving/reinstalling machines makes old ciphertext undecryptable.
+# Local-dev fallback key: used only when EMAIL_SECRET_KEY is not configured; emits a warning.
+# In production always configure EMAIL_SECRET_KEY, otherwise moving/reinstalling machines makes old ciphertext undecryptable.
+# Deployments that relied on the retired ADMIN_TOKEN fallback must set EMAIL_SECRET_KEY to that value.
 _DEV_FALLBACK = "hugagent-email-dev-secret-please-override"
 
 
@@ -34,12 +35,9 @@ def _deployment_secret() -> str:
     sec = (os.environ.get("EMAIL_SECRET_KEY") or "").strip()
     if sec:
         return sec
-    sec = (os.environ.get("ADMIN_TOKEN") or "").strip()
-    if sec:
-        return sec
     if not process_state().warned:
         logger.warning(
-            "[crypto] 未配置 EMAIL_SECRET_KEY / ADMIN_TOKEN，邮箱授权码加密使用 dev 兜底密钥；"
+            "[crypto] 未配置 EMAIL_SECRET_KEY，邮箱授权码加密使用 dev 兜底密钥；"
             "生产请务必配置 EMAIL_SECRET_KEY，否则重装/换机后旧凭据无法解密。"
         )
         process_state().warned = True

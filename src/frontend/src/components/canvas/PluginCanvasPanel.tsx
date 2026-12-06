@@ -8,19 +8,23 @@ import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
  * module frame). It contains no knowledge of any particular plugin.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { resourceBinding } from '../../plugin-ui/module/resource';
 import { t } from '../../i18n';
 import { PluginModuleFrame, PluginView, resolveText } from '../../plugin-ui';
 
 import { usePluginUiStore } from '../../stores/pluginUiStore';
 import { useCanvasLauncherStore } from './canvasLauncherStore';
+import { CanvasFrame } from './CanvasFrame';
 import { CanvasTabBar } from './CanvasTabBar';
+import { ViewerContext, ViewerDock, ViewerLoading, ViewerMessage } from '../file/viewer';
 import { bindCanvasResourceSource, runForCurrentCanvas } from './canvasResourceSource';
 
 export function PluginCanvasPanel() {
   const pane = useCanvasPaneId();
   const [headerInset, setHeaderInset] = useState(0);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  const host = useMemo(() => ({ dock }), [dock]);
   const activeTabId = useCanvasPane(s => s.activeTabId);
   const showLauncher = useCanvasLauncherStore(s => s.show);
   const bindNavigation = useCanvasLauncherStore(s => s.bindNavigation);
@@ -48,19 +52,14 @@ export function PluginCanvasPanel() {
 
   const embeddedHeader = module?.contribution.canvas_header === 'module';
 
+  const title = target
+    ? target.title || resolveText(canvas?.contribution.title ?? module?.contribution.title) || t('插件视图')
+    : t('插件视图');
+
   const body = (() => {
-    if (!target) return <div className="jx-rightSidebar-empty">{t('暂无可展示内容')}</div>;
-    if (target.status === 'loading') {
-      return (
-        <div className="jx-canvas-loading" aria-busy="true">
-          <div className="jx-canvas-spinner" />
-          <span>{t('正在获取数据，完成后将在这里自动展开')}</span>
-        </div>
-      );
-    }
-    if (target.status === 'error') {
-      return <div className="jx-canvas-error">{target.error || t('加载失败')}</div>;
-    }
+    if (!target) return <ViewerMessage text={t('暂无内容')} />;
+    if (target.status === 'loading') return <ViewerLoading text={t('正在打开{name}', { name: title })} />;
+    if (target.status === 'error') return <ViewerMessage text={target.error || t('加载失败')} />;
     if (module) {
       return (
         <PluginModuleFrame
@@ -79,7 +78,7 @@ export function PluginCanvasPanel() {
     if (!canvas) {
       // The contributing plugin was disabled or uninstalled while its tab was
       // open — say so instead of rendering an empty shell.
-      return <div className="jx-canvas-error">{t('该插件视图已不可用（插件可能已停用或卸载）')}</div>;
+      return <ViewerMessage text={t('插件已停用或卸载')} />;
     }
     return (
       <PluginView
@@ -105,14 +104,11 @@ export function PluginCanvasPanel() {
     );
   })();
 
-  const title = target
-    ? target.title || resolveText(canvas?.contribution.title ?? module?.contribution.title) || t('插件视图')
-    : t('插件视图');
-
-  return (
-    <aside className={'jx-rightSidebar jx-rightSidebar--plugin' + (embeddedHeader ? ' jx-rightSidebar--moduleHeader' : '')} aria-label={title}>
-      <CanvasTabBar controlsOnly={embeddedHeader} onWidthChange={setHeaderInset} />
-      <div className="jx-rightSidebar-body jx-rightSidebar-body--fill">{body}</div>
-    </aside>
-  );
+  return <CanvasFrame label={title} className={`jx-canvas--plugin${embeddedHeader ? ' jx-canvas--moduleHeader' : ''}`}
+    tabBar={<CanvasTabBar controlsOnly={embeddedHeader} onWidthChange={setHeaderInset} />}>
+    {module ? body : <ViewerContext value={host}>
+      <div className="jx-canvas-body">{body}</div>
+      <div className="jx-canvas-dock"><ViewerDock slotRef={setDock} label={title} /></div>
+    </ViewerContext>}
+  </CanvasFrame>;
 }

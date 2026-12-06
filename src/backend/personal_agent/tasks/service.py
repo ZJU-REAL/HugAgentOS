@@ -145,7 +145,7 @@ class TaskService:
         return task_view(row)
 
     def drop_failed(self, row, reason):
-        """A proactive task failed (PROACTIVE_DESIGN §6.4). Nobody asked for it: the task shows the
+        """A proactive task failed. Nobody asked for it: the task shows the
         failure, and there is no notice and no result turn, as for a dropped one. ``row`` is locked."""
         row.status, row.waiting_reason = "failed", (reason.strip() or proactive_tasks.FAILED)[:300]
         row.checkpoint = {**(row.checkpoint or {}), "outcome": "dropped"}

@@ -58,7 +58,7 @@ try {
   page.on('response', r => responses.push({ path: new URL(r.url()).pathname, status: r.status() }));
   const blockedProjects = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/projects' && r.status() === 503);
   await page.goto(proxy.origin);
-  await page.getByText('能力同步中', { exact: true }).waitFor();
+  await page.getByText('正在同步技能和插件', { exact: true }).waitFor();
   await page.waitForFunction(() => !!window.__HG_DESKTOP__);
   assert.equal(await page.locator('html').getAttribute('data-desktop-platform'), 'uos');
   await blockedProjects;

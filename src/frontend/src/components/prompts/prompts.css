@@ -1,0 +1,30 @@
+/* 提示词编辑：正文直接可改，没有框。 */
+.jx-promptParts{display:flex;flex-direction:column;align-items:flex-start;gap:16px;}
+.jx-promptParts>section{width:100%;}
+.jx-promptParts header{display:flex;align-items:center;gap:8px;min-height:28px;}
+.jx-promptParts h2,.jx-promptSection>h2{margin:0;font-size:14px;line-height:20px;font-weight:500;}
+.jx-promptParts textarea.ant-input{width:calc(100% + 20px);margin:0 -10px;padding:6px 10px;border-radius:10px;line-height:22px;}
+.jx-promptParts textarea.ant-input:hover{background:var(--color-fill-hover);}
+.jx-promptParts textarea.ant-input:focus{background:var(--color-bg-container);box-shadow:inset 0 0 0 1px var(--color-primary);}
+.jx-promptParts .is-off{color:var(--color-text-tertiary);}
+.jx-promptRename{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-promptRename>.ant-input{flex:0 1 180px;}
+.jx-promptOff{display:inline-flex;align-items:center;gap:4px;padding:0;border:0;background:none;color:var(--color-text-tertiary);font:inherit;text-align:left;cursor:pointer;}
+.jx-promptOff>svg{width:14px;height:14px;}
+.jx-promptOff[aria-expanded=true]>svg{transform:rotate(90deg);}
+.jx-promptNote{color:var(--color-text-tertiary);}
+.jx-promptText{margin:0;font:inherit;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-promptTabs.ant-segmented{width:fit-content;max-width:100%;overflow-x:auto;}
+.jx-promptError{margin:8px 0 0;color:var(--color-error-text);}
+
+/* 社区版的独立页面 */
+.jx-promptPage{height:100dvh;background:var(--color-bg-container);}
+.jx-promptSignIn{display:flex;flex-direction:column;gap:16px;box-sizing:border-box;width:100%;max-width:388px;margin:0 auto;padding:30vh 24px 0;}
+.jx-promptSignIn>h1{margin:0;font-size:20px;line-height:28px;font-weight:500;}
+.jx-promptSignIn>div{display:flex;gap:8px;}
+
+/* 版本列表 */
+.jx-promptVersions{display:flex;flex-direction:column;gap:8px;}
+.jx-promptBar{display:flex;align-items:center;gap:12px;}
+.jx-promptActive{color:var(--color-text);}
+.jx-promptVersions .jx-rowTitle{flex:0 0 auto;max-width:50%;}

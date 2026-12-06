@@ -14,7 +14,6 @@ class AuthSettings:
     retry_count: int = field(default_factory=lambda: _int(_env("AUTH_RETRY_COUNT", "2"), 2))
     mock_user_id: str = field(default_factory=lambda: _env("AUTH_MOCK_USER_ID", "dev_user_001"))
     mock_username: str = field(default_factory=lambda: _env("AUTH_MOCK_USERNAME", "Developer"))
-    admin_token: str = field(default_factory=lambda: _env("ADMIN_TOKEN", ""))
     config_token: str = field(default_factory=lambda: _env("CONFIG_TOKEN", ""))
 
     # Local user system (self-managed accounts + invite codes + teams)

@@ -159,7 +159,7 @@ def usage(response):
 
 
 def hooks(work_item_id, assignment_id):
-    """Profile hooks that record one core run of a task's Worker (SUPERAGENT_DESIGN §11.1)."""
+    """Profile hooks that record one core run of a task's Worker."""
     from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 
     recorder = Recorder(work_item_id, assignment_id)

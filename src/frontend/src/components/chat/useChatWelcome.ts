@@ -5,12 +5,14 @@ import { resolveText } from '../../plugin-ui';
 import { useAgentStore } from '../../stores/agentStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useHomeSuggestionsStore } from '../../stores/homeSuggestionsStore';
-import { usePageConfig } from '../../hooks/usePageConfig';
+import { usePageConfig, usePageConfigAll } from '../../hooks/usePageConfig';
+import { DEFAULT_PAGE_CONFIG, homeHero } from '../../utils/pageConfigDefaults';
 import { projectOverviewId } from '../../stores/chatStore';
 import { t } from '../../i18n';
 import type { ChatItem } from '../../types';
 
-const HOME_SUGGESTIONS_PER_PAGE = 3;
+const DEFAULT_PLACEHOLDER = DEFAULT_PAGE_CONFIG.texts.input_placeholder;
+const HOME_SUGGESTIONS_PER_PAGE = 4;
 
 export function useChatWelcome(chat: ChatItem | undefined) {
   const publicChat = usePublicChat();
@@ -40,13 +42,9 @@ export function useChatWelcome(chat: ChatItem | undefined) {
   }, [chat?.agentId, agents]);
 
   // ── Page config default values ──
-  const cfgHeroTitle = usePageConfig('branding.hero_title', t('你好，我是 HugAgentOS'));
-  const cfgHeroSubtitle = usePageConfig('branding.hero_subtitle', t('今天想从哪里开始？'));
-  const cfgProductName = usePageConfig('branding.product_name', 'HugAgentOS');
+  const hero = homeHero(usePageConfigAll());
   const cfgDisclaimer = usePageConfig('branding.disclaimer', '');
-  const cfgInputPlaceholder = usePageConfig('texts.input_placeholder', t('请输入你的问题，按Enter发送，Shift+Enter换行'));
-  const showHomepageLogo = usePageConfig('homepage.show_logo', true);
-  const homepageLogoUrl = usePageConfig('homepage.logo_url', '/icon.png');
+  const cfgInputPlaceholder = usePageConfig('texts.input_placeholder', DEFAULT_PLACEHOLDER);
   const showHomepageSuggestions = usePageConfig('homepage.show_suggestions', true);
   const configuredHomepageSuggestions = usePageConfig<string[]>('homepage.suggested_questions', []);
   const aiSuggestions = usePageConfig('homepage.ai_suggestions', false);
@@ -83,34 +81,20 @@ export function useChatWelcome(chat: ChatItem | undefined) {
     return homepageSuggestions.slice(start, start + HOME_SUGGESTIONS_PER_PAGE);
   }, [homepageSuggestions, suggestionPage, suggestionPageCount]);
 
-  // ── Resolve hero text: sub-agent uses its own name ──
   const isAgentChat = !!(chat?.agentId);
   const isSiteChat = !!chat?.siteChat;
-  const isProjectChat = !!chat?.projectId;
-  const heroTitle = isSiteChat
-    ? t('我们该构建什么？')
-    : isAgentChat ? (chat.agentName || t('智能体')) : cfgHeroTitle;
-  const heroSubtitle = isSiteChat
-    ? t('描述你想要的网站，AI 将为你生成并一键发布上线')
-    : isAgentChat
-      // Sub-agent chats show only the agent name: its description is routing
-      // text for the lead agent and read as a wall of large text here.
-      ? ''
-      : cfgHeroSubtitle;
   const suggestedQuestions = isAgentChat ? (agentDetail?.suggested_questions || []) : [];
-  const inputPlaceholder = isSiteChat
-    ? t('描述你想要的网站，例如：一个展示咖啡馆菜单与营业时间的单页网站')
-    : isAgentChat
-      ? t('向{name}提问...', { name: chat.agentName || t('智能体') })
-      : isProjectChat ? t('在「{name}」内开始新对话', { name: chat.projectName || t('项目') }) : cfgInputPlaceholder;
+  // 后台改过占位文字就用后台的，没改过用默认的短句。
+  const inputPlaceholder = isSiteChat ? t('描述你想要的网站')
+    : isAgentChat ? t('向{name}提问...', { name: chat.agentName || t('智能体') })
+      : cfgInputPlaceholder !== DEFAULT_PLACEHOLDER ? cfgInputPlaceholder
+        : chat?.messages.length ? t('继续提问') : t('输入问题或需求');
 
   if (publicChat) return {
-    overviewProjectId: undefined, isAgentChat: true, isSiteChat: false, isProjectChat: publicChat.kind === 'projects',
-    showHomepageLogo: false, homepageLogoUrl, cfgProductName: publicChat.name,
-    heroTitle: publicChat.name, heroSubtitle: publicChat.description || t('有什么可以帮你？'),
+    overviewProjectId: undefined, isAgentChat: true, isSiteChat: false,
     inputPlaceholder: t('向{name}提问...', { name: publicChat.name }),
     suggestedQuestions: publicChat.suggested_questions, visibleHomepageSuggestions: [], personalSuggestions, suggestionsPending,
-    suggestionPageCount: 1, setSuggestionPage, pluginShortcuts: [], cfgDisclaimer: '',
+    suggestionPageCount: 1, setSuggestionPage, pluginShortcuts: [], cfgDisclaimer: '', hero,
   };
-  return { overviewProjectId: projectOverviewId(chat), isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer };
+  return { overviewProjectId: projectOverviewId(chat), isAgentChat, isSiteChat, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer, hero };
 }

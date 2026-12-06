@@ -1,30 +1,23 @@
-.jx-panelLoading {
-  height: 100%;
-  overflow: auto;
-  padding: 28px 24px;
-  /* 代码分包通常几十毫秒就到：先透明等 150ms，快的加载根本看不到骨架，避免一闪而过 */
-  animation: jx-kf-fadeIn var(--motion-duration-fast) var(--motion-ease-standard) 150ms backwards;
+/* 模块页代码还没到时的占位。代码分包通常几十毫秒就到：先透明等 150ms，避免一闪而过。 */
+.jx-panelLoading{box-sizing:border-box;max-width:880px;margin:0 auto;padding:40px 24px;animation:jx-kf-fadeIn var(--motion-duration-fast) var(--motion-ease-standard) 150ms backwards;}
+.jx-panelLoading>.jx-skeletonBlock{width:96px;height:20px;margin-bottom:24px;}
+.jx-panelLoading-row{display:flex;align-items:center;justify-content:space-between;height:40px;padding:0 12px;}
+.jx-panelLoading-row>.jx-skeletonBlock{width:20%;height:14px;border-radius:6px;}
+.jx-panelLoading-row:nth-child(3n)>.jx-skeletonBlock{width:13%;}
+.jx-panelLoading-row>.jx-skeletonBlock:last-child{width:48px;}
+
+/* 进入平台：外框先出来，尺寸与侧栏、白卡一致 */
+.jx-appLoading{box-sizing:border-box;display:flex;width:100vw;height:100vh;background:var(--color-bg-layout);}
+.jx-appLoading-sidebar{box-sizing:border-box;flex:none;width:300px;padding:92px 16px 0 60px;}
+.jx-appLoading-sidebar>.jx-skeletonBlock{width:62%;height:14px;margin:9px 0 18px;border-radius:6px;}
+.jx-appLoading-sidebar>.jx-skeletonBlock:nth-child(even){width:48%;}
+.jx-appLoading-main{box-sizing:border-box;flex:1;min-width:0;margin:40px 8px 8px 0;padding:min(212px,22vh) 24px 0;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-container);overflow:hidden;}
+.jx-appLoading-composer,.jx-appLoading-lines{box-sizing:border-box;max-width:736px;margin:0 auto;}
+.jx-appLoading-composer{height:112px;border:1px solid var(--color-border);border-radius:24px;}
+.jx-appLoading-lines{padding:24px 12px;}
+.jx-appLoading-lines>.jx-skeletonBlock{width:30%;height:14px;margin-bottom:22px;border-radius:6px;}
+.jx-appLoading-lines>.jx-skeletonBlock:nth-child(2){width:24%;}
+@media (max-width:960px){
+  .jx-appLoading-sidebar{display:none;}
+  .jx-appLoading-main{margin:0;border:0;border-radius:0;}
 }
-.jx-panelLoading-body {
-  max-width: 792px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.jx-panelLoading-title { width: 140px; height: 28px; }
-.jx-panelLoading-subtitle { width: 65%; height: 14px; }
-.jx-panelLoading-toolbar { width: 100%; height: 36px; }
-.jx-panelLoading-rows { display: flex; flex-direction: column; gap: 12px; }
-.jx-panelLoading-row {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  padding: 20px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.jx-panelLoading-icon { width: 36px; height: 36px; flex: none; }
-.jx-panelLoading-text { flex: 1; min-width: 0; display: grid; gap: 12px; }
-.jx-panelLoading-name { width: 45%; height: 16px; }
-.jx-panelLoading-description { width: 80%; height: 12px; }

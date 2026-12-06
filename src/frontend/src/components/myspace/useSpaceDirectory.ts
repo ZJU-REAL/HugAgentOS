@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
-import { listSpaceEntries, listSpaceRoots, type SpaceEntry, type SpacePage, type SpaceRoot } from './spaceFilesApi';
+import { listSpaceEntries, listSpaceRoots, type SpacePage, type SpaceRoot } from './spaceFilesApi';
+
+const FOCUS_REFRESH_MS = 30_000;
+const PAGE_SIZE = 200;
+const MAX_PAGE = 1000;
 
 export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
   const keyword = query.trim();
@@ -13,11 +17,8 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<SpaceEntry | 'directory' | null>(null);
-  const [name, setName] = useState('');
-
-  const [permissions, setPermissions] = useState(false);
-
+  // Coming back to the window refreshes only the listing, not the space roots or usage.
+  const [listingRevision, setListingRevision] = useState(0);
   const generation = useRef(0);
   const paginationAbort = useRef<AbortController | null>(null);
   const root = roots.find(item => item.space_id === selected);
@@ -26,11 +27,18 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
   const initializing = !error && (!rootsLoaded || (!!selected && !page));
   const reload = useCallback(() => setRevision(value => value + 1), []);
 
+  // Refresh on return only after the page has been away a while; an alt-tab is not a reason to refetch.
+  const listedAt = useRef(0);
   useEffect(() => {
-    const refresh = () => reload();
+    const refresh = () => {
+      if (document.hidden || Date.now() - listedAt.current < FOCUS_REFRESH_MS) return;
+      listedAt.current = Date.now();
+      setListingRevision(value => value + 1);
+    };
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
-  }, [reload]);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -64,16 +72,26 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
     setSelected(space);
   }, [selected]);
 
+  // Reloading the same folder keeps its rows on screen, including pages loaded with "load more";
+  // only a new folder or keyword starts empty.
+  const listed = useRef('');
+  const loadedCount = useRef(0);
   useEffect(() => {
     const abort = new AbortController();
     const current = ++generation.current;
-    setPage(null);
+    const listing = JSON.stringify([selected, path, keyword]);
+    const same = listed.current === listing;
+    if (!same) { setPage(null); loadedCount.current = 0; }
+    listed.current = listing;
+    listedAt.current = Date.now();
+    const limit = same && loadedCount.current > PAGE_SIZE ? Math.min(loadedCount.current, MAX_PAGE) : undefined;
     setError('');
     if (!selected) { setLoading(false); return () => abort.abort(); }
     setLoading(true);
     const timer = setTimeout(() => {
-      void listSpaceEntries(selected, path, undefined, abort.signal, keyword).then(result => {
+      void listSpaceEntries(selected, path, undefined, abort.signal, keyword, limit).then(result => {
         if (generation.current !== current) return;
+        loadedCount.current = result.entries.length;
         setPage(result);
         setRoots(items => items.map(item => item.space_id === selected ? result.space : item));
         setError('');
@@ -88,13 +106,12 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
       abort.abort();
       paginationAbort.current?.abort();
     };
-  }, [selected, path, revision, keyword]);
+  }, [selected, path, revision, listingRevision, keyword]);
 
   async function perform(action: () => Promise<unknown>) {
     setBusy(true);
     try {
       await action();
-      setDialog(null);
     } catch (reason) {
       void message.error(String(reason));
     } finally {
@@ -111,6 +128,7 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
     try {
       const next = await listSpaceEntries(selected, path, page.next_cursor, abort.signal, keyword);
       if (!abort.signal.aborted && generation.current === current) {
+        loadedCount.current += next.entries.length;
         setPage(value => value && { ...next, entries: [...value.entries, ...next.entries] });
       }
     } catch (reason) {
@@ -119,6 +137,6 @@ export function useSpaceDirectory(kind: 'personal' | 'team', query = '') {
       if (!abort.signal.aborted && generation.current === current) setLoading(false);
     }
   }
-  return { revision, roots, selected, setSelected, open, path, setPath, page, loading, initializing, busy, error, root,
-    writable, reload, perform, loadMore, dialog, setDialog, name, setName, permissions, setPermissions };
+  return { revision, roots, selected, open, path, setPath, page, loading, initializing, busy, error, root,
+    writable, reload, perform, loadMore };
 }

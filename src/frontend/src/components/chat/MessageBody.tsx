@@ -1,5 +1,4 @@
-import { useCallback, type ReactNode } from 'react';
-import { BulbOutlined, BulbFilled, DownOutlined, CheckCircleFilled } from '@ant-design/icons';
+import { BulbOutlined, BulbFilled, DownOutlined } from '@ant-design/icons';
 import { useConversationCitations } from '../../hooks/useConversationCitations';
 import { groupExecutionRuns } from '../../utils/executionRuns';
 import { isForkedHistory } from '../../utils/forkHistory';
@@ -14,9 +13,7 @@ import { MessageInheritedPlan } from './MessageInheritedPlan';
 import { UserMarkdownBlock } from './UserMarkdownBlock';
 import { CitationMarkdownBlock } from '../citation';
 import { useChatStore } from '../../stores';
-import { updatePlanApi } from '../../api';
 import { quoteSourceLabel } from '../../utils/quotedFollowUp';
-import { markPlanDecision } from '../../hooks/usePlanMode';
 import { useActivityAge } from '../../hooks/useActivityAge';
 import { ACTIVITY_THRESHOLDS, TAIL_WAIT_MS, agentStateForPhase, runPhase, waitLabel } from '../../utils/turnActivity';
 import { useMessageCitation } from './useMessageCitation';
@@ -26,14 +23,14 @@ interface MessageBodyProps {
   m: ChatMessage;
   messageIndex: number;
   currentChatId: string;
-  send: (text?: string) => void;
 }
-export function MessageBody({ m, messageIndex, currentChatId, send }: MessageBodyProps) {
+export function MessageBody({ m, messageIndex, currentChatId }: MessageBodyProps) {
   const handleCitationAction = useMessageCitation(m);
   const expandedThinking = useChatStore((s) => s.expandedThinking);
   const toggleThinking = useChatStore((s) => s.toggleThinking);
   const chatMode = useChatStore((s) => s.chatMode);
   const conversationCitations = useConversationCitations(currentChatId, m, messageIndex);
+  const isLastMessage = useChatStore((s) => s.store.chats[currentChatId]?.messages.at(-1)?.uid === m.uid);
   // The agent's update_plan checklist belongs to the chat's latest turn: it shows
   // in the newest reply, just above that reply's tool calls.
   const hostsAgentPlan = useChatStore((s) => {
@@ -54,23 +51,6 @@ export function MessageBody({ m, messageIndex, currentChatId, send }: MessageBod
         ? t('图像理解中（{n} 张）…', { n: visionReadingCount })
         : t('图像理解中…'))
     : undefined;
-  // ── Plan preview approval (buttons on the plan card footer) ──
-  const onPlanConfirm = useCallback(() => {
-    if (isForkedHistory(m)) return;
-    // Send the literal confirm phrase (not translated) — sendPlanMode's
-    // isConfirm regex matches on it; ensure plan-mode routing is on in case
-    // the toggle was flipped off after generation.
-    useChatStore.getState().setPlanMode(true);
-    send('确认执行');
-  }, [m, send]);
-
-  const onPlanDiscard = useCallback((planId: string) => {
-    if (isForkedHistory(m)) return;
-    markPlanDecision(currentChatId, planId, 'cancelled');
-    const { currentPlanId, setCurrentPlanId } = useChatStore.getState();
-    if (currentPlanId === planId) setCurrentPlanId(null);
-    updatePlanApi(planId, { status: 'cancelled' }, currentChatId).catch(() => { /* best-effort; the card is already marked */ });
-  }, [currentChatId, m]);
   // Track stream activity for the wait labels and output dots.
   const streamedArgsLength = (m.toolCalls || []).reduce(
     (total, tool) => total + (tool.inputText?.length || 0),
@@ -225,63 +205,10 @@ export function MessageBody({ m, messageIndex, currentChatId, send }: MessageBod
                 if (seg.type === 'plan' && seg.planData) {
                   const planData = seg.planData;
                   if (isForkedHistory(m)) return <MessageInheritedPlan key={segKey} plan={planData} />;
-                  // Preview approval footer: confirm/discard buttons until a
-                  // decision is made (typed "确认执行" still works as fallback —
-                  // sendPlanMode marks the decision on that path too).
-                  let previewFooter: ReactNode | undefined;
-                  if (planData.mode === 'preview' && !isForkedHistory(m)) {
-                    if (planData.decided === 'confirmed') {
-                      previewFooter = (
-                        <div className="jx-plan-footerTip jx-plan-footerTip--decided">
-                          <CheckCircleFilled style={{ color: 'var(--color-success)' }} /> {t('已确认，开始执行')}
-                        </div>
-                      );
-                    } else if (planData.decided === 'cancelled') {
-                      previewFooter = (
-                        <div className="jx-plan-footerTip jx-plan-footerTip--decided">
-                          {t('已放弃此计划。可继续描述需求，重新生成计划。')}
-                        </div>
-                      );
-                    } else if (planData.planId) {
-                      previewFooter = (
-                        <div className="jx-plan-approve">
-                          <span className="jx-plan-approveHint">{t('确认后将按步骤执行此计划；也可回复文字修改需求。')}</span>
-                          <div className="jx-plan-approveBtns">
-                            <button
-                              type="button"
-                              className="jx-plan-approveBtn jx-plan-approveBtn--ghost"
-                              onClick={() => onPlanDiscard(planData.planId!)}
-                            >
-                              {t('放弃')}
-                            </button>
-                            <button
-                              type="button"
-                              className="jx-plan-approveBtn jx-plan-approveBtn--primary"
-                              onClick={() => onPlanConfirm()}
-                            >
-                              {t('确认执行')}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    }
-                  }
-                  return (
-                    <PlanCard
-                      key={segKey}
-                      mode={planData.mode}
-                      title={planData.title}
-                      description={planData.description}
-                      steps={planData.steps}
-                      completedSteps={planData.completedSteps}
-                      totalSteps={planData.totalSteps}
-                      resultText={planData.resultText}
-                      isStreaming={m.isStreaming}
-                      agentNameMap={planData.agentNameMap}
-                      previewFooter={isForkedHistory(m) ? null : previewFooter}
-                      cancelled={planData.cancelled}
-                    />
-                  );
+                  // 待确认的计划在输入框上面等用户决定（PlanApproval），执行中的在输入框上层（PlanStrip）。
+                  if (planData.mode === 'executing' && !planData.cancelled && m.isStreaming) return null;
+                  if (planData.mode === 'preview' && planData.planId && !planData.decided && isLastMessage) return null;
+                  return <PlanCard key={segKey} {...planData} />;
                 }
 
                 if (seg.type === 'text') {

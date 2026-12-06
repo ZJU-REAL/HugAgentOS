@@ -44,7 +44,8 @@ export async function deleteMyMcpServer(serverId: string): Promise<void> {
 // ── MCP marketplace (user side) ─────────────────────────────────────────────
 
 export async function getMcpMarketItems(): Promise<McpMarketListResult> {
-  const wrapped = await apiRequest<unknown>('/v1/mcp-market/items');
+  // 列表只要精简字段；工具清单和长介绍在详情接口里取
+  const wrapped = await apiRequest<unknown>('/v1/mcp-market/items?fields=summary');
   return unwrapData<McpMarketListResult>(wrapped);
 }
 

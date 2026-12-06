@@ -62,6 +62,12 @@ def test_repository_counts_all_documents_not_only_the_current_page(db_session):
 
     assert len(page_items) == 20
     assert total == 28
+    indexing, indexing_total = repository.list_documents(
+        "kb-stats", page_size=100, statuses=["processing", "indexing"]
+    )
+    assert indexing_total == 3 and {d.indexing_status for d in indexing} == {"processing"}
+    _rest, rest_total = repository.list_documents("kb-stats", exclude_statuses=["failed"])
+    assert rest_total == 26
     assert repository.count_document_statuses("kb-stats") == {
         "indexed": 23,
         "processing": 3,

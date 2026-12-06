@@ -1,0 +1,130 @@
+/* 知识库：左边选库或文档，右边看内容。后台的知识库管理复用分块设置和用途选择。 */
+.jx-kbPane{container:pane / inline-size;min-height:100%;}
+.jx-kbPane .jx-page{--page-pad:16px 20px 32px;--page-gap:8px;}
+.jx-kbPane .jx-pageHead{padding:0 12px;}
+.jx-kbSide.jx-page{gap:4px;}
+.jx-kbPane .jx-section+.jx-section{margin-top:4px;}
+.jx-kbSideHead{display:flex;align-items:center;gap:4px;min-height:32px;margin-bottom:8px;}
+.jx-kbSideHead>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
+.jx-kbSide .jx-row.is-failed{color:var(--color-error-text);}
+.jx-kbAbout{display:block;max-width:220px;white-space:pre-line;}
+
+/* 文档行：名称和说明各占一列 */
+.jx-kbDocs .jx-row{min-height:40px;}
+.jx-kbDocs{--row-title:min(34%,320px);}
+@container pane (max-width:520px){.jx-kbDocs .jx-row{flex-wrap:wrap;}.jx-kbDocs .jx-rowTitle{flex:1 1 0;}.jx-kbDocs .jx-rowDetail.is-error{order:1;flex:1 0 100%;white-space:normal;}.jx-kbDocs .jx-rowDetail:not(.is-error){display:none;}}
+.jx-kbPages{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:4px 12px;color:var(--color-text-secondary);}
+.jx-kbWikiNotice{display:flex;align-items:center;gap:8px;margin:0;padding:8px 12px;color:var(--color-text-secondary);}
+
+/* 顶条 */
+.jx-kbTabs{display:flex;flex:1;gap:4px;min-width:0;}
+.jx-kbTabs .ant-btn{color:var(--color-text-secondary);}
+.jx-kbTabs .ant-btn.is-on{background:var(--color-fill);color:var(--color-text);}
+.jx-kbTopFill{flex:1;}
+.jx-kbTopNote{color:var(--color-text-tertiary);white-space:nowrap;}
+
+/* 新建、改名 */
+.jx-kbEditorPane{max-width:600px;padding:24px 32px 0;}
+.jx-kbEditor{border:1px solid var(--color-border);border-radius:20px;background:var(--color-composer);}
+.jx-kbEditorContext{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-height:36px;padding:4px 10px;color:var(--color-text-secondary);}
+.jx-kbEditorContext>span{display:inline-flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;}
+.jx-kbEditorContext .ant-btn{color:var(--color-text-secondary);}
+.jx-kbEditorBody{margin:0 4px 4px;padding:8px 10px 10px;border:1px solid var(--color-control);border-radius:16px;background:var(--color-bg-container);}
+.jx-kbEditorBody:focus-within{border-color:var(--color-primary);}
+.jx-kbEditorBody>.ant-input{padding:4px;}
+.jx-kbEditorBody>.ant-input:first-child{font-weight:500;}
+.jx-kbEditorBody>footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;color:var(--color-text-tertiary);font-size:13px;}
+.jx-kbEditorBody>footer>i{flex:1;}
+
+/* 用来做什么 */
+.jx-kbModes{display:flex;flex-direction:column;gap:8px;min-width:240px;max-width:360px;}
+.jx-kbModes .ant-checkbox-label{flex:1;display:flex;justify-content:space-between;gap:16px;}
+.jx-kbModes small{font-size:13px;color:var(--color-text-tertiary);}
+.jx-kbModes>p{margin:0;color:var(--color-text-secondary);}
+.jx-kbModes>span,.jx-kbModes>label:not(.ant-checkbox-wrapper)>span{font-size:13px;color:var(--color-text-tertiary);}
+.jx-kbModes>label:not(.ant-checkbox-wrapper){display:flex;flex-direction:column;gap:4px;}
+
+/* 分块设置 */
+.jx-kbFields{display:flex;flex-direction:column;gap:10px;}
+.jx-kbField{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;}
+.jx-kbField .ant-input-number{width:80px;}
+.jx-kbSeparators{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;}
+.jx-kbSeparators>label{display:flex;flex-direction:column;gap:4px;}
+.jx-kbSeparators>label>span{font-size:13px;color:var(--color-text-tertiary);}
+
+/* 上传 */
+.jx-kbUploadFiles{margin:0 -12px;max-height:240px;overflow:auto;}
+.jx-kbUploadFiles .jx-row{min-height:32px;}
+.jx-kbUploadKind.ant-btn{margin-left:auto;}
+.jx-kbChunkingHead{display:flex;align-items:center;justify-content:space-between;gap:16px;}
+.jx-kbChunkingHead>span,.jx-kbChunkingHead .ant-select{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:14px;}
+.jx-kbChunkingBody{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:24px;height:min(440px,56vh);}
+.jx-kbChunkingBody>*{min-height:0;overflow:auto;}
+.jx-kbChunkingBody>ol{margin:0;padding:0 0 0 24px;border-left:1px solid var(--color-border);list-style:none;}
+.jx-kbChunkingBody>ol>li{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:8px;padding:6px 0;}
+.jx-kbChunkingBody>ol>li>span{color:var(--color-text-tertiary);}
+.jx-kbChunking .ant-modal-footer{display:flex;align-items:center;gap:8px;}
+.jx-kbChunking .ant-modal-footer>span{flex:1;text-align:left;color:var(--color-text-secondary);}
+@media (max-width:640px){
+  .jx-kbChunkingBody{display:flex;flex-direction:column;height:auto;max-height:60vh;overflow:auto;}
+  .jx-kbChunkingBody>*{overflow:visible;flex:none;}
+  .jx-kbChunkingBody>ol{padding:12px 0 0;border:0;border-top:1px solid var(--color-border);}
+}
+
+/* 文档内容 */
+.jx-kbDocument{container:detail-body / inline-size;box-sizing:border-box;width:100%;max-width:880px;margin:0 auto;padding:28px 40px 48px;}
+.jx-kbDocument.is-original{display:flex;flex:1;flex-direction:column;max-width:none;min-height:0;padding:0;background:var(--color-bg-gray);}
+.jx-kbDocument>h1,.jx-wikiArticle h1,.jx-wikiNode h1{margin:0 0 12px;font-size:20px;line-height:28px;font-weight:500;}
+.jx-kbDocument>h1{padding-left:52px;}
+.jx-kbChunks,.jx-kbChunks ul,.jx-kbChunkingBody ul{margin:0;padding:0;list-style:none;}
+.jx-kbChunks>li{display:flex;gap:16px;padding:11px 14px;border-radius:10px;}
+.jx-kbChunks>li:hover{background:var(--color-fill-hover);}
+.jx-kbChunks>li>span{flex:0 0 24px;margin-left:-2px;font-size:13px;line-height:24px;color:var(--color-text-tertiary);}
+.jx-kbChunks>li>div{flex:1;min-width:0;}
+.jx-kbChunks p{margin:0;line-height:24px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-kbChunks ul,.jx-kbChunkingBody ul{margin-top:6px;padding-left:12px;border-left:1px solid var(--color-control);color:var(--color-text-secondary);}
+.jx-kbChunks ul>li,.jx-kbChunkingBody ul>li{padding:3px 0;white-space:pre-wrap;}
+.jx-kbChunks>li>aside{position:relative;display:flex;flex:0 0 148px;flex-direction:column;font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
+.jx-kbChunks>li>aside>div{/* layout-ok: two icon buttons */position:absolute;inset:-4px auto auto -8px;display:flex;opacity:0;}
+.jx-kbChunks>li:is(:hover,:focus-within)>aside>div{opacity:1;}
+.jx-kbChunks>li:is(:hover,:focus-within)>aside:has(>div>*)>span{visibility:hidden;}
+@media (hover:none){.jx-kbChunks>li>aside>div{position:static;opacity:1;background:none;}.jx-kbChunks>li>aside:has(>div>*)>span{visibility:visible!important;}}
+@container detail-body (max-width:560px){.jx-kbChunks>li{flex-wrap:wrap;padding:11px 0;}.jx-kbChunks>li>div{flex-basis:calc(100% - 40px);}.jx-kbChunks>li>aside{flex:1 1 100%;padding-left:38px;}.jx-kbDocument>h1{padding-left:0;}}
+@media (max-width:960px){.jx-kbDocument{padding:16px 16px 40px;}}
+.jx-kbChunkEdit{display:flex;flex-direction:column;gap:8px;}
+.jx-kbChunkEdit>label{display:flex;align-items:center;gap:12px;}
+.jx-kbChunkEdit>label>span{flex:none;width:44px;font-size:13px;color:var(--color-text-tertiary);}
+.jx-kbChunkEdit .ant-select{flex:1;min-width:0;}
+.jx-kbChunkEdit>footer{display:flex;justify-content:flex-end;gap:8px;}
+.jx-kbOriginalImage{display:block;max-width:100%;margin:24px auto;}
+
+/* Wiki */
+.jx-wikiBranch{padding-left:14px;}
+.jx-wikiReader{display:flex;flex-direction:column;gap:16px;padding:20px 20px 40px;}
+.jx-wikiIntro{padding:0 12px;}
+.jx-wikiArticle{display:flex;flex-wrap:wrap;gap:32px;padding:8px 12px;}
+.jx-wikiArticle>article{flex:1 1 440px;min-width:0;}
+.jx-wikiArticle h1>small{margin-left:12px;font-size:14px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-wikiArticle h2{margin:24px 0 8px;font-size:14px;line-height:20px;font-weight:500;}
+.jx-wikiArticle>aside{flex:0 1 240px;font-size:13px;}
+.jx-wikiArticle>aside h2{margin-top:4px;}
+.jx-wikiArticle>aside h3{margin:12px 0 2px;font-size:13px;font-weight:400;color:var(--color-text);overflow-wrap:anywhere;}
+.jx-wikiArticle>aside p{display:-webkit-box;margin:0;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:6;color:var(--color-text-secondary);}
+.jx-wikiArticle footer>div{display:flex;flex-wrap:wrap;gap:4px 16px;}
+.jx-wikiArticle footer .ant-btn{padding:0;}
+.jx-md a.jx-wikiLink{color:var(--color-primary-text);text-decoration:none;}
+.jx-wikiNode{display:flex;flex-direction:column;gap:12px;padding:8px 0;}
+.jx-wikiNode>:not(.jx-section){margin:0 12px;}
+.jx-wikiNode>p{color:var(--color-text-secondary);}
+.jx-wikiNode>div{display:flex;flex-wrap:wrap;gap:8px;}
+
+/* 图谱（记忆图谱也用） */
+.jx-wikiGraph{flex:1;min-height:360px;}
+.jx-wikiGraphCanvas{position:relative;width:100%;height:100%;overflow:hidden;color:var(--color-text);}
+.jx-wikiGraphNodeLabel,.jx-wikiGraphEdgeLabel{font-size:12px;fill:var(--color-text);pointer-events:none;paint-order:stroke;stroke:var(--color-bg-container);stroke-width:3px;stroke-linejoin:round;}
+.jx-wikiGraphEdgeLabel{font-size:11px;fill:var(--color-text-tertiary);}
+
+/* 分块和引用里的配图 */
+.jx-kbAssetThumbs{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0 0;}
+.jx-kbAssetThumbs-item{width:120px;height:90px;object-fit:cover;border:1px solid var(--color-border);border-radius:10px;background:var(--color-bg-gray);cursor:zoom-in;}
+.jx-kbAssetThumbs--compact .jx-kbAssetThumbs-item{width:72px;height:54px;border-radius:6px;}

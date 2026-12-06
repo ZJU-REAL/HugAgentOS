@@ -114,10 +114,10 @@ class _Audit:
 
 
 async def test_console_token_grant_is_audited_in_a_worker_thread(monkeypatch, threads):
-    monkeypatch.setenv("ADMIN_TOKEN", "admin-token")
+    monkeypatch.setenv("CONFIG_TOKEN", "config-token")
     monkeypatch.setattr(deps, "_audit_grant", threads())
-    await deps.require_admin(
-        _request("POST", {"Authorization": "Bearer admin-token"}), "Bearer admin-token"
+    await deps.require_config(
+        _request("POST", {"Authorization": "Bearer config-token"}), "Bearer config-token"
     )
     _off_loop(threads)
 
@@ -138,17 +138,8 @@ async def test_console_session_flag_and_denial_run_in_a_worker_thread(monkeypatc
     _off_loop(threads)
 
 
-async def test_prompt_snapshot_gate_audits_denial_in_a_worker_thread(monkeypatch, threads):
-    monkeypatch.setenv("ADMIN_TOKEN", "admin-token")
-    monkeypatch.setattr(deps, "AuditLogRepository", _Audit(threads.seen))
-    with pytest.raises(HTTPException):
-        await deps.require_admin_or_config(_request(), "Bearer wrong")
-    _off_loop(threads)
-
-
 async def test_delegated_gates_check_capabilities_in_a_worker_thread(monkeypatch, threads):
     monkeypatch.setenv("CONFIG_TOKEN", "")
-    monkeypatch.setenv("ADMIN_TOKEN", "")
     monkeypatch.setattr(deps, "user_can_manage_system_settings", threads(True))
     monkeypatch.setattr(deps, "_audit_grant", threads())
     assert await deps.require_system_settings(_request(), _user()) == "u1"

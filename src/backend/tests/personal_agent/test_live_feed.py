@@ -155,8 +155,9 @@ def test_a_commit_reaches_the_owners_open_page(factory):
         return frame
 
     frame = asyncio.run(scenario())
-    # The message and the task, committed together, arrive as one signal naming the conversation.
-    assert json.loads(frame[6:]) == {"type": "changed", "topics": [chat]}
+    # The message and the task, committed together, arrive as one signal naming the conversation,
+    # with ``state`` for the task, which has no topic of its own.
+    assert json.loads(frame[6:]) == {"type": "changed", "topics": [chat, "state"]}
 
 
 def test_rewriting_equal_values_or_renewing_a_lease_is_quiet(factory, heard):
@@ -246,3 +247,20 @@ def test_a_changed_cloud_screen_is_announced_and_its_thumbnail_kept(monkeypatch)
     asyncio.run(human_control.screen_changed("pa_u21", "u21"))
     assert "pa:preview:pa_u21" not in stored
     assert told == [({"u21"}, [live.COMPUTER_TOPIC])] * 2
+
+
+def test_publish_marks_topicless_changes_merged_with_topics(monkeypatch):
+    sent = []
+
+    class Feed:
+        async def append(self, user, event):
+            sent.append((user, event))
+
+    monkeypatch.setattr(live, "feed", lambda: Feed())
+    publisher = live._Publisher.__new__(live._Publisher)  # no thread: publish only
+    asyncio.run(publisher.publish({("a", None), ("a", "device:d1"), ("b", None), ("c", "pa_chat_x")}))
+    assert dict(sent) == {
+        "a": {"topics": ["device:d1", "state"]},  # a task change rode along with a device signal
+        "b": {"topics": []},  # alone, a topicless change keeps the empty list
+        "c": {"topics": ["pa_chat_x"]},
+    }

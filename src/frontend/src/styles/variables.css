@@ -23,23 +23,16 @@
   --delivery-icon-pdf:#EC1313;
   --delivery-icon-ppt:#F59E0B;
   --delivery-icon-word:#5686FE;
-  /* Personal Agent: neutral conversation with blue outgoing messages. */
-  --color-personal-bg:#FCFCFC;
-  --color-personal-assistant:#EAEAEA;
-  --color-personal-user:#CBE5FF;
-  --color-personal-text:#191919;
-  --color-personal-link:#007AFF;
-  --shadow-personal-composer:0 2px 16px #0000000D;
 
   /* Neutral secondary navigation balances the subtly tinted outer rail. */
-  --module-rail-bg:#EDF2FA;
-  --module-rail-gradient:linear-gradient(180deg,#EAF0F9 0%,#F0F2F9 55%,#EDF2FA 100%);
-  --module-rail-selected:#FAFCFF;
-  --module-sidebar-bg:#F7F7F8;
-  --module-nav-hover:#EFEFF1;
-  --module-nav-selected:#E8E9ED;
-  --module-nav-selected-text:#245AAA;
-  --module-border:#E6EBF2;
+  --module-rail-bg:var(--color-bg-layout);
+  --module-rail-gradient:none;
+  --module-rail-selected:var(--color-fill);
+  --module-sidebar-bg:var(--color-bg-layout);
+  --module-nav-hover:var(--color-fill-hover);
+  --module-nav-selected:var(--color-fill);
+  --module-nav-selected-text:var(--color-text);
+  --module-border:transparent;
 
   /* ── 主色 (Primary Blue) ── */
   --color-primary:#126DFF;
@@ -48,79 +41,83 @@
   /* 品牌火花点：只用在品牌标志里（含智能体标记），不当界面强调色 */
   --color-brand-spark:#19D3A7;
   --color-primary-disabled:#A0C5FF;
-  --color-primary-bg:#DBE9FF;
-  --color-primary-light:#EBF2FF;
+  --color-primary-bg:#E7F0FF;
+  --color-primary-light:#F3F3F3;
   /* v2 floating layer (L2) and state overlays */
   --color-primary-text:#0F62E6;
-  --state-hover:rgba(16,24,40,.04);
-  --state-press:rgba(16,24,40,.08);
-  --material:rgba(255,255,255,.82);
-  --shadow-floating:0 2px 8px rgba(16,24,40,.06), 0 20px 48px rgba(16,24,40,.14);
-  --shadow-drawer-edge:8px 0 24px -12px rgba(16,24,40,.16);
+  --state-hover:rgba(0,0,0,.035);
+  --state-press:rgba(0,0,0,.07);
+  --material:rgba(255,255,255,.92);
+  --shadow-floating:0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.09);
+  --shadow-drawer-edge:8px 0 24px -12px rgba(0,0,0,.12);
 
   /* ── 边框与填充 (Neutral Gray) ── */
-  --color-fill-heavy:#8C94A2;
-  --color-fill-deep:#98A2B3;
-  --color-fill:#DDE3EC;
-  --color-border:#E3E8EF;
-  --color-fill-hover:#EEF1F5;
-  --color-bg-gray:#F4F6F9;
+  --color-fill-heavy:#767676;
+  --color-fill-deep:#8C8C8C;
+  --color-fill:#E9E9E9;
+  --color-border:#ECECEC;
+  --color-fill-hover:#F3F3F3;
+  --color-bg-gray:#F5F5F5;
+
+  --color-control:#DEDEDE;   /* 按钮、选择框、待决定卡片的描边 */
+  --color-bubble:#FFFFFF;    /* 用户消息气泡底 */
+  --color-composer:#F9F9F9;  /* 输入框外层 */
 
   /* ── 背景语义层（深色模式的主开关：页面/容器/弹层/灰底布局四级） ── */
   --color-bg-base:#FFFFFF;      /* 页面底色 */
   --color-bg-container:#FFFFFF; /* 卡片、面板、输入区等容器 */
   --color-bg-elevated:#FFFFFF;  /* 弹层、下拉、tooltip 等悬浮面（antd 侧对应 appTheme 的 colorBgElevated，自研浮层引用此令牌） */
-  --color-bg-layout:#F5F7FB;    /* 灰底布局区（侧边栏底、分区底） */
-  --color-bg-chat:#FDFDFC;      /* 首页与具体对话页共用的近白暖灰底 */
+  --color-bg-layout:#FAFAFA;    /* 灰底布局区（侧边栏底、分区底） */
+  --color-bg-chat:#FFFFFF;      /* 首页与具体对话页共用的近白暖灰底 */
 
   /* ── 滚动条（深浅只换令牌值，选择器共用下方全局规则） ── */
-  --scrollbar-tint:rgba(100,116,139,.14);
-  --scrollbar-thumb:rgba(100,116,139,.10);
-  --scrollbar-thumb-hover:rgba(100,116,139,.18);
-  --scrollbar-thumb-drag:rgba(100,116,139,.30);
+  --scrollbar-tint:rgba(0,0,0,.14);
+  --scrollbar-thumb:rgba(0,0,0,.10);
+  --scrollbar-thumb-hover:rgba(0,0,0,.18);
+  --scrollbar-thumb-drag:rgba(0,0,0,.30);
 
   /* ── 文字 ── */
-  --color-text:#101828;
-  --color-text-secondary:#475467;
-  --color-text-tertiary:#667085;
-  --color-text-placeholder:#98A2B3;
+  --color-text:#1C1C1C;
+  --color-text-secondary:#5C5C5C;
+  --color-text-tertiary:#767676;
+  --color-text-placeholder:#767676;
   --color-text-white:#FFFFFF;
 
   /* ── 成功 (Success Green) ── */
-  --color-success:#02B589;
-  --color-success-hover:#11D4A4;
-  --color-success-active:#04A87F;
-  --color-success-disabled:#80DAC4;
-  --color-success-bg:#CFF8EE;
-  --color-success-light:#E6FFF9;
+  --color-success:#767676;
+  --color-success-hover:#5C5C5C;
+  --color-success-active:#5C5C5C;
+  --color-success-disabled:#BDBDBD;
+  --color-success-bg:#EDEDED;
+  --color-success-light:#F3F3F3;
 
   /* ── 警告 (Warning Orange) ── */
-  --color-warning:#F8AB42;
-  --color-warning-hover:#FFC16C;
-  --color-warning-active:#F69D24;
-  --color-warning-disabled:#FBD5A0;
-  --color-warning-bg:#FFECD1;
-  --color-warning-light:#FFF5E8;
+  --color-warning:#767676;
+  --color-warning-hover:#5C5C5C;
+  --color-warning-active:#5C5C5C;
+  --color-warning-disabled:#BDBDBD;
+  --color-warning-bg:#EDEDED;
+  --color-warning-light:#F3F3F3;
 
   /* ── 错误/危险 (Error Red) ── */
-  --color-error:#FC5D5D;
-  --color-error-hover:#FF7676;
-  --color-error-active:#F95555;
-  --color-error-disabled:#FCAAAA;
-  --color-error-bg:#FFDFDF;
-  --color-error-light:#FFF0F0;
+  --color-error:#D92D20;
+  --color-error-hover:#C9271B;
+  --color-error-active:#B42318;
+  --color-error-disabled:#F0A8A2;
+  --color-error-bg:#F3F3F3;
+  --color-error-light:#F8F8F8;
 
   /* ── 语义前景（v2）：语义色当文字时用 *-text，保证对比度 ── */
-  --color-success-text:#067A5E;
-  --color-warning-text:#B45309;
-  --color-error-text:#D92D20;
+  --color-success-text:#1C1C1C;
+  --color-warning-text:#1C1C1C;
+  --color-error-text:#C9271B;
 
   /* ── Icon 色 ── */
-  --color-icon-blue:#126DFF;
-  --color-icon-red:#F25149;
-  --color-icon-purple:#7655FA;
-  --color-icon-green:#02B589;
-  --color-icon-orange:#F8AB42;
+  --color-icon-blue:#5C5C5C;
+  --color-icon-red:#D92D20;
+  --color-icon-purple:#5C5C5C;
+  --color-icon-green:#5C5C5C;
+  --color-icon-orange:#5C5C5C;
 
   /* ── 分类色（tint pair：浅底 + 同色系深字）──
    * 用途：技能 / 插件 / 模式 这类**只为区分类别**的胶囊、chip、徽标。
@@ -128,20 +125,20 @@
    * 为什么必须成对给：单给一个浅底色，深色模式下就是一块白斑——历史上 slash 命令面板、
    * 技能/插件 chip 全踩过。深色档的对应值在文件末尾 :root[data-theme='dark'] 块里改写，
    * 底变暗、字提亮，两边一起维护。 */
-  --color-tint-purple-bg:#EDE9FE;
-  --color-tint-purple:#6D28D9;
-  --color-tint-cyan-bg:#E0F2FE;
-  --color-tint-cyan:#0369A1;
-  --color-tint-teal-bg:#CCFBF1;
-  --color-tint-teal:#0F766E;
-  --color-tint-amber-bg:#FEF3C7;
-  --color-tint-amber:#B45309;
-  --color-tint-green-bg:#DCFCE7;
-  --color-tint-green:#166534;
-  --color-tint-red-bg:#FEE2E2;
-  --color-tint-red:#991B1B;
-  --color-tint-blue-bg:#DBEAFE;
-  --color-tint-blue:#1E40AF;
+  --color-tint-purple-bg:#F3F3F3;
+  --color-tint-purple:#5C5C5C;
+  --color-tint-cyan-bg:#F3F3F3;
+  --color-tint-cyan:#5C5C5C;
+  --color-tint-teal-bg:#F3F3F3;
+  --color-tint-teal:#5C5C5C;
+  --color-tint-amber-bg:#F3F3F3;
+  --color-tint-amber:#5C5C5C;
+  --color-tint-green-bg:#F3F3F3;
+  --color-tint-green:#5C5C5C;
+  --color-tint-red-bg:#F3F3F3;
+  --color-tint-red:#C9271B;
+  --color-tint-blue-bg:#F3F3F3;
+  --color-tint-blue:#5C5C5C;
 
   /* ── 圆角 (4 级) ── */
   --radius-xs:6px;
@@ -170,15 +167,9 @@
   --font-size-xxl:44px;
 
   /* ── 投影 (双层: ambient + key-light) ── */
-  --shadow-card:
-    0 1px 2px rgba(15,23,42,.035),
-    0 8px 24px rgba(35,55,88,.055);
-  --shadow-card-hover:
-    0 2px 5px rgba(15,23,42,.055),
-    0 16px 38px rgba(35,55,88,.09);
-  --shadow-dropdown:
-    0 2px 8px rgba(15,23,42,.06),
-    0 20px 48px rgba(35,55,88,.14);
+  --shadow-card:none;
+  --shadow-card-hover:none;
+  --shadow-dropdown:0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.09);
 
   /* ── Motion: Duration 梯度（4 级）──
    * instant: hover/active 着色、icon 微反馈
@@ -206,11 +197,11 @@
   --motion-stagger-step:60ms;
 
   /* ── Legacy aliases (will phase out) ──
-     Only the three without an exact semantic token remain (used by mcp.css, chat/message-*.css);
+     Only the three without an exact semantic token remain (used by chat/message-*.css);
      move those rules onto --color-text-secondary / --color-border / --shadow-* and delete these. */
-  --muted:rgba(38,38,38,.66);
-  --border:rgba(227,230,234,1);
-  --shadow1:0 10px 30px rgba(18,109,255,0.10);
+  --muted:#5C5C5C;
+  --border:var(--color-border);
+  --shadow1:none;
 }
 
 /* ══════════════════════════════════════════
@@ -229,124 +220,120 @@
   --delivery-control-hover:rgba(255,255,255,.08);
   --delivery-error:#F25A5A;
   --delivery-focus:#7AAAFF;
-  --color-personal-bg:var(--color-bg-container);
-  --color-personal-assistant:#2A3039;
-  --color-personal-user:#254766;
-  --color-personal-text:var(--color-text);
-  --color-personal-link:#80BFFF;
-  --shadow-personal-composer:var(--shadow-card);
 
-  --module-rail-bg:var(--color-bg-base);
+  --module-rail-bg:var(--color-bg-layout);
   --module-rail-gradient:none;
-  --module-rail-selected:#2B3749;
+  --module-rail-selected:var(--color-fill);
   /* Match the sidebar surface used before modular navigation. */
   --module-sidebar-bg:var(--color-bg-layout);
-  --module-nav-hover:#2B2C2F;
-  --module-nav-selected:#293B55;
-  --module-nav-selected-text:#A9CAFF;
-  --module-border:#34363A;
+  --module-nav-hover:var(--color-fill-hover);
+  --module-nav-selected:var(--color-fill);
+  --module-nav-selected-text:var(--color-text);
+  --module-border:transparent;
 
   color-scheme:dark;
 
   /* 主色在暗底上整体提亮一档，透明蓝替代浅蓝底 */
-  --color-primary:#3E8BFF;
-  --color-primary-hover:#5FA0FF;
-  --color-primary-active:#2E7BF0;
+  --color-primary:#126DFF;
+  --color-primary-hover:#3C87FF;
+  --color-primary-active:#0862F3;
   --color-brand-spark:#19D3A7;
   --color-primary-disabled:#28497E;
-  --color-primary-bg:rgba(62,139,255,.20);
-  --color-primary-light:rgba(62,139,255,.12);
+  --color-primary-bg:rgba(18,109,255,.24);
+  --color-primary-light:#232323;
   /* v2 floating layer (L2) and state overlays */
-  --color-primary-text:#5C9BFF;
+  --color-primary-text:#7DB0FF;
   --state-hover:rgba(255,255,255,.06);
   --state-press:rgba(255,255,255,.10);
-  --material:rgba(28,35,48,.80);
-  --shadow-floating:0 2px 8px rgba(0,0,0,.45), 0 20px 48px rgba(0,0,0,.55);
+  --material:rgba(30,30,30,.92);
+  --shadow-floating:0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
   --shadow-drawer-edge:8px 0 24px -12px rgba(0,0,0,.6);
 
-  --color-fill-heavy:#77828F;
-  --color-fill-deep:#66707E;
-  --color-fill:#333D4B;
-  --color-border:#2B3442;
-  --color-fill-hover:#252D39;
-  --color-bg-gray:#1B212B;
+  --color-warning:#8A8A8A;
+  --color-warning-hover:#ACACAC;
+  --color-warning-active:#ACACAC;
+  --color-icon-orange:#ACACAC;
+  --color-control:#363636;
+  --color-bubble:#151515;
+  --color-composer:#121212;
 
-  --color-bg-base:#0F141B;
-  --color-bg-container:#161C25;
-  --color-bg-elevated:#1C2330;
-  --color-bg-layout:#12171F;
-  --color-bg-chat:#111720;
+  --color-fill-heavy:#8A8A8A;
+  --color-fill-deep:#767676;
+  --color-fill:#2A2A2A;
+  --color-border:#262626;
+  --color-fill-hover:#202020;
+  --color-bg-gray:#232323;
 
-  --scrollbar-tint:rgba(148,163,184,.22);
-  --scrollbar-thumb:rgba(148,163,184,.16);
-  --scrollbar-thumb-hover:rgba(148,163,184,.26);
-  --scrollbar-thumb-drag:rgba(148,163,184,.40);
+  --color-bg-base:#151515;
+  --color-bg-container:#151515;
+  --color-bg-elevated:#1E1E1E;
+  --color-bg-layout:#0E0E0E;
+  --color-bg-chat:#151515;
 
-  --color-text:#E8ECF4;
-  --color-text-secondary:#B3BDCD;
-  --color-text-tertiary:#8792A4;
-  --color-text-placeholder:#5F6B7D;
+  --scrollbar-tint:rgba(255,255,255,.18);
+  --scrollbar-thumb:rgba(255,255,255,.14);
+  --scrollbar-thumb-hover:rgba(255,255,255,.24);
+  --scrollbar-thumb-drag:rgba(255,255,255,.38);
 
-  --color-success:#22C79D;
-  --color-success-hover:#3ADFB6;
-  --color-success-active:#12B58C;
-  --color-success-disabled:rgba(34,199,157,.35);
-  --color-success-bg:rgba(34,199,157,.16);
-  --color-success-light:rgba(34,199,157,.10);
+  --color-text:#EDEDED;
+  --color-text-secondary:#ACACAC;
+  --color-text-tertiary:#8A8A8A;
+  --color-text-placeholder:#8A8A8A;
+
+  --color-success:#8A8A8A;
+  --color-success-hover:#ACACAC;
+  --color-success-active:#ACACAC;
+  --color-success-disabled:#4A4A4A;
+  --color-success-bg:#2A2A2A;
+  --color-success-light:#232323;
 
   /* warning 主三档与浅色相同，仅淡色底翻转 */
-  --color-warning-disabled:rgba(248,171,66,.35);
-  --color-warning-bg:rgba(248,171,66,.16);
-  --color-warning-light:rgba(248,171,66,.10);
+  --color-warning-disabled:#4A4A4A;
+  --color-warning-bg:#2A2A2A;
+  --color-warning-light:#232323;
 
-  --color-error:#FF6B6B;
-  --color-error-hover:#FF8585;
-  --color-error-disabled:rgba(255,107,107,.35);
-  --color-error-bg:rgba(255,107,107,.16);
-  --color-error-light:rgba(255,107,107,.10);
+  --color-error:#E5483C;
+  --color-error-hover:#F06358;
+  --color-error-disabled:#6A2A25;
+  --color-error-bg:#2A2A2A;
+  --color-error-light:#232323;
 
-  --color-success-text:#3DDBB0;
-  --color-warning-text:#FFC26B;
+  --color-success-text:#EDEDED;
+  --color-warning-text:#EDEDED;
   --color-error-text:#FF8A80;
 
-  --color-icon-blue:#3E8BFF;
-  --color-icon-red:#FF6B6B;
-  --color-icon-purple:#9578FF;
-  --color-icon-green:#22C79D;
+  --color-icon-blue:#ACACAC;
+  --color-icon-red:#FF8A80;
+  --color-icon-purple:#ACACAC;
+  --color-icon-green:#ACACAC;
 
   /* 分类色深色档：底翻成低透明度同色（透出容器底、不做白斑），字提亮到暗底可读 */
-  --color-tint-purple-bg:rgba(149,120,255,.18);
-  --color-tint-purple:#B9A5FF;
-  --color-tint-cyan-bg:rgba(56,170,255,.18);
-  --color-tint-cyan:#7CC7FF;
+  --color-tint-purple-bg:#2A2A2A;
+  --color-tint-purple:#ACACAC;
+  --color-tint-cyan-bg:#2A2A2A;
+  --color-tint-cyan:#ACACAC;
   /* teal 与 green 在浅色档是两个可分辨的色相（青绿 vs 正绿），深色档也必须分开——
      否则两个不同类别的胶囊在暗底下变成同一个颜色，令牌名给的区分承诺就落空了。 */
-  --color-tint-teal-bg:rgba(45,212,191,.18);
-  --color-tint-teal:#5EE7D5;
-  --color-tint-amber-bg:rgba(248,171,66,.18);
-  --color-tint-amber:#FFC97A;
-  --color-tint-green-bg:rgba(74,222,128,.18);
-  --color-tint-green:#86E5A0;
-  --color-tint-red-bg:rgba(255,107,107,.18);
-  --color-tint-red:#FF9A9A;
-  --color-tint-blue-bg:rgba(62,139,255,.20);
-  --color-tint-blue:#8FB9FF;
+  --color-tint-teal-bg:#2A2A2A;
+  --color-tint-teal:#ACACAC;
+  --color-tint-amber-bg:#2A2A2A;
+  --color-tint-amber:#ACACAC;
+  --color-tint-green-bg:#2A2A2A;
+  --color-tint-green:#ACACAC;
+  --color-tint-red-bg:#2A2A2A;
+  --color-tint-red:#FF8A80;
+  --color-tint-blue-bg:#2A2A2A;
+  --color-tint-blue:#ACACAC;
 
   /* 暗底上阴影加深，靠边框分层为主 */
-  --shadow-card:
-    0 1px 2px rgba(0,0,0,.40),
-    0 8px 24px rgba(0,0,0,.32);
-  --shadow-card-hover:
-    0 2px 5px rgba(0,0,0,.45),
-    0 16px 38px rgba(0,0,0,.40);
-  --shadow-dropdown:
-    0 2px 8px rgba(0,0,0,.45),
-    0 20px 48px rgba(0,0,0,.55);
+  --shadow-card:none;
+  --shadow-card-hover:none;
+  --shadow-dropdown:0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
 
   /* Legacy aliases（见浅色块说明） */
-  --muted:rgba(232,236,244,.62);
+  --muted:#ACACAC;
   --border:var(--color-border);
-  --shadow1:0 10px 30px rgba(0,0,0,.35);
+  --shadow1:none;
 }
 
 html,body,#root{height:100%}
@@ -388,7 +375,6 @@ code,kbd,samp,pre{
 /* 代码区域保留稍宽的滚动条 */
 pre::-webkit-scrollbar,
 code::-webkit-scrollbar,
-.jx-toolCode::-webkit-scrollbar,
 .jx-ce-codeWrap::-webkit-scrollbar{
   width:6px;height:6px;
 }

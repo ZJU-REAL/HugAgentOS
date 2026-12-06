@@ -1,226 +1,161 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button } from 'antd';
-import { ArrowLeftOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Input, InputNumber, message } from 'antd';
 import { t } from '../../i18n';
 import { useLoopStore } from '../../stores/loopStore';
-import {
-  createLoop,
-  startLoop,
-  cancelLoop,
-  getLoopIterations,
-} from '../../api';
-import type { LoopIterationItem } from '../../types';
+import { createLoop, startLoop, steerLoop, cancelLoop, getLoopIterations } from '../../api';
+import type { LoopItem, LoopIterationItem } from '../../types';
 import { parseSSE } from '../../utils/sse';
-import './loop.css';
+import { ArrowLeft, Plus, X } from 'lucide-react';
+import { SkeletonLines } from '../common/LoadState';
+import { Blank, IconButton, List, Row, Split } from '../ui';
+import { Spinner, StepList } from '../chat/ComposerStrip';
+import '../../styles/lab.css';
 
-interface LoopPanelProps {
-  onBack?: () => void;
+interface LoopEvent { type: string; seq?: number; name?: string; reason?: string; status?: string }
+
+const STATUS: Record<string, string> = {
+  running: t('运行中'), completed: t('已完成'), budget_exhausted: t('已达最大轮数'), cancelled: t('已停止'),
+  awaiting_human: t('待处理'), interrupted: t('已中断'), failed: t('执行失败'),
+};
+const nameOf = (loop: LoopItem) => loop.title || loop.goal_spec?.objective?.slice(0, 40) || loop.loop_id;
+const VERDICT: Record<string, string> = { pass: t('通过'), done: t('通过'), continue: t('继续') };
+
+function eventText(event: LoopEvent): string {
+  switch (event.type) {
+    case 'iteration_started': return t('第 {seq} 轮开始', { seq: event.seq ?? '' });
+    case 'loop_tool_call': return t('正在调用 {name}', { name: event.name ?? '' });
+    case 'iteration_evaluated': return event.reason || t('第 {seq} 轮检查完', { seq: event.seq ?? '' });
+    case 'loop_stagnation': return t('无进展，更换策略');
+    case 'loop_awaiting_human': return t('待处理：{reason}', { reason: event.reason ?? '' });
+    default: return event.reason ?? '';
+  }
 }
 
-interface LiveEvent {
-  type: string;
-  seq?: number;
-  verdict?: string;
-  score?: number | null;
-  reason?: string;
-  tokens?: number;
-  tool_calls?: number;
-  name?: string;
-  status?: string;
-  final_score?: number | null;
-  [k: string]: unknown;
+/** Goals handed over so far. */
+export function LoopList({ selectedId, runningId, onSelect }: { selectedId?: string; runningId?: string | null; onSelect: (id: string) => void }) {
+  const { loops, loading, fetchLoops } = useLoopStore();
+  useEffect(() => { void fetchLoops(); }, [fetchLoops]);
+  if (!loops.length) return loading ? <SkeletonLines /> : <Blank title={t('暂无任务')} />;
+  return <List>{loops.map(loop => <Row key={loop.loop_id} title={nameOf(loop)} selected={loop.loop_id === selectedId} onClick={() => onSelect(loop.loop_id)}
+    end={loop.loop_id === runningId ? <Spinner /> : <>
+      {loop.status === 'failed' ? <span className="jx-lab-error">{STATUS.failed}</span>
+        : loop.status === 'running' ? t('第 {n} 轮，共 {max} 轮', { n: loop.iteration_count, max: loop.budget?.max_iters ?? '' })
+        : [STATUS[loop.status], loop.final_score != null && t('{n} 分', { n: loop.final_score })].filter(Boolean).join(t('，'))}
+      {loop.status === 'awaiting_human' && <i className="jx-navDot" />}
+    </>} />)}</List>;
 }
 
-export default function LoopPanel({ onBack }: LoopPanelProps) {
-  const { loops, fetchLoops, selectedId, setSelectedId, refreshOne } = useLoopStore();
-  const [objective, setObjective] = useState('');
-  const [criteria, setCriteria] = useState('');
-  const [maxIters, setMaxIters] = useState('20');
-  const [running, setRunning] = useState(false);
-  const [events, setEvents] = useState<LiveEvent[]>([]);
-  const [iterations, setIterations] = useState<LoopIterationItem[]>([]);
+/** The run belongs to the page, so opening another goal does not lose the one in progress. */
+function useLoopRun() {
+  const refreshOne = useLoopStore(s => s.refreshOne);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [last, setLast] = useState<{ id: string; event: LoopEvent } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    fetchLoops();
-  }, [fetchLoops]);
-
-  const selected = loops.find((l) => l.loop_id === selectedId) || null;
-
-  const loadIterations = useCallback(async (id: string) => {
+  const start = async (id: string) => {
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setRunningId(id); setLast(null);
     try {
-      setIterations(await getLoopIterations(id));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  useEffect(() => {
-    if (selectedId) loadIterations(selectedId);
-  }, [selectedId, loadIterations]);
-
-  const handleCreate = async () => {
-    if (!objective.trim()) return;
-    const loop = await createLoop({
-      title: objective.slice(0, 40),
-      goal_spec: {
-        objective,
-        acceptance_criteria: criteria.split('\n').map((s) => s.trim()).filter(Boolean),
-      },
-      budget: { max_iters: Number(maxIters) || 20 },
-    });
-    await fetchLoops();
-    setSelectedId(loop.loop_id);
-    setEvents([]);
-  };
-
-  const handleStart = async () => {
-    if (!selected) return;
-    setRunning(true);
-    setEvents([]);
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    try {
-      const resp = await startLoop(selected.loop_id, { worker_max_iters: 15 }, ctrl.signal);
-      for await (const ev of parseSSE<LiveEvent>(resp)) {
-        setEvents((prev) => [...prev, ev]);
-        if (ev.type === 'loop_completed') {
-          await refreshOne(selected.loop_id);
-          await loadIterations(selected.loop_id);
-        }
+      const response = await startLoop(id, { worker_max_iters: 15 }, abort.signal);
+      for await (const event of parseSSE<LoopEvent>(response)) {
+        setLast({ id, event });
+        if (event.type === 'iteration_evaluated' || event.type === 'loop_completed') await refreshOne(id);
       }
-    } catch (e) {
-      setEvents((prev) => [...prev, { type: 'error', reason: String(e) }]);
+    } catch (error) {
+      if (!abort.signal.aborted) setLast({ id, event: { type: 'error', reason: error instanceof Error ? error.message : String(error) } });
     } finally {
-      setRunning(false);
+      setRunningId(current => current === id ? null : current);
     }
   };
-
-  const handleCancel = async () => {
-    if (!selected) return;
-    await cancelLoop(selected.loop_id);
-    abortRef.current?.abort();
-    setRunning(false);
+  const stop = async (id: string) => {
+    try { await cancelLoop(id); abortRef.current?.abort(); }
+    catch (error) { message.error(t('停止失败：{reason}', { reason: (error as Error).message })); }
   };
+  return { runningId, last, start, stop };
+}
 
-  return (
-    <div className="loop-root">
-      {onBack && (
-        <div className="loop-topbar">
-          <Button type="text" icon={<ArrowLeftOutlined />} onClick={onBack}>{t('返回')}</Button>
-          <span className="loop-topbar-title">{t('自主循环（Autonomous Loop）')}</span>
-        </div>
-      )}
-      <div className="loop-panel">
-      <div className="loop-sidebar">
-        <h3>{t('创建自主循环')}</h3>
-        <label>{t('目标（objective）')}</label>
-        <textarea value={objective} onChange={(e) => setObjective(e.target.value)} rows={3} />
-        <label>{t('验收标准（每行一条，可留空由后端从目标抽取）')}</label>
-        <textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={3} />
-        <p className="loop-dim" style={{ margin: '4px 0 8px' }}>
-          {t('判定由只读评审智能体打开产出的真实文件逐条核验——无需填写验证命令/评分。')}
-        </p>
-        <div className="loop-row">
-          <div>
-            <label>{t('最大迭代')}</label>
-            <input value={maxIters} onChange={(e) => setMaxIters(e.target.value)} />
-          </div>
-        </div>
-        <button className="loop-btn primary" onClick={handleCreate}>{t('创建')}</button>
+export default function LoopPanel({ selectedId, onSelect, onBack }: { selectedId?: string; onSelect: (id?: string) => void; onBack: () => void }) {
+  const loops = useLoopStore(s => s.loops);
+  const { runningId, last, start, stop } = useLoopRun();
+  const selected = loops.find(loop => loop.loop_id === selectedId);
+  return <Split width={300} list={<div className="jx-lab-list">
+    <header><IconButton label={t('返回')} icon={<ArrowLeft />} onClick={onBack} /><h1>{t('自主循环')}</h1>
+      <IconButton label={t('新建任务')} icon={<Plus />} onClick={() => onSelect('new')} /></header>
+    <LoopList selectedId={selectedId} runningId={runningId} onSelect={onSelect} />
+  </div>}>
+    {selectedId === 'new' ? <NewLoop onCreated={onSelect} onBack={() => onSelect()} />
+      : selected && <LoopDetail key={selected.loop_id} loop={selected} running={runningId === selected.loop_id}
+        last={last?.id === selected.loop_id ? last.event : null} onStart={start} onStop={stop} onBack={() => onSelect()} />}
+  </Split>;
+}
 
-        <h3 style={{ marginTop: 20 }}>{t('循环列表')}</h3>
-        <div className="loop-list">
-          {loops.map((l) => (
-            <div
-              key={l.loop_id}
-              className={`loop-list-item ${l.loop_id === selectedId ? 'active' : ''}`}
-              onClick={() => setSelectedId(l.loop_id)}
-            >
-              <div className="loop-title">{l.title || l.goal_spec?.objective?.slice(0, 40) || l.loop_id}</div>
-              <div className={`loop-status s-${l.status}`}>{l.status}</div>
-              <div className="loop-meta">
-                {t('迭代 {count} · 分 {score}', { count: l.iteration_count, score: l.final_score ?? '—' })}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="loop-main">
-        {!selected ? (
-          <div className="loop-empty">{t('从左侧创建或选择一个循环')}</div>
-        ) : (
-          <>
-            <div className="loop-header">
-              <h2>{selected.title || selected.loop_id}</h2>
-              <div className="loop-actions">
-                {running ? (
-                  <button className="loop-btn danger" onClick={handleCancel}>{t('取消')}</button>
-                ) : (
-                  <button className="loop-btn primary" onClick={handleStart}>{t('启动 / 续跑')}</button>
-                )}
-              </div>
-            </div>
-            <div className="loop-goal">
-              <strong>{t('目标：')}</strong>{selected.goal_spec?.objective}
-              <div className="loop-budget">
-                {t('预算：最多 {maxIters} 轮 · 已用 tokens {tokens} · 状态 {status}', {
-                  maxIters: selected.budget?.max_iters ?? '',
-                  tokens: selected.tokens_spent ?? '',
-                  status: selected.status ?? '',
-                })}
-              </div>
-            </div>
-
-            <h3>{t('实时事件')}</h3>
-            <div className="loop-stream">
-              {events.length === 0 && <div className="loop-dim">{t('（点击「启动」开始）')}</div>}
-              {events.map((ev, i) => (
-                <div key={i} className={`loop-ev ev-${ev.type}`}>
-                  {ev.type === 'iteration_started' && <span>▶ {t('第 {seq} 轮开始', { seq: ev.seq ?? '' })}</span>}
-                  {ev.type === 'loop_tool_call' && <span className="loop-dim">  · {t('工具 {name}', { name: ev.name ?? '' })}</span>}
-                  {ev.type === 'iteration_evaluated' && (
-                    <span>
-                      ◀ {t('第 {seq} 轮', { seq: ev.seq ?? '' })} · <b>{ev.verdict}</b> ·{' '}
-                      {t('工具 {count}', { count: ev.tool_calls ?? '' })} · {t('评审员核验')}
-                      {ev.reason ? <div className="loop-reason">↳ {ev.reason}</div> : null}
-                    </span>
-                  )}
-                  {ev.type === 'loop_stagnation' && <span className="loop-warn">⚠ {t('停滞，触发换策略')}</span>}
-                  {ev.type === 'loop_awaiting_human' && <span className="loop-warn">⏸ {t('等待人工：{reason}', { reason: ev.reason ?? '' })}</span>}
-                  {ev.type === 'loop_completed' && (
-                    <span className="loop-done">
-                      ■ {t('结束：{status} · 终分 {score}', { status: ev.status ?? '', score: ev.final_score ?? '—' })} ·{' '}
-                      {ev.reason}
-                    </span>
-                  )}
-                  {ev.type === 'error' && <span className="loop-err">✕ {ev.reason}</span>}
-                </div>
-              ))}
-            </div>
-
-            <h3>{t('迭代轨迹（审计）')}</h3>
-            <div className="loop-tableWrap">
-              <table className="loop-table">
-                <thead>
-                  <tr><th>#</th><th>verdict</th><th>{t('工具')}</th><th>tokens</th><th>{t('判定源')}</th><th>{t('理由')}</th></tr>
-                </thead>
-                <tbody>
-                  {iterations.map((it) => (
-                    <tr key={it.seq}>
-                      <td>{it.seq}</td><td>{it.verdict}</td>
-                      <td>{it.tool_calls}</td><td>{it.tokens}</td><td>{it.decided_by}</td>
-                      <td className="loop-reason-cell">{it.reasoning}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </div>
-      </div>
+function NewLoop({ onCreated, onBack }: { onCreated: (id: string) => void; onBack: () => void }) {
+  const fetchLoops = useLoopStore(s => s.fetchLoops);
+  const [objective, setObjective] = useState('');
+  const [criteria, setCriteria] = useState(['']);
+  const [maxIters, setMaxIters] = useState(20);
+  const [busy, setBusy] = useState(false);
+  const create = async () => {
+    setBusy(true);
+    try {
+      const loop = await createLoop({
+        title: objective.slice(0, 40),
+        goal_spec: { objective, acceptance_criteria: criteria.map(line => line.trim()).filter(Boolean) },
+        budget: { max_iters: maxIters },
+      });
+      await fetchLoops();
+      onCreated(loop.loop_id);
+    } catch (error) { message.error(t('创建失败：{reason}', { reason: (error as Error).message })); setBusy(false); }
+  };
+  return <article className="jx-lab-detail">
+    <header><IconButton className="jx-lab-back" label={t('返回')} icon={<ArrowLeft />} onClick={onBack} /><h1>{t('新建自主循环任务')}</h1></header>
+    <Input.TextArea autoFocus autoSize={{ minRows: 2, maxRows: 8 }} value={objective} placeholder={t('描述任务目标')} aria-label={t('目标')} onChange={event => setObjective(event.target.value)} />
+    <div className="jx-loop-criteria">
+      <h2>{t('验收标准')}</h2>
+      {criteria.map((line, index) => <div key={index}>
+        <Input value={line} aria-label={t('第 {n} 条', { n: index + 1 })} placeholder={index ? undefined : t('留空则自动生成')} onChange={event => setCriteria(criteria.map((item, i) => i === index ? event.target.value : item))} />
+        {criteria.length > 1 && <IconButton label={t('删除')} icon={<X />} onClick={() => setCriteria(criteria.filter((_, i) => i !== index))} />}
+      </div>)}
+      <Button size="small" icon={<Plus />} onClick={() => setCriteria([...criteria, ''])}>{t('加一条')}</Button>
     </div>
-  );
+    <div className="jx-loop-foot">{t('最多')}<InputNumber min={1} value={maxIters} aria-label={t('最多几轮')} onChange={value => setMaxIters(value ?? 20)} />{t('轮')}
+      <Button type="primary" loading={busy} disabled={!objective.trim()} onClick={() => void create()}>{t('创建')}</Button></div>
+  </article>;
+}
+
+function LoopDetail({ loop, running, last, onStart, onStop, onBack }: {
+  loop: LoopItem; running: boolean; last: LoopEvent | null; onStart: (id: string) => Promise<void>; onStop: (id: string) => Promise<void>; onBack: () => void;
+}) {
+  const id = loop.loop_id;
+  const [iterations, setIterations] = useState<LoopIterationItem[]>([]);
+  const [steerText, setSteerText] = useState('');
+  useEffect(() => {
+    let live = true;
+    getLoopIterations(id).then(items => { if (live) setIterations(items); }).catch(() => { if (live) setIterations([]); });
+    return () => { live = false; };
+  }, [id, loop.iteration_count]);
+  const steer = async () => {
+    if (!steerText.trim()) return;
+    try { await steerLoop(id, steerText.trim()); setSteerText(''); }
+    catch (error) { message.error((error as Error).message); }
+  };
+  const criteria = loop.goal_spec?.acceptance_criteria ?? [];
+  return <article className="jx-lab-detail">
+    <header>
+      <IconButton className="jx-lab-back" label={t('返回')} icon={<ArrowLeft />} onClick={onBack} />
+      <h1 title={loop.goal_spec?.objective}>{nameOf(loop)}</h1>
+      {running ? <Button onClick={() => void onStop(id)}>{t('停下')}</Button>
+        : loop.status !== 'completed' && <Button type="primary" onClick={() => void onStart(id)}>{loop.iteration_count ? t('继续') : t('开始')}</Button>}
+    </header>
+    {criteria.length > 0 && <StepList label={t('验收标准')} steps={criteria.map(title => ({ title, status: loop.status === 'completed' ? 'done' : 'pending' }))} />}
+    {last ? <p className={last.type === 'error' ? 'is-error' : undefined} role="status">{running && <Spinner />}{eventText(last)}</p>
+      : <p>{[STATUS[loop.status], loop.iteration_count > 0 && t('第 {n} 轮，共 {max} 轮', { n: loop.iteration_count, max: loop.budget?.max_iters ?? '' }),
+        loop.tokens_spent > 0 && t('用量 {n}', { n: loop.tokens_spent.toLocaleString() })].filter(Boolean).join(t('，'))}</p>}
+    {loop.result_summary && <p>{loop.result_summary}</p>}
+    {running && <Input value={steerText} placeholder={t('追加要求（下一轮生效）')} aria-label={t('追加要求')} onChange={event => setSteerText(event.target.value)} onPressEnter={() => void steer()} />}
+    {iterations.length > 0 && <div className="jx-loop-rounds">{[...iterations].reverse().map(round => <details key={round.seq}>
+      <summary><span>{t('第 {n} 轮', { n: round.seq })}</span><span>{round.reasoning || VERDICT[round.verdict] || round.verdict}</span><small>{t('{n} 次工具', { n: round.tool_calls })}</small></summary>
+      <p>{[VERDICT[round.verdict] ?? round.verdict, round.decided_by && t('由 {name} 判定', { name: round.decided_by }), t('用量 {n}', { n: round.tokens?.toLocaleString() ?? 0 })].filter(Boolean).join(t('，'))}</p>
+    </details>)}</div>}
+  </article>;
 }

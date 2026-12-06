@@ -1,4 +1,4 @@
-"""What an ended Worker run means for its task and Assignment (SUPERAGENT_DESIGN §6.1, §6.5).
+"""What an ended Worker run means for its task and Assignment.
 
 ``finished`` is ``on_run_finished``: the Worker has stopped (no live run, no unread input,
 no background work it is waiting for) and the task is settled from its last Report.

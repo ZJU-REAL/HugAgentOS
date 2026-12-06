@@ -16,58 +16,30 @@ body {
 
 /* 错误边界页可能在主样式加载失败时渲染，颜色用 var(fallback) 双保险 */
 .jx-appError {
+  box-sizing: border-box;
   min-height: 100vh;
-  display: grid;
-  place-items: center;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   padding: 32px;
-  background:
-    radial-gradient(circle at 15% 12%, color-mix(in srgb, var(--color-primary) 12%, transparent), transparent 32%),
-    var(--color-bg-layout, #f6f8fc);
-  color: var(--color-text, #182033);
+  background: var(--color-bg-container, #fff);
+  color: var(--color-text, #1c1c1c);
+  font-size: 14px;
+  line-height: 20px;
 }
 
-.jx-appError-card {
-  width: min(460px, 100%);
-  box-sizing: border-box;
-  padding: 36px;
-  border: 1px solid var(--color-border, rgba(24, 32, 51, 0.08));
-  border-radius: 20px;
-  background: var(--color-bg-container, rgba(255, 255, 255, 0.96));
-  box-shadow: var(--shadow-card, 0 18px 60px rgba(31, 47, 82, 0.12));
-}
+.jx-appError h1 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+.jx-appError p { margin: 0; color: var(--color-text-secondary, #5c5c5c); }
 
-.jx-appError-code {
-  color: var(--color-primary, #5570c9);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-}
-
-.jx-appError-card h1 {
-  margin: 12px 0 10px;
-  font-size: 24px;
-  line-height: 1.35;
-}
-
-.jx-appError-card p {
-  margin: 0;
-  color: var(--color-text-secondary, #5d6577);
-  line-height: 1.7;
-}
-
-.jx-appError-card button {
-  margin-top: 24px;
-  padding: 10px 20px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--color-primary, #3157d5);
-  color: var(--color-text-white, #fff);
+.jx-appError button {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--color-control, #dedede);
+  border-radius: 15px;
+  background: none;
+  color: inherit;
   font: inherit;
-  font-weight: 600;
   cursor: pointer;
-}
-
-.jx-appError-card button:hover {
-  background: var(--color-primary-hover, #2748b7);
 }

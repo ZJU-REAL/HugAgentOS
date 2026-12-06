@@ -22,7 +22,7 @@ function Workspace() {
 }
 createRoot(document.getElementById('root')).render(<Workspace/>);
 `, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  outdir: output, entryNames: 'fixture', splitting: true, bundle: true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{}' }, loader: { '.css': 'empty' },
 });
 const browser = await chromium.launch({ headless: true,
@@ -46,8 +46,8 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   }, mode);
   await page.route('http://project-bootstrap.test/**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/fixture.js') return route.fulfill({
-      contentType: 'text/javascript', body: await readFile(resolve(output, 'fixture.js')),
+    if (/\.(js|css)$/.test(url.pathname)) return route.fulfill({
+      contentType: 'text/javascript', body: await readFile(resolve(output, url.pathname.slice(1))),
     });
     if (url.pathname === '/api/v1/projects') {
       const isLocal = route.request().headers()['x-hugagent-target'] === 'local';

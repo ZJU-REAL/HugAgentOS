@@ -64,6 +64,8 @@ interface DeploymentModeState {
   capabilitiesReady: boolean;
   modelsReady: boolean;
   capabilityGateOpen: boolean;
+  /** 本次会话的能力同步页已放行过一次：之后本机掉线/出错只影响本机文件夹对话，不再挡住整个云端工作台。 */
+  capabilitySynced: boolean;
   partialCapabilities: boolean;
   capabilitySyncError: string | null;
   /** 上面的错误壳还在自动重试，不需要用户处理。 */
@@ -106,6 +108,7 @@ function bootState(): DeploymentModeState {
       capabilitiesReady: false,
       modelsReady: false,
       capabilityGateOpen: true,
+      capabilitySynced: false,
       partialCapabilities: false,
       capabilitySyncError: null,
       capabilitySyncRetrying: false,
@@ -124,6 +127,7 @@ function bootState(): DeploymentModeState {
     capabilitiesReady: false,
     modelsReady: false,
     capabilityGateOpen: true,
+    capabilitySynced: false,
     partialCapabilities: false,
     capabilitySyncError: null,
     capabilitySyncRetrying: false,
@@ -190,13 +194,20 @@ if (initial.isDesktop && typeof EventSource !== 'undefined') {
           || capabilitySyncRetrying !== previous.capabilitySyncRetrying) {
         useDeploymentModeStore.setState({ localReady, capabilitiesReady, modelsReady, capabilitySyncError,
           capabilitySyncRetrying, localService,
-          ...(!localReady ? { capabilityGateOpen: true, partialCapabilities: false } : {}),
+          // 同步页只挡首次同步：放行后本机身份丢失/本机服务出错，云端工作台照常可用，
+          // 状态改由本机文件夹对话里的提示呈现（components/desktop/hybrid）。
+          ...(!localReady && !previous.capabilitySynced ? { capabilityGateOpen: true, partialCapabilities: false } : {}),
         });
       }
     } catch {
       /* 非 JSON 帧（心跳）忽略 */
     }
   };
+}
+
+/** 能力同步完成（或用户选择带着部分能力继续）：放行工作台，本次会话不再因本机状态回到同步页。 */
+export function openWorkspaceAfterSync(partial: boolean) {
+  useDeploymentModeStore.setState({ capabilityGateOpen: false, partialCapabilities: partial, capabilitySynced: true });
 }
 
 /**

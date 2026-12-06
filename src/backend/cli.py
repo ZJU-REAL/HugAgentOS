@@ -836,7 +836,7 @@ def cmd_serve(args) -> int:
 
 # ── Engine (headless loopback backend for the `hugagent` terminal client) ────
 #
-# Contract: packages/cli/DESIGN.md §8.1. The terminal client finds a running
+# The terminal client finds a running
 # engine through the ready file and talks to it over plain HTTP + SSE with a
 # personal API key, exactly like a remote server.
 

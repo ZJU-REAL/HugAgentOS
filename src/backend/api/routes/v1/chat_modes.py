@@ -7,7 +7,7 @@
 * ``/v1/chat-modes/mine`` 下的增删改 —— 用户自建**私有**模式，需
   ``can_manage_chat_modes`` 权限位。
 * ``/v1/chat-modes/official`` 下的增删改 —— **官方**模式（含内置的标准/极速），
-  走 ADMIN_TOKEN，是 Config 台「模式选择」页的后端。
+  走后台权限（require_config），是 Config 台「模式选择」页的后端。
 
 私有模式永远带 ``owner_user_id``，官方模式永远不带；服务层按这个字段校验归属，
 路由层只负责把"我是谁"传下去。
@@ -15,7 +15,7 @@
 
 from typing import Any, Dict, List, Optional
 
-from api.deps import require_admin_or_config, require_config
+from api.deps import require_config
 from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
 from core.db.models.chat_mode import ChatMode
@@ -178,7 +178,7 @@ def my_capability_options(
 
 @router.get("/options/official", summary="官方模式可选的能力清单（Config 台）")
 def official_capability_options(
-    _: None = Depends(require_admin_or_config),
+    _: None = Depends(require_config),
     db: Session = Depends(get_db),
 ):
     """同上，但作用域是全局（不含任何人的私有技能 / 子智能体）。"""
@@ -255,7 +255,7 @@ def list_assignable_modes(
 
 @router.get("/official", summary="官方模式列表（Config 台）")
 def list_official_modes(
-    _: None = Depends(require_admin_or_config),
+    _: None = Depends(require_config),
     db: Session = Depends(get_db),
 ):
     service = ChatModeService(db)
@@ -266,7 +266,7 @@ def list_official_modes(
 @router.post("/official", status_code=status.HTTP_201_CREATED, summary="新建官方模式")
 def create_official_mode(
     body: ChatModeIn,
-    _: None = Depends(require_admin_or_config),
+    _: None = Depends(require_config),
     db: Session = Depends(get_db),
 ):
     row = ChatModeService(db).create(body.model_dump(exclude_unset=True), owner_user_id=None)
@@ -277,7 +277,7 @@ def create_official_mode(
 def update_official_mode(
     mode_id: str,
     body: ChatModeIn,
-    _: None = Depends(require_admin_or_config),
+    _: None = Depends(require_config),
     db: Session = Depends(get_db),
 ):
     row = ChatModeService(db).update(mode_id, body.model_dump(exclude_unset=True), owner_user_id=None)
@@ -287,7 +287,7 @@ def update_official_mode(
 @router.delete("/official/{mode_id}", summary="删除官方模式（内置的只能停用）")
 def delete_official_mode(
     mode_id: str,
-    _: None = Depends(require_admin_or_config),
+    _: None = Depends(require_config),
     db: Session = Depends(get_db),
 ):
     ChatModeService(db).delete(mode_id, owner_user_id=None)

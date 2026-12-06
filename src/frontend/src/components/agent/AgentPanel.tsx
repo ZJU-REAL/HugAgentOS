@@ -1,474 +1,200 @@
-import { AppstoreAddOutlined,DeleteOutlined,DownOutlined,EditOutlined,ImportOutlined,PlusOutlined,RightOutlined,SearchOutlined,UploadOutlined } from '@ant-design/icons';
-import { Button,Dropdown,Empty,Form,Input,List,Modal,Pagination,Select,Tag,Tooltip,message } from 'antd';
-import { motion } from 'motion/react';
-import { useCallback,useEffect,useMemo,useRef,useState } from 'react';
-import { EditionAgentBadge,useEditionAgentPolicy } from '../../agentEdition';
+import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { Button, Dropdown, Input, Modal, Segmented, message, type MenuProps } from 'antd';
+import { ClipboardList, CloudUpload, Download, History, KeyRound, MessageSquareCode, Pencil, Plus, Power, Store, TextCursorInput, Trash2, Upload } from 'lucide-react';
+import { useEditionAgentPolicy } from '../../agentEdition';
 import {
-getMarketplaceAgentDetail,
-getMarketplaceAgents,
-getMyAgentSubmissions,
-installMarketplaceAgent,
-submitAgentToMarketplace,
-withdrawAgentSubmission,
+  getMarketplaceAgentDetail, getMarketplaceAgents, getMyAgentSubmissions, installMarketplaceAgent, submitAgentToMarketplace, withdrawAgentSubmission,
 } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
-import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
-import { ContinuousLoadSentinel } from '../common';
-import { usePanel } from '../../routing/usePanel';
-import { nowId } from '../../storage';
-import { useAgentStore,type UserAgentItem } from '../../stores/agentStore';
+import { useAgentStore, type UserAgentItem } from '../../stores/agentStore';
 import { useAuthStore } from '../../stores/authStore';
-import { useCatalogStore } from '../../stores/catalogStore';
-import { useChatStore } from '../../stores/chatStore';
-import type { AgentMarketSubmission,AgentMarketplaceFetchers } from '../../types';
+import type { AgentMarketSubmission, AgentMarketplaceFetchers } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { AGENT_MARKETPLACE_CATEGORIES } from '../../utils/constants';
-import { staggerStyle } from '../../utils/motionTokens';
-import { DRILL_IN_BACK } from '../../utils/motionVariants';
-import { ABILITY_TAB_TITLE } from '../catalog/abilityTabs';
-import { DeviceCapabilityBadge } from '../catalog/DeviceCapabilityBadge';
-import { CardTail } from '../common/CardTail';
-import { AgentCreatePage } from './AgentCreatePage';
-import { AgentDetailView } from './AgentDetailView';
-import { AgentIcon } from './AgentIcon';
-import { AgentMarketplaceModal } from './AgentMarketplaceModal';
-import { AgentDetailSkeleton,AgentListSkeleton } from './AgentPanelSkeletons';
 import { saveBlob } from '../../utils/download';
+import { ABILITY_TAB_TITLE } from '../catalog/abilityTabs';
+import { CapabilityChanges } from '../catalog/CapabilityChanges';
+import { CapabilityLibrary, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from '../catalog/library';
+import { LibraryEmpty } from '../catalog/LibraryEmpty';
+import { ListingCard } from '../catalog/ListingCard';
+import { useDeviceCapability } from '../catalog/useDeviceCapability';
+import { useLibraryPage, type LibraryTab } from '../catalog/useLibraryPage';
+import { useListings } from '../catalog/useListings';
+import { ChannelBotsPanel } from '../settings/ChannelBotsPanel';
+import { Row, confirmDanger } from '../ui';
+import { AgentApi } from './AgentApi';
+import { AgentDetail } from './AgentDetail';
+import { AgentEditor } from './AgentEditor';
+import { AgentHistory } from './AgentHistory';
+import { AgentIcon } from './AgentIcon';
+import { useAgentMarket } from './useAgentMarket';
+import { searchGroups } from '../catalog/library/selection';
 
-// User-side market transport: directly reuse api.ts's stable function references; a module-level constant suffices (no need for a per-render memo).
-/** 每页卡片数——与技能页 / MCP 页 / 插件页保持一致。 */
-const AGENTS_PAGE_SIZE = 12;
-
-const USER_MARKET_FETCHERS: AgentMarketplaceFetchers = {
-  loadList: getMarketplaceAgents,
-  loadDetail: getMarketplaceAgentDetail,
-  install: installMarketplaceAgent,
-};
+const NEW = '__new__';
+const MARKET: AgentMarketplaceFetchers = { loadList: getMarketplaceAgents, loadDetail: getMarketplaceAgentDetail, install: installMarketplaceAgent };
+const listingTarget = (listing: AgentMarketSubmission) => listing.agent_id;
+type Task = 'edit' | 'apply' | 'rename' | 'history' | 'bots' | 'api' | 'changes';
 
 export function AgentPanel() {
-  const {
-    agents, loading, fetchAgents, deleteAgent, updateAgent, toggleBuiltinAgent, setCurrentAgent,
-    fetchAvailableResources, availableResources, importAgents, exportAgent,
-  } = useAgentStore();
-  const panel = usePanel();
-  const { panelEntryNonce, setPanel } = useCatalogStore();
-  const { setCurrentChatId, updateStore } = useChatStore();
-  const { authUser } = useAuthStore();
-  const channelBotEnabled = authUser?.can_create_channel_bot === true;
-  // can_add_agent gates creating, importing and submitting for listing; can_install_market_agent gates market installs.
-  // With neither, the "add sub-agent" entry is hidden; viewing and editing existing sub-agents is unaffected.
-  const canAddAgent = authUser?.can_add_agent === true;
-  const canInstallMarketAgent = authUser?.can_install_market_agent === true;
-  const { title: agentsTitle, subtitle: agentsSubtitle } = usePanelHeader('agents', {
-    title: t(ABILITY_TAB_TITLE.agents),
-    subtitle: t('选择与启用智能体，并查看其职责边界与路由提示'),
+  const { agents, loading, fetchAgents, deleteAgent, updateAgent, toggleBuiltinAgent, fetchAvailableResources, availableResources, importAgents, exportAgent } = useAgentStore(useShallow(s => ({
+    agents: s.agents, loading: s.loading, fetchAgents: s.fetchAgents, deleteAgent: s.deleteAgent,
+    updateAgent: s.updateAgent, toggleBuiltinAgent: s.toggleBuiltinAgent,
+    fetchAvailableResources: s.fetchAvailableResources, availableResources: s.availableResources,
+    importAgents: s.importAgents, exportAgent: s.exportAgent
+  })));
+  const { title } = usePanelHeader('agents', { title: t(ABILITY_TAB_TITLE.agents) });
+  const user = useAuthStore(state => state.authUser);
+  // can_add_agent 管新建、导入和上架；没有它也能看、能启停、能改名
+  const canAdd = user?.can_add_agent === true;
+  const canInstall = user?.can_install_market_agent === true;
+  const policy = useEditionAgentPolicy();
+  const device = useDeviceCapability('agent');
+  const { tab, setTab, query, setQuery } = useLibraryPage();
+  // 正在做的事。换一项就结束
+  const [task, setTask] = useState<{ id: string; kind: Task } | null>(null);
+  const [listingsOpen, setListingsOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const listings = useListings({ enabled: canAdd, load: getMyAgentSubmissions, withdraw: withdrawAgentSubmission, targetOf: listingTarget });
+  useEffect(() => { void fetchAgents(); }, [fetchAgents]);
+
+  const canEdit = (agent: UserAgentItem) => agent.owner_type === 'user' || policy.canManage(agent);
+  const begin = (id: string, kind: Task) => { selection.select(id); setTask({ id, kind }); };
+  const toggle = async (agent: UserAgentItem) => {
+    try {
+      if (agent.owner_type === 'builtin' || agent.owner_type === 'admin') await toggleBuiltinAgent(agent.agent_id, !agent.is_enabled);
+      else await updateAgent(agent.agent_id, { is_enabled: !agent.is_enabled });
+    } catch (error) { message.error((error as Error).message || t('操作失败')); }
+  };
+  const download = async (agent: UserAgentItem) => {
+    try { saveBlob(await exportAgent(agent.agent_id), `${agent.name}.md`); }
+    catch (error) { message.error(t('导出失败：{msg}', { msg: (error as Error).message })); }
+  };
+  const remove = (agent: UserAgentItem) => confirmDanger({
+    title: t('删除“{name}”？', { name: agent.name }), content: t('它的机器人和 API 密钥会一起失效，不能恢复。'),
+    onOk: async () => {
+      try { await deleteAgent(agent.agent_id); selection.close(); }
+      catch (error) { message.error((error as Error).message || t('删除失败')); }
+    },
   });
+  const menuOf = (agent: UserAgentItem): MenuProps['items'] => {
+    const id = agent.agent_id;
+    const editable = canEdit(agent);
+    return [
+      device(agent.name).installId && { key: 'changes', icon: <CloudUpload />, label: t('提交到云端'), onClick: () => begin(id, 'changes') },
+      editable && !canAdd && { key: 'rename', icon: <TextCursorInput />, label: t('重命名'), onClick: () => begin(id, 'rename') },
+      agent.owner_type === 'user' && canAdd && listings.menuItem(id, agent.name, () => begin(id, 'apply')),
+      agent.owner_type !== 'builtin' && { key: 'history', icon: <History />, label: t('变更记录'), onClick: () => begin(id, 'history') },
+      editable && user?.can_create_channel_bot === true && { key: 'bots', icon: <MessageSquareCode />, label: t('渠道机器人'), onClick: () => begin(id, 'bots') },
+      editable && user?.can_use_api_key === true && { key: 'api', icon: <KeyRound />, label: t('API 调用'), onClick: () => begin(id, 'api') },
+      { key: 'export', icon: <Download />, label: t('导出'), onClick: () => void download(agent) },
+      (editable || agent.owner_type === 'builtin' || agent.owner_type === 'admin') && { key: 'power', icon: <Power />, label: agent.is_enabled ? t('停用') : t('启用'), onClick: () => void toggle(agent) },
+      ...(editable ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => remove(agent) }] : []),
+    ].filter(Boolean) as MenuProps['items'];
+  };
+  const rowOf = (agent: UserAgentItem): LibraryRow => {
+    const { note, installId } = device(agent.name);
+    return {
+      id: agent.agent_id, name: agent.name, icon: <AgentIcon agent={agent} size={18} />, menu: menuOf(agent), note, ...listings.rowState(agent.agent_id),
+      action: installId ? <Button size="small" onClick={() => begin(agent.agent_id, 'changes')}>{t('提交')}</Button> : undefined,
+    };
+  };
 
-  const [search, setSearch] = useState('');
-  const [agentsPage, setAgentsPage] = useState(1);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
-  // undefined = list/detail, null = create page, UserAgentItem = edit page
-  const [formPageAgent, setFormPageAgent] = useState<UserAgentItem | null | undefined>(undefined);
-  // Distinguish "user clicks navigation" from "panel reset": only the former plays the list↔detail transition
-  const [navDir, setNavDir] = useState<'detail' | 'list' | null>(null);
+  const library = sortCapabilitiesByCreation(agents);
+  const needle = query.trim().toLowerCase();
+  const matched = library.filter(agent => !needle || `${agent.name} ${agent.description || ''}`.toLowerCase().includes(needle));
+  const rejected = (agent: UserAgentItem) => listings.of(agent.agent_id)?.status === 'rejected';
+  const on = matched.filter(agent => agent.is_enabled && !rejected(agent));
+  const groups: LibraryGroup[] = [
+    { key: 'todo', title: t('待处理'), rows: matched.filter(rejected).map(rowOf) },
+    { key: 'mine', title: t('我建的'), rows: [...(task?.id === NEW ? [{ id: NEW, name: t('新智能体'), icon: <AgentIcon agent={{ agent_id: NEW, name: '', avatar: null }} size={18} /> }] : []), ...on.filter(agent => agent.owner_type === 'user').map(rowOf)] },
+    { key: 'company', title: t('公司'), rows: on.filter(agent => agent.owner_type !== 'user').map(rowOf) },
+    { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(agent => !agent.is_enabled && !rejected(agent)).map(rowOf) },
+  ];
+  const market = useAgentMarket({
+    active: canInstall && (tab === 'market' || !!needle), fetchers: MARKET, scopeLabel: t('仅自己可用'), onInstalled: () => void fetchAgents(),
+    open: item => {
+      const agent = library.find(row => row.owner_type === 'user' && row.name === item.name);
+      return agent && (() => { setTab('installed'); setQuery(''); selection.select(agent.agent_id); });
+    },
+  });
+  const { groups: marketGroups, filter } = useMarketGroups(market, query);
+  const inMarket = tab === 'market';
+  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
+  const selection = useLibrarySelection(shown);
+  if (task && task.id !== selection.id) setTask(null);
+  const selected = library.find(agent => agent.agent_id === selection.id);
+  // Only an agent's detail shows resource names; the list does not need them.
+  const needResources = !!selected && !availableResources;
+  useEffect(() => { if (needResources) void fetchAvailableResources(); }, [needResources, fetchAvailableResources]);
+  const doing = task && task.id === selection.id ? task.kind : undefined;
+  const listing = selected && listings.of(selected.agent_id);
+  const done = () => setTask(null);
 
-  const editionAgentPolicy = useEditionAgentPolicy();
+  const create = () => { setTab('installed'); setQuery(''); begin(NEW, 'edit'); };
+  const importFile = async (file?: File) => {
+    if (!file) return;
+    try { message.success(t('已导入 {n} 个智能体', { n: await importAgents(file) })); }
+    catch (error) { message.error(t('导入失败：{msg}', { msg: (error as Error).message })); }
+  };
+  const addMenu: MenuProps['items'] = [
+    ...(canAdd ? [{ key: 'write', icon: <Pencil />, label: t('手动创建'), onClick: create }, { key: 'import', icon: <Upload />, label: t('导入智能体'), onClick: () => fileInput.current?.click() }] : []),
+    ...(canInstall ? [{ key: 'market', icon: <Store />, label: t('从市场安装'), onClick: () => setTab('market') }] : []),
+    ...(canAdd ? [{ type: 'divider' as const }, { key: 'listings', icon: <ClipboardList />, label: t('我的上架申请'), onClick: () => { setListingsOpen(true); void listings.reload(); } }] : []),
+  ];
 
-  // Sub-agent market / listing application
-  const [marketOpen, setMarketOpen] = useState(false);
-  const [mySubsOpen, setMySubsOpen] = useState(false);
-  const [mySubs, setMySubs] = useState<AgentMarketSubmission[]>([]);
-  const [mySubsLoading, setMySubsLoading] = useState(false);
-  const [submitAgent, setSubmitAgent] = useState<UserAgentItem | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitForm] = Form.useForm();
+  const renderSelected = (agent: UserAgentItem) => {
+    const id = agent.agent_id;
+    if (doing === 'edit') return <AgentEditor key={id} agent={agent} onSaved={done} onClose={done} />;
+    if (doing === 'history') return <AgentHistory agent={agent} onBack={done} />;
+    if (doing === 'api') return <AgentApi key={id} agent={agent} onBack={done} onEnable={() => void toggle(agent)} />;
+    if (doing === 'bots') return <LibraryDetail title={t('{name}的机器人', { name: agent.name })} onBack={done}><ChannelBotsPanel agentId={id} agentName={agent.name} /></LibraryDetail>;
+    if (doing === 'changes') return <CapabilityChanges key={id} name={agent.name} installId={device(agent.name).installId ?? ''} onClose={done} />;
+    if (doing === 'rename') return <AgentRename key={id} agent={agent} onClose={done} />;
+    const edit = canEdit(agent) && canAdd ? () => begin(id, 'edit') : undefined;
+    return <AgentDetail key={id} agent={agent} resources={availableResources} source={device(agent.name).source} menu={menuOf(agent)} onEdit={edit}>
+      {doing === 'apply' ? <ListingCard title={t('上架后全公司都能装')} categories={AGENT_MARKETPLACE_CATEGORIES} summary={agent.description} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={done}
+        onSubmit={async ({ category, summary, note }) => { await submitAgentToMarketplace({ agent_id: id, category, summary, note }); await listings.reload(); }} />
+        : listings.rejection(id, edit, () => begin(id, 'apply'))}
+    </AgentDetail>;
+  };
 
-  const reloadMySubs = useCallback(async () => {
-    setMySubsLoading(true);
-    try { setMySubs(await getMyAgentSubmissions()); }
-    catch (e) { message.error((e as Error).message || t('加载上架申请失败')); }
-    finally { setMySubsLoading(false); }
-  }, []);
+  return <>
+    <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : loading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
+      search={{ value: query, onChange: setQuery }}
+      tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
+      filter={inMarket && filter}
+      actions={(canAdd || canInstall) && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />}>{t('新建')}</Button></Dropdown>}
+      empty={<LibraryEmpty query={query} title={t('暂无智能体')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canAdd ? create : undefined} />}>
+      {selection.id === NEW ? <AgentEditor key={NEW} onClose={() => { done(); selection.close(); }} onSaved={id => { done(); selection.select(id); }} />
+        : inMarket || !selected ? selection.id && market.detail(selection.id.replace(/^market:/, '')) : renderSelected(selected)}
+    </CapabilityLibrary>
+    {market.dialogs}
+    <input ref={fileInput} type="file" accept=".md,.zip,.json" hidden onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ''; }} />
+    <Modal title={t('我的上架申请')} open={listingsOpen} onCancel={() => setListingsOpen(false)} footer={null} width={460} centered>
+      {listings.listings.map(item => <Row key={item.submission_id} icon={<AgentIcon agent={{ agent_id: item.agent_id, name: item.name, avatar: item.avatar ?? null }} size={18} />} title={item.name}
+        detail={item.status === 'pending' ? t('审核中') : item.status === 'approved' ? t('已上架') : item.review_note || t('被驳回')} error={item.status === 'rejected'}
+        actions={item.status === 'pending' ? <Button size="small" onClick={() => listings.confirmCancel(item, item.name)}>{t('撤回')}</Button>
+          : item.status === 'rejected' && <Button size="small" onClick={() => { setListingsOpen(false); setTab('installed'); setQuery(''); begin(item.agent_id, 'edit'); }}>{t('修改')}</Button>} />)}
+      {!listings.listings.length && <div>{t('暂无上架申请')}</div>}
+    </Modal>
+  </>;
+}
 
-  const openMySubs = useCallback(() => { setMySubsOpen(true); void reloadMySubs(); }, [reloadMySubs]);
-
-  const openSubmit = useCallback((agent: UserAgentItem) => {
-    submitForm.resetFields();
-    submitForm.setFieldsValue({ category: AGENT_MARKETPLACE_CATEGORIES[0], summary: agent.description || '' });
-    setSubmitAgent(agent);
-  }, [submitForm]);
-
-  const handleSubmitToMarket = useCallback(async () => {
-    if (!submitAgent) return;
-    const values = await submitForm.validateFields();
-    setSubmitting(true);
-    try {
-      await submitAgentToMarketplace({ agent_id: submitAgent.agent_id, category: values.category, summary: values.summary, note: values.note });
-      message.success(t('已提交上架申请，等待管理员审核'));
-      setSubmitAgent(null);
-    } catch (e) { message.error((e as Error).message || t('提交失败')); }
-    finally { setSubmitting(false); }
-  }, [submitAgent, submitForm]);
-
-  const handleWithdrawSub = useCallback(async (id: string) => {
-    try { await withdrawAgentSubmission(id); message.success(t('已撤回')); await reloadMySubs(); }
-    catch (e) { message.error((e as Error).message || t('撤回失败')); }
-  }, [reloadMySubs]);
-
-  useEffect(() => {
-    void fetchAgents();
-    void fetchAvailableResources();
-  }, [fetchAgents, fetchAvailableResources]);
-
-  const canEditAgent = (a: UserAgentItem): boolean =>
-    a.owner_type === 'user' || editionAgentPolicy.canManage(a);
-
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = agents.filter((a) => (
-      a.is_enabled || a.owner_type === 'user' || a.owner_type === 'builtin' || a.owner_type === 'admin'
-      || editionAgentPolicy.includeInLibrary(a)
-    ));
-    const matched = q ? list.filter((a) => a.name.toLowerCase().includes(q) || (a.description || '').toLowerCase().includes(q)) : list;
-    return sortCapabilitiesByCreation(matched);
-  }, [agents, editionAgentPolicy, search]);
-
-  // 分页：与技能页 / MCP 页同一套（每页 12 + antd Pagination），智能体多起来以后
-  // 原来是一屏铺到底，翻不完也定位不到（问题 40）。
-  // 手机上没有页码条：列表从头连续增长，滚到底部再追加（见 ContinuousLoadSentinel）。
-  const isMobile = useIsMobileViewport();
-  const pagedAgents = useMemo(
-    () => filtered.slice(isMobile ? 0 : (agentsPage - 1) * AGENTS_PAGE_SIZE, agentsPage * AGENTS_PAGE_SIZE),
-    [filtered, agentsPage, isMobile],
-  );
-
-  // 搜索或数据变化把页码顶出范围时拉回第一页
-  useEffect(() => {
-    const maxPage = Math.max(1, Math.ceil(filtered.length / AGENTS_PAGE_SIZE));
-    if (agentsPage > maxPage) setAgentsPage(1);
-  }, [filtered.length, agentsPage]);
-
-  const selectedAgent = useMemo(
-    () => (selectedAgentId ? agents.find((a) => a.agent_id === selectedAgentId) ?? null : null),
-    [selectedAgentId, agents],
-  );
-
-  useEffect(() => {
-    if (selectedAgentId && !selectedAgent) setSelectedAgentId(null);
-  }, [selectedAgentId, selectedAgent]);
-
-  // 重新进入能力中心时回到列表。
-  useEffect(() => {
-    if (panel !== 'ability_center') return;
-    setSelectedAgentId(null);
-    setFormPageAgent(undefined);
-    setSearch('');
-  }, [panel, panelEntryNonce]);
-
-  const importInputRef = useRef<HTMLInputElement>(null);
-
-  async function handleImportFile(file: File) {
-    try {
-      const count = await importAgents(file);
-      message.success(t('已导入 {n} 个智能体', { n: count }));
-    } catch (err: unknown) {
-      message.error(t('导入失败：{msg}', { msg: (err as Error).message }));
-    }
-  }
-
-  async function handleExportAgent(agent: UserAgentItem) {
-    try {
-      const blob = await exportAgent(agent.agent_id);
-      saveBlob(blob, `${agent.name}.md`);
-      message.success(t('智能体已导出：{name}.md', { name: agent.name }));
-    } catch (err: unknown) {
-      message.error(t('导出失败：{msg}', { msg: (err as Error).message }));
-    }
-  }
-
-  function startAgentChat(agent: UserAgentItem) {
-    setCurrentAgent(agent);
-    const chatId = nowId('agent');
-    updateStore((prev) => ({
-      chats: {
-        ...prev.chats,
-        [chatId]: {
-          id: chatId, title: agent.name,
-          createdAt: Date.now(), updatedAt: Date.now(),
-          messages: [], agentId: agent.agent_id, agentName: agent.name,
-        },
-      },
-      order: [chatId, ...(prev.order || [])],
-    }));
-    setCurrentChatId(chatId);
-    setPanel('chat');
-  }
-
-  function handleDelete(agent: UserAgentItem, e?: React.MouseEvent) {
-    e?.stopPropagation();
-    Modal.confirm({
-      title: t('删除智能体'), content: t('确定删除「{name}」吗？', { name: agent.name }),
-      okText: t('删除'), okButtonProps: { danger: true }, cancelText: t('取消'),
-      onOk: async () => {
-        try {
-          await deleteAgent(agent.agent_id);
-          message.success(t('已删除'));
-          if (selectedAgentId === agent.agent_id) {
-            setNavDir('list');
-            setSelectedAgentId(null);
-          }
-        } catch (err: unknown) {
-          message.error((err as Error).message || t('删除失败'));
-        }
-      },
-    });
-  }
-
-  async function handleToggleEnabled(agent: UserAgentItem, enabled: boolean) {
-    try {
-      if (agent.owner_type === 'builtin' || agent.owner_type === 'admin') {
-        await toggleBuiltinAgent(agent.agent_id, enabled);
-      } else {
-        await updateAgent(agent.agent_id, { is_enabled: enabled });
-      }
-    } catch (err: unknown) {
-      message.error((err as Error).message || t('操作失败'));
-    }
-  }
-
-  // ── Create / Edit form page ──────────────────────────────────
-  if (formPageAgent !== undefined) {
-    return (
-      <AgentCreatePage
-        agent={formPageAgent}
-        onBack={() => setFormPageAgent(undefined)}
-        onCreated={() => setFormPageAgent(undefined)}
-      />
-    );
-  }
-
-  if (loading && selectedAgentId) {
-    return <AgentDetailSkeleton />;
-  }
-
-  if (selectedAgent) {
-    return <AgentDetailView key={selectedAgent.agent_id} selectedAgent={selectedAgent}
-      availableResources={availableResources} colorIndex={agents.indexOf(selectedAgent)}
-      canEdit={canEditAgent(selectedAgent)} canAddAgent={canAddAgent}
-      canUseApiKey={authUser?.can_use_api_key === true} channelBotEnabled={channelBotEnabled}
-      navDir={navDir} onBack={() => { setNavDir('list'); setSelectedAgentId(null); }}
-      onEdit={() => setFormPageAgent(selectedAgent)} startAgentChat={startAgentChat}
-      handleExportAgent={handleExportAgent} handleToggleEnabled={handleToggleEnabled}
-      handleDelete={handleDelete} openSubmit={openSubmit}
-      submissionModal={(
-            <Modal
-              title={t('申请上架「{name}」', { name: selectedAgent.name })}
-              open={!!submitAgent}
-              onCancel={() => setSubmitAgent(null)}
-              onOk={() => void handleSubmitToMarket()}
-              okText={t('提交申请')}
-              cancelText={t('取消')}
-              confirmLoading={submitting}
-              destroyOnHidden
-            >
-              <p style={{ color: 'var(--color-text-tertiary)', fontSize: 12, marginTop: 0 }}>
-                {t('提交后由管理员审核，通过后将以社区共享形式上架，其他用户可安装。提交的是当前内容快照。')}
-              </p>
-              <Form form={submitForm} layout="vertical">
-                <Form.Item name="category" label={t('上架分类')} rules={[{ required: true, message: t('请选择分类') }]}>
-                  <Select options={AGENT_MARKETPLACE_CATEGORIES.map((c) => ({ label: c, value: c }))} />
-                </Form.Item>
-                <Form.Item name="summary" label={t('市场摘要')}>
-                  <Input.TextArea rows={2} maxLength={200} placeholder={t('一句话介绍这个智能体的用途')} />
-                </Form.Item>
-                <Form.Item name="note" label={t('给管理员的备注')}>
-                  <Input.TextArea rows={2} maxLength={500} placeholder={t('可选')} />
-                </Form.Item>
-              </Form>
-            </Modal>
-
-      )} />;
-  }
-
-  // ── List view ────────────────────────────────────────────────
-  return (
-    <motion.div
-      key="list"
-      className="jx-agentPage jx-agentLibraryPage"
-      {...(navDir === 'list' ? DRILL_IN_BACK : { initial: false })}
-    >
-      {/* Header */}
-      <div className="jx-agentPage-header">
-        <div>
-          <h2 className="jx-agentPage-title">{agentsTitle}</h2>
-          {agentsSubtitle ? <p className="jx-agentPage-subtitle">{agentsSubtitle}</p> : null}
-        </div>
-        <div className="jx-agentPage-headerRight">
-          <Input
-            placeholder={t('搜索')}
-            prefix={<SearchOutlined style={{ color: '#B3BAC8' }} />}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            allowClear
-            className="jx-agentPage-search"
-          />
-          {(canAddAgent || canInstallMarketAgent) && (
-            <>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".md,.zip,.json"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleImportFile(file);
-                  e.target.value = '';
-                }}
-              />
-              <Dropdown
-                menu={{
-                  items: [
-                    canAddAgent ? { key: 'create', icon: <PlusOutlined />, label: t('创建智能体'), onClick: () => setFormPageAgent(null) } : null,
-                    canInstallMarketAgent ? { key: 'market', icon: <AppstoreAddOutlined />, label: t('从智能体市场获取'), onClick: () => setMarketOpen(true) } : null,
-                    canAddAgent ? { key: 'import', icon: <ImportOutlined />, label: t('导入智能体'), onClick: () => importInputRef.current?.click() } : null,
-                    canAddAgent ? { key: 'mysubs', icon: <UploadOutlined />, label: t('我的上架申请'), onClick: openMySubs } : null,
-                  ],
-                }}
-              >
-                <Button type="primary" icon={<PlusOutlined />} className="jx-agentPage-createBtn">
-                  {t('添加智能体')} <DownOutlined />
-                </Button>
-              </Dropdown>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Card grid (container key=panelEntryNonce controls stagger replay; data updates like the enable toggle don't replay) */}
-      {loading ? (
-        <AgentListSkeleton />
-      ) : filtered.length === 0 ? (
-        <div className="jx-agentPage-empty jx-anim-fadeIn">{t('暂无智能体')}</div>
-      ) : (
-        <div
-          className="jx-agentPage-grid jx-anim-stagger"
-          style={{ '--stagger-step': '30ms' } as React.CSSProperties}
-          key={`agents-${panelEntryNonce}`}
-        >
-          {pagedAgents.map((agent, idx) => {
-            const canEdit = canEditAgent(agent);
-            // Built-in and admin-published agents: a personal on/off switch (doesn't affect other users)
-            const canToggle = canEdit || agent.owner_type === 'builtin' || agent.owner_type === 'admin';
-            return (
-              <div key={agent.agent_id} className="jx-agentCard jx-card-lift"
-                style={staggerStyle(idx)}
-                onClick={() => { setNavDir('detail'); setSelectedAgentId(agent.agent_id); }}>
-                <div className="jx-agentCard-body">
-                  <div className="jx-agentCard-head">
-                    {/* 28px circle icon */}
-                    <div className="jx-agentCard-iconWrap">
-                      <AgentIcon agent={agent} size={28} colorIndex={idx} />
-                    </div>
-                    {/* name + badge */}
-                    <div className="jx-agentCard-nameRow">
-                      <span className="jx-agentCard-name">{agent.name}</span>
-                      <EditionAgentBadge agent={agent} />
-                      <DeviceCapabilityBadge kind="agent" runtimeName={agent.name} />
-                    </div>
-                    {/* 启停开关常驻，编辑/删除悬浮才显形；无权启停的智能体整个尾部都不出现 */}
-                    {canToggle && (
-                      <CardTail
-                        checked={agent.is_enabled}
-                        onChange={(v) => void handleToggleEnabled(agent, v)}
-                        actions={canEdit && (
-                          <>
-                            {/* Without the build permission, renaming lives on the detail page; the full editor is hidden. */}
-                            {canAddAgent && (
-                              <Tooltip title={t('编辑')}>
-                                <button onClick={() => setFormPageAgent(agent)}><EditOutlined /></button>
-                              </Tooltip>
-                            )}
-                            <Tooltip title={t('删除')}>
-                              <button className="danger" onClick={(e) => handleDelete(agent, e)}>
-                                <DeleteOutlined />
-                              </button>
-                            </Tooltip>
-                          </>
-                        )}
-                      />
-                    )}
-                    <RightOutlined className="jx-agentCard-disclosure" aria-hidden="true" />
-                  </div>
-                  <p className="jx-agentCard-desc">
-                    {agent.description || agent.system_prompt?.slice(0, 100) || t('暂无描述')}
-                  </p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {isMobile ? (
-        <ContinuousLoadSentinel hasMore={agentsPage * AGENTS_PAGE_SIZE < filtered.length} count={pagedAgents.length} onMore={() => setAgentsPage((current) => current + 1)} />
-      ) : filtered.length > AGENTS_PAGE_SIZE && (
-        <div className="jx-sk-pagination">
-          <Pagination
-            current={agentsPage}
-            pageSize={AGENTS_PAGE_SIZE}
-            total={filtered.length}
-            onChange={setAgentsPage}
-            showSizeChanger={false}
-            size="small"
-          />
-        </div>
-      )}
-
-      <AgentMarketplaceModal
-        open={marketOpen}
-        onClose={() => setMarketOpen(false)}
-        fetchers={USER_MARKET_FETCHERS}
-        onInstalled={() => { void fetchAgents(); }}
-      />
-
-      <Modal
-        title={t('我的上架申请')}
-        open={mySubsOpen}
-        onCancel={() => setMySubsOpen(false)}
-        footer={null}
-        width={640}
-        destroyOnHidden
-      >
-        <List
-          loading={mySubsLoading}
-          dataSource={mySubs}
-          locale={{ emptyText: <Empty description={t('暂无上架申请')} /> }}
-          renderItem={(sub) => (
-            <List.Item
-              actions={sub.status !== 'approved'
-                ? [<Button key="wd" type="link" danger size="small" onClick={() => void handleWithdrawSub(sub.submission_id)}>{t('撤回')}</Button>]
-                : []}
-            >
-              <List.Item.Meta
-                avatar={<span style={{ fontSize: 22 }}>{sub.avatar || '🤖'}</span>}
-                title={
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    {sub.name}
-                    <Tag variant="filled">{sub.category}</Tag>
-                    {sub.status === 'pending' && <Tag color="processing">{t('审核中')}</Tag>}
-                    {sub.status === 'approved' && <Tag color="success">{t('已上架')}</Tag>}
-                    {sub.status === 'rejected' && <Tag color="error">{t('已驳回')}</Tag>}
-                  </span>
-                }
-                description={sub.status === 'rejected' && sub.review_note
-                  ? <span style={{ color: 'var(--color-error)' }}>{t('驳回理由：{r}', { r: sub.review_note })}</span>
-                  : sub.summary || '—'}
-              />
-            </List.Item>
-          )}
-        />
-      </Modal>
-    </motion.div>
-  );
+/** 没有新建权限时只能改名。 */
+function AgentRename({ agent, onClose }: { agent: UserAgentItem; onClose: () => void }) {
+  const updateAgent = useAgentStore(state => state.updateAgent);
+  const [name, setName] = useState(agent.name);
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    try { await updateAgent(agent.agent_id, { name: name.trim() }); onClose(); }
+    catch (error) { message.error((error as Error).message || t('重命名失败')); setSaving(false); }
+  };
+  return <LibraryDetail title={<Input className="jx-libName" autoFocus aria-label={t('名称')} value={name} maxLength={255} onChange={event => setName(event.target.value)} onPressEnter={() => void save()} />} actions={<>
+    <Button type="primary" size="small" loading={saving} disabled={!name.trim()} onClick={() => void save()}>{t('保存')}</Button>
+    <Button type="text" size="small" onClick={onClose}>{t('取消')}</Button>
+  </>} />;
 }

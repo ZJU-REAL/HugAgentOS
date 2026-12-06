@@ -47,7 +47,7 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  outdir:output,entryNames:'fixture', bundle:true,splitting:true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
 });
@@ -62,7 +62,7 @@ try {
   await page.route(origin + '/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: await readFile(resolve(output, 'fixture.css')) });
-    if (path === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, 'fixture.js')) });
+    if (/^\/[\w-]+\.js$/.test(path)) return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, path.slice(1))) });
     if (path.startsWith('/api')) return route.fulfill({ json: { code: 20000, data: { items: [] } } });
     return route.fulfill({ contentType: 'text/html', body: '<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>' });
   });
@@ -75,15 +75,15 @@ try {
   await page.evaluate(() => window.smoke.set('对这里的每一个LDBH的职责争议进行排查，然后新增一列是否存在职责争议。'));
   await editor.press('Enter');
   await page.locator('.jx-msg.user').first().hover();
-  await page.getByTitle('复制内容', { exact: true }).first().click();
-  await page.getByTitle('已复制', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '复制内容', exact: true }).first().click();
+  await page.getByRole('button', { name: '已复制', exact: true }).first().waitFor();
   const copied = await page.evaluate(async () => {
     const item = (await navigator.clipboard.read())[0];
     return {html: await (await item.getType('text/html')).text(), text: await (await item.getType('text/plain')).text()};
   });
   assert.equal(copied.text, '对这里的每一个LDBH的职责争议进行排查，然后新增一列是否存在职责争议。');
   await editor.click();
-  await editor.press('Control+v');
+  await editor.press('ControlOrMeta+v');
   assert.equal(await page.evaluate(() => window.smoke.state().input), copied.text);
   assert.equal(await editor.locator('p').count(), 1, 'copy button roundtrip does not add empty paragraphs');
   await page.evaluate(() => window.smoke.set(''));
@@ -176,10 +176,10 @@ try {
     }); }, message);
     const bubble = page.locator('.jx-msg').last();
     await bubble.hover();
-    await bubble.getByTitle('复制内容', { exact: true }).click();
-    await bubble.getByTitle('已复制', { exact: true }).waitFor();
+    await bubble.getByRole('button', { name: '复制内容', exact: true }).click();
+    await bubble.getByRole('button', { name: '已复制', exact: true }).waitFor();
     const plainText = await page.evaluate(async () => navigator.clipboard.readText());
-    await editor.click(); await editor.press('Control+v');
+    await editor.click(); await editor.press('ControlOrMeta+v');
     return plainText;
   };
   // Large streamed messages keep fragment boundaries without quadratic accumulation.
@@ -323,7 +323,7 @@ try {
     assert.equal(await editor.locator('a').count(), 0);
     await page.evaluate(() => window.smoke.set(''));
     await page.evaluate(command => navigator.clipboard.writeText(command), command);
-    await editor.click(); await editor.press('Control+v');
+    await editor.click(); await editor.press('ControlOrMeta+v');
     assert.equal(await page.evaluate(() => window.smoke.state().input), command);
     assert.equal(await editor.locator('a').count(), 0);
   }
@@ -346,10 +346,10 @@ try {
       const range = document.createRange(); range.selectNodeContents(el);
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
     });
-    await page.keyboard.press('Control+c');
+    await page.keyboard.press('ControlOrMeta+c');
     await editor.click();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await editor.press('Control+v');
+    await editor.press('ControlOrMeta+v');
     assert.equal(await page.evaluate(() => window.smoke.state().input), expected);
     assert.equal(await editor.locator(':scope > *').count(), 1, 'native selection paste has one content block');
     assert.equal(await editor.locator(':scope > p:empty').count(), 0);
@@ -368,8 +368,8 @@ try {
   // Repeated editor copy/paste must not accumulate boundary whitespace.
   await page.evaluate(() => window.smoke.set('正文'));
   for (let cycle = 0; cycle < 4; cycle++) {
-    await editor.click(); await editor.press('Control+a'); await editor.press('Control+c');
-    await editor.press('Control+v');
+    await editor.click(); await editor.press('ControlOrMeta+a'); await editor.press('ControlOrMeta+c');
+    await editor.press('ControlOrMeta+v');
     assert.equal(await page.evaluate(() => window.smoke.state().input), '正文');
     assert.equal(await editor.locator('p').count(), 1);
   }

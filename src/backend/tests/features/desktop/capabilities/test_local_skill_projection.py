@@ -48,7 +48,7 @@ def local_client(index_db, caps_root, tmp_path, monkeypatch):
     app.dependency_overrides[get_current_user] = lambda: UserContext(
         user_id="owner", user_center_id="c", username="Owner"
     )
-    app.dependency_overrides[admin_skills.require_admin] = lambda: None
+    app.dependency_overrides[admin_skills.require_config] = lambda: None
     yield TestClient(app)
     from core.capabilities.skills.loader_factory import get_skill_loader
 

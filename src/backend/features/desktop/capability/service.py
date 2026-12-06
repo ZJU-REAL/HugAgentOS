@@ -69,7 +69,7 @@ _secret_lock = threading.Lock()
 def _load_or_create_secret() -> str:
     """get-or-create 服务端签名密钥（content_blocks 单行，随 DB 持久化）。
 
-    有意不从部署级密钥（EMAIL_SECRET_KEY/ADMIN_TOKEN）派生：那些 env 值
+    有意不从部署级密钥（EMAIL_SECRET_KEY 等）派生：那些 env 值
     在运维中会被轮换/补配，而桌面令牌的有效性不应随之整体失效。
     """
     global _secret_cache

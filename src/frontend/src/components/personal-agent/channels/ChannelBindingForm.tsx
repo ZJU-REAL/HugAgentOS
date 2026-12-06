@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Radio, Spin } from 'antd';
+import { Button, Input, Segmented, message } from 'antd';
+import { Copy, LoaderCircle } from 'lucide-react';
 import { createChannelBot, getWeixinBindStatus, listChannelAdapters, prepareChannelLocalBinding, startWeixinBind, type ChannelAdapterInfo } from '../../../api';
 import { createWeixinBindingFlow, INITIAL_WEIXIN_BINDING } from '../../settings/weixinBindingFlow';
+import { fieldLabel, isSecretField } from '../../settings/channels';
 import { useDeploymentModeStore } from '../../../stores/deploymentModeStore';
+import { copyToClipboard } from '../../../utils/clipboard';
+import { SkeletonLines } from '../../common/LoadState';
+import { BrandLogo, IconButton } from '../../ui';
 import { t } from '../../../i18n';
 import { errorText, type ChannelType } from '../api';
+import { CHANNELS, channelInText } from './channelMeta';
 
-const FIELDS: Record<string, string> = {
-  app_id: 'App ID / CorpID', app_secret: 'App Secret / Secret',
-  agent_id: 'AgentId', token: 'Token', aes_key: 'EncodingAESKey',
-};
-// Slack's three credentials are named after what the Slack app console calls them.
-const SLACK_FIELDS: Record<string, string> = {
-  app_id: 'App ID', app_secret: 'Bot Token (xoxb-…)', app_token: 'App-Level Token (xapp-…)',
-};
+const REQUIRED = ['app_id', 'app_secret'];
 
+/** The card that binds one IM platform, in the side panel. */
 export function ChannelBindingForm({ type, onBound, onCancel }: {
   type: ChannelType; onBound: (id: string) => Promise<void>; onCancel: () => void;
 }) {
@@ -25,6 +25,8 @@ export function ChannelBindingForm({ type, onBound, onCancel }: {
   const [createdId, setCreatedId] = useState<string>();
   const [webhook, setWebhook] = useState('');
   const [name, setName] = useState('');
+  // Empty fields are marked only after the owner tried to go on.
+  const [checked, setChecked] = useState(false);
   const [creds, setCreds] = useState<Record<string, string>>({});
   const [location, setLocation] = useState<'cloud' | 'local'>('cloud');
   const [qr, setQr] = useState(INITIAL_WEIXIN_BINDING);
@@ -59,10 +61,7 @@ export function ChannelBindingForm({ type, onBound, onCancel }: {
   useEffect(() => { void loadAdapter(); }, [loadAdapter]);
 
   async function bind() {
-    if (!createdId && (!creds.app_id?.trim() || !creds.app_secret?.trim())) {
-      setError(t('请填写 App ID 和 App Secret'));
-      return;
-    }
+    if (!createdId && REQUIRED.some(field => !creds[field]?.trim())) { setChecked(true); return; }
     setCreating(true); setError('');
     try {
       let id = createdId;
@@ -84,29 +83,45 @@ export function ChannelBindingForm({ type, onBound, onCancel }: {
     finally { if (mounted.current) setCreating(false); }
   }
 
+  // WeChat has nothing to fill in, so its code is there at once.
+  const scan = adapter?.bind_mode === 'qr';
+  useEffect(() => { if (scan) void flow.start(); }, [scan, flow]);
+  const meta = CHANNELS.find(item => item.type === type)!;
+  const label = channelInText(meta);
   const qrBusy = qr.phase === 'loading' || qr.phase === 'waiting' || qr.phase === 'scanned';
-  return <div className="pa-channel-binding">
-    {loadError ? <Alert type="error" title={loadError} action={<Button size="small" onClick={() => void loadAdapter()}>{t('重试')}</Button>} /> : !adapter ? <Spin size="small" /> : <>
-      {provisionMode === 'dual' && !createdId && <Radio.Group value={location} disabled={creating || qrBusy} onChange={event => { flow.close(); setLocation(event.target.value); }}
+  const actions = (main?: { text: string; run: () => void }) => <div className="pa-actions">
+    {main && <Button type="primary" loading={creating} onClick={main.run}>{main.text}</Button>}<Button type="text" disabled={creating} onClick={onCancel}>{t('取消')}</Button></div>;
+  return <div className="pa-card" role="group" aria-label={t('绑定{channel}', { channel: label })} aria-busy={creating}>
+    <header><BrandLogo name={meta.logo} /><b>{t('绑定{channel}', { channel: label })}</b>
+      {provisionMode === 'dual' && !createdId && <Segmented size="small" aria-label={t('运行位置')} value={location} disabled={creating || qrBusy} onChange={value => { flow.close(); setLocation(value as 'cloud' | 'local'); }}
         options={[{ value: 'cloud', label: t('云端') }, { value: 'local', label: t('本机'), disabled: !localReady }]} />}
-      {webhook && <Alert type="info" title={t('请将回调地址填回渠道后台：{path}', { path: webhook })} />}
-      {createdId ? <Button loading={creating} onClick={() => void bind()}>{webhook && !error ? t('绑定') : t('重试')}</Button> : adapter.bind_mode === 'qr' ? <>
-        {qr.phase === 'loading' && <Spin size="small" />}
-        {(qr.phase === 'waiting' || qr.phase === 'scanned') && <img src={'data:image/png;base64,' + qr.image} alt={t('微信扫码绑定')} width={180} height={180} />}
-        {qr.tip && <div role={qr.phase === 'error' || qr.phase === 'expired' ? 'alert' : 'status'}>{qr.tip}</div>}
-        {!qrBusy && <Button onClick={() => void flow.start()}>{qr.phase === 'idle' ? t('扫码绑定') : t('重试')}</Button>}
-      </> : <>
-        <Input aria-label={t('机器人名称（可选）')} placeholder={t('机器人名称（可选）')} value={name} disabled={creating} onChange={event => setName(event.target.value)} />
+    </header>
+    {loadError ? <><span className="pa-error" role="alert">{loadError}</span><div className="pa-actions"><Button onClick={() => void loadAdapter()}>{t('重试')}</Button><Button type="text" onClick={onCancel}>{t('取消')}</Button></div></>
+      : !adapter ? <><SkeletonLines rows={2} />{actions()}</>
+      : webhook && createdId ? <>
+        <span className="pa-muted">{t('请将此地址填写到{channel}后台', { channel: label })}</span>
+        <Input readOnly aria-label={t('回调地址')} value={webhook} suffix={<IconButton label={t('复制')} icon={<Copy />} onClick={() => void copyToClipboard(webhook).then(ok => ok && message.success(t('已复制')))} />} />
+        {error && <span className="pa-error" role="alert">{error}</span>}
+        {actions({ text: t('填好了'), run: () => void bind() })}</>
+      : createdId ? <>{error && <span className="pa-error" role="alert">{error}</span>}{actions({ text: t('继续连接'), run: () => void bind() })}</>
+      : scan ? <>
+        <div className="pa-scan" role="status">
+          {qr.phase === 'loading' || qr.phase === 'idle' ? <LoaderCircle className="pa-spin" aria-label={t('正在获取二维码')} />
+            : qr.phase === 'waiting' ? <><img src={'data:image/png;base64,' + qr.image} alt={t('微信扫码绑定')} width={180} height={180} /><span>{t('请使用微信扫码')}</span></>
+            : qr.phase === 'scanned' ? <span>{t('请在手机上确认')}</span>
+            : qr.phase === 'expired' ? <span>{t('二维码已过期')}</span> : <span className="pa-error">{qr.tip || error}</span>}
+          {(qr.phase === 'expired' || qr.phase === 'error') && <Button size="small" onClick={() => void flow.start()}>{qr.phase === 'expired' ? t('刷新二维码') : t('重试')}</Button>}
+        </div>{actions()}</>
+      : <>
         {adapter.credential_fields.map(field => {
-          const Component = field === 'app_secret' || field === 'aes_key' || field === 'app_token' ? Input.Password : Input;
-          const label = (type === 'slack' ? SLACK_FIELDS[field] : undefined) || FIELDS[field] || field;
-          return <Component key={field} aria-label={label} placeholder={label} value={creds[field] || ''} disabled={creating}
-            onChange={event => setCreds(current => ({ ...current, [field]: event.target.value }))} />;
+          const Component = isSecretField(field) ? Input.Password : Input;
+          const missing = checked && REQUIRED.includes(field) && !creds[field]?.trim();
+          return <label className="pa-field" key={field}><span>{fieldLabel(type, field)}</span>
+            <Component autoComplete={isSecretField(field) ? 'new-password' : 'off'} status={missing ? 'error' : undefined} value={creds[field] || ''} disabled={creating} onChange={event => setCreds(current => ({ ...current, [field]: event.target.value }))} />
+            {missing && <span className="pa-error">{t('填写 {name}', { name: fieldLabel(type, field) })}</span>}</label>;
         })}
-        <Button type="primary" loading={creating} onClick={() => void bind()}>{t('绑定')}</Button>
-      </>}
-    </>}
-    {error && <Alert type="error" title={error} />}
-    <Button type="text" disabled={creating} onClick={onCancel}>{t('取消')}</Button>
+        <label className="pa-field"><span>{t('机器人名称（可选）')}</span><Input value={name} disabled={creating} onChange={event => setName(event.target.value)} /></label>
+        {error && <span className="pa-error" role="alert">{error}</span>}
+        {actions({ text: adapter.supports_long_conn ? t('绑定') : t('下一步'), run: () => void bind() })}</>}
   </div>;
 }

@@ -57,17 +57,11 @@ export function AbilityCenterPage() {
 
   return (
     <div className="jx-abilityCenter">
-      <div className="jx-abilityCenterBody">
-        {ABILITY_TABS.map(({ key }) => (
-          <div
-            key={key}
-            className={`jx-abilityCenterPane${abilityTab === key ? ' active' : ''}`}
-            aria-hidden={abilityTab !== key}
-          >
-            {visited.has(key) ? PANES[key]() : null}
-          </div>
-        ))}
-      </div>
+      {ABILITY_TABS.map(({ key }) => (
+        <div key={key} className={`jx-abilityCenterPane${abilityTab === key ? ' active' : ''}`} aria-hidden={abilityTab !== key}>
+          {visited.has(key) ? PANES[key]() : null}
+        </div>
+      ))}
     </div>
   );
 }

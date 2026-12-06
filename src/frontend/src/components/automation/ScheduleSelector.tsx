@@ -1,43 +1,18 @@
 import { wallNow, type ScheduleValue } from './scheduleTime';
-/**
- * ScheduleSelector — unified UI for automation task scheduling configuration.
- * Used by both AutomationCreateModal and the AutomationDetailPage edit state.
- *
- * Three scheduling modes:
- *   - recurring  → pick frequency (hourly/daily/weekday/weekly) + specific time; weekly also picks the day of week
- *   - once       → pick a specific date-time
- *   - manual     → no extra configuration
- *
- * The only "authoritative values" exposed externally are schedule_type and cron_expression.
- * No longer exposes a custom cron input box — users do not need to understand cron syntax.
- */
+/** 一行下拉框选执行时间。对外只给 schedule_type 和 cron，用户不用懂 cron。 */
 
-import { DatePicker, Radio, Select, TimePicker } from 'antd';
+import { DatePicker, Select, TimePicker } from 'antd';
 import dayjs, { Dayjs } from 'dayjs';
-import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { t } from '../../i18n';
-import type { AutomationScheduleType } from '../../types';
-import { EASE } from '../../utils/motionTokens';
 import { currentTimezone } from './automationLocation';
-/* Shared motion config for height-auto collapse/expand blocks (recurring / once / weekday, three places) */
-const COLLAPSE_MOTION = {
-  style: { overflow: 'hidden' } as CSSProperties,
-  initial: { height: 0, opacity: 0 },
-  animate: { height: 'auto', opacity: 1 },
-  exit: { height: 0, opacity: 0 },
-  transition: { duration: 0.18, ease: EASE.standard },
-};
-
-/* Lightweight transition duration for the preview text / inner weekday block swap */
-const SWAP_TRANSITION = { duration: 0.15, ease: EASE.standard };
 
 type FrequencyKey = 'hourly' | 'daily' | 'weekday' | 'weekly';
 
 const FREQ_OPTIONS: { value: FrequencyKey; label: string }[] = [
   { value: 'hourly', label: t('每小时') },
   { value: 'daily', label: t('每天') },
-  { value: 'weekday', label: t('工作日（周一至周五）') },
+  { value: 'weekday', label: t('工作日') },
   { value: 'weekly', label: t('每周') },
 ];
 
@@ -54,7 +29,6 @@ const WEEKDAY_OPTIONS: { value: number; label: string }[] = [
 interface Props {
   value: ScheduleValue;
   onChange: (next: ScheduleValue) => void;
-  disabled?: boolean;
   timezone?: string;
 }
 
@@ -152,7 +126,7 @@ function parseOnceCron(cron: string, zone?: string): Dayjs {
 
 // ─── Component ─────────────────────────────────────────────
 
-export function ScheduleSelector({ value, onChange, disabled, timezone = currentTimezone() }: Props) {
+export function ScheduleSelector({ value, onChange, timezone = currentTimezone() }: Props) {
   const [freq, setFreq] = useState<FrequencyKey>('daily');
   const [weekday, setWeekday] = useState<number>(1);
   const [time, setTime] = useState<Dayjs>(dayjs('09:00', 'HH:mm'));
@@ -173,209 +147,40 @@ export function ScheduleSelector({ value, onChange, disabled, timezone = current
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.schedule_type, timezone]);
 
-  const emit = (next: ScheduleValue) => {
-    if (disabled) return;
-    onChange(next);
+  const emit = onChange;
+
+  const emitRecurring = (nextFreq: FrequencyKey, at: Dayjs, day: number) =>
+    emit({ schedule_type: 'recurring', cron_expression: buildRecurringCron(nextFreq, at.hour(), at.minute(), day) });
+  const choose = (kind: FrequencyKey | 'once' | 'manual') => {
+    if (kind === 'once') emit({ schedule_type: 'once', cron_expression: buildOnceCron(onceAt) });
+    // manual 不看 cron，但后端要求它有值
+    else if (kind === 'manual') emit({ schedule_type: 'manual', cron_expression: '0 0 1 1 *' });
+    else { setFreq(kind); emitRecurring(kind, time, weekday); }
   };
-
-  // ── Schedule type radio
-  const handleTypeChange = (newType: AutomationScheduleType) => {
-    if (newType === 'recurring') {
-      emit({
-        schedule_type: 'recurring',
-        cron_expression: buildRecurringCron(freq, time.hour(), time.minute(), weekday),
-      });
-    } else if (newType === 'once') {
-      emit({
-        schedule_type: 'once',
-        cron_expression: buildOnceCron(onceAt),
-      });
-    } else {
-      // manual — cron stays semantically irrelevant, but backend requires min_length=9
-      emit({
-        schedule_type: 'manual',
-        cron_expression: '0 0 1 1 *',
-      });
-    }
+  const changeTime = (next: Dayjs | null) => {
+    if (!next) return;
+    setTime(next);
+    emitRecurring(freq, next, weekday);
   };
-
-  // ── Frequency change
-  const handleFreqChange = (newFreq: FrequencyKey) => {
-    setFreq(newFreq);
-    emit({
-      schedule_type: 'recurring',
-      cron_expression: buildRecurringCron(newFreq, time.hour(), time.minute(), weekday),
-    });
+  const changeOnce = (next: Dayjs | null) => {
+    // 面板会禁用过去的时刻，手输的在这里再挡一次。
+    if (!next || next.isBefore(wallNow(timezone))) return;
+    setOnceAt(next);
+    emit({ schedule_type: 'once', cron_expression: buildOnceCron(next) });
   };
+  const recurring = value.schedule_type === 'recurring';
 
-  const handleWeekdayChange = (newWeekday: number) => {
-    setWeekday(newWeekday);
-    emit({
-      schedule_type: 'recurring',
-      cron_expression: buildRecurringCron(freq, time.hour(), time.minute(), newWeekday),
-    });
-  };
-
-  const handleTimeChange = (newTime: Dayjs | null) => {
-    if (!newTime) return;
-    setTime(newTime);
-    emit({
-      schedule_type: 'recurring',
-      cron_expression: buildRecurringCron(freq, newTime.hour(), newTime.minute(), weekday),
-    });
-  };
-
-  const handleOnceChange = (newDt: Dayjs | null) => {
-    if (!newDt) return;
-    // disabledDate/disabledTime 只挡面板点选，手输仍能敲进过去的时刻——这里再兜一次。
-    if (newDt.isBefore(wallNow(timezone))) return;
-    setOnceAt(newDt);
-    emit({
-      schedule_type: 'once',
-      cron_expression: buildOnceCron(newDt),
-    });
-  };
-
-  // ── Readable preview
-  const previewText = useMemo(() => {
-    if (value.schedule_type === 'manual') {
-      return t('仅手动触发，不会自动运行');
-    }
-    if (value.schedule_type === 'once') {
-      return t('将在 {datetime} 执行一次', { datetime: onceAt.format('YYYY-MM-DD HH:mm') });
-    }
-    const timeStr = time.format('HH:mm');
-    switch (freq) {
-      case 'hourly':
-        return t('每小时（每到 {min} 分时）执行', { min: String(time.minute()).padStart(2, '0') });
-      case 'daily':
-        return t('每天 {t} 执行', { t: timeStr });
-      case 'weekday':
-        return t('工作日 {t} 执行（周一至周五）', { t: timeStr });
-      case 'weekly': {
-        const label = WEEKDAY_OPTIONS.find((w) => w.value === weekday)?.label || t('周一');
-        return t('每{day} {t} 执行', { day: label, t: timeStr });
-      }
-    }
-  }, [value.schedule_type, freq, time, weekday, onceAt]);
-
-  return (
-    <div className="jx-schedule-selector">
-      <Radio.Group
-        value={value.schedule_type}
-        onChange={(e) => handleTypeChange(e.target.value)}
-        disabled={disabled}
-        style={{ marginBottom: 12 }}
-      >
-        <Radio.Button value="recurring">{t('周期执行')}</Radio.Button>
-        <Radio.Button value="once">{t('单次执行')}</Radio.Button>
-        <Radio.Button value="manual">{t('手动执行')}</Radio.Button>
-      </Radio.Group>
-
-      {/* recurring / once config block switch: mode=wait + height-auto;
-          initial=false to avoid overlapping with the antd Modal entrance animation */}
-      <AnimatePresence mode="wait" initial={false}>
-        {value.schedule_type === 'recurring' && (
-          <motion.div key="recurring" {...COLLAPSE_MOTION}>
-            <div className="jx-schedule-selector-body">
-              <div className="jx-schedule-selector-row">
-                <label className="jx-schedule-selector-label">{t('频率')}</label>
-                <Select
-                  value={freq}
-                  onChange={handleFreqChange}
-                  options={FREQ_OPTIONS}
-                  disabled={disabled}
-                  style={{ width: 220 }}
-                />
-              </div>
-
-              <AnimatePresence initial={false}>
-                {freq === 'weekly' && (
-                  <motion.div key="weekday" {...COLLAPSE_MOTION} transition={SWAP_TRANSITION}>
-                    <div className="jx-schedule-selector-row">
-                      <label className="jx-schedule-selector-label">{t('星期')}</label>
-                      <Select
-                        value={weekday}
-                        onChange={handleWeekdayChange}
-                        options={WEEKDAY_OPTIONS}
-                        disabled={disabled}
-                        style={{ width: 160 }}
-                      />
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {freq !== 'hourly' && (
-                <div className="jx-schedule-selector-row">
-                  <label className="jx-schedule-selector-label">{t('时间')}</label>
-                  <TimePicker
-                    value={time}
-                    onChange={handleTimeChange}
-                    format="HH:mm"
-                    minuteStep={5}
-                    allowClear={false}
-                    disabled={disabled}
-                    style={{ width: 140 }}
-                  />
-                </div>
-              )}
-
-              {freq === 'hourly' && (
-                <div className="jx-schedule-selector-row">
-                  <label className="jx-schedule-selector-label">{t('起始分钟')}</label>
-                  <Select
-                    value={time.minute()}
-                    onChange={(m) => handleTimeChange(time.minute(m))}
-                    options={[0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55].map((m) => ({
-                      value: m,
-                      label: t('第 {m} 分', { m }),
-                    }))}
-                    disabled={disabled}
-                    style={{ width: 140 }}
-                  />
-                </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-
-        {value.schedule_type === 'once' && (
-          <motion.div key="once" {...COLLAPSE_MOTION}>
-            <div className="jx-schedule-selector-body">
-              <div className="jx-schedule-selector-row">
-                <label className="jx-schedule-selector-label">{t('执行时间')}</label>
-                <DatePicker
-                  value={onceAt}
-                  onChange={handleOnceChange}
-                  showTime={{ format: 'HH:mm', minuteStep: 5 }}
-                  format="YYYY-MM-DD HH:mm"
-                  allowClear={false}
-                  disabled={disabled}
-                  disabledDate={current => disabledOnceDate(current, timezone)}
-                  disabledTime={current => disabledOnceTime(current, timezone)}
-                  style={{ width: 220 }}
-                />
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <div className="jx-schedule-selector-preview">
-        {/* Preview text swaps slightly as the config changes (key bound to the text itself) */}
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.span
-            key={previewText}
-            initial={{ opacity: 0, y: 3 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -3 }}
-            transition={SWAP_TRANSITION}
-          >
-            {previewText}
-          </motion.span>
-        </AnimatePresence>
-      </div>
-    </div>
-  );
+  return <div className="jx-schedule">
+    <Select aria-label={t('调度方式')} value={recurring ? freq : value.schedule_type as 'once' | 'manual'} popupMatchSelectWidth={false}
+      onChange={choose} options={[...FREQ_OPTIONS, { value: 'once', label: t('单次执行') }, { value: 'manual', label: t('手动') }]} />
+    {recurring && freq === 'weekly' && <Select aria-label={t('星期')} value={weekday} popupMatchSelectWidth={false} options={WEEKDAY_OPTIONS}
+      onChange={day => { setWeekday(day); emitRecurring(freq, time, day); }} />}
+    {recurring && freq === 'hourly' && <Select aria-label={t('起始分钟')} value={time.minute()} popupMatchSelectWidth={false}
+      onChange={minute => changeTime(time.minute(minute))}
+      options={range(0, 12).map(index => ({ value: index * 5, label: t('第 {m} 分', { m: index * 5 }) }))} />}
+    {recurring && freq !== 'hourly' && <TimePicker aria-label={t('时间')} value={time} onChange={changeTime} format="HH:mm" minuteStep={5} allowClear={false} />}
+    {value.schedule_type === 'once' && <DatePicker aria-label={t('执行时间')} value={onceAt} onChange={changeOnce} showTime={{ format: 'HH:mm', minuteStep: 5 }}
+      format="YYYY-MM-DD HH:mm" allowClear={false}
+      disabledDate={current => disabledOnceDate(current, timezone)} disabledTime={current => disabledOnceTime(current, timezone)} />}
+  </div>;
 }

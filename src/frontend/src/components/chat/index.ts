@@ -1,3 +1,5 @@
+export { ChatShareScope } from './ChatShareScope';
+export { ChatTopbarMenu } from './ChatTopbarMenu';
 export { ChatArea } from './ChatArea';
 export { MessageBubble } from './MessageBubble';
 export { InputArea } from './InputArea';
@@ -6,9 +8,7 @@ export { ContextGauge } from './ContextGauge';
 export { FileConfirmBar } from './FileConfirmBar';
 export { DesignPickerCard } from './DesignPickerCard';
 export { AskUserQuestionComposer } from './AskUserQuestionComposer';
-export { PromptHubPanel } from './PromptHubPanel';
 export { PlanCard } from './PlanCard';
-export { AgentPlanCard } from './AgentPlanCard';
 export { JobProgressStrip } from './JobProgressStrip';
 export { EvolutionCard } from './EvolutionCard';
 export { ConversationNavigation } from './ConversationNavigation';

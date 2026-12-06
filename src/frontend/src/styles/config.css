@@ -1,37 +1,3 @@
-/* ── Config platform styles ── */
-
-/* Session list item hover */
-.ant-list-item {
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.ant-list-item:hover {
-  background: var(--color-bg-layout);
-}
-
-/* Message card left border highlight */
-.config-message-item {
-  margin-bottom: 12px;
-}
-
-/* ── ChatHistoryPanel：会话列表选中态 + 消息瀑布 ── */
-.jx-cfgSessionItem {
-  transition: background var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.jx-cfgSessionItem.active,
-.jx-cfgSessionItem.active:hover {
-  background: var(--color-primary-light);
-}
-
-/* 消息卡入场瀑布（每次选中会话重挂一次；--stagger-i 由 staggerStyle(i, 6) 写入，封顶 6 档防长列表拖尾） */
-.jx-cfgMsgCard {
-  animation: jx-kf-fadeInUp var(--motion-duration-normal) var(--motion-ease-brand-out) both;
-  animation-delay: calc(var(--stagger-i, 0) * 45ms);
-}
-
-/* 行级高亮 / 完成 flash / 异常告警均改用 motion.css 原语：
-   .jx-anim-flash-row（Table rowClassName）、.jx-anim-flash（+ --flash-color 调色）、
-   .jx-anim-ripple（+ --ripple-color 红色告警，compositor-only 替代 box-shadow 扩散） */
-
 /* 可拖拽调宽列把手（见 components/common/ResizableColumns.tsx）。
    贴在表头单元格右边缘、骑在列分隔线上；hover 时高亮一条竖线提示可拖。 */
 .jx-col-resize-handle {
@@ -60,129 +26,20 @@
   background: var(--color-primary);
 }
 
-/* ── ChatHistoryPanel：会话列表 + 消息查看两栏 ──
-   宽容器里左右两栏；容器窄于 720px 时上下堆叠（列表在上、限高），
-   否则右栏会被挤成几十像素宽。 */
-.jx-cfgChatHistory-wrap {
-  container-type: inline-size;
-}
-
-.jx-cfgChatHistory {
-  display: flex;
-  height: calc(100vh - 180px);
-  height: calc(100dvh - 180px);
-  min-height: 480px;
-  overflow: hidden;
-  background: var(--color-bg-container);
-  border-radius: 8px;
-}
-
-.jx-cfgChatHistory-list {
-  display: flex;
-  flex: 0 0 400px;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border-right: 1px solid var(--color-border);
-}
-
-.jx-cfgChatHistory-viewer {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  padding: 24px;
-}
-
-@container (max-width: 720px) {
-  .jx-cfgChatHistory {
-    flex-direction: column;
-    height: auto;
-    min-height: 0;
-    overflow: visible;
-  }
-
-  .jx-cfgChatHistory-list {
-    flex: none;
-    max-height: 60vh;
-    border-right: none;
-    border-bottom: 1px solid var(--color-border);
-  }
-
-  .jx-cfgChatHistory-viewer {
-    min-height: 320px;
-    overflow: visible;
-    padding: 16px;
-  }
-}
-
-/* 知识库权限弹窗：搜索框与说明同一行，放不下时说明换到下一行 */
-.jx-kbGrants-toolbar{
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  gap:8px 16px;
-  margin-bottom:12px;
-}
-.jx-kbGrants-search{
-  flex:0 1 280px;
-  min-width:200px;
-}
-.jx-kbGrants-hint{
-  flex:1 1 260px;
-  min-width:0;
-  font-size:12px;
-}
-.jx-kbGrants-help{
-  margin-left:4px;
-  color:var(--color-text-tertiary);
-  cursor:help;
-}
-
-/* 蒸馏同事技能弹窗：侧重输入 + 开关 + 开始按钮一行；作业列表限高；详情的落库操作放进页脚 */
-.jx-distill-help{
-  margin-left:4px;
-  color:var(--color-text-tertiary);
-  cursor:help;
-}
-.jx-distill-createRow{
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  gap:8px 16px;
-}
-.jx-distill-hint{
-  flex:1 1 max(260px, 40%);
-  min-width:0;
-}
-.jx-distill-createActions{
-  display:flex;
-  flex:none;
-  flex-wrap:wrap;
-  align-items:center;
-  gap:8px 16px;
-  max-width:100%;
-  margin-left:auto;
-}
-.jx-distill-jobs{
-  display:flex;
-  flex-direction:column;
-  max-height:clamp(220px, calc(100vh - 440px), 400px);
-  overflow-y:auto;
-}
-.jx-distill-footer{
-  display:flex;
-  flex-wrap:wrap;
-  align-items:center;
-  justify-content:space-between;
-  gap:8px 16px;
-}
-.jx-distill-saveActions{
-  display:flex;
-  flex:none;
-  flex-wrap:wrap;
-  align-items:center;
-  gap:8px 16px;
-  max-width:100%;
-  margin-left:auto;
-}
+/* 配置后台的操作反馈（ripple / stagger 原语见 styles/motion.css）。
+   异常告警：红色涟漪。卡片只外扩一圈，小圆点扩散更开。 */
+.jx-cfg-alert{--ripple-color:var(--color-error);--ripple-dur:2s;--ripple-scale:1.03;}
+.jx-cfg-alertDot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--color-error);vertical-align:middle;--ripple-color:var(--color-error);--ripple-dur:2s;--ripple-scale:2.6;}
+/* 刚完成的任务：绿色闪一下 */
+.jx-cfg-flashOk{--flash-color:var(--color-success-bg);--flash-dur:1.6s;}
+/* 授权激活后标题落定：行内元素要 inline-block 才能缩放 */
+.jx-cfg-statusIn{display:inline-block;}
+/* 配合 .jx-anim-stagger：子项不能传 style 时按位置给序号，到 8 封顶 */
+.jx-cfg-stagger>:nth-child(2){--stagger-i:1;}
+.jx-cfg-stagger>:nth-child(3){--stagger-i:2;}
+.jx-cfg-stagger>:nth-child(4){--stagger-i:3;}
+.jx-cfg-stagger>:nth-child(5){--stagger-i:4;}
+.jx-cfg-stagger>:nth-child(6){--stagger-i:5;}
+.jx-cfg-stagger>:nth-child(7){--stagger-i:6;}
+.jx-cfg-stagger>:nth-child(8){--stagger-i:7;}
+.jx-cfg-stagger>:nth-child(n+9){--stagger-i:8;}

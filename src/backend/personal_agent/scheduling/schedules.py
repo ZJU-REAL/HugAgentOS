@@ -39,7 +39,7 @@ def is_unattended_run(task):
     return key.startswith(SCHEDULE_KEY_PREFIX) or is_beat_key(key)
 
 def is_proactive(task):
-    """A task a heartbeat turn started and the user has not taken over (PROACTIVE_DESIGN §6).
+    """A task a heartbeat turn started and the user has not taken over.
     Nobody is there while it runs: narrower tools, every approval asked, no questions
     and a quiet failure. A follow-up from the user makes it an ordinary task again."""
     from personal_agent.scheduling.heartbeat import is_beat_key

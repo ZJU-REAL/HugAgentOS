@@ -115,35 +115,35 @@ export interface PersonalMonitor { attention?: PersonalAttention; devices: Perso
 
 /** A readable message for the user. Temporary server outages use one short sentence. */
 const SERVER_MESSAGES: Record<string, string> = {
-  'Schedule changed; reopen settings and try again': '定时任务已被修改，请重新打开设置后再试。',
-  'Scheduled task not found': '此定时任务已不存在，请刷新列表。',
-  'Unknown timezone': '时区无效，请填写有效时区，例如 Asia/Shanghai。',
-  'run_at must be in the future': '请选择未来的执行时间。',
-  'Use a five-field cron expression': '请使用五段重复规则：分 时 日 月 周。',
-  'Recurring tasks must be at least ten minutes apart': '重复任务的间隔不能少于 10 分钟。',
-  'Cloud computer is currently in use': '另一个窗口或任务正在使用这台电脑，请稍后再试。',
-  'Cloud computer is not ready': '云电脑还在准备中。',
-  'Control session expired': '接管已超时，请重新接管。',
-  'HEARTBEAT.md has no items to check': '主动服务清单为空。请先在清单里写下要留意的事。',
-  'Wait a minute before the next proactive check': '请稍等一分钟再运行。',
-  'The previous proactive check has not ended': '上一次主动服务还没结束，请稍后再试。',
-  'The daily limit of proactive checks is reached': '今天的主动服务次数已达上限，请明天再试。',
-  'Personal Agent is not enabled for this account': '此账号没有开通 Personal Agent，请联系管理员。',
-  'The morning and evening times must differ': '早上和晚上的时间不能相同，请换一个时间。',
-  'Give a morning and an evening time': '请同时选择早上和晚上的时间。',
-  'The bot is not connected to Personal Agent': '这个机器人还没有接入 Personal Agent，请先在频道里接入。',
-  'The agent is answering a message; try again in a moment': '正在回复消息，请稍后再试。',
-  'Personal Agent is paused': '智能体已暂停。',
-  'Only a message that failed can be processed again': '这条消息已经在处理或已处理完成。',
-  'Message not found': '这条消息已不存在，请刷新。',
-  'Delivery not found': '这条回复已经重新发送或不存在，请刷新。',
+  'Schedule changed; reopen settings and try again': '该任务已被修改，请重新打开后再试',
+  'Scheduled task not found': '该定时任务不存在',
+  'Unknown timezone': '填写有效时区，例如 Asia/Shanghai',
+  'run_at must be in the future': '请选择未来的时间',
+  'Use a five-field cron expression': '请填写五段规则：分 时 日 月 周',
+  'Recurring tasks must be at least ten minutes apart': '间隔至少 10 分钟',
+  'Cloud computer is currently in use': '其他窗口或任务正在使用这台电脑',
+  'Cloud computer is not ready': '云电脑正在准备中',
+  'Control session expired': '接管已超时，请重新接管',
+  'HEARTBEAT.md has no items to check': '检查清单为空，请先添加事项',
+  'Wait a minute before the next proactive check': '检查过于频繁，请一分钟后重试',
+  'The previous proactive check has not ended': '上次检查尚未结束',
+  'The daily limit of proactive checks is reached': '今日次数已用完，请明天再试',
+  'Personal Agent is not enabled for this account': '没有开通，请联系管理员',
+  'The morning and evening times must differ': '早上和晚上不能相同',
+  'Give a morning and an evening time': '请同时选择早上和晚上的时间',
+  'The bot is not connected to Personal Agent': '该机器人尚未接入',
+  'The agent is answering a message; try again in a moment': '正在回复上一条消息，请稍后再试',
+  'Personal Agent is paused': '智能体已暂停',
+  'Only a message that failed can be processed again': '这条消息正在处理或已处理',
+  'Message not found': '该消息不存在',
+  'Delivery not found': '该回复已重新发送或不存在',
 };
 
 export function errorText(exc: unknown): string {
   if (exc instanceof Error && SERVER_MESSAGES[exc.message]) return t(SERVER_MESSAGES[exc.message]);
-  if (exc instanceof ApiResponseError && exc.status >= 502 && exc.status <= 504) return t('服务暂时不可用，请稍后重试。');
-  if (exc instanceof TypeError) return t('网络连接失败，请稍后重试。');
-  if (exc instanceof Error) return exc.message.replace(/^API Error: \d+$/, t('操作失败，请稍后重试。'));
+  if (exc instanceof ApiResponseError && exc.status >= 502 && exc.status <= 504) return t('服务暂时不可用');
+  if (exc instanceof TypeError) return t('网络连接失败');
+  if (exc instanceof Error) return exc.message.replace(/^API Error: \d+$/, t('操作失败'));
   return String(exc);
 }
 export async function personalRequest<T>(path: string, options?: RequestInit): Promise<T> {

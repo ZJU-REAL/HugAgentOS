@@ -12,7 +12,7 @@ const AppCenterPanel = lazy(() => import('./components/docs/AppCenterPanel'));
 const DocsPanel = lazy(() => import('./components/docs/DocsPanel'));
 const LabPanel = lazy(() => import('./components/lab/LabPanel'));
 const MySpacePanel = lazy(() => import('./components/myspace/MySpacePanel').then(m => ({ default: m.MySpacePanel })));
-const SettingsPage = lazy(() => import('./components/settings/SettingsModal'));
+const SettingsPage = lazy(() => import('./components/settings/SettingsPage'));
 const SitesPanel = lazy(() => import('./components/sites/SitesPanel').then(m => ({ default: m.SitesPanel })));
 
 const pages = {

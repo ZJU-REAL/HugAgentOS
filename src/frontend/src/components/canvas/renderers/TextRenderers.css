@@ -3,25 +3,9 @@
   min-height: 100%;
   background: var(--color-bg-container);
 }
-.jx-codeView-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  padding: 4px 8px;
-  background: color-mix(in srgb, var(--color-bg-container) 88%, transparent);
-}
-.jx-codeView-lang {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-  font-family: var(--font-family-mono);
-}
 .jx-codeView-pre {
   margin: 0;
-  padding: 0 16px 16px 0;
+  padding: 16px 24px 16px 0;
   overflow-x: auto;
 }
 .jx-codeView-code.hljs {
@@ -33,14 +17,14 @@
   counter-reset: jx-code-line;
   font-family: var(--font-family-mono);
   font-size: calc(13px * var(--canvas-zoom, 1));
-  line-height: 1.7;
+  line-height: calc(22px * var(--canvas-zoom, 1));
   tab-size: 4;
 }
 .jx-codeView--wrap .jx-codeView-code.hljs { width: auto; }
 .jx-codeView-line {
   display: grid;
   grid-template-columns: max-content 1fr;
-  column-gap: 16px;
+  column-gap: 20px;
   min-height: 1lh;
   white-space: pre;
 }
@@ -56,7 +40,7 @@
   position: sticky;
   left: 0;
   min-width: var(--jx-code-gutter, 4ch);
-  padding-left: 8px;
+  padding-left: 16px;
   text-align: right;
   white-space: nowrap;
   color: var(--color-text-tertiary);

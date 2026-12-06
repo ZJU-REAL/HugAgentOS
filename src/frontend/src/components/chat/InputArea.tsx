@@ -2,22 +2,18 @@ import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { PublicComposer } from '../../public-chat/PublicComposer';
 import React, { useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
-import { AnimatePresence, motion } from 'motion/react';
-import { DUR, EASE } from '../../utils/motionTokens';
+import { FileText, FolderOpen, Layers, ListChecks, Repeat } from 'lucide-react';
 import type { ReferencableChat } from '../../types';
-import { AgentMentionPopup } from '../agent';
-import { SkillSlashPopup } from './SkillSlashPopup';
+import { SuggestionPopup, type SuggestionRow } from './SuggestionPopup';
 import LoopPlanBar from '../loop/LoopPlanBar';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { CHAT_REFERENCE_MIME } from '../../utils/constants';
-import { DropOverlay } from '../common/DropOverlay';
-import DeploymentSwitcher from './DeploymentSwitcher';
-import ChatModeSwitch from './ChatModeSwitch';
 import { QueuedMessageCard } from './QueuedMessageCard';
+import { ComposerContext } from './ComposerContext';
+import { useCatalogStore } from '../../stores/catalogStore';
 import { extractClipboardImageFiles } from '../../utils/clipboardFiles';
 import { hasChatInvocation } from '../../utils/chatInvocation';
 import { t } from '../../i18n';
-import { quoteSourceLabel } from '../../utils/quotedFollowUp';
 import { richEditor } from './composerRichText';
 import { pastePlainText, insertClipboardContent } from './composerClipboard';
 import { moveCaretToEnd } from './composerEditorDom';
@@ -30,11 +26,37 @@ import { ComposerToolbar } from './ComposerToolbar';
 import { useComposerState } from './useComposerState';
 import { useComposerSuggestions } from './useComposerSuggestions';
 import { useComposerEditor } from './useComposerEditor';
-import type { ComposerOptions, InputAreaProps } from './composerTypes';
+import type { ComposerOptions, InputAreaProps, SlashEntry } from './composerTypes';
+import type { MentionCandidate } from './useAgentMention';
+import { useChatLocalPlane } from './useChatLocalPlane';
+import { localPlaneBlocked } from '../desktop/hybrid/localPlane';
+import { LocalPlaneCenter } from '../desktop/hybrid/LocalPlaneNotice';
+
+const ACTION_ICON = { files: <FolderOpen />, plan: <ListChecks />, workflow: <Layers />, loop: <Repeat /> };
+
+const SLASH_GROUP: Record<SlashEntry['kind'], string> = {
+  chat_action: t('操作'), command: t('操作'), skill: t('技能'), plugin: t('插件'), chat: t('引用对话'),
+};
+
+function slashRow(entry: SlashEntry): SuggestionRow {
+  return { key: `${entry.kind}-${entry.id}`, label: entry.name, group: SLASH_GROUP[entry.kind], extra: entry.extra, title: entry.description || entry.name };
+}
+
+function mentionRow(candidate: MentionCandidate): SuggestionRow {
+  if (candidate.kind === 'agent') {
+    const { agent } = candidate;
+    return { key: agent.agent_id, label: agent.name, group: t('智能体'), extra: agent.is_enabled ? undefined : t('未启用'), title: agent.description || agent.name };
+  }
+  if (candidate.kind === 'file') {
+    return { key: `${candidate.file.space}:${candidate.file.path}`, label: candidate.file.name, group: t('文件'), icon: <FileText /> };
+  }
+  const { id, name, active } = candidate.action;
+  return { key: id, label: name, group: id === 'files' ? t('文件') : undefined, icon: ACTION_ICON[id], checked: active };
+}
 
 function MainInputArea({
   inputRef, fileInputRef, send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, handleFileSelect, removeFile,
-  placeholder = t('请输入你的问题，按Enter发送，Shift+Enter换行'),
+  placeholder = t('输入问题或需求'),
   mobilePlaceholder,
   disableMention = false,
   chatId: chatIdProp,
@@ -46,7 +68,7 @@ function MainInputArea({
   const compact = compactProp ?? scopeCompact;
 
   const options: ComposerOptions = {
-    disableMention, abort, chatId, compact,
+    disableMention, abort, chatId, compact, compactContext: () => send('/compact'),
   };
   const state = useComposerState(options);
   const selectFiles: typeof handleFileSelect = (event, ref) => handleFileSelect(event, ref, state.draftKey);
@@ -55,19 +77,23 @@ function MainInputArea({
   const editor = useComposerEditor(state, suggestions, { inputRef, fileInputRef, send });
   const {
     input, activeMention, activeSkill, activePlugin, activeConnector, activeCommand,
-    referencedChats, uploadedFiles, importedSpaceFiles, queuedMessages,
-    currentChatId, activeRuns, sending, updateQueuedMessage, quotedFollowUp, setQuotedFollowUp,
-    planMode, imageInputRef,
+    referencedChats, uploadedFiles, importedSpaceFiles, queuedMessage,
+    currentChatId, activeRunId, sending, updateQueuedMessage, quotedFollowUp,
+    imageInputRef,
   } = state;
   const {
     slashVisible, slashEntries, sIdx, mentionVisible, mentionCandidates,
-    mIdx, mentionScreen, backToMentionRoot, setMentionVisible, setMIdx,
+    mentionQuery, mIdx, setMentionVisible, setMIdx,
     setSlashVisible, setSIdx,
   } = suggestions;
   const {
     composingRef, onSlashEntrySelect, onMentionCandidateSelect, editorHostRef, editorRef, syncText,
     isComposing, applyChatReference, setIsComposing,
   } = editor;
+  // 本机文件夹对话在本机服务起来之前不能发：框禁用，上面的项目位仍可换到云端。
+  const localPlane = useChatLocalPlane(currentChatId);
+  const localBlocked = localPlaneBlocked(localPlane);
+  const shownPlaceholder = localBlocked ? t('本机服务就绪后可以继续') : placeholder;
   const voiceEpoch = useComposerStore(s => s.epoch);
   const voice = useVoiceInput(`${state.draftKey}:${voiceEpoch}`, editor.editorRef);
   const onKeyDown = createComposerKeyHandler(state, suggestions, editor);
@@ -84,7 +110,6 @@ function MainInputArea({
     element.focus();
     moveCaretToEnd(element);
   }, [quotedFollowUp, state.draftKey, editorRef]);
-  const quoteSource = quoteSourceLabel(quotedFollowUp?.source);
 
   // 引用会话同样是"框里已经有内容"的一种：chip 不产生文本，光看 input 会误判成空，
   // 占位文字就会压在 chip 和后面输入的字上（其余四类早就在这条判断里了）。
@@ -96,8 +121,7 @@ function MainInputArea({
   const composerHasContent = !!input.trim() || !!activeCommand;
 
   const hasAttachments = uploadedFiles.length > 0 || importedSpaceFiles.length > 0;
-  const queuedMessage = queuedMessages[currentChatId];
-  const canSteerQueued = !!activeRuns[currentChatId]?.runId
+  const canSteerQueued = !!activeRunId
     && !hasAttachments
     && !hasChatInvocation(queuedMessage?.invocation);
 
@@ -172,66 +196,32 @@ function MainInputArea({
 
   return (
     <div className={`jx-inputArea${compact ? ' jx-inputArea--compact' : ''}`} {...dropProps}>
-      <DropOverlay active={dragActive} hint={t('松开即可添加为附件')} className="jx-inputArea-dropOverlay" iconSize={20} />
-      <DropOverlay active={chatDragActive} hint={t('松开即可引用这段会话')} className="jx-inputArea-dropOverlay" iconSize={20} />
-      {!compact && <LoopPlanBar onContinue={continueLoop} />}
-      <AnimatePresence initial={false}>
-        {queuedMessage && (
-          <motion.div
-            key={queuedMessage.id}
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 4, scale: 0.98 }}
-            transition={{ duration: DUR.fast, ease: EASE.brandOut }}
-          >
-            <QueuedMessageCard
-              queued={queuedMessage}
-              running={sending}
-              canSteer={canSteerQueued}
-              onSteer={() => { void activateQueuedMessage?.(currentChatId); }}
-              onDelete={() => { void discardQueuedMessage?.(currentChatId); }}
-              onEdit={(content) => updateQueuedMessage(currentChatId, (current) => ({
-                ...current,
-                content,
-              }))}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
-      <ComposerAttachments draftKey={state.draftKey} currentChatId={currentChatId} removeFile={removeDraftFile} />
-      {quotedFollowUp && (
-        <div className="jx-inputQuote">
-          <div className="jx-inputQuoteBadge">{quoteSource ? t('文件引用') : t('追问引用')}</div>
-          <div className="jx-inputQuoteBody">
-            {quoteSource && <div className="jx-inputQuoteSource" title={quoteSource}>{quoteSource}</div>}
-            <div className="jx-inputQuoteText" title={quotedFollowUp.text}>{quotedFollowUp.text}</div>
-          </div>
-          <button type="button" className="jx-inputQuoteRemove" onClick={() => setQuotedFollowUp(null)} aria-label={t('移除引用')}>×</button>
-        </div>
-      )}
-      {/* 对话框上方独立一行：标准/极速二选一（常驻）+ 运行位置胶囊（仅桌面双模式）。
-          极速与否决定整段对话的工具面和提示词，值得摆在框外常驻可见，而不是藏进下拉。 */}
-      {!compact && <div className="jx-runTargetRow">
-        <ChatModeSwitch />
-        <DeploymentSwitcher />
+      {(dragActive || chatDragActive) && <div className="jx-composerDrop" role="status">
+        {chatDragActive ? t('释放以引用此对话') : t('拖拽文件到此处上传')}
       </div>}
-      <div className={`jx-composerWrap${planMode ? ' jx-composerWrap--plan' : ''}`}>
-        <AgentMentionPopup
-          visible={mentionVisible}
-          screen={mentionScreen}
-          candidates={mentionCandidates}
-          selectedIndex={mIdx}
-          onSelect={onMentionCandidateSelect}
-          onBack={backToMentionRoot}
-          onHover={setMIdx}
-        />
-        <SkillSlashPopup
-          entries={slashEntries}
-          visible={slashVisible}
-          selectedIndex={sIdx}
-          onSelect={onSlashEntrySelect}
-          onHover={setSIdx}
-        />
+      {!compact && <LoopPlanBar onContinue={continueLoop} />}
+      {queuedMessage && <QueuedMessageCard
+        key={queuedMessage.id}
+        queued={queuedMessage}
+        running={sending}
+        canSteer={canSteerQueued}
+        onSteer={() => { void activateQueuedMessage?.(currentChatId); }}
+        onDelete={() => { void discardQueuedMessage?.(currentChatId); }}
+        onEdit={(content) => updateQueuedMessage(currentChatId, (current) => ({ ...current, content }))}
+      />}
+      <ComposerContext state={state} />
+      {/* 还没开始的本机对话：启动中/连不上的状态和修复按钮放在框上方（已开始的对话由 ChatArea 居中显示） */}
+      {localBlocked && !compact && !state.chatSummary?.messageCount && <LocalPlaneCenter plane={localPlane} compact />}
+      <div className={`jx-composerWrap${localBlocked ? ' is-disabled' : ''}`} inert={localBlocked}>
+        <SuggestionPopup label={t('快捷入口与智能体建议')} visible={mentionVisible} rows={mentionCandidates.map(mentionRow)}
+          selectedIndex={mIdx} onHover={setMIdx}
+          onSelect={(index) => onMentionCandidateSelect(mentionCandidates[index])}
+          empty={<>{t('未找到“{query}”', { query: mentionQuery })}
+            {!disableMention && <button type="button" className="jx-menuEmpty-action"
+              onClick={() => { setMentionVisible(false); useCatalogStore.getState().setPanel('ability_center', 'agents'); }}>{t('新建智能体')}</button>}
+          </>} />
+        <SuggestionPopup label={t('斜杠命令建议')} visible={slashVisible} rows={slashEntries.map(slashRow)}
+          selectedIndex={sIdx} onHover={setSIdx} onSelect={(index) => onSlashEntrySelect(slashEntries[index])} />
 
         <input ref={fileInputRef} type="file" multiple style={{ display: 'none' }}
           onChange={(e) => selectFiles(e, fileInputRef)} />
@@ -239,6 +229,7 @@ function MainInputArea({
           accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/svg+xml"
           onChange={(e) => selectFiles(e, imageInputRef)} />
 
+        <ComposerAttachments draftKey={state.draftKey} currentChatId={currentChatId} removeFile={removeDraftFile} />
         <div className="jx-composerBody">
           {/* ContentEditable editor — chips and text live on the same layer */}
           <div
@@ -283,8 +274,8 @@ function MainInputArea({
           {showPlaceholder && (
             <div
               className="jx-composerPlaceholder"
-              data-placeholder={placeholder}
-              data-mobile-placeholder={mobilePlaceholder || placeholder}
+              data-placeholder={shownPlaceholder}
+              data-mobile-placeholder={localBlocked ? shownPlaceholder : mobilePlaceholder || placeholder}
               aria-hidden="true"
             />
           )}

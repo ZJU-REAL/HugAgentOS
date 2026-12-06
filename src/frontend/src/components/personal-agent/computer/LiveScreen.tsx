@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
 import RFB from '@novnc/novnc';
 import { webSocketUrl } from '../../../api';
 import { personalApi } from '../api';
@@ -131,7 +132,7 @@ export function LiveScreen({ controlToken }: LiveScreenProps) {
     <div className="pa-screen-frame">
       {!connected && (poster ? <img className="pa-screen-poster" src={poster} alt="" draggable={false} /> : <div className="pa-screen-loading jx-skeletonBlock" />)}
       <div ref={host} className={'pa-live-host' + (connected ? ' pa-live-host--ready' : '')} />
-      {!connected && <span className="pa-screen-status" role="status">{retrying ? t('连接中断，正在重新连接。') : t('正在连接云电脑')}</span>}
+      {!connected && <span className="pa-screen-status" role="status"><LoaderCircle className="pa-spin" />{retrying ? t('连接中断，正在重连') : t('正在连接')}</span>}
     </div>
     {controlling && <textarea ref={input} className="pa-screen-input" aria-label={t('向云电脑输入')} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
       onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={releaseHeld}

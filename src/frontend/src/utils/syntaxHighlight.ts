@@ -1,7 +1,7 @@
-import highlighter, { requestLanguage } from './syntaxHighlighting';
+import highlighter, { ensureLanguage, requestLanguage } from './syntaxHighlighting';
 
-/** Share the common/full grammar registry with React code views and exports. */
-export async function ensureHighlighter(): Promise<void> { await import('highlight.js'); }
+/** Share the grammar registry with React code views and exports. Without a language, loads every grammar. */
+export async function ensureHighlighter(language?: string): Promise<void> { await ensureLanguage(language); }
 
 export function highlightSyntax(code: string, language?: string): string {
   if (language) requestLanguage(language);
@@ -22,7 +22,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('hugagent-code'
         const language = code?.className.match(/(?:^|\s)language-(\S+)/)?.[1];
         if (!code || !language) return;
         const text = code.textContent ?? '';
-        void ensureHighlighter().then(() => {
+        void ensureHighlighter(language).then(() => {
           if (this.isConnected && this.contains(code) && code.textContent === text) {
             code.innerHTML = highlightSyntax(text, language);
           }

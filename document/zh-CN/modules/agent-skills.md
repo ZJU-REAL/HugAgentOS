@@ -178,7 +178,7 @@
       DELETE /v1/marketplace/submissions/{id}   以哨兵文件 _required_secrets.json 随快照保存
                     │
                     ▼
-管理员 GET  /v1/admin/marketplace/submissions          （/admin 审核台）
+管理员 GET  /v1/admin/marketplace/submissions          （/config 审核台）
       POST /v1/admin/marketplace/submissions/{id}/approve  → source=community 上架，全员可装
       POST /v1/admin/marketplace/submissions/{id}/reject   → 驳回；驳回已通过的申请即下架
 ```
@@ -187,7 +187,7 @@
 
 ### 市场可见范围（商业版 EE）
 
-技能市场、插件市场、子智能体市场的条目支持按可见范围投放：默认 `public`（全员可见），管理员可在 `/admin` 各市场管理界面把单个条目设为 `scoped`（指定范围可见），并按**角色 / 团队 / 人员**三类主体勾选白名单——命中任意主体即可见（并集）。可见范围只影响市场的浏览与安装（列表、详情、安装接口同一套过滤），不追溯已安装实例；管理员恒可见。
+技能市场、插件市场、子智能体市场的条目支持按可见范围投放：默认 `public`（全员可见），管理员可在 `/config` 各市场管理界面把单个条目设为 `scoped`（指定范围可见），并按**角色 / 团队 / 人员**三类主体勾选白名单——命中任意主体即可见（并集）。可见范围只影响市场的浏览与安装（列表、详情、安装接口同一套过滤），不追溯已安装实例；管理员恒可见。
 
 ```
 管理员 GET/PUT /v1/admin/marketplace/skills/{slug}/visibility          （技能市场）
@@ -200,7 +200,7 @@
 
 ## 管理员技能管理
 
-`/admin` 管理台的技能管理对应 `api/routes/v1/admin_skills.py`（前缀 `/v1/admin/skills`），覆盖全生命周期：
+`/config` 管理台的技能管理对应 `api/routes/v1/admin_skills.py`（前缀 `/v1/admin/skills`），覆盖全生命周期：
 
 - **创建/编辑**：手写 SKILL.md（`POST /`、`PUT /{id}`），或 **zip 上传**整个技能包（`POST /upload`，自动识别目录前缀、二进制文件 base64 入库，上限 200MB）；
 - **文件级管理**：`GET/PUT/DELETE /{id}/files/{filename}` 在线编辑技能附属文件；
@@ -218,7 +218,7 @@
   → core/llm/skill_distiller.py
      轨迹预检 → LLM 严格 JSON 蒸馏（模型角色 skill_distiller，回退 main_agent）
      → decision = new_skill / patch → 写 admin_skill_drafts（含成本记录）
-  → 管理员在 /admin 审核草稿（api/routes/v1/admin_skill_drafts.py）
+  → 管理员在 /config 审核草稿（api/routes/v1/admin_skill_drafts.py）
      approve → 转正为 AdminSkill；reject / delete；可手动触发 trigger-daily-scan
 ```
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { usePageConfigStore } from '../stores/pageConfigStore';
 import type { PageConfig } from '../utils/pageConfigDefaults';
 import { t } from '../i18n';
+import { usePolling } from './usePolling';
 
 const POLL_INTERVAL_MS = 15_000;
 const BROADCAST_CHANNEL_NAME = 'jx_page_config';
@@ -58,34 +59,19 @@ export function usePageConfigAll(): PageConfig {
 }
 
 /**
- * Call once in the root component. Startup fetch + 15s polling + visibilitychange + BroadcastChannel cross-tab sync.
+ * Call once in the root component. Startup fetch + 15s polling (paused while hidden) + BroadcastChannel cross-tab sync.
  */
 export function usePageConfigPolling(): void {
+  // Version checks pause while the tab is hidden and run once when it becomes visible again.
+  usePolling(async () => {
+    const state = usePageConfigStore.getState();
+    const latest = await state.fetchVersion();
+    if (latest && latest !== state.getVersionKey()) await state.fetchConfig();
+  }, { interval: POLL_INTERVAL_MS });
+
   useEffect(() => {
-    const store = usePageConfigStore.getState();
-
     // main.tsx fetched the config before mounting; fetch here only if that did not land (timeout or error).
-    if (!store.loaded) void store.fetchConfig();
-
-    let cancelled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
-
-    const checkVersion = async () => {
-      if (cancelled) return;
-      const state = usePageConfigStore.getState();
-      const latest = await state.fetchVersion();
-      if (cancelled) return;
-      if (latest && latest !== state.getVersionKey()) {
-        await state.fetchConfig();
-      }
-    };
-
-    timer = setInterval(checkVersion, POLL_INTERVAL_MS);
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') void checkVersion();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    if (!usePageConfigStore.getState().loaded) void usePageConfigStore.getState().fetchConfig();
 
     // Cross-tab: broadcast on admin save, other tabs fetch immediately
     let channel: BroadcastChannel | null = null;
@@ -101,9 +87,6 @@ export function usePageConfigPolling(): void {
     }
 
     return () => {
-      cancelled = true;
-      if (timer) clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
       if (channel) {
         channel.close();
       }

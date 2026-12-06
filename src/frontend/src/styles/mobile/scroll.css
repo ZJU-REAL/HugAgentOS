@@ -8,27 +8,6 @@
    ══════════════════════════════════════════ */
 
 @media (max-width: 960px) {
-  .jx-mk-grid,
-  .jx-mk-detail,
-  .jx-kbChunkPreviewList {
-    max-height: none;
-    overflow: visible;
-  }
-
-  .jx-mk-detail {
-    padding-right: 0;
-  }
-
-  .pa-settings-modal .ant-modal-body {
-    max-height: none;
-    overflow: visible;
-    margin-right: 0;
-    padding-right: 0;
-  }
-
-  .jx-mcp-marketGrid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 
   .jx-continuousLoadSentinel {
     height: 1px;

@@ -4,6 +4,8 @@ import { build } from 'esbuild';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright';
+/** Document start / end: macOS editors use ⌘↑ / ⌘↓ where others use Ctrl+Home / End. */
+const DOC_END = process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End';
 const output = resolve('node_modules/.tmp/composer-scroll-browser');
 await mkdir(output, { recursive: true });
 await build({
@@ -37,7 +39,9 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  // Same as the Vite build's dedupe: the linked chat SDK must not bring its own React.
+  alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
+  outdir:output,entryNames:'fixture', bundle:true,splitting:true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
 });
@@ -53,7 +57,7 @@ try {
   await page.route(origin + '/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/fixture.css') return route.fulfill({ contentType: 'text/css', body: await readFile(resolve(output, 'fixture.css')) });
-    if (path === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, 'fixture.js')) });
+    if (/^\/[\w-]+\.js$/.test(path)) return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, path.slice(1))) });
     if (path.startsWith('/api')) return route.fulfill({ json: { code: 20000, data: { items: [] } } });
     return route.fulfill({ contentType: 'text/html', body: '<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>' });
   });
@@ -119,7 +123,7 @@ try {
   await page.evaluate(() => window.smoke.empty());
   await page.locator('.jx-homeInput').waitFor();
   assert.notEqual(await page.locator('main').evaluate(el => getComputedStyle(el).overflowY), 'hidden', 'Welcome keeps its scroll owner');
-  await editor.press('Control+End');
+  await editor.press(DOC_END);
   await editor.press('Shift+Enter');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.ok(await editor.evaluate(el => { const line = el.querySelector('.ProseMirror-trailingBreak').getBoundingClientRect(); const box = el.getBoundingClientRect(); return line.top >= box.top - 1 && line.bottom <= box.bottom + 1; }), 'Welcome Shift+Enter remains visible');

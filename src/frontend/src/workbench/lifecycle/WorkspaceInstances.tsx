@@ -1,4 +1,3 @@
-import {Modal} from 'antd';
 import {DiagnosticFailure} from '../DiagnosticFailure';
 import {workspaceFailureCode} from '../workspaceFailureCode';
 import {Component,useEffect,useMemo,type ReactNode} from 'react';
@@ -7,6 +6,7 @@ import {HostNotice} from '../ui';
 import '../workspace.css';
 import {createStateExtension,type StateExtension} from '../stateExtension';
 import {InstancePool,instanceKey,type ApplicationInstance,type InstanceIdentity} from './instancePool';
+import { confirmAction } from '../../components/ui';
 
 export interface ActiveApplication {
  identity:InstanceIdentity; keepAlive?:boolean; stateSchemaVersion?:string; moduleId?:string;
@@ -26,9 +26,8 @@ interface Props<T> {
  register?:(instance:ApplicationInstance<T>,revoke:()=>void)=>()=>void;
 }
 function confirmDiscard(){
- return new Promise<boolean>(resolve=>Modal.confirm({
-  title:t('此页面有未保存内容。是否放弃更改并离开？'),okText:t('放弃更改'),cancelText:t('留在此页'),
-  okButtonProps:{danger:true},onOk:()=>resolve(true),onCancel:()=>resolve(false),
+ return new Promise<boolean>(resolve=>confirmAction({
+  title:t('放弃未保存的更改？'),content:t('离开后更改将丢失。'),okText:t('放弃'),cancelText:t('留在此页'),okButtonProps:{danger:true},onOk:()=>resolve(true),onCancel:()=>resolve(false),
  }));
 }
 export function WorkspaceInstances<T>(props:Props<T>){

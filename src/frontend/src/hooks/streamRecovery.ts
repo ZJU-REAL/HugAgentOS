@@ -1,4 +1,4 @@
-import { message } from 'antd';
+import { recordTurnFailure } from './turnFailure';
 import { t } from '../i18n';
 import { cancelChatRun, followChatRun, getActiveChatRun, getLoop } from '../api';
 import { processPlanExecuteStream, processPlanGenerateStream } from './usePlanMode';
@@ -42,7 +42,7 @@ export function createStreamRecovery(ctx: Pick<StreamingContext, 'abortControlle
     store.clearActiveRun(chatId);
     if (runStatus === 'failed' && !ctx.interruptedNoticeShownRef.current.has(chatId)) {
       ctx.interruptedNoticeShownRef.current.add(chatId);
-      message.warning(t('上次会话因服务端重启未完成，请重新发起'));
+      recordTurnFailure(chatId, t('服务重启，没有做完'));
     }
   }
 

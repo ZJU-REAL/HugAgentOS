@@ -11,7 +11,7 @@ import {createRoot} from 'react-dom/client';
 import {MemoryRouter} from 'react-router';
 import {ChatSidebarItem} from './src/components/sidebar/ChatSidebarItem';
 import {PersonalAgentSidebarEntry,usePersonalAgentNotifications} from './src/personalAgentEdition';
-import {PersonalTaskDialog} from './src/components/personal-agent/tasks/PersonalTaskDialog';
+import {TaskCanvas} from './src/components/personal-agent/tasks/TaskCanvas';
 import {useChatResultRead} from './src/hooks/useChatResultRead';
 import {usePersonalResultRead} from './src/components/personal-agent/conversation/usePersonalResultRead';
 import {useTaskNotificationStore} from './src/stores/taskNotificationStore';
@@ -19,8 +19,8 @@ import {useChatStore} from './src/stores/chatStore';
 import {useUIStore} from './src/stores/uiStore';
 import {useAuthStore} from './src/stores/authStore';
 import './src/styles/variables.css';
-import './src/styles/sidebar-history.css';
-import './src/styles/task-status.css';
+import './src/styles/ui.css';
+import './src/styles/sidebar.css';
 const tasks=[['a','分析报告','running'],['b','企业名录','completed'],['c','发送邮件','waiting'],['d','导入数据','failed']];
 const chats=tasks.map(([id,title])=>({id,title,createdAt:1,updatedAt:1,messages:[]}));
 const projectChats=[...chats.map(c=>({...c,projectId:'project-status'})),{id:'idle',title:'已读会话',createdAt:1,updatedAt:1,messages:[]}];
@@ -47,20 +47,18 @@ function Fixture(){
  return <main><nav id='ordinary'>{chats.map(item=><ChatSidebarItem key={item.id} item={item} groupItems={chats} scopeKey='history' dragScopeRef={{current:null}} actions={actions} active={selected===item.id}/>)}</nav>
  <nav id='project' className='jx-projectGroup'><div className='jx-projectRow'><span className='jx-projectRowIcon'/><span className='jx-projectRowName'>测试项目</span></div><div className='jx-projectChatList'>{projectChats.map(item=><ChatSidebarItem key={item.id} item={item} groupItems={projectChats} scopeKey='project:project-status' dragScopeRef={{current:null}} actions={actions} active={selected===item.id}/>)}</div></nav>
  <nav id='personal'><PersonalAgentSidebarEntry onOpen={()=>open('personal')}/></nav>
- <Reader selected={selected}/><button id='open-dialog' onClick={()=>{useTaskNotificationStore.getState().observe([{key:'personal:dialogtask',id:'dialogtask:current-run',status:'completed',startedAt:0,updatedAt:2}]);setDialog(true)}}>Open task</button>{dialog&&<PersonalTaskDialog task={{id:'dialogtask',status:'completed',goal:'Result identity test',run_id:'current-run'}} onClose={()=>setDialog(false)} onChange={async()=>{}}/>}</main>;
+ <Reader selected={selected}/><button id='open-dialog' onClick={()=>{useTaskNotificationStore.getState().observe([{key:'personal:dialogtask',id:'dialogtask:current-run',status:'completed',startedAt:0,updatedAt:2}]);setDialog(true)}}>Open task</button>{dialog&&<div style={{height:400}}><TaskCanvas opened={{id:'dialogtask',status:'completed',goal:'Result identity test',run_id:'current-run'}}/></div>}<button id='close-dialog' onClick={()=>setDialog(false)}>Close task</button></main>;
 }
 createRoot(document.getElementById('root')).render(<MemoryRouter><Fixture/></MemoryRouter>);
 `;
 const output=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,
-  format:'esm',jsx:'automatic',outfile:'fixture.js',define:{'import.meta.env':'{}'},
+  format:'esm',jsx:'automatic',splitting:true,entryNames:'fixture',outdir:'out',define:{'import.meta.env':'{}'},
   plugins:[{name:'dialog-message-renderer',setup(build){build.onResolve({filter:/\/chat\/MessageBody$/},()=>({path:'MessageBody',namespace:'test-renderer'}));build.onLoad({filter:/.*/,namespace:'test-renderer'},()=>({contents:"import React from 'react';export function MessageBody({m}){return React.createElement('div',null,m.content)}",resolveDir:process.cwd()}));}}],
   loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-const js=output.outputFiles.find(f=>f.path.endsWith('.js')).text;
-const css=output.outputFiles.find(f=>f.path.endsWith('.css')).text;
 let personalRunning=true,threadFinal=false;
 const server=createServer((req,res)=>{
- if(req.url==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js);return;}
- if(req.url==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css);return;}
+ const asset=/\.(js|css)$/.test(req.url)&&output.outputFiles.find(f=>f.path.endsWith('/out'+req.url));
+ if(asset){res.setHeader('Content-Type',req.url.endsWith('.js')?'text/javascript':'text/css');res.end(asset.text);return;}
  if(req.url.startsWith('/api/')){
    let data={config:{name:'Personal Agent'}};
    if(req.url.includes('/work-items/dialogtask/conversation')){
@@ -89,13 +87,9 @@ try{
  assert.equal(await page.locator('#ordinary [data-task-status="waiting"]').count(),1,'approval outranks running');
  for(const status of ['running','completed','waiting','failed']){
    const dot=page.locator('#ordinary [data-task-status="'+status+'"]');
-   assert.equal(await dot.getAttribute('data-task-unread'),'true');
-   assert.equal(await dot.evaluate(el=>getComputedStyle(el).animationName),status==='running'?'none':'jx-taskBreathe');
-   const ordinaryBounds=await dot.evaluate(el=>({mark:el.getBoundingClientRect().left,title:el.parentElement.querySelector('.jx-historyTitle').getBoundingClientRect().right}));
-   assert.ok(ordinaryBounds.mark>=ordinaryBounds.title,'default project status stays to the right');
-   const projectDot=page.locator('#project [data-task-status="'+status+'"]');
-   const projectBounds=await projectDot.evaluate(el=>({mark:el.getBoundingClientRect().right,title:el.closest('.jx-historyMain').querySelector('.jx-historyTitle').getBoundingClientRect().left}));
-   assert.ok(projectBounds.mark<projectBounds.title,'project status uses the left indentation');
+   const ordinaryBounds=await dot.evaluate(el=>({mark:el.getBoundingClientRect().left,title:el.closest('.jx-historyItem').querySelector('.jx-historyTitle').getBoundingClientRect().right}));
+   assert.ok(ordinaryBounds.mark>=ordinaryBounds.title,'status closes the row');
+   assert.equal(await page.locator('#project [data-task-status="'+status+'"]').count(),1,'project rows carry the same status');
  }
  // Backend waiting verdicts can outlive the interactive request after a restart.
  await page.evaluate(()=>window.ui.setState({pendingConfirm:{}}));
@@ -113,14 +107,14 @@ try{
  assert.ok(projectTitles.every(left=>Math.abs(left-projectTitles[0])<1),'idle, running and unread project titles remain aligned');
  const spinner=page.locator('#ordinary [data-task-status="running"]');
  assert.equal(await spinner.locator('circle').count(),2,'running shows a track and arc');
- assert.equal(await spinner.locator('.jx-taskSpinnerMotion').evaluate(el=>getComputedStyle(el).animationDuration),'1.5s');
- assert.equal(await page.locator('#ordinary [data-task-status="completed"]').evaluate(el=>getComputedStyle(el).backgroundColor),await page.locator('#ordinary').evaluate(el=>{const probe=document.createElement('span');probe.style.color='var(--color-primary)';el.append(probe);const color=getComputedStyle(probe).color;probe.remove();return color;}),'unread completion uses the primary blue');
- await page.locator('#personal .jx-personalUnread').waitFor();assert.equal(await page.locator('#personal .jx-personalUnread').innerText(),'3');
- assert.equal(await page.locator('#personal .jx-taskStatus').count(),1,'unread messages light the entry');
+ assert.equal(await spinner.locator('svg').evaluate(el=>getComputedStyle(el).animationDuration),'1.5s');
+ assert.equal(await page.locator('#ordinary [data-task-status="completed"]').evaluate(el=>getComputedStyle(el,'::before').backgroundColor),await page.locator('#ordinary').evaluate(el=>{const probe=document.createElement('span');probe.style.color='var(--color-primary)';el.append(probe);const color=getComputedStyle(probe).color;probe.remove();return color;}),'unread completion uses the primary blue');
+ await page.locator('#personal .jx-navCount').waitFor();assert.equal(await page.locator('#personal .jx-navCount').innerText(),'3');
+ assert.equal(await page.locator('#personal .jx-navCount').count(),1,'unread messages light the entry');
  assert.equal(await page.locator('#personal [data-task-status]').count(),0,'task progress does not light the entry');
  await page.screenshot({path:resolve(evidence,'light-four-states.png'),fullPage:true});
  await row('completed').click();await page.waitForTimeout(100);
- assert.equal(await page.locator('#ordinary [data-task-status="completed"]').getAttribute('data-task-unread'),'true','opening a scrolled-away result does not mark it read');
+ assert.equal(await page.locator('#ordinary [data-task-status="completed"]').count(),1,'opening a scrolled-away result does not mark it read');
  await page.getByTestId('reader').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
  await page.waitForFunction(()=>!document.querySelector('#ordinary [data-task-status="completed"]'));
  assert.equal(await page.locator('#ordinary .anticon-check').count(),0,'read completion leaves no check icon');
@@ -130,22 +124,22 @@ try{
  await page.evaluate(()=>window.reminders.getState().observe([{key:'chat:d',id:'run-d',messageId:'msg-d',status:'failed',startedAt:1,updatedAt:2}]));
  assert.equal(await page.locator('#ordinary [data-task-status="failed"]').count(),0,'polling does not restore a dismissed failure');
  await page.evaluate(()=>window.reminders.getState().observe([{key:'chat:d',id:'retry-d',messageId:'retry-msg-d',status:'failed',startedAt:3,updatedAt:4}]));
- await page.locator('#ordinary [data-task-status="failed"]').waitFor();
- assert.equal(await page.locator('#ordinary [data-task-status="failed"]').getAttribute('data-task-unread'),'true','a later failed run shows a new reminder');
+ await page.mouse.move(900,700); await page.locator('#ordinary [data-task-status="failed"]').waitFor();
+ assert.equal(await page.locator('#ordinary [data-task-status="failed"]').count(),1,'a later failed run shows a new reminder');
  await page.locator('#personal button').click();await page.getByTestId('reader').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
- await page.waitForFunction(()=>!document.querySelector('#personal .jx-personalUnread'));
- assert.equal(await page.locator('#personal .jx-taskStatus').count(),0,'reading every message turns the lamp off while a task still runs');
+ await page.waitForFunction(()=>!document.querySelector('#personal .jx-navCount'));
+ assert.equal(await page.locator('#personal .jx-navCount').count(),0,'reading every message turns the lamp off while a task still runs');
  personalRunning=false;await page.evaluate(()=>window.dispatchEvent(new Event('hugagent:personal-agent-updated')));
- await page.locator('#personal .jx-taskStatus').waitFor();
- assert.equal(await page.locator('#personal .jx-personalUnread').innerText(),'1','completion after reading creates a new unread reminder');
+ await page.locator('#personal .jx-navCount').waitFor();
+ assert.equal(await page.locator('#personal .jx-navCount').innerText(),'1','completion after reading creates a new unread reminder');
  await page.locator('#open-dialog').click();
  await page.getByText('Earlier progress',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>window.reminders.getState().notices['personal:dialogtask'].seen),false,'old progress in a task dialog cannot acknowledge a new completion');
- threadFinal=true;await page.getByText('Final result',{exact:true}).waitFor();
+ threadFinal=true;await page.locator('#close-dialog').click();await page.locator('#open-dialog').click();await page.getByText('Final result',{exact:true}).waitFor();
  await page.waitForFunction(()=>window.reminders.getState().notices['personal:dialogtask'].seen);
- await page.locator('.ant-modal-close').click();
+ await page.locator('#close-dialog').click();
  await page.emulateMedia({reducedMotion:'reduce'});
- assert.equal(await spinner.locator('.jx-taskSpinnerMotion').evaluate(el=>getComputedStyle(el).animationName),'jx-taskSpin','reduced motion retains the working indicator');
+ assert.equal(await spinner.locator('svg').evaluate(el=>getComputedStyle(el).animationName),'jx-taskSpin','reduced motion retains the working indicator');
  for(const status of ['waiting','failed']){
    const motion=await page.locator('#ordinary [data-task-status="'+status+'"]').evaluate(el=>el.getAnimations().map(a=>a.effect.getKeyframes()));
    assert.ok(motion.every(frames=>frames.every(f=>!f.transform||f.transform==='scale(1)')),'reduced motion keeps static state');
@@ -154,10 +148,10 @@ try{
  await page.evaluate(()=>document.documentElement.dataset.theme='dark');
  await page.screenshot({path:resolve(evidence,'dark-read-and-new-completion.png'),fullPage:true});
  await page.setViewportSize({width:360,height:820});
- assert.ok(await page.locator('#personal .jx-taskStatus').isVisible(),'the Personal Agent entry keeps its lamp at narrow width');
+ assert.ok(await page.locator('#personal .jx-navCount').isVisible(),'the Personal Agent entry keeps its lamp at narrow width');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'narrow preview fits');
  const other=await page.context().newPage();await other.goto('http://127.0.0.1:'+server.address().port);
- await other.locator('#personal .jx-personalUnread').waitFor();
+ await other.locator('#personal .jx-navCount').waitFor();
  await page.evaluate(()=>{const store=window.reminders.getState();store.observe([{key:'chat:a',id:'new-a',status:'completed',startedAt:5,updatedAt:6,messageId:'new-message'}]);});
  await other.waitForFunction(()=>window.reminders.getState().notices['chat:a']?.id==='new-a');
  await page.evaluate(()=>window.reminders.getState().markSeen('chat:a','new-a'));

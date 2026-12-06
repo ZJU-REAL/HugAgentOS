@@ -1,45 +1,14 @@
-/* ══ In-pane find bar ══ */
-.jx-canvasFind {
-  position: absolute;
-  right: 16px;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px 4px 12px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-bg-elevated) 86%, transparent);
-  backdrop-filter: blur(20px);
-  box-shadow: var(--shadow-dropdown);
-}
-.jx-canvasFind-input {
-  width: 160px;
-  height: 28px;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--color-text);
-  font-size: 13px;
-}
-.jx-canvasFind-input::placeholder { color: var(--color-text-tertiary); }
-.jx-canvasFind-count {
-  min-width: 48px;
-  text-align: right;
-  font-size: 12px;
-  font-family: var(--font-family-number);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-}
-.jx-canvasFind .jx-canvas-actionBtn:disabled { opacity: .4; cursor: default; }
+/* 查找时这一条代替工具条；结果列表浮在右上角 */
+.jx-canvas-dock:has(>.jx-canvasFind)>.jx-dock:not(.jx-canvasFind){display:none;}
+.jx-canvasFind{gap:2px;}
+.jx-canvasFind>svg{margin:0 8px 0 10px;color:var(--color-text-secondary);}
+.jx-canvasFind-input{width:150px;min-width:0;flex:0 1 auto;height:28px;padding:0;border:0;outline:none;background:none;color:var(--color-text);font:inherit;font-size:14px;}
+.jx-canvasFind-input::placeholder{color:var(--color-text-tertiary);}
+.jx-canvasFind-count{flex:none;padding:0 8px;font-size:14px;font-variant-numeric:tabular-nums;color:var(--color-text-tertiary);}
 
-/* Match painting (CSS Custom Highlight API); one name pair per split pane. */
+/* 匹配位置（CSS Custom Highlight API），左右分屏各一组 */
 ::highlight(jx-canvas-find-primary),
-::highlight(jx-canvas-find-secondary) {
-  background-color: color-mix(in srgb, var(--color-warning) 25%, transparent);
-}
+::highlight(jx-canvas-find-secondary){background-color:color-mix(in srgb,var(--color-text) 12%,transparent);}
+/* 半透明：PDF 页面上高亮在字形之上 */
 ::highlight(jx-canvas-find-primary-current),
-::highlight(jx-canvas-find-secondary-current) {
-  /* Stays translucent: on PDF pages the highlight sits above the drawn glyphs. */
-  background-color: color-mix(in srgb, var(--color-warning) 50%, transparent);
-}
+::highlight(jx-canvas-find-secondary-current){background-color:color-mix(in srgb,var(--color-primary) 32%,transparent);}

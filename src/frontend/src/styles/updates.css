@@ -1,0 +1,10 @@
+.jx-updateFilters{display:flex;flex-wrap:wrap;gap:8px;}
+.jx-updateFilters .ant-btn.is-on{background:var(--color-fill);border-color:var(--color-fill);}
+.jx-updates>ol{margin:0;padding:0;list-style:none;}
+.jx-updates>ol>li{display:flex;gap:16px;padding-bottom:26px;line-height:22px;}
+.jx-updates time{flex:0 0 72px;color:var(--color-text-tertiary);}
+.jx-updates time>small{display:block;font-size:12px;}
+.jx-updates li>div{flex:1;min-width:0;}
+.jx-updates h2{display:flex;flex-wrap:wrap;gap:0 10px;margin:0 0 4px;font-size:15px;line-height:22px;font-weight:500;}
+.jx-updates h2>small{font-size:13px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-updates p{margin:0;color:var(--color-text-secondary);}

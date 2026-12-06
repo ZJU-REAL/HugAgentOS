@@ -45,5 +45,5 @@ export function workSummary(tasks: PersonalTask[], attention: PersonalAttention 
   if (running.length === 1) return t('正在处理：{title}', { title: taskTitle(running[0]) });
   if (running.length > 1) return t('正在处理 {count} 件事', { count: running.length });
   const count = attentionCount(tasks, attention, now);
-  return count ? t('有 {count} 件事等你处理', { count }) : '';
+  return count ? t('{count} 件事项待处理', { count }) : '';
 }

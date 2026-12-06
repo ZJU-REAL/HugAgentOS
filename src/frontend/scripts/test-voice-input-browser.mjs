@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {chromium} from 'playwright';
 const output=resolve('node_modules/.tmp/voice-input-browser');
 await mkdir(output,{recursive:true});
-await build({entryPoints:['scripts/voice-browser-fixture.tsx'],outfile:resolve(output,'fixture.js'),bundle:true,alias:{'@hugagent/workbench-protocol':resolve('../../packages/workbench-protocol/dist/index.js')},format:'esm',jsx:'automatic',define:{'import.meta.env':'{}'},loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},
+await build({entryPoints:['scripts/voice-browser-fixture.tsx'],outdir:output,entryNames:'fixture',bundle:true,splitting:true,alias:{'@hugagent/workbench-protocol':resolve('../../packages/workbench-protocol/dist/index.js')},format:'esm',jsx:'automatic',define:{'import.meta.env':'{}'},loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},
  plugins:[{name:'worklet-url',setup(b){b.onResolve({filter:/\?url$/},()=>({path:'worklet',namespace:'voice'}));b.onLoad({filter:/.*/,namespace:'voice'},()=>({contents:'export default "/capture.worklet.js"',loader:'js'}));}}]});
 // Chromium synthetic device. This fixture never opens a physical microphone.
 const server=createServer(async(req,res)=>{
@@ -17,7 +17,7 @@ const server=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin=`http://127.0.0.1:${server.address().port}`;
-const browser=await chromium.launch({headless:true,args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream',...(process.env.VOICE_TEST_AUDIO_FILE ? [`--use-file-for-fake-audio-capture=${process.env.VOICE_TEST_AUDIO_FILE}`] : [])]});
+const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM ? {executablePath:process.env.PLAYWRIGHT_CHROMIUM} : {}),args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream',...(process.env.VOICE_TEST_AUDIO_FILE ? [`--use-file-for-fake-audio-capture=${process.env.VOICE_TEST_AUDIO_FILE}`] : [])]});
 const page=await browser.newPage({viewport:{width:1100,height:700}});
 const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',msg=>{if(msg.type()==='error')console.log('browser:',msg.text());});
 const createdModels=[];let voiceGrant;
@@ -26,7 +26,7 @@ let permitted=true;
 let configured=false,fail=false,invalidAudio=false,requests=0,delayed=false,release;
 await page.route(`${origin}/**`,async route=>{
  const path=new URL(route.request().url()).pathname;
- if(path==='/fixture.js'||path==='/fixture.css')return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(resolve(output,path.slice(1)))});
+ if(path!=='/capture.worklet.js'&&/^\/[\w-]+\.(js|css)$/.test(path))return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(resolve(output,path.slice(1)))});
  if(path==='/capture.worklet.js')return route.fulfill({contentType:'text/javascript',body:await readFile('src/components/voice/capture.worklet.js')});
  if(path.endsWith('/models/provider-schemas'))return route.fulfill({json:{code:0,data:[
   {id:'openai_compatible',label:'OpenAI 兼容',engine:'openai',supports_types:['chat','embedding','reranker','audio'],fields:[]},
@@ -36,8 +36,8 @@ await page.route(`${origin}/**`,async route=>{
   if(route.request().method()==='POST') {const model=route.request().postDataJSON();createdModels.push(model);return route.fulfill({json:{code:0,data:{...model,provider_id:'test-audio'}}});}
   return route.fulfill({json:{code:0,data:[]}});
  }
- if(path.endsWith('/config/users/owner/voice-permission')){voiceGrant=route.request().postDataJSON().can_use_voice;return route.fulfill({json:{code:0,data:{user_id:'owner',can_use_voice:voiceGrant}}});}
- if(path.endsWith('/config/users'))return route.fulfill({json:{code:0,data:{items:[{user_id:'owner',username:'owner',teams:[],roles:[],status:'active',auth_source:'local',can_use_voice:false,permission_overrides:{},team_permissions:{},role_permissions:{}}]}}});
+ if(path.endsWith('/config/users/owner/permissions/can_use_voice')){voiceGrant=route.request().postDataJSON().value;return route.fulfill({json:{code:0,data:{user_id:'owner',can_use_voice:voiceGrant}}});}
+ if(path.endsWith('/config/users'))return route.fulfill({json:{code:0,data:{items:[{user_id:'owner',username:'owner',teams:[],roles:[],status:'active',auth_source:'local',can_use_voice:voiceGrant===true,permission_overrides:voiceGrant===undefined?{}:{can_use_voice:voiceGrant},inherited_permissions:{},team_permissions:{},role_permissions:{}}]}}});
  if(path.endsWith('/config/teams')||path.endsWith('/config/roles'))return route.fulfill({json:{code:0,data:{items:[]}}});
  if(path.endsWith('/models/roles'))return route.fulfill({json:{code:0,data:[{role_key:'audio_transcription',label:'语音转文字',required_type:'audio',provider_id:null}]}});
  if(path.endsWith('/audio/status'))return route.fulfill({json:{code:0,data:{allowed:permitted,configured:permitted && configured,max_seconds:120}}});
@@ -95,7 +95,7 @@ try{
  await page.evaluate(()=>{window.denyMic=false;});await page.getByRole('button',{name:'重试',exact:true}).click();await finish().waitFor();await page.waitForTimeout(400);await page.getByRole('button',{name:'取消录音'}).click();await stopped();
  fail=true;await mic().click();await finish().waitFor();await page.waitForTimeout(400);await finish().click();await page.getByRole('alert').waitFor();await stopped();fail=false;
  await page.getByRole('button',{name:'重试',exact:true}).click();await mic().waitFor();assert.match(await page.evaluate(()=>window.voiceTest.text()),/语音文字/);
- delayed=true;await mic().click();await finish().waitFor();await page.waitForTimeout(400);await finish().click();await page.getByRole('status').filter({hasText:'正在转成文字'}).waitFor();
+ delayed=true;await mic().click();await finish().waitFor();await page.waitForTimeout(400);await finish().click();await page.getByRole('status').filter({hasText:'正在转写'}).waitFor();
  await page.evaluate(()=>window.voiceTest.set('用户新的输入'));while(!release)await page.waitForTimeout(10);release();release=undefined;delayed=false;
  await page.getByRole('textbox',{name:'转写结果'}).waitFor();assert.equal(await page.evaluate(()=>window.voiceTest.text()),'用户新的输入');
  await page.getByRole('button',{name:'插入文字',exact:true}).click();await mic().waitFor();assert.match(await page.evaluate(()=>window.voiceTest.text()),/语音文字/);
@@ -112,34 +112,38 @@ try{
  permitted=true;await page.evaluate(()=>window.voiceTest.permission(true));
  // Both management surfaces expose audio and recover when switching back to chat.
  await page.setViewportSize({width:1100,height:800});
- for(const path of ['/model-settings','/model-admin']){
-  await page.goto(origin+path);await page.getByRole('button',{name:/添加模型/}).click();
-  const purpose=page.getByLabel(path==='/model-settings'?'用途':'模型类型',{exact:true});
-  await purpose.click();await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('语音模型',{exact:true}).waitFor({state:'attached'});await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
-  await page.getByText('音频模型用于语音转文字；服务未部署时可留空地址。部署后填写兼容接口的 Base URL，并分配给「语音转文字」角色。',{exact:true}).waitFor();
-  await page.getByLabel('厂商 / 协议',{exact:true}).click();
-  assert.equal(await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('Anthropic 原生',{exact:true}).count(),0);
-  await page.keyboard.press('Escape');await purpose.click();await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
-  await page.getByLabel('厂商 / 协议',{exact:true}).click();await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('Anthropic 原生',{exact:true}).waitFor();
-  assert.equal(await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('音频转写（OpenAI 兼容）',{exact:true}).count(),0);
-  await page.keyboard.press('Escape');
-  await purpose.click();await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
-  await page.getByLabel('显示名称',{exact:true}).fill('本机语音模型');
-  await page.getByLabel(path==='/model-settings'?'模型名':'模型名称',{exact:true}).fill('Qwen3-ASR-0.6B');
-  await page.screenshot({path:resolve(output,path.slice(1)+'.png')});
-  await page.getByRole('button',{name:path==='/model-settings'?'OK':/保\s*存/}).click();
-  await page.getByRole('dialog').waitFor({state:'hidden'});
-  assert.equal(createdModels.at(-1).provider_type,'audio');assert.equal(createdModels.at(-1).base_url,'');
-  assert.equal(createdModels.at(-1).provider,'audio_compatible');
- }
+ await page.goto(origin+'/model-settings');await page.getByRole('button',{name:/添加模型/}).click();
+ await page.getByLabel('用途',{exact:true}).click();
+ await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText('语音',{exact:true}).click();
+ await page.getByLabel('模型',{exact:true}).fill('Qwen3-ASR-0.6B');
+ await page.getByRole('button',{name:'测试并添加'}).click();
+ await page.getByRole('button',{name:/添加模型/}).waitFor();
+ assert.deepEqual([createdModels.at(-1).provider_type,createdModels.at(-1).base_url,createdModels.at(-1).provider],['audio','','audio_compatible']);
+ await page.goto(origin+'/model-admin');
+ const typeSelect=page.getByLabel('类型',{exact:true}),vendorSelect=page.getByLabel('厂商',{exact:true});
+ const option=name=>page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').getByText(name,{exact:true});
+ const chooseType=async name=>{await typeSelect.click();await option(name).click();await option(name).waitFor({state:'hidden'});};
+ await page.getByRole('button',{name:'OpenAI 兼容',exact:true}).click();
+ await chooseType('语音');await vendorSelect.click();await option('音频转写（OpenAI 兼容）').last().waitFor();
+ assert.equal(await option('Anthropic 原生').count(),0,'speech models only offer speech vendors');
+ await page.keyboard.press('Escape');await chooseType('对话');await vendorSelect.click();await option('Anthropic 原生').waitFor();
+ assert.equal(await option('音频转写（OpenAI 兼容）').count(),0,'chat models never offer speech vendors');
+ await page.keyboard.press('Escape');await chooseType('语音');
+ await page.getByLabel('名称',{exact:true}).fill('本机语音模型');
+ await page.getByLabel('模型',{exact:true}).fill('Qwen3-ASR-0.6B');
+ await page.screenshot({path:resolve(output,'model-admin.png')});
+ const modelsBefore=createdModels.length;
+ await page.getByRole('button',{name:'测试并添加'}).click();
+ while(createdModels.length===modelsBefore)await page.waitForTimeout(20);
+ assert.deepEqual([createdModels.at(-1).provider_type,createdModels.at(-1).base_url,createdModels.at(-1).provider],['audio','','audio_compatible']);
 
  await page.goto(origin+'/user-permissions');
- await page.getByText('配置',{exact:true}).click();
- const voiceRow=page.locator('div[style*="justify-content: space-between"]').filter({has:page.getByText('语音输入',{exact:true})});
- await voiceRow.getByText('开放',{exact:true}).click();
+ await page.getByText('owner',{exact:true}).first().click();
+ await page.getByText('全部权限',{exact:true}).click();
+ await page.getByRole('checkbox',{name:'语音输入',exact:true}).check();
  await page.screenshot({path:resolve(output,'user-voice-permission.png')});
- await page.getByRole('button',{name:/保\s*存/}).click();
- await page.getByRole('dialog').waitFor({state:'hidden'});assert.equal(voiceGrant,true);
+ const save=page.getByRole('button',{name:/保\s*存/});
+ await save.click();await save.waitFor({state:'hidden'});assert.equal(voiceGrant,true);
  if(process.env.VOICE_TEST_API_URL){
   assert.ok(process.env.VOICE_TEST_AUDIO_FILE,'Live transcription requires a public test audio file');
   await page.goto(origin);configured=true;liveTranscription=true;

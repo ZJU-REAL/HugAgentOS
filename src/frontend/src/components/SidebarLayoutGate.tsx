@@ -1,8 +1,8 @@
-import { Alert, Button } from 'antd';
 import { useEffect, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { useSidebarLayoutStore } from '../stores/sidebarLayoutStore';
 import { AppLoadingSkeleton } from './common';
+import { LoadError } from './common/LoadState';
 
 export function SidebarLayoutGate({ userId, children }: { userId: string; children: ReactNode }) {
   const { userId: loadedUser, status, load, reset } = useSidebarLayoutStore();
@@ -11,7 +11,6 @@ export function SidebarLayoutGate({ userId, children }: { userId: string; childr
     return reset;
   }, [userId, load, reset]);
   if (loadedUser !== userId || status === 'idle' || status === 'loading') return <AppLoadingSkeleton />;
-  if (status === 'error') return <Alert type="error" title={t('无法读取排布，请重试。')}
-    action={<Button onClick={() => void load(userId)}>{t('重试')}</Button>} />;
+  if (status === 'error') return <LoadError title={t('页面加载失败')} onRetry={() => void load(userId)} />;
   return children;
 }

@@ -4,8 +4,6 @@ export const VOICE_DICT: Record<string, string> = {
 
   '语音转文字': 'Speech to text',
   '音频转写（OpenAI 兼容）': 'Audio transcription (OpenAI compatible)',
-  '音频模型': 'Audio model',
-  '音频': 'Audio',
   '语音输入': 'Voice input',
   '正在连接麦克风': 'Connecting microphone',
   '正在转成文字': 'Transcribing',
@@ -13,7 +11,6 @@ export const VOICE_DICT: Record<string, string> = {
   '取消录音': 'Cancel recording',
   '转写结果': 'Transcript',
   '插入文字': 'Insert text',
-  '音频模型用于语音转文字；服务未部署时可留空地址。部署后填写兼容接口的 Base URL，并分配给「语音转文字」角色。': 'Audio models transcribe speech. Leave the URL empty until the service is deployed, then enter its compatible Base URL and assign the Speech to text role.',
   '麦克风权限被拒绝，请在浏览器或系统设置中允许访问': 'Microphone access was denied. Allow access in browser or system settings.',
   '未找到麦克风，请连接设备后重试': 'No microphone found. Connect a device and try again.',
   '录音失败，请重试': 'Recording failed. Please try again.',
@@ -24,5 +21,4 @@ export const VOICE_DICT: Record<string, string> = {
   '麦克风连接超时，请确认权限后重试': 'Microphone connection timed out. Check permissions and try again.',
   '尚未配置音频转写模型，请管理员在模型管理中配置': 'No audio transcription model is configured. Ask an administrator to configure it in Model Management.',
   '麦克风连接已断开，请重新录音': 'The microphone disconnected. Please record again.',
-  '音频模型已保存；服务地址待配置': 'Audio model saved; configure its service URL when available.',
 };

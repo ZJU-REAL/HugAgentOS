@@ -1,296 +1,89 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
-import { Button, Empty, Input, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd';
-import { FileSearchOutlined, LockOutlined, ReloadOutlined } from '@ant-design/icons';
-import { EASE } from '../../utils/motionTokens';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Button, Dropdown, Input } from 'antd';
+import { ChevronDown, ChevronRight, ListFilter, Search } from 'lucide-react';
 import { t, tCtx } from '../../i18n';
-import { METHOD_OPTIONS, normalizeOpenApi, type OpenApiSchema, type HttpMethod, type GroupBucket } from './apiDocModel';
-import { ApiDocDetail } from './ApiDocDetail';
-import { MethodTag } from './MethodTag';
+import { Blank, IconButton, List, ListSkeleton, Row } from '../ui';
 import { AuthGuide } from './ApiAuthGuide';
-const { Text } = Typography;
-const DETAIL_ENTER = {
-  initial: { opacity: 0, x: 6 }, animate: { opacity: 1, x: 0 },
-  transition: { duration: 0.15, ease: EASE.standard },
-} as const;
+import { ApiDocDetail } from './ApiDocDetail';
+import { METHOD_OPTIONS, normalizeOpenApi, type Endpoint, type HttpMethod, type OpenApiSchema } from './apiDocModel';
 
 interface ApiDocPanelProps {
-  /** A ref passed in by the parent component, filled with a reload function; lets the Header's "refresh" button trigger a re-fetch of the schema. */
+  /** 顶栏的刷新按钮通过它重新读取接口定义 */
   onReloadRef?: { current: (() => void) | null };
 }
 
-export function ApiDocPanel({ onReloadRef }: ApiDocPanelProps = {}) {
-  const [spec, setSpec] = useState<OpenApiSchema | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [methods, setMethods] = useState<HttpMethod[]>([]);
-  const [activeGroup, setActiveGroup] = useState<string>('');
-  const [activeEndpointId, setActiveEndpointId] = useState<string>('');
-
-  const loadSpec = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+async function loadSchema(): Promise<OpenApiSchema> {
+  let reason = '';
+  // 经 nginx 走 /api/openapi.json，本地直连后端走 /openapi.json
+  for (const url of ['/api/openapi.json', '/openapi.json']) {
     try {
-      // /api/openapi.json: reverse-proxied to the backend's /openapi.json via nginx
-      // /openapi.json: used when connecting directly to the backend locally
-      const candidates = ['/api/openapi.json', '/openapi.json'];
-      let data: OpenApiSchema | null = null;
-      let lastErr: string | null = null;
-      for (const url of candidates) {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) {
-            lastErr = `${url}: HTTP ${res.status}`;
-            continue;
-          }
-          data = await res.json();
-          break;
-        } catch (e: unknown) {
-          lastErr = `${url}: ${e instanceof Error ? e.message : String(e)}`;
-        }
-      }
-      if (!data) throw new Error(lastErr || t('无法获取 openapi.json'));
-      setSpec(data);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
+      const response = await fetch(url);
+      if (response.ok) return await response.json();
+      reason = `${url}: HTTP ${response.status}`;
+    } catch (error) { reason = `${url}: ${error instanceof Error ? error.message : String(error)}`; }
+  }
+  throw new Error(reason);
+}
+
+/** 搜索时最多自动展开这么多个匹配的接口 */
+const AUTO_OPEN_MAX = 60;
+
+/** 左边找接口，右边看怎么调。 */
+export function ApiDocPanel({ onReloadRef }: ApiDocPanelProps) {
+  const [spec, setSpec] = useState<OpenApiSchema | null>(null);
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [method, setMethod] = useState<HttpMethod | 'all'>('all');
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const [currentId, setCurrentId] = useState('');
+  const read = useCallback(() => {
+    loadSchema().then(setSpec, reason => setError(reason instanceof Error ? reason.message : String(reason)));
   }, []);
-
+  const load = useCallback(() => { setError(''); read(); }, [read]);
   useEffect(() => {
-    loadSpec();
-    if (onReloadRef) onReloadRef.current = loadSpec;
-    return () => {
-      if (onReloadRef) onReloadRef.current = null;
-    };
-  }, [loadSpec, onReloadRef]);
+    read();
+    if (onReloadRef) onReloadRef.current = load;
+    return () => { if (onReloadRef) onReloadRef.current = null; };
+  }, [read, load, onReloadRef]);
 
-  const allEndpoints = useMemo(() => spec ? normalizeOpenApi(spec) : [], [spec]);
-
-  const filteredEndpoints = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return allEndpoints.filter(ep => {
-      if (methods.length > 0 && !methods.includes(ep.method)) return false;
-      if (q) {
-        const blob = `${ep.path} ${ep.summary} ${ep.description} ${ep.operationId || ''}`.toLowerCase();
-        if (!blob.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [allEndpoints, methods, search]);
-
-  const groups = useMemo<GroupBucket[]>(() => {
-    const map = new Map<string, GroupBucket>();
-    for (const ep of filteredEndpoints) {
-      let bucket = map.get(ep.group);
-      if (!bucket) {
-        bucket = { name: ep.group, order: ep.groupOrder, endpoints: [] };
-        map.set(ep.group, bucket);
-      }
-      bucket.endpoints.push(ep);
+  const endpoints = useMemo(() => spec ? normalizeOpenApi(spec) : [], [spec]);
+  // 输入时先让输入框响应，筛选结果稍后跟上
+  const keyword = useDeferredValue(query).trim().toLowerCase();
+  const filtered = !!keyword || method !== 'all';
+  const groups = useMemo(() => {
+    const result = new Map<string, Endpoint[]>();
+    for (const endpoint of endpoints) {
+      if (method !== 'all' && endpoint.method !== method) continue;
+      if (keyword && !`${endpoint.path} ${endpoint.summary} ${endpoint.description} ${endpoint.operationId || ''}`.toLowerCase().includes(keyword)) continue;
+      result.set(endpoint.group, [...(result.get(endpoint.group) ?? []), endpoint]);
     }
-    return Array.from(map.values()).sort((a, b) => a.order - b.order);
-  }, [filteredEndpoints]);
+    return [...result];
+  }, [endpoints, keyword, method]);
+  const current = endpoints.find(endpoint => endpoint.id === currentId);
+  // 搜索结果不多时全部展开；一两个字母就匹配上几百个接口时只列分组，点开再看
+  const matched = groups.reduce((sum, [, items]) => sum + items.length, 0);
+  const autoOpen = filtered && matched <= AUTO_OPEN_MAX;
+  const toggle = (group: string) => setOpened(value => { const next = new Set(value); if (!next.delete(group)) next.add(group); return next; });
 
-  useEffect(() => {
-    setActiveGroup(prev => {
-      if (groups.length === 0) return '';
-      if (groups.some(g => g.name === prev)) return prev;
-      return groups[0].name;
-    });
-  }, [groups]);
-
-  const groupEndpoints = useMemo(
-    () => groups.find(g => g.name === activeGroup)?.endpoints || [],
-    [groups, activeGroup],
-  );
-
-  useEffect(() => {
-    setActiveEndpointId(prev => {
-      if (groupEndpoints.length === 0) return '';
-      if (prev && groupEndpoints.some(e => e.id === prev)) return prev;
-      return groupEndpoints[0].id;
-    });
-  }, [groupEndpoints]);
-
-  const activeEndpoint = groupEndpoints.find(e => e.id === activeEndpointId) || null;
-
-  const totalCount = allEndpoints.length;
-  const groupCount = useMemo(() => {
-    const set = new Set<string>();
-    for (const ep of allEndpoints) set.add(ep.group);
-    return set.size;
-  }, [allEndpoints]);
-
-  if (loading && !spec) {
-    return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 400 }}>
-        <Spin description={t('加载接口文档…')} size="large" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div style={{ padding: 48, textAlign: 'center' }}>
-        <Empty
-          description={
-            <Space orientation="vertical">
-              <Text type="danger">{t('无法加载接口文档')}</Text>
-              <Text type="secondary">{error}</Text>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                {t('请确认后端服务可访问，且 /api/openapi.json 路径可用。')}
-              </Text>
-              <Button icon={<ReloadOutlined />} onClick={loadSpec}>{t('重试')}</Button>
-            </Space>
-          }
-        />
-      </div>
-    );
-  }
-
-  const components = spec?.components || {};
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--color-bg-container)' }}>
-      {/* Access guide: authentication and call conventions */}
-      <AuthGuide />
-
-      {/* Filter bar */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 12,
-        padding: '12px 16px',
-        borderBottom: '1px solid #E3E6EA',
-        background: 'var(--color-bg-container)',
-        flexShrink: 0,
-      }}>
-        <Input
-          allowClear
-          prefix={<FileSearchOutlined />}
-          placeholder={t('搜索路径、摘要、描述、operationId')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          style={{ maxWidth: 360 }}
-        />
-        <Select
-          mode="multiple"
-          allowClear
-          placeholder={t('筛选方法')}
-          value={methods}
-          onChange={(v) => setMethods(v as HttpMethod[])}
-          style={{ minWidth: 240 }}
-          options={METHOD_OPTIONS.map(m => ({ value: m, label: m }))}
-        />
-        <div style={{ marginLeft: 'auto', color: '#808080', fontSize: 13 }}>
-          {/* Keyed fade transition when the count changes */}
-          <span key={`${totalCount}-${filteredEndpoints.length}`} className="jx-apidoc-countFade">
-            {t('总计 {total} 接口 / {groups} 分组', { total: totalCount, groups: groupCount })}
-            {filteredEndpoints.length !== totalCount && (
-              <> · {t('当前筛选 {n}', { n: filteredEndpoints.length })}</>
-            )}
-          </span>
-        </div>
-      </div>
-
-      {/* Three-column body */}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {/* Left: groups */}
-        <div style={{
-          width: 240,
-          borderRight: '1px solid #E3E6EA',
-          overflow: 'auto',
-          background: 'var(--color-bg-gray)',
-          flexShrink: 0,
-        }}>
-          {groups.map(g => (
-            <div
-              key={g.name}
-              onClick={() => setActiveGroup(g.name)}
-              className={`jx-apidoc-navItem jx-apidoc-groupItem${activeGroup === g.name ? ' active' : ''}`}
-            >
-              <span>{tCtx('apiGroup', g.name)}</span>
-              <Tag color={activeGroup === g.name ? 'blue' : 'default'} style={{ margin: 0 }}>
-                {g.endpoints.length}
-              </Tag>
-            </div>
-          ))}
-          {groups.length === 0 && (
-            <div style={{ padding: 24 }}>
-              <Empty description={t('无匹配分组')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            </div>
-          )}
-        </div>
-
-        {/* Middle: endpoints */}
-        <div style={{
-          width: 420,
-          borderRight: '1px solid #E3E6EA',
-          overflow: 'auto',
-          background: 'var(--color-bg-container)',
-          flexShrink: 0,
-        }}>
-          {groupEndpoints.map(ep => (
-            <div
-              key={ep.id}
-              onClick={() => setActiveEndpointId(ep.id)}
-              className={`jx-apidoc-navItem jx-apidoc-epItem${activeEndpointId === ep.id ? ' active' : ''}`}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <MethodTag method={ep.method} />
-                <Text style={{
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  flex: 1,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}>
-                  {ep.path}
-                </Text>
-                {ep.requiresAuth && (
-                  <Tooltip title={t('需要鉴权')}>
-                    <LockOutlined style={{ color: '#fa8c16', fontSize: 12 }} />
-                  </Tooltip>
-                )}
-              </div>
-              {ep.summary && (
-                <div style={{
-                  marginTop: 4,
-                  marginLeft: 64,
-                  color: 'var(--color-text-secondary)',
-                  fontSize: 12,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}>
-                  {ep.summary}
-                </div>
-              )}
-            </div>
-          ))}
-          {groupEndpoints.length === 0 && (
-            <div style={{ padding: 24 }}>
-              <Empty description={t('无匹配接口')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            </div>
-          )}
-        </div>
-
-        {/* Right: detail */}
-        <div style={{ flex: 1, overflow: 'auto', padding: 24, background: 'var(--color-bg-container)', minWidth: 0 }}>
-          {activeEndpoint ? (
-            /* Detail-switch keyed enter: animation plays only once on the outer container */
-            <motion.div key={activeEndpoint.id} {...DETAIL_ENTER}>
-              <ApiDocDetail endpoint={activeEndpoint} components={components} />
-            </motion.div>
-          ) : (
-            <Empty description={t('请选择接口查看详情')} />
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  return <div className="jx-apiDocBody">
+    <nav aria-label={t('接口')}>
+      <Input prefix={<Search />} value={query} placeholder={t('搜索 {n} 个接口', { n: endpoints.length })} aria-label={t('搜索接口')} onChange={event => setQuery(event.target.value)}
+        suffix={<Dropdown trigger={['click']} placement="bottomRight" menu={{ selectable: true, selectedKeys: [method], onClick: ({ key }) => setMethod(key as HttpMethod | 'all'),
+          items: [{ key: 'all', label: t('全部方法') }, ...METHOD_OPTIONS.map(key => ({ key, label: key }))] }}>
+          <IconButton label={t('按方法筛选')} icon={<ListFilter />} active={method !== 'all'} /></Dropdown>} />
+      {!filtered && <List><Row title={t('快速开始')} selected={!current} onClick={() => setCurrentId('')} /></List>}
+      {groups.map(([group, items]) => {
+        const open = autoOpen || opened.has(group);
+        return <List key={group}>
+          <Row title={tCtx('apiGroup', group)} end={open ? <ChevronDown /> : <ChevronRight />} onClick={() => toggle(group)} />
+          {open && items.map(endpoint => <Row key={endpoint.id} className="jx-apiDocItem" selected={endpoint.id === currentId} icon={<small>{endpoint.method === 'DELETE' ? 'DEL' : endpoint.method}</small>}
+            title={<span title={endpoint.path}>{endpoint.summary || endpoint.path}</span>} onClick={() => setCurrentId(endpoint.id)} />)}
+        </List>;
+      })}
+    </nav>
+    {error && !spec ? <main><section><Blank inline error title={t('接口文档加载失败：{reason}', { reason: error })} onRetry={load} /></section></main>
+      : !spec ? <main aria-busy="true"><section><ListSkeleton /></section></main>
+      : filtered && !groups.length ? <main><section><Blank inline title={t('没有匹配的接口')} action={<Button size="small" onClick={() => { setQuery(''); setMethod('all'); }}>{t('清除筛选')}</Button>} /></section></main>
+      : current ? <ApiDocDetail key={current.id} endpoint={current} components={spec.components || {}} /> : <AuthGuide />}
+  </div>;
 }

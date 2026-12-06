@@ -1,315 +1,136 @@
-import { formatDateTime } from '../../utils/date';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Checkbox, Empty, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
-import { CopyOutlined, KeyOutlined, PlusOutlined } from '@ant-design/icons';
-import {
-  createApiKey, getApiUrl, listApiKeys, revealApiKey, revokeApiKey, toggleApiKey, type ApiKeyItem,
-} from '../../api';
-import { useFlashKey } from '../../hooks/useFlash';
-import { t, tCtx } from '../../i18n';
+import { Button, Checkbox, Input, Popover, Select, Switch, message } from 'antd';
+import { Copy } from 'lucide-react';
+import { createApiKey, getApiUrl, listApiKeys, revealApiKey, revokeApiKey, toggleApiKey, type ApiKeyItem } from '../../api';
+import { t } from '../../i18n';
 import { useEditionStore } from '../../stores';
 import { stablePublicOrigin, useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { resolveAgentApiEndpoint } from '../../utils/agentApiExamples';
 import { copyToClipboard } from '../../utils/clipboard';
+import { formatDateKey } from '../../utils/date';
+import { formatListTime } from '../../utils/listTime';
 import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from '../common/apiKeyExpiry';
+import { AskCard, Blank, IconButton, Page, confirmDanger } from '../ui';
 
-const { Text, Paragraph } = Typography;
-
-function fmtDate(s?: string | null): string {
-  if (!s) return '—';
-  try {
-    return formatDateTime(s);
-  } catch {
-    return s;
-  }
+async function copy(text: string) {
+  if (await copyToClipboard(text)) message.success(t('已复制到剪贴板'));
+  else message.warning(t('复制失败，请手动选择文本复制'));
 }
 
-export function ApiKeyPanel() {
-  const deployment = useDeploymentModeStore();
-  const nativeEndpoint = resolveAgentApiEndpoint({
-    origin: window.location.origin, apiBase: getApiUrl(), isDesktop: deployment.isDesktop,
-    local: deployment.activeLocal, serverBase: deployment.serverBase,
-    localBase: deployment.localBase || (deployment.activeLocal ? deployment.serverBase : ''),
-  });
-  const [items, setItems] = useState<ApiKeyItem[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
+function CreateKey({ gateway, onCreated }: { gateway: boolean; onCreated: (key: ApiKeyItem) => void }) {
   const [name, setName] = useState('');
   const [expiry, setExpiry] = useState<ApiKeyExpiry>(DEFAULT_API_KEY_EXPIRY);
   const [forGateway, setForGateway] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [plaintext, setPlaintext] = useState<string | null>(null);
-  // The key id of the row currently being "copied again" (revealing) in the list, used for that row's copy button loading state
-  const [copyingId, setCopyingId] = useState<string | null>(null);
-  // The id of the just-created Key: the matching row gets a one-shot background flash (CSS primitive class, no motion element wrapper)
-  const { flashKey, flash } = useFlashKey(1500);
-  const modelGatewayEnabled = useEditionStore((s) => (s.loaded ? !!s.features.model_gateway : false));
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    try {
-      setItems(await listApiKeys());
-    } catch (e) {
-      message.error(t('加载 API-Key 失败：{msg}', { msg: (e as Error).message }));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { void reload(); }, [reload]);
-
-  useEffect(() => {
-    if (!modelGatewayEnabled && forGateway) {
-      setForGateway(false);
-    }
-  }, [modelGatewayEnabled, forGateway]);
-
-  const handleCreate = useCallback(async () => {
+  const create = async () => {
     setCreating(true);
     try {
-      const expiresInDays = expiryToDays(expiry);
-      const created = await createApiKey(name.trim() || 'API Key', expiresInDays, modelGatewayEnabled && forGateway);
-      setCreateOpen(false);
+      const created = await createApiKey(name.trim() || 'API Key', expiryToDays(expiry), gateway && forGateway);
       setName('');
-      setExpiry(DEFAULT_API_KEY_EXPIRY);
       setForGateway(false);
-      setPlaintext(created.api_key ?? null);
-      await reload();
-      flash(created.id);
-    } catch (e) {
-      message.error(t('创建失败：{msg}', { msg: (e as Error).message }));
+      onCreated(created);
+    } catch (error) {
+      message.error(t('创建失败：{msg}', { msg: (error as Error).message }));
     } finally {
       setCreating(false);
     }
-  }, [name, expiry, modelGatewayEnabled, forGateway, reload, flash]);
+  };
+  return <div className="jx-setForm">
+    <div className="jx-setInline">
+      <Input value={name} maxLength={128} placeholder={t('新密钥名称')} aria-label={t('名称')}
+        onChange={event => setName(event.target.value)} onPressEnter={() => void create()} />
+      <Select value={expiry} aria-label={t('有效期')} onChange={setExpiry} options={apiKeyExpiryOptions()} popupMatchSelectWidth={120} />
+      {gateway && <Checkbox checked={forGateway} onChange={event => setForGateway(event.target.checked)}>{t('允许调用模型网关')}</Checkbox>}
+      <Button type={name.trim() ? 'primary' : 'default'} loading={creating} onClick={() => void create()}>{t('创建')}</Button>
+    </div>
+    {forGateway && <span className="jx-setNote">{t('持有此密钥即拥有你的全部权限')}</span>}
+  </div>;
+}
 
-  const handleToggle = useCallback(async (row: ApiKeyItem, enabled: boolean) => {
-    setItems((prev) => prev.map((k) => k.id === row.id ? { ...k, enabled } : k));
+function Endpoints({ gateway }: { gateway: boolean }) {
+  const deployment = useDeploymentModeStore();
+  const native = resolveAgentApiEndpoint({
+    origin: window.location.origin, apiBase: getApiUrl(), isDesktop: deployment.isDesktop, local: deployment.activeLocal,
+    serverBase: deployment.serverBase, localBase: deployment.localBase || (deployment.activeLocal ? deployment.serverBase : ''),
+  });
+  const rows = [[t('智能体'), native], ...(gateway ? [
+    [t('OpenAI 兼容'), `${stablePublicOrigin()}/gateway/v1`], [t('Anthropic 兼容'), `${stablePublicOrigin()}/gateway/anthropic`]] : [])];
+  const usage = <div className="jx-keyUsage">
+    <p>{t('在请求头中携带 Authorization: Bearer <密钥>；Anthropic 客户端也可使用 x-api-key。')}</p>
+    <p>{t('智能体接口使用 POST 方法。调用指定智能体时传入 agent_id；stream 为 true 时流式返回，为 false 时返回完整 JSON。')}</p>
+    {gateway && <p>{t('兼容接口需使用已开启“允许调用模型网关”的密钥。')}</p>}
+  </div>;
+  return <section className="jx-keyEndpoints">
+    <h2>{t('调用地址')}<Popover trigger="click" placement="bottomLeft" arrow={false} content={usage}><Button type="link" size="small">{t('调用说明')}</Button></Popover></h2>
+    {rows.map(([label, url]) => <div key={label}><span>{label}</span><code>{url}</code>
+      <IconButton label={t('复制')} icon={<Copy />} onClick={() => void copy(url)} /></div>)}
+  </section>;
+}
+
+export function ApiKeyPanel() {
+  const gateway = useEditionStore(s => s.loaded && !!s.features.model_gateway);
+  const [items, setItems] = useState<ApiKeyItem[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [created, setCreated] = useState<ApiKeyItem | null>(null);
+
+  const reload = useCallback(() => listApiKeys()
+    .then(next => { setItems(next); setFailed(false); })
+    .catch(() => setFailed(true)), []);
+  useEffect(() => { void reload(); }, [reload]);
+
+  const toggle = async (row: ApiKeyItem, enabled: boolean) => {
+    const apply = (value: boolean) => setItems(previous => previous.map(key => key.id === row.id ? { ...key, enabled: value } : key));
+    apply(enabled);
     try {
       await toggleApiKey(row.id, enabled);
-    } catch (e) {
-      setItems((prev) => prev.map((k) => k.id === row.id ? { ...k, enabled: !enabled } : k));
-      message.error(t('操作失败：{msg}', { msg: (e as Error).message }));
+    } catch (error) {
+      apply(!enabled);
+      message.error(t('操作失败：{msg}', { msg: (error as Error).message }));
     }
-  }, []);
-
-  const handleRevoke = useCallback(async (row: ApiKeyItem) => {
-    try {
-      await revokeApiKey(row.id);
-      message.success(t('已撤销'));
-      await reload();
-    } catch (e) {
-      message.error(t('撤销失败：{msg}', { msg: (e as Error).message }));
-    }
-  }, [reload]);
-
-  const copyPlaintext = useCallback(async () => {
-    if (!plaintext) return;
-    if (await copyToClipboard(plaintext)) {
-      message.success(t('已复制到剪贴板'));
-    } else {
-      message.warning(t('复制失败，请手动选择文本复制'));
-    }
-  }, [plaintext]);
-
-  // "Copy again" in the list: decrypt on demand from the backend to retrieve the full plaintext and write it to the clipboard (plaintext is not kept in frontend state)
-  const copyExisting = useCallback(async (row: ApiKeyItem) => {
-    setCopyingId(row.id);
+  };
+  // 完整密钥只在点复制时向后端取，不留在页面里
+  const copyFull = async (row: ApiKeyItem) => {
     try {
       const raw = await revealApiKey(row.id);
-      if (!raw) {
-        message.warning(t('未能取回密钥明文，请撤销后新建'));
-        return;
-      }
-      if (await copyToClipboard(raw)) {
-        message.success(t('已复制到剪贴板'));
-      } else {
-        message.warning(t('复制失败，请手动选择文本复制'));
-      }
-    } catch (e) {
-      message.error(t('复制失败：{msg}', { msg: (e as Error).message }));
-    } finally {
-      setCopyingId(null);
+      if (raw) await copy(raw);
+      else message.warning(t('未能取回密钥明文，请撤销后新建'));
+    } catch (error) {
+      message.error(t('复制失败：{msg}', { msg: (error as Error).message }));
     }
-  }, []);
-
-  const columns = [
-    {
-      title: t('名称'),
-      dataIndex: 'name',
-      render: (v: string) => <Text strong>{v}</Text>,
+  };
+  const revoke = (row: ApiKeyItem) => confirmDanger({
+    title: t('撤销“{name}”？', { name: row.name }), content: t('撤销后使用该密钥的程序将立即失效，且无法恢复。'), okText: t('撤销'),
+    onOk: async () => {
+      try {
+        await revokeApiKey(row.id);
+        if (created?.id === row.id) setCreated(null);
+        await reload();
+      } catch (error) {
+        message.error(t('撤销失败：{msg}', { msg: (error as Error).message }));
+      }
     },
-    {
-      title: 'Key',
-      dataIndex: 'key_prefix',
-      render: (v: string, row: ApiKeyItem) => (
-        <Space size={4}>
-          <Text code>{v}…</Text>
-          {row.revealable && (
-            <Button
-              type="text"
-              size="small"
-              icon={<CopyOutlined />}
-              loading={copyingId === row.id}
-              onClick={() => void copyExisting(row)}
-              title={t('复制完整密钥')}
-            />
-          )}
-        </Space>
-      ),
-    },
-    {
-      title: t('过期时间'),
-      dataIndex: 'expires_at',
-      render: (v: string | null) => v ? fmtDate(v) : <Tag>{t('永不过期')}</Tag>,
-    },
-    {
-      title: t('最近使用'),
-      dataIndex: 'last_used_at',
-      render: (v: string | null) => fmtDate(v),
-    },
-    {
-      title: tCtx('state', '启用'),
-      dataIndex: 'enabled',
-      width: 80,
-      render: (_: unknown, row: ApiKeyItem) => (
-        <Switch size="small" checked={row.enabled} onChange={(c) => handleToggle(row, c)} />
-      ),
-    },
-    {
-      title: t('操作'),
-      width: 90,
-      render: (_: unknown, row: ApiKeyItem) => (
-        <Popconfirm title={t('撤销后立即失效且不可恢复，确定？')} okText={t('撤销')} cancelText={t('取消')} okButtonProps={{ danger: true }} onConfirm={() => handleRevoke(row)}>
-          <Button type="link" danger size="small">{t('撤销')}</Button>
-        </Popconfirm>
-      ),
-    },
-  ];
+  });
 
-  return (
-    <div className="jx-apikey-panel">
-      <div className="jx-apikey-intro" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
-        <Text type="secondary" style={{ fontSize: 13 }}>
-          {t('使用 API-Key 可在你自己的程序里以当前账号身份调用智能体，继承你已启用的全部能力。')}
-        </Text>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)} style={{ flexShrink: 0 }}>{t('新建 Key')}</Button>
-      </div>
-
-      {items.length === 0 && !loading ? (
-        <div key="apikey-empty" className="jx-anim-fadeIn">
-          <Empty image={<KeyOutlined style={{ fontSize: 32, color: 'var(--color-text-placeholder)' }} />} description={t('还没有 API-Key')} />
-        </div>
-      ) : (
-        <div key="apikey-table" className="jx-anim-fadeIn">
-          <Table
-            rowKey="id"
-            size="small"
-            loading={loading}
-            dataSource={items}
-            columns={columns}
-            pagination={false}
-            rowClassName={(row: ApiKeyItem) => (row.id === flashKey ? 'jx-anim-flash-row' : '')}
-          />
-        </div>
-      )}
-
-      {/* API usage instructions (page-level, persistent; no longer written inside individual Key cards/modals) */}
-      <div
-        className="jx-apikey-usage"
-        style={{ marginTop: 20, padding: '12px 14px', background: 'var(--color-fill-quaternary)', borderRadius: 8, fontSize: 12, color: 'var(--color-text-tertiary)', lineHeight: 1.9 }}
-      >
-        <Text strong style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{t('接口调用说明')}</Text>
-        <Paragraph style={{ margin: '6px 0 8px', fontSize: 12, color: 'inherit' }}>
-          {t('所有接口均在请求头携带')}<Text code style={{ margin: '0 4px' }}>Authorization: Bearer &lt;{t('你的Key')}&gt;</Text>{t('（Anthropic 客户端也可用')}<Text code>x-api-key</Text>{t('头）。')}
-        </Paragraph>
-        <div>
-          <Text strong style={{ color: 'inherit' }}>{t('智能体（原生）')}</Text>：
-          <Text code copyable>{`POST ${nativeEndpoint}`}</Text>
-        </div>
-        <Paragraph style={{ marginTop: 8, marginBottom: 0 }}>
-          {t('调用子智能体时在请求体传入 agent_id；同一接口通过 stream: true 返回 SSE，通过 stream: false 返回 ChatResponse JSON。')}
-        </Paragraph>
-        {modelGatewayEnabled && (
-          <>
-            <div style={{ marginTop: 6 }}>
-              <Text strong style={{ color: 'inherit' }}>OpenAI {t('兼容')}</Text>
-              {t('（Cherry Studio 等，Base URL）')}：
-              <Text code copyable>{`${stablePublicOrigin()}/gateway/v1`}</Text>
-              <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>→ POST /v1/chat/completions</Text>
-            </div>
-            <div style={{ marginTop: 6 }}>
-              <Text strong style={{ color: 'inherit' }}>Anthropic {t('兼容')}</Text>
-              {t('（Claude Code 等，Base URL）')}：
-              <Text code copyable>{`${stablePublicOrigin()}/gateway/anthropic`}</Text>
-              <Text type="secondary" style={{ fontSize: 12, marginLeft: 8 }}>→ SDK {t('自动追加')} /v1/messages</Text>
-            </div>
-            <Paragraph style={{ marginTop: 8, marginBottom: 0, fontSize: 12, color: 'inherit' }}>
-              {t('OpenAI / Anthropic 兼容格式需在创建密钥时勾选「对外模型网关」后方可使用。')}
-            </Paragraph>
-          </>
-        )}
-      </div>
-
-      {/* Create modal */}
-      <Modal
-        title={t('新建 API-Key')}
-        open={createOpen}
-        onCancel={() => setCreateOpen(false)}
-        onOk={() => void handleCreate()}
-        okText={t('创建')}
-        cancelText={t('取消')}
-        confirmLoading={creating}
-        destroyOnHidden
-      >
-        <div style={{ marginBottom: 12 }}>
-          <div style={{ marginBottom: 6 }}>{t('名称')}</div>
-          <Input
-            value={name}
-            maxLength={128}
-            placeholder={t('便于识别，如「我的自动化脚本」')}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </div>
-        <div>
-          <div style={{ marginBottom: 6 }}>{t('过期时间')}</div>
-          <Select
-            style={{ width: '100%' }}
-            value={expiry}
-            onChange={(v) => setExpiry(v)}
-            options={apiKeyExpiryOptions()}
-          />
-        </div>
-        {modelGatewayEnabled && (
-          <div style={{ marginTop: 12 }}>
-            <Checkbox checked={forGateway} onChange={(e) => setForGateway(e.target.checked)}>
-              {t('同时用于对外模型网关（可在 Cherry Studio 等用此密钥直接调用模型）')}
-            </Checkbox>
-          </div>
-        )}
-      </Modal>
-
-      {/* One-time plaintext display modal */}
-      <Modal
-        title={t('请立即复制并妥善保存')}
-        open={plaintext !== null}
-        onCancel={() => setPlaintext(null)}
-        footer={[
-          <Button key="ok" type="primary" onClick={() => setPlaintext(null)}>{t('我已保存')}</Button>,
-        ]}
-        destroyOnHidden
-      >
-        <Paragraph type="warning" style={{ marginBottom: 8 }}>
-          {t('请立即复制并妥善保存。关闭后也可在列表中点「复制」再次取回完整密钥。')}
-        </Paragraph>
-        <Space.Compact style={{ width: '100%' }}>
-          <Input readOnly value={plaintext ?? ''} />
-          <Button icon={<CopyOutlined />} onClick={() => void copyPlaintext()}>{t('复制')}</Button>
-        </Space.Compact>
-        <Paragraph style={{ marginTop: 12, marginBottom: 0, fontSize: 12, color: 'var(--color-text-tertiary)' }}>
-          {t(modelGatewayEnabled ? '调用方式（原生 / OpenAI / Anthropic 兼容）见本页下方「接口调用说明」。' : '调用方式见本页下方「接口调用说明」。')}
-        </Paragraph>
-      </Modal>
-    </div>
-  );
+  return <Page title="API-Key" width="set">
+    <CreateKey gateway={gateway} onCreated={key => { setCreated(key); void reload(); }} />
+    {created?.api_key && <AskCard title={created.revealable ? t('密钥已创建') : t('请立即复制，关闭后将无法查看完整密钥')}>
+      <div className="jx-setInline"><Input readOnly value={created.api_key} aria-label={t('完整密钥')} />
+        <Button type="primary" onClick={() => void copy(created.api_key ?? '')}>{t('复制')}</Button></div>
+    </AskCard>}
+    {failed && <Blank error inline title={t('密钥加载失败')} onRetry={() => void reload()} />}
+    {items.length > 0 && <ul className="jx-setList jx-keyList">
+      {items.map(row => <li key={row.id} className={row.enabled ? 'jx-revealHost' : 'jx-revealHost is-off'}>
+        <Switch size="small" checked={row.enabled} aria-label={t('启用 {name}', { name: row.name })} onChange={value => void toggle(row, value)} />
+        <span className="jx-keyName" title={row.name}>{row.name}</span>
+        <span>{row.key_prefix}…</span>
+        <span className="jx-setRest" title={formatDateKey(row.expires_at)}>{row.expires_at ? t('{date} 过期', { date: formatDateKey(row.expires_at).slice(5) }) : t('不过期')}</span>
+        <span className="jx-setRest">{created?.id === row.id ? t('刚刚创建') : row.last_used_at ? t('最近使用 {time}', { time: formatListTime(row.last_used_at) }) : t('未使用')}</span>
+        <span className="jx-setActions jx-revealSwap">
+          {row.revealable && <IconButton label={t('复制完整密钥')} icon={<Copy />} onClick={() => void copyFull(row)} />}
+          <Button size="small" onClick={() => revoke(row)}>{t('撤销')}</Button>
+        </span>
+      </li>)}
+    </ul>}
+    <Endpoints gateway={gateway} />
+  </Page>;
 }

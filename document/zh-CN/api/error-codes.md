@@ -24,7 +24,7 @@
 
 `data` 携带各异常特有的上下文字段（见下表「附加字段」列），排查时优先把 `trace_id` 交给运维检索日志。
 
-> **例外**：FastAPI 依赖层直接抛的 `HTTPException`（如 `require_admin` 的 401、`get_current_user` 的部分 401）不经过 `error_handler`，返回 FastAPI 原生 `{"detail": ...}` 结构——其中 `get_current_user` 把信封三件套（`code`/`message`/`data`）嵌进了 `detail` 里。前端对两种形态都做了兼容。
+> **例外**：FastAPI 依赖层直接抛的 `HTTPException`（如 `require_config` 的 401、`get_current_user` 的部分 401）不经过 `error_handler`，返回 FastAPI 原生 `{"detail": ...}` 结构——其中 `get_current_user` 把信封三件套（`code`/`message`/`data`）嵌进了 `detail` 里。前端对两种形态都做了兼容。
 
 未登录访问受保护接口时的实际响应（`core/auth/backend.py`，非信封形态）：
 
@@ -38,7 +38,7 @@
 }
 ```
 
-而 `require_admin` / `require_config` token 不匹配时更简单，仅 `{"detail": "Unauthorized"}`（HTTP 401）；对应 token 环境变量未配置时返回 `{"detail": "... not configured"}`（HTTP 503）。
+而 `require_config` token 不匹配时更简单，仅 `{"detail": "Unauthorized"}`（HTTP 401）；对应 token 环境变量未配置时返回 `{"detail": "... not configured"}`（HTTP 503）。
 
 ## 错误码分类规则
 

@@ -79,6 +79,12 @@ export function formatTime(value?: string | number | Date | null, fallback = '-'
   return p ? `${p.hour}:${p.minute}:${p.second}` : fallback;
 }
 
+/** HH:MM */
+export function formatHourMinute(value?: string | number | Date | null, fallback = '-') {
+  const p = zonedParts(value);
+  return p ? `${p.hour}:${p.minute}` : fallback;
+}
+
 /** MM/DD HH:MM */
 export function formatShortDateTime(value?: string | number | Date | null, fallback = '-') {
   const p = zonedParts(value);

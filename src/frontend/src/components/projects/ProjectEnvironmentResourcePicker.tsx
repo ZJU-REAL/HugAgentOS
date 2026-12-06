@@ -1,54 +1,50 @@
-import { Button, Empty, Select, Tag } from 'antd';
-import { AppstoreOutlined, ApiOutlined, RobotOutlined, ShopOutlined, ToolOutlined } from '@ant-design/icons';
+import { useState } from 'react';
+import { Button, Checkbox, Input, Popover, Tooltip } from 'antd';
+import { Plus, Search, X } from 'lucide-react';
 import type { EnvironmentField, EnvironmentOptions, EnvironmentPreview } from '../../api/projectEnvironment';
+import { IconButton, List, Row, Section } from '../ui';
 import { t } from '../../i18n';
 
-const resources = {
-  agent_ids: { label: '子智能体', icon: <RobotOutlined /> },
-  plugin_ids: { label: '插件', icon: <AppstoreOutlined /> },
-  skill_ids: { label: '技能', icon: <ToolOutlined /> },
-  mcp_ids: { label: '连接器', icon: <ApiOutlined /> },
-};
+const LABELS: Record<EnvironmentField, string> = { agent_ids: t('智能体'), skill_ids: t('技能'), mcp_ids: t('连接器'), plugin_ids: t('插件') };
 
-export default function ProjectEnvironmentResourcePicker({ field, value, options, dependencies, onChange, onMarket }: {
+export default function ProjectEnvironmentResourcePicker({ field, value, options = [], dependencies, unavailable = [], disabled, onChange, onMarket }: {
   field: EnvironmentField;
   value: string[];
   options?: EnvironmentOptions[EnvironmentField];
   dependencies: EnvironmentPreview['dependencies'];
+  unavailable?: EnvironmentPreview['unavailable'];
+  disabled?: boolean;
   onChange: (ids: string[]) => void;
-  /** Omitted when the user may not install this kind from its market. */
+  /** 没有从市场安装的权限时不传 */
   onMarket?: () => void;
 }) {
-  const resource = resources[field];
-  const required = dependencies.filter(item => item.kind === field).map(item => item.id);
-  // Inferred dependencies remain derived, so removing the last parent removes
-  // them from the picker without disturbing explicitly selected resources.
-  const inferred = new Set(required.filter(id => !value.includes(id)));
-  const selected = [...new Set([...value, ...required])];
-  return <div className="jx-projectEnvironment-resource">
-    <div className="jx-projectEnvironment-label">
-      <label htmlFor={`project-env-${field}`}>{resource.icon} {t(resource.label)}</label>
-      {onMarket && (
-        <Button type="link" size="small" icon={<ShopOutlined />} onClick={onMarket}>
-          {t('从市场获取')}
-        </Button>
-      )}
-    </div>
-    <Select id={`project-env-${field}`} aria-label={t(resource.label)} mode="multiple"
-      style={{ width: '100%' }} value={selected} allowClear
-      placeholder={t('选择项目可用的{kind}', { kind: t(resource.label) })}
-      options={options?.map(item => ({
-        value: item.id, label: item.name, disabled: inferred.has(item.id),
-      }))}
-      tagRender={({ value: id, label, closable, onClose }) =>
-        <Tag closable={closable && !inferred.has(String(id))} onClose={onClose}
-          onMouseDown={event => { event.preventDefault(); event.stopPropagation(); }}>
-          {label}
-        </Tag>}
-      onChange={ids => onChange(ids.filter(id => !inferred.has(id)))}
-      optionFilterProp="label" maxTagCount="responsive"
-      notFoundContent={<Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={t('暂无可绑定资源，可从市场获取')} />}
-    />
+  const [keyword, setKeyword] = useState('');
+  const label = LABELS[field];
+  const requiredBy = new Map(dependencies.filter(item => item.kind === field).map(item => [item.id, item]));
+  // 被别的能力带进来的不写进选择：去掉上级后它会自己消失。
+  const selected = [...new Set([...value, ...requiredBy.keys()])];
+  const names = new Map(options.map(item => [item.id, item.name]));
+  const broken = new Set(unavailable.filter(item => item.kind === field).map(item => item.id));
+  const word = keyword.trim().toLowerCase();
+  const picker = <div className="jx-pickList">
+    {options.length > 0 && <Input variant="borderless" prefix={<Search />} value={keyword} placeholder={t('搜索')} aria-label={t('搜索{kind}', { kind: label })} onChange={event => setKeyword(event.target.value)} />}
+    <div className="jx-pickList-scroll">{options.filter(item => item.name.toLowerCase().includes(word)).map(item => {
+      const parent = requiredBy.get(item.id);
+      return <Tooltip key={item.id} title={parent && t('被“{name}”依赖，无法移除', { name: parent.required_by })}><span>
+        <Checkbox checked={selected.includes(item.id)} disabled={!!parent} onChange={event => onChange(event.target.checked ? [...value, item.id] : value.filter(id => id !== item.id))}>{item.name}</Checkbox>
+      </span></Tooltip>;
+    })}</div>
+    {onMarket && <Button type="text" block onClick={onMarket}>{t('从市场获取')}</Button>}
+    {!options.length && !onMarket && <span>{t('暂无可添加项')}</span>}
   </div>;
+  return <Section className="jx-projectEnvironment-resource" title={label} extra={!disabled && <Popover trigger="click" placement="bottomRight" arrow={false} styles={{ container: { padding: 6 } }} content={picker}>
+    <IconButton label={t('添加{kind}', { kind: label })} icon={<Plus />} />
+  </Popover>}>
+    <List>{selected.map(id => {
+      const parent = requiredBy.get(id);
+      const name = names.get(id) || parent?.name || id;
+      return <Row key={id} title={name} muted={broken.has(id)} end={broken.has(id) ? t('不可用') : parent && t('被{name}依赖', { name: parent.required_by })}
+        actions={!parent && !disabled ? <IconButton label={t('移除{name}', { name })} icon={<X />} onClick={() => onChange(value.filter(item => item !== id))} /> : undefined} />;
+    })}</List>
+  </Section>;
 }

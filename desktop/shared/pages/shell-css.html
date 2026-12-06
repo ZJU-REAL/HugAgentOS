@@ -1,0 +1,78 @@
+<style id="hug-shell">
+  /* dark-ok-begin: 壳页面是独立文档，取不到 SPA 的令牌。这里按 SPA 同名令牌成对定义浅深两套
+     （取值与 src/frontend/src/styles/variables.css 一致），注入的桌面标题栏也直接引用它们。 */
+  :root{
+    color-scheme:light;
+    --color-primary:#126DFF;--color-primary-hover:#3C87FF;--color-primary-active:#0862F3;--color-primary-light:#F3F3F3;
+    --color-bg-container:#FFFFFF;--color-bg-elevated:#FFFFFF;--color-bg-layout:#FAFAFA;--module-rail-bg:#FAFAFA;
+    --color-text:#1C1C1C;--color-text-secondary:#5C5C5C;--color-text-tertiary:#767676;
+    --color-border:#ECECEC;--color-control:#DEDEDE;--color-fill:#E9E9E9;--color-fill-hover:#F3F3F3;--color-fill-quiet:#F3F3F3;
+    --color-error:#D92D20;--color-error-text:#C9271B;
+    --shadow-floating:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.09);
+    --font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  }
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --color-primary-light:#232323;
+    --color-bg-container:#151515;--color-bg-elevated:#1E1E1E;--color-bg-layout:#0E0E0E;--module-rail-bg:#0E0E0E;
+    --color-text:#EDEDED;--color-text-secondary:#ACACAC;--color-text-tertiary:#8A8A8A;
+    --color-border:#262626;--color-control:#363636;--color-fill:#2A2A2A;--color-fill-hover:#202020;--color-fill-quiet:#232323;
+    --color-error:#E5483C;--color-error-text:#FF8A80;
+    --shadow-floating:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.5);
+  }
+  /* dark-ok-end */
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font:14px/20px var(--font-family);color:var(--color-text);background:var(--color-bg-layout);
+    -webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none}
+  button,input{font:inherit;color:inherit}
+  svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  /* 主窗口里的壳页面：标题栏下方一整块白色内容面板，与工作区的内容区同一层级 */
+  .stage{position:fixed;inset:var(--hugagent-desktop-titlebar-height,8px) 8px 8px 8px;display:flex;overflow:auto;
+    background:var(--color-bg-container);border:1px solid var(--color-border);border-radius:12px}
+  .box{width:min(400px,calc(100% - 32px));margin:auto;padding:32px 0 72px;display:flex;flex-direction:column;align-items:center;gap:16px}
+  .box>h1{margin:0 0 8px;font-size:20px;line-height:28px;font-weight:600;text-align:center}
+  .logo{display:block;width:48px;height:48px;flex:none;border-radius:10px;object-fit:contain}
+  .logo svg{display:block;width:48px;height:48px}
+  .full{align-self:stretch}
+  .row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}
+  .t2{color:var(--color-text-secondary)}.t3{color:var(--color-text-tertiary)}
+  .num{font-variant-numeric:tabular-nums}
+  .err{color:var(--color-error-text);font-size:14px;line-height:20px}
+  .err:empty{display:none}
+  [hidden]{display:none!important}
+  /* 按钮：主按钮蓝底白字（两档都是白），描边、浅灰与无底三种次级 */
+  .btn{height:32px;padding:0 14px;border:0;border-radius:16px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    background:var(--color-fill-quiet);color:var(--color-text);font-weight:500;cursor:pointer;white-space:nowrap;
+    transition:background 120ms ease-out,transform 100ms ease-out,opacity 120ms ease-out}
+  @media(hover:hover){.btn:hover{background:var(--color-fill)}}
+  .btn.primary{background:var(--color-primary);color:#fff} /* dark-ok: 白字压在品牌色实心按钮上 */
+  @media(hover:hover){.btn.primary:hover{background:var(--color-primary-hover)}}
+  .btn.primary:active{background:var(--color-primary-active)}
+  .btn.line{background:transparent;border:1px solid var(--color-control)}
+  @media(hover:hover){.btn.line:hover{background:var(--color-fill-hover)}}
+  .btn.ghost{background:transparent;color:var(--color-text-secondary)}
+  @media(hover:hover){.btn.ghost:hover{background:var(--color-fill-hover);color:var(--color-text)}}
+  .btn.lg{height:40px;border-radius:20px}
+  .btn:active{transform:scale(.97)}
+  .btn:disabled{opacity:.5;cursor:default;transform:none}
+  .btn:focus-visible,summary:focus-visible,.choice input:focus-visible+.rd,.remember input:focus-visible+.ck{outline:2px solid color-mix(in srgb,var(--color-primary) 45%,transparent);outline-offset:2px}
+  /* 输入框 */
+  .field{display:flex;flex-direction:column;gap:8px}
+  .field>label{color:var(--color-text-tertiary)}
+  .input{width:100%;height:38px;padding:0 12px;border:1px solid var(--color-control);border-radius:10px;background:var(--color-bg-container);
+    outline:none;-webkit-user-select:text;user-select:text;transition:border-color 120ms ease-out}
+  .input:focus{border-color:var(--color-primary)}
+  .input.bad,.input.bad:focus{border-color:var(--color-error)}
+  /* 细进度条：黑白灰，不用品牌色 */
+  .pbar{height:4px;border-radius:2px;background:var(--color-fill);overflow:hidden}
+  .pbar>i{display:block;height:100%;width:0;border-radius:2px;background:var(--color-text);transition:width .3s ease-out}
+  /* 原生小窗（关闭确认、更新进度）：窗口本身就是对话框 */
+  body.dialog{background:var(--color-bg-elevated);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:20px 24px}
+  body.dialog h1{margin:0 0 4px;font-size:16px;line-height:24px;font-weight:600}
+  body.dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .spin{animation:spin .9s linear infinite}
+  @media(prefers-reduced-motion:reduce){.btn,.input,.pbar>i{transition:none}.spin{animation-duration:2.4s}}
+  @media(prefers-contrast:more){.t2,.t3,.field>label{color:var(--color-text)}.stage,.input,.btn.line{border-color:var(--color-text)}}
+</style>

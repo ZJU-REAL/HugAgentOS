@@ -1,161 +1,74 @@
+import { Button } from 'antd';
+import { RefreshCw } from 'lucide-react';
 import { ChatSlot } from '../../customization/ChatCustomization';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { useChatStore } from '../../stores/chatStore';
 import { chatDraftKey, readComposer } from '../../stores/composerStore';
-import { FileTextOutlined, PieChartOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { staggerStyle } from '../../utils/motionTokens';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { useProjectStore } from '../../stores/projectStore';
+import { IconButton } from '../ui';
 import { t } from '../../i18n';
 import type { ChatAreaProps } from './ChatArea';
 import type { useChatWelcome } from './useChatWelcome';
 import { InputArea } from './InputArea';
+import { ChatAttention } from './ChatAttention';
+import { EvaluationReminder } from './EvaluationReminder';
 import ProjectConversationHistory from '../projects/ProjectConversationHistory';
-
-const HOME_SUGGESTION_ICONS = [SearchOutlined, FileTextOutlined, PieChartOutlined] as const;
 
 type ComposerProps = Pick<ChatAreaProps, 'send' | 'abort' | 'activateQueuedMessage' | 'discardQueuedMessage' | 'continueLoop' | 'handleFileSelect' | 'removeFile' | 'inputRef' | 'fileInputRef'>;
 
+/** 新对话：输入框、等你处理的事、可以问的问题。标题和标志只在管理员设置后出现。 */
 export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerProps & {
   view: ReturnType<typeof useChatWelcome>;
   shareAccessLevel: 'admin' | 'edit' | 'read' | null;
 }) {
   const publicChat = usePublicChat();
-  const project = useProjectStore(s => s.currentProject);
-  const { overviewProjectId, isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer } = view;
-  const isProjectOverview = !!overviewProjectId;
-  const { send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, handleFileSelect, removeFile, inputRef, fileInputRef } = composer;
-  const applyQuickScenario = (prompt: string) => {
+  const project = useProjectStore((s) => s.currentProject);
+  const {
+    overviewProjectId, isAgentChat, isSiteChat, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions,
+    personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer, hero,
+  } = view;
+  const isHome = !overviewProjectId && !isAgentChat && !isSiteChat;
+  const ask = (prompt: string) => {
     readComposer(chatDraftKey(useChatStore.getState().currentChatId)).setInput(prompt);
-    inputRef.current?.focus();
+    composer.inputRef.current?.focus();
   };
-  return (
-    <div className={`jx-emptyPage${(!isAgentChat && !isSiteChat) || publicChat ? ' jx-emptyPage--main' : ''}`}>
-      {isSiteChat && (
-        <div className="jx-siteHeroTop">
-          <button
-            type="button"
-            className="jx-siteHeroTopBtn"
-            onClick={() => {
-              useCatalogStore.getState().setPanel('sites');
-            }}
-          >
-            {t('我的站点')}
-          </button>
-        </div>
-      )}
-      <div className="jx-emptyCenter jx-anim-stagger">
-        {!isProjectOverview && <div className="jx-heroBg" style={staggerStyle(0)}>
-          {!isAgentChat && !isSiteChat && showHomepageLogo && homepageLogoUrl && (
-            <img
-              src={homepageLogoUrl}
-              alt={`${cfgProductName} Logo`}
-              className="jx-homeBrandMark"
-            />
-          )}
-          <h1 className="jx-heroTitle">{heroTitle}</h1>
-          {heroSubtitle && <p className="jx-heroSubtitle">{heroSubtitle}</p>}
-          {((!isAgentChat && !isSiteChat) || publicChat) && (
-            <div className="jx-mobileHeroText">
-              <h1>{publicChat ? heroTitle : 'HugAgentOS'}</h1>
-              <p>{publicChat ? heroSubtitle : t('你的智能任务助手')}</p>
-            </div>
-          )}
-        </div>}
-
-        <div className="jx-homeInput" style={staggerStyle(1)}>
-          {shareAccessLevel === 'read' ? (
-            <div className="jx-chatShareReadonly">
-              {t('该会话由创建者设为只读共享，无法在此发送消息')}
-            </div>
-          ) : (
-            <ChatSlot name="composer"><InputArea
-              inputRef={inputRef}
-              fileInputRef={fileInputRef}
-              send={() => send()}
-              abort={abort}
-              activateQueuedMessage={activateQueuedMessage}
-              discardQueuedMessage={discardQueuedMessage}
-              continueLoop={continueLoop}
-              handleFileSelect={handleFileSelect}
-              removeFile={removeFile}
-              placeholder={inputPlaceholder}
-              mobilePlaceholder={!isAgentChat && !isSiteChat && !isProjectChat ? t('输入问题或需求') : inputPlaceholder}
-              disableMention={isAgentChat}
-            /></ChatSlot>
-          )}
-        </div>
-
-        {overviewProjectId && project?.project_id === overviewProjectId && <ProjectConversationHistory key={overviewProjectId} project={project} />}
-
-        {/* Quick pills: only sub-agents show suggested questions */}
-        {isAgentChat && suggestedQuestions.length > 0 && (
-          <div className="jx-quickPills" style={staggerStyle(2)}>
-            {suggestedQuestions.map((prompt: string) => (
-              <button key={prompt} className="jx-quickPill" onClick={() => applyQuickScenario(prompt)}>
-                {prompt}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {!isProjectOverview && !isAgentChat && !isSiteChat && visibleHomepageSuggestions.length > 0 && (
-          <div className={`jx-homeSuggestions${suggestionsPending ? ' jx-homeSuggestions--pending' : ''}`} style={staggerStyle(2)}>
-            <div className="jx-homeSuggestionList">
-              {visibleHomepageSuggestions.map((prompt, idx) => {
-                const SuggestionIcon = HOME_SUGGESTION_ICONS[idx % HOME_SUGGESTION_ICONS.length];
-                return (
-                  <button
-                    key={prompt}
-                    type="button"
-                    className="jx-homeSuggestion"
-                    onClick={() => applyQuickScenario(prompt)}
-                  >
-                    <SuggestionIcon className="jx-homeSuggestionIcon" aria-hidden="true" />
-                    <span>{personalSuggestions ? prompt : t(prompt)}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {suggestionPageCount > 1 && (
-              <button
-                type="button"
-                className="jx-homeSuggestionRefresh"
-                onClick={() => setSuggestionPage((page) => (page + 1) % suggestionPageCount)}
-                aria-label={t('换一批')}
-              >
-                <ReloadOutlined aria-hidden="true" />
-                <span>{t('换一批')}</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Capability cards: plugin-contributed homepage entries (main agent page only) */}
-        {!isProjectOverview && !isAgentChat && !isSiteChat && pluginShortcuts.length > 0 && (
-          <div className="jx-capCards" style={staggerStyle(2)}>
-            {pluginShortcuts.map((card) => (
-              <button
-                key={card.id}
-                type="button"
-                className="jx-capCard"
-                onClick={() => applyQuickScenario(card.prompt)}
-              >
-                {card.icon ? <img src={card.icon} alt="" className="jx-capCardIcon" /> : null}
-                <span className="jx-capCardLabel">{t(card.label)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
+  const suggestion = (key: string, label: string, prompt: string) => (
+    <button key={key} type="button" className="jx-homeRow jx-homeSuggestion" title={label} onClick={() => ask(prompt)}><span>{label}</span></button>
+  );
+  return <div className={`jx-emptyPage${overviewProjectId ? '' : ' jx-emptyPage--main'}`}>
+    {isSiteChat && <Button type="text" className="jx-siteLink" onClick={() => useCatalogStore.getState().setPanel('sites')}>{t('我的站点')}</Button>}
+    <div className="jx-emptyCenter">
+      {isHome && (hero.logo || hero.title) && <header className="jx-homeHero">
+        {hero.logo && <img src={hero.logo} alt="" />}
+        {hero.title && <h1>{t(hero.title)}</h1>}
+      </header>}
+      <div className="jx-homeInput jx-composer">
+        {shareAccessLevel === 'read'
+          ? <div className="jx-chatShareReadonly">{t('仅可查看')}</div>
+          : <ChatSlot name="composer"><InputArea {...composer} placeholder={inputPlaceholder} disableMention={isAgentChat} /></ChatSlot>}
       </div>
-      {!isAgentChat && cfgDisclaimer && cfgDisclaimer.trim() && (
-        <div className="jx-aiDisclaimer">
-          {cfgDisclaimer.split('\n').map((line, i, arr) => (
-            <span key={i}>{line}{i < arr.length - 1 ? <br /> : null}</span>
-          ))}
-        </div>
+
+      {overviewProjectId && project?.project_id === overviewProjectId && <ProjectConversationHistory key={overviewProjectId} project={project} />}
+
+      {isHome && !publicChat && <ChatAttention />}
+
+      {isAgentChat && suggestedQuestions.length > 0 && <section className="jx-homeSection">
+        <div className="jx-homeGrid">{suggestedQuestions.map((prompt) => suggestion(prompt, prompt, prompt))}</div>
+      </section>}
+
+      {isHome && (visibleHomepageSuggestions.length > 0 || pluginShortcuts.length > 0) && (
+        <section className={`jx-homeSection jx-homeSuggestions${suggestionsPending ? ' jx-homeSuggestions--pending' : ''}`}>
+          <h2>{t('推荐问题')}{suggestionPageCount > 1 && <IconButton label={t('换一批')} icon={<RefreshCw />} className="jx-homeSuggestionRefresh"
+            onClick={() => setSuggestionPage((page) => (page + 1) % suggestionPageCount)} />}</h2>
+          <div className="jx-homeGrid">
+            {visibleHomepageSuggestions.map((prompt) => suggestion(prompt, personalSuggestions ? prompt : t(prompt), prompt))}
+            {pluginShortcuts.map((shortcut) => suggestion(shortcut.id, t(shortcut.label), shortcut.prompt))}
+          </div>
+        </section>
       )}
     </div>
-  );
+    {!isAgentChat && cfgDisclaimer.trim() && <div className="jx-aiDisclaimer">{cfgDisclaimer}</div>}
+    {!publicChat && <EvaluationReminder placement="welcome" />}
+  </div>;
 }

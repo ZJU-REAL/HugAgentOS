@@ -1,40 +1,53 @@
-/* Chrome tab geometry/style are supplied by the pinned MIT upstream assets. */
-:root {color-scheme:light;font:13px system-ui,sans-serif;color:#202124;background:#fff}
-* {box-sizing:border-box}
-body {margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh;width:100%;min-width:0;overflow:hidden}
-#tabs {padding-right:var(--host-header-inset,0px);display:flex;gap:4px;flex:none;border-radius:0;--tab-content-margin:9px;background:#f1f3f4}
-#tabs .chrome-tabs-content {display:flex;overflow-x:auto;scrollbar-width:none;flex:0 1 auto;width:auto;min-width:0}
-#tabs .chrome-tab {position:relative;left:auto;flex:0 1 258px;width:258px;min-width:52px;pointer-events:auto}
-#tabs .chrome-tab + .chrome-tab {margin-left:-19px}
-#tabs .chrome-tab-title {padding-right:16px}
-#tab-add {flex:none;width:28px;height:28px;margin-top:4px}
-#tabs .chrome-tab-close {padding:0;width:16px;height:16px;border-radius:50%;pointer-events:auto}
-#tabs .chrome-tab-drag-handle {cursor:pointer}
-#tabs .chrome-tab:focus-visible {outline:2px solid #1a73e8;outline-offset:-4px}
-nav {display:flex;gap:3px;padding:6px 8px;align-items:center;background:#fff;border-bottom:1px solid #dadce0;flex:none}
-button,input {font:inherit;color:inherit}
-button {border:0;border-radius:50%;width:30px;height:30px;background:transparent;cursor:pointer}
-button:hover {background:#e8eaed}
-button:focus-visible,input:focus-visible {outline:2px solid #1a73e8}
-#navigate {display:flex;flex:1;min-width:0;align-items:center;border-radius:18px;background:#f1f3f4;padding:0 4px 0 12px}
-#address {flex:1;width:100%;min-width:0;height:32px;border:0;background:transparent;outline:0}
-#connection {font-size:10px;color:#80868b;padding:0 4px}
-#connection[data-connected=true] {color:#188038}
-#stage {min-width:0;width:100%;position:relative;flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#fff}
-#screen {-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;display:block;flex:none;outline:0;touch-action:none}
-#keyboard {pointer-events:none;position:absolute;opacity:.01;width:1px;height:1px;resize:none;border:0;padding:0;z-index:2}
-#overlay {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#f1f3f4ee}
-#overlay[hidden] {display:none}
-#dialog {padding:12px;background:#fff;border-top:1px solid #dadce0}
-#dialog button,#files button {width:auto;height:auto;padding:6px 12px;border-radius:4px}
-#files {max-height:100px;overflow:auto}
-#files:empty,#notice:empty {display:none}
-#notice {margin:0;padding:5px 8px;overflow-wrap:anywhere;color:#b3261e}
-[data-theme=dark] {color-scheme:dark;background:#202124;color:#e8eaed}
-[data-theme=dark] nav,[data-theme=dark] #dialog {background:#202124}
-[data-theme=dark] #navigate {background:#303134}
-[data-theme=dark] #tabs {background:#303134}
-[data-theme=dark] #tabs .chrome-tab-background > svg .chrome-tab-geometry {fill:#303134}
-[data-theme=dark] #tabs .chrome-tab[active] .chrome-tab-background > svg .chrome-tab-geometry {fill:#202124}
+/* The module fills the canvas pane: its tabs sit on the app frame, level with the conversation
+   title, and the page and its toolbar share the host's content card. */
+:root{color-scheme:light;--frame:#FAFAFA;--card:#FFF;--line:#ECECEC;--control:#DEDEDE;--fill:#E9E9E9;--hover:#F3F3F3;--text:#1C1C1C;--soft:#5C5C5C;--mute:#767676;--primary:#126DFF;--error:#C9271B;font:14px/20px "Noto Sans CJK SC","Noto Sans SC",system-ui,sans-serif;color:var(--text);background:var(--frame)}
+[data-theme=dark]{color-scheme:dark;--frame:#0E0E0E;--card:#151515;--line:#262626;--control:#363636;--fill:#2A2A2A;--hover:#202020;--text:#EDEDED;--soft:#ACACAC;--mute:#8A8A8A;--error:#FF8A80}
+*{box-sizing:border-box}
+body{margin:0;display:flex;flex-direction:column;height:100vh;height:100dvh;width:100%;min-width:0;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{display:inline-flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:none;color:var(--soft);cursor:pointer}
+button:hover{background:var(--hover)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,[role=tab]:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
-#zoom-reset {width:48px;flex:none;border-radius:4px;font-size:12px}
+#tabs{display:flex;flex:none;align-items:center;gap:4px;height:40px;padding:0 var(--host-header-inset,0px) 0 4px;border-radius:0;background:none;font:inherit}
+#tabs .chrome-tabs-content{display:flex;gap:4px;width:auto;height:auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+#tabs .chrome-tab{position:relative;left:auto;flex:0 1 auto;width:auto;min-width:52px;max-width:180px;height:26px;border-radius:13px;color:var(--soft);font-size:13px;pointer-events:auto;cursor:pointer}
+#tabs .chrome-tab:hover{background:var(--hover)}
+#tabs .chrome-tab[active]{background:var(--fill);color:var(--text)}
+#tabs :is(.chrome-tab-background,.chrome-tab-dividers,.chrome-tab-drag-handle,.chrome-tab-favicon){display:none}
+#tabs .chrome-tab-content{position:static;display:flex;align-items:center;gap:4px;height:26px;margin:0;padding:0 6px 0 12px;overflow:hidden}
+#tabs .chrome-tab-title{flex:1;min-width:0;margin:0;padding:0;overflow:hidden;color:inherit;text-overflow:ellipsis;white-space:nowrap;-webkit-mask-image:none;mask-image:none}
+#tabs .chrome-tab-close{display:inline-flex;flex:none;width:18px;height:18px;padding:0;border-radius:9px;pointer-events:auto}
+#tabs .chrome-tab-close:hover{background-color:var(--control)}
+[data-theme=dark] #tabs .chrome-tab-close{filter:invert(1)}
+
+main{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--line);border-left:0;border-radius:0 12px 12px 0;background:var(--card)}
+#stage{position:relative;display:flex;flex:1;align-items:center;justify-content:center;width:100%;min-width:0;min-height:0;overflow:hidden}
+#screen{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;display:block;flex:none;outline:0;touch-action:none}
+#keyboard{pointer-events:none;position:absolute;opacity:.01;width:1px;height:1px;resize:none;border:0;padding:0;z-index:2}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--card)}
+#overlay[hidden]{display:none}
+
+/* Toolbar pill under the page */
+nav{display:flex;flex:none;align-items:center;gap:2px;width:min(680px,calc(100% - 24px));height:40px;margin:10px auto 12px;padding:0 6px;border:1px solid var(--line);border-radius:20px}
+#navigate{display:flex;flex:1;align-items:center;min-width:0;height:28px;margin:0 4px;padding-left:12px;border-radius:14px;background:var(--hover)}
+#address{flex:1;width:100%;min-width:0;height:28px;padding:0;border:0;outline:0;background:none}
+#address:placeholder-shown+button,#navigate:not(:focus-within)>button{visibility:hidden}
+#navigate:focus-within{box-shadow:0 0 0 1px var(--primary)}
+#zoom-reset{width:48px;font-size:13px;color:var(--text)}
+#connection{width:6px;height:6px;margin:0 6px;border-radius:3px;background:var(--mute)}
+#connection[data-connected=true]{display:none}
+
+/* Page dialogs ask in the same card as every other question */
+#dialog{width:min(440px,calc(100% - 24px));margin:12px auto 0;padding:14px 16px;border:1px solid var(--control);border-radius:16px}
+#dialog p{margin:0 0 12px;font-weight:500;overflow-wrap:anywhere}
+#dialog-text{display:block;width:100%;height:34px;margin-bottom:12px;padding:0 10px;border:1px solid var(--control);border-radius:10px;background:none}
+#dialog-text[hidden]{display:none}
+#dialog button,#files button{width:auto;height:30px;margin-right:8px;padding:0 14px;border:1px solid var(--control);border-radius:15px;color:var(--text)}
+#dialog #dialog-accept{border-color:var(--primary);background:var(--primary);color:#fff}
+#files{max-height:100px;padding:0 24px;overflow:auto}
+#files:empty,#notice:empty{display:none}
+#notice{margin:0 auto;padding:6px 16px;border:1px solid var(--line);border-radius:16px;overflow-wrap:anywhere;color:var(--error)}
+@media (max-width:520px){#zoom-in,#zoom-out,#forward{display:none}main{border:0;border-radius:0}}

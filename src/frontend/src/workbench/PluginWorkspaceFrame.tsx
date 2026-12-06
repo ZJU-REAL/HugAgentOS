@@ -1,4 +1,4 @@
-import {PROTOCOL_VERSION} from '@hugagent/workbench-protocol';
+import {PROTOCOL_VERSION} from './protocolVersion';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ModuleContribution} from '../plugin-ui/types';
 import {attachWorkspaceBridge,type WorkspaceInfo,type WorkspaceExtension,type WorkspaceRoute} from './workspaceBridge';

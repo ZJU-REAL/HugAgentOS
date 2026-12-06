@@ -2,7 +2,7 @@
 
 > Last updated: July 21, 2026
 
-The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / mock SSO / enterprise SSO / personal API keys), **administrative credentials** (the `ADMIN_TOKEN` and `CONFIG_TOKEN` Bearer tokens), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
+The authentication and permission system in HugAgentOS covers three independent tracks: **end-user authentication** (local accounts / mock SSO / enterprise SSO / personal API keys), **administrative credentials** (the `CONFIG_TOKEN` Bearer token and the `can_system_config` capability), and **resource-level permissions** (fine-grained access control over team files, projects, and chat shares). The implementation lives in `src/backend/core/auth/`, with the FastAPI dependency-injection entry points in `src/backend/api/deps.py`.
 
 The Community Edition (CE) is built around a single-user / single-tenant model; organization-scale capabilities such as teams, invite codes, and enterprise SSO belong to the **Enterprise Edition (EE)** and are double-gated by the route registry (`api/routes/v1/__init__.py`) and license feature flags — see [Editions & Licensing](../editions/overview.md).
 
@@ -161,19 +161,17 @@ User-granular feature switches are stored in the `users_shadow.metadata` JSON co
 
 Self-added private MCP servers / skills record `owner_user_id` = the current user and are **visible and usable only to that user** (owner isolation).
 
-## Administrative credentials: ADMIN_TOKEN and CONFIG_TOKEN
+## Administrative credentials: CONFIG_TOKEN and can_system_config
 
-The platform has two independent administrative Bearer tokens, matching the two frontend consoles `/admin` (operations console) and `/config` (system console). The dependency implementation is the `_require_token` factory in `api/deps.py`, producing `require_admin` and `require_config`; if the corresponding environment variable is unset the endpoint returns 503, and a mismatched token returns 401 with an audit entry (only attempts that *carry* a header with a wrong token are logged — bare probing is not, to keep the audit table from being DoS-amplified).
+The platform has a single back-office entry, `/config`; content management and system configuration share one permission. The dependency implementation is the `_require_token_or_flag` factory in `api/deps.py`, producing `require_config`, which admits a request when: ① `Authorization: Bearer <CONFIG_TOKEN>` matches the environment variable; ② the session user holds the `can_system_config` capability (resolved personal → role → team default → system default; implied by `super_admin`); or ③ the host identity injected by the desktop bridge holds the same capability. If the environment variable is unset and no session grant applies, the endpoint returns 503; a mismatched token returns 401 with an audit entry (only attempts that *carry* a header with a wrong token are logged — bare probing is not, to keep the audit table from being DoS-amplified).
 
 The actual gating, verified against each route file's dependencies:
 
 | Credential | Gated route groups |
 |---|---|
-| `ADMIN_TOKEN` (`require_admin`) | `admin_skills` (skill management), `admin_skill_drafts` (distilled draft review), `admin_marketplace` (marketplace review), `admin_kb` (public KB management), `admin_sandbox` (sandbox dependency rebuilds), `admin_agents` (sub-agents), and the content-block writes in `content.py` (e.g. `PUT /v1/content/docs/{block_id}`, manual upload) |
-| `CONFIG_TOKEN` (`require_config`) | `admin_prompts` (prompt management), `admin_mcp_servers` (MCP management), `admin_billing` / `admin_usage_logs` (billing & usage), `admin_logs` / `admin_chat_history` (call logs & chat review), `config_users` / `config_teams` / `config_invites` (users / teams / invite codes), `config_security` (security console), `config_license` (license), `config_verify` (token check), `service_configs` (external service configs), `models.py` (model management), and the page / app config writes in `content.py` |
-| Either (`require_admin_or_config`) | Prompt snapshot export / import (`/v1/content/prompts/export|import`) — CLI migration scripts carry `ADMIN_TOKEN` while the Config console carries `CONFIG_TOKEN` |
+| `CONFIG_TOKEN` or `can_system_config` (`require_config`) | Content management: `admin_skills` (skill management), `admin_skill_drafts` (distilled draft review), `admin_marketplace` (marketplace review), `admin_kb` (public KB management), `admin_sandbox` (sandbox dependency rebuilds), `admin_agents` (sub-agents), the content-block writes in `content.py` (e.g. `PUT /v1/content/docs/{block_id}`, manual upload) and prompt snapshot export / import (`/v1/content/prompts/export|import`); system configuration: `admin_prompts` (prompt management), `admin_mcp_servers` (MCP management), `admin_billing` / `admin_usage_logs` (billing & usage), `admin_logs` / `admin_chat_history` (call logs & chat review), `config_users` / `config_teams` / `config_invites` (users / teams / invite codes), `config_security` (security console), `config_license` (license), `config_verify` (token check), `service_configs` (external service configs), `models.py` (model management), and the page / app config writes in `content.py` |
 
-> Note that naming and credentials do not map one-to-one: `admin_prompts`, `admin_mcp_servers`, `admin_billing`, etc. are named `admin_*` but are gated by `CONFIG_TOKEN`, and their panels render in the `/config` console. See [Admin Consoles](admin-console.md) for the full panel layout.
+> The `admin_*` route files keep their historical names, and all their panels render in the `/config` console. See [Admin Consoles](admin-console.md) for the full panel layout.
 
 ## Personal API keys
 
@@ -200,7 +198,7 @@ Teams and registration codes are multi-tenant capabilities (license feature `mul
 
 ## Auditing
 
-Key authentication events all land in the audit table (`audit_logs`): login success / failure (`auth.login.*`), wrong admin-token attempts (`admin.access_denied` / `config.access_denied`), and team / file / super_admin permission denials (`*.access_denied`, including required vs. actual permission). The audit console is Enterprise Edition — see [Admin Consoles](admin-console.md).
+Key authentication events all land in the audit table (`audit_logs`): login success / failure (`auth.login.*`), wrong console-token attempts (`config.access_denied`), and team / file / super_admin permission denials (`*.access_denied`, including required vs. actual permission). The audit console is Enterprise Edition — see [Admin Consoles](admin-console.md).
 
 ## Source map
 

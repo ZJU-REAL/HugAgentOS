@@ -34,7 +34,7 @@ export function CodeView({ code, language, actions, className }: CodeViewProps) 
           <span className="jx-ce-lineCount">{t('{n} 行', { n: lineCount })}</span>
         </div>
         {actions && (
-          <div className="jx-ce-codeBarActions" style={{ opacity: 1 }}>{actions}</div>
+          <div className="jx-ce-codeBarActions">{actions}</div>
         )}
       </div>
       <div className="jx-ce-codeWrap">

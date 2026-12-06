@@ -116,11 +116,10 @@ License 相关 402 同理：唯一来源是 `edition_ee/licensing/features.py` �
 ### 依赖注入
 
 ```python
-from api.deps import get_current_user, get_db, require_admin, require_config
+from api.deps import get_current_user, get_db, require_config
 
 user: UserContext = Depends(get_current_user)   # 普通端点
-_: None = Depends(require_admin)                # /admin 内容台端点（ADMIN_TOKEN）
-_: None = Depends(require_config)               # /config 系统台端点（CONFIG_TOKEN）
+_: None = Depends(require_config)               # /config 管理台端点（CONFIG_TOKEN 或 can_system_config 会话）
 db: Session = Depends(get_db)
 ```
 

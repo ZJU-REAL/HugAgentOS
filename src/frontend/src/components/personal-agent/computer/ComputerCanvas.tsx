@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Tooltip } from 'antd';
-import { AimOutlined, DesktopOutlined, EyeOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import { Monitor } from 'lucide-react';
 import { registerCanvasRenderer } from '../../canvas/customCanvasRegistry';
+import { useAgentNameStore } from '../shared/agentName';
 import { COMPUTER_CANVAS } from './canvasIds';
 import { LiveScreen } from './LiveScreen';
 import { personalApi, errorText } from '../api';
@@ -9,6 +10,7 @@ import { t } from '../../../i18n';
 
 /** The cloud computer screen in the canvas. Watching never blocks the agent; control is explicit. */
 export function ComputerCanvas() {
+  const name = useAgentNameStore(s => s.name);
   const [controlToken, setControlToken] = useState('');
   const [notice, setNotice] = useState('');
   const token = useRef('');
@@ -35,18 +37,13 @@ export function ComputerCanvas() {
   }
   const controlling = !!controlToken;
 
-  return <div className="pa-computer-canvas">
-    <div className="pa-computer-bar">
-      <span className={'pa-computer-live' + (controlling ? ' pa-computer-live--control' : '')}><i />{controlling ? t('你正在操作，智能体暂停使用这台电脑') : t('实时画面')}</span>
-      {notice && <span className="pa-computer-notice" role="status">{notice}</span>}
-      <Tooltip title={controlling ? t('结束接管，把电脑交还给智能体') : t('接管后可以直接点击、输入和滚动')}>
-        <Button size="small" type={controlling ? 'primary' : 'default'} icon={controlling ? <EyeOutlined /> : <AimOutlined />} onClick={() => void toggleControl()}>
-          {controlling ? t('结束接管') : t('接管')}
-        </Button>
-      </Tooltip>
-    </div>
+  return <div className="pa-computer">
     <LiveScreen controlToken={controlToken} />
+    <div className="pa-bar">
+      <span role="status">{notice || (controlling ? t('你正在接管，{name} 已暂停操作', { name }) : t('{name} 的电脑', { name }))}</span>
+      <Button size="small" type="primary" onClick={() => void toggleControl()}>{controlling ? t('结束接管', { name }) : notice ? t('重试') : t('接管')}</Button>
+    </div>
   </div>;
 }
 
-registerCanvasRenderer(COMPUTER_CANVAS, { component: ComputerCanvas, icon: () => <DesktopOutlined /> });
+registerCanvasRenderer(COMPUTER_CANVAS, { component: ComputerCanvas, icon: () => <Monitor /> });

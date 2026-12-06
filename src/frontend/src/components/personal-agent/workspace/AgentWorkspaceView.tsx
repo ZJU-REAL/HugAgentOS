@@ -1,194 +1,117 @@
-import { EditOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Tooltip, Tree, message } from 'antd';
-import type { TreeDataNode } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, message } from 'antd';
+import { ArrowLeft, Folder, FolderOpen, Link2, RotateCw } from 'lucide-react';
+import { SkeletonLines } from '../../common/LoadState';
+import { AskCard, Blank, FileGlyph, FrameTop, IconButton, Row, Split } from '../../ui';
 import { t } from '../../../i18n';
-import { getFileIconSrc, getFolderIconSrc } from '../../../utils/fileIcon';
 import { userMarkdownHtml } from '../../../utils/userMarkdown';
 import { useAgentNameStore } from '../shared/agentName';
-import { errorText, personalApi } from '../api';
-import { LoadError, SkeletonLines } from '../../common/LoadState';
-import type { WorkspaceEntry, WorkspaceFile, WorkspaceTree } from '../api';
-import './agent-workspace.css';
+import { when } from '../shared/when';
+import { errorText, personalApi, type WorkspaceEntry, type WorkspaceFile, type WorkspaceTree } from '../api';
+import { LineEditor } from './LineEditor';
+import { isConflict } from './memoryText';
+import '../personal-agent.css';
+import './memory-panel.css';
+import { formatPreviewBytes } from '../../../utils/filePreviewSafety';
 
 const ROOT = '/workspace';
 const DEFAULT_FILE = ROOT + '/SOUL.md';
+const CHANGED = 'File changed since it was opened';
 
-/** Role descriptions come from the backend in Chinese; they are dictionary keys too. */
-function roleLabel(role?: string | null): string {
-  return role ? t(role) : '';
-}
+const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/'));
 
-function formatSize(size: number | null): string {
-  if (size == null) return '';
-  if (size < 1024) return size + ' B';
-  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB';
-  return (size / 1024 / 1024).toFixed(1) + ' MB';
-}
-
-/** Same icons as the My Space and team space trees. */
-function entryIcon(entry: WorkspaceEntry, open: boolean) {
-  if (entry.type === 'link') return <LinkOutlined aria-hidden="true" />;
-  const src = entry.type === 'dir' ? getFolderIconSrc(open) : getFileIconSrc(entry.name);
-  return <img className="jx-spaceTree-folderIcon" src={src} alt="" aria-hidden="true" />;
-}
-
-function buildTree(entries: WorkspaceEntry[], expanded: Set<string>): TreeDataNode[] {
-  const nodes = new Map<string, TreeDataNode & { children?: TreeDataNode[] }>();
-  const roots: TreeDataNode[] = [];
-  for (const entry of entries) {
-    const role = roleLabel(entry.role);
-    const node: TreeDataNode & { children?: TreeDataNode[] } = {
-      key: entry.path,
-      isLeaf: entry.type !== 'dir',
-      selectable: entry.type !== 'link' && entry.type !== 'other',
-      icon: entryIcon(entry, expanded.has(entry.path)),
-      title: (
-        <Tooltip title={role || undefined} placement="right" mouseEnterDelay={0.4}>
-          <span className="pa-ws-node">
-            <span className="jx-spaceTree-name">{entry.name}</span>
-            {role && <span className="pa-ws-nodeRole">{role}</span>}
-          </span>
-        </Tooltip>
-      ),
-      children: entry.type === 'dir' ? [] : undefined,
-    };
-    nodes.set(entry.path, node);
-    const parent = nodes.get(entry.path.slice(0, entry.path.lastIndexOf('/')));
-    if (parent?.children) parent.children.push(node);
-    else roots.push(node);
-  }
-  return roots;
+/** The files shown: the top level, and whatever lies inside opened folders. */
+function visible(entries: WorkspaceEntry[], open: Set<string>) {
+  const children = new Map<string, WorkspaceEntry[]>();
+  for (const entry of entries) children.set(parentOf(entry.path), [...(children.get(parentOf(entry.path)) || []), entry]);
+  const walk = (path: string, depth: number): { entry: WorkspaceEntry; depth: number }[] => (children.get(path) || [])
+    .sort((a, b) => Number(a.type === 'dir') - Number(b.type === 'dir'))
+    .flatMap(entry => [{ entry, depth }, ...(entry.type === 'dir' && open.has(entry.path) ? walk(entry.path, depth + 1) : [])]);
+  return walk(ROOT, 0);
 }
 
 /** My Space view of the Personal Agent's permanent workspace files. */
 export function AgentWorkspaceView() {
-  const [tree, setTree] = useState<WorkspaceTree | null>(null);
+  const name = useAgentNameStore(s => s.name);
+  const [tree, setTree] = useState<WorkspaceTree>();
   const [treeError, setTreeError] = useState('');
-  const [selected, setSelected] = useState<string>(DEFAULT_FILE);
-  const [file, setFile] = useState<WorkspaceFile | null>(null);
+  const [selected, setSelected] = useState<string | undefined>(DEFAULT_FILE);
+  const [file, setFile] = useState<WorkspaceFile>();
   const [fileError, setFileError] = useState('');
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [leaving, setLeaving] = useState<{ path?: string }>();
   // Folders start closed, showing only their names; the user opens the ones they want.
-  const [expandedKeys, setExpanded] = useState<string[]>([]);
+  const [open, setOpen] = useState<Set<string>>(new Set());
 
   const loadTree = useCallback(async () => {
     setTreeError('');
-    try { setTree(await personalApi.workspaceTree()); }
-    catch (exc) { setTreeError(errorText(exc)); }
+    try { setTree(await personalApi.workspaceTree()); } catch (exc) { setTreeError(errorText(exc)); }
   }, []);
-
   const loadFile = useCallback(async (path: string) => {
-    setFile(null); setFileError(''); setDraft(null);
-    try { setFile(await personalApi.workspaceFile(path)); }
-    catch (exc) { setFileError(errorText(exc)); }
+    setFile(undefined); setFileError(''); setDraft(undefined); setConflict(false);
+    try { setFile(await personalApi.workspaceFile(path)); } catch (exc) { setFileError(errorText(exc)); }
   }, []);
-
   useEffect(() => { void loadTree(); }, [loadTree]);
-  useEffect(() => { if (tree?.exists) void loadFile(selected); }, [tree?.exists, selected, loadFile]);
+  useEffect(() => { if (tree?.exists && selected) void loadFile(selected); }, [tree?.exists, selected, loadFile]);
+  const rows = useMemo(() => visible(tree?.entries || [], open), [tree, open]);
 
-  const treeData = useMemo(() => buildTree(tree?.entries ?? [], new Set(expandedKeys)), [tree, expandedKeys]);
-  const entryTypes = useMemo(() => new Map((tree?.entries ?? []).map((e) => [e.path, e.type])), [tree]);
+  const dirty = draft !== undefined && draft !== (file?.content ?? '');
+  const go = (path?: string) => { if (path === selected) return; if (dirty) setLeaving({ path }); else setSelected(path); };
+  const toggle = (path: string) => setOpen(current => { const next = new Set(current); if (!next.delete(path)) next.add(path); return next; });
 
-  const toggleDir = (path: string) => setExpanded(expandedKeys.includes(path) ? expandedKeys.filter((k) => k !== path) : [...expandedKeys, path]);
-
-  const openFile = (path: string) => {
-    if (path === selected) return;
-    if (draft !== null && draft !== file?.content && !window.confirm(t('放弃未保存的修改？'))) return;
-    setSelected(path);
-  };
-
-  const save = async () => {
-    if (!file || draft === null) return;
-    setSaving(true);
+  async function save(etag = file?.etag) {
+    if (!file || draft === undefined) return false;
+    setSaving(true); setConflict(false);
     try {
-      setFile(await personalApi.saveWorkspaceFile(file.path, draft, file.etag));
-      setDraft(null);
-      message.success(t('已保存，下一个任务开始生效'));
+      setFile(await personalApi.saveWorkspaceFile(file.path, draft, etag));
+      setDraft(undefined);
+      message.success(t('已保存，下个任务生效'));
       void loadTree();
       // The name line of IDENTITY.md renames the agent; refresh the navigation labels.
       if (file.path === ROOT + '/IDENTITY.md') void useAgentNameStore.getState().reload();
+      return true;
     } catch (exc) {
-      message.error(errorText(exc) === 'File changed since it was opened' ? t('文件已被智能体修改，请刷新后重试') : errorText(exc));
+      if (isConflict(exc) || errorText(exc) === CHANGED) setConflict(true); else message.error(errorText(exc));
+      return false;
     } finally { setSaving(false); }
-  };
-
-  const reload = () => { void loadTree(); void loadFile(selected); };
-
-  if (tree && !tree.available) {
-    return <Empty className="pa-ws-empty" description={t('当前部署未配置个人智能体工作区，请联系管理员设置 PERSONAL_AGENT_VOLUME_ROOT。')} />;
+  }
+  async function overwrite() {
+    if (!file) return;
+    try { await save((await personalApi.workspaceFile(file.path)).etag); } catch (exc) { message.error(errorText(exc)); }
   }
 
-  return (
-    <div className="pa-ws">
-      <div className="pa-ws-toolbar">
-        <span className="pa-ws-hint">{t('智能体的人格、用户画像和记忆以 Markdown 文件存放在 /workspace，每个任务开始时注入提示词。')}</span>
-        <Button size="small" icon={<ReloadOutlined />} onClick={reload}>{t('刷新')}</Button>
+  const top = <FrameTop mobileHeader><span className="pa-title">{t('{name} 的工作区', { name })} <i>/workspace</i></span>
+    <IconButton label={t('刷新')} icon={<RotateCw />} onClick={() => { void loadTree(); if (selected && !dirty) void loadFile(selected); }} /></FrameTop>;
+  if (tree && !tree.available) return <>{top}<Blank title={t('工作区未配置，请联系管理员')} /></>;
+  if (tree && !tree.exists) return <>{top}<Blank title={t('工作区尚未创建')} detail={t('首次对话后自动创建', { name })} /></>;
+  const fileName = file?.path.split('/').pop() || '';
+  return <>{top}<Split width={244} list={<nav className="pa-mem-nav" aria-label={t('工作区文件')}>
+    {treeError ? <Blank error title={treeError} action={<Button size="small" onClick={() => void loadTree()}>{t('重新加载')}</Button>} /> : !tree ? <SkeletonLines rows={6} />
+      : rows.map(({ entry, depth }) => {
+        const folder = entry.type === 'dir';
+        return <div key={entry.path} style={{ paddingLeft: depth * 16 }}><Row icon={folder ? (open.has(entry.path) ? <FolderOpen aria-hidden="true" /> : <Folder aria-hidden="true" />) : entry.type === 'link' ? <Link2 aria-hidden="true" /> : <FileGlyph name={entry.name} />} muted={entry.type === 'link' || entry.type === 'other'}
+          title={<span title={entry.role ? t(entry.role) : undefined}>{entry.name}</span>} selected={entry.path === selected}
+          onClick={folder ? () => toggle(entry.path) : entry.type === 'file' ? () => go(entry.path) : undefined} /></div>;
+      })}
+    {tree?.truncated && <p className="pa-muted">{t('文件过多，仅显示部分')}</p>}
+  </nav>}>
+    {selected && <article className="pa-view" aria-label={fileName}>
+      <div className="pa-scroll">{fileError ? <Blank error title={fileError} action={<Button size="small" onClick={() => void loadFile(selected)}>{t('重新加载')}</Button>} />
+        : !file ? <div className="pa-doc"><SkeletonLines rows={8} /></div>
+        : draft !== undefined ? <LineEditor autoFocus label={fileName} value={draft} onChange={setDraft} />
+        : <div className="pa-doc"><IconButton className="pa-back" label={t('返回')} icon={<ArrowLeft />} onClick={() => go(undefined)} />
+          {file.binary ? <Blank title={t('该文件不支持预览')} /> : file.path.endsWith('.md') ? <div className="jx-md pa-mem-report" dangerouslySetInnerHTML={{ __html: userMarkdownHtml(file.content ?? '') }} /> : <pre>{file.content}</pre>}
+          {file.truncated && <p className="pa-muted">{t('文件较大，仅显示前 1 MB')}</p>}</div>}
       </div>
-
-      <div className="pa-ws-split">
-        <aside className="pa-ws-tree">
-          <div className="pa-ws-treeHead">/workspace</div>
-          <div className="pa-ws-treeBody">
-            {treeError ? <LoadError title={t('工作区文件列表加载失败')} reason={treeError} onRetry={() => void loadTree()} />
-              : !tree ? <SkeletonLines rows={6} className="pa-ws-skTree" />
-              : !tree.exists ? (
-              <Empty description={t('工作区尚未创建')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            ) : (
-              <>
-                <Tree
-                  className="jx-spaceTree"
-                  showIcon
-                  blockNode
-                  treeData={treeData}
-                  selectedKeys={[selected]}
-                  expandedKeys={expandedKeys}
-                  onExpand={(keys) => setExpanded(keys.map(String))}
-                  onSelect={(_, { node }) => {
-                    const path = String(node.key);
-                    if (entryTypes.get(path) === 'dir') toggleDir(path);
-                    else openFile(path);
-                  }}
-                />
-                {tree.truncated && <div className="pa-ws-note">{t('文件过多，仅显示部分')}</div>}
-              </>
-            )}
-          </div>
-        </aside>
-        <section className="pa-ws-viewer">
-          <div className="pa-ws-viewerHead">
-            <div className="pa-ws-path">
-              <strong>{selected.replace(ROOT + '/', '')}</strong>
-              {file?.role && <span>{roleLabel(file.role)}</span>}
-            </div>
-            {file && <span className="pa-ws-meta">{formatSize(file.size)} · {new Date(file.modified * 1000).toLocaleString()}</span>}
-            {file?.editable && (draft === null ? (
-              <Button size="small" icon={<EditOutlined />} onClick={() => setDraft(file.content ?? '')}>{t('编辑')}</Button>
-            ) : (
-              <span className="pa-ws-actions">
-                <Button size="small" onClick={() => setDraft(null)}>{t('取消')}</Button>
-                <Button size="small" type="primary" loading={saving} onClick={() => void save()}>{t('保存')}</Button>
-              </span>
-            ))}
-          </div>
-          <div className="pa-ws-viewerBody">
-            {fileError ? <LoadError title={t('文件加载失败')} reason={fileError} onRetry={() => void loadFile(selected)} />
-              : treeError || (tree && !tree.exists) ? null
-              : !file ? <SkeletonLines rows={8} />
-              : draft !== null ? (
-                <Input.TextArea className="pa-ws-editor" value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} />
-              ) : file.binary ? (
-                <Empty description={t('二进制文件不支持预览')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
-              ) : file.path.endsWith('.md') ? (
-                <div className="jx-md pa-ws-markdown" dangerouslySetInnerHTML={{ __html: userMarkdownHtml(file.content ?? '') }} />
-              ) : (
-                <pre className="pa-ws-text">{file.content}</pre>
-              )}
-            {file?.truncated && <div className="pa-ws-note">{t('文件较大，仅显示前 1 MB')}</div>}
-          </div>
-        </section>
-      </div>
-    </div>
-  );
+      {leaving ? <AskCard className="pa-view-ask" title={t('保存“{name}”的修改？', { name: fileName })} actions={<>
+        <Button type="primary" loading={saving} onClick={() => void save().then(ok => { if (ok) setSelected(leaving.path); setLeaving(undefined); })}>{t('保存')}</Button>
+        <Button disabled={saving} onClick={() => { setSelected(leaving.path); setLeaving(undefined); setDraft(undefined); }}>{t('不保存')}</Button><Button type="text" disabled={saving} onClick={() => setLeaving(undefined)}>{t('继续编辑')}</Button></>} />
+        : conflict ? <AskCard className="pa-view-ask" title={t('{name} 刚刚修改了此文件', { name })} actions={<>
+          <Button type="primary" onClick={() => void loadFile(selected)}>{t('查看新版本')}</Button><Button loading={saving} onClick={() => void overwrite()}>{t('保留我的修改')}</Button></>} />
+        : file && <div className="pa-bar">{draft === undefined ? <><span>{formatPreviewBytes(file.size)}{t('，{time}', { time: when(file.modified, true) })}</span>{file.editable && <Button size="small" onClick={() => setDraft(file.content ?? '')}>{t('编辑')}</Button>}</>
+          : <><Button type="text" size="small" disabled={saving} onClick={() => setDraft(undefined)}>{t('取消')}</Button><Button size="small" type="primary" loading={saving} onClick={() => void save()}>{t('保存')}</Button></>}</div>}
+    </article>}
+  </Split></>;
 }

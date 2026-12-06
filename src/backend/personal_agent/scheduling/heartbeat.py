@@ -6,7 +6,7 @@ leads in the database (proactive_probe.py). The turn usually ends quiet; items t
 to one background task, whose result comes back as one summary. Settings and state live in
 config["heartbeat"]; there is no table of its own. There is no loop of its own either: the scheduler of
 scheduling/schedules.py (sweep) finds the agents whose check is due and calls fire_one. The names "heartbeat" and HEARTBEAT.md are the
-older names of the same thing (PROACTIVE_DESIGN.md).
+older names of the same thing.
 """
 import hashlib
 import logging

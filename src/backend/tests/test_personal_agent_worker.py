@@ -1,4 +1,4 @@
-"""Personal Agent Workers on the core chat runtime (SUPERAGENT_DESIGN §6, stage 2).
+"""Personal Agent Workers on the core chat runtime.
 
 Runs are real core ChatRuns on a SQLite database: accepted by ChatSequencer and
 launched by ``admission.start_run``, with only the asyncio worker left out. A test

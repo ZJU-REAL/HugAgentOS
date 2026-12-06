@@ -100,7 +100,8 @@ async def follow(user_id: str) -> AsyncIterator[str]:
     ``device:<id>:<chat>`` when a linked computer's own chat list or one of its chats changed,
     ``channels`` when one of the person's channel bots changed, ``computer`` when the agent changed
     what the cloud computer's screen shows. Tasks, computers and the agent's settings change without
-    a topic of their own.
+    a topic of their own: alone they send an empty list, merged with other topics they add ``state``,
+    so a page can skip a signal whose topics do not concern it.
     """
     log = feed()
     try:
@@ -160,6 +161,8 @@ _QUIET_COLUMNS = {"lease_until"}
 # A bot hearing a message stamps these; its list entry looks the same.
 _QUIET_CHANNEL_COLUMNS = _QUIET_COLUMNS | {"last_event_at", "updated_at"}
 CHANNELS_TOPIC = "channels"
+# Marks that a change without a topic of its own (tasks, computers, settings) was merged into a signal with topics.
+STATE_TOPIC = "state"
 COMPUTER_TOPIC = "computer"
 
 
@@ -344,8 +347,12 @@ class _Publisher:
         topics: Dict[str, set] = {}
         for user, topic in signals:
             found = topics.setdefault(user, set())
-            if topic:
-                found.add(topic)
+            found.add(topic or STATE_TOPIC)
+        for found in topics.values():
+            # A change with no topic of its own alone keeps the original empty list;
+            # merged with topics it stays visible as ``state``.
+            if found == {STATE_TOPIC}:
+                found.clear()
         for user, found in topics.items():
             await feed().append(user, {"topics": sorted(found)})
 

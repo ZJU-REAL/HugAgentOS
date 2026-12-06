@@ -2,22 +2,23 @@
 
 > Last updated: 2026-08-25
 
-HugAgentOS ships **two independent management consoles**, aimed at content operations and system administration respectively:
+HugAgentOS has **a single management entry**, `/config`, which hosts both content operations (feature updates, problem review, skills, knowledge bases, and sub-agents — "what users see and use") and system administration (model / MCP / prompt configuration, users & permissions, monitoring & billing, security audit, license):
 
-| Entry | Frontend | Credential | Purpose |
-|---|---|---|---|
-| `/admin` operations console | `src/frontend/src/AdminApp.tsx` | `ADMIN_TOKEN` | Content operations: feature updates, problem review, skills, knowledge bases, and sub-agents — "what users see and use" |
-| `/config` system console | `src/frontend/src/ConfigApp.tsx` | `CONFIG_TOKEN` | System administration: model / MCP / prompt configuration, users & permissions, monitoring & billing, security audit, license |
+| Entry | Frontend | Credential |
+|---|---|---|
+| `/config` console | `src/frontend/src/ConfigApp.tsx` | `CONFIG_TOKEN`, or a signed-in user with the `can_system_config` capability (implied by `super_admin`) |
 
-Entry routing happens in `src/frontend/src/main.tsx`: based on the `window.location.pathname` prefix it renders `AdminApp` (`/admin`), `ConfigApp` (`/config`), `ApiDocApp` (`/api-docs`), or the main app. The two consoles cross-link (the `/admin` header's "系统配置" button → `/config`; the `/config` header's "内容管理" button → `/admin`). For how the two tokens authenticate, see [Authentication & Permissions](auth.md).
+Entry routing happens in `src/frontend/src/main.tsx`: based on the `window.location.pathname` prefix it renders `ConfigApp` (`/config`), `ApiDocApp` (`/api-docs`), or the main app. Every backend management route authenticates with `require_config`; see [Authentication & Permissions](auth.md).
+
+> Upgrade note: the former `/admin` operations console, `ADMIN_TOKEN`, and the `can_content_manage` capability have been removed. A database migration converts existing `can_content_manage` grants (users, roles, teams) into `can_system_config`; deployments that never set `EMAIL_SECRET_KEY` must handle the encryption key before upgrading — see [Environment Variables](../deployment/environment-variables.md).
 
 The CE/EE assignment of backend admin routes has one composed source of truth — `src/backend/api/routes/v1/__init__.py` plus `src/backend/edition_ee/routes/registry.py`: the CE-derived tree **physically omits** EE route files (first line of defense), and EE deployments are additionally guarded by license features (`content_admin` / `billing` / `audit` / `multi_tenancy` / `system_config`) via `edition_ee/licensing/deps.py::requires_feature` (second line of defense). Each group below is labeled accordingly.
 
-## /admin operations console
+## Content operations panels
 
-`AdminApp.tsx` organizes eleven panels as tabs (components in `src/frontend/src/components/admin/`):
+The eleven content operations panels (components in `src/frontend/src/components/admin/`):
 
-| Tab | Component | Backend routes |
+| Panel | Component | Backend routes |
 |---|---|---|
 | Feature updates | `UpdatesEditor` | `content.py` (`docs_updates` content block) |
 | Problem review | `FeedbackManager` | `edition_ee/routes/feedbacks.py`, `admin_feedbacks.py` |
@@ -30,7 +31,7 @@ The CE/EE assignment of backend admin routes has one composed source of truth �
 | Sub-agents | `AdminAgentManager` | `admin_agents.py` |
 | User manual | `ManualEditor` | `content.py` (manual PDF upload) |
 
-## /config system console
+## System configuration panels
 
 `ConfigApp.tsx` organizes five menu groups in a left-hand sidebar (components in `src/frontend/src/components/config/` plus reused ones from `components/admin/`):
 
@@ -42,7 +43,7 @@ The CE/EE assignment of backend admin routes has one composed source of truth �
 | Security | Sandbox management / audit logs / system health | `config_security.py` |
 | Licensing | License | `config_license.py` |
 
-> A naming caveat: route files like `admin_prompts`, `admin_mcp_servers`, and `admin_billing` are named `admin_*` but their auth dependency is `require_config` (`CONFIG_TOKEN`), and their panels render under `/config` — the file-name prefix does not indicate which credential applies.
+> A naming caveat: route files like `admin_prompts`, `admin_mcp_servers`, and `admin_billing` are named `admin_*` but, like every other management route, their auth dependency is `require_config`, and their panels render under `/config` — the file-name prefix is historical.
 
 Page Configuration also owns the homepage's first-screen content. Administrators can edit both greeting lines, enable or disable the transparent brand mark and set its image URL, enable or disable suggested questions, and maintain the question pool one item per line (the homepage shows three at a time with a batch refresh control). The homepage defaults to a warm off-white canvas and a modern Chinese sans-serif stack. Administrator-managed homepage shortcut cards have been retired — suggested questions are now the single first-screen entry point, while plugins can still contribute homepage entries through `ui.contributes.shortcuts`, which appear and disappear with the plugin.
 
@@ -67,13 +68,13 @@ The community edition ships the endpoints and the job but has no page-configurat
 
 ### Skill management (admin_skills / admin_skill_drafts) (Enterprise Edition: content_admin)
 
-`/v1/admin/skills` (`api/routes/v1/admin_skills.py`, `ADMIN_TOKEN`): full skill lifecycle — CRUD, zip upload, enable/disable, ordering, icons, dependency scan and editing, per-file read/write/delete inside a skill, forking built-in skills, import/export. Skills are stored in the `admin_skills` table; see [Agent Skills](agent-skills.md).
+`/v1/admin/skills` (`api/routes/v1/admin_skills.py`, `CONFIG_TOKEN`): full skill lifecycle — CRUD, zip upload, enable/disable, ordering, icons, dependency scan and editing, per-file read/write/delete inside a skill, forking built-in skills, import/export. Skills are stored in the `admin_skills` table; see [Agent Skills](agent-skills.md).
 
-`/v1/admin/skill-drafts` (`features/distillation/api/admin_skill_drafts.py`, `ADMIN_TOKEN`): review of auto-distilled skill drafts — list / count / detail, edit-then-approve, reject, delete, plus a manual trigger for the daily distillation scan.
+`/v1/admin/skill-drafts` (`features/distillation/api/admin_skill_drafts.py`, `CONFIG_TOKEN`): review of auto-distilled skill drafts — list / count / detail, edit-then-approve, reject, delete, plus a manual trigger for the daily distillation scan.
 
 ### Marketplace review (admin_marketplace) (Enterprise Edition: content_admin)
 
-`/v1/admin/marketplace` (`features/marketplace/api/admin_marketplace.py`, `ADMIN_TOKEN`) does two things:
+`/v1/admin/marketplace` (`features/marketplace/api/admin_marketplace.py`, `CONFIG_TOKEN`) does two things:
 
 1. **Install marketplace skills globally**: browse the marketplace listing (flagging "already installed globally"); installed skills have an empty owner, are available to everyone, and remain editable under Skill Management.
 2. **Review user listing submissions**: submission list (filterable by status), detail (with SKILL.md preview), approve (publish, installable by all), reject / unpublish.
@@ -82,7 +83,7 @@ The community edition ships the endpoints and the job but has no page-configurat
 
 Signed-in users open "Problem Feedback" from the lower-left `?` menu and submit a category, severity, title, detailed description, and up to eight screenshots. Images can be selected, dragged in, or pasted. User endpoints live under `/v1/feedbacks`; screenshots can be removed before submission and are retained as evidence afterward.
 
-The "Problem Review" tab under `/admin` uses `/v1/admin/feedbacks` for paginated filtering, details, rejection, approval, and failed-publication retry. An administrator first binds an `owner/repository` and a GitHub fine-grained PAT with Issues write access. The token stays server-side and reads expose only a masked hint. Approval creates a structured GitHub Issue with Problem Description, Feedback Details, and Screenshots sections, then records the repository, Issue number, and URL. Remote failures remain `approved + failed` for retry, while an idempotency marker prevents a timeout retry from creating a duplicate Issue.
+The "Problem Review" panel under `/config` uses `/v1/admin/feedbacks` for paginated filtering, details, rejection, approval, and failed-publication retry. An administrator first binds an `owner/repository` and a GitHub fine-grained PAT with Issues write access. The token stays server-side and reads expose only a masked hint. Approval creates a structured GitHub Issue with Problem Description, Feedback Details, and Screenshots sections, then records the repository, Issue number, and URL. Remote failures remain `approved + failed` for retry, while an idempotency marker prevents a timeout retry from creating a duplicate Issue.
 
 The binding is normally maintained in this panel. `FEEDBACK_GITHUB_*` environment variables provide deployment fallbacks while the DB fields are empty; see [Environment Variables](../deployment/environment-variables.md).
 
@@ -93,7 +94,7 @@ The binding is normally maintained in this panel. `FEEDBACK_GITHUB_*` environmen
 - **Parts**: the system prompt as ordered `.md` segments — list / detail / save / delete / reorder / runtime preview. DB records override filesystem fallback files; deleting a DB record restores the file version.
 - **Version pool**: multi-version management for the four prompt kinds (system / code_exec / distillation / plan_mode) — CRUD, activate, and seed from filesystem. Stored in `ContentBlock(id="prompt_versions")`.
 
-Cross-environment snapshot endpoints `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import` (`content.py`) accept either `ADMIN_TOKEN` or `CONFIG_TOKEN`. See [Prompt System](prompts.md).
+Cross-environment snapshot endpoints `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import` (`content.py`) require `CONFIG_TOKEN`. See [Prompt System](prompts.md).
 
 ### MCP management (admin_mcp_servers) (Enterprise Edition: content_admin)
 
@@ -105,19 +106,19 @@ Cross-environment snapshot endpoints `GET /v1/content/prompts/export` / `POST /v
 
 ### Sub-agents (admin_agents) (Enterprise Edition: content_admin)
 
-`/v1/admin/agents` (`api/routes/v1/admin_agents.py`, `ADMIN_TOKEN`): admin-owned sub-agent CRUD (visible to all users), bindable-resource listing (available-resources), enable toggle, import/export.
+`/v1/admin/agents` (`api/routes/v1/admin_agents.py`, `CONFIG_TOKEN`): admin-owned sub-agent CRUD (visible to all users), bindable-resource listing (available-resources), enable toggle, import/export.
 
 The sub-agent status switch uses `PUT /v1/admin/agents/{agent_id}/toggle`. While the toggle and list refresh are in progress, the switch shows a loading state and prevents duplicate submissions for that agent, avoiding a second click reversing the change.
 
 ### Knowledge base management (admin_kb) (Enterprise Edition: content_admin)
 
-`/v1/admin/kb` (`edition_ee/routes/admin_kb.py`, `ADMIN_TOKEN`): management of self-hosted **public knowledge bases** (`KBSpace.visibility == "public"`, owned by the system owner), mirroring the user-side `kb.py` — KB CRUD, AI-generated descriptions, document upload / listing / original-file preview (Office→PDF) / deletion / reindexing, chunk preview and per-chunk editing (content / tags / questions). Public KBs are visible to all users in the capability catalog and searchable. In Dify mode, Dify datasets are shown read-only and writes return 409. See [Knowledge Base](knowledge-base.md).
+`/v1/admin/kb` (`edition_ee/routes/admin_kb.py`, `CONFIG_TOKEN`): management of self-hosted **public knowledge bases** (`KBSpace.visibility == "public"`, owned by the system owner), mirroring the user-side `kb.py` — KB CRUD, AI-generated descriptions, document upload / listing / original-file preview (Office→PDF) / deletion / reindexing, chunk preview and per-chunk editing (content / tags / questions). Public KBs are visible to all users in the capability catalog and searchable. In Dify mode, Dify datasets are shown read-only and writes return 409. See [Knowledge Base](knowledge-base.md).
 
 ### Sandbox management (admin_sandbox + config_security/sandbox)
 
 Two complementary panels:
 
-- `/v1/admin/sandbox` (`features/sandbox_ops/api/admin_sandbox.py`, `ADMIN_TOKEN`, **Enterprise Edition: content_admin**): aggregated skill-dependency manifest preview, sandbox image rebuild trigger + container hot-swap, rebuild history and log queries.
+- `/v1/admin/sandbox` (`features/sandbox_ops/api/admin_sandbox.py`, `CONFIG_TOKEN`, **Enterprise Edition: content_admin**): aggregated skill-dependency manifest preview, sandbox image rebuild trigger + container hot-swap, rebuild history and log queries.
 - `/v1/config/security/sandbox/*` (`features/security_console/api/config_security.py`, `CONFIG_TOKEN`, **Enterprise Edition: system_config**): read-only security view — sandbox overview, running instances list / detail, snapshots, rebuild history, redacted configuration. Capabilities a provider cannot support (e.g. ScriptRunner cannot enumerate instances) return `code=42210`, which the frontend renders as disabled.
 
 See [Sandbox](sandbox.md).
@@ -147,8 +148,8 @@ There is also an API-oriented global audit query at `/v1/audit` (`api/routes/v1/
 | Endpoint | Credential | Description |
 |---|---|---|
 | `GET /docs`, `GET /docs/version` | public read | Frontend reads content blocks / lightweight version polling |
-| `PUT /docs/{block_id}` | `ADMIN_TOKEN` | Write `docs_updates` (release-note timeline) and `prompt_hub` (prompt hub). `docs_capabilities` remains available only for old snapshots and stored-data compatibility; the current admin console has no editor for it, and the user interface doesn't render it. |
-| `POST /manual/upload`, `GET /manual` | `ADMIN_TOKEN` for writes | User manual PDF |
+| `PUT /docs/{block_id}` | `CONFIG_TOKEN` | Write `docs_updates` (release-note timeline) and `prompt_hub` (prompt hub). `docs_capabilities` remains available only for old snapshots and stored-data compatibility; the current admin console has no editor for it, and the user interface doesn't render it. |
+| `POST /manual/upload`, `GET /manual` | `CONFIG_TOKEN` for writes | User manual PDF |
 | `PUT /app_config`, `PUT /page_config`, `POST /page_config/assets/upload` | `CONFIG_TOKEN` | App config / page branding and homepage content (logo, navigation, copy, suggested questions) |
 | `GET/POST /docs/export|import`, `GET/POST /prompts/export|import` | admin credentials | Content / prompt snapshot migration |
 
@@ -172,7 +173,7 @@ There is also an API-oriented global audit query at `/v1/audit` (`api/routes/v1/
 Aligned with chapter 4 of the productization plan and the route registry:
 
 - **Community Edition (CE) keeps**: `content.py` content-block management (rebrandable), `models.py` model management, and login infrastructure (`auth.py` session endpoints, mock SSO).
-- **Enterprise Edition (EE)**: the full content console (feedback review / skills / plugins / drafts / marketplace / KB / sub-agents / prompts / MCP / sandbox dependencies, `content_admin`), the system console (service configs + security console, `system_config`), audit & chat review (`audit`), team billing & usage (`billing`), and users / teams / invite codes (`multi_tenancy`).
+- **Enterprise Edition (EE)**: the full content management panels (feedback review / skills / plugins / drafts / marketplace / KB / sub-agents / prompts / MCP / sandbox dependencies, `content_admin`), the system configuration panels (service configs + security console, `system_config`), audit & chat review (`audit`), team billing & usage (`billing`), and users / teams / invite codes (`multi_tenancy`).
 - `config_license`, `config_verify`, and `auth` are explicitly exempt from the license guard so the "402 → replace license" escape hatch is always reachable.
 
 ## Source map
@@ -180,8 +181,7 @@ Aligned with chapter 4 of the productization plan and the route registry:
 | Topic | Path |
 |---|---|
 | Frontend entry routing | `src/frontend/src/main.tsx` |
-| Operations console | `src/frontend/src/AdminApp.tsx`, `src/frontend/src/components/admin/` |
-| System console | `src/frontend/src/ConfigApp.tsx`, `src/frontend/src/components/config/` |
+| Console | `src/frontend/src/ConfigApp.tsx`, `src/frontend/src/components/config/`, `src/frontend/src/components/admin/` |
 | Route registry (CE/EE single source of truth) | `src/backend/api/routes/v1/__init__.py` |
 | Administrative credential dependencies | `src/backend/api/deps.py` |
 | License features | `src/backend/edition_ee/licensing/features.py`, `src/backend/edition_ee/licensing/deps.py` |
@@ -199,13 +199,13 @@ Further reading: [Authentication & Permissions](auth.md) · [Prompt System](prom
 
 ## Export individual marketplace entries (EE)
 
-In the skill, plugin, and agent marketplaces under `/admin`, click **Export** on an entry to download its ZIP. Skill and agent detail views also provide this button. Administrators can export entries without installing them, including unlisted entries.
+In the skill, plugin, and agent marketplaces under `/config`, click **Export** on an entry to download its ZIP. Skill and agent detail views also provide this button. Administrators can export entries without installing them, including unlisted entries.
 
 - Skill ZIPs contain `SKILL.md`, scripts, references, and binary attachments. Re-import them through skill upload.
 - Plugin ZIPs preserve the original manifest, runtime, and resources. Skills removed from the marketplace are excluded. Re-import them through plugin upload.
 - Agent ZIPs contain one Markdown file with YAML frontmatter. It preserves the system prompt, model parameters, welcome message, suggested questions, and capability references. Re-import it through agent import. Referenced skills, plugins, tools, and knowledge bases are not bundled as dependencies.
 
-Exports read marketplace content and do not read installed-instance credentials. Credential files, environment files, caches, and symbolic links are excluded. Marketplace visibility and installation state do not transfer with the package. These download endpoints use content-management authorization:
+Exports read marketplace content and do not read installed-instance credentials. Credential files, environment files, caches, and symbolic links are excluded. Marketplace visibility and installation state do not transfer with the package. These download endpoints use the `/config` console authorization (`require_config`):
 
 | Entry | GET endpoint |
 | --- | --- |

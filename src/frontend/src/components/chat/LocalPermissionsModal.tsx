@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Modal, Select, message } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Button, Modal, Segmented, message } from 'antd';
+import { X } from 'lucide-react';
+import { Group, GroupRow, IconButton, Section } from '../ui';
 import {
   addLocalGrant,
   getLocalPolicy,
@@ -20,22 +21,22 @@ import { t } from '../../i18n';
  *  danger-command policy. Reachable from the deployment switcher. */
 
 const DISPOSITIONS: { value: LocalDisposition; label: string }[] = [
-  { value: 'block', label: t('始终拦截') },
-  { value: 'confirm', label: t('每次确认') },
-  { value: 'allow', label: t('放行') },
+  { value: 'allow', label: t('允许') },
+  { value: 'confirm', label: t('询问') },
+  { value: 'block', label: t('拦截') },
 ];
 
 const GRANT_MODES: { value: 'read' | 'readwrite'; label: string }[] = [
-  { value: 'read', label: t('只读') },
   { value: 'readwrite', label: t('读写') },
+  { value: 'read', label: t('只读') },
 ];
 
 const CATEGORIES: { key: keyof LocalPolicy; label: string; def: LocalDisposition }[] = [
-  { key: 'out_of_scope', label: t('越权路径（授权目录之外）'), def: 'confirm' },
-  { key: 'delete', label: t('删除文件/目录'), def: 'confirm' },
+  { key: 'out_of_scope', label: t('访问授权目录外的路径'), def: 'confirm' },
+  { key: 'delete', label: t('删除文件'), def: 'confirm' },
   { key: 'system_write', label: t('写系统目录'), def: 'block' },
-  { key: 'network', label: t('网络外联下载'), def: 'confirm' },
-  { key: 'privilege', label: t('提权（sudo 等）'), def: 'block' },
+  { key: 'network', label: t('从网络下载'), def: 'confirm' },
+  { key: 'privilege', label: t('使用管理员权限'), def: 'block' },
 ];
 
 function errorReason(err: unknown): string {
@@ -48,18 +49,15 @@ export default function LocalPermissionsModal({ open, onClose }: { open: boolean
   const [grants, setGrants] = useState<LocalGrant[]>([]);
   const [policy, setPolicy] = useState<LocalPolicy>({});
   const [snaps, setSnaps] = useState<LocalSnapshotFile[]>([]);
-  const [loading, setLoading] = useState(false);
 
   const refresh = useCallback(() => {
-    setLoading(true);
     Promise.all([listLocalGrants(), getLocalPolicy(), listLocalSnapshots()])
       .then(([g, p, s]) => {
         setGrants(g);
         setPolicy(p);
         setSnaps(s);
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -89,101 +87,32 @@ export default function LocalPermissionsModal({ open, onClose }: { open: boolean
     );
   };
 
-  return (
-    <Modal open={open} onCancel={onClose} title={t('本地权限')} footer={null} width={600} centered>
-      <div className="jx-localPermSection">
-        <div className="jx-localPermSectionTitle">{t('已授权目录')}</div>
-        <div className="jx-localPermHint">{t('工作区权限随当前权限档；额外目录可分别授予只读或读写权限。')}</div>
-        {grants.length === 0 && !loading && <div className="jx-localPermEmpty">{t('暂无授权目录')}</div>}
-        <div className="jx-localPermList">
-        {grants.map((g) => (
-          <div key={g.path} className="jx-localPermRow">
-            <span className="jx-localPermPath" title={g.path}>
-              {g.path}
-            </span>
-            <Select
-              size="small"
-              aria-label={t('修改 {path} 的授权模式', { path: g.path })}
-              value={g.mode}
-              options={GRANT_MODES}
-              popupMatchSelectWidth={false}
-              onChange={(mode) =>
-                addLocalGrant(g.path, mode)
-                  .then(refresh)
-                  .catch((err) => message.error(t('保存授权失败：{reason}', { reason: errorReason(err) })))
-              }
-            />
-            <Button
-              type="text"
-              size="small"
-              danger
-              onClick={() =>
-                removeLocalGrant(g.path)
-                  .then(refresh)
-                  .catch((err) => message.error(t('撤销授权失败：{reason}', { reason: errorReason(err) })))
-              }
-            >
-              {t('撤销')}
-            </Button>
-          </div>
-        ))}
-        </div>
-        <Button
-          size="small"
-          icon={<PlusOutlined />}
-          onClick={() => {
-            window.location.href = '/__desktop/pick-grant-folder';
-          }}
-        >
-          {t('授权一个目录')}
-        </Button>
-      </div>
-
-      <div className="jx-localPermSection">
-        <div className="jx-localPermSectionTitle">{t('可回滚的改动')}</div>
-        <div className="jx-localPermHint">{t('agent 改动本地文件前会自动快照，可回滚到上一版。')}</div>
-        {snaps.length === 0 && <div className="jx-localPermEmpty">{t('暂无可回滚的改动')}</div>}
-        <div className="jx-localPermList">
-        {snaps.map((s) => (
-          <div key={s.path} className="jx-localPermRow">
-            <span className="jx-localPermPath" title={s.path}>
-              {s.path}
-            </span>
-            <span className="jx-localPermMode">{t('{count} 版', { count: s.count })}</span>
-            <Button
-              type="text"
-              size="small"
-              onClick={() =>
-                rollbackLocalFile(s.path)
-                  .then(refresh)
-                  .catch((err) => message.error(t('回滚失败：{reason}', { reason: errorReason(err) })))
-              }
-            >
-              {t('回滚')}
-            </Button>
-          </div>
-        ))}
-        </div>
-      </div>
-
-      <div className="jx-localPermSection">
-        <div className="jx-localPermSectionTitle">{t('危险命令策略')}</div>
-        <div className="jx-localPermPolicyGrid">
-        {CATEGORIES.map((c) => (
-          <div key={c.key} className="jx-localPermPolicyRow">
-            <span className="jx-localPermPolicyLabel">{c.label}</span>
-            <Select
-              size="small"
-              aria-label={c.label}
-              value={(policy[c.key] as LocalDisposition) || c.def}
-              options={DISPOSITIONS}
-              popupMatchSelectWidth={false}
-              onChange={(value) => changePolicy(c.key, value)}
-            />
-          </div>
-        ))}
-        </div>
-      </div>
-    </Modal>
-  );
+  return <Modal open={open} onCancel={onClose} title={t('本机权限')} width={480} centered
+    footer={<Button type="primary" onClick={onClose}>{t('完成')}</Button>}>
+    <div className="jx-localPerm">
+      <Section title={t('已授权目录')}><Group>
+        {grants.map((grant) => <GroupRow key={grant.path} label={<span title={grant.path}>{grant.path}</span>}>
+          <Segmented aria-label={t('修改 {path} 的授权模式', { path: grant.path })} value={grant.mode} options={GRANT_MODES}
+            onChange={(mode) => addLocalGrant(grant.path, mode).then(refresh)
+              .catch((err) => message.error(t('保存授权失败：{reason}', { reason: errorReason(err) })))} />
+          <IconButton label={t('撤销')} icon={<X />} onClick={() => removeLocalGrant(grant.path).then(refresh)
+            .catch((err) => message.error(t('撤销授权失败：{reason}', { reason: errorReason(err) })))} />
+        </GroupRow>)}
+        <GroupRow label={<Button type="link" onClick={() => { window.location.href = '/__desktop/pick-grant-folder'; }}>{t('添加文件夹')}</Button>} />
+      </Group></Section>
+      <Section title={t('敏感操作')}><Group>
+        {CATEGORIES.map((item) => <GroupRow key={item.key} label={item.label}>
+          <Segmented aria-label={item.label} value={(policy[item.key] as LocalDisposition) || item.def} options={DISPOSITIONS}
+            onChange={(value) => changePolicy(item.key, value)} />
+        </GroupRow>)}
+      </Group></Section>
+      {snaps.length > 0 && <Section title={t('最近修改的文件')}>
+        {snaps.map((snap) => <div key={snap.path} className="jx-localPerm-file">
+          <span title={snap.path}>{snap.path.split(/[/\\]/).pop()}</span><small>{t('{count} 个版本', { count: snap.count })}</small>
+          <Button size="small" onClick={() => rollbackLocalFile(snap.path).then(refresh)
+            .catch((err) => message.error(t('回滚失败：{reason}', { reason: errorReason(err) })))}>{t('恢复上一版')}</Button>
+        </div>)}
+      </Section>}
+    </div>
+  </Modal>;
 }

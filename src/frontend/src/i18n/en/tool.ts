@@ -72,7 +72,6 @@ export const TOOL_DICT: Record<string, string> = {
   '加载插件：': 'Plugin: ',
   '插件已加载': 'Plugin loaded',
   '读取文件：': 'Read file: ',
-  '生成图表': 'Generate Chart',
   '生成 Word 文档': 'Generate Word',
   '导出 Word 报告': 'Export Word Report',
   '导出 Excel 表格': 'Export Excel Table',
@@ -96,7 +95,6 @@ export const TOOL_DICT: Record<string, string> = {
   '获取智能体列表': 'Get Agent List',
   '获取连接器': 'Get Connectors',
   // ToolRunShell.tsx
-  '{n} 个步骤': '{n} steps',
   '{n}秒': '{n}s',
   '{m}分{s}秒': '{m}m {s}s',
   // toolActionLabel.ts
@@ -118,9 +116,6 @@ export const TOOL_DICT: Record<string, string> = {
   '未知文件': 'Unknown file',
   // ToolOutputRenderer.tsx（通用列表兜底渲染）
   '第 {n} 条': 'Item {n}',
-  // CompanyRenderer.tsx
-  '企业详情': 'Company Detail',
-  '投资企业': 'Invested Companies',
   // CitationBadge.tsx
   '互联网': 'Internet',
   '数据库': 'Database',
@@ -204,7 +199,6 @@ export const TOOL_DICT: Record<string, string> = {
   '用户意图识别': 'Intent recognition',
   '正在识别意图': 'Recognizing intent',
   '识别中': 'Recognizing',
-  '没有拿到识别结果': 'No recognition result was returned',
   '问题': 'Question',
   '结果': 'Result',
   '换成': 'Switch to',

@@ -1,6 +1,6 @@
 import { createEnvironmentProject, type ProjectEnvironment } from "../api/projectEnvironment";
 import { create } from 'zustand';
-import type { UploadProgress } from '../components/common/UploadProgressBar';
+import type { UploadProgress } from '../utils/uploadProgress';
 import type {
   ProjectDetail,
   ProjectFileItem,
@@ -41,6 +41,8 @@ interface ProjectStoreState {
   // List state
   list: ProjectItem[];
   listLoading: boolean;
+  /** True once the first list request settles. */
+  listLoaded: boolean;
   searchKeyword: string;
   sort: SortKey;
   listError: string | null;
@@ -105,6 +107,7 @@ interface ProjectStoreState {
 export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   list: [],
   listLoading: false,
+  listLoaded: false,
   searchKeyword: '',
   sort: 'activity',
   listError: null,
@@ -131,7 +134,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   resetProjectList: () => {
     projectListGeneration += 1;
     projectSelectionGeneration += 1;
-    set({ list: [], total: 0, listLoading: false, listError: null, searchKeyword: '' });
+    set({ list: [], total: 0, listLoading: false, listLoaded: false, listError: null, searchKeyword: '' });
   },
 
   fetchProjects: async () => {
@@ -146,7 +149,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       if (generation !== projectListGeneration) return;
       set({ listError: (err as Error).message || t('加载失败') });
     } finally {
-      if (generation === projectListGeneration) set({ listLoading: false });
+      if (generation === projectListGeneration) set({ listLoading: false, listLoaded: true });
     }
   },
 

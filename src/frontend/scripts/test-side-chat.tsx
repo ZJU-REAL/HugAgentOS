@@ -206,14 +206,14 @@ function sideRecord(id: string, parent = 'main-1', extra: Record<string, unknown
   resetChats();
   const message = { ts: 11, messageId: 'msg-a1', isStreaming: false };
   const main = buildSelectionActions({ chatId: 'main-1', message, surface: 'main', canAskInSide: true });
-  assert.deepEqual(main.map((a) => a.key), ['sideChat', 'quote']);
-  assert.equal(main[0].disabled, false);
+  assert.deepEqual(main.map((a) => a.key), ['quote', 'sideChat']);
+  assert.equal(main[1].disabled, false);
   const draft = buildSelectionActions({ chatId: 'main-1', message, surface: 'main', canAskInSide: false });
-  assert.equal(draft[0].disabled, true, 'a local draft not on the server cannot ask in a side chat');
+  assert.equal(draft[1].disabled, true, 'a local draft not on the server cannot ask in a side chat');
   const streaming = buildSelectionActions({ chatId: 'main-1', message: { ...message, isStreaming: true }, surface: 'main' });
-  assert.equal(streaming[0].disabled, true, 'nor can a message that is still streaming');
+  assert.equal(streaming[1].disabled, true, 'nor can a message that is still streaming');
   const snapshot = { text: 'picked', range: {} as Range, container: {} as HTMLElement };
-  main[1].run(snapshot);
+  main[0].run(snapshot);
   assert.deepEqual(readComposer(chatDraftKey('main-1')).quotedFollowUp, { text: 'picked', source: { kind: 'message', ts: 11 } });
 
   const side = buildSelectionActions({ chatId: 'side_s9', message, surface: 'side', parentChatId: 'main-1' });

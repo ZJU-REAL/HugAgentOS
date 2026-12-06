@@ -1,5 +1,6 @@
 import './application-icon.css';
 import { useEffect, useState } from 'react';
+import { LayoutGrid } from 'lucide-react';
 import { useUIStore } from '../stores/uiStore';
 import type { ApplicationDeclaration } from '@hugagent/workbench-protocol';
 
@@ -24,5 +25,5 @@ export function ApplicationIcon({ icon, builtinIcon, className = '' }: {
   return source && failed !== source
     ? <img className={'jx-applicationIcon ' + className} data-color-icon={icon ? 'true' : undefined}
       src={source} alt="" aria-hidden="true" onError={() => setFailed(source)} />
-    : <span className={'jx-applicationIcon jx-applicationIconFallback ' + className} aria-hidden="true">▦</span>;
+    : <LayoutGrid className={'jx-applicationIcon ' + className} aria-hidden="true" />;
 }

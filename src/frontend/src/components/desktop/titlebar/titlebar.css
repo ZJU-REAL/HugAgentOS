@@ -1,0 +1,25 @@
+/* 桌面端标题栏那一行（Windows 在壳的菜单行下面，Mac 与红绿灯同一行）。左边是侧栏开关、后退、前进、搜索，
+   右边接 WorkspaceHeader 的标题和操作；侧栏从这一行下面开始。 */
+.jx-desktopTitlebar{position:fixed;top:var(--hugagent-desktop-titlebar-height,0px);left:0;z-index:20;box-sizing:border-box;display:flex;align-items:center;gap:2px;height:40px;padding-right:8px;-webkit-user-select:none;user-select:none;}
+.jx-desktopTitlebarLights{flex:none;width:86px;height:100%;}
+.jx-desktopTitlebarLogo{flex:none;width:20px;height:20px;margin:0 10px 0 14px;object-fit:contain;}
+.jx-desktopTitlebarGap{flex:none;width:6px;}
+/* antd 圆形按钮的 min-width（32px）权重更高、注入更晚，会把 ui.css 的 28px 撑开 */
+.jx-desktopTitlebar>.jx-iconBtn.ant-btn.ant-btn{width:28px;min-width:28px;}
+
+/* 侧栏各列（含经典排布的第二列）都从这一行下面开始，第二列不会钻到按钮底下 */
+:root[data-desktop-titlebar] :is(.jx-sider,.jx-classicModuleShell)>.ant-layout-sider-children{box-sizing:border-box;margin-top:0;padding-top:40px;}
+:root[data-desktop-titlebar] :is(.jx-sider,.jx-classicModuleShell) .jx-moduleRail{padding-top:0;}
+:root[data-desktop-titlebar] .jx-sider .jx-moduleSidebar{padding-top:2px;}
+
+/* 侧栏比按钮窄（收起、没有模块栏）时，主区顶条左端的标题让到按钮后面。
+   --jx-desktop-titlebar-inset 是按钮右缘超出主区左缘的宽度（DesktopTitlebar 量的）。
+   只挪标题那一端：FrameTop 带 offset 对齐右栏的工具已经在按钮右边，取两者较大值（见 FrameTop.tsx）。 */
+:root[data-desktop-titlebar] .jx-primaryPane>.jx-chatTopbar{padding-left:calc(16px + var(--jx-desktop-titlebar-inset,0px));}
+:root[data-desktop-titlebar] .jx-primaryPane>.jx-frameTop>.jx-chatTopbarTitle{margin-left:var(--jx-desktop-titlebar-inset,0px);}
+:root[data-desktop-titlebar] .jx-primaryPane>.jx-frameTop>.jx-frameTools{padding-left:var(--jx-desktop-titlebar-inset,0px);}
+/* 画布全屏或盖住对话时，它的标签行就在主区顶上 */
+:root[data-desktop-titlebar] .jx-canvasPanelSlot.is-fullscreen .jx-canvasSplit-pane:first-of-type .jx-canvasTabs{padding-left:calc(4px + var(--jx-desktop-titlebar-inset,0px));}
+@container chat-workspace (max-width:899px){
+  :root[data-desktop-titlebar] .jx-canvasPanelSlot .jx-canvasSplit-pane:first-of-type .jx-canvasTabs{padding-left:calc(4px + var(--jx-desktop-titlebar-inset,0px));}
+}

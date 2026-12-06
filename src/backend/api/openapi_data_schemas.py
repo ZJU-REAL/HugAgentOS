@@ -55,7 +55,6 @@ _CAPABILITY_FLAGS: Tuple[str, ...] = (
     "can_switch_chat_mode",
     "can_use_personal_agent",
     "can_system_config",
-    "can_content_manage",
     "can_security_view",
 )
 

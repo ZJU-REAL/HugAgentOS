@@ -1,31 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Alert, Button, Input, Modal, Tabs, TreeSelect, message } from 'antd';
-import { FileOutlined, FolderOutlined, PictureOutlined, SearchOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Button, Checkbox, Input, Modal, Segmented, message } from 'antd';
+import { Folder, Search } from 'lucide-react';
 import { useComposerDraft } from '../../stores/composerStore';
 import { useDelayedFlag } from '../../hooks';
 import { t } from '../../i18n';
 import type { ResourceItem } from '../../types';
+import { formatListTime } from '../../utils/listTime';
+import { Blank, List, ListSkeleton, Row } from '../ui';
 import { FilePreviewPane } from './FilePreviewPane';
-import { FileList, FileListSkeleton, IMAGE_NAME } from './SpaceImportFileList';
 import {
   listSpaceRoots, listSpaceEntries, referenceSpaceFile, spaceQuery,
   type SpaceEntry, type SpaceRoot,
 } from '../myspace/spaceFilesApi';
+import './MySpaceImportModal.css';
+
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i;
 
 interface Props {
   draftKey?: string;
   open: boolean;
   onClose: () => void;
   title?: string;
-}
-
-interface ScopeTreeNode {
-  value: string;
-  title: string;
-  icon?: ReactNode;
-  isLeaf?: boolean;
-  children?: ScopeTreeNode[];
 }
 
 type Tab = 'all' | 'document' | 'image';
@@ -56,6 +51,8 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
   /** 搜索交给后端，输入停顿后再发请求，避免每敲一个字打一次接口。 */
   const [debouncedKeyword, setDebouncedKeyword] = useState('');
   const [activeTab, setActiveTab] = useState<Tab>('all');
+  /** Folders matching the search; browsing folders happens in the list of sources. */
+  const [folders, setFolders] = useState<SpaceEntry[]>([]);
   const [items, setItems] = useState<ResourceItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -107,9 +104,10 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
       if (generation.current !== token) return;
       const files = page.entries.filter(entry => !entry.is_directory).map(entry => toItem(scope.space, entry));
       setItems(previous => next ? [...previous, ...files] : files);
+      if (debouncedKeyword) setFolders(previous => [...(next ? previous : []), ...page.entries.filter(entry => entry.is_directory)]);
       setCursor(page.next_cursor);
     } catch (reason) {
-      if (generation.current === token) setError(reason instanceof Error ? reason.message : t('加载失败'));
+      if (generation.current === token) setError(reason instanceof Error ? reason.message : t('文件列表加载失败'));
     } finally {
       if (generation.current === token) { setLoading(false); setLoadingMore(false); }
     }
@@ -118,7 +116,7 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
   useEffect(() => {
     const token = ++generation.current;
     if (!open || !scope.space) return;
-    setItems([]); setCursor(null);
+    setItems([]); setFolders([]); setCursor(null);
     void fetchPage(undefined, token);
   }, [open, scope, debouncedKeyword, attempt, fetchPage]);
 
@@ -127,9 +125,10 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
     void fetchPage(cursor, generation.current);
   };
 
-  const handleScopeChange = (key: string) => {
-    setScope(parseScopeKey(key));
-    setSelected(new Map()); setKeyword(''); setDebouncedKeyword(''); setPreviewItem(null);
+  const openFolder = (space: string, path: string) => {
+    setScope({ space, path });
+    setKeyword(''); setDebouncedKeyword(''); setPreviewItem(null);
+    if (!dirs[scopeKey(space, path)]) void loadDirs(space, path).catch(() => undefined);
   };
 
   const toggleItem = (id: string) => {
@@ -156,134 +155,55 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
     finally { setSubmitting(false); }
   };
 
-  const scopeTreeData: ScopeTreeNode[] = useMemo(() => {
-    const build = (space: string, path: string): ScopeTreeNode[] | undefined => {
-      const children = dirs[scopeKey(space, path)];
-      return children?.map(entry => {
-        const sub = build(space, entry.path);
-        return {
-          value: scopeKey(space, entry.path), title: entry.name, icon: <FolderOutlined />,
-          isLeaf: sub !== undefined && sub.length === 0, children: sub?.length ? sub : undefined,
-        };
-      });
-    };
-    return roots.map(root => ({
-      value: scopeKey(root.space_id, ''), title: root.kind === 'personal' ? t('我的空间') : root.name,
-      icon: root.kind === 'personal' ? <UserOutlined /> : <TeamOutlined />,
-      children: build(root.space_id, '') || undefined,
-    }));
-  }, [roots, dirs]);
+  /** A folder, then its subfolders while it is open. */
+  const source = (space: string, path: string, name: string, depth: number) => {
+    const key = scopeKey(space, path);
+    const current = scope.space === space && scope.path === path;
+    const open = depth === 0 || (scope.space === space && (scope.path === path || scope.path.startsWith(path + '/')));
+    return <div key={key}>
+      <button type="button" className="jx-spaceImport-source" title={name} aria-current={current || undefined} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => openFolder(space, path)}>{name}</button>
+      {open && dirs[key]?.map(entry => source(space, entry.path, entry.name, depth + 1))}
+    </div>;
+  };
 
   const imageCount = items.filter(item => item.type === 'image').length;
-  const counts = { all: items.length, document: items.length - imageCount, image: imageCount };
   const more = cursor ? '+' : '';
   const visibleItems = activeTab === 'all' ? items : items.filter(item => item.type === activeTab);
   const showSkeleton = useDelayedFlag(loading);
-  const summaryText = selected.size > 0 ? t('已选 {n} 个文件', { n: selected.size }) : t('请选择要导入的文件');
 
-  return (
-    <Modal
-      title={title || t('从我的空间导入')}
-      open={open}
-      onCancel={onClose}
-      width={1080}
-      centered
-      footer={
-        <div className="jx-spaceImportFooter">
-          <span className="jx-spaceImportSummary">{summaryText}</span>
-          <div className="jx-spaceImportFooterActions">
-            <Button onClick={onClose} disabled={submitting}>{t('取消')}</Button>
-            <Button type="primary" onClick={() => void handleConfirm()}
-              disabled={selected.size === 0 || submitting} loading={submitting}>
-              {t('确认导入')}
-            </Button>
-          </div>
-        </div>
-      }
-      className="jx-spaceImportModal"
-      destroyOnHidden
-    >
-      <div className="jx-spaceImportLayout">
-        <div className="jx-spaceImportLeft">
-          <div className="jx-spaceImportControls">
-            <TreeSelect
-              /* 下拉面板比触发器宽得多，并限高滚动：文件夹名一长，200px 的面板会把每个
-                 节点折成两三行，且整片浮层盖在右侧文件列表上（问题 43）。 */
-              popupMatchSelectWidth={false}
-              styles={{ popup: { root: { minWidth: 320, maxWidth: 460, maxHeight: 360, overflow: 'auto' } } }}
-              treeTitleRender={(node) => (
-                <span className="jx-spaceImportTreeNode" title={String(node.title ?? '')}>
-                  {node.title}
-                </span>
-              )}
-              value={scope.space ? scopeKey(scope.space, scope.path) : undefined}
-              onChange={handleScopeChange}
-              treeData={scopeTreeData}
-              loadData={(node) => {
-                const { space, path } = parseScopeKey(String(node.value));
-                return loadDirs(space, path).catch(() => undefined);
-              }}
-              treeLine
-              showSearch
-              treeNodeFilterProp="title"
-              placeholder={t('选择来源')}
-            />
-            <Input
-              placeholder={t('搜索文件名')}
-              prefix={<SearchOutlined />}
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              allowClear
-            />
-          </div>
-          <Tabs
-            activeKey={activeTab}
-            onChange={(k) => setActiveTab(k as Tab)}
-            size="small"
-            items={[
-              { key: 'all', label: `${t('全部')} (${counts.all}${more})` },
-              {
-                key: 'document',
-                label: <span><FileOutlined style={{ marginRight: 4 }} />{t('文档')} ({counts.document}{more})</span>,
-              },
-              {
-                key: 'image',
-                label: <span><PictureOutlined style={{ marginRight: 4 }} />{t('图片')} ({counts.image}{more})</span>,
-              },
-            ]}
-          />
-          {error && !loading && (
-            <Alert type="error" showIcon title={t('加载失败')} description={error}
-              action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</Button>} />
-          )}
-          {showSkeleton ? (
-            <FileListSkeleton />
-          ) : loading || (error && items.length === 0) ? null : (
-            <FileList
-              items={visibleItems}
-              selected={new Set(selected.keys())}
-              previewId={previewItem?.id ?? null}
-              onToggle={toggleItem}
-              onPreview={setPreviewItem}
-              onScrollEnd={loadMore}
-              footer={items.length > 0 ? (
-                <div className="jx-spaceImportLoadMore">
-                  {loadingMore ? (
-                    <span className="jx-spaceImportLoadMore-hint">{t('加载中…')}</span>
-                  ) : cursor ? (
-                    <Button size="small" onClick={loadMore}>{t('加载更多')}</Button>
-                  ) : (
-                    <span className="jx-spaceImportLoadMore-hint">{t('已加载全部内容')}</span>
-                  )}
-                </div>
-              ) : null}
-            />
-          )}
-        </div>
-        <div className="jx-spaceImportRight">
-          <FilePreviewPane item={previewItem} />
-        </div>
+  return <Modal open={open} onCancel={onClose} width={960} centered title={title || t('从我的空间导入')} className="jx-spaceImport" destroyOnHidden
+    footer={<>
+      <span className="jx-spaceImport-count">{selected.size > 0 && t('已选 {n} 个', { n: selected.size })}</span>
+      <Button type="text" onClick={onClose} disabled={submitting}>{t('取消')}</Button>
+      <Button type="primary" onClick={() => void handleConfirm()} disabled={selected.size === 0} loading={submitting}>{t('导入')}</Button>
+    </>}>
+    <div className="jx-spaceImport-head">
+      <Input className="jx-pageSearch" placeholder={t('搜索文件')} aria-label={t('搜索文件')} prefix={<Search />} value={keyword} allowClear onChange={event => setKeyword(event.target.value)} />
+      <Segmented value={activeTab} onChange={setActiveTab} options={[
+        { value: 'all' as Tab, label: t('全部') },
+        { value: 'document' as Tab, label: t('文档 {n}', { n: `${items.length - imageCount}${more}` }) },
+        { value: 'image' as Tab, label: t('图片 {n}', { n: `${imageCount}${more}` }) },
+      ]} />
+    </div>
+    <div className={`jx-spaceImport-body${previewItem ? ' has-preview' : ''}`}>
+      <nav className="jx-spaceImport-sources" aria-label={t('选择来源')}>
+        {roots.map(root => source(root.space_id, '', root.kind === 'personal' ? t('我的空间') : root.name, 0))}
+      </nav>
+      <div className="jx-spaceImport-files" onScroll={event => {
+        const element = event.currentTarget;
+        if (element.scrollHeight - element.scrollTop - element.clientHeight < 100) loadMore();
+      }}>
+        {showSkeleton ? <ListSkeleton rows={8} /> : loading ? null
+          : error && items.length === 0 ? <Blank error title={error} action={<Button size="small" onClick={() => setAttempt(value => value + 1)}>{t('重试')}</Button>} />
+            : visibleItems.length + folders.length === 0 ? <Blank title={debouncedKeyword ? t('未找到“{name}”', { name: debouncedKeyword }) : t('暂无文件')} /> : <List>
+              {folders.map(entry => <Row key={entry.path} icon={<Folder />} title={entry.name} onClick={() => openFolder(scope.space, entry.path)} />)}
+              {visibleItems.map(item => <Row key={item.id} title={item.name} selected={previewItem?.id === item.id} end={formatListTime(item.created_at)}
+                icon={<Checkbox checked={selected.has(item.id)} aria-label={item.name} onChange={() => toggleItem(item.id)} onClick={event => event.stopPropagation()} />}
+                onClick={() => setPreviewItem(item)} />)}
+            </List>}
+        {items.length > 0 && cursor && <Button type="text" size="small" loading={loadingMore} onClick={loadMore}>{t('加载更多')}</Button>}
       </div>
-    </Modal>
-  );
+      {previewItem && <div className="jx-spaceImport-preview"><FilePreviewPane item={previewItem} /></div>}
+    </div>
+  </Modal>;
 }

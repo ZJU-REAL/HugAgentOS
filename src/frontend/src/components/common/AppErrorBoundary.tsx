@@ -38,18 +38,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     const isEnglish = getLang() === 'en';
     return (
       <main className="jx-appError" role="alert">
-        <div className="jx-appError-card">
-          <span className="jx-appError-code">UI RECOVERY</span>
-          <h1>{isEnglish ? 'The page hit a display error' : '页面显示遇到异常'}</h1>
-          <p>
-            {isEnglish
-              ? 'Your running task is still saved. Reload the page to reconnect and continue.'
-              : '正在运行的任务仍会保留。请重新加载页面，系统将重新连接并继续显示。'}
-          </p>
-          <button type="button" onClick={this.handleReload}>
-            {isEnglish ? 'Reload page' : '重新加载'}
-          </button>
-        </div>
+        <h1>{isEnglish ? 'The page did not load' : '页面没有加载出来'}</h1>
+        <p>{isEnglish ? 'Running tasks continue.' : '正在跑的任务不受影响。'}</p>
+        <button type="button" onClick={this.handleReload}>{isEnglish ? 'Reload' : '重新加载'}</button>
       </main>
     );
   }

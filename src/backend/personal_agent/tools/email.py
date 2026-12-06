@@ -125,7 +125,7 @@ def register_email_tools(toolkit, ident, uid):
         from personal_agent.scheduling.schedules import is_proactive
         task = db.get(PersonalWorkItem, ident)
         if not (db.get(PersonalAgent, task.agent_id).config or {}).get("email_enabled"): return
-        # A proactive check reads mail and prepares drafts; it never sends (PROACTIVE_DESIGN §6.1).
+        # A proactive check reads mail and prepares drafts; it never sends.
         proactive = is_proactive(task)
         from personal_agent.scheduling import proactive_tasks
         # Its drafts and recipients were prepared from mail nobody checked.

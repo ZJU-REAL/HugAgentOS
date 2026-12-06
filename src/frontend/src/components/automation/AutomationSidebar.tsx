@@ -1,5 +1,5 @@
-import { PlusOutlined } from '@ant-design/icons';
-import { Button, message } from 'antd';
+import { message } from 'antd';
+import { List, Plus } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import { useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
@@ -10,7 +10,9 @@ import { useChatStore, useSidebarOrderStore } from '../../stores';
 import { chatIdFromPath } from '../../routing/navigation';
 import { buildAutomationSidebarEntries } from './automationSidebarEntries';
 import { compareSidebarItems } from '../../utils/sidebarOrder';
+import { HistorySkeleton } from '../sidebar/ChatSidebar';
 import { ChatSidebarItem } from '../sidebar/ChatSidebarItem';
+import { NavItem } from '../sidebar/navigation';
 import type { SidebarProps } from '../sidebar/sidebarTypes';
 import { startAutomationCreationInChat } from './startAutomationCreation';
 
@@ -36,12 +38,10 @@ export function AutomationSidebar({ actions }: { actions: SidebarProps }) {
     finally { setStarting(false); }
   };
   return <div className="jx-taskSidebar">
-    <Button aria-label={t('新建定时任务')} className="jx-taskCreateButton" type="text" icon={<PlusOutlined />} loading={starting} onClick={() => void start()}>{t('新建定时任务')}</Button>
-    <button className={`jx-navItem${!selected ? ' active' : ''}`} onClick={() => setSelectedTaskId(null)}>{t('全部任务')}</button>
+    <button type="button" className="jx-navItem jx-taskCreateButton" disabled={starting} onClick={() => void start()}><Plus aria-hidden="true" /><span className="jx-navItemLabel">{t('新建定时任务')}</span></button>
+    <NavItem label={t('全部任务')} icon={<List />} active={!selected} onClick={() => setSelectedTaskId(null)} />
     <div className="jx-sidebarScrollArea">
-      {loading ? <div className="jx-historySkeletonList" aria-busy="true" aria-label={t('加载中')}>
-        {Array.from({ length: 5 }, (_, i) => <div key={i} className="jx-historyItem jx-historyItemSkeleton"><div className="jx-skeletonBlock jx-historySkLine" /></div>)}
-      </div> : <AnimatePresence initial={false} mode="popLayout">
+      {loading ? <HistorySkeleton rows={5} /> : <AnimatePresence initial={false} mode="popLayout">
         {conversations.map(({ item, targetChatId, chatIds }) => {
           const executionChatId = selectedChatId && chatIds.includes(selectedChatId) ? selectedChatId : targetChatId;
           return <ChatSidebarItem

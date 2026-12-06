@@ -2,8 +2,8 @@ import { PublicFilePreview } from './PublicFilePreview';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { useShallow } from 'zustand/react/shallow';
-import { Button, Result, Skeleton } from 'antd';
-import { MenuOutlined, PlusOutlined, CloseOutlined, CommentOutlined } from '@ant-design/icons';
+import { Button, Dropdown } from 'antd';
+import { Clock, Plus } from 'lucide-react';
 import { apiRequest, unwrapData } from '../api';
 import { setPublicChatCredential } from '../publicChatTransport';
 import { useChatViewport } from '../hooks/useChatViewport';
@@ -16,6 +16,8 @@ import { ChatArea } from '../components/chat/ChatArea';
 import { ContentErrorBoundary, ImagePreview } from '../components/common';
 import { PublicChatContext, type PublicChatInfo } from './PublicChatContext';
 import { createPublicDraft, usePublicConversation } from './usePublicConversation';
+import { Blank, ListSkeleton } from '../components/ui';
+import { formatListTime } from '../utils/listTime';
 import { t } from '../i18n';
 import { readLocal, writeLocal } from '../storage';
 import '../styles/standalone-chat.css';
@@ -43,7 +45,7 @@ function PublicEntry({ token, kind }: { token: string; kind: string }) {
       setPublicChatCredential({ token, visitor: visitorSecret(token) });
       const data = unwrapData<PublicChatInfo>(await apiRequest('/v1/public-chats/session'));
       if (cancelled) return;
-      if (data.kind !== kind) throw new Error(t('链接不可用或已停用'));
+      if (data.kind !== kind) throw new Error('kind');
       const st = useChatStore.getState();
       st.hydrateForUser(`public:${data.visitor_id}`);
       const chats = Object.fromEntries(data.chats.map(raw => {
@@ -57,12 +59,12 @@ function PublicEntry({ token, kind }: { token: string; kind: string }) {
       if (cancelled) return;
       document.title = data.name;
       setInfo(data);
-    })().catch(() => { if (!cancelled) setError(t('链接不可用或已停用')); });
+    })().catch(() => { if (!cancelled) setError(t('链接不可用')); });
     return () => { cancelled = true; };
   }, [token, kind, attempt]);
-  if (error) return <Result status="warning" title={error} subTitle={t('请联系发布者确认链接，或稍后重试。')}
-    extra={<Button onClick={() => { setInfo(null); setError(''); setAttempt(value => value + 1); }}>{t('重试')}</Button>} />;
-  if (!info) return <div className="jx-publicLoading" aria-busy="true"><Skeleton active paragraph={{ rows: 3 }} /></div>;
+  if (error) return <div className="jx-publicState"><h1>{error}</h1><p>{t('链接可能已停用，请联系链接提供者')}</p>
+    <Button onClick={() => { setInfo(null); setError(''); setAttempt(value => value + 1); }}>{t('重试')}</Button></div>;
+  if (!info) return <div className="jx-publicState" aria-busy="true"><ListSkeleton rows={4} /></div>;
   return <PublicChatContext.Provider value={info}><PublicWorkspace key={info.visitor_id} info={info} /></PublicChatContext.Provider>;
 }
 
@@ -72,48 +74,37 @@ function PublicWorkspace({ info }: { info: PublicChatInfo }) {
   const newChatAction = useChatStore(s => s.newChat);
   const order = useChatStore(s => s.store.order);
   const titles = useChatStore(useShallow(s => s.store.order.map(id => s.store.chats[id]?.title || '')));
+  const times = useChatStore(useShallow(s => s.store.order.map(id => s.store.chats[id]?.updatedAt ?? 0)));
   const hasMessages = useChatStore(s => !!s.store.chats[s.currentChatId]?.messages.length);
   const conversation = usePublicConversation(info);
   const files = useComposerFiles(getApiUrl());
-  const [sidebar, setSidebar] = useState(false);
   const { inputRef, fileInputRef, chatListRef, messagesEndRef, handleContentRef, userScrolledUpRef } =
     useChatViewport(currentChatId, hasMessages, true);
   const send = (text?: string) => {
     userScrolledUpRef.current = false;
     conversation.send(text);
   };
-  const newChat = () => { newChatAction(); createPublicDraft(info); setSidebar(false); };
+  const newChat = () => { newChatAction(); createPublicDraft(info); };
   return <div className="jx-appShell jx-publicChat">
-    {sidebar && <button className="jx-publicBackdrop" onClick={() => setSidebar(false)} aria-label={t('关闭侧边栏')} />}
-    <aside className={`jx-publicSidebar${sidebar ? ' is-open' : ''}`} aria-label={t('对话历史')}>
-      <div className="jx-publicBrand"><CommentOutlined /><strong title={info.name}>{info.name}</strong>
-        <Button className="jx-publicSidebarClose" type="text" icon={<CloseOutlined />} onClick={() => setSidebar(false)} aria-label={t('关闭侧边栏')} />
-      </div>
-      <Button className="jx-publicNewChat" icon={<PlusOutlined />} onClick={newChat}>{t('新对话')}</Button>
-      <div className="jx-publicHistoryLabel">{t('对话历史')}</div>
-      <nav className="jx-publicHistory">{order.map((id, index) => <button key={id} type="button"
-        className={id === currentChatId ? 'is-active' : ''} aria-current={id === currentChatId ? 'page' : undefined}
-        title={titles[index] || undefined} onClick={() => { setCurrentChatId(id); setSidebar(false); }}>
-        <CommentOutlined /><span>{titles[index] || t('新对话')}</span>
-      </button>)}</nav>
-      <p className="jx-publicHistoryNote">{t('对话记录仅在当前浏览器保留入口。')}</p>
-    </aside>
-    <main className="jx-publicMain jx-primaryPane is-chatSurface">
-      <header className="jx-chatTopbar jx-publicTopbar">
-        <Button className="jx-publicMenu" type="text" icon={<MenuOutlined />} onClick={() => setSidebar(true)} aria-label={t('打开侧边栏')} />
-        <strong className="jx-chatTopbarTitle" title={info.name}>{info.name}</strong>
-        <Button type="text" icon={<PlusOutlined />} onClick={newChat}>{t('新对话')}</Button>
-      </header>
-      <div className="jx-publicContent jx-content--chatSurface">
-        {conversation.error ? <Result status="warning" title={conversation.error} extra={<Button onClick={conversation.retry}>{t('重试')}</Button>} />
-          : conversation.loading ? <div className="jx-publicLoading"><Skeleton active paragraph={{ rows: 5 }} /></div>
-          : <ContentErrorBoundary fallback={<Result status="warning" title={t('加载失败')} />}><ChatArea send={send} abort={conversation.abort}
+    <header>
+      <strong title={info.name}>{info.name}</strong>
+      <Dropdown trigger={['click']} placement="bottomRight" menu={{ selectedKeys: [currentChatId], className: 'jx-publicHistory', items: [
+        ...order.map((id, index) => ({ key: id, label: <span className="jx-publicHistoryItem"><span>{titles[index] || t('新对话')}</span><small>{formatListTime(times[index] || null)}</small></span>, onClick: () => setCurrentChatId(id) })),
+        ...(order.length ? [{ type: 'divider' as const }] : []), { key: 'note', disabled: true, label: t('仅保存在当前设备') },
+      ] }}><Button type="text" icon={<Clock />} aria-label={t('历史对话')}><span>{t('历史对话')}</span></Button></Dropdown>
+      <Button icon={<Plus />} aria-label={t('新对话')} onClick={newChat}><span>{t('新对话')}</span></Button>
+    </header>
+    <div className="jx-publicBody">
+      <main className="jx-publicMain jx-primaryPane is-chatSurface"><div className="jx-publicContent jx-content--chatSurface">
+        {conversation.error ? <div className="jx-publicState"><Blank inline error title={conversation.error} onRetry={conversation.retry} /></div>
+          : conversation.loading ? <div className="jx-publicState"><ListSkeleton rows={4} /></div>
+          : <ContentErrorBoundary fallback={<div className="jx-publicState"><Blank inline error title={t('加载失败')} /></div>}><ChatArea send={send} abort={conversation.abort}
               exportChatRecord={noExport} createChatShare={noShare} handleFileSelect={files.handleFileSelect} removeFile={files.removeFile}
               inputRef={inputRef} fileInputRef={fileInputRef} chatListRef={chatListRef} messagesEndRef={messagesEndRef} onViewportMount={handleContentRef} /></ContentErrorBoundary>}
-      </div>
-    </main>
+      </div></main>
+      <PublicFilePreview />
+    </div>
     <ImagePreview />
-    <PublicFilePreview />
   </div>;
 }
 

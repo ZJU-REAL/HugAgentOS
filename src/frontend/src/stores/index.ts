@@ -1,7 +1,6 @@
 export { useAuthStore } from './authStore';
 export { useChatStore, isLocalDraftChat } from './chatStore';
 export { useCatalogStore } from './catalogStore';
-export { useKbStore } from './kbStore';
 export { useSettingsStore } from './settingsStore';
 export { useUIStore, type HistoryTimeFilter, type UpdateFilter } from './uiStore';
 export { useComposerStore, useComposerDraft, readComposer } from './composerStore';

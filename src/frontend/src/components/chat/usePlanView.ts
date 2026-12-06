@@ -1,5 +1,6 @@
 import { useChatStore } from '../../stores';
-import type { PlanProgressState } from '../../types';
+import type { ChatMessage, PlanProgressState } from '../../types';
+import { isForkedHistory } from '../../utils/forkHistory';
 
 /**
  * Derived view of an agent plan. A plan only moves while its chat has a run
@@ -35,4 +36,15 @@ export function usePlanView(chatId: string | null | undefined) {
   ));
   const workflowChat = useChatStore((s) => !!chatId && s.store.chats[chatId]?.workflowChat === true);
   return derivePlanView(progress, { running, workflowChat });
+}
+
+type PlanData = NonNullable<NonNullable<ChatMessage['segments']>[number]['planData']>;
+
+/** 最后一条回答里的计划（计划模式），没有就是 undefined。 */
+export function useLatestPlan(chatId: string): PlanData | undefined {
+  return useChatStore((s) => {
+    const last = s.store.chats[chatId]?.messages.at(-1);
+    if (last?.role !== 'assistant' || isForkedHistory(last)) return undefined;
+    return last.segments?.filter((segment) => segment.type === 'plan').at(-1)?.planData;
+  });
 }

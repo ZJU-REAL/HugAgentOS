@@ -1,2 +1,3 @@
-.jx-applicationIcon{display:inline-flex;width:24px;height:24px;flex:none;object-fit:contain;align-items:center;justify-content:center;}
-.jx-applicationIconFallback{font-size:22px;color:var(--color-text-secondary);}
+.jx-applicationIcon,svg.lucide.jx-applicationIcon{width:24px;height:24px;flex:none;object-fit:contain;color:var(--color-text-secondary);}
+/* 内置应用只有单色图标；插件和外部应用自带的图标保持原样 */
+img.jx-applicationIcon:not([data-color-icon]){filter:grayscale(1);}

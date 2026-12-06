@@ -1,901 +1,124 @@
-/* ══════════════════════════════════════════════════════
-   Shared Right Sidebar — 文件预览 / 本体校验
-   ══════════════════════════════════════════════════════ */
-
-/* Size against the main area after the navigation sidebar, never the viewport.
-   420px keeps chat readable; below 900px a full-area preview replaces the split. */
-.jx-canvasPanelSlot {
-  width: clamp(400px, var(--jx-canvas-preferred-width, 58%), calc(100% - 420px));
-  max-width: calc(100% - 420px);
-}
-.jx-canvasPanelSlot > .jx-canvas,
-.jx-canvasPanelSlot > .jx-rightSidebar {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  flex: 1 1 0;
-}
-
-.jx-canvasPanelSlot {
-  min-width: 0;
-  border-left: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-  background: var(--color-bg-container);
-}
-
-/* 全屏：面板脱离文档流盖住整个主区，而不是把主区挤成 0 宽。
-   收起时 AnimatePresence 渲染的是上一帧的退出节点，.is-fullscreen 仍在它身上，
-   所以它保持满屏原地淡出、聊天区在下面直接恢复；否则面板会先缩回停靠宽度
-   （看起来「先收到中间、再收到右边」）再滑出。 */
-.jx-canvasPanelSlot.is-fullscreen {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  width: 100% !important;
-  max-width: none !important;
-  flex: 1 1 100% !important;
-}
-
-/* width:auto（而非 100%）：宽度过渡对 auto 不插值，进/出全屏就是干净的一步到位，
-   不会出现面板一边横向伸缩一边滑动的半截动画。 */
-.jx-canvasPanelSlot.is-fullscreen > .jx-canvas,
-.jx-canvasPanelSlot.is-fullscreen > .jx-rightSidebar {
-  width: auto !important;
-  min-width: 0 !important;
-  max-width: none !important;
-  flex: 1 1 auto !important;
-}
-
-.jx-canvasPanelSlot.is-fullscreen .jx-canvas-dragHandle {
-  display: none;
-}
-
-.jx-rightSidebarSlot > .jx-rightSidebar {
-  width: 100%;
-  max-width: none;
-}
-
-.jx-rightSidebar {
-  width: 500px;
-  min-width: 0;
-  max-width: 900px;
-  flex-shrink: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-left: 0;
-  background: var(--color-bg-container);
-  box-shadow: none;
-}
-
-/* ── Browser-style workspace tabs ── */
-.jx-canvasTabs {
-  display: flex;
-  min-height: 48px;
-  padding: 8px 10px;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  overflow: hidden;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-  background: color-mix(in srgb, var(--color-bg-container) 98%, transparent);
-}
-
-/* 页签条：多页签时横向滚动，滚动条隐藏（活动页签由 JS 滚进可视区） */
-.jx-canvasTabs-list {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  flex: 0 1 auto;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.jx-canvasTabs-list::-webkit-scrollbar {
-  display: none;
-}
-
-.jx-canvasTab {
-  display: flex;
-  min-width: 108px;
-  max-width: 220px;
-  height: 32px;
-  padding: 0 4px 0 10px;
-  align-items: center;
-  gap: 7px;
-  flex: 0 1 176px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background .15s ease, box-shadow .15s ease;
-}
-
-.jx-canvasTab:hover {
-  background: rgba(15, 23, 42, .035);
-}
-
-.jx-canvasTab.is-active {
-  background: rgba(15, 23, 42, .055);
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .025);
-}
-
-.jx-canvasTab:focus-visible {
-  outline: 2px solid var(--color-primary-disabled);
-  outline-offset: 1px;
-}
-
-/* 未保存标记：页签窄到藏掉文件名时，这个点仍然提示「关掉会丢改动」 */
-.jx-canvasTab-dot {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--color-primary);
-}
-
-.jx-canvasTab-icon {
-  display: inline-flex;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  color: var(--color-primary);
-  font-size: 14px;
-}
-
-.jx-canvasTab-icon img {
-  width: 17px;
-  height: 17px;
-}
-
-.jx-canvasTab-title {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  color: var(--color-text-secondary);
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.jx-canvasTab.is-active .jx-canvasTab-title {
-  color: var(--color-text);
-}
-
-.jx-canvasTab-close {
-  display: inline-grid;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  place-items: center;
-  flex: 0 0 auto;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font-size: 11px;
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
-
-.jx-canvasTab-close:hover,
-.jx-canvasTab-close:focus-visible {
-  outline: none;
-  background: var(--color-bg-gray);
-  color: var(--color-text);
-}
-
-.jx-canvasTab-close:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-primary-disabled);
-}
-
-.jx-canvasTabs-spacer {
-  min-width: 8px;
-  height: 100%;
-  flex: 1;
-}
-
-.jx-canvasTabs-actions { /* layout-ok: icon-only buttons */
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 0 0 auto;
-}
-
-.jx-canvasTabs-action {
-  display: inline-grid;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  place-items: center;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--color-text-tertiary);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background .15s ease, color .15s ease;
-}
-
-.jx-canvasTabs-action:hover,
-.jx-canvasTabs-action:focus-visible {
-  outline: none;
-  background: var(--color-bg-gray);
-  color: var(--color-text);
-}
-
-.jx-canvasTabs-action:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-primary-disabled);
-}
-
-.jx-rightSidebar-body {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  background: var(--color-bg-container);
-}
-
-.jx-rightSidebar--ontology .jx-rightSidebar-body {
-  padding: 0;
-  scroll-behavior: smooth;
-}
-
-/* 插件画布视图自己管理内部滚动（图谱视口/企业面板），外层不出滚动条 */
-.jx-rightSidebar-body--fill {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-
-.jx-rightSidebar-body--fill > .jx-pv-root--fill {
-  flex: 1;
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision {
-  min-height: 100%;
-  border: 0;
-  border-radius: 0;
-  background: var(--color-bg-container);
-  box-shadow: none;
-}
-
-/* Codex-style continuous white workspace: hierarchy comes from spacing and
-   neutral separators instead of nested blue/yellow surfaces. These overrides
-   are scoped to the sidebar so the inline chat and admin variants stay intact. */
-.jx-rightSidebar--ontology .jx-ontologyRevision-head,
-.jx-rightSidebar--ontology .jx-ontologyReviewProgress,
-.jx-rightSidebar--ontology .jx-ontologyPassResult,
-.jx-rightSidebar--ontology .jx-ontologyPassResult-summary > div,
-.jx-rightSidebar--ontology .jx-ontologyRevision-evidence,
-.jx-rightSidebar--ontology .jx-ontologyRevision-document,
-.jx-rightSidebar--ontology .jx-ontologyManualReview,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-card,
-.jx-rightSidebar--ontology .jx-ontologyRevision-actions {
-  background: var(--color-bg-container);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision-head {
-  padding: 20px 24px 18px;
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision-kicker,
-.jx-rightSidebar--ontology .jx-ontologyReviewProgress-icon,
-.jx-rightSidebar--ontology .jx-ontologyPassResult-title > .anticon,
-.jx-rightSidebar--ontology .jx-ontologyRevision-evidence > .anticon,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-head > .anticon,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-index {
-  color: var(--color-text-secondary);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision-state,
-.jx-rightSidebar--ontology .jx-ontologyRevision-state.is-streaming,
-.jx-rightSidebar--ontology .jx-ontologyRevision-state.is-accepted,
-.jx-rightSidebar--ontology .jx-ontologyRevision-state.is-warning {
-  border-color: var(--color-border);
-  background: var(--color-bg-container);
-  color: var(--color-text-secondary);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyReviewProgress,
-.jx-rightSidebar--ontology .jx-ontologyPassResult,
-.jx-rightSidebar--ontology .jx-ontologyRevision-evidence,
-.jx-rightSidebar--ontology .jx-ontologyManualReview,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-card {
-  border-color: var(--color-border);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyReviewProgress-icon {
-  background: transparent;
-}
-
-.jx-rightSidebar--ontology .jx-ontologyManualReview.is-required {
-  box-shadow: none;
-}
-
-.jx-rightSidebar--ontology .jx-ontologyManualReview-head strong,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-card > strong,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-head p,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-card dt,
-.jx-rightSidebar--ontology .jx-ontologyManualReview-card dd {
-  color: var(--color-text-secondary);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision-actions .ant-btn-primary {
-  border-color: var(--color-border);
-  background: var(--color-bg-container);
-  color: var(--color-text-secondary);
-}
-
-.jx-rightSidebar--ontology .jx-ontologyRevision-actions .ant-btn-primary:not(:disabled):hover,
-.jx-rightSidebar--ontology .jx-ontologyRevision-actions .ant-btn-primary:not(:disabled):focus-visible {
-  border-color: var(--color-fill);
-  background: var(--color-bg-gray);
-  color: var(--color-text);
-}
-
-.jx-rightSidebar-empty {
-  display: flex;
-  min-height: 100%;
-  padding: 32px;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-
-.jx-rightSidebar-empty > .anticon {
-  margin-bottom: 5px;
-  color: var(--color-primary-disabled);
-  font-size: 30px;
-}
-
-.jx-rightSidebar-empty strong {
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
-
-.jx-rightSidebar-empty span {
-  max-width: 260px;
-  font-size: 11.5px;
-  line-height: 1.6;
-}
-
-/* ── Panel container ── */
-.jx-canvas {
-  width: 700px;
-  min-width: 480px;
-  max-width: 80vw;
-  flex-shrink: 0;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--color-bg-container);
-  border-left: 0;
-  box-shadow: -4px 0 24px rgba(18, 109, 255, .05);
-  overflow: hidden;
-  /* 入场/出场由 AppWorkspace 的 SlidePanel 接管：外层槽位宽度 0 → 目标宽度展开，
-     动画期间本元素被钉在目标宽度（inline min-width），完成后交还给槽位的 clamp 宽度
-     （CSS 入场动画已删，避免双播）。这里只保留展开/收起的宽度过渡。 */
-  transition: width var(--motion-duration-slow) var(--motion-ease-brand-out);
-  position: relative;
-}
-
-@container chat-workspace (max-width: 899px) {
-  .jx-canvasPanelSlot {
-    position: absolute;
-    inset: 0;
-    z-index: 30;
-    width: 100%;
-    max-width: 100%;
-  }
-  .jx-primaryPane.is-canvasOpen { visibility: hidden; }
-  .jx-canvas-dragHandle { display: none; }
-}
-/* 拖拽 resize 期间逐帧跟手，禁过渡 */
-.jx-canvas--dragging {
-  transition: none;
-}
-/* xlsx（Univer）：宽度过渡会让 Univer 画布连续 resize，代价过高 — 禁用 */
-.jx-canvas--xlsx {
-  transition: none;
-}
-
-/* ── 内容加载完成淡入（docx / text 等渲染器就绪时） ── */
-.jx-canvas-fadeIn {
-  --fadeInUp-distance: 6px;
-  animation: jx-kf-fadeInUp .25s var(--motion-ease-brand-out) both;
-}
-
-/* Univer 加载蒙层：0.2s 淡出后留挂（opacity:0 + pointer-events:none，禁止对 Univer canvas 本身做 transform） */
-.jx-canvas-univerOverlay {
-  transition: opacity .2s var(--motion-ease-standard);
-}
-.jx-canvas-univerOverlay--done {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* ── 拖拽宽度时铺在 body 上的透明遮罩：修 iframe（PDF/HTML 预览）吞 mousemove ── */
-.jx-canvas-dragMask {
-  position: fixed;
-  inset: 0;
-  z-index: 999;
-  cursor: col-resize;
-  background: transparent;
-}
-
-/* ── Drag handle (left edge) ── */
-.jx-canvas-dragHandle {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 5px;
-  cursor: col-resize;
-  z-index: 10;
-  background: transparent;
-  transition: background .15s;
-}
-.jx-canvas-dragHandle:hover,
-.jx-canvas-dragHandle:active {
-  background: var(--color-primary-disabled);
-}
-
-/* ── Header ── */
-.jx-canvas-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 14px;
-  flex-shrink: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-text) 6%, transparent);
-  background: color-mix(in srgb, var(--color-bg-container) 92%, transparent);
-  backdrop-filter: blur(10px);
-}
-
-.jx-canvas-header-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.jx-canvas-fileIcon {
-  width: 30px;
-  height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.jx-canvas-fileMeta {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  flex: 1;
-}
-
-.jx-canvas-fileName {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.3;
-}
-
-/* ── Header actions ── */
-.jx-canvas-header-actions { /* layout-ok: icon-only buttons */
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
-.jx-canvas-actionBtn {
-  height: 30px;
-  border: none;
-  background: none;
-  border-radius: var(--radius-xs);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  color: var(--color-text-tertiary);
-  transition: background .15s, color .15s;
-}
-button.jx-canvas-actionBtn { width: 30px; }
-.jx-canvas-header-actions > .jx-artifactAction { padding-inline: 8px; }
-.jx-canvas-actionBtn:hover {
-  background: var(--color-bg-gray);
-  color: var(--color-text-secondary);
-}
-
-.jx-canvas-closeBtn:hover {
-  background: var(--color-error-light);
-  color: var(--color-error);
-}
-
-/* ── Body ── */
-.jx-canvas-body {
-  /* Zoom for renderers scaled purely by CSS (text / markdown); CanvasPanel sets it per tab. */
-  --canvas-zoom: 1;
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  /* Fit-width renderers measure this viewport; a scrollbar that comes and goes
-     would flip their fit scale back and forth. */
-  scrollbar-gutter: stable;
-  background: var(--color-bg-container);
-}
-
-
-
-/* ── Loading state ── */
-.jx-canvas-loading {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  height: 100%;
-  color: var(--color-text-tertiary);
-  font-size: 13px;
-}
-
-/* motion-keep: 画布加载转圈，停下会被读成渲染卡死 */
-.jx-canvas-spinner {
-  width: 28px;
-  height: 28px;
-  border: 2.5px solid var(--color-border);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: jx-canvas-spin .7s linear infinite;
-}
-@keyframes jx-canvas-spin {
-  to { transform: rotate(360deg); }
-}
-
-/* ── Error state ── */
-.jx-canvas-error {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  padding: 32px;
-  color: var(--color-error);
-  font-size: 13px;
-  text-align: center;
-  line-height: 1.6;
-}
-
-/* ── Unknown file ── */
-.jx-canvas-unknown {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  gap: 10px;
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-.jx-canvas-unknown p { margin: 0; font-size: 14px; }
-.jx-canvas-unknown-hint { font-size: 12px; color: var(--color-text-placeholder); }
-
-/* ── Oversized preview safety fallback ── */
-.jx-canvas-largeFile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  height: 100%;
-  padding: 40px;
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-
-.jx-canvas-largeFileIcon {
-  margin-bottom: 2px;
-  color: var(--color-warning);
-  font-size: 42px;
-}
-
-.jx-canvas-largeFileTitle {
-  margin: 0;
-  color: var(--color-text);
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.jx-canvas-largeFileHint {
-  max-width: 460px;
-  margin: 0 0 6px;
-  color: var(--color-text-tertiary);
-  font-size: 13px;
-  line-height: 1.7;
-}
-
-/* ══ DOCX Renderer ══ */
-
-/* Pages keep docx-preview's real geometry (page width, margins, height, page
-   breaks) and the document's own styles; DocxRenderer scales `.docx-wrapper`
-   with CSS zoom ('fit' = widest page to pane width). The wrapper is the grey
-   desk, follows the theme; `safe center` keeps an over-wide page scrollable
-   from its left edge instead of clipping it. */
-.jx-canvas-docx {
-  min-height: 100%;
-  background: var(--color-bg-layout);
-}
-.jx-canvas-docx .docx-wrapper {
-  padding: 24px; /* = PAGE_GUTTER in DocxRenderer.tsx */
-  background: transparent;
-  align-items: safe center;
-  gap: 24px;
-}
-/* dark-ok-begin: Word 预览是一张**纸**，不是界面的一部分——docx-preview 把文档自带的
-   行内颜色（绝大多数是黑字）直接写在元素上，纸面因此恒为浅色，否则深色档下黑字压深底、
-   整份文档不可读。
-   纸张是「主题孤岛」：在这里把主题令牌就地钉回浅色值，纸内任何引用令牌的规则（含全局的
-   表格 / 链接样式）都解析成浅色；没写颜色的文字继承纸面的黑色。 */
-.jx-canvas-docx .docx-wrapper > section.docx {
-  --color-text:#101828;
-  --color-text-secondary:#475467;
-  --color-text-tertiary:#667085;
-  --color-text-placeholder:#98A2B3;
-  --color-bg-base:#FFFFFF;
-  --color-bg-container:#FFFFFF;
-  --color-bg-elevated:#FFFFFF;
-  --color-bg-layout:#F5F7FB;
-  --color-bg-gray:#F4F6F9;
-  --color-border:#E3E8EF;
-  --color-fill:#DDE3EC;
-  --color-fill-hover:#EEF1F5;
-
-  flex: none;
-  margin: 0;
-  overflow: visible; /* wide tables / images stay reachable by scrolling */
-  background: #fff;
-  color: #000;
-  box-shadow: 0 1px 3px rgba(16, 24, 40, .12), 0 0 0 .5px rgba(16, 24, 40, .06);
+/* ══ 画布：和对话共用一张白卡，标签在卡片外的顶条上 ══
+   尺寸以侧栏右边的主区为准，不看视口。对话留 420px，主区窄于 900px 时画布盖住对话。 */
+.jx-canvasPanelSlot{width:clamp(400px,var(--jx-canvas-preferred-width,66%),calc(100% - 420px));min-width:0;max-width:calc(100% - 420px);}
+
+/* 盖住对话时脱离文档流，收起动画期间保持原来的大小原地淡出 */
+.jx-canvasPanelSlot.is-fullscreen{position:absolute;inset:0 8px 8px 0;z-index:30;width:auto !important;max-width:none !important;background:var(--color-bg-layout);}
+@container chat-workspace (max-width:899px){
+  .jx-canvasPanelSlot{position:absolute;inset:0 8px 8px 0;z-index:30;width:auto;max-width:none;background:var(--color-bg-layout);}
+  .jx-primaryPane.is-canvasOpen{visibility:hidden;}
+  .jx-canvas-dragHandle{display:none;}
+}
+
+/* ── 左右分屏 ── */
+.jx-canvasSplit{position:relative;display:flex;flex:1;width:100%;height:100%;min-width:0;min-height:0;}
+.jx-canvasSplit-pane{display:flex;flex:1 1 0;min-width:0;min-height:0;}
+.jx-canvasSplit.is-split{display:grid;grid-template-columns:minmax(0,calc(var(--canvas-split)*100%)) minmax(0,1fr);}
+/* 分隔线就是左半边卡片的右边框，这里只给拖动的热区 */
+.jx-canvasSplit-divider{position:absolute;top:40px;bottom:0;left:calc(var(--canvas-split)*100%);z-index:6;width:9px;margin-left:-5px;cursor:col-resize;touch-action:none;}
+.jx-canvasSplit-mask,.jx-canvas-dragMask{position:fixed;inset:0;z-index:9999;cursor:col-resize;user-select:none;}
+.jx-canvas-dragHandle{position:absolute;top:40px;bottom:0;left:-5px;z-index:10;width:9px;cursor:col-resize;}
+:is(.jx-canvas-dragHandle,.jx-canvasSplit-divider)::after{content:"";position:absolute;inset:0 4px;transition:background var(--motion-duration-fast) var(--motion-ease-standard);}
+:is(.jx-canvas-dragHandle,.jx-canvasSplit-divider):is(:hover,:active,:focus-visible)::after{background:var(--color-primary);}
+:is(.jx-canvas-dragHandle,.jx-canvasSplit-divider):focus-visible{outline:none;}
+.is-fullscreen .jx-canvas-dragHandle{display:none;}
+
+/* ── 面板：顶条加卡片 ── */
+.jx-canvas{position:relative;display:flex;flex:1 1 0;flex-direction:column;width:100%;height:100%;min-width:0;}
+.jx-canvas-card{container:canvas-card / inline-size;position:relative;display:flex;flex:1;flex-direction:column;box-sizing:border-box;min-height:0;overflow:hidden;border:1px solid var(--color-border);border-left:0;border-radius:0 12px 12px 0;background:var(--color-bg-container);color:var(--color-text);}
+.is-split>.jx-canvasSplit-pane:first-of-type .jx-canvas-card{border-radius:0;}
+.is-fullscreen .jx-canvasSplit-pane:first-of-type .jx-canvas-card{border-left:1px solid var(--color-border);border-radius:12px 0 0 12px;}
+.is-fullscreen .jx-canvasSplit:not(.is-split) .jx-canvas-card{border-radius:12px;}
+@container chat-workspace (max-width:899px){
+  .jx-canvasSplit-pane:first-of-type .jx-canvas-card{border-left:1px solid var(--color-border);border-radius:12px 0 0 12px;}
+  .jx-canvasSplit:not(.is-split) .jx-canvas-card{border-radius:12px;}
+}
+/* 画布里的插件模块自己画标签，铺满整个面板 */
+.jx-canvas--moduleHeader>.jx-canvas-card{border:0;border-radius:0;background:none;}
+
+/* --canvas-zoom：只靠样式缩放的查看器（文本、Markdown），由 CanvasPanel 按标签设置 */
+.jx-canvas-body{--canvas-zoom:1;display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto;scrollbar-gutter:stable;}
+.jx-canvas-body>*{flex:1 0 auto;}
+.jx-canvas-body>:is(.jx-pdfViewer,.jx-canvas-html,.jx-codeEditor,.jx-pv-root--fill,.jx-preview-grid,.jx-canvas-univer,.jx-canvas-image,.jx-mediaPlayer){flex:1 1 0;min-height:0;}
+.jx-canvas-fadeIn{--fadeInUp-distance:6px;animation:jx-kf-fadeInUp .25s var(--motion-ease-brand-out) both;}
+
+/* ── 底部工具条和浮层 ── */
+.jx-canvas-dock{display:flex;flex:none;align-items:center;justify-content:center;gap:12px;box-sizing:border-box;max-width:100%;padding:10px 12px 12px;}
+.is-fullscreen .jx-canvas--office .jx-canvas-dock{background:var(--color-bg-layout);}
+.jx-canvas-page{padding:0 6px;font-size:13px;font-variant-numeric:tabular-nums;}
+.jx-canvasZoom:not([hidden]){display:inline-flex;align-items:center;}
+.jx-canvasZoom .jx-dock-group::before{display:none;}
+.jx-canvas-place{font-size:13px;}
+.jx-dock .jx-canvas-save.ant-btn{height:26px;margin-left:4px;padding:0 10px;border-radius:13px;font-size:13px;}
+.jx-canvasAsk{display:flex;flex:0 1 380px;align-items:center;gap:4px;box-sizing:border-box;min-width:0;height:40px;padding:0 6px 0 16px;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);}
+.jx-canvasAsk:focus-within{border-color:var(--color-primary);}
+.jx-canvasAsk-input{flex:1;min-width:0;border:0;outline:none;background:none;color:var(--color-text);font:inherit;font-size:14px;}
+.jx-canvasAsk-input::placeholder{color:var(--color-text-tertiary);}
+.jx-canvasAsk-send.ant-btn:disabled{background:var(--color-fill-hover);}
+.jx-canvasAsk-send.ant-btn:not(:disabled){background:var(--color-text);color:var(--color-bg-container);}
+
+.jx-canvasPopover{position:absolute;top:12px;right:16px;z-index:6;display:flex;flex-direction:column;box-sizing:border-box;max-height:min(520px,calc(100% - 88px));margin:0;padding:5px;overflow:auto;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);font-size:14px;list-style:none;}
+.jx-canvasFind-results{width:min(340px,calc(100% - 32px));}
+.jx-canvasFind-results button{display:flex;gap:12px;width:100%;height:30px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--color-text);font:inherit;text-align:left;cursor:pointer;}
+.jx-canvasFind-results button:is(:hover,.is-on){background:var(--color-fill-hover);}
+.jx-canvasFind-results button>*{align-self:center;}
+.jx-canvasFind-results span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-canvasFind-results small{font-size:14px;color:var(--color-text-tertiary);}
+
+/* 没保存成功、别人先改了 */
+.jx-canvasNotice{position:absolute;left:50%;bottom:60px;z-index:6;display:flex;align-items:center;gap:12px;max-width:calc(100% - 32px);padding:6px 6px 6px 16px;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-elevated);color:var(--color-error-text);transform:translateX(-50%);}
+.jx-canvasAskCard{position:absolute;left:50%;bottom:60px;z-index:6;box-sizing:border-box;width:min(440px,calc(100% - 32px));transform:translateX(-50%);}
+.jx-canvasGuard{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px;}
+
+/* ── 正文类文件：Markdown、改动对照 ── */
+.jx-canvas-prose,.jx-fileMarkdownEditor.jx-md{box-sizing:border-box;width:100%;max-width:696px;margin:0 auto;padding:40px 48px 48px;font-size:14px;line-height:26px;overflow-wrap:anywhere;}
+/* 正文样式按像素写，缩放整体放大 */
+.jx-canvas-markdown{zoom:var(--canvas-zoom);}
+
+/* ── Word：保留 docx-preview 的真实页面，纸和卡片是同一块白，页与页之间一条线 ── */
+.jx-canvas-docx .docx-wrapper{padding:0;/* = PAGE_GUTTER in DocxRenderer.tsx */background:transparent;align-items:safe center;}
+/* dark-ok-begin: Word 预览是一张纸，docx-preview 把文档自带的行内颜色（多数是黑字）直接写在元素上，
+   纸面恒为浅色，否则深色下黑字压深底。在这里把主题令牌钉回浅色值，纸内引用令牌的规则都解析成浅色。 */
+.jx-canvas-docx .docx-wrapper>section.docx{
+  --color-text:#1C1C1C;--color-text-secondary:#5C5C5C;--color-text-tertiary:#767676;--color-text-placeholder:#767676;
+  --color-bg-base:#FFFFFF;--color-bg-container:#FFFFFF;--color-bg-elevated:#FFFFFF;--color-bg-layout:#FAFAFA;--color-bg-gray:#F5F5F5;
+  --color-border:#ECECEC;--color-fill:#E9E9E9;--color-fill-hover:#F3F3F3;
+  flex:none;margin:0;overflow:visible;/* 宽表格、宽图片可以滚动看到 */background:#fff;color:#000;box-shadow:0 1px 0 #ECECEC;
 }
 /* dark-ok-end */
-/* Documents without section properties (pandoc and other generators omit
-   them) get no inline page geometry from docx-preview; give them Word's
-   default A4 page, or the page shrink-wraps its text and 'fit' blows it up. */
-.jx-canvas-docx .docx-wrapper > section.docx:not([style*="width"]) { width: 21cm; }
-.jx-canvas-docx .docx-wrapper > section.docx:not([style*="padding"]) { padding: 2.54cm 3.18cm; }
-.jx-canvas-docx .docx-wrapper > section.docx:not([style*="height"]) { min-height: 29.7cm; }
+/* 没有分节信息的文档（pandoc 等生成）没有行内页面尺寸，按 Word 默认 A4 */
+.jx-canvas-docx .docx-wrapper>section.docx:not([style*="width"]){width:21cm;}
+.jx-canvas-docx .docx-wrapper>section.docx:not([style*="padding"]){padding:2.54cm 3.18cm;}
+.jx-canvas-docx .docx-wrapper>section.docx:not([style*="height"]){min-height:29.7cm;}
 
-/* ══ XLSX Renderer ══ */
-.jx-canvas-xlsx {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
+/* ── 图片 ── */
+.jx-canvas-image{display:flex;align-items:safe center;justify-content:safe center;box-sizing:border-box;padding:24px;overflow:auto;}
+.jx-canvas-image-img{flex:none;max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;}
+/* 按比例缩放时可以拖动平移 */
+.jx-canvas-image--zoomed{cursor:grab;}
+.jx-canvas-image--zoomed.is-dragging{cursor:grabbing;user-select:none;}
+.jx-canvas-image--zoomed .jx-canvas-image-img{max-width:none;max-height:none;}
 
-.jx-canvas-xlsx-tabs {
-  display: flex;
-  gap: 0;
-  padding: 0 12px;
-  background: var(--color-bg-container);
-  border-bottom: 1px solid var(--color-border);
-  flex-shrink: 0;
-  overflow-x: auto;
-}
-.jx-canvas-xlsx-tabs::-webkit-scrollbar { height: 0; }
+/* ── 子智能体 ── */
+.jx-subagentDetail{box-sizing:border-box;width:100%;max-width:688px;margin:0 auto;padding:20px 24px;overflow-wrap:anywhere;}
+.jx-subagentDetail>.jx-msg>.jx-trs{align-self:stretch;min-width:0;max-width:100%;}
+.jx-subagentDetail-note{display:flex;align-items:center;gap:12px;margin:12px 0 0;}
+.jx-subagentDetail-name{display:inline-flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--color-text-tertiary);}
+.jx-subagentDetail-name>strong{max-width:200px;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:var(--color-text);}
 
-.jx-canvas-xlsx-tab {
-  border: none;
-  background: none;
-  padding: 8px 16px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  white-space: nowrap;
-  transition: color .15s, border-color .15s;
-}
-.jx-canvas-xlsx-tab:hover { color: var(--color-text-secondary); }
-.jx-canvas-xlsx-tab.active {
-  color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
-  font-weight: 600;
+/* ── 手机：画布铺满，没有外框 ── */
+@media (max-width:960px){
+  .jx-canvasPanelSlot,.jx-canvasPanelSlot.is-fullscreen{position:absolute;inset:0;z-index:50;width:100% !important;max-width:none !important;background:var(--color-bg-container);}
+  .jx-canvas .jx-canvas-card,.jx-canvasPanelSlot .jx-canvasSplit .jx-canvasSplit-pane .jx-canvas-card{border:0 !important;border-radius:0 !important;}
+  .jx-canvas-dock{gap:8px;padding:8px 12px max(16px,env(safe-area-inset-bottom));}
+  .jx-canvasAsk{flex:1 1 130px;min-width:120px;}
+  .jx-canvas-prose,.jx-fileMarkdownEditor.jx-md{padding:12px 20px 32px;font-size:15px;}
 }
 
-.jx-canvas-xlsx-body {
-  flex: 1;
-  overflow: auto;
-  padding: 12px;
-}
-.jx-canvas-xlsx-body::-webkit-scrollbar { width: 5px; height: 5px; }
-.jx-canvas-xlsx-body::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, .12); border-radius: 4px; }
+/* 对话过程里的子智能体行：整行可点，打开上面的详情 */
+.jx-subagentCall{width:100%;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;}
+.jx-subagentCall>:is(img,span){flex-shrink:0;}
+.jx-subagentCall .jx-tcr-label{flex-shrink:1;}
 
-.jx-canvas-xlsx-body table {
-  border-collapse: collapse;
-  font-size: 12px;
-  font-family: var(--font-family-number);
-  background: var(--color-bg-container);
-  border-radius: var(--radius-xs);
-  overflow: hidden;
-  width: max-content;
-  min-width: 100%;
-}
-.jx-canvas-xlsx-body th,
-.jx-canvas-xlsx-body td {
-  border: 1px solid var(--color-border);
-  padding: 5px 10px;
-  white-space: nowrap;
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.jx-canvas-xlsx-body th {
-  background: var(--color-bg-gray);
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-.jx-canvas-xlsx-body tr:hover td {
-  background: var(--color-primary-light);
-}
-
-/* ══ PDF Renderer ══ */
-
-/* ══ Image Renderer ══ */
-.jx-canvas-image {
-  display: flex;
-  align-items: safe center;
-  justify-content: safe center;
-  box-sizing: border-box;
-  height: 100%;
-  padding: 24px;
-  overflow: auto;
-}
-.jx-canvas-image-img {
-  flex: none;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: var(--radius-sm);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, .08);
-}
-/* Numeric zoom: natural size × zoom (inline width/height), pannable by drag. */
-.jx-canvas-image--zoomed { cursor: grab; }
-.jx-canvas-image--zoomed.is-dragging { cursor: grabbing; user-select: none; }
-.jx-canvas-image--zoomed .jx-canvas-image-img { max-width: none; max-height: none; }
-
-/* ══ Markdown Renderer ══ */
-.jx-canvas-markdown {
-  min-height: 100%;
-  padding: 28px clamp(24px, 5vw, 56px) 48px;
-  background: var(--color-bg-container);
-  overflow-wrap: anywhere;
-  /* jx-md sizes every element in px; zoom scales them together. */
-  zoom: var(--canvas-zoom);
-}
-
-/* ══ HTML Renderer ══ */
-.jx-canvas-html { height: 100%; }
-.jx-canvas-html-frame {
-  width: 100%;
-  height: 100%;
-  border: none;
-  background: var(--color-bg-container);
-}
-
-/* ══ Univer Spreadsheet Container ══ */
-.jx-canvas-univer {
-  width: 100%;
-  height: 100%;
-  position: relative;
-  overflow: hidden;
-}
-
-/* When showing xlsx, body must not clip Univer's internal canvases */
-.jx-canvas--xlsx .jx-canvas-body {
-  overflow: hidden;
-}
-
-/* Edited badge next to file name */
-.jx-canvas-editedBadge {
-  font-size: 11px;
-  color: var(--color-warning, #faad14);
-  margin-left: 6px;
-  font-weight: 400;
-}
-
-/* Save-as button */
-.jx-canvas-saveBtn {
-  color: var(--color-primary);
-}
-.jx-canvas-saveBtn:disabled {
-  color: var(--color-text-placeholder);
-  cursor: not-allowed;
-}
-
-/* Sub-agent invocation details share the Canvas shell and theme. */
-.jx-subagentCall {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.jx-subagentCall > img, .jx-subagentCall > span { flex-shrink: 0; }
-.jx-subagentCall .jx-tcr-label { flex-shrink: 1; }
-.jx-subagentDetail { padding: 0 24px 24px; overflow-wrap: anywhere; }
-/* The message column aligns children to the start; tool batches must not
-   derive their width from whichever nested detail happens to be open. */
-.jx-subagentDetail > .jx-msg > .jx-trs {
-  align-self: stretch;
-  min-width: 0;
-  max-width: 100%;
-}
-/* Sticky identity bar: no resting divider; a hairline appears only once the
-   transcript scrolls underneath it. */
-.jx-subagentDetail-head {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 0 -24px 8px;
-  padding: 16px 24px;
-  background: var(--color-bg-container);
-  box-shadow: 0 1px 0 transparent;
-  transition: box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.jx-subagentDetail-head--scrolled { box-shadow: 0 1px 0 var(--color-border); }
-.jx-subagentDetail-head strong {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.jx-subagentDetail-meta {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  color: var(--color-text-tertiary);
-  font-size: 0.8125rem;
-}
-.jx-subagentDetail-meta:empty { display: none; }
-.jx-subagentDetail-meta--running {
-  background: var(--color-fill-hover);
-  color: var(--color-text-secondary);
-}
-.jx-subagentDetail-meta .anticon { font-size: 12px; }
-.jx-subagentDetail-time {
-  font-family: var(--font-family-number);
-  font-variant-numeric: tabular-nums;
-}
+/* 待办前面已经有勾选框，不再画圆点 */
+:is(.jx-canvas-prose,.jx-preview-md) li:has(>input[type="checkbox"]){margin-left:-20px;list-style:none;}

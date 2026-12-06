@@ -1,4 +1,4 @@
-"""One activation of a Worker: a core ChatRun on the task's own ChatSession (SUPERAGENT_DESIGN §6.1, §8.1).
+"""One activation of a Worker: a core ChatRun on the task's own ChatSession.
 
 It is admitted the way ``core.sandbox.commands.delivery.prepare`` admits a command
 wake: ``ChatSequencer.accept_main_run`` commits the input and the pending run, then

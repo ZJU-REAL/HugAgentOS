@@ -10,15 +10,14 @@ await build({ stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { SitesPanel } from './src/components/sites/SitesPanel';
-import { ApplicationDataPanel } from './src/components/sites/ApplicationDataPanel';
 import 'antd/dist/reset.css';
 import './src/styles/variables.css';
-import './src/styles/catalog.css';
+import './src/styles/ui.css';
 import { useChatStore } from './src/stores/chatStore';
 import { useCatalogStore } from './src/stores';
 function SessionStatus(){ const chat=useChatStore(s=>s.store.chats[s.currentChatId]); const panel=useCatalogStore(s=>s.panel); return <output id="editor-session">{JSON.stringify({panel, projectId:chat?.projectId,title:chat?.title,runTarget:chat?.runTarget,id:chat?.id})}</output> }
-createRoot(document.getElementById('root')).render(window.location.pathname === '/unscoped' ? <ApplicationDataPanel initialTab="mcp" /> : <><SitesPanel/><SessionStatus/></>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
+createRoot(document.getElementById('root')).render(<><SitesPanel/><SessionStatus/></>);
+`, resolveDir: process.cwd(), loader: 'tsx' }, outdir: output, entryNames: 'fixture', splitting: true,
  bundle: true, format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{}' },
  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
 const origin = 'http://127.0.0.1:18479';
@@ -37,18 +36,18 @@ const app = { id: appId, title: '企业查询 MCP', site_id: null, mcp_enabled: 
 const retained = { ...app, id: 'c'.repeat(32), title: '保留的应用数据库', site_id: 'deleted-site',
  mcp_enabled: false, mcp_version: 0, tools: [] };
 const linkedData = { ...retained, id: 'd'.repeat(32), title: '站点关联数据库', site_id: 'site-one' };
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}) });
+const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
 try {
  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
  page.setDefaultTimeout(5000);
  await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
  const errors = [], writes = [], requests = [];
- let failList = false, holdPublish = false, releasePublish;
+ let failList = false;
  page.on('pageerror', error => errors.push(error.message));
  await page.route(origin + '/**', async route => {
   const request = route.request(), url = new URL(request.url());
   requests.push(url.pathname);
-  if (url.pathname === '/fixture.js' || url.pathname === '/fixture.css') {
+  if (/^\/[\w-]+\.(js|css)$/.test(url.pathname)) {
    return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css',
     body: await readFile(resolve(output, url.pathname.slice(1))) });
   }
@@ -65,7 +64,6 @@ try {
    if (url.pathname.endsWith('/mcp') && request.method() !== 'GET') {
     writes.push({ method: request.method(), body: request.postDataJSON() });
     if (request.method() === 'POST') {
-     if (holdPublish) await new Promise(resolve => { releasePublish = resolve; });
      app.tools = request.postDataJSON().tools; app.mcp_enabled = true; app.mcp_version++;
      data = { url: '/applications-mcp/' + appId, token: 'test-only-credential', version: app.mcp_version };
     } else { app.mcp_enabled = false; data = { revoked: true }; }
@@ -75,116 +73,76 @@ try {
   return route.fulfill({ contentType: 'text/html', body: '<html><head><link rel="stylesheet" href="/fixture.css"><style>body{margin:0;background:var(--color-bg-layout);color:var(--color-text);font:14px Arial}#root{padding:24px}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
  });
  await page.goto(origin);
- const siteCard = page.locator('.jx-sites-card').filter({ hasText: '星河站点' });
- const mcpCard = page.locator('.jx-sites-card').filter({ hasText: '企业查询 MCP' });
- await siteCard.waitFor();
- await mcpCard.waitFor();
- assert.equal(await page.locator('.jx-sites-list .jx-sites-card').count(), 3);
- assert.equal(await page.locator('.jx-sites-card').filter({ hasText: '站点关联数据库' }).count(), 0);
- await page.getByPlaceholder('搜索站点或 MCP 服务').fill('企业');
- assert.equal(await page.locator('.jx-sites-card').count(), 1);
- await page.getByPlaceholder('搜索站点或 MCP 服务').fill('');
- await page.screenshot({ path: resolve(output, 'cards-desktop.png'), fullPage: true, animations: 'disabled' });
- await mcpCard.getByRole('button', { name: /管理/ }).click();
- await page.getByRole('button', { name: '发布或更新 MCP', exact: true }).click();
- const editor = page.getByRole('dialog', { name: '定义 MCP 工具', exact: true });
- await editor.waitFor();
- assert.equal(await editor.getByLabel('工具名称', { exact: true }).count(), 2);
- assert.equal(await editor.getByLabel('工具名称', { exact: true }).nth(0).inputValue(), 'query_enterprises');
- assert.equal(await editor.getByLabel('工具名称', { exact: true }).nth(1).inputValue(), 'query_regions');
- await editor.getByLabel('工具说明', { exact: true }).nth(0).fill('按地区查询企业');
- await editor.getByRole('button', { name: /添加工具/ }).click();
- assert.equal(await editor.getByLabel('工具名称', { exact: true }).count(), 3);
- const defaultFields = await editor.getByLabel('返回字段', { exact: true }).nth(2).locator('..').locator('..').textContent();
- assert.ok(defaultFields.includes('name') && defaultFields.includes('region'));
- assert.ok(!defaultFields.includes('limit') && !defaultFields.includes('model_id') && !defaultFields.includes('class'));
- await editor.getByLabel('工具名称', { exact: true }).nth(2).fill('query_regions');
- await editor.getByLabel('工具说明', { exact: true }).nth(2).fill('重复工具');
- await editor.getByRole('button', { name: /保\s*存/ }).click();
- await editor.getByText('工具名称不能重复', { exact: true }).waitFor();
+ const rows = page.locator('.jx-sites-list .jx-row');
+ const row = name => rows.filter({ hasText: name });
+ const detail = page.locator('.jx-sites-detail');
+ await row('星河站点').waitFor();
+ await row('企业查询 MCP').waitFor();
+ assert.equal(await rows.count(), 3);
+ assert.equal(await row('站点关联数据库').count(), 0, 'a linked database is managed inside its site');
+ await detail.getByRole('tab', { name: '预览', exact: true }).waitFor();
+ await detail.getByRole('tab', { name: '数据', exact: true }).click();
+ await detail.getByRole('button', { name: '选择数据表' }).waitFor();
+ const search = async text => {
+  if (!await page.getByPlaceholder('搜索站点或 MCP 服务').count()) await page.getByRole('button', { name: '搜索站点或 MCP 服务' }).click();
+  await page.getByPlaceholder('搜索站点或 MCP 服务').fill(text);
+ };
+ await search('按地区'); await page.getByText('无匹配站点').waitFor();
+ await page.getByRole('button', { name: '清除搜索' }).click();
+ assert.equal(await rows.count(), 3);
+ await row('企业查询 MCP').click();
+ assert.equal(await detail.getByLabel('MCP 地址').inputValue(), origin + '/applications-mcp/' + appId);
+ // Editing keeps every other tool; saving waits for confirmation because the credential changes.
+ const tool = name => detail.locator('.jx-sites-tool').filter({ hasText: name });
+ await tool('query_enterprises').hover();
+ await tool('query_enterprises').getByRole('button', { name: '修改' }).click();
+ assert.equal(await detail.getByLabel('名称', { exact: true }).inputValue(), 'query_enterprises');
+ await detail.getByLabel('说明', { exact: true }).fill('按地区查询企业');
+ await detail.getByLabel('名称', { exact: true }).fill('query_regions');
+ await detail.getByRole('button', { name: /保\s*存/ }).click();
+ await detail.getByText('工具名称不能重复', { exact: true }).waitFor();
  assert.equal(writes.length, 0);
- await editor.getByRole('button', { name: '删除工具', exact: true }).nth(2).click();
- assert.equal(await editor.getByLabel('工具名称', { exact: true }).count(), 2);
- await editor.getByRole('button', { name: /保\s*存/ }).click();
- await page.getByRole('dialog', { name: '保存 MCP 访问凭据' }).waitFor();
- assert.equal(writes.length, 1);
- assert.equal(writes[0].method, 'POST');
- assert.deepEqual(writes[0].body.tools, [
+ await detail.getByLabel('名称', { exact: true }).fill('query_enterprises');
+ await detail.getByRole('button', { name: /保\s*存/ }).click();
+ const dialog = page.getByRole('dialog');
+ await dialog.getByText('访问凭据将更新，旧凭据立即失效。').waitFor();
+ assert.equal(writes.length, 0, 'publishing must wait for confirmation');
+ await dialog.getByRole('button', { name: /更\s*新/ }).click();
+ await detail.getByLabel('MCP 访问凭据').waitFor();
+ assert.deepEqual(writes[0], { method: 'POST', body: { tools: [
   { name: 'query_enterprises', description: '按地区查询企业', table: 'enterprises', fields: ['name'], filters: ['region'] },
   { name: 'query_regions', description: '查询地区', table: 'enterprises', fields: ['region'], filters: [] },
- ]);
- const credential = page.getByRole('dialog', { name: '保存 MCP 访问凭据' });
- await credential.getByRole('button', { name: /确\s*认/ }).click();
- const management = page.getByRole('dialog', { name: 'MCP 服务 — 企业查询 MCP', exact: true });
- await management.getByRole('button', { name: '撤销 MCP 访问', exact: true }).click();
- await page.getByText('撤销后所有客户端将无法访问此 MCP，确定撤销？', { exact: true }).waitFor();
+ ] } });
+ await dialog.waitFor({ state: 'hidden' });
+ // A new tool starts with the fields MCP accepts.
+ await detail.getByRole('button', { name: '添加工具' }).click();
+ const fields = await detail.locator('.jx-sites-toolForm').textContent();
+ assert.ok(fields.includes('region') && !fields.includes('model_id') && !fields.includes('limit'));
+ await detail.getByRole('button', { name: /取\s*消/ }).click();
+ await detail.getByRole('button', { name: '撤销访问' }).click();
  assert.equal(writes.length, 1, 'revocation must wait for confirmation');
- await page.getByRole('button', { name: /取\s*消/ }).click();
- assert.equal(writes.length, 1);
- await management.getByRole('button', { name: '撤销 MCP 访问', exact: true }).click();
- await page.getByRole('button', { name: /确\s*认/ }).click();
- await mcpCard.getByText('未发布', { exact: true }).waitFor();
+ await dialog.getByRole('button', { name: /撤\s*销/ }).click();
+ await detail.getByText('尚未发布，客户端无法连接').waitFor();
  assert.equal(writes[1].method, 'DELETE');
- await management.getByRole('button', { name: 'Close', exact: true }).click();
- await mcpCard.getByRole('button', { name: /打\s*开/ }).click();
- const access = page.getByRole('dialog', { name: 'MCP 服务 — 企业查询 MCP', exact: true });
- await access.getByText('该 MCP 尚未发布或已撤销，请在管理中重新发布', { exact: true }).waitFor();
- assert.equal(await access.locator('input').inputValue(), origin + '/applications-mcp/' + appId);
- assert.equal(requests.some(path => path.startsWith('/applications-mcp/')), false, 'Open must not navigate to a protocol endpoint');
- await access.getByRole('button', { name: 'Close', exact: true }).click();
+ await dialog.waitFor({ state: 'hidden' });
+ await row('保留的应用数据库').click();
+ await detail.getByRole('tab', { name: '数据', exact: true }).waitFor();
+ await page.screenshot({ path: resolve(output, 'desktop.png'), animations: 'disabled' });
  await page.setViewportSize({ width: 390, height: 844 });
- await mcpCard.getByRole('button', { name: /管理/ }).waitFor();
+ await detail.getByRole('button', { name: '返回站点列表' }).click();
+ await row('企业查询 MCP').waitFor();
  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
- const buttons = await mcpCard.getByRole('button').all();
- for (const button of buttons.slice(1)) assert.ok((await button.boundingBox()).height >= 44);
- await page.screenshot({ path: resolve(output, 'cards-mobile.png'), fullPage: true, animations: 'disabled' });
- const retainedCard = page.locator('.jx-sites-card').filter({ hasText: '保留的应用数据库' });
- await retainedCard.getByRole('button', { name: /管理/ }).click();
- const database = page.getByRole('dialog', { name: '应用数据库 — 保留的应用数据库', exact: true });
- await database.getByRole('button', { name: '定义数据表', exact: true }).waitFor();
- assert.equal(await database.getByRole('combobox', { name: '选择应用', exact: true }).count(), 0);
- await database.getByRole('button', { name: 'Close', exact: true }).click();
- await page.locator('.ant-message').waitFor({ state: 'hidden' });
- await page.screenshot({ path: resolve(output, 'cards-mobile.png'), fullPage: true, animations: 'disabled' });
- await mcpCard.getByRole('button', { name: /打\s*开/ }).click();
- const mobileAccess = page.getByRole('dialog', { name: 'MCP 服务 — 企业查询 MCP', exact: true });
- assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
- await page.screenshot({ path: resolve(output, 'connection-mobile.png'), fullPage: true, animations: 'disabled' });
- await mobileAccess.getByRole('button', { name: 'Close', exact: true }).click();
+ await page.screenshot({ path: resolve(output, 'mobile.png'), animations: 'disabled' });
  failList = true;
  await page.reload();
  await page.getByRole('alert').waitFor();
  await page.getByRole('button', { name: /重\s*试/ }).click();
- await mcpCard.waitFor();
- await page.getByPlaceholder('搜索站点或 MCP 服务').fill('按地区');
- assert.equal(await page.locator('.jx-sites-card').count(), 1);
- await page.getByPlaceholder('搜索站点或 MCP 服务').fill('');
- await mcpCard.getByRole('button', { name: /编辑/ }).click();
+ await row('企业查询 MCP').click();
+ await detail.getByRole('button', { name: /^编\s*辑$/ }).click();
  await page.waitForFunction(() => document.getElementById('editor-session').textContent.includes('amcp-project'));
- const firstSession = JSON.parse(await page.locator('#editor-session').textContent());
- assert.equal(firstSession.projectId, 'amcp-project');
- assert.equal(firstSession.runTarget, 'cloud');
- assert.equal(firstSession.title, '编辑 MCP：企业查询 MCP');
- await mcpCard.getByRole('button', { name: /编辑/ }).click();
- await page.waitForFunction(() => !document.querySelector('.jx-sites-card .ant-btn-loading'));
- assert.equal(JSON.parse(await page.locator('#editor-session').textContent()).id, firstSession.id);
- assert.equal(await page.getByRole('dialog').count(), 0, 'Edit must navigate to a project conversation');
- await page.getByPlaceholder('搜索站点或 MCP 服务').fill('不存在的资源');
- await page.getByText('没有匹配的站点或 MCP 服务', { exact: true }).waitFor();
- await page.goto(origin + '/unscoped');
- const chooser = page.getByRole('combobox', { name: '选择应用', exact: true });
- await chooser.waitFor();
- await page.getByRole('button', { name: '发布或更新 MCP', exact: true }).click();
- const delayedEditor = page.getByRole('dialog', { name: '定义 MCP 工具', exact: true });
- await delayedEditor.waitFor();
- holdPublish = true;
- await delayedEditor.getByRole('button', { name: /保\s*存/ }).click();
- await page.waitForFunction(() => document.querySelector('[aria-label="选择应用"]').disabled);
- assert.ok(await chooser.isDisabled(), 'publishing must lock the application selection');
- assert.ok(await delayedEditor.getByRole('button', { name: /取\s*消/ }).isDisabled());
- assert.ok(releasePublish);
- releasePublish(); holdPublish = false;
- await page.getByRole('dialog', { name: '保存 MCP 访问凭据' }).waitFor();
+ const session = JSON.parse(await page.locator('#editor-session').textContent());
+ assert.equal(session.runTarget, 'cloud');
+ assert.equal(session.title, '编辑 MCP：企业查询 MCP');
  assert.deepEqual(errors, []);
- console.log('sites/MCP browser checks passed: shared cards/search, preserved tools, add/delete validation, publish/revoke, connection details, retained databases, retry and mobile layout');
+ console.log('sites/MCP browser checks passed: one list, search, preserved tools, validation, publish/revoke confirmation, retained databases, retry and mobile layout');
 } finally { await browser.close(); }

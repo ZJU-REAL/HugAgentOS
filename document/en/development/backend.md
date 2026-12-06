@@ -116,11 +116,10 @@ The same applies to license 402s: the single source is `FeatureNotLicensed` (402
 ### Dependency injection
 
 ```python
-from api.deps import get_current_user, get_db, require_admin, require_config
+from api.deps import get_current_user, get_db, require_config
 
 user: UserContext = Depends(get_current_user)   # regular endpoints
-_: None = Depends(require_admin)                # /admin content-console endpoints (ADMIN_TOKEN)
-_: None = Depends(require_config)               # /config system-console endpoints (CONFIG_TOKEN)
+_: None = Depends(require_config)               # /config console endpoints (CONFIG_TOKEN or a can_system_config session)
 db: Session = Depends(get_db)
 ```
 

@@ -1,0 +1,223 @@
+/* 输入框：外层放上下文和进度，内层是真正输入的地方。 */
+.jx-composer{position:relative;box-sizing:border-box;width:100%;padding:4px;border:1px solid var(--color-border);border-radius:24px;background:var(--color-composer);display:flex;flex-direction:column;}
+.jx-inputArea{position:relative;width:100%;min-width:0;}
+.jx-composerWrap{position:relative;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);}
+.jx-composerWrap.is-disabled>*{opacity:.55;}
+.jx-composerDrop{position:absolute;inset:-5px;z-index:30;display:grid;place-items:center;border:1px solid var(--color-primary);border-radius:24px;background:var(--color-bg-container);color:var(--color-text);pointer-events:none;}
+
+/* 上下文条 */
+.jx-composerCtx{/* layout-ok: every item keeps its own line when it does not fit */display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;min-height:34px;padding:0 14px;color:var(--color-text-secondary);}
+.jx-composerCtx-item{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:34px;padding:0;border:0;background:none;color:inherit;font:inherit;}
+.jx-composerCtx-item.is-link{cursor:pointer;}
+.jx-composerCtx-item.is-link:hover,.jx-composerCtx-item.is-link[aria-expanded="true"]{color:var(--color-text);}
+.jx-composerCtx-item>span{min-width:0;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-composerCtx-item>svg,.jx-composerCtx-close{flex:none;}
+/* The source (file · section) can be long: it and the quoted text share the row, each truncating. */
+.jx-composerCtx-item>small{flex:0 1 auto;max-width:50%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:inherit;color:var(--color-text-tertiary);}
+.jx-composerCtx-close{display:inline-grid;place-items:center;width:20px;height:20px;padding:0;border:0;border-radius:10px;background:none;color:var(--color-text-tertiary);cursor:pointer;}
+.jx-composerCtx-close:hover{background:var(--color-fill);color:var(--color-text);}
+.jx-composerCtx-close svg.lucide{width:14px;height:14px;}
+svg.lucide.jx-chevron{width:14px;height:14px;color:var(--color-text-tertiary);}
+
+/* 进度、作业、排队的消息 */
+.jx-strip{color:var(--color-text);}
+.jx-strip-row{/* layout-ok: the title truncates, actions stay short */display:flex;align-items:center;gap:8px;min-height:34px;padding:0 8px 0 14px;}
+.jx-strip-row>svg{color:var(--color-text-secondary);flex:none;}
+.jx-strip-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-strip-detail{flex:none;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+.jx-strip-error{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-error-text);}
+.jx-strip-actions{/* layout-ok: short hover actions */display:inline-flex;align-items:center;gap:4px;flex:none;}
+.jx-strip-input.ant-input{padding:6px 14px 8px 40px;}
+.jx-queuedMessage:hover .jx-strip-row{border-radius:17px;background:var(--color-fill-hover);}
+.jx-queuedMessage .jx-msgChipBadges{display:inline-flex;margin:0 6px 0 0;}
+.jx-queueEdit{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px 6px 14px;}
+.jx-queueEdit>.jx-queuedMessage-editor{flex:1 1 220px;min-width:0;}
+.jx-stripSpinner{flex:none;color:var(--color-text-tertiary);}
+.jx-steps,.jx-planSteps{list-style:none;margin:0;padding:0 14px 8px;}
+.jx-planSteps{padding:0;margin:0 -8px;}
+.jx-step{display:flex;align-items:center;gap:10px;min-height:28px;min-width:0;color:var(--color-text-secondary);}
+.jx-step.is-running{color:var(--color-text);}
+.jx-step.is-failed{color:var(--color-error-text);}
+.jx-step-mark{display:inline-grid;place-items:center;flex:none;width:16px;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+.is-failed>.jx-step-mark{color:inherit;}
+.jx-step-title{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;}
+.jx-step-detail{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
+.jx-planStep{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:4px 8px;border:0;border-radius:10px;background:none;color:var(--color-text);font:inherit;text-align:left;cursor:pointer;}
+.jx-planStep:disabled{cursor:default;}
+.jx-planStep:not(:disabled):hover{background:var(--color-fill-hover);}
+.jx-planStep-body{padding:0 8px 8px 34px;color:var(--color-text-secondary);}
+.jx-planStep-body p{margin:0;}
+
+/* 待决定的事贴在输入框上面：卡片在上，输入收成一行 */
+.jx-composer .jx-ask{border-color:var(--color-border);border-radius:20px;max-height:min(60dvh,520px);overflow-y:auto;}
+.jx-ask+*{margin-top:4px;}
+.jx-ask>h2{display:flex;align-items:center;gap:8px;min-width:0;}
+.jx-ask>h2>span{min-width:0;overflow-wrap:anywhere;}
+.jx-ask>h2>small{flex:none;font-size:14px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-question>h2>.jx-iconBtn:last-child{margin-left:auto;}
+.jx-ask p{margin:0;}
+.jx-askError{display:inline-flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--color-error-text);}
+.jx-confirm .jx-askBody{display:flex;flex-direction:column;gap:8px;}
+.jx-confirm .ant-checkbox-wrapper{color:var(--color-text);}
+.jx-confirm small,.jx-question small{font-size:14px;color:var(--color-text-tertiary);}
+.jx-confirm-path{overflow-wrap:anywhere;}
+.jx-confirm-detail{max-height:180px;margin:0;padding:8px 12px;overflow:auto;border-radius:10px;background:var(--color-fill-hover);font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-question .jx-askBody{display:flex;flex-direction:column;gap:8px;}
+.jx-question-options{display:flex;flex-direction:column;}
+.jx-question-option{display:flex;align-items:center;gap:10px;min-height:36px;margin:0 -8px;padding:4px 8px;border:0;border-radius:10px;background:none;color:var(--color-text);font:inherit;text-align:left;cursor:pointer;}
+.jx-question-option:hover{background:var(--color-fill-hover);}
+.jx-question-option[aria-checked="true"]{background:var(--color-fill);}
+.jx-question-option>span:not(.jx-step-mark){flex:0 1 auto;min-width:0;}
+.jx-question-option>small{flex:0 1 auto;min-width:0;}
+.jx-question-options>.ant-checkbox-wrapper{min-height:32px;align-items:center;color:var(--color-text);}
+.jx-question-options>.ant-checkbox-wrapper small{margin-left:8px;}
+.jx-question-done{display:flex;align-items:center;gap:8px;min-width:0;color:var(--color-text-tertiary);}
+.jx-question-done>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-question-done>strong{flex:0 1 auto;min-width:0;font-weight:400;color:var(--color-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-question-next{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
+.jx-question-cancel.ant-btn{margin-left:auto;}
+.jx-question-answer{padding:8px 12px;border:1px solid var(--color-control);border-radius:10px;}
+.jx-question-answer:focus-within{border-color:var(--color-primary);}
+.jx-question-answer.is-error{border-color:var(--color-error);}
+.jx-question-custom{display:flex;align-items:center;gap:6px;padding:6px 6px 6px 14px;}
+.jx-answerField{display:grid;flex:1;min-width:0;}
+.jx-answerField>*{grid-area:1/1;min-width:0;max-height:132px;margin:0;padding:0;border:0;font:inherit;font-size:14px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;overflow-y:auto;}
+.jx-answerField>div{visibility:hidden;}
+.jx-answerField-input{resize:none;outline:none;background:none;color:var(--color-text);}
+.jx-answerField-input::placeholder{color:var(--color-text-placeholder);}
+.jx-designPicker{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:12px;}
+.jx-designPicker-option{position:relative;min-width:0;}
+.jx-designPicker-pick{display:flex;flex-direction:column;gap:8px;width:100%;padding:0;border:0;background:none;color:var(--color-text);font:inherit;text-align:center;cursor:pointer;}
+.jx-designPicker-option img{box-sizing:border-box;width:100%;aspect-ratio:3/4;object-fit:cover;object-position:top;border:1px solid var(--color-border);border-radius:10px;}
+.jx-designPicker-option.is-on img{border-color:var(--color-primary);box-shadow:0 0 0 1px var(--color-primary);}
+.jx-designPicker-option>.jx-iconBtn.ant-btn{position:absolute;right:8px;bottom:36px;background:var(--color-bg-container);}
+
+/* 附件 */
+.jx-inputAttachments{display:flex;flex-wrap:wrap;gap:6px;padding:10px 12px 0;}
+.jx-attachChip{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;height:30px;padding:0 6px 0 10px;box-sizing:border-box;border:1px solid var(--color-border);border-radius:15px;color:var(--color-text);}
+.jx-attachChip>svg{flex:none;color:var(--color-text-secondary);}
+.jx-attachChip-name{min-width:0;max-width:200px;padding:0;border:0;background:none;color:inherit;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+button.jx-attachChip-name{cursor:pointer;}
+.jx-attachChip-error{min-width:0;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-error-text);}
+.jx-attachChip-retry{flex:none;padding:0;border:0;background:none;color:var(--color-primary-text);font:inherit;cursor:pointer;}
+.jx-attachChip-remove{display:grid;place-items:center;flex:none;width:20px;height:20px;padding:0;border:0;border-radius:10px;background:none;color:var(--color-text-tertiary);cursor:pointer;}
+.jx-attachChip-remove:hover{background:var(--color-fill);color:var(--color-text);}
+.jx-attachChip-remove svg.lucide{width:14px;height:14px;}
+
+/* 编辑区 */
+.jx-composerBody{position:relative;min-width:0;}
+.jx-composerEditor,.jx-composerWrap>.jx-composerBody .jx-richComposer{box-sizing:border-box;min-height:34px;max-height:40dvh;padding:12px 14px 2px;overflow-y:auto;overscroll-behavior-y:contain;overflow-anchor:none;outline:none;color:var(--color-text);font-size:14px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;}
+.jx-homeInput .jx-composerBody :is(.jx-composerEditor,.jx-richComposer){min-height:58px;}
+.jx-composerBody .jx-richComposer p{min-height:20px;}
+.jx-composerPlaceholder{position:absolute;inset:0;z-index:1;box-sizing:border-box;padding:12px 14px 2px;overflow:hidden;color:var(--color-text-placeholder);font-size:14px;line-height:20px;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;}
+.jx-composerPlaceholder::before{content:attr(data-placeholder);}
+/* 编辑区和消息里的技能、智能体、引用都是同一种灰底文字 */
+.jx-editorChip,.jx-msgChip{display:inline-flex;align-items:center;gap:2px;margin:0 2px;padding:0 6px;border-radius:6px;background:var(--color-fill-hover);color:var(--color-text);font-size:14px;line-height:20px;white-space:nowrap;}
+.jx-editorChip{vertical-align:baseline;cursor:default;user-select:all;}
+.jx-editorChip-prefix,.jx-msgChip-prefix{display:inline-flex;align-items:center;color:var(--color-text-tertiary);}
+.jx-editorChip-name{max-width:200px;overflow:hidden;text-overflow:ellipsis;}
+.jx-msgChipBadges{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;}
+
+/* 工具条：按实际内容宽度决定是否只留图标（useCompactComposerToolbar） */
+.jx-composerToolbar{container:composer-toolbar/inline-size;width:100%;min-width:0;}
+.jx-composerBar{--jx-chip-h:28px;position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:6px 8px 8px;}
+.jx-composerTools,.jx-composerPrimary{/* layout-ok: labels collapse to icons before anything is squeezed */display:flex;align-items:center;gap:2px;min-width:0;}
+.jx-composerTools{flex:1 1 auto;}
+.jx-composerPrimary{flex:none;margin-inline-start:auto;}
+.jx-modelEffort{flex:none;min-width:0;}
+.jx-composerIcon,.jx-sendBtn{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:none;color:var(--color-text-secondary);cursor:pointer;}
+.jx-composerIcon:hover,.jx-composerIcon.open{background:var(--color-fill-hover);color:var(--color-text);}
+.jx-sendBtn{margin-left:4px;background:var(--color-text);color:var(--color-bg-container);}
+.jx-sendBtn:disabled{background:var(--color-fill-hover);color:var(--color-text-tertiary);cursor:default;}
+.jx-composerChip{display:inline-flex;align-items:center;gap:6px;flex:none;height:28px;padding:0 10px;border:0;border-radius:14px;background:none;color:var(--color-text);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer;}
+.jx-composerChip:hover,.jx-composerChip.open{background:var(--color-fill-hover);}
+.jx-composerChip.is-error{color:var(--color-error-text);}
+.jx-composerChip:disabled{cursor:default;color:var(--color-text-tertiary);}
+.jx-ctxGauge{background:var(--color-fill);}
+.jx-modelEffortAside{color:var(--color-text-tertiary);}
+.jx-composer :is(button,[role="button"]):focus-visible{outline:2px solid var(--color-primary);outline-offset:1px;}
+svg.lucide.jx-modelEffortCompactIcon{display:none;}
+.jx-composerBar[data-measuring]>div{flex:none;width:max-content;max-width:none;}
+.jx-composerBar[data-compact] :is(.jx-composerChip-label,.jx-modelEffortAside,.jx-chevron,.jx-voiceStatus){display:none;}
+.jx-composerBar[data-compact] svg.lucide.jx-modelEffortCompactIcon{display:block;}
+.jx-composerBar[data-compact] .jx-composerChip:not(.jx-ctxGauge){padding-inline:6px;}
+.jx-composerBar[data-compact] .jx-composerTools{overflow-x:auto;scrollbar-width:none;}
+@media(pointer:coarse){
+  .jx-composerBar{--jx-chip-h:44px;}
+  .jx-composerBar :is(.jx-composerChip,.jx-composerIcon,.jx-sendBtn){min-width:44px;min-height:44px;border-radius:22px;}
+  .jx-composerBar :is(.jx-composerChip){justify-content:center;}
+}
+/* 上面有待决定的事时，输入收成一行 */
+.jx-composer:has(>.jx-ask) .jx-composerWrap{/* layout-ok: attachments take their own row */display:flex;flex-wrap:wrap;align-items:flex-end;padding:6px;}
+.jx-composer:has(>.jx-ask) .jx-inputAttachments{flex:1 0 100%;padding:0 4px 6px;}
+.jx-composer:has(>.jx-ask) .jx-composerBody{flex:1 1 120px;order:1;}
+.jx-composer:has(>.jx-ask) .jx-composerBody :is(.jx-composerEditor,.jx-richComposer,.jx-composerPlaceholder){min-height:28px;padding:4px 6px;}
+.jx-composer:has(>.jx-ask) :is(.jx-composerToolbar,.jx-composerBar){display:contents;}
+.jx-composer:has(>.jx-ask) .jx-composerTools{flex:none;}
+.jx-composer:has(>.jx-ask) .jx-composerPrimary{order:2;}
+.jx-composer:has(>.jx-ask) :is(.jx-modelEffort,.jx-approvalPillBtn,.jx-ctxGauge){display:none;}
+
+/* 菜单 */
+.jx-menu{box-sizing:border-box;display:flex;flex-direction:column;min-width:200px;max-width:calc(100vw - 24px);padding:5px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);font-size:14px;line-height:20px;color:var(--color-text);}
+.jx-menuItem{box-sizing:border-box;display:flex;align-items:center;gap:10px;flex:none;width:100%;min-height:30px;padding:4px 10px;border:0;border-radius:8px;background:none;color:var(--color-text);font:inherit;text-align:left;cursor:pointer;}
+.jx-menuItem:hover,.jx-menuItem:focus-visible,.jx-menuItem.is-open{background:var(--color-fill-hover);outline:none;}
+.jx-menuItem:disabled{cursor:default;background:none;}
+.jx-menuItem>svg{flex:none;color:var(--color-text-secondary);}
+.jx-menuItem-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-menuItem-extra{display:inline-flex;flex:none;color:var(--color-text-tertiary);}
+.jx-menuGroup{flex:none;padding:6px 10px 2px;font-size:13px;color:var(--color-text-tertiary);}
+.jx-menuDivider{flex:none;height:1px;margin:5px -5px;background:var(--color-border);}
+.jx-menuSearch.ant-input-affix-wrapper{flex:none;height:36px;margin:-5px -5px 5px;width:calc(100% + 10px);padding:0 14px;border-radius:0;border-bottom:1px solid var(--color-border);}
+.jx-menuSearch .ant-input-prefix{margin-inline-end:10px;color:var(--color-text-tertiary);}
+.jx-menuScroll{min-height:0;max-height:min(50dvh,340px);overflow-y:auto;overscroll-behavior:contain;}
+.jx-menuEmpty{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:5px 10px;color:var(--color-text-tertiary);}
+.jx-menuEmpty-action{/* layout-ok: one short word */flex:none;padding:0;border:0;background:none;color:var(--color-text);font:inherit;cursor:pointer;}
+.jx-suggest{position:absolute;bottom:100%;left:8px;z-index:50;width:min(360px,calc(100% - 16px));max-height:min(420px,56dvh);margin-bottom:8px;overflow-y:auto;}
+.jx-suggest--below{bottom:auto;top:100%;margin:8px 0 0;}
+.jx-addMenu{display:flex;align-items:flex-end;gap:6px;}
+.jx-addMenu-root{width:230px;}
+.jx-addMenu-sub{width:200px;}
+.jx-projectMenu{width:260px;}
+.jx-projectMenu>.jx-menuScroll{max-height:min(70dvh,520px);}
+.jx-projectMenu .jx-menuItem[aria-checked="true"]{background:var(--color-fill-hover);}
+.jx-projectMenu .jx-menuItem:disabled,.jx-projectMenu .jx-menuItem:disabled>svg{color:var(--color-text-tertiary);}
+.jx-menuGroup--icon{display:flex;align-items:center;gap:6px;}
+.jx-menuGroup--icon>svg.lucide{width:14px;height:14px;}
+.jx-modelMenu{width:100%;}
+.jx-modelMenu>.jx-menuScroll{max-height:none;}
+.jx-effortSeg{display:flex;flex-wrap:wrap;margin:2px 5px 4px;padding:1px;border:1px solid var(--color-border);border-radius:16px;}
+.jx-effortSeg-item{flex:1 1 auto;min-width:40px;height:28px;padding:0 6px;border:0;border-radius:14px;background:none;color:var(--color-text);font:inherit;white-space:nowrap;cursor:pointer;}
+.jx-effortSeg-item[aria-checked="true"]{background:var(--color-fill);}
+@media(pointer:coarse){.jx-menuItem{min-height:44px;}.jx-effortSeg-item{height:40px;}}
+
+/* 上下文用量 */
+.jx-ctxPop{width:236px;}
+.jx-ctxPop-head{display:flex;justify-content:space-between;gap:12px;}
+.jx-ctxPop-head>strong{font-weight:500;}
+.jx-ctxPop-head>span{color:var(--color-text-tertiary);}
+.jx-ctxPop-bar{display:flex;height:4px;margin:8px 0;border-radius:2px;overflow:hidden;background:var(--color-fill-hover);}
+.jx-ctxPop-bar>span{background:var(--color-text);}
+.jx-ctxPop-bar>span:nth-child(2){opacity:.7;}.jx-ctxPop-bar>span:nth-child(3){opacity:.5;}.jx-ctxPop-bar>span:nth-child(n+4){opacity:.3;}
+.jx-ctxPop dl{margin:0 0 10px;}
+.jx-ctxPop dl>div{display:grid;grid-template-columns:1fr auto 40px;min-height:26px;align-items:center;font-variant-numeric:tabular-nums;}
+.jx-ctxPop :is(dt,dd){margin:0;color:var(--color-text-secondary);}
+.jx-ctxPop dd{text-align:right;}
+
+/* 输入框所在的底部区域 */
+.jx-chatFooter{position:absolute;left:0;right:0;bottom:0;z-index:10;max-width:736px;margin:0 auto;padding-bottom:16px;background:var(--color-bg-container);}
+.jx-chatFooter::before{content:'';position:absolute;inset:-24px 0 auto;height:24px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--color-bg-container));}
+.jx-scrollToBottomBtn{position:absolute;bottom:calc(12px + var(--jx-chat-footer-h,0px));left:calc(50% - 16px);z-index:11;display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--color-border);border-radius:16px;background:var(--color-bg-container);color:var(--color-text-secondary);cursor:pointer;}
+.jx-scrollToBottomBtn:hover{color:var(--color-text);background:var(--color-fill-hover);}
+.jx-compactionNotice{display:flex;align-items:center;justify-content:center;gap:4px;padding:8px 0 0;color:var(--color-text-tertiary);}
+.jx-shareBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;padding:6px 8px 6px 16px;box-sizing:border-box;}
+.jx-shareBar small{font-size:14px;color:var(--color-text-tertiary);}
+.jx-shareBar .is-error{color:var(--color-error-text);}
+.jx-shareBar-url{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-shareBar-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;}
+
+/* 本机权限 */
+.jx-localPerm{display:flex;flex-direction:column;gap:12px;}
+.jx-localPerm .jx-groupLabel>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-localPerm-file{display:flex;align-items:center;gap:8px;min-height:34px;padding:0 12px;}
+.jx-localPerm-file>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-localPerm-file>small{flex:none;font-size:14px;color:var(--color-text-tertiary);}

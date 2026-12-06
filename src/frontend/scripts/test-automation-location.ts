@@ -36,13 +36,13 @@ assert(executionLocationError('local', undefined, 'Read C:\\Users\\Aaron'));
 assert.equal(executionLocationError('local', 'local', 'Read project'), null);
 const { renderToStaticMarkup } = await import('react-dom/server');
 const { createElement } = await import('react');
-const { AutomationCard } = await import('../src/components/automation/AutomationCard');
-const markup = renderToStaticMarkup(createElement(AutomationCard, { task: {
+const { AutomationTaskSettings } = await import('../src/components/automation/AutomationTaskSettings');
+const markup = renderToStaticMarkup(createElement(AutomationTaskSettings, { task: {
   task_id: 'local:one', task_type: 'prompt', execution_location: 'local',
   device_name: 'Laptop', project_name: 'Reports', timezone: 'Asia/Shanghai', status: 'active',
   cron_expression: '0 18 * * *', schedule_type: 'recurring', run_count: 0,
-} as never, onClick: () => {} }));
-assert(markup.includes('Laptop') && markup.includes('Reports') && markup.includes('Asia/Shanghai'));
+} as never, onSaved: () => {}, onDelete: () => {} }));
+assert(markup.includes('Laptop') && markup.includes('Reports') && markup.includes('UTC+8'));
 console.log('automation defaults, conflict validation and rendered location labels passed');
 
 globalThis.fetch = async (url, init) => {
@@ -58,3 +58,28 @@ assert(automationAvailabilityWarning().includes('云端'));
 console.log('offline cloud preserves local task list with explicit warning');
 
 assert.equal(executionLocationError('cloud', undefined, 'Summarize https://example.com/news'), null);
+
+// The list walks every page (the backend caps a page), asks for latest runs, and filters by project server-side.
+setHybridDual(false);
+const listed: string[] = [];
+globalThis.fetch = async (url) => {
+  listed.push(String(url));
+  const query = new URL(String(url), 'http://x').searchParams;
+  const offset = Number(query.get('offset'));
+  const total = 450;
+  const count = Math.max(0, Math.min(Number(query.get('limit')), total - offset));
+  const data = Array.from({ length: count }, (_, i) => ({ task_id: 't' + (offset + i), latest_run: null, latest_chat_run: null }));
+  return new Response(JSON.stringify({ code: 200, data }));
+};
+const paged = await listAutomations({ projectId: 'p 1' });
+assert.equal(paged.length, 450, 'tasks past the first page are not dropped');
+assert.equal(listed.length, 3);
+assert(listed.every(url => url.includes('include=latest_run') && url.includes('project_id=p+1')));
+assert.equal(paged[0].latest_run, null);
+
+const { listRecentAutomationRuns } = await import('../src/api');
+globalThis.fetch = async () => new Response(JSON.stringify({ code: 40001, message: '任务不存在' }), { status: 404 });
+assert.equal(await listRecentAutomationRuns(), null, 'a backend without recent-runs asks the caller to fall back');
+globalThis.fetch = async () => new Response(JSON.stringify({ code: 200, data: [{ run_id: 'r', task_id: 'a', status: 'success', started_at: '2026-01-01' }] }));
+assert.deepEqual((await listRecentAutomationRuns())?.map(run => run.run_id), ['r']);
+console.log('automation list paging, project filter and recent-runs fallback passed');

@@ -1,10 +1,12 @@
 import { isSideChat } from '../../utils/sideChat';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { memo, useEffect, useMemo, useState } from 'react';
+import { Checkbox } from 'antd';
 import { motion } from 'motion/react';
 import { FileAttachmentCard } from '../file';
 import { ToolMessageContext, type ToolMessageIdentity } from '../tool/ToolMessageContext';
 import { EvolutionCard } from './EvolutionCard';
+import { TurnFailure } from './TurnFailure';
 import { MessageBody } from './MessageBody';
 import { MessageActions } from './MessageActions';
 import { MessageArtifacts } from './MessageArtifacts';
@@ -45,8 +47,9 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
   const selectedShareMessageUids = useChatStore((s) => s.selectedShareMessageUids);
   const toggleShareMessageUid = useChatStore((s) => s.toggleShareMessageUid);
   const shareSelected = selectedShareMessageUids.has(m.uid);
-  // This bubble's own conversation: a side chat streams independently of the main chat.
-  const sending = useChatStore((s) => s.sendingChatIds.has(currentChatId));
+  // 改消息时，输入框就在原来那条消息的位置。
+  const editing = useChatStore((s) => m.role === 'user' && !!editAndResend && s.editingMessageUid === m.uid);
+  const onlyFailure = m.role === 'assistant' && !!m.error && !m.isStreaming && !m.content && !m.segments?.length && !m.toolCalls?.length;
   const inherited = isForkedHistory(m);
   const [isFresh] = useState(() => hasMessageEntrance(m.uid));
   useEffect(() => { completeMessageEntrance(m.uid); }, [m.uid]);
@@ -75,15 +78,10 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
       data-message-ts={m.ts}
       data-message-uid={m.uid}
     >
-      <div className={`jx-msgInner${m.role === 'user' ? ' user' : ''}${shareSelectionMode && !m.isStreaming ? ' share-selectable' : ''}`}>
+      <div className={`jx-msgInner${m.role === 'user' ? ' user' : ''}${shareSelectionMode && !m.isStreaming ? ` share-selectable${shareSelected ? '' : ' is-unselected'}` : ''}`}>
         {shareSelectionMode && !m.isStreaming && (
           <label className="jx-shareCheckboxWrap" aria-label={t('选择这条对话记录')}>
-            <input
-              type="checkbox"
-              className="jx-shareCheckbox"
-              checked={shareSelected}
-              onChange={() => toggleShareMessageUid(m.uid)}
-            />
+            <Checkbox checked={shareSelected} onChange={() => toggleShareMessageUid(m.uid)} />
           </label>
         )}
       <div
@@ -111,9 +109,12 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
           </div>
         )}
 
-        <MessageBody m={m} messageIndex={messageIndex} currentChatId={currentChatId} send={send} />
+        {!editing && !onlyFailure && <MessageBody m={m} messageIndex={messageIndex} currentChatId={currentChatId} />}
         {/* Artifact cards */}
         {m.role === 'assistant' && <MessageArtifacts m={m} currentChatId={currentChatId} />}
+
+        {m.error && !m.isStreaming && !editing && !inherited && <TurnFailure m={m} messageIndex={messageIndex} chatId={currentChatId}
+          regenerate={publicChat ? undefined : regenerate} editAndResend={editAndResend} />}
 
         {/* 操作栏（含整轮耗时）紧跟回答本身，推荐追问等附加卡片排在它下面 */}
         {!publicChat && <MessageActions m={m} messageIndex={messageIndex} currentChatId={currentChatId}
@@ -121,28 +122,7 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
 
         {/* Follow-up questions */}
         {m.role === 'assistant' && m.followUpQuestions && m.followUpQuestions.length > 0 && (
-          <motion.div
-            className="jx-followUpQuestions"
-            initial="hidden"
-            animate="visible"
-            variants={{ visible: { transition: { staggerChildren: 0.06, delayChildren: 0.05 } } }}
-          >
-            {m.followUpQuestions.map((q, qi) => (
-              <motion.button
-                key={qi}
-                className="jx-followUpBtn"
-                variants={{
-                  hidden: { opacity: 0, y: 6 },
-                  visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: 'easeOut' } },
-                }}
-                onClick={() => send(q)}
-                disabled={sending}
-              >
-                <span className="jx-followUpText">{q}</span>
-                <span className="jx-followUpArrow">→</span>
-              </motion.button>
-            ))}
-          </motion.div>
+          <FollowUpQuestions questions={m.followUpQuestions} chatId={currentChatId} send={send} />
         )}
 
         {m.role === 'assistant' && m.evolution && !inherited && showMemoryNotice && (
@@ -161,3 +141,35 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
     </ToolMessageContext.Provider>
   );
 });
+
+/**
+ * Follow-up buttons subscribe to `sending` themselves: a subscription in the bubble
+ * re-rendered every message twice per turn (send start and end) only to disable these.
+ */
+function FollowUpQuestions({ questions, chatId, send }: { questions: string[]; chatId: string; send: (text?: string) => void }) {
+  // This bubble's own conversation: a side chat streams independently of the main chat.
+  const sending = useChatStore((s) => s.sendingChatIds.has(chatId));
+  return (
+    <motion.div
+      className="jx-followUpQuestions"
+      initial="hidden"
+      animate="visible"
+      variants={{ visible: { transition: { staggerChildren: 0.06, delayChildren: 0.05 } } }}
+    >
+      {questions.map((q, qi) => (
+        <motion.button
+          key={qi}
+          className="jx-followUpBtn"
+          variants={{
+            hidden: { opacity: 0, y: 6 },
+            visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: 'easeOut' } },
+          }}
+          onClick={() => send(q)}
+          disabled={sending}
+        >
+          {q}
+        </motion.button>
+      ))}
+    </motion.div>
+  );
+}

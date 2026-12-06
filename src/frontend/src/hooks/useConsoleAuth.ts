@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 
 interface UseConsoleAuthOpts {
-  /** localStorage key holding the manually-entered token（ADMIN/CONFIG）。 */
+  /** localStorage key holding the manually-entered CONFIG_TOKEN. */
   storageKey: string;
-  /** Login-invalidation event name (dispatched by adminFetch/configFetch on 401/403). */
+  /** Login-invalidation event name (dispatched by configFetch on 401/403). */
   expiredEvent: string;
   /** Probe a protected endpoint using the session cookie; resolve=authorized, reject=unauthorized. */
   probe: () => Promise<unknown>;
@@ -12,7 +12,7 @@ interface UseConsoleAuthOpts {
 }
 
 /**
- * Unified auth state machine for the two consoles /config and /admin:
+ * Auth state machine for the /config console:
  * - Manually-entered token present → token mode;
  * - No token → probe a protected endpoint with the session cookie; if it passes, session mode (token-free direct access), otherwise fall back to entering a token;
  * - Logout: token mode clears the token and returns to the login page, session mode returns to the main app.

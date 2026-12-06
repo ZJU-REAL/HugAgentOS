@@ -84,6 +84,7 @@ export interface CreateSessionRequest {
 
 export interface UpdateSessionRequest {
   title?: string;
+  metadata?: Record<string, unknown>;
   pinned?: boolean;
   favorite?: boolean;
 }

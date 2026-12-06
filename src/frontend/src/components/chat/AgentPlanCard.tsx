@@ -1,16 +1,15 @@
 import { memo, type SVGProps } from 'react';
 import { usePlanView } from './usePlanView';
+import { Spinner } from './ComposerStrip';
 import type { PlanProgressState } from '../../types';
 import { t } from '../../i18n';
-// The running step uses the shared neutral task spinner.
-import '../../styles/task-status.css';
 
 /* ───────────────────────────────────────────
    Agent plan card — the update_plan checklist,
    shown inside the latest reply just above its
    tool calls. Fed by chatStore planProgress.
-   Manual plan mode renders its own PlanCard in
-   the message stream instead.
+   Manual plan-mode plans show in PlanStrip while
+   running and as a PlanCard line afterwards.
    A plain list of steps, always open, in neutral
    tones: the current step carries the only motion.
    ─────────────────────────────────────────── */
@@ -27,16 +26,7 @@ const GLYPHS: Record<Exclude<StepStatus, 'in_progress'>, { ring?: SVGProps<SVGCi
 
 /** 16px glyphs in currentColor: status reads from the shape, not from colour. */
 function StepGlyph({ status }: { status: StepStatus }) {
-  if (status === 'in_progress') {
-    return (
-      <svg className="jx-agentPlan-glyph" width="16" height="16" viewBox="0 0 24 24" aria-hidden>
-        <g className="jx-taskSpinnerMotion">
-          <circle className="jx-taskSpinnerTrack" cx="12" cy="12" r="9.5" />
-          <circle className="jx-taskSpinnerArc" cx="12" cy="12" r="9.5" />
-        </g>
-      </svg>
-    );
-  }
+  if (status === 'in_progress') return <Spinner className="jx-agentPlan-glyph" />;
   const { ring, mark } = GLYPHS[status];
   return (
     <svg

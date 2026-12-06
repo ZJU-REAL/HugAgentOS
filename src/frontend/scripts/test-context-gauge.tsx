@@ -34,7 +34,7 @@ useModelCapabilitiesStore.setState({
   },
 });
 Object.assign(useModelCapabilitiesStore.getInitialState(), useModelCapabilitiesStore.getState());
-assert.ok(renderToStaticMarkup(<ContextGauge />).includes(t('上下文占用 {pct}%', { pct: 12 })));
+assert.equal(renderToStaticMarkup(<ContextGauge />), '', 'a roomy context takes no space in the composer');
 // An admin can resize the same provider; its old snapshot must not pin the window.
 useModelCapabilitiesStore.setState({
   selectedModelProviderId: 'p1',

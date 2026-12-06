@@ -1,240 +1,63 @@
-/* Right rail */
-.jx-projectRail {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+/* ── 项目资料栏：标签在外框顶条上，内容在右侧一栏 ── */
+.jx-projectTabs{display:flex;align-items:center;gap:2px;width:376px;margin-left:auto;flex:none;}
+.jx-projectTabs.is-closed{width:auto;}
+.jx-projectTabs>div{display:flex;flex:1;gap:2px;min-width:0;overflow-x:auto;}
+.jx-projectTabs [role=tab].ant-btn{color:var(--color-text-secondary);}
+.jx-projectTabs [role=tab][aria-selected=true].ant-btn{background:var(--color-fill);color:var(--color-text);}
+.jx-projectTabs>.jx-iconBtn{margin-left:auto;}
+.jx-projectTabs-title{color:var(--color-text);}
+.jx-mainRow--project{position:relative;}
+.jx-projectRail{flex:0 0 380px;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:1px solid var(--color-border);background:var(--color-bg-container);}
+.jx-projectRail-pane{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto;padding:8px;}
+.jx-projectRail-tools{display:flex;align-items:center;gap:4px;min-height:36px;padding-left:12px;color:var(--color-text-tertiary);}
+.jx-projectRail-tools>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-projectRail-pane .jx-pageSearch.ant-input-affix-wrapper{width:180px;}
+.jx-projectRail-pane>.jx-skeletonLines{padding:12px;}
+.jx-projectRail-pane footer{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:8px;}
+@container conversation-pane (max-width:900px){
+  .jx-projectRail{position:absolute;inset:0 0 0 auto;z-index:15;width:min(380px,100%);box-shadow:var(--shadow-floating);}
+}
+@media (max-width:960px){
+  .jx-projectRail{position:absolute;inset:0;z-index:15;width:100%;border:0;box-shadow:none;}
+  .jx-projectRail>.jx-projectTabs{width:auto;margin:0;padding:8px 12px;}
 }
 
-.jx-projectRail-card {
-  position: relative; /* FilesCard 拖拽上传高亮层的定位锚点 */
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+/* 文件 */
+.jx-projectFiles{position:relative;flex:1;display:flex;flex-direction:column;min-height:0;}
+.jx-projectFiles-upload{display:flex;align-items:center;gap:10px;min-height:34px;padding:0 12px;color:var(--color-text-secondary);}
+.jx-projectFiles-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--color-text-secondary);}
+.jx-projectFiles-drop{position:absolute;inset:0;z-index:2;display:grid;place-items:center;border:1px dashed var(--color-primary);border-radius:12px;background:var(--color-bg-container);}
+.jx-projectFiles-tree.ant-tree{background:none;}
+.jx-projectFiles-tree .ant-tree-treenode{padding:0;}
+.jx-projectFiles-tree .ant-tree-switcher{display:none;}
+.jx-projectFiles-tree .ant-tree-indent-unit{width:22px;}
+.jx-projectFiles-tree .ant-tree-node-content-wrapper{min-width:0;padding:0;background:none!important;}
+.jx-projectFiles-tree .ant-tree-title{display:block;}
+.jx-projectFiles-row{display:flex;align-items:center;gap:10px;height:34px;padding:0 4px 0 12px;border-radius:10px;font-size:14px;color:var(--color-text);}
+.jx-projectFiles-row:is(:hover,:focus-within){background:var(--color-fill-hover);}
+.jx-projectFiles-row svg{flex:none;color:var(--color-text-secondary);}
+.jx-projectFiles-row svg.is-open{transform:rotate(90deg);}
+.jx-projectFiles-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;}
+.jx-projectFiles-open:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-projectFiles-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-projectFiles-meta{flex:none;padding-right:8px;color:var(--color-text-tertiary);}
+.jx-projectFiles-actions{/* layout-ok: icon-only row actions */display:inline-flex;flex:none;}
+.jx-projectFiles-row:is(:hover,:focus-within) .jx-projectFiles-meta{padding:0;}
 
-/* FilesCard 拖拽高亮层：复用 .jx-mySpace-dropOverlay，圆角对齐卡片 */
-.jx-projectRail-dropOverlay {
-  border-radius: var(--radius-md);
-}
+/* 指令 */
+.jx-projectInstructions{flex:1;display:flex;flex-direction:column;gap:12px;min-height:0;padding:6px;}
+.jx-projectInstructions pre{flex:0 1 auto;margin:0;padding:8px;overflow:auto;font:inherit;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--color-text);}
+.jx-projectInstructions textarea.ant-input{flex:0 1 420px;min-height:240px;line-height:22px;resize:vertical;}
+.jx-projectInstructions .is-error{margin-right:auto;color:var(--color-error-text);}
 
-.jx-projectRail-dropOverlay .jx-mySpace-dropOverlay-card {
-  padding: 12px 20px;
-  font-size: 13px;
-}
-
-.jx-projectRail-cardHeader {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.jx-projectRail-cardTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.jx-projectRail-cardAux {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-}
-
-.jx-projectRail-cardText {
-  font-size: 14px;
-  color: var(--color-text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: 1.7;
-  max-height: 160px;
-  overflow: auto;
-}
-
-.jx-projectRail-cardEmpty {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-  line-height: 1.5;
-}
-
-.jx-projectRail-cardHeaderRight {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.jx-projectRail-memoryToggles {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 180px;
-}
-
-.jx-projectRail-memoryPopover .ant-popover-inner-content {
-  padding: 4px 0;
-}
-
-.jx-projectRail-memoryToggleRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.jx-projectRail-memoryToggleLabel {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.jx-projectRail-cardSub {
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-}
-
-.jx-projectRail-fileItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 4px;
-  border-bottom: 1px solid var(--color-fill-hover);
-  border-radius: 4px;
-}
-
-.jx-projectRail-fileItem:last-child {
-  border-bottom: 0;
-}
-
-.jx-projectRail-fileInfo {
-  flex: 1;
-  min-width: 0;
-}
-
-.jx-projectRail-fileName {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-  color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.jx-projectRail-refTag {
-  display: inline-block;
-  padding: 0 6px;
-  margin-right: 6px;
-  font-size: 11px;
-  color: var(--color-primary);
-  background: var(--color-primary-light);
-  border-radius: 3px;
-}
-
-.jx-projectRail-fileMeta {
-  flex-shrink: 0;
-  font-size: 11px;
-  color: var(--color-text-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.jx-projectRail-groupHeader {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-  cursor: pointer;
-  user-select: none;
-  border-radius: 4px;
-}
-
-.jx-projectRail-groupHeader:hover {
-  background: var(--color-fill-hover);
-}
-
-.jx-projectRail-groupName {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.jx-projectRail-groupCount {
-  font-size: 11px;
-  color: var(--color-text-tertiary);
-  padding: 0 6px;
-  background: var(--color-bg-gray);
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-/* Bound DOM work on desktop and mobile. */
-.jx-projectRail-fileTree { min-width: 0; }
-.jx-projectRail-fileTree .ant-tree-node-content-wrapper { min-width: 0; overflow: hidden; }
-.jx-projectRail-fileTree .ant-tree-title { display: block; }
-.jx-projectRail-fileTree .jx-projectRail-fileItem,
-.jx-projectRail-fileTree .jx-projectRail-groupHeader { height: 34px; box-sizing: border-box; }
-.jx-projectRail-filePreview {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.jx-projectRail-filePreview:focus-visible { outline: 2px solid var(--color-primary); }
-
-.jx-projectRail-fileTree .ant-tree-switcher { display: none; }
-.jx-projectRail-rowActions { /* layout-ok: icon-only buttons */
-  display: flex;
-  flex-shrink: 0;
-  gap: 4px;
-  opacity: 0;
-  pointer-events: none;
-}
-.jx-projectRail-fileItem:hover .jx-projectRail-rowActions,
-.jx-projectRail-fileItem:focus-within .jx-projectRail-rowActions,
-.jx-projectRail-groupHeader:hover .jx-projectRail-rowActions,
-.jx-projectRail-groupHeader:focus-within .jx-projectRail-rowActions {
-  opacity: 1;
-  pointer-events: auto;
-}
-@media (hover: none) {
-  .jx-projectRail-rowActions { opacity: 1; pointer-events: auto; }
-}
-
-/* Resources have an independent scrollbar so the conversation retains its width. */
-.jx-mainRow--project { position:relative; }
-.jx-projectWorkspaceRail { flex:0 0 clamp(360px, 32%, 440px); min-width:0; padding:16px 16px 16px 0; overflow-y:auto; }
-.jx-projectWorkspaceRail-toggle.ant-btn { display:none; }
-.jx-projectWorkspaceRail-body { min-width:0; }
-.jx-projectRail-inlineLink.ant-btn { height:auto; padding:0; font-size:inherit; }
-.jx-projectRail-cardHeader { gap:8px; min-width:0; }
-.jx-projectRail-cardTitle { min-width:0; overflow-wrap:anywhere; }
-.jx-projectRail-cardTitle .ant-tag { max-width:100%; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
-.jx-projectRail-cardSub { overflow-wrap:anywhere; }
-.jx-projectAutomation-list { max-height:280px; overflow:auto; }
-.jx-projectAutomation-row { display:flex; align-items:flex-start; gap:4px; border-top:1px solid var(--color-border); padding:8px 0; }
-.jx-projectAutomation-chat { display:flex; align-items:flex-start; gap:8px; flex:1; min-width:0; border:0; padding:4px; background:transparent; color:var(--color-text); text-align:left; font:inherit; cursor:pointer; border-radius:6px; }
-.jx-projectAutomation-chat:hover { background:var(--color-fill-hover); }
-.jx-projectAutomation-chat:focus-visible { outline:2px solid var(--color-primary); }
-.jx-projectAutomation-body { display:flex; flex-direction:column; gap:4px; min-width:0; }
-.jx-projectAutomation-name { font-size:13px; font-weight:600; overflow-wrap:anywhere; }
-.jx-projectAutomation-summary { font-size:12px; color:var(--color-text-secondary); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-@container conversation-pane (max-width: 900px) {
-  .jx-projectWorkspaceRail { position:absolute; right:12px; top:12px; padding:0; overflow:visible; z-index:15; max-width:calc(100% - 24px); }
-  .jx-projectWorkspaceRail-toggle.ant-btn { display:flex; margin-left:auto; background:var(--color-bg-container); }
-  .jx-projectWorkspaceRail-body { display:none; }
-  .jx-projectWorkspaceRail.is-expanded .jx-projectWorkspaceRail-body { display:block; width:min(440px, calc(100cqw - 24px)); max-height:70dvh; overflow:auto; padding:12px; margin-top:8px; border:1px solid var(--color-border); border-radius:var(--radius-md); background:var(--color-bg-container); box-shadow:var(--shadow-card-hover); }
-  .jx-mainRow--project .jx-projectHeader { padding-right:90px; }
-}
+/* 记忆、能力、接口 */
+.jx-projectMemory-switches{display:flex;flex-direction:column;gap:12px;min-width:180px;}
+.jx-projectMemory-switches label{display:flex;align-items:center;justify-content:space-between;gap:24px;}
+.jx-projectAbility{flex:1;display:flex;flex-direction:column;min-height:0;}
+.jx-projectAbility>footer{position:sticky;bottom:-8px;margin:auto -8px -8px;padding:12px 16px;border-top:1px solid var(--color-border);background:var(--color-bg-container);}
+.jx-projectEnvironment{display:flex;flex-direction:column;gap:4px;min-width:0;padding-bottom:16px;}
+.jx-projectEnvironment>.ant-segmented{align-self:flex-start;margin:8px 12px;}
+.jx-projectEnvironment .jx-row{min-height:34px;}
+.jx-projectApi{display:flex;flex-direction:column;gap:24px;padding:12px 8px;}
+.jx-projectApi-id{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--color-text-tertiary);}
+.jx-projectApi-id>span{color:var(--color-text);overflow-wrap:anywhere;}

@@ -1,0 +1,40 @@
+/* 实验室：两件正在试的事，左右并排；点进去是列表加内容 */
+.jx-lab{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 72px;}
+.jx-lab>section>header{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
+.jx-lab h2,.jx-lab-list h1{flex:1;min-width:0;margin:0;font-size:16px;line-height:24px;font-weight:500;}
+.jx-lab .jx-list{margin:0 -12px;}
+.jx-lab .jx-row{min-height:44px;}
+.jx-lab-error{max-width:180px;color:var(--color-error-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@container page (max-width:620px){.jx-lab{grid-template-columns:minmax(0,1fr);}}
+
+.jx-lab-list{padding:20px 8px;}
+.jx-lab-list>header{display:flex;align-items:center;gap:4px;padding:0 4px 12px;}
+.jx-lab-detail{box-sizing:border-box;display:flex;flex-direction:column;gap:18px;width:100%;max-width:608px;margin:0 auto;padding:24px;}
+.jx-lab-detail>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;}
+.jx-lab-detail>header>h1{flex:1 1 160px;min-width:0;margin:0;font-size:20px;line-height:28px;font-weight:500;overflow-wrap:anywhere;}
+.jx-lab-detail p{margin:0;color:var(--color-text-secondary);}
+.jx-lab-detail p.is-error{color:var(--color-error-text);}
+@media (min-width:961px){.jx-lab-back.jx-iconBtn.ant-btn{display:none;}}
+
+.jx-lab-create{display:flex;flex-direction:column;gap:14px;}
+.jx-lab-create>div:nth-child(2){display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--color-text-tertiary);}
+.jx-lab-create>div:nth-child(2)>span{margin-left:auto;}
+.jx-lab-chats{display:flex;flex-direction:column;align-items:stretch;max-height:280px;overflow-y:auto;}
+.jx-lab-chats>.ant-checkbox-wrapper{align-items:center;min-height:36px;}
+.jx-lab-chats>.ant-checkbox-wrapper>span:last-child{display:flex;flex:1;gap:12px;min-width:0;}
+.jx-lab-chats span>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-lab-chats small{font-size:14px;color:var(--color-text-tertiary);}
+
+/* 反复做到达标 */
+.jx-loop-criteria{display:flex;flex-direction:column;gap:8px;}
+.jx-loop-criteria>h2{margin:0;font-size:14px;line-height:20px;font-weight:500;}
+.jx-loop-criteria>div,.jx-loop-foot{display:flex;align-items:center;gap:8px;}
+.jx-loop-criteria>.ant-btn{align-self:flex-start;}
+.jx-loop-foot>.ant-btn{margin-left:auto;}
+.jx-loop-foot>.ant-input-number{width:72px;}
+.jx-loop-rounds{border-top:1px solid var(--color-border);padding-top:12px;}
+.jx-loop-rounds summary{display:flex;gap:12px;min-height:36px;align-items:center;cursor:pointer;list-style:none;}
+.jx-loop-rounds summary>span:first-child,.jx-loop-rounds summary>small{flex:none;font-size:14px;color:var(--color-text-tertiary);}
+.jx-loop-rounds summary>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-loop-rounds details>p{padding:0 0 10px 56px;}
+.jx-loop-rounds details[open] summary>span:nth-child(2){white-space:normal;}

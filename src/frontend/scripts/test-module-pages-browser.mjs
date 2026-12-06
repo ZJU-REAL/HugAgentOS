@@ -154,11 +154,11 @@ try {
   console.log('automation Canvas: scheduled-task card hides during preview and fullscreen, then returns with selection preserved at two desktop widths');
   if (!process.argv.includes('--scroll-only')) {
   await page.evaluate(() => window.__workbench.open('/app-center'));
-  const center = page.locator('.jx-agentPage');
+  const center = page.locator('.jx-page');
   await center.locator('[data-application-open="builtin:plan_mode"]').waitFor();
   const keys = await center.locator('[data-application-open]').evaluateAll(nodes => nodes.map(n => n.dataset.applicationOpen));
   assert.deepEqual(keys, ['builtin:plan_mode', ...apps.map(app => app.applicationKey)], 'App Center contains mode commands and concrete applications, never shell modules');
-  assert.equal(await center.locator('.jx-agentPage-grid .jx-agentCard').count(), 31, 'historical card grid is restored');
+  assert.equal(await center.locator('.jx-appCenter [data-application-open]').count(), 31, 'every available application has a tile');
   assert.equal(await center.getByRole('searchbox').count(), 0, 'App Center retains the original card-only presentation');
   await page.screenshot({path:resolve(output,'app-center-top.png'),animations:'disabled'});
   await center.locator('[data-application-open="builtin:plan_mode"]').focus();
@@ -171,7 +171,7 @@ try {
    await page.evaluate(layout => window.__workbench.layout(layout), layout);
    for (const width of [1920, 1280, 390]) {
     await page.setViewportSize({width, height:720});
-    for (const [path, ready] of [['/projects','.jx-projectCard-title'],['/my-space/assets','.jx-mySpace-docRow-name'],['/sites','.jx-sites-cardTitle'],['/app-center','.jx-agentCard'],['/ability-center/skills','.jx-sk-cardName'],['/automation','.jx-automation-card-name'],['/settings/session','.jx-layoutChoices'],['/help','.jx-tlTitle'],['/lab','.jx-labPage .jx-agentCard']]) {
+    for (const [path, ready] of [['/projects','.jx-projectList .jx-rowTitle'],['/my-space/assets','.jx-row'],['/sites','.jx-sites-list .jx-row'],['/app-center','.jx-appCenter button'],['/ability-center/skills','.jx-libRows .jx-rowTitle'],['/automation','.jx-taskList .jx-rowTitle'],['/settings/profile','.jx-choiceThumb'],['/help','.jx-updates h2'],['/lab','.jx-lab h2']]) {
      await page.evaluate(path => window.__workbench.open(path), path);
      const panel = path === '/help' ? 'docs' : path.split('/')[1].replaceAll('-', '_');
      await page.locator('.jx-panel[data-panel="'+panel+'"] '+ready).first().waitFor();
@@ -188,10 +188,12 @@ try {
        owners:owners.map(node=>({className:node.className,right:node.getBoundingClientRect().right,height:node.clientHeight,scroll:node.scrollHeight}))};
      });
      assert.equal(metrics.pageOverflow,false,path+' has no horizontal page overflow');
-     if (path==='/lab' && !metrics.owners.length) continue;
+     // A list and its detail scroll separately inside the card.
+     if (path.startsWith('/ability-center') || path === '/sites') continue;
+     if (['/lab','/settings/profile'].includes(path) && !metrics.owners.length) continue;
      assert.equal(metrics.owners.length,1,path+' has one page scroll owner: '+JSON.stringify(metrics));
      assert.ok(Math.abs(metrics.owners[0].right-metrics.right)<2,path+' scrollbar belongs at page edge: '+JSON.stringify(metrics));
-     const reading = path==='/projects' ? ['.jx-projects-shell',792] : path.startsWith('/my-space') ? ['.jx-mySpace-shell',980] : ['/sites','/app-center','/automation'].includes(path) ? ['.jx-agentPage',840] : null;
+     const reading = ['/projects','/automation'].includes(path) ? ['.jx-page',880] : path.startsWith('/my-space') ? ['.jx-spacePage',880] : path === '/app-center' ? ['.jx-page',880] : null;
      if (reading) {
        const column = await page.locator(String(reading[0])).boundingBox();
        const pane = await page.locator('.jx-content').boundingBox();

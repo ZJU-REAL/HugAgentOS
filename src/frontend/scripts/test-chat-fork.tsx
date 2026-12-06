@@ -1,4 +1,3 @@
-import { t } from '../src/i18n';
 import { chatDraftKey, useComposerStore, readComposer } from '../src/stores/composerStore';
 /* eslint-disable react-refresh/only-export-components -- SSR fixture captures the actual hook action without exporting a production component. */
 import assert from 'node:assert/strict';
@@ -16,7 +15,6 @@ for (const name of ['info', 'success', 'warning', 'error'] as const) message[nam
 const { useChatStore } = await import('../src/stores/chatStore');
 const { setHybridDual, isLocalChat } = await import('../src/api');
 const { useChatFork, forkConversation } = await import('../src/hooks/useChatFork');
-const { ForkChatButton } = await import('../src/components/chat/ForkChatButton');
 const { classifyForkCommand } = await import('../src/utils/chatForkCommands');
 setHybridDual(true);
 let actions!: ReturnType<typeof useChatFork>;
@@ -69,7 +67,6 @@ for (const local of [false, true]) {
 }
 source('button-source');
 readComposer().setInput('Keep this unrelated draft');
-assert.ok(renderToString(<ForkChatButton chatId="button-source" messageId="reply-2" />).includes(`aria-label="${t('创建聊天分支')}"`));
 await forkConversation('button-source', 'reply-2');
 assert.equal(readComposer(chatDraftKey('button-source')).input, 'Keep this unrelated draft');
 

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { t } from '../../../i18n';
 import { authFetch } from '../../../api';
 import { readLimitedBlob } from '../../../utils/filePreviewSafety';
+import { FileActionButton, useViewerHost, ViewerLoading, ViewerMessage } from '../../file/viewer';
 import { previewErrorMessage } from './previewError';
 
 // pdf.js and its bundled assets load only once a PDF is actually opened.
@@ -18,9 +19,10 @@ async function responseError(resp: Response): Promise<Error> {
 }
 
 /** Fetch a PDF (original or server-converted) within the preview size limit and show it in pdf.js. */
-function RemotePdf({ url, maxBytes, loadingText, failureText }: {
-  url: string; maxBytes: number; loadingText: string; failureText: string;
+function RemotePdf({ url, maxBytes, converting = false, failureText }: {
+  url: string; maxBytes: number; converting?: boolean; failureText: string;
 }) {
+  const host = useViewerHost();
   // Keyed by url so a new file never shows the previous one's bytes or error.
   const [loaded, setLoaded] = useState<{ url: string; data?: Uint8Array; error?: string } | null>(null);
   const current = loaded?.url === url ? loaded : null;
@@ -44,17 +46,17 @@ function RemotePdf({ url, maxBytes, loadingText, failureText }: {
     };
   }, [failureText, maxBytes, url]);
 
-  if (current?.error) return <div className="jx-canvas-error">{current.error}</div>;
-  const loading = <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{loadingText}</span></div>;
+  if (current?.error) return <ViewerMessage text={current.error} reload />;
+  const loading = converting ? <ViewerLoading text={t('正在转换格式')}>{host.file && <FileActionButton file={host.file} />}</ViewerLoading> : <ViewerLoading />;
   if (!current?.data) return loading;
   return <Suspense fallback={loading}><PdfViewer data={current.data} onError={showError} /></Suspense>;
 }
 
 export function PdfRenderer({ url, maxBytes }: { url: string; maxBytes: number }) {
-  return <RemotePdf url={url} maxBytes={maxBytes} loadingText={t('正在加载 PDF…')} failureText={t('PDF 预览失败')} />;
+  return <RemotePdf url={url} maxBytes={maxBytes} failureText={t('PDF 文件已损坏，无法显示')} />;
 }
 
 /** Office formats (.doc, .ppt(x), .rtf, OpenDocument…) the server converts to PDF. */
 export function OfficeRenderer({ url, maxBytes }: { url: string; maxBytes: number }) {
-  return <RemotePdf url={url} maxBytes={maxBytes} loadingText={t('正在转换文档…')} failureText={t('文档预览失败')} />;
+  return <RemotePdf url={url} maxBytes={maxBytes} converting failureText={t('文档解析失败')} />;
 }

@@ -1,1547 +1,227 @@
-/* ── Settings page (full-page, replaces chat area) ──────────────── */
-
-.jx-settings-page {
-  max-width: 840px;
-  margin: 0 auto;
-  padding: 40px 24px 60px;
-}
-
-.jx-settings-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--color-text);
-  margin: 0;
-}
-
-.jx-settings-pageHeader {
-  margin-bottom: 24px;
-}
-
-.jx-settings-subtitle {
-  margin: 8px 0 0;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.jx-settings-section-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--color-text);
-  margin: 0 0 10px;
-}
-
-/* Card container — bg-neutral-100, rounded-xl, border */
-.jx-settings-card {
-  background: var(--color-bg-gray);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  padding: 0;
-  margin-bottom: 24px;
-}
-
-.jx-settings-card--padded {
-  padding: 24px;
-}
-
-.jx-settings-card--padded > .jx-settings-userInfo {
-  padding: 0;
-}
-
-.jx-settings-section,
-.jx-settings-module {
-  width: 100%;
-}
-
-.jx-settings-module {
-  min-height: 360px;
-}
-
-.jx-settings-module .jx-settings-section-title {
-  display: none;
-}
-
-.jx-settings-card--padded .ant-table-wrapper {
-  overflow-x: auto;
-}
-
-/* ── 账号连接面板（飞书 / 钉钉 OAuth 设备流）──────────────────────
-   外层包在 .jx-settings-card（灰底）里，自管内边距。head 是品牌卡，
-   statusBar 用白底浮层突出状态与操作，pending 展示二维码授权区。 */
-.jx-conn {
-  padding: 16px;
-}
-.jx-conn-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.jx-conn-logo {
-  flex-shrink: 0;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-white);
-}
-.jx-conn-logo--lark {
-  background: linear-gradient(135deg, #00D6B9 0%, #3370FF 100%);
-}
-.jx-conn-logo--dingtalk {
-  background: linear-gradient(135deg, #2AA3FF 0%, #1677FF 100%);
-}
-.jx-conn-logo--email {
-  background: linear-gradient(135deg, #6366F1 0%, #8B5CF6 100%);
-}
-.jx-conn-headText {
-  flex: 1;
-  min-width: 0;
-}
-.jx-conn-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--color-text);
-  line-height: 1.4;
-  margin-bottom: 4px;
-}
-.jx-conn-desc {
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--color-text-secondary);
-}
-
-/* 状态条：白底浮层，左侧状态徽标 + 账号名，右侧操作按钮 */
-.jx-conn-statusBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 14px;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
-}
-.jx-conn-statusLeft {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.jx-conn-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.jx-conn-badge .anticon {
-  font-size: 13px;
-}
-.jx-conn-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.jx-conn-badge--connected   { background: var(--color-tint-green-bg); color: var(--color-tint-green); }
-.jx-conn-badge--pending     { background: var(--color-tint-amber-bg); color: var(--color-tint-amber); }
-.jx-conn-badge--error       { background: var(--color-tint-red-bg); color: var(--color-tint-red); }
-.jx-conn-badge--disconnected{ background: var(--color-bg-gray); color: var(--color-text-tertiary); }
-.jx-conn-account {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.jx-conn-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  max-width: 100%;
-}
-
-/* pending：二维码 + 授权说明 */
-.jx-conn-pending {
-  display: flex;
-  gap: 20px;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding: 16px;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-}
-.jx-conn-qr {
-  text-align: center;
-  flex-shrink: 0;
-}
-.jx-conn-qr img {
-  width: 168px;
-  height: 168px;
-  background: var(--color-bg-container);
-  padding: 8px;
-  border-radius: 10px;
-  border: 1px solid var(--color-border);
-}
-.jx-conn-qrTip {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-}
-.jx-conn-pendingMain {
-  flex: 1;
-  min-width: 200px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.jx-conn-pendingTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-.jx-conn-link {
-  font-size: 13px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.jx-conn-code {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-}
-.jx-conn-code code {
-  padding: 2px 8px;
-  background: var(--color-fill-hover);
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--color-text);
-}
-.jx-conn-hint {
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-}
-/* 宜搭：多组织账号扫码后的组织选择列表 */
-.jx-conn-orgList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-  margin-top: var(--space-sm);
-}
-
-/* 电子邮箱：凭据表单（无设备流，IMAP/SMTP 授权码同步绑定） */
-.jx-conn-form {
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.jx-conn-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.jx-conn-fieldLabel {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text);
-}
-.jx-conn-advGrid {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.jx-conn-srvRow {
-  display: flex;
-  gap: 8px;
-}
-.jx-conn-srvRow > :first-child {
-  flex: 1;
-}
-
-/* 错误 / 失效说明 */
-.jx-conn-note {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  line-height: 1.6;
-}
-.jx-conn-note--warning {
-  background: var(--color-tint-amber-bg);
-  border: 1px solid color-mix(in srgb, var(--color-tint-amber) 40%, transparent);
-  color: var(--color-tint-amber);
-}
-.jx-conn-note--error {
-  background: var(--color-tint-red-bg);
-  border: 1px solid color-mix(in srgb, var(--color-tint-red) 40%, transparent);
-  color: var(--color-tint-red);
-}
-
-/* API-Key 面板：card 本身 padding:0（由内部 row 自管），这里给面板留出内边距，
-   避免内容/说明文字贴着灰色边框。 */
-.jx-apikey-panel {
-  padding: var(--space-md, 16px);
-}
-.jx-apikey-panel .jx-apikey-intro {
-  margin-bottom: var(--space-md, 16px);
-  line-height: 1.6;
-}
-
-/* ── User info ──────────────────────────────────────────────────── */
-
-.jx-settings-userInfo {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 24px 20px;
-}
-
-.jx-settings-avatarWrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex-shrink: 0;
-}
-
-.jx-settings-avatarHoverBtn {
-  position: relative;
-  border: none;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  border-radius: 50%;
-  display: block;
-  flex-shrink: 0;
-}
-
-.jx-settings-avatarHoverBtn:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.jx-settings-avatar {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: block;
-  object-fit: cover;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-}
-
-.jx-settings-avatarOverlay {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.45);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0;
-  transition: opacity .15s ease;
-}
-
-.jx-settings-avatarHoverBtn:hover .jx-settings-avatarOverlay {
-  opacity: 1;
-}
-
-.jx-settings-avatarPicker {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.jx-settings-avatarPickerHead {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.jx-settings-avatarPickerTitle {
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--color-text);
-}
-
-.jx-settings-avatarPickerDesc {
-  margin-top: 4px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
-}
-
-.jx-settings-avatarGrid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-}
-
-.jx-settings-avatarOption {
-  appearance: none;
-  border: 1px solid var(--color-border);
-  border-radius: 18px;
-  background: var(--color-bg-container);
-  padding: 10px;
-  cursor: pointer;
-  transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
-}
-
-.jx-settings-avatarOption:hover {
-  transform: translateY(-1px);
-  border-color: rgba(18,109,255,.35);
-  box-shadow: 0 8px 20px rgba(15,23,42,.08);
-}
-
-.jx-settings-avatarOption.active {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px rgba(18,109,255,.12);
-}
-
-.jx-settings-avatarOptionImage {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: 16px;
-  display: block;
-  object-fit: cover;
-}
-
-.jx-settings-userMeta {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.jx-settings-userName {
-  font-size: 18px;
-  font-weight: 400;
-  color: var(--color-text);
-}
-
-.jx-settings-userId {
-  font-size: 14px;
-  color: var(--color-text-placeholder);
-  font-weight: 400;
-}
-
-.jx-settings-userTeams {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 4px;
-  margin-top: 6px;
-}
-
-/* ── Teams management section ───────────────────────────────────── */
-
-/* 统一到卡片自身灰色背景，不在卡片内再叠嵌套背景色 */
-.jx-settings-teamCollapse.ant-collapse {
-  background: transparent;
-  border: none;
-}
-
-.jx-settings-teamCollapse .ant-collapse-item {
-  background: transparent !important;
-  border: none;
-  border-radius: 0 !important;
-  border-bottom: 1px solid var(--color-border);
-  overflow: hidden;
-}
-
-.jx-settings-teamCollapse .ant-collapse-item:last-child {
-  border-bottom: none;
-}
-
-.jx-settings-teamCollapse .ant-collapse-header {
-  padding: 16px 20px !important;
-  transition: background .18s ease;
-}
-
-.jx-settings-teamCollapse .ant-collapse-item-active > .ant-collapse-header,
-.jx-settings-teamCollapse .ant-collapse-header:hover {
-  background: rgba(18,109,255,0.04);
-}
-
-.jx-settings-teamCollapse .ant-collapse-content {
-  background: transparent;
-  border-top: 1px solid var(--color-border);
-}
-
-.jx-settings-teamCollapse .ant-collapse-content-box {
-  padding: 16px 20px !important;
-}
-
-.jx-settings-teamHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-}
-
-.jx-settings-teamCount {
-  font-size: 12px;
-}
-
-.jx-settings-teamBody {
-  padding: 0;
-}
-
-.jx-settings-teamDesc {
-  margin: 0 0 14px;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.jx-settings-memberList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.jx-settings-memberRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  transition: border-color .18s ease, background .18s ease;
-}
-
-.jx-settings-memberRow:hover {
-  border-color: rgba(18,109,255,0.35);
-  background: var(--color-bg-layout);
-}
-
-.jx-settings-memberInfo {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.jx-settings-memberName {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--color-text);
-}
-
-.jx-settings-memberMeta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.jx-settings-memberJoined {
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-}
-
-.jx-settings-teamActions {
-  display: flex;
-  gap: 8px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--color-border);
-}
-
-/* ── 设置页：左侧锚点导航 ────────────────────────────────────── */
-
-.jx-settings-shell {
-  display: flex;
-  gap: 32px;
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 40px 24px 60px;
-  align-items: flex-start;
-}
-
-.jx-settings-shell .jx-settings-page {
-  max-width: 840px;
-  margin: 0;
-  padding: 0;
-  flex: 1;
-  min-width: 0;
-}
-
-.jx-settings-shell--wide {
-  max-width: 1380px;
-}
-
-.jx-settings-shell--wide .jx-settings-page {
-  max-width: 1120px;
-}
-
-.jx-settings-ontologyGovernance {
-  background: var(--color-bg-container);
-}
-
-.jx-settings-nav {
-  position: sticky;
-  top: 24px;
-  width: 184px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 0;
-}
-
-.jx-settings-navTitle {
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-  letter-spacing: .04em;
-  padding: 0 12px 10px;
-  margin: 0;
-}
-
-.jx-settings-navItem {
-  appearance: none;
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  position: relative;
-  transition: background .18s ease, color .18s ease;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* 激活指示条：motion layoutId="settings-nav-indicator" 共享元素在各项间滑动 */
-.jx-settings-navIndicator {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  margin-top: -8px;
-  width: 3px;
-  height: 16px;
-  background: var(--color-primary);
-  border-radius: 2px;
-  pointer-events: none;
-}
-
-.jx-settings-navItem:hover {
-  background: rgba(18,109,255,0.06);
-  color: var(--color-text);
-}
-
-.jx-settings-navItem.active {
-  background: rgba(18,109,255,0.09);
-  color: var(--color-primary);
-  font-weight: 500;
-}
-
-.jx-settings-navIcon {
-  font-size: 14px;
-  color: inherit;
-  opacity: .75;
-}
-
-.jx-settings-navItem.active .jx-settings-navIcon {
-  opacity: 1;
-}
-
-/* 小屏：隐藏侧栏，避免占空间 */
-@media (max-width: 960px) {
-  .jx-settings-shell {
-    flex-direction: column;
-    padding: 24px 16px 40px;
-  }
-  .jx-settings-nav {
-    position: static;
-    flex-direction: row;
-    gap: 6px;
-    width: 100%;
-    overflow-x: auto;
-    padding: 0 0 8px;
-  }
-  .jx-settings-nav .jx-settings-navTitle {
-    display: none;
-  }
-  .jx-settings-nav {
-    scrollbar-width: none;
-  }
-  .jx-settings-nav::-webkit-scrollbar {
-    display: none;
-  }
-  .jx-settings-navItem {
-    flex-shrink: 0;
-    min-height: 44px;
-  }
-  .jx-settings-navIndicator { display: none; }
-
-  /* v2：不用描边按钮；退出登录是破坏性操作，走浅灰填充 + 红色文字。
-     antd 的 :hover / :active 规则是 (0,4,0)，直接写颜色压不住（触屏点按后 :hover 常驻，
-     会变回蓝色描边），所以改它读取的按钮变量；变量本身由
-     .ant-btn.ant-btn-color-default.ant-btn-variant-outlined (0,3,0) 定义，这里要压过它。 */
-  body .jx-settings-logoutBtn.ant-btn.ant-btn-variant-outlined {
-    --ant-btn-border-color: transparent;
-    --ant-btn-border-color-hover: transparent;
-    --ant-btn-border-color-active: transparent;
-    --ant-btn-bg-color: var(--color-bg-gray);
-    --ant-btn-bg-color-hover: var(--color-bg-gray);
-    --ant-btn-bg-color-active: var(--color-fill-hover);
-    --ant-btn-text-color: var(--color-error-text);
-    --ant-btn-text-color-hover: var(--color-error-text);
-    --ant-btn-text-color-active: var(--color-error-text);
-    border-color: transparent;
-    background: var(--color-bg-gray);
-    color: var(--color-error-text);
-  }
-  body .jx-settings-logoutBtn.ant-btn:hover {
-    border-color: transparent;
-    background: var(--color-bg-gray);
-    color: var(--color-error-text);
-  }
-
-  .jx-settings-shell .jx-settings-page {
-    width: 100%;
-  }
-
-  .jx-settings-card--padded {
-    padding: 18px;
-  }
-
-  .jx-settings-securityAction,
-  .jx-sysPanel-toolbar,
-  .jx-sysPanel-row {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .jx-settings-securityAction .ant-btn,
-  .jx-sysPanel-row .ant-input,
-  .jx-sysPanel-row .ant-input-affix-wrapper,
-  .jx-sysPanel-row .ant-select {
-    width: 100% !important;
-  }
-}
-
-/* ── Rows (toggle items) ────────────────────────────────────────── */
-
-.jx-settings-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 18px 20px;
-}
-
-.jx-settings-rowLeft {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-  margin-right: 16px;
-}
-
-.jx-settings-rowLabel {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--color-text);
-}
-
-.jx-settings-rowDesc {
-  font-size: 14px;
-  color: var(--color-text-placeholder);
-  line-height: 1.5;
-  font-weight: 400;
-}
-
-.jx-settings-divider {
-  height: 0;
-  border-top: 1px solid var(--color-border);
-  margin: 0 20px;
-}
-
-.jx-settings-securityAction {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.jx-settings-securityIcon {
-  width: 44px;
-  height: 44px;
-  flex: 0 0 44px;
-  border-radius: 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(18, 109, 255, 0.1);
-  color: var(--color-primary);
-  font-size: 20px;
-}
-
-.jx-settings-securityCopy {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.jx-passwordModal .ant-modal-content {
-  border-radius: 16px;
-}
-
-.jx-passwordModal .ant-modal-body {
-  padding-top: 8px;
-}
-
-.jx-passwordPanel .ant-form-item:last-of-type {
-  margin-bottom: 18px;
-}
-
-/* ── Memory detail line ─────────────────────────────────────────── */
-
-.jx-settings-memoryDetail {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 20px 16px;
-}
-
-.jx-settings-memoryCount {
-  font-size: 14px;
-  color: var(--color-text-placeholder);
-}
-
-.jx-settings-memoryLink {
-  font-size: 14px;
-  color: var(--color-primary);
-  cursor: pointer;
-}
-
-.jx-settings-memoryLink:hover {
-  text-decoration: underline;
-}
-
-/* ── Enabled groups ─────────────────────────────────────────────── */
-
-.jx-settings-enabledGroup {
-  padding: 16px 20px 8px;
-}
-
-.jx-settings-enabledGroup + .jx-settings-enabledGroup {
-  padding-top: 8px;
-}
-
-.jx-settings-enabledLabel {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--color-text);
-  display: block;
-  margin-bottom: 10px;
-}
-
-.jx-settings-tagWrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* Tags: bg-white, rounded, outline 线条, text-slate-600 */
-.jx-settings-tag.ant-tag {
-  margin: 0;
-  border-radius: 4px;
-  font-size: 14px;
-  font-weight: 400;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-container);
-  color: var(--color-text-secondary);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard),
-              border-color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.jx-settings-tag.ant-tag:hover {
-  transform: translateY(-1px);
-  border-color: rgba(18,109,255,.35);
-}
-
-.jx-settings-emptyHint {
-  padding: 20px 20px;
-  font-size: 14px;
-  color: var(--color-text-placeholder);
-}
-
-/* ── Logout button — outline 主色, text-blue-600 ────────────────── */
-
-.jx-settings-logoutBtn.ant-btn {
-  height: 48px;
-  border-radius: 12px;
-  border: 1px solid var(--color-primary);
-  color: var(--color-primary);
-  font-size: 14px;
-  font-weight: 500;
-  background: var(--color-bg-container);
-}
-
-.jx-settings-logoutBtn.ant-btn:hover {
-  border-color: var(--color-primary-active);
-  color: var(--color-primary-active);
-  background: var(--color-bg-layout);
-}
-
-/* ── 退出登录全屏遮罩（与硬跳转并行，盖住清空会话的中间帧） ──── */
-
-.jx-settings-logoutMask {
-  position: fixed;
-  inset: 0;
-  z-index: 3000;
-  background: var(--color-bg-container);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  color: var(--color-text-secondary);
-  font-size: 14px;
-}
-
-/* 行 flash / 校验 shake 已统一走 styles/motion.css 原语
-   （.jx-anim-flash-row / .jx-anim-shake），本文件不再自带副本。 */
-
-/* ── L1 档案用量进度条 ──────────────────────────────────────── */
-
-.jx-settings-profileMeter {
-  height: 4px;
-  border-radius: 999px;
-  background: var(--color-fill-hover);
-  overflow: hidden;
-  margin: 0 0 10px;
-}
-
-.jx-settings-profileMeterFill {
-  height: 100%;
-  border-radius: 999px;
-  background: var(--color-primary);
-  transition: background-color .3s var(--motion-ease-standard);
-}
-
-.jx-settings-profileMeterFill.warn {
-  background: #fa8c16;
-}
-
-.jx-settings-avatarCrop {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.jx-settings-avatarCropStage {
-  position: relative;
-  width: 320px;
-  height: 320px;
-  margin: 0 auto;
-  overflow: hidden;
-  border-radius: 18px;
-  background:
-    linear-gradient(45deg, rgba(226,232,240,.9) 25%, transparent 25%) -12px 0/24px 24px,
-    linear-gradient(-45deg, rgba(226,232,240,.9) 25%, transparent 25%) -12px 0/24px 24px,
-    linear-gradient(45deg, transparent 75%, rgba(226,232,240,.9) 75%) -12px 0/24px 24px,
-    linear-gradient(-45deg, transparent 75%, rgba(226,232,240,.9) 75%) -12px 0/24px 24px,
-    var(--color-bg-layout);
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-}
-
-.jx-settings-avatarCropStage:active {
-  cursor: grabbing;
-}
-
-.jx-settings-avatarCropImage {
-  position: absolute;
-  top: 0;
-  left: 0;
-  max-width: none;
-  max-height: none;
-  transform-origin: center center;
-  will-change: transform, width, height;
-}
-
-.jx-settings-avatarCropMask {
-  position: absolute;
-  inset: 0;
-  border: 1px solid color-mix(in srgb, var(--color-bg-container) 85%, transparent);
-  border-radius: 18px;
-  box-shadow: inset 0 0 0 1px rgba(15,23,42,.08);
-  pointer-events: none;
-}
-
-.jx-settings-avatarCropHint {
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--color-text-tertiary);
-  text-align: center;
-}
-
-.jx-settings-avatarZoomRow {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.jx-settings-avatarZoomLabel {
-  flex: 0 0 auto;
-  font-size: 13px;
-  color: var(--color-text);
-}
-
-.jx-settings-avatarZoomRow .ant-slider {
-  flex: 1;
-  margin: 0;
-}
-
-.jx-shareRecordsPage {
-  max-width: 980px;
-  margin: 0 auto;
-  padding: 40px 24px 60px;
-}
-
-.jx-shareRecordsPage.embedded {
-  max-width: none;
-  margin: 0;
-  padding: 0;
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsHead {
-  margin-bottom: 16px;
-  padding: 0;
-  align-items: flex-start;
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsHeadMain {
-  display: block;
-  min-width: 0;
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsHead.noDesc {
-  justify-content: flex-end;
-  padding-top: 16px;
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsDesc {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsToolbar {
-  gap: 8px;
-  align-items: center;
-  padding-top: 0;
-}
-
-.jx-shareRecordsPage.embedded .jx-shareRecordsSearch {
-  width: 300px;
-  max-width: 100%;
-}
-
-.jx-shareRecordsHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.jx-shareRecordsHeadMain {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-  flex: 1;
-}
-
-.jx-shareRecordsToolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
-.jx-shareRecordsSearch {
-  width: 214px;
-  max-width: 100%;
-}
-
-.jx-shareRecordsTitle {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.jx-shareRecordsDesc {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--color-text-secondary);
-}
-
-.jx-shareRecordsEmpty {
-  min-height: 240px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-bg-layout);
-}
-
-.jx-shareRecordsList {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.jx-shareRecordCard {
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-bg-container);
-  padding: 18px 20px;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.jx-shareRecordsLoading {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.jx-shareRecordCardSkeleton {
-  pointer-events: none;
-  border-radius: 12px;
-  background: var(--color-bg-gray);
-  border-color: transparent;
-  box-shadow: none;
-}
-
-.jx-shareRecordCardSkeleton .jx-shareRecordMeta {
-  width: 100%;
-}
-
-.jx-shareRecordSideSkeleton {
-  min-width: 228px;
-}
-
-.jx-shareSkTitle {
-  width: min(320px, 56%);
-  height: 16px;
-  border-radius: 999px;
-}
-
-.jx-shareSkTag {
-  width: 68px;
-  height: 24px;
-  border-radius: 999px;
-}
-
-.jx-shareSkTagWide {
-  width: 92px;
-}
-
-.jx-shareSkMeta {
-  width: 160px;
-  height: 11px;
-  border-radius: 999px;
-}
-
-.jx-shareSkMetaShort {
-  width: 84px;
-}
-
-.jx-shareSkAction {
-  width: 116px;
-  height: 34px;
-  border-radius: 999px;
-}
-
-.jx-shareSkViews {
-  width: 52px;
-  height: 11px;
-  border-radius: 999px;
-}
-
-.jx-shareSkTextBtn {
-  width: 54px;
-  height: 11px;
-  border-radius: 999px;
-}
-
-/* The title column keeps a minimum width; when the card is narrow (canvas open) the buttons move below it. */
-.jx-shareRecordTop {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 14px 20px;
-}
-
-.jx-shareRecordMain {
-  min-width: 0;
-  flex: 1 1 max(240px, 50%);
-}
-
-.jx-shareRecordTitleRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-
-.jx-shareRecordJumpBtn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  color: var(--color-text-placeholder);
-  cursor: pointer;
-  border-radius: 6px;
-  transition: background .16s ease, color .16s ease, transform .16s ease;
-}
-
-.jx-shareRecordJumpBtn:hover,
-.jx-shareRecordJumpBtn:focus-visible {
-  background: color-mix(in srgb, var(--color-text) 6%, transparent);
-  color: var(--color-text-secondary);
-  transform: translateY(-1px);
-  outline: none;
-}
-
-.jx-shareRecordJumpIcon {
-  width: 16px;
-  height: 16px;
-  display: block;
-}
-
-.jx-shareRecordExpiryTag.ant-tag {
-  background: var(--color-primary-light);
-  border-color: var(--color-primary-bg);
-  color: var(--color-primary);
-}
-
-.jx-shareRecordTitleBtn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  transition: color .16s ease;
-}
-
-.jx-shareRecordTitle {
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.45;
-  color: var(--color-text);
-  transition: color .16s ease;
-}
-
-.jx-shareRecordTitleBtn:hover .jx-shareRecordTitle {
-  color: var(--color-text-secondary);
-}
-
-.jx-shareRecordMeta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--color-text-secondary);
-}
-
-.jx-shareRecordMetaBtn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--color-text-tertiary);
-  font-size: 13px;
-  line-height: 1.7;
-  cursor: pointer;
-  transition: color .16s ease;
-}
-
-.jx-shareRecordMetaBtn .anticon {
-  font-size: 10px;
-}
-
-.jx-shareRecordMetaBtn:hover,
-.jx-shareRecordMetaBtn:focus {
-  color: var(--color-text-secondary);
-}
-
-.jx-shareRecordIdPopover .ant-popover-inner {
-  border-radius: 12px;
-  box-shadow: var(--shadow-dropdown);
-}
-
-.jx-shareRecordIdValue {
-  display: inline-block;
-  max-width: 360px;
-  color: var(--color-text);
-  font-size: 12px;
-  line-height: 1.6;
-  word-break: break-all;
-  font-family:var(--font-family-mono);
-}
-
-.jx-shareRecordSide {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 14px 10px;
-  align-content: start;
-  justify-content: end;
-  flex-shrink: 0;
-  max-width: 100%;
-  margin-left: auto;
-}
-
-.jx-shareRecordViewsMain {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--color-text-placeholder);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  line-height: 1;
-}
-
-.jx-shareRecordViewsMain .anticon {
-  font-size: 12px;
-}
-
-.jx-shareRecordViewsRow {
-  grid-column: 2;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 14px;
-  min-width: 0;
-}
-
-.jx-shareRecordTerminateBtn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--color-text-placeholder);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition: color .16s ease;
-}
-
-.jx-shareRecordTerminateBtn:hover,
-.jx-shareRecordTerminateBtn:focus {
-  color: var(--color-text-tertiary);
-}
-
-.jx-shareRecordActions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.jx-shareRecordActionDivider {
-  width: 1px;
-  height: 10px;
-  background: var(--color-border);
-}
-
-.jx-shareRecordDeleteBtn {
-  color: var(--color-text-placeholder);
-}
-
-.jx-shareRecordDeleteBtn:hover,
-.jx-shareRecordDeleteBtn:focus {
-  color: var(--color-error-text);
-}
-
-.jx-shareRecordSide .ant-btn {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 11px;
-  border-color: color-mix(in srgb, var(--color-text-placeholder) 28%, transparent);
-  color: var(--color-text);
-  font-size: 12px;
-  font-weight: 500;
-  box-shadow: none;
-  transition: border-color .16s ease, color .16s ease, background-color .16s ease;
-}
-
-.jx-shareRecordSide .ant-btn .anticon {
-  font-size: 13px;
-}
-
-.jx-shareRecordSide .ant-btn:hover,
-.jx-shareRecordSide .ant-btn:focus {
-  border-color: color-mix(in srgb, var(--color-text-placeholder) 42%, transparent);
-  color: var(--color-text);
-  background: var(--color-bg-layout);
-}
-
-@media (max-width: 768px) {
-  .jx-shareRecordsHead,
-  .jx-shareRecordTop {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .jx-shareRecordsHeadMain {
-    width: 100%;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
-
-  .jx-shareRecordsToolbar {
-    width: 100%;
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .jx-shareRecordsSearch {
-    width: 100%;
-  }
-
-  .jx-shareRecordSide {
-    width: 100%;
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .jx-shareRecordSideSkeleton {
-    min-width: 0;
-  }
-
-  .jx-shareRecordViewsRow {
-    grid-column: 2;
-  }
-}
-
-/* ── CE 个人系统设置面板（模型服务 / 服务配置 / 我的日志） ─────────────── */
-
-.jx-sysPanel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
-}
-
-.jx-sysPanel-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-
-.jx-sysPanel-subtitle {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.jx-sysPanel-group {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: var(--space-md);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-
-.jx-sysPanel-groupHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.jx-sysPanel-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-
-.jx-sysPanel-rowLabel {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.jx-sysPanel-usageSummary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
-}
-
-/* ── 设置 → 模式选择（用户自建私有模式）────────────────────────────── */
-.jx-modeMine-head{
-  display:flex;
-  align-items:flex-start;
-  gap:16px;
-  margin-bottom:14px;
-}
-.jx-modeMine-list{
-  display:flex;
-  flex-direction:column;
-  gap:10px;
-}
-/* 一条一卡：左边是"这个模式是什么"，右边是操作。不用表格——设置弹窗宽度有限，
-   表格挤到最后每列都只剩两个字。 */
-.jx-modeMine-item{
-  display:flex;
-  align-items:flex-start;
-  justify-content:space-between;
-  gap:16px;
-  padding:12px 14px;
-  border:1px solid color-mix(in srgb, var(--color-text) 8%, transparent);
-  border-radius:12px;
-  background:var(--color-bg-container);
-  transition:border-color .14s ease;
-}
-.jx-modeMine-item:hover{ border-color:color-mix(in srgb, var(--color-text) 16%, transparent); }
-.jx-modeMine-body{ min-width:0; flex:1; }
+/* 设置。版心、按钮、列表来自 ui.css，这里只有设置自己的排法。 */
+
+/* 一行设置：名称固定宽度，内容紧跟在后面 */
+.jx-setRow{display:flex;gap:8px;min-width:0;}
+.jx-setRowLabel{flex:0 0 96px;line-height:32px;color:var(--color-text-secondary);}
+.jx-setRowBody{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:16px;min-height:32px;}
+.jx-setInline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;max-width:100%;}
+.jx-setInline>:is(.ant-input,.ant-input-affix-wrapper,.ant-select-auto-complete){flex:1 1 120px;width:auto;min-width:0;}
+.jx-setInline>.ant-switch{margin-right:4px;}
+.jx-setError{color:var(--color-error-text);}
+.jx-setNote{color:var(--color-text-tertiary);}
+.jx-ask:has(.jx-setInline) .jx-askBody{display:flex;flex-direction:column;gap:8px;}
+.jx-setPushEnd{margin-left:auto;}
+.jx-setForm{display:flex;flex-direction:column;gap:8px;}
+.jx-page--set>.jx-blank{padding:0;}
+
+/* 个人设置 */
+.jx-profilePage{gap:28px;}
+.jx-profileHead{display:flex;align-items:center;gap:16px;min-height:64px;}
+.jx-profileAvatar.ant-btn{width:64px;min-width:64px;height:64px;padding:0;overflow:hidden;background:var(--color-fill);}
+.jx-profileAvatar img,.jx-avatarGrid img{display:block;width:100%;height:100%;object-fit:cover;}
+.jx-profileName{min-width:0;display:flex;flex-direction:column;gap:2px;color:var(--color-text-tertiary);}
+.jx-profileName>h1{display:flex;align-items:center;gap:4px;margin:0;font-size:20px;line-height:28px;font-weight:500;color:var(--color-text);}
+.jx-profileEdit{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;}
+.jx-profileEdit .ant-input{max-width:260px;}
+.jx-avatarMenu{width:260px;display:flex;flex-direction:column;gap:14px;}
+.jx-avatarGrid{display:grid;grid-template-columns:repeat(4,56px);justify-content:space-between;gap:12px 0;}
+.jx-avatarGrid .ant-btn{width:56px;min-width:56px;height:56px;padding:0;overflow:hidden;}
+.jx-avatarGrid .ant-btn.is-on{outline:2px solid var(--color-primary);outline-offset:1px;}
+.jx-avatarCrop{position:relative;height:200px;border-radius:10px;overflow:hidden;background:var(--color-fill-hover);cursor:grab;touch-action:none;}
+.jx-avatarCrop>img{position:absolute;left:50%;top:50%;max-width:none;user-select:none;pointer-events:none;}
+.jx-avatarCrop>span{position:absolute;left:50%;top:50%;width:176px;height:176px;margin:-88px 0 0 -88px;border-radius:50%;pointer-events:none;box-shadow:0 0 0 200px color-mix(in srgb,var(--color-bg-container) 65%,transparent);}
+.jx-avatarZoom{display:flex;align-items:center;gap:8px;color:var(--color-text-secondary);}
+.jx-avatarZoom .ant-slider{flex:1;margin:6px 4px;}
+
+/* 外观和侧边栏的缩略图 */
+.jx-previewChoices{display:flex;flex-wrap:wrap;gap:16px;min-width:0;margin:0;padding:0;border:0;}
+.jx-previewChoices>legend,.jx-previewRadio{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+.jx-previewChoice{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px;width:148px;cursor:pointer;color:var(--color-text-secondary);}
+.jx-previewChoice.is-on{color:var(--color-text);}
+.jx-choiceThumb{display:flex;box-sizing:border-box;width:100%;height:92px;border:1px solid var(--color-control);border-radius:12px;overflow:hidden;}
+.jx-previewChoice.is-on .jx-choiceThumb{border:2px solid var(--color-primary);}
+.jx-previewRadio:focus-visible+.jx-choiceThumb{outline:2px solid var(--color-primary);outline-offset:2px;}
+.jx-previewPane{flex:1;display:flex;min-width:0;--bar:#dadada;--nav:#f3f3f3;--page:#fff;background:var(--page);}/* dark-ok: 缩略图画的就是浅色界面 */
+.jx-previewPane--dark{--bar:#444;--nav:#111;--page:#1b1b1b;}/* dark-ok: 缩略图画的就是深色界面 */
+:root[data-theme='dark'] .jx-previewPane--page{--bar:#555;--nav:#111;--page:#1b1b1b;}
+.jx-previewPane i{display:block;height:4px;border-radius:2px;background:var(--bar);}
+.jx-previewNav{width:38px;flex:none;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:10px 6px;background:var(--nav);}
+.jx-previewNav--wide{width:46px;}
+.jx-previewNav>i:nth-child(even){width:70%;}
+.jx-previewRail{width:16px;flex:none;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:7px;padding:10px 0;background:var(--nav);filter:brightness(.97);}
+.jx-previewRail>i{width:6px;height:6px;border-radius:3px;}
+.jx-previewBody{flex:1;display:flex;flex-direction:column;gap:7px;padding:14px 10px;}
+.jx-previewBody>i:nth-child(1){width:80%;}
+.jx-previewBody>i:nth-child(3){width:60%;}
+.jx-choiceThumb>.jx-previewPane+.jx-previewPane>.jx-previewNav{display:none;}
+.jx-choiceThumb>.jx-previewPane:not(:only-child)>.jx-previewNav{width:26px;}
+
+/* 改密码 */
+.jx-passwordForm .ant-form-item{margin-bottom:10px;}
+.jx-passwordForm .ant-form-item-label{width:72px;text-align:left;}
+.jx-passwordForm .ant-form-item-label>label{color:var(--color-text-tertiary);}
+.jx-passwordForm .ant-form-item-control{width:260px;max-width:100%;}
+.jx-passwordForm .ant-form-item-row{flex-wrap:nowrap;}
+.jx-passwordActions{display:flex;flex-wrap:wrap;gap:8px;padding-left:72px;}
+.jx-passwordForm.is-forced .jx-passwordActions{padding:6px 0 0;}
+.jx-passwordForm.is-forced .ant-form-item-control{width:auto;flex:1;}
+
+/* 已启用清单 */
+.jx-enabledGroup{display:flex;min-width:0;}
+.jx-enabledGroup>.jx-setRowLabel{line-height:36px;color:var(--color-text-tertiary);}
+.jx-enabledGroup>ul{flex:1;min-width:0;margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 8px;}
+.jx-enabledGroup li{display:flex;align-items:center;gap:8px;min-width:0;height:36px;padding:0 4px 0 10px;border-radius:10px;}
+.jx-enabledName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-enabledGroup li:is(:hover,:focus-within){background:var(--color-fill-hover);}
+.jx-ruleList{flex:1;min-width:0;display:flex;flex-direction:column;padding-left:10px;line-height:36px;}
+.jx-ruleList>div{display:flex;gap:12px;}
+.jx-ruleList small{font-size:14px;color:var(--color-text-tertiary);}
+
+/* 设置里的列表：各列对齐，操作跟在最后一列后面，悬停才出现 */
+.jx-setList{margin:0 -12px;padding:0;list-style:none;}
+.jx-setList>li{display:flex;align-items:center;gap:14px;min-width:0;min-height:46px;padding:4px 12px;border-radius:10px;color:var(--color-text-tertiary);}
+.jx-setList>li>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-setList>li:not(.is-open):is(:hover,:focus-within){background:var(--color-fill-hover);}
+.jx-setList>li>.jx-setActions{display:inline-flex;align-items:center;gap:4px;overflow:visible;}
+.jx-setCard{display:flex;flex-direction:column;gap:14px;margin:0 -16px;padding:16px;border:1px solid var(--color-control);border-radius:14px;}
+.jx-setCard>header{display:flex;align-items:center;gap:12px;}
+.jx-setCard>header>strong{flex:1;min-width:0;font-weight:500;}
+.jx-setCard>dl{display:grid;grid-template-columns:96px minmax(0,1fr);gap:0 8px;margin:0;line-height:34px;}
+.jx-setCard dt{color:var(--color-text-secondary);}
+.jx-setCard dd{margin:0;min-width:0;overflow-wrap:anywhere;}
+.jx-setCard dd small{margin-left:8px;font-size:14px;color:var(--color-text-tertiary);}
+
+/* 团队管理 */
+.jx-teamList>li>span:nth-of-type(2){flex:0 0 96px;color:var(--color-text);}
+.jx-teamList>li>span:nth-of-type(3){flex:0 0 96px;color:var(--color-text-secondary);}
+.jx-teamList>li>span:nth-of-type(4){flex:0 0 110px;}
+.jx-teamFound{display:flex;align-items:center;gap:8px;}
+.jx-teamFound>span:nth-child(2){flex:1;min-width:0;}
+.jx-teamFound>small{color:var(--color-text-tertiary);}
+
+/* API-Key */
+.jx-keyList>li>.jx-keyName{flex:0 0 104px;color:var(--color-text);}
+.jx-keyList>li.is-off>.jx-keyName{color:inherit;}
+.jx-keyList>li>.jx-keyName+span{flex:0 1 130px;}
+.jx-keyList>li>.jx-setRest{flex:0 0 124px;}
+.jx-keyList>li:is(:hover,:focus-within)>.jx-setRest{display:none;}
+.jx-keyList>li>.jx-setActions{margin-left:auto;}
+.jx-keyEndpoints>h2{display:flex;align-items:center;margin:0;font-size:14px;line-height:28px;font-weight:500;}
+.jx-keyEndpoints>div{display:flex;align-items:center;gap:8px;min-height:36px;min-width:0;}
+.jx-keyEndpoints>div>span:first-child{flex:0 0 112px;color:var(--color-text-secondary);}
+.jx-keyEndpoints code{min-width:0;padding:0;border:0;background:none;font:inherit;overflow-wrap:anywhere;}
+.jx-keyUsage{max-width:360px;margin:0;line-height:22px;}
+.jx-keyUsage p{margin:0 0 8px;}
+.jx-keyUsage p:last-child{margin:0;}
+
+/* 我的机器人 */
+.jx-channelTiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px;}
+.jx-channelTiles .ant-btn{height:84px;flex-direction:column;justify-content:center;gap:10px;border-radius:12px;border-color:var(--color-border);}
+.jx-channelTiles .ant-btn.is-on{border-color:var(--color-primary);}
+.jx-fieldGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.jx-fieldGrid:empty{display:none;}
+.jx-fieldGrid .ant-form-item{margin:0;}
+.jx-channelScan{display:flex;flex-direction:column;align-items:center;gap:14px;padding:12px 0 4px;}
+.jx-channelScan>img{width:184px;height:184px;padding:8px;border-radius:10px;background:#fff;}
+.jx-botList>li{min-height:56px;}
+.jx-botList>li.is-open{padding:6px 12px;}
+.jx-botList>li.is-open>.jx-setCard{flex:1;min-width:0;}
+.jx-botList .jx-botName{flex:0 0 168px;display:flex;flex-direction:column;color:var(--color-text);}
+.jx-botList .is-off .jx-botName{color:inherit;}
+.jx-botName>*{overflow:hidden;text-overflow:ellipsis;}
+.jx-botName>small{font-size:13px;color:var(--color-text-tertiary);}
+
+/* 模式：官方模式的编辑器也用 jx-modeFields */
+.jx-modeList>li{min-height:52px;}
+.jx-modeList>li.is-open{padding:6px 12px;}
+.jx-modeList>li.is-open>.jx-setCard{flex:1;min-width:0;}
+.jx-modeList>li>.jx-modeName{flex:0 0 108px;color:var(--color-text);}
+.jx-modeList>li.is-off>.jx-modeName{color:inherit;}
+.jx-modeList>li>.jx-modeSummary{flex:1;}
+.jx-modeNames{display:flex;flex-wrap:wrap;gap:8px;}
+.jx-modeNames>.ant-form-item{flex:1 1 220px;margin:0;}
+.jx-modeNames>.ant-form-item:first-child{flex:0 1 148px;}
+.jx-modeLine{display:flex;gap:12px;min-height:40px;padding:4px 0;box-sizing:border-box;}
+.jx-modeLine>span{flex:0 0 80px;line-height:32px;color:var(--color-text-secondary);}
+.jx-modeLine>div{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;}
+.jx-modeIters{display:inline-flex;align-items:center;gap:8px;color:var(--color-text-secondary);}
+.jx-modeIters .ant-input-number{width:56px;}
+.jx-capChips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-capChips .ant-tag{display:inline-flex;align-items:center;gap:4px;height:30px;margin:0;padding:0 12px;border-radius:15px;border-color:var(--color-control);background:none;font-size:14px;}
+.jx-capPicker{width:256px;margin:-4px -8px;}
+.jx-capPickerList{max-height:280px;overflow:auto;padding-top:4px;border-top:1px solid var(--color-border);}
+.jx-capPickerList .ant-checkbox-wrapper{display:flex;padding:6px 8px;border-radius:8px;}
+.jx-capPickerList .ant-checkbox-wrapper:hover{background:var(--color-fill-hover);}
+.jx-capPickerList :is(h3,p){margin:0;padding:6px 8px;font-size:13px;font-weight:400;color:var(--color-text-tertiary);}
+
+/* 外部服务和模型（社区版） */
+.jx-serviceGroup{display:flex;flex-direction:column;gap:8px;}
+.jx-serviceGroup>h2,.jx-modelColumns h2{margin:0;font-size:14px;line-height:28px;font-weight:500;}
+.jx-serviceGroup .jx-setInline{width:100%;}
+.jx-serviceGroup .jx-setInline>:is(.ant-input,.ant-input-affix-wrapper){flex:0 1 280px;}
+.jx-modelColumns{display:flex;flex-wrap:wrap;gap:28px 72px;}
+.jx-modelAdded{flex:1 1 360px;min-width:0;}
+.jx-modelAdded .jx-row{margin:0 -12px;}
+.jx-modelAdded .jx-rowTitle small{margin-left:12px;font-size:14px;color:var(--color-text-tertiary);}
+.jx-modelUses{flex:0 1 312px;display:flex;flex-direction:column;gap:8px;}
+.jx-modelUses .ant-select{width:196px;max-width:100%;}
+.jx-modelForm .jx-modeLine{gap:8px;min-height:42px;}
+.jx-modelForm .jx-modeLine>span{flex-basis:108px;}
+.jx-providerTiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;}
+.jx-providerTiles .ant-btn{justify-content:flex-start;height:44px;padding:0 12px;gap:10px;border-radius:12px;border-color:var(--color-border);}
+.jx-providerTiles .ant-select{height:44px;border-radius:12px;}
+.jx-providerTiles .is-on{border-color:var(--color-primary);}
+
+/* 我的日志（社区版） */
+.jx-logs{display:flex;min-height:100%;}
+.jx-logs>.jx-page{min-width:0;}
+.jx-logRow{cursor:pointer;}
+.jx-logRow.is-on>td{background:var(--color-fill-hover);}
+.jx-logDetail{flex:0 0 352px;min-width:0;box-sizing:border-box;padding:24px 20px;border-left:1px solid var(--color-border);}
+.jx-logDetail>header{display:flex;align-items:center;gap:8px;}
+.jx-logDetail>header>h2{flex:1;min-width:0;margin:0;font-size:14px;line-height:28px;font-weight:500;overflow-wrap:anywhere;}
+.jx-logDetail dl{margin:8px 0;}
+.jx-logDetail dl>div{display:flex;gap:8px;line-height:22px;padding:4px 0;}
+.jx-logDetail dt{flex:0 0 72px;color:var(--color-text-tertiary);}
+.jx-logDetail dd{margin:0;min-width:0;overflow-wrap:anywhere;}
+.jx-logDetail h3{margin:12px 0 8px;font-size:14px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-logDetail pre{max-height:320px;overflow:auto;margin:0 0 8px;padding:10px 12px;border:0;border-radius:10px;background:var(--color-fill-hover);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-logStep.ant-btn{display:flex;width:100%;height:32px;padding:0 4px;border-radius:8px;}
+.jx-logStep>span:first-child{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;}
+.jx-logStep small{font-size:14px;color:var(--color-text-tertiary);}
+.jx-logStep[aria-expanded=true] svg{transform:rotate(90deg);}
+.jx-usageBars{margin:0;padding:0;list-style:none;}
+.jx-usageBars>li{display:flex;align-items:center;gap:12px;min-height:36px;font-variant-numeric:tabular-nums;}
+.jx-usageBars>li>span:first-of-type{flex:0 0 140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-usageBars i{flex:1;min-width:20px;height:8px;}
+.jx-usageBars b{display:block;height:8px;border-radius:4px;background:var(--color-border-strong,var(--color-control));}
+.jx-usageBars small{flex:0 0 72px;font-size:14px;text-align:right;color:var(--color-text-tertiary);}
+@media (max-width:960px){.jx-logs.has-detail>.jx-page{display:none;}.jx-logDetail{flex:1;border-left:0;}}
+
+@media (max-width:640px){
+  .jx-setRow,.jx-enabledGroup{flex-direction:column;gap:4px;}
+  .jx-setRowLabel{flex:none;}
+  .jx-previewChoices{gap:12px;}
+  .jx-previewChoice{width:calc((100vw - 80px) / 3);max-width:148px;}
+  .jx-fieldGrid{grid-template-columns:minmax(0,1fr);}
+  .jx-setList>li{flex-wrap:wrap;gap:4px 12px;padding-block:8px;}
+  .jx-setCard{margin:0 -8px;}
+  .jx-modelUses .jx-setRow{flex-direction:row;}
+  .jx-teamList>li>span:nth-of-type(4){display:none;}
+  .jx-keyList>li>span.jx-setRest{flex:0 0 auto;}
+}
+
+/* 连接工作账号：插件详情和个人智能体设置里用 */
+.jx-account{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:32px;}
+/* 已连接的账号 / 连接器：一张小卡片，蓝点表示在用。 */
+.jx-connected{display:flex;align-items:center;gap:10px;max-width:600px;min-height:48px;padding:8px 10px 8px 14px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-container);}
+.jx-connected>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-connected>span>small{margin-left:8px;font-size:13px;color:var(--color-text-tertiary);}
+.jx-connectedDot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--color-primary);box-shadow:0 0 0 3px var(--color-primary-bg);}
+.jx-accountScan{display:flex;flex-wrap:wrap;gap:20px;}
+.jx-accountScan>img{width:160px;height:160px;padding:8px;border-radius:10px;background:#fff;}
+.jx-accountScan code{padding:0;border:0;background:none;font-size:14px;}
+.jx-accountForm{display:flex;flex-direction:column;gap:12px;}
+.jx-fieldGrid>label{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.jx-accountForm>label,.jx-accountServer{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.jx-accountForm .ant-input.jx-accountPort{flex:0 0 72px;}

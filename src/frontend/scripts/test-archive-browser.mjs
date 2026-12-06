@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
@@ -7,10 +8,10 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const output = resolve('node_modules/.tmp/archive-browser');
 await mkdir(output, { recursive: true });
 async function buildFixture(apiBase) {
-await build({ stdin: { contents: `
+await build({ plugins:[browserFixturePlugin], stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ResourceCard } from './src/edition-ee/myspace/ResourceCard';
+import { SpaceFileRow } from './src/components/myspace/SpaceFileRow';
 import { CanvasPanel } from './src/components/canvas/CanvasPanel';
 import { FilePreviewPane } from './src/components/file/FilePreviewPane';
 import { useCanvasStore } from './src/stores/canvasStore';
@@ -31,8 +32,8 @@ const items = [
 ];
 function Fixture() {
  const [modal, setModal] = React.useState(false);
- return <main><section id="files">{items.map(item => <ResourceCard key={item.id} item={item} checked={false} anySelected={false} onCheck={()=>{}}
-   onPreview={file=>{setModal(false);useCanvasStore.getState().openCanvas({...file,url:'/files/'+file.file_id})}} />)}
+ return <main><section id="files">{items.map(item => <SpaceFileRow key={item.id} entry={{name:item.name,path:item.id,is_directory:false,size:1,modified_at:null}} current={false} bySize={false} menu={[]}
+   onCheck={()=>{}} onDownload={()=>{}} onOpen={()=>{setModal(false);useCanvasStore.getState().openCanvas({...item,url:'/files/'+item.file_id})}} />)}
  <button onClick={()=>setModal(true)}>导入预览</button></section>
  <section id="preview">{modal ? <FilePreviewPane item={{...items[0],download_url:'/files/zip'}} /> : <CanvasPanel/>}</section></main>;
 }
@@ -106,22 +107,23 @@ try {
   await preview.getByRole('button',{name:/说明.txt/}).click();
   await preview.getByText('压缩包预览成功',{exact:true}).waitFor();
   assert.ok(requests.some(url=>url.includes('/archive/member?') && url.includes('hg_target=local') && decodeURIComponent(url).includes('资料/说明.txt')));
-  assert.equal(await preview.locator('.jx-archive-preview').getByRole('button',{name:'打开文件',exact:true}).count(),0);
-  const memberDownload = preview.locator('.jx-archive-preview').getByRole('link',{name:'下载 说明.txt',exact:true}).first();
+  assert.equal(await preview.getByRole('button',{name:'用本机应用打开',exact:true}).count(),0);
+  const memberDownload = preview.getByRole('link',{name:'下载 说明.txt',exact:true});
   const [download] = await Promise.all([page.waitForEvent('download'),memberDownload.click()]);
   assert.equal(download.suggestedFilename(),'说明.txt');
   assert.equal(await download.failure(),null);
   await preview.getByRole('button',{name:'返回文件列表',exact:true}).click();
-  await preview.getByRole('searchbox',{name:'搜索当前目录'}).fill('报告');
-  assert.equal(await preview.locator('.jx-archive-list li').count(),1);
+  await preview.getByRole('button',{name:'搜索当前目录'}).click();
+  await preview.getByRole('textbox',{name:'搜索当前目录'}).fill('报告');
+  assert.equal(await preview.locator('.jx-archive .jx-row').count(),1);
   await preview.getByRole('button',{name:/报告.docx/}).click();
   await page.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/archive/member/preview'),{timeout:2000}).catch(()=>{
     assert.ok(requests.some(url=>url.includes('/archive/member/preview?')&&url.includes('hg_target=local')));
   });
   await preview.getByRole('button',{name:'返回文件列表',exact:true}).click();
-  await preview.getByRole('searchbox',{name:'搜索当前目录'}).fill('');
-  await preview.getByRole('button',{name:'预览.pdf',exact:true}).click();
-  const pdfFrame = preview.locator('.jx-archive-preview iframe');
+  await preview.getByRole('button',{name:'关闭搜索'}).click();
+  await preview.getByRole('button',{name:/^预览.pdf/}).click();
+  const pdfFrame = preview.locator('.jx-archive iframe');
   await pdfFrame.waitFor();
   const pdfUrl = new URL(await pdfFrame.getAttribute('src'), origin);
   assert.equal(pdfUrl.pathname,'/api/files/zip/archive/member');
@@ -133,7 +135,8 @@ try {
   assert.equal(await page.evaluate(()=>window.archiveExecuted),undefined);
   await preview.getByRole('button',{name:'返回文件列表',exact:true}).click();
   await preview.getByRole('button',{name:'上级目录',exact:true}).click();
-  assert.equal(await preview.getByRole('button',{name:/locked.txt/}).isDisabled(),true);
+  await preview.getByText('locked.txt',{exact:true}).waitFor();
+  assert.equal(await preview.getByRole('button',{name:/locked.txt/}).count(),0,'an encrypted member cannot be opened');
   await page.screenshot({path:resolve(output,'archive-light.png'),fullPage:true,animations:'disabled'});
   await page.evaluate(()=>document.documentElement.dataset.theme='dark');
   await page.screenshot({path:resolve(output,'archive-dark.png'),fullPage:true,animations:'disabled'});
@@ -146,15 +149,15 @@ try {
   assert.ok(!requests.some(url=>url.startsWith('/api/files/rar/archive?hg_target')));
   await page.locator('#files').getByText('空文件夹.tar.gz',{exact:true}).click();
   await preview.getByRole('button',{name:'empty',exact:true}).click();
-  await preview.getByText('此目录没有文件',{exact:true}).waitFor();
+  await preview.getByText('文件夹为空',{exact:true}).waitFor();
   await page.locator('#files').getByText('重试.zip',{exact:true}).click();
-  await preview.getByRole('button',{name:'重试',exact:true}).click();
+  await preview.getByRole('button',{name:/^重 ?试$/}).click();
   await preview.getByRole('button',{name:'资料',exact:true}).waitFor();
   await page.getByRole('button',{name:'导入预览',exact:true}).click();
   await preview.getByRole('button',{name:'资料',exact:true}).click();
   await preview.getByRole('button',{name:/图像.png/}).click();
   await preview.getByRole('img',{name:'图像.png',exact:true}).waitFor();
-  await page.waitForFunction(()=>{const image=document.querySelector('.jx-archive-preview .jx-spaceImportPreview-image img'); return image?.complete&&image.naturalWidth>0;});
+  await page.waitForFunction(()=>{const image=document.querySelector('.jx-archive .jx-preview-image img'); return image?.complete&&image.naturalWidth>0;});
   assert.deepEqual(errors,[]);
   console.log('Archive browser: MySpace row, folders, text/image/PDF/Office previews, HTML isolation, member download, search, encryption, retry, unsupported formats, local/cloud routing and light/dark/narrow layout passed');
 } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }

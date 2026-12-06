@@ -1,6 +1,6 @@
 """Public plugin lifecycle API; implementations follow domain ownership."""
 
-from core.capabilities.plugins.management.admin_config import get_plugin_admin_config, set_plugin_admin_config
+from core.capabilities.plugins.management.admin_config import admin_config_configured, get_plugin_admin_config, set_plugin_admin_config
 from core.capabilities.plugins.management.details import exclude_market_skill, get_market_skill_exclusions, get_plugin_detail
 from core.capabilities.plugins.management.installation import ensure_default_plugins_bootstrapped, import_plugin, import_plugin_from_zip, install_plugin
 from core.capabilities.plugins.management.lifecycle import set_installed_plugin_meta, set_plugin_component_enabled, set_plugin_component_enabled_for_user, set_plugin_enabled, set_plugin_enabled_for_user, uninstall_plugin
@@ -14,6 +14,7 @@ __all__ = [
     "list_installed",
     "get_installed_detail",
     "get_plugin_admin_config",
+    "admin_config_configured",
     "set_plugin_admin_config",
     "get_market_skill_exclusions",
     "get_plugin_detail",

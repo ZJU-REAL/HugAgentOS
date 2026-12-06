@@ -51,14 +51,12 @@ interface UIState {
   detailModal: { title: string; body: ReactNode } | null;
 
   // ── Recommend banner ──
-  recommendBarVisible: boolean;
 
   // ── Docs panel ──
   activeUpdateFilter: UpdateFilter;
   featureUpdates: UpdateEntry[];
 
   // ── Prompt Hub ──
-  promptHubOpen: boolean;
 
   // ── 主题（深色模式）──
   // 只存用户档位（system/light/dark）；实际深浅由 AppThemeProvider 结合系统外观解析，
@@ -94,7 +92,6 @@ interface UIState {
   setEditingChatId: (id: string | null) => void;
   setEditingTitle: (title: string) => void;
 
-  setRecommendBarVisible: (v: boolean) => void;
 
   setPreviewImage: (image: { url: string; name: string } | null) => void;
   setDetailModal: (modal: { title: string; body: ReactNode } | null) => void;
@@ -102,7 +99,6 @@ interface UIState {
   setActiveUpdateFilter: (filter: UpdateFilter) => void;
   setFeatureUpdates: (updates: UpdateEntry[]) => void;
 
-  setPromptHubOpen: (v: boolean) => void;
 
   setThemeMode: (mode: ThemeMode) => void;
 
@@ -140,7 +136,6 @@ export const useUIStore = create<UIState>((set) => ({
   editingChatId: null,
   editingTitle: '',
 
-  recommendBarVisible: true,
 
   previewImage: null,
   detailModal: null,
@@ -148,7 +143,6 @@ export const useUIStore = create<UIState>((set) => ({
   activeUpdateFilter: '全部',
   featureUpdates: [],
 
-  promptHubOpen: false,
 
   themeMode: loadThemeMode(),
 
@@ -178,7 +172,6 @@ export const useUIStore = create<UIState>((set) => ({
   setEditingChatId: (id) => set({ editingChatId: id }),
   setEditingTitle: (title) => set({ editingTitle: title }),
 
-  setRecommendBarVisible: (v) => set({ recommendBarVisible: v }),
 
   setPreviewImage: (image) => set({ previewImage: image }),
   setDetailModal: (modal) => set({ detailModal: modal }),
@@ -186,7 +179,6 @@ export const useUIStore = create<UIState>((set) => ({
   setActiveUpdateFilter: (filter) => set({ activeUpdateFilter: filter }),
   setFeatureUpdates: (updates) => set({ featureUpdates: updates }),
 
-  setPromptHubOpen: (v) => set({ promptHubOpen: v }),
   enqueuePendingConfirm: (chatId, info) =>
     set((s) => {
       if (!chatId || !info?.confirmId) return s;

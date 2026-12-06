@@ -1,12 +1,13 @@
 // Selecting text in the canvas file preview → toolbar → quote / quick prompt lands in the chat composer.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = resolve('node_modules/.tmp/canvas-quote-browser');
 await mkdir(output, { recursive: true });
-await build({ plugins:[{name:'asset-url',setup(build){build.onResolve({filter:new RegExp('[?]url$')},args=>({path:args.path,namespace:'asset-url'}));build.onLoad({filter:/.*/,namespace:'asset-url'},()=>({contents:'export default "/mock-worklet.js"',loader:'js'}));}}], stdin: { contents: `
+await build({ plugins:[browserFixturePlugin], stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -79,7 +80,7 @@ try {
   let toolbar = await select();
   await toolbar.waitFor();
   const labels = await toolbar.getByRole('button').allInnerTexts();
-  assert.deepEqual(labels.map(s => s.trim()), ['复制', '引用到对话', '解释', '改写', '翻译']);
+  assert.deepEqual(labels.map(s => s.trim()), ['解释', '翻译', '改写', '复制', '加到对话']);
   await toolbar.getByRole('button', { name: '解释' }).dispatchEvent('mousedown', { button: 0 });
   await page.waitForFunction(() => !!window.fixture.draft().quote);
   let draft = await page.evaluate(() => window.fixture.draft());
@@ -90,10 +91,9 @@ try {
   assert.equal(draft.quote.source.locator, '1.1 背景');
   assert.ok(draft.quote.text.startsWith('这是一段'), draft.quote.text);
   await page.getByRole('toolbar', { name: '选中内容操作' }).waitFor({ state: 'detached' });
-  const chip = page.locator('.jx-inputQuote');
+  const chip = page.locator('.jx-composerCtx-item').filter({ has: page.getByLabel('移除引用') });
   await chip.waitFor();
-  assert.equal((await chip.locator('.jx-inputQuoteBadge').innerText()).trim(), '文件引用');
-  assert.equal((await chip.locator('.jx-inputQuoteSource').innerText()).trim(), 'notes.md · 1.1 背景');
+  assert.equal((await chip.locator('small').innerText()).trim(), 'notes.md · 1.1 背景');
   assert.equal((await page.locator('.jx-composerEditor').innerText()).trim(), '解释这段内容');
   assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('jx-composerEditor')), '引用后光标应在输入框');
   await page.screenshot({ path: resolve(output, 'quoted.png') });
@@ -102,21 +102,24 @@ try {
   await page.evaluate(() => window.fixture.clearQuote());
   toolbar = await select();
   await toolbar.waitFor();
-  await toolbar.getByRole('button', { name: '引用到对话' }).dispatchEvent('mousedown', { button: 0 });
+  await toolbar.getByRole('textbox').fill('写短一点');
+  await toolbar.getByRole('button', { name: '加到对话' }).click();
   await page.waitForFunction(() => !!window.fixture.draft().quote);
   draft = await page.evaluate(() => window.fixture.draft());
   assert.equal(draft.quote.source.file_name, 'notes.md');
+  assert.ok(draft.quote.text.startsWith('这是一段'), 'typing in the card keeps the selected passage');
+  assert.equal(draft.input, '写短一点');
 
   // 3. Chat messages share the same toolbar: copy + follow-up quote with a message source.
   await page.evaluate(() => window.fixture.clearQuote());
   toolbar = await select(page.locator('.jx-msgContent p', { hasText: '助手回答' }));
   await toolbar.waitFor();
-  assert.deepEqual((await toolbar.getByRole('button').allInnerTexts()).map(s => s.trim()), ['复制', '追问']);
+  assert.deepEqual((await toolbar.getByRole('button').allInnerTexts()).map(s => s.trim()), ['复制', '追问', '在侧边提问']);
   await toolbar.getByRole('button', { name: '追问' }).dispatchEvent('mousedown', { button: 0 });
   await page.waitForFunction(() => !!window.fixture.draft().quote);
   draft = await page.evaluate(() => window.fixture.draft());
   assert.deepEqual(draft.quote.source, { kind: 'message', ts: 4242 });
-  assert.equal((await page.locator('.jx-inputQuoteBadge').innerText()).trim(), '追问引用');
+  assert.equal(await chip.locator('small').count(), 0, 'a message quote has no file source');
 
   // 4. Canvas opened outside a chat (an app page): copy only.
   await page.evaluate(() => window.fixture.router.navigate('/apps/demo'));
