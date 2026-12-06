@@ -89,10 +89,11 @@ test("CE project creation follows the provisioned desktop mode", () => {
   assert.match(deploymentStore, /local_only'.*cloud: false, local: true/);
   assert.match(deploymentStore, /dual'.*cloud: true, local: true/);
   assert.match(projectsPanel, /projectCreationTargets\(isDesktop, provisionMode\)/);
-  assert.match(projectsPanel, /canCreateCloudProject && canCreateLocalProject/);
+  assert.match(projectsPanel, /if \(isDesktop && cloud && local\)/);
+  assert.match(projectsPanel, /else if \(local\).*onClick=\{pickLocalFolder\}/);
+  assert.match(projectsPanel, /else if \(cloud\).*setDraft/);
   assert.match(projectsPanel, /\/__desktop\/pick-local-folder/);
-  assert.match(createModal, /if \(!canCreateCloudProject\)/);
-  assert.match(createModal, /if \(!canCreateCloudProject\) return null/);
+  assert.match(createModal, /if \(!projectCreationTargets\(isDesktop, provisionMode\)\.cloud\) return null/);
 });
 
 test("release builder validates dependencies and relocatable runtime before archiving", () => {
