@@ -118,7 +118,7 @@ export function latestDayUnread(notices: TaskNotice[]): TaskNotice[] {
   return notices.map(n => n.seen || new Date(n.updatedAt).toDateString() === latestDay ? n : { ...n, seen: true });
 }
 /** A finished result nobody has read yet. */
-export const unreadResult = (n: TaskNotice) => terminal(n.status) && !n.seen;
+export const unreadResult = (n?: TaskNotice): n is TaskNotice => !!n && terminal(n.status) && !n.seen;
 export const useTaskNotificationStore = create<TaskNotifications>((set, get) => ({
   ...empty(), scope:'', personalUnread:0, personalReplying:false,
   hydrate: (scope, cutoff = Date.now()) => {

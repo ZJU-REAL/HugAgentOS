@@ -1,6 +1,7 @@
 import { ChatSlot } from '../customization/ChatCustomization';
 import {WorkspaceRuntime} from '../workbench/WorkspaceRuntime';
 import {ActivityPanel} from '../workbench/ActivityPanel';
+import { SettingsDialog } from './settings/SettingsDialog';
 import {navigateTo} from '../routing/navigation';
 import { useLocation } from 'react-router';
 import { AnimatePresence } from 'motion/react';
@@ -186,6 +187,7 @@ export function AppWorkspace({ state }: { state: ReturnType<typeof useAppControl
         {detailModal?.body}
       </Modal>
 
+      <SettingsDialog />
       <ImagePreview />
       <AuthExpiredModal />
     </Layout>

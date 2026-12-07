@@ -4,7 +4,7 @@ import { t } from '../../i18n';
 
 interface SectionProps { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string }
 
-/** 内容分组：一行小灰字标题加内容，没有边框和底色。 */
+/** 内容分组：一行标题加内容。里面是 boxed 列表时，标题加深，像设置页的分组名。 */
 export function Section({ title, extra, children, className = '' }: SectionProps) {
   return <section className={`jx-section ${className}`}>
     {(title || extra) && <header className="jx-sectionHead">{title && <h2>{title}</h2>}{extra}</header>}
@@ -19,11 +19,13 @@ interface ListProps {
   cols?: boolean;
   /** 在 cols 基础上，版心变窄时说明换到第二行 */
   stack?: boolean;
+  /** 模块主页面的列表：细边框圆角卡片，行之间一条分隔线。侧栏、树、弹窗里的列表不用 */
+  boxed?: boolean;
 }
 
-/** 无边框列表。 */
-export function List({ children, className = '', cols, stack }: ListProps) {
-  return <div className={`jx-list${cols || stack ? ' jx-list--cols' : ''}${stack ? ' jx-list--stack' : ''} ${className}`}>{children}</div>;
+/** 列表。默认无边框；boxed 时装进一张分组卡片。 */
+export function List({ children, className = '', cols, stack, boxed }: ListProps) {
+  return <div className={`jx-list${cols || stack ? ' jx-list--cols' : ''}${stack ? ' jx-list--stack' : ''}${boxed ? ' jx-list--boxed' : ''} ${className}`}>{children}</div>;
 }
 
 interface RowProps {

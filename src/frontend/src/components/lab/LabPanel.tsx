@@ -1,14 +1,12 @@
-import type { ReactNode } from 'react';
-import { Button } from 'antd';
-import { Plus } from 'lucide-react';
+import { Repeat, Sparkles } from 'lucide-react';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
-import { SkillDistillList, SkillDistillPanel } from '../../labEdition';
+import { hasSkillDistill, SkillDistillPanel } from '../../labEdition';
 import { navigateTo, pathForPanel } from '../../routing/navigation';
 import { useRouteSubs } from '../../routing/usePanel';
 import { useAuthStore } from '../../stores';
-import LoopPanel, { LoopList } from '../loop/LoopPanel';
-import { Blank, Page } from '../ui';
+import LoopPanel from '../loop/LoopPanel';
+import { Blank, Page, Tile, TileGrid } from '../ui';
 import '../../styles/lab.css';
 
 /** Addresses: /lab, /lab/skill-distill/<job>, /lab/autonomous-loop/<loop>; `new` starts one. */
@@ -22,15 +20,8 @@ export default function LabPanel() {
   if (!enabled) return <Page title={title}><Blank title={t('暂无实验室权限，请联系管理员开通')} /></Page>;
   if (section === 'skill-distill') return <SkillDistillPanel selectedId={id} onSelect={openSkill} onBack={back} />;
   if (section === 'autonomous-loop') return <LoopPanel selectedId={id} onSelect={openLoop} onBack={back} />;
-  return <Page title={title}><div className="jx-lab">
-    {SkillDistillList && <LabSection title={t('技能蒸馏')} action={t('新建')} onNew={() => openSkill('new')}><SkillDistillList onSelect={openSkill} /></LabSection>}
-    <LabSection title={t('自主循环')} action={t('新建任务')} onNew={() => openLoop('new')}><LoopList onSelect={openLoop} /></LabSection>
-  </div></Page>;
-}
-
-function LabSection({ title, action, onNew, children }: { title: string; action: string; onNew: () => void; children: ReactNode }) {
-  return <section aria-label={title}>
-    <header><h2>{title}</h2><Button size="small" icon={<Plus />} onClick={onNew}>{action}</Button></header>
-    {children}
-  </section>;
+  return <Page title={title}><TileGrid className="jx-lab">
+    {hasSkillDistill && <Tile icon={<Sparkles />} title={t('技能蒸馏')} description={t('从选定的对话里提炼做法，生成可复用的技能')} onClick={() => openSkill()} />}
+    <Tile icon={<Repeat />} title={t('自主循环')} description={t('设定目标和达标标准，智能体反复执行直到达标')} onClick={() => openLoop()} />
+  </TileGrid></Page>;
 }

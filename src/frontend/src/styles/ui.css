@@ -40,7 +40,15 @@ svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
 .jx-rowActions{/* layout-ok: short hover actions inside a single-line row */display:none;align-items:center;gap:4px;flex:none;}
 .jx-row:is(:hover,:focus-within)>.jx-rowActions,.jx-row:has(.ant-dropdown-open)>.jx-rowActions{display:inline-flex;}
 .jx-row.has-actions:is(:hover,:focus-within)>.jx-rowEnd:not(:has(.ant-switch)){display:none;}
-@media (hover:none){.jx-rowActions{display:inline-flex;}.jx-row{min-height:48px;}}
+@media (hover:none){.jx-rowActions{display:inline-flex;}.jx-row{min-height:48px;}.jx-list--boxed .jx-row{min-height:52px;}}
+/* 分组卡片（boxed）：模块主页面的列表装进一张细边框圆角卡，行之间一条分隔线；分组名加深 */
+.jx-list--boxed{border:1px solid var(--color-border);border-radius:14px;background:var(--color-bg-container);overflow:clip;}
+.jx-list--boxed>*+*{border-top:1px solid var(--color-border);}
+/* 比模块里的 .x .jx-row 高一级：卡片里的行高和内边距统一 */
+.jx-list.jx-list--boxed .jx-row{min-height:52px;padding:8px 16px;border-radius:0;}
+.jx-section:has(>.jx-list--boxed){gap:8px;}
+.jx-section:has(>.jx-list--boxed)>.jx-sectionHead{padding:0 4px;color:var(--color-text);}
+.jx-section:has(>.jx-list--boxed)>.jx-sectionHead>h2{font-size:14px;font-weight:500;}
 /* 表格式列表：名称一列定宽（模块设 --row-title），说明占满其余，结尾和操作靠右 */
 .jx-list--cols .jx-rowTitle{flex:0 0 var(--row-title,168px);}
 .jx-list--cols .jx-rowDetail{flex:1 1 0;}
@@ -112,6 +120,7 @@ svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
 .jx-listSkeleton>div{display:flex;align-items:center;justify-content:space-between;gap:24px;height:38px;padding:0 12px;}
 .jx-listSkeleton .jx-skeletonBlock{height:8px;border-radius:4px;}
 .jx-listSkeleton .jx-skeletonBlock:last-child{width:40px;}
+.jx-listSkeleton.jx-list--boxed>div{height:52px;padding:0 16px;}
 /* motion-keep: 表示正在进行，停下会被当成卡死 */
 .jx-spin{animation:jx-spin 1s linear infinite;}
 @keyframes jx-spin{to{transform:rotate(360deg);}}

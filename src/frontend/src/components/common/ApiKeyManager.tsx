@@ -67,7 +67,7 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
     </>}><Input readOnly autoComplete="off" aria-label={t('完整密钥')} value={plaintext} onFocus={event => event.target.select()} /></AskCard>}
     {error ? <Blank error title={t('密钥加载失败')} detail={error} onRetry={() => void reload()} />
       : loading && !keys.length ? <SkeletonLines rows={2} />
-      : <List>{keys.map(key => {
+      : <List boxed>{keys.map(key => {
         const busy = pending.has(key.id);
         const expires = key.expires_at ? t('{date} 过期', { date: formatDateKey(key.expires_at) }) : t('永不过期');
         return <Row key={key.id} muted={!key.enabled} title={<span title={`${key.key_prefix}…，${expires}`}>{key.name}</span>}

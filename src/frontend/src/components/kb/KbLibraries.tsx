@@ -29,10 +29,10 @@ export function KbLibraries({ items, loading, isPrivate, selected, onCreate, onS
     {items.length > 0 && <SearchAction value={query} onChange={setQuery} placeholder={t('搜索知识库')} />}
     {onCreate && items.length > 0 && <IconButton label={t('新建知识库')} icon={<Plus />} onClick={onCreate} />}
   </>}>
-    {loading && !items.length ? <ListSkeleton />
+    {loading && !items.length ? <ListSkeleton boxed />
       : !items.length ? editor || <Blank inline title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')} />
       : !shown.length ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} /> : null}
-    {shown.length > off.length && <List>{shown.filter(item => item.enabled).map(row)}</List>}
-    {off.length > 0 && <Section title={t('已停用')}><List>{off.map(row)}</List></Section>}
+    {shown.length > off.length && <List boxed>{shown.filter(item => item.enabled).map(row)}</List>}
+    {off.length > 0 && <Section title={t('已停用')}><List boxed>{off.map(row)}</List></Section>}
   </Page>;
 }

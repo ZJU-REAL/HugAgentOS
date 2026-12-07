@@ -1,16 +1,18 @@
-@import './draft-card.css';
 @import './project-rail.css';
 
 /* ── 项目列表：名称、归属、最近的对话、时间 ── */
-.jx-projectGroups{display:flex;flex-direction:column;gap:14px;margin:0 -12px;}
-.jx-projectList{--row-title:212px;}
-.jx-projectList .jx-row{gap:16px;min-height:42px;}
+.jx-projectGroups{display:flex;flex-direction:column;gap:24px;}
+.jx-projectGroups .jx-sectionHead>h2{display:flex;align-items:center;gap:8px;}
+.jx-projectGroups .jx-sectionHead svg{width:16px;height:16px;color:var(--color-text-secondary);}
+.jx-projectGroupCount{font-weight:400;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+.jx-projectList{--row-title:240px;}
+.jx-projectList .jx-row{gap:16px;}
 .jx-projectList .jx-rowDetail{display:flex;gap:16px;color:var(--color-text-secondary);}
 .jx-projectList .jx-rowDetail>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-projectList-more.ant-btn{justify-content:flex-start;width:100%;height:44px;padding:0 16px;border-radius:0;color:var(--color-text-secondary);}
 .jx-projectList-source{flex:0 0 60px;color:var(--color-text-tertiary);}
 .jx-projectList-waiting{display:inline-flex;align-items:center;gap:8px;color:var(--color-text);}
 .jx-projectList-waiting::before{width:6px;height:6px;border-radius:50%;background:var(--color-primary);content:'';}
-.jx-projectList.is-loading{margin:0 -12px;}
 .jx-projectList.is-loading .jx-skeletonBlock{width:120px;height:12px;}
 .jx-projectList.is-loading .jx-skeletonBlock:nth-child(2){margin-left:auto;width:200px;}
 .jx-projectList.is-loading .jx-skeletonBlock:nth-child(3){width:40px;}
@@ -43,7 +45,7 @@
 .jx-projectActivity{display:flex;flex-direction:column;gap:20px;width:100%;}
 .jx-projectActivity-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:-14px;}
 .jx-projectActivity-tools{display:inline-flex;align-items:center;gap:4px;}
-.jx-projectActivity .jx-list{margin:0 -12px;}
+.jx-projectActivity .jx-list:not(.jx-list--boxed){margin:0 -12px;}
 .jx-projectActivity .jx-row{min-height:38px;}
 .jx-projectActivity time{min-width:40px;text-align:right;}
 .jx-projectActivity>.ant-btn{align-self:flex-start;}

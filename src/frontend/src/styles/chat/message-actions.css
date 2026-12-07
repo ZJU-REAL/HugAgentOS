@@ -1,10 +1,10 @@
-/* 回答下面的操作：耗时常驻，按钮悬停才出现（占位保留，整行不跳）。 */
+/* 回答下面的操作：耗时只在悬停时出现，按钮悬停才出现（最后一条常显）；占位保留，整行不跳。 */
 .jx-msgActions{display:flex;align-items:center;min-height:28px;cursor:default;}
 .jx-msgActions.user{justify-content:flex-end;}
 .jx-msgDuration,.jx-msgTime{margin-right:4px;color:var(--color-text-tertiary);white-space:nowrap;user-select:none;}
-.jx-msgActions .jx-msgActionBtn,.jx-msgTime{opacity:0;}
-.jx-msg:is(:hover,:focus-within) :is(.jx-msgActionBtn,.jx-msgTime),.jx-msg:last-of-type :is(.jx-msgActionBtn,.jx-msgTime),.jx-msgActions.is-open .jx-msgActionBtn{opacity:1;}
-@media(hover:none){.jx-msg :is(.jx-msgActionBtn,.jx-msgTime){opacity:1;}}
+.jx-msgActions .jx-msgActionBtn,.jx-msgTime,.jx-msgDuration{opacity:0;}
+.jx-msg:is(:hover,:focus-within) :is(.jx-msgActionBtn,.jx-msgTime,.jx-msgDuration),.jx-msg:last-of-type :is(.jx-msgActionBtn,.jx-msgTime),.jx-msgActions.is-open :is(.jx-msgActionBtn,.jx-msgDuration){opacity:1;}
+@media(hover:none){.jx-msg :is(.jx-msgActionBtn,.jx-msgTime,.jx-msgDuration){opacity:1;}}
 .jx-dislike{display:flex;gap:8px;max-width:400px;}
 .jx-dislike>.ant-input{flex:1;min-width:0;}
 .jx-editMessage{display:flex;flex-direction:column;gap:10px;width:560px;max-width:100%;}

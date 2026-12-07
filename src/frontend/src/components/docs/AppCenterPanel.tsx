@@ -7,7 +7,7 @@ import { ApplicationIcon } from '../../workbench/ApplicationIcon';
 import { activityAccessibleName, useApplicationActivity } from '../../workbench/activityBadge';
 import { reloadDirectory } from '../../workbench/catalog';
 import { SkeletonLines } from '../common/LoadState';
-import { Blank, List, Page, Row, SearchAction, Section } from '../ui';
+import { Blank, List, Page, Row, SearchAction, Section, Tile, TileGrid } from '../ui';
 import '../../styles/catalog/app-center.css';
 
 const UNAVAILABLE: Record<string, string> = { auth_configuration_required: '等管理员配置认证', app_disabled: '已停用', host_incompatible: '平台版本太低' };
@@ -26,7 +26,7 @@ export default function AppCenterPanel() {
     {catalog.error ? <Blank error title={t('应用加载失败')} onRetry={reloadDirectory} />
       : catalog.loading && !entries.length ? <SkeletonLines />
       : !matches.length && <Blank title={query ? t('无匹配应用') : t('暂无应用，请联系管理员添加')} />}
-    {usable.length > 0 && <div className="jx-appCenter">{usable.map(entry => <AppTile key={entry.key} entry={entry} onOpen={() => open(entry)} />)}</div>}
+    {usable.length > 0 && <TileGrid className="jx-appCenter">{usable.map(entry => <AppTile key={entry.key} entry={entry} onOpen={() => open(entry)} />)}</TileGrid>}
     {unavailable.length > 0 && <Section title={t('暂时用不了')}><List>
       {unavailable.map(entry => <Row key={entry.key} muted icon={<ApplicationIcon icon={entry.icon} builtinIcon={entry.builtinIcon} />} title={entry.title}
         detail={t(UNAVAILABLE[entry.item.availability.reason ?? ''] ?? '当前环境不支持')} className="jx-appCenter-off" />)}
@@ -38,9 +38,7 @@ function AppTile({ entry, onOpen }: { entry: ApplicationEntry; onOpen: () => voi
   const { count, background } = useApplicationActivity(entry.key);
   // Only an application on this computer, or one still running, says where it is.
   const place = [entry.item.binding?.executionScope === 'local' && t('本机'), background && t('正在运行')].filter(Boolean).join(t('，'));
-  return <button type="button" data-application-open={entry.key} title={entry.description} aria-label={activityAccessibleName(entry.title, count, background)} onClick={onOpen}>
-    <span className="jx-appCenter-icon"><ApplicationIcon icon={entry.icon} builtinIcon={entry.builtinIcon} />{count > 0 && <b>{count > 99 ? '99+' : count}</b>}</span>
-    <span className="jx-appCenter-name">{entry.title}</span>
-    {place && <small>{place}</small>}
-  </button>;
+  return <Tile data-application-open={entry.key} aria-label={activityAccessibleName(entry.title, count, background)} onClick={onOpen}
+    icon={<ApplicationIcon icon={entry.icon} builtinIcon={entry.builtinIcon} />} count={count}
+    title={entry.title} description={entry.description} meta={place || undefined} />;
 }

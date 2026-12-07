@@ -1,11 +1,6 @@
-/* 实验室：两件正在试的事，左右并排；点进去是列表加内容 */
-.jx-lab{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 72px;}
-.jx-lab>section>header{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
-.jx-lab h2,.jx-lab-list h1{flex:1;min-width:0;margin:0;font-size:16px;line-height:24px;font-weight:500;}
-.jx-lab .jx-list{margin:0 -12px;}
-.jx-lab .jx-row{min-height:44px;}
+/* 实验室：入口卡片见 components/ui/tile.css；点进去是列表加内容 */
+.jx-lab-list h1{flex:1;min-width:0;margin:0;font-size:16px;line-height:24px;font-weight:500;}
 .jx-lab-error{max-width:180px;color:var(--color-error-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-@container page (max-width:620px){.jx-lab{grid-template-columns:minmax(0,1fr);}}
 
 .jx-lab-list{padding:20px 8px;}
 .jx-lab-list>header{display:flex;align-items:center;gap:4px;padding:0 4px 12px;}

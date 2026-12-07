@@ -30,10 +30,10 @@ export function AutomationRunList({ tasks, runs, isUnread, onOpen, onOpenTask }:
     .forEach(entry => { const key = formatDateKey(entry.run.started_at); days.set(key, [...(days.get(key) || []), entry]); });
   if (!upcoming.length && !days.size) return <Blank title={t('暂无执行记录')} />;
   return <div className="jx-taskGroups">
-    {upcoming.length > 0 && <Section title={t('即将执行')}><List stack className="jx-taskList jx-taskList--runs">{upcoming.map(task =>
+    {upcoming.length > 0 && <Section title={t('即将执行')}><List stack boxed className="jx-taskList jx-taskList--runs">{upcoming.map(task =>
       <Row key={task.task_id} icon={formatHourMinute(task.next_run_at!)} title={taskName(task)} onClick={() => onOpenTask(task)} />)}</List></Section>}
     {[...days].map(([day, entries]) => <Section key={day} title={day === today ? t('今天') : formatDayLabel(entries[0].run.started_at)}>
-      <List stack className="jx-taskList jx-taskList--runs">{entries.map(({ task, run }) => {
+      <List stack boxed className="jx-taskList jx-taskList--runs">{entries.map(({ task, run }) => {
         const running = isRunActive(run);
         const failed = run.status === 'failed';
         const text = running ? t('执行中') : failed ? run.error_message || t('执行失败') : run.result_summary || t('已执行');

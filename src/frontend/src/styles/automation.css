@@ -1,7 +1,6 @@
 /* ── 定时任务：列表与执行记录 ── */
 .jx-taskPage.jx-page{gap:14px;}
-.jx-taskGroups{display:flex;flex-direction:column;gap:12px;margin:0 -12px;}
-.jx-taskPage>.jx-taskList{margin:0 -12px;}
+.jx-taskGroups{display:flex;flex-direction:column;gap:24px;}
 .jx-taskList .jx-row{gap:16px;min-height:42px;}
 .jx-taskList--runs .jx-row{gap:14px;min-height:38px;}
 .jx-taskList--runs{--row-title:136px;}
@@ -16,15 +15,35 @@
   .jx-list--stack.jx-taskList--runs .jx-rowDetail{grid-column:2;}
 }
 
+/* ── 推荐任务：首页横向卡片，点开预填新建弹窗 ── */
+.jx-taskPresets{display:flex;flex-direction:column;gap:12px;margin-bottom:12px;}
+.jx-taskPresets-head{display:flex;align-items:center;justify-content:space-between;}
+.jx-taskPresets-title{font-size:14px;font-weight:500;color:var(--color-text);}
+.jx-taskPresets-nav{display:flex;gap:8px;}
+.jx-taskPresets-arrow{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--color-border);border-radius:50%;background:var(--color-bg-container);color:var(--color-text-tertiary);cursor:pointer;transition:background .15s,color .15s;}
+.jx-taskPresets-arrow svg.lucide{width:14px;height:14px;}
+.jx-taskPresets-arrow:hover:not(:disabled){background:var(--color-bg-gray);color:var(--color-text);}
+.jx-taskPresets-arrow:disabled{opacity:.4;cursor:default;}
+.jx-taskPresets-track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;}
+.jx-taskPresets-track::-webkit-scrollbar{display:none;}
+.jx-taskPresets-track:not([data-at-end="true"]){-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 56px),transparent);}
+.jx-taskPresets-card{display:flex;flex:0 0 280px;flex-direction:column;gap:8px;padding:16px 18px;border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-bg-container);color:inherit;font:inherit;text-align:left;cursor:pointer;scroll-snap-align:start;transition:border-color .15s;}
+.jx-taskPresets-card:hover{border-color:var(--color-primary);}
+.jx-taskPresets-cardTitle{font-size:15px;font-weight:500;color:var(--color-text);}
+.jx-taskPresets-cardDesc{display:-webkit-box;overflow:hidden;font-size:13px;line-height:1.6;color:var(--color-text-tertiary);-webkit-line-clamp:3;-webkit-box-orient:vertical;}
+.jx-taskPresets-cardCron{display:inline-flex;align-self:flex-start;align-items:center;gap:6px;margin-top:auto;padding:3px 8px;border-radius:var(--radius-xs);background:var(--color-bg-gray);font-size:12px;color:var(--color-text-secondary);}
+.jx-taskPresets-cardCron svg.lucide{width:12px;height:12px;}
+
 /* ── 新建任务 ── */
-.jx-taskCreate.jx-page{--page-max:728px;min-height:100%;}
-.jx-taskCreate .jx-rowIcon{width:92px;color:var(--color-text-tertiary);}
+.jx-taskCreateForm{margin-top:16px;}
+.jx-taskCreateForm .ant-form-item{margin-bottom:16px;}
+.jx-taskCreateForm .jx-schedule>.ant-select{width:auto;min-width:112px;}
+.jx-taskCreateForm-moreToggle.ant-btn{margin:-4px 0 12px -7px;color:var(--color-text-secondary);}
+.jx-taskCreateForm-moreToggle svg.lucide{width:14px;height:14px;transition:transform .15s;}
+.jx-taskCreateForm-moreToggle.is-open svg{transform:rotate(90deg);}
+.jx-taskCreateForm-error{margin-bottom:12px;color:var(--color-error-text);}
+.jx-taskCreateForm-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;}
 .jx-schedule{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
-.jx-taskMore{display:flex;flex-direction:column;width:min(300px,calc(100vw - 56px));}
-.jx-taskMore>div{display:flex;align-items:center;gap:12px;min-height:36px;}
-.jx-taskMore>div>span:first-child{flex:none;width:72px;color:var(--color-text-secondary);}
-.jx-taskMore>div>:last-child:not(:first-child){min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.jx-taskMore .ant-input{width:170px;}
 
 /* ── 任务结果旁边的栏，结构沿用项目资料栏 ── */
 .jx-taskRail.jx-projectRail{flex-basis:340px;}

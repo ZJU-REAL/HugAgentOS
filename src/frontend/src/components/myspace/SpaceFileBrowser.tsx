@@ -10,7 +10,6 @@ import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useMySpaceStore } from '../../stores/mySpaceStore';
 import type { StorageUsage } from '../../types';
-import { daysAgo } from '../../utils/listTime';
 import { formatStorageSize } from '../../utils/storageSize';
 import { AskCard, Blank, confirmDanger, FileGlyph, FrameTop, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
 import { askSpaceFiles } from './askSpaceFiles';
@@ -182,20 +181,15 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
       onOpen={() => openEntry(entry)} onDownload={() => download(entry)}
       onCheck={() => setPicked(value => { const next = new Set(value); if (!next.delete(entry.path)) next.add(entry.path); return next; })} />;
   const section = (label: string | null, rows: SpaceEntry[]) => rows.length > 0 && <Section key={label ?? rows[0].path} title={label}>
-    {images ? <SpaceImageGrid space={selected} entries={rows} menu={entryMenu} onOpen={openEntry} onDownload={download} /> : <List>{rows.map(row)}</List>}
+    {images ? <SpaceImageGrid space={selected} entries={rows} menu={entryMenu} onOpen={openEntry} onDownload={download} /> : <List boxed>{rows.map(row)}</List>}
   </Section>;
 
-  const today = files.filter(entry => daysAgo(entry.modified_at) === 0);
-  const earlier = files.filter(entry => daysAgo(entry.modified_at) !== 0);
   const fresh = sending.length > 0 ? entries.filter(entry => uploads.stored.has(entry.path)) : [];
   let groups: ReactNode;
   if (fresh.length) groups = <>{section(t('最近上传'), fresh)}{section(t('其他'), [...(images ? [] : folders), ...files].filter(entry => !fresh.includes(entry)))}</>;
   else if (bySize) groups = section(null, files);
-  else groups = <>
-    {!images && section(null, folders)}
-    {section(t('今天'), today)}
-    {section(today.length || !files.length ? t('昨天和更早') : null, earlier)}
-  </>;
+  // 文件夹和文件放在同一个列表里：文件夹在前，每行自己带时间，不再按日期分组。
+  else groups = section(null, [...(images ? [] : folders), ...files]);
 
   const empty = !pending && !files.length && (images || bySize || !folders.length) && !uploads.items.length && editing !== 'directory';
   const body = error ? <Blank inline error title={t('文件加载失败：{reason}', { reason: error.replace(/^Error: /, '') })} onRetry={reload} />

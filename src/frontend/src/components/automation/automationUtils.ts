@@ -10,6 +10,11 @@ export function channelConversationLabel(c: ChannelConversation): string {
   return `${head}${kind} · ${c.conversation_id}`;
 }
 
+/** 发送目标的取值：站内用 'inapp'，渠道会话用「渠道|会话」。 */
+export const channelKey = (c: Pick<ChannelConversation, 'channel_id' | 'conversation_id'>) => `${c.channel_id}|${c.conversation_id}`;
+export const channelTargetOptions = (channels: ChannelConversation[]) =>
+  [{ value: 'inapp', label: t('站内') }, ...channels.map(item => ({ value: channelKey(item), label: channelConversationLabel(item) }))];
+
 /** Labels for a single automation run's status. Kept here so they aren't redeclared across multiple components. */
 export const RUN_STATUS_LABEL: Record<AutomationRunStatus, string> = {
   pending: t('待执行'),

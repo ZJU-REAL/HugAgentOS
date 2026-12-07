@@ -135,7 +135,17 @@ export function subsFromPath(pathname: string = currentPath()): string[] {
  *  `/ability-center` 冲回）。面板与它的下级页必须并进一次跳转，这里把误用喊出来。 */
 let sameTickPath: string | null = null;
 
+/** 设置是浮在当前页面上的卡片：跳往设置面板的请求改为打开卡片，当前页面留在原处。
+ *  由 settingsDialogStore 注册，路由层不直接依赖 store。 */
+let settingsOpener: ((section?: string) => void) | null = null;
+export function setSettingsOpener(open: (section?: string) => void) { settingsOpener = open; }
+
 export function navigateTo(to: string, opts?: { replace?: boolean; state?: unknown }) {
+  const target = to.split(/[?#]/)[0] || '/';
+  if (settingsOpener && panelFromPath(target) === 'settings' && panelFromPath() !== 'settings') {
+    settingsOpener(subsFromPath(target)[0]);
+    return;
+  }
   const currentUrl = currentPath() + (typeof window === 'undefined' ? '' : window.location.search + window.location.hash);
   if (!router || (!opts?.state && (requestedPath ?? currentUrl) === to)) return;
   if (sameTickPath && sameTickPath !== to) {

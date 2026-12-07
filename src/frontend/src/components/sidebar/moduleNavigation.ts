@@ -24,7 +24,7 @@ export function secondaryModule(panel: PanelKey, more: readonly ModuleEntry[]) {
   return more.some(entry => entry.meta.targetPanel === panel);
 }
 
-const OWN_PAGES: readonly PanelKey[] = ['my_space', 'automation', 'ability_center', 'settings'];
+const OWN_PAGES: readonly PanelKey[] = ['my_space', 'automation', 'ability_center'];
 
 /** Modules with pages of their own list them; the others in 「更多」 list their siblings. */
 export const hasModulePages = (panel: PanelKey, more: readonly ModuleEntry[]) =>

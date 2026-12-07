@@ -78,8 +78,10 @@
 .jx-ruleList small{font-size:14px;color:var(--color-text-tertiary);}
 
 /* 设置里的列表：各列对齐，操作跟在最后一列后面，悬停才出现 */
-.jx-setList{margin:0 -12px;padding:0;list-style:none;}
-.jx-setList>li{display:flex;align-items:center;gap:14px;min-width:0;min-height:46px;padding:4px 12px;border-radius:10px;color:var(--color-text-tertiary);}
+/* 设置里的列表（团队成员、机器人、对话模式）：和 boxed 列表一样装进分组卡片 */
+.jx-setList{margin:0;padding:0;list-style:none;border:1px solid var(--color-border);border-radius:14px;overflow:clip;}
+.jx-setList>li{display:flex;align-items:center;gap:14px;min-width:0;min-height:52px;padding:6px 16px;color:var(--color-text-tertiary);}
+.jx-setList>li+li{border-top:1px solid var(--color-border);}
 .jx-setList>li>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-setList>li:not(.is-open):is(:hover,:focus-within){background:var(--color-fill-hover);}
 .jx-setList>li>.jx-setActions{display:inline-flex;align-items:center;gap:4px;overflow:visible;}
@@ -105,7 +107,7 @@
 .jx-keyList>li>.jx-keyName+span{flex:0 1 130px;}
 .jx-keyList>li>.jx-setRest{flex:0 0 124px;}
 .jx-keyList>li:is(:hover,:focus-within)>.jx-setRest{display:none;}
-.jx-keyList>li>.jx-setActions{margin-left:auto;}
+.jx-keyList>li>.jx-setActions{margin-left:auto;gap:12px;}
 .jx-keyEndpoints>h2{display:flex;align-items:center;margin:0;font-size:14px;line-height:28px;font-weight:500;}
 .jx-keyEndpoints>div{display:flex;align-items:center;gap:8px;min-height:36px;min-width:0;}
 .jx-keyEndpoints>div>span:first-child{flex:0 0 112px;color:var(--color-text-secondary);}
@@ -225,3 +227,55 @@
 .jx-fieldGrid>label{display:flex;flex-direction:column;gap:6px;min-width:0;}
 .jx-accountForm>label,.jx-accountServer{display:flex;flex-direction:column;gap:6px;min-width:0;}
 .jx-accountForm .ant-input.jx-accountPort{flex:0 0 72px;}
+
+/* 设置卡片：浮在当前页面上，左栏搜索和分组导航，右侧是当前这一页 */
+.jx-settingsDialog.ant-modal{max-width:calc(100vw - 48px);padding:0;}
+.jx-settingsDialog.ant-modal .ant-modal-container{padding:0;overflow:hidden;border-radius:var(--radius-md);}
+.jx-settingsDialog .ant-modal-close{top:14px;inset-inline-end:14px;z-index:1;}
+.jx-settingsDialog .ant-modal-body{height:min(760px,calc(100dvh - 64px));}
+.jx-settings{display:flex;height:100%;min-height:0;}
+.jx-settingsNav{flex:0 0 256px;display:flex;flex-direction:column;gap:12px;min-height:0;padding:16px 12px 0;background:var(--color-bg-layout);border-right:1px solid var(--color-border);box-sizing:border-box;}
+.jx-settingsSearch.ant-input-affix-wrapper{flex:none;gap:6px;height:34px;border-radius:17px;}
+.jx-settingsSearch svg{width:16px;height:16px;color:var(--color-text-tertiary);}
+.jx-settingsNavList{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:16px;}
+.jx-settingsNavGroup{display:flex;flex-direction:column;gap:2px;}
+.jx-settingsNavLabel{padding:0 10px 4px;font-size:12px;line-height:18px;color:var(--color-text-tertiary);}
+.jx-settingsNavItem{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 10px;border:0;border-radius:var(--radius-xs);background:transparent;color:var(--color-text);font:inherit;font-size:14px;text-align:left;cursor:pointer;transition:background-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-settingsNavItem>svg{flex:none;width:16px;height:16px;color:var(--color-text-secondary);}
+.jx-settingsNavItem>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-settingsNavItem:hover{background:var(--color-fill-hover);}
+.jx-settingsNavItem.is-active{background:var(--color-fill);font-weight:500;}
+.jx-settingsNavItem:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-settingsNavEmpty{margin:0;padding:8px 10px;color:var(--color-text-tertiary);}
+.jx-settingsAccount{flex:none;display:flex;align-items:center;gap:10px;margin:0 -12px;padding:12px 22px 14px;border-top:1px solid var(--color-border);}
+.jx-settingsAccount .jx-sideAvatar{width:32px;height:32px;font-size:14px;}
+.jx-settingsAccount>span:last-child{min-width:0;display:flex;flex-direction:column;}
+.jx-settingsAccount b,.jx-settingsAccount small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-settingsAccount b{font-weight:500;line-height:20px;}
+.jx-settingsAccount small{font-size:12px;line-height:18px;color:var(--color-text-tertiary);}
+/* 右侧滚动区；各页版心在这里收紧，标题让出右上角的关闭按钮 */
+.jx-settingsBody{flex:1;min-width:0;min-height:0;overflow-y:auto;}
+.jx-settingsBody .jx-page{--page-pad:28px 56px 40px 40px;--page-max:880px;}
+.jx-settingsBody .jx-page--set{--page-max:760px;}
+.jx-settingsBody .jx-page--full{--page-max:none;}
+.jx-settingsBody .jx-pageHead>h1{font-size:22px;line-height:30px;}
+
+/* 窄屏：铺满屏幕，左栏变成顶部一行可横向滚动的页签 */
+@media (max-width:720px){
+  .jx-settingsDialog.ant-modal{max-width:100vw;margin:0;top:0;}
+  .jx-settingsDialog.ant-modal .ant-modal-container{border-radius:0;}
+  .jx-settingsDialog .ant-modal-body{height:100dvh;}
+  .jx-settings{flex-direction:column;}
+  .jx-settingsNav{flex:none;padding:12px 56px 8px 12px;border-right:0;border-bottom:1px solid var(--color-border);}
+  .jx-settingsNavList{flex-direction:row;overflow-x:auto;overflow-y:hidden;gap:4px;}
+  .jx-settingsNavGroup{flex-direction:row;gap:4px;}
+  .jx-settingsNavLabel,.jx-settingsAccount{display:none;}
+  .jx-settingsNavItem{flex:none;width:auto;height:44px;}
+  .jx-settingsBody .jx-page{--page-pad:16px 12px 24px;}
+}
+.jx-keyCreate{gap:16px;padding-top:8px;}
+.jx-keyCreate .jx-setRowLabel{flex-basis:64px;}
+.jx-keyCreate .ant-select{width:100%;}
+.jx-keyGateway{gap:4px;}
+.jx-keyEndpoints>.jx-keyExample{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:8px;}
+.jx-keyCode{margin:0;padding:14px 16px;overflow:auto;border-radius:12px;background:var(--color-fill-hover);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:20px;white-space:pre;color:var(--color-text);}

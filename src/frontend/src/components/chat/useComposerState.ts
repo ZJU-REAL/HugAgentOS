@@ -51,6 +51,14 @@ export function useComposerState({
       projectOverviewId: projectOverviewId(chat),
     };
   }));
+  // The latest answer's top follow-up question, offered as ghost text in an empty composer
+  // (Tab takes it into the box, Enter sends it). Only once that answer has finished.
+  const suggestedFollowUp = useChatStore((s) => {
+    const messages = s.store.chats[chatId]?.messages;
+    const last = messages?.[messages.length - 1];
+    if (!last || last.role !== 'assistant' || last.isStreaming) return null;
+    return last.followUpQuestions?.find((q) => q.trim())?.trim() ?? null;
+  });
   // Plan / loop / workflow are modes of the main conversation; a compact (side) composer is plain chat.
   const planMode = !compact && isCurrentChat && currentPlanMode;
   const loopMode = !compact && isCurrentChat && currentLoopMode;
@@ -219,7 +227,7 @@ export function useComposerState({
     imageInputRef, mySpaceImportOpen, setMySpaceImportOpen, projectOpen, setProjectOpen,
     attachOpen, setAttachOpen, activeLocalMode, isDesktopShell, canCreateCloudProject,
     canCreateLocalProject, canInitProject, boundProjectId, boundProjectName,
-    onPickProject, isModeOn, onEnterMode, onCloseMode,
+    onPickProject, isModeOn, onEnterMode, onCloseMode, suggestedFollowUp,
   };
 }
 

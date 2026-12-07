@@ -21,10 +21,10 @@
 /* 模块栏 */
 .jx-moduleSidebar{box-sizing:border-box;display:flex;flex-direction:column;flex:1;min-width:0;padding:0 8px 8px;overflow:hidden;}
 .jx-moduleRail+.jx-moduleSidebar{padding-left:0;}
-.jx-moduleSidebarHeader{display:flex;align-items:center;gap:2px;flex:none;height:40px;padding:0 2px 0 8px;}
-.jx-moduleSidebarHeader strong{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-moduleSidebarHeader{display:flex;align-items:center;gap:2px;flex:none;height:44px;padding:0 2px 0 8px;}
+.jx-moduleSidebarHeader strong{flex:1;min-width:0;font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-sideBrand{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0;text-align:left;}
-.jx-sideBrand .jx-sideLogo{width:20px;height:20px;}
+.jx-sideBrand .jx-sideLogo{width:22px;height:22px;}
 .jx-sider .jx-sideAction,.jx-classicModuleShell .jx-sideAction{/* layout-ok: single icon button */display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border-radius:7px;color:var(--color-text-secondary);}
 :is(.jx-sideAction,.jx-rowAction):hover{background:var(--color-fill);}
 
@@ -57,6 +57,8 @@
 /* 对话与项目 */
 .jx-historyItem,.jx-projectRow{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;margin-bottom:2px;padding:0 8px;border-radius:8px;font-size:14px;line-height:20px;color:var(--color-text);overflow:hidden;cursor:pointer;}
 .jx-projectChatList .jx-historyItem{padding-left:34px;}
+.jx-historyAgent{display:inline-flex;flex:none;margin-right:-2px;color:var(--color-text-tertiary);}
+.jx-historyAgent>svg.lucide{width:14px;height:14px;}
 .jx-historyTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-historyEnd{display:inline-flex;flex:none;max-width:40%;font-size:12px;line-height:18px;color:var(--color-text-tertiary);overflow:hidden;white-space:nowrap;}
 .jx-historyEnd>svg.lucide{width:14px;height:14px;}

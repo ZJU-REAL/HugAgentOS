@@ -68,7 +68,7 @@ function Memories({ learning }: { learning: boolean }) {
           {learning && <Suggestions />}
           {!memoryEnabled && memoryServiceAvailable && <div className="jx-memNote">{t('长期保留未开启')}<Button size="small" onClick={() => void toggleMemory(true)}>{t('长期保留')}</Button></div>}
           {text && !found.length ? <Blank title={t('未找到“{query}”', { query })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
-            : <FactsList items={found} onRemove={removeMemory} onEdited={() => void loadMemories()} />}
+            : <FactsList query={text} items={found} onRemove={removeMemory} onEdited={() => void loadMemories()} />}
         </div>
         {entries.length > 0 && <aside className="jx-memAbout" aria-label={t('关于你')}>
           <header><h2>{t('关于你')}</h2><Button type="text" size="small" aria-label={t('展开关于你')} onClick={() => setView('profile')}><span>{t('展开')}</span><ChevronRight /></Button></header>

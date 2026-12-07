@@ -41,7 +41,7 @@ export default function ProjectMemoryPane({ project }: { project: ProjectDetail 
     <label>{t('在对话中使用')}<Switch size="small" checked={reading} disabled={!canEdit} loading={saving === 'memory_enabled'} onChange={on => void change({ memory_enabled: on })} /></label>
     <label>{t('自动记录新记忆')}<Switch size="small" checked={writing} disabled={!canEdit} loading={saving === 'memory_write_enabled'} onChange={on => void change({ memory_write_enabled: on })} /></label>
   </div></Tooltip>;
-  let body = <FactsList items={shown} onRemove={remove} onEdited={() => void reload()} emptyText={word ? t('未找到相关记忆') : t('暂无项目记忆')} />;
+  let body = <FactsList query={word} items={shown} onRemove={remove} onEdited={() => void reload()} emptyText={word ? t('未找到相关记忆') : t('暂无项目记忆')} />;
   if (!reading) body = <Blank title={t('项目记忆已关闭')} action={canEdit && <Button loading={!!saving} onClick={() => void change({ memory_enabled: true })}>{t('打开')}</Button>} />;
   else if (error) body = <Blank error title={t('记忆加载失败')} detail={error} onRetry={() => void reload()} />;
   else if (!items) body = <SkeletonLines rows={4} />;

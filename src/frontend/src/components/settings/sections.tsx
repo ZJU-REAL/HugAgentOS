@@ -7,7 +7,37 @@ import { useAuthStore, useEditionStore } from '../../stores';
 
 export interface SettingsSection { id: string; label: string; icon: ReactElement }
 
-// 侧栏和设置页都要这份清单，同一个账号只探测一次
+// 合并前的页名：收藏和旧链接仍然能打开对应的内容
+const MERGED: Record<string, string> = { session: 'profile', password: 'profile', evolution: 'memory', ontology: 'enabled' };
+export function canonicalSettingsSection(id: string): string {
+  return MERGED[id] ?? id;
+}
+
+/** 设置卡片左栏的分组；版本专属页（团队、提示词）放进「账号与接入」。 */
+export type SettingsGroup = 'personal' | 'access' | 'system';
+const GROUP_OF: Record<string, SettingsGroup> = {
+  profile: 'personal', memory: 'personal', chatmodes: 'personal', enabled: 'personal',
+  sysmodel: 'system', sysservice: 'system', mylogs: 'system',
+};
+export function settingsGroupOf(id: string): SettingsGroup {
+  return GROUP_OF[id] ?? 'access';
+}
+export function settingsGroupLabel(group: SettingsGroup): string {
+  return group === 'personal' ? t('个人') : group === 'system' ? t('系统') : t('账号与接入');
+}
+
+/** 搜索设置时，除了页名还能按页里的设置项找到它。 */
+export function settingsKeywords(id: string): string[] {
+  switch (id) {
+    case 'profile': return [t('外观'), t('侧边栏'), t('语言'), t('头像'), t('用户名'), t('密码'), t('退出登录')];
+    case 'memory': return [t('学习设置'), t('关于你')];
+    case 'apikey': return [t('API 密钥')];
+    case 'sysmodel': return [t('模型')];
+    default: return [];
+  }
+}
+
+// 每次打开设置卡片都要这份清单，同一个账号只探测一次
 const accessProbes = new Map<string, Promise<boolean>>();
 function probeSystemAccess(userId: string): Promise<boolean> {
   let probe = accessProbes.get(userId);
@@ -34,12 +64,8 @@ function useSystemAccess(): boolean | undefined {
   return probed && probed.userId === userId ? probed.allowed : undefined;
 }
 
-/** 当前账号能打开的设置页，顺序就是侧栏里的顺序。地址是 `/settings/<id>`。 */
-export function useSettingsSections(): SettingsSection[] {
-  return useSettingsAccess().sections;
-}
-
-/** 设置页自己用：权限还没探测完时不急着把地址改掉。 */
+/** 当前账号能打开的设置页，顺序就是设置卡片左栏里的顺序。`ready` 为假时权限还在探测，
+ *  模型、外部服务这些页可能稍后才出现。 */
 export function useSettingsAccess(): { sections: SettingsSection[]; ready: boolean } {
   const user = useAuthStore(s => s.authUser);
   const isCE = useEditionStore(s => s.loaded && s.edition === 'ce');

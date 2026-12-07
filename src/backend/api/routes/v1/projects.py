@@ -274,10 +274,23 @@ def update_instructions(
 
 @router.get("/{project_id}/files", summary="项目文件列表（递归挂钩文件夹子树）")
 def list_project_files(
+    folder: str = Query("", description="分页时：列出这个文件夹（相对项目根）里直接的文件和子文件夹"),
+    q: Optional[str] = Query(None, max_length=200, description="分页时：按路径搜索全部文件夹里的文件"),
+    offset: int = Query(0, ge=0),
+    limit: Optional[int] = Query(None, ge=1, le=500, description="给出时分页返回；不给时返回全部文件"),
     access: ProjectAccess = Depends(require_project_access("view")),
     db: Session = Depends(get_db),
 ):
-    """列出项目文件。本地项目遍历本机真实文件夹；云端项目遍历挂钩文件夹子树。"""
+    """列出项目文件。本地项目遍历本机真实文件夹；云端项目遍历挂钩文件夹子树。
+
+    给出 ``limit`` 时只返回一页（见 ``page_project_files``），资料栏边滚动边加载；
+    不给时保持原来的全量列表。
+    """
+    from core.projects.files import page_project_files
+
+    def paged(items: list[dict], extra: dict) -> dict:
+        return {**page_project_files(items, folder=folder, query=q, offset=offset, limit=limit), **extra}
+
     if access.project.kind == "local":
         from core.sandbox.workspace.mounts import list_local_files
 
@@ -305,18 +318,18 @@ def list_project_files(
                     "created_at": f.get("mtime"),
                 }
             )
-        return success_response(
-            data={"items": items, "total": len(items), "local_path": local.get("path")}
-        )
+        return success_response(data=paged(items, {"local_path": local.get("path")}))
     pf_svc = ProjectFileService(db)
-    items = pf_svc.list_files(access.project)
+    listing = pf_svc.list_files(access.project)
+    # One walk of the folder serves both the listing and the capacity figure.
     return success_response(
-        data={
-            "items": items,
-            "total": len(items),
-            "capacity_used": pf_svc.capacity_used(access.project),
-            "capacity_limit": pf_svc.capacity_limit(),
-        }
+        data=paged(
+            listing.items,
+            {
+                "capacity_used": pf_svc.capacity_used(access.project, listing.items),
+                "capacity_limit": pf_svc.capacity_limit(),
+            },
+        )
     )
 
 

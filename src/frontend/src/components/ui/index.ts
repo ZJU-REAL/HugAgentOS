@@ -9,3 +9,4 @@ export * from './BrandLogo';
 export * from './ListSkeleton';
 export * from './confirmDanger';
 export * from './modelBrand';
+export * from './Tile';

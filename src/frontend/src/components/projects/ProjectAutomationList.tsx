@@ -35,7 +35,7 @@ export default function ProjectAutomationList({ project, automations }: { projec
   return <>
     {error && <Blank error title={error} onRetry={() => void reload()} />}
     {!entries.length && !error && <Blank title={t('该项目暂无定时任务')} />}
-    <List cols className="jx-projectTasks">{entries.map(({ task, latest, error: failure }) => {
+    <List cols boxed className="jx-projectTasks">{entries.map(({ task, latest, error: failure }) => {
       const running = !!latest && isRunActive(latest);
       const failed = !!failure || latest?.status === 'failed';
       const text = failure || (running ? t('执行中') : latest ? latest.error_message || latest.result_summary || t('已执行')

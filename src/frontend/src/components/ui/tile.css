@@ -1,0 +1,14 @@
+/* 入口卡片：应用中心、实验室共用。左边图标块，右边名称和一两行说明 */
+.jx-tileGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;}
+.jx-tile{display:flex;align-items:flex-start;gap:14px;min-width:0;min-height:96px;box-sizing:border-box;padding:16px;border:1px solid var(--color-border);border-radius:14px;background:var(--color-bg-container);color:var(--color-text);font:inherit;text-align:left;cursor:pointer;transition:border-color var(--motion-duration-fast) var(--motion-ease-standard),background-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-tile:hover{border-color:var(--color-control);background:var(--color-fill-hover);}
+.jx-tile:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-tile-icon{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;width:44px;height:44px;border-radius:12px;background:var(--color-fill);color:var(--color-text-secondary);}
+.jx-tile .jx-tile-icon>svg.lucide{width:22px;height:22px;}
+/* 图片图标自带留白，给大一号 */
+.jx-tile-icon>img{width:30px;height:30px;}
+.jx-tile-icon>b{position:absolute;top:-6px;right:-6px;min-width:18px;box-sizing:border-box;padding:0 5px;border-radius:9px;background:var(--color-primary);color:var(--color-text-white);font-size:12px;line-height:18px;font-weight:400;text-align:center;}
+.jx-tile-body{display:flex;flex:1;flex-direction:column;gap:4px;min-width:0;padding-top:1px;}
+.jx-tile-title{overflow:hidden;font-size:15px;line-height:22px;font-weight:500;text-overflow:ellipsis;white-space:nowrap;}
+.jx-tile-desc{display:-webkit-box;overflow:hidden;color:var(--color-text-secondary);font-size:13px;line-height:20px;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+.jx-tile-meta{overflow:hidden;color:var(--color-text-tertiary);font-size:12px;line-height:18px;text-overflow:ellipsis;white-space:nowrap;}

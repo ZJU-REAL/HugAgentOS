@@ -11,6 +11,44 @@ class ProjectFileListing(NamedTuple):
     total: int
 
 
+def page_project_files(items, *, folder="", query=None, offset=0, limit=100):
+    """One page of a project's file inventory, for a list that loads as it scrolls.
+
+    ``limit=None`` keeps the old unpaged answer: every file and the total.
+
+    Without ``query`` the page holds the files directly inside ``folder`` and, on the
+    first page, its direct subfolders with how many files each holds in total; a
+    folder's contents are asked for when it is opened. With ``query`` the page holds
+    every file whose path contains it, from all folders, and no folders.
+    """
+    if limit is None:
+        return {"items": items, "total": len(items)}
+    folder = folder.strip("/")
+    query = (query or "").strip()
+    folders = []
+    if query:
+        needle = query.lower()
+        matches = [item for item in items if needle in item["name"].lower()]
+    else:
+        matches = [item for item in items if (item.get("folder_path") or "") == folder]
+        if offset == 0:
+            prefix = folder + "/" if folder else ""
+            counts = {}
+            for item in items:
+                parent = item.get("folder_path") or ""
+                if parent == folder or not parent.startswith(prefix):
+                    continue
+                child = parent[len(prefix):].split("/", 1)[0]
+                counts[child] = counts.get(child, 0) + 1
+            folders = [{"path": prefix + name, "name": name, "file_count": count}
+                       for name, count in sorted(counts.items())]
+    end = offset + limit
+    return {
+        "items": matches[offset:end], "total": len(matches), "folders": folders,
+        "next_offset": end if end < len(matches) else None, "file_count": len(items),
+    }
+
+
 class ProjectFileService:
     def __init__(self, db):
         self.db = db
@@ -24,8 +62,10 @@ class ProjectFileService:
         items = project_entries(self.db, project, get_storage())
         return ProjectFileListing(items if limit is None else items[:limit], len(items))
 
-    def capacity_used(self, project):
-        return sum(item["size_bytes"] for item in self.list_files(project).items)
+    def capacity_used(self, project, items=None):
+        if items is None:
+            items = self.list_files(project).items
+        return sum(item["size_bytes"] for item in items)
 
     @staticmethod
     def capacity_limit():

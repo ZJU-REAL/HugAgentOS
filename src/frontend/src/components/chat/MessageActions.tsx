@@ -170,6 +170,8 @@ export function MessageActions({ m, messageIndex, currentChatId, exportChatRecor
   }
 
   return <>
+    {/* 评价卡紧贴回答正文，耗时和操作按钮排在它下面 */}
+    {showEvaluationCard && m.messageId && <EvaluationCard chatId={currentChatId} messageId={m.messageId} />}
     {!m.isStreaming && !isEditing && <div className={`jx-msgActions${m.role === 'user' ? ' user' : ''}${isDisliking ? ' is-open' : ''}`}>
       {duration && <span className="jx-msgDuration" title={duration.exact}>{duration.label}</span>}
       {m.role === 'user' && <span className="jx-msgTime" title={formatMsgTime(m.ts, true)}>{formatMsgTime(m.ts)}</span>}
@@ -199,6 +201,5 @@ export function MessageActions({ m, messageIndex, currentChatId, exportChatRecor
       <Button type="primary" onClick={() => closeDislike(dislikeComment)}>{t('提交')}</Button>
     </div>}
 
-    {showEvaluationCard && m.messageId && <EvaluationCard chatId={currentChatId} messageId={m.messageId} />}
   </>;
 }

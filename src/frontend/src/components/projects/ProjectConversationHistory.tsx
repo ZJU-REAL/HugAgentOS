@@ -8,7 +8,7 @@ import { useAutomationChatStore } from '../../stores/automationChatStore';
 import { useShallow } from 'zustand/react/shallow';
 import { isLocalDraftChat, useChatStore } from '../../stores/chatStore';
 import { mergeProjectHistory } from '../../stores/projectHistory';
-import { useTaskNotificationStore } from '../../stores/taskNotificationStore';
+import { unreadResult, useTaskNotificationStore } from '../../stores/taskNotificationStore';
 import type { ChatItem, ProjectDetail } from '../../types';
 import { deleteConversation } from '../../utils/conversationDeletion';
 import { formatDayLabel } from '../../utils/listTime';
@@ -57,7 +57,7 @@ function ConversationRow({ project, chat }: { project: ProjectDetail; chat: Chat
     actions={<><Button size="small" onClick={() => openChat(chat.id)}>{t('打开')}</Button>{menu.length > 0 && <MoreMenu items={menu} />}</>} />;
 }
 
-/** 项目概览里输入框下面的部分：等用户回答的对话、全部对话和定时任务。 */
+/** 项目概览里输入框下面的部分：有未读结果的对话、全部对话和定时任务。 */
 export default function ProjectConversationHistory({ project }: { project: ProjectDetail }) {
   const projectId = project.project_id;
   const userId = useAuthStore(s => s.authUser?.user_id);
@@ -92,13 +92,13 @@ export default function ProjectConversationHistory({ project }: { project: Proje
     return () => { generation.current += 1; };
   }, [reload, userId]);
   const items = chats.filter(item => scope === 'all' || (scope === 'mine') === (item.isOwner !== false));
-  const waiting = chats.filter(item => notices['chat:' + item.id]?.status === 'waiting');
+  const unread = chats.filter(item => unreadResult(notices['chat:' + item.id]));
   const tasks = automations.entries.length;
   // 新项目什么都还没有时，只留输入框。
   if ((!loading || !project.chat_count) && !error && !chats.length && !tasks && !automations.error && scope === 'all') return null;
   const chatsView = view === 'chats';
   return <section className="jx-projectActivity" aria-label={t('本项目对话历史')}>
-    {chatsView && waiting.map(chat => <AskCard key={chat.id} title={t('“{name}”等待回复', { name: chat.title || t('无标题') })}
+    {chatsView && unread.map(chat => <AskCard key={chat.id} title={t('“{name}”有新结果', { name: chat.title || t('无标题') })}
       actions={<Button type="primary" onClick={() => openChat(chat.id)}>{t('查看')}</Button>} />)}
     <header className="jx-projectActivity-head">
       <Segmented value={view} onChange={setView} options={[
@@ -112,7 +112,7 @@ export default function ProjectConversationHistory({ project }: { project: Proje
     {!chatsView ? <ProjectAutomationList project={project} automations={automations} /> : <>
       {error && <Blank error title={t('项目对话历史加载失败')} detail={error} onRetry={() => void reload()} />}
       {loading && !items.length ? <SkeletonLines rows={4} /> : !items.length && !error && <Blank title={t('暂无对话')} />}
-      <List>{items.slice(0, limit).map(item => <ConversationRow key={item.id} project={project} chat={item} />)}</List>
+      <List boxed>{items.slice(0, limit).map(item => <ConversationRow key={item.id} project={project} chat={item} />)}</List>
       {items.length > limit && <Button type="text" size="small" onClick={() => setLimit(value => value + 20)}>{t('更多')}</Button>}
     </>}
   </section>;

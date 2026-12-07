@@ -6,7 +6,7 @@ import { t } from '../../i18n';
 import { useAutomationStore } from '../../stores/automationStore';
 import type { AutomationTask } from '../../types';
 import { APP_TIMEZONE, formatDateKey, formatShortDateTime } from '../../utils/date';
-import { channelConversationLabel, formatTimezone } from './automationUtils';
+import { channelKey, channelTargetOptions, formatTimezone } from './automationUtils';
 import { ScheduleSelector } from './ScheduleSelector';
 import { isOnceScheduleExpired } from './scheduleTime';
 
@@ -15,7 +15,7 @@ const draftOf = (task: AutomationTask) => ({
   prompt: task.prompt || '',
   description: task.description || '',
   schedule: { schedule_type: task.schedule_type || 'recurring', cron_expression: task.cron_expression },
-  target: task.channel_id && task.conversation_id ? `${task.channel_id}|${task.conversation_id}` : 'inapp',
+  target: task.channel_id && task.conversation_id ? channelKey({ channel_id: task.channel_id, conversation_id: task.conversation_id }) : 'inapp',
 });
 
 /** 任务设置直接在原地改，有改动才出现保存。 */
@@ -43,8 +43,7 @@ export function AutomationTaskSettings({ task, onSaved, onDelete }: { task: Auto
       message.success(t('已保存'));
     } catch (error) { message.error((error as Error)?.message || t('保存失败')); } finally { setSaving(false); }
   };
-  const known = channels.map(item => ({ value: `${item.channel_id}|${item.conversation_id}`, label: channelConversationLabel(item) }));
-  const targets = [{ value: 'inapp', label: t('站内') }, ...known];
+  const targets = channelTargetOptions(channels);
   if (!targets.some(item => item.value === draft.target)) targets.push({ value: draft.target, label: `${t('渠道会话')} ${task.conversation_id}` });
   const field = (label: string, value: React.ReactNode) => <div className="jx-taskSettings-row"><span>{label}</span><div>{value}</div></div>;
   return <div className="jx-taskSettings">

@@ -1,4 +1,4 @@
-import { ArrowUpDown, Download, Ellipsis, Pencil, Pin, PinOff, Star, StarOff, Trash2 } from 'lucide-react';
+import { ArrowUpDown, Bot, Download, Ellipsis, Pencil, Pin, PinOff, Star, StarOff, Trash2 } from 'lucide-react';
 import { Dropdown, Input, message } from 'antd';
 import { motion } from 'motion/react';
 import { memo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent } from 'react';
@@ -34,7 +34,8 @@ function RowEnd({ item, status }: { item: ChatItem; status: ChatStatus }) {
   if (needsAttention(status)) return <TaskStatusDot {...status} />;
   if (item.pinned) return <span className="jx-historyEnd" role="img" aria-label={t('已置顶')}><Pin /></span>;
   if (evaluation && pending) return <span className="jx-historyEnd" title={t('有回答待评价，打开对话即可评价')}>{t('待评价')}</span>;
-  const source = item.agentName || (item.personalAgentTask ? <AgentSource /> : item.planChat ? t('计划') : null);
+  // Agent chats are marked by an icon before the title, not a name here.
+  const source = item.agentName ? null : item.personalAgentTask ? <AgentSource /> : item.planChat ? t('计划') : null;
   return source ? <span className="jx-historyEnd">{source}</span> : null;
 }
 
@@ -157,6 +158,7 @@ export const ChatSidebarItem = memo(function ChatSidebarItem({ item, groupItems,
         <button type="button" className="jx-removalBtn is-primary" disabled={removal === 'busy'} onClick={() => void remove()}>{removal === 'failed' ? t('重试') : t('删除')}</button>
         <button type="button" className="jx-removalBtn" disabled={removal === 'busy'} onClick={() => setRemoval('none')}>{t('取消')}</button>
       </div> : <>
+        {item.agentName && <span className="jx-historyAgent" role="img" aria-label={item.agentName} title={item.agentName}><Bot /></span>}
         <span className="jx-historyTitle" onDoubleClick={e => { e.stopPropagation(); actions.onStartRename(item); }}>
           {conversationTitle(item.title) || t('对话')}
         </span>

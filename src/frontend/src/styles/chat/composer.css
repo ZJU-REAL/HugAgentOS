@@ -178,7 +178,7 @@ svg.lucide.jx-modelEffortCompactIcon{display:none;}
 .jx-addMenu-root{width:230px;}
 .jx-addMenu-sub{width:200px;}
 .jx-projectMenu{width:260px;}
-.jx-projectMenu>.jx-menuScroll{max-height:min(70dvh,520px);}
+.jx-projectMenu>.jx-menuScroll{max-height:min(36dvh,300px);}
 .jx-projectMenu .jx-menuItem[aria-checked="true"]{background:var(--color-fill-hover);}
 .jx-projectMenu .jx-menuItem:disabled,.jx-projectMenu .jx-menuItem:disabled>svg{color:var(--color-text-tertiary);}
 .jx-menuGroup--icon{display:flex;align-items:center;gap:6px;}
