@@ -1,6 +1,6 @@
 # Workbench SDK
 
-Private browser SDK 1.0.0 for Workbench protocol 1.0.0 and plugin UI v3.
+Private browser SDK 1.1.0 for Workbench protocol 1.0.0 and plugin UI v3.
 The package is private / UNLICENSED. Public npm publication requires separate authorization.
 The SDK exposes no host source, React store, credentials, shell or native desktop API.
 
@@ -10,7 +10,7 @@ Use the SDK tarball supplied by your administrator. This package has no runtime 
 Node 20 or later is required for developer tools. The page runs in a browser.
 
 ```sh
-npm install --ignore-scripts --offline /artifacts/hugagent-workbench-sdk-1.0.0.tgz
+npm install --ignore-scripts --offline /artifacts/hugagent-workbench-sdk-1.1.0.tgz
 ```
 
 Bundle the SDK into your own web assets. Do not load it from a CDN.
@@ -24,7 +24,7 @@ An offline build needs that compiler and its platform binary in the npm cache.
 A missing cache must fail. Provision build tools through your approved process.
 
 ```sh
-npm install --ignore-scripts --offline /artifacts/hugagent-workbench-sdk-1.0.0.tgz
+npm install --ignore-scripts --offline /artifacts/hugagent-workbench-sdk-1.1.0.tgz
 npm run build
 npm run validate
 npm run preview
@@ -65,7 +65,7 @@ Set `WB21_CONSUMER_ROOT` to select a protected scratch directory.
 
 # Workbench SDK
 
-Private browser SDK, version 1.0.0. Bundle it into plugin web assets. It exposes no credentials, host stores, React dependency, or native API.
+Private browser SDK, version 1.1.0. Bundle it into plugin web assets. It exposes no credentials, host stores, React dependency, or native API.
 
 Call `await connect({requiredCapabilities: ['data.query']})` from a UI v3 workspace. The connection includes host identity, theme, locale, update subscriptions, and disposal. Required capabilities must be available before readiness. The host separately checks requested, approved, and effective grants for every privileged request.
 

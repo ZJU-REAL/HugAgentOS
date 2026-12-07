@@ -9,7 +9,7 @@ const run=(args,cwd=root)=>{const r=spawnSync('npm',args,{cwd,encoding:'utf8'});
 const pack=JSON.parse(run(['pack','--json','--pack-destination',consumer]))[0];
 writeFileSync(join(consumer,'package.json'),JSON.stringify({private:true,type:'module'}));
 run(['install','--ignore-scripts','--offline',join(consumer,pack.filename)],consumer);
-writeFileSync(join(consumer,'probe.mjs'),"import {connect,SDK_VERSION} from '@hugagent/workbench-sdk'; if(typeof connect!=='function'||SDK_VERSION!=='1.0.0') throw Error('bad exports');");
+writeFileSync(join(consumer,'probe.mjs'),"import {connect,SDK_VERSION} from '@hugagent/workbench-sdk'; if(typeof connect!=='function'||SDK_VERSION!=='1.1.0') throw Error('bad exports');");
 const r=spawnSync(process.execPath,['probe.mjs'],{cwd:consumer,encoding:'utf8'});
 assert.equal(r.status,0,r.stderr);
 writeFileSync(join(consumer,'probe.ts'),"import {connect,type HostInfo,type FileReference} from '@hugagent/workbench-sdk'; async function probe(){const c=await connect(); const info=await c.request<HostInfo>('host.info'); const file:FileReference|null=await c.pickFile({accept:'.txt'}); await c.query('files',{limit:1}); if(file)await c.saveFile({fileId:file.fileId}); await c.composeChat({text:'draft'}); await c.openApplication({applicationKey:'builtin:chat'}); c.dispose(); return info.context.installId;} void probe;");

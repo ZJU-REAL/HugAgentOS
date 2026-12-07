@@ -46,7 +46,10 @@ export function validateSources(root) {
   }
   validateLock(root, 'src/frontend');
   const host = json(root, 'packages/workbench-protocol/schemas/host.json');
-  if (host.protocolVersion !== result['workbench-protocol'].version || host.uiVersion !== 3)
+  // The package may release additive entries (1.1.0) while the wire protocol stays
+  // 1.0.0; both must share the major version the host speaks.
+  const major = value => /^(\d+)\.\d+\.\d+$/.exec(value || '')?.[1];
+  if (major(host.protocolVersion) !== '1' || major(result['workbench-protocol'].version) !== '1' || host.uiVersion !== 3)
     fail('workbench_version_mismatch', 'host schema and protocol package must declare protocol 1.x / UI v3');
   const sdk = result['workbench-sdk'];
   if (sdk.devDependencies?.['@hugagent/workbench-protocol'] !== 'file:../workbench-protocol')

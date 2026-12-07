@@ -2,6 +2,7 @@
 
 | SDK | Workbench protocol | Plugin UI | Use |
 | --- | --- | --- | --- |
+| 1.1.0 | 1.0.0 (package 1.1.0) | v3 workspace | Independent application pages |
 | 1.0.0 | 1.0.0 | v3 workspace | Independent application pages |
 | Existing plugin bridge | Existing contract | v1 / v2 | Existing canvas and tool-result pages |
 

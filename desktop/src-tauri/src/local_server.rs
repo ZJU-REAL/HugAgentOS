@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, RwLock};
@@ -76,6 +76,11 @@ pub struct LocalServerManager {
     /// Bumped on every status/log change; the shell pages and the SPA subscribe
     /// instead of polling.
     status_version: watch::Sender<u64>,
+    /// Bumped each time this process's own status goes not-ready → ready, i.e.
+    /// once per successful (re)start of the local backend. Unlike
+    /// `status_version` it does not move on log lines or bridge-state changes,
+    /// so consumers can tell an actual restart from unrelated UI updates.
+    ready_generation: AtomicU64,
     child: Mutex<Option<ManagedProcess>>,
     install_running: AtomicBool,
     shutting_down: Arc<AtomicBool>,
@@ -118,6 +123,7 @@ impl LocalServerManager {
             http,
             status: RwLock::new(initial_status),
             status_version: watch::channel(0).0,
+            ready_generation: AtomicU64::new(0),
             child: Mutex::new(None),
             install_running: AtomicBool::new(false),
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -137,6 +143,12 @@ impl LocalServerManager {
     /// Something observable changed (status, logs, bridge state): wake subscribers.
     pub fn notify_changed(&self) {
         self.status_version.send_modify(|version| *version += 1);
+    }
+
+    /// How many times this process has seen the local backend become ready. A
+    /// change means the backend (re)started and lost its memory-only state.
+    pub fn ready_generation(&self) -> u64 {
+        self.ready_generation.load(Ordering::SeqCst)
     }
 
     /// 设置桥接秘密（进程内只设一次；重复设置忽略）。须在首次 start 之前调用。
@@ -244,7 +256,12 @@ impl LocalServerManager {
         if phase == "ready" {
             status.installed = true;
         }
+        let was_ready = status.ready;
         status.ready = phase == "ready";
+        // A not-ready → ready transition: the backend just finished (re)starting.
+        if !was_ready && status.ready {
+            self.ready_generation.fetch_add(1, Ordering::SeqCst);
+        }
         drop(status);
         self.notify_changed();
     }

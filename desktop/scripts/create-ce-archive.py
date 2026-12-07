@@ -30,8 +30,15 @@ def validate_workbench_payload(source: Path) -> None:
         package = source / "packages" / name
         metadata = json.loads((package / "package.json").read_text())
         record = diagnostic.get("packages", {}).get(name, {})
-        version = diagnostic.get("protocolVersion" if name.endswith("protocol") else "sdkVersion")
-        if metadata.get("version") != version or record.get("version") != version:
+        version = metadata.get("version")
+        if record.get("version") != version:
+            raise ValueError(f"workbench package version mismatch: {name}")
+        if name.endswith("protocol"):
+            # The package may release additive entries (1.1.0) over wire protocol 1.0.0.
+            wire = str(diagnostic.get("protocolVersion") or "")
+            if wire.split(".")[0] != str(version or "").split(".")[0]:
+                raise ValueError(f"workbench package version mismatch: {name}")
+        elif diagnostic.get("sdkVersion") != version:
             raise ValueError(f"workbench package version mismatch: {name}")
         artifacts = record.get("artifacts", {})
         required = {"LICENSE", "package-lock.json", "dist/index.js", "dist/index.d.ts"}

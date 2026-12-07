@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
+- Validate JSON message bounds with the shared `@hugagent/workbench-protocol/message-bounds` entry, the same check the host runs. Limits are unchanged.
 - Add bundled declaration validation and loopback permission preview tools.
 - Add an independently built workspace example with child navigation and data/file requests.
 - Add API, error handling and version compatibility documentation.
-- Keep SDK 1.0.0 wire behavior unchanged. Preview fixtures are not production authorization.
+- Keep the 1.0.0 wire behavior unchanged. Preview fixtures are not production authorization.
 
 ## 1.0.0
 
