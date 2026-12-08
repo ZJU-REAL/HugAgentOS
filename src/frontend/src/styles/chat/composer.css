@@ -179,10 +179,9 @@ svg.lucide.jx-modelEffortCompactIcon{display:none;}
 .jx-addMenu-sub{width:200px;}
 .jx-projectMenu{width:260px;}
 .jx-projectMenu>.jx-menuScroll{max-height:min(36dvh,300px);}
-.jx-projectMenu .jx-menuItem[aria-checked="true"]{background:var(--color-fill-hover);}
-.jx-projectMenu .jx-menuItem:disabled,.jx-projectMenu .jx-menuItem:disabled>svg{color:var(--color-text-tertiary);}
-.jx-menuGroup--icon{display:flex;align-items:center;gap:6px;}
-.jx-menuGroup--icon>svg.lucide{width:14px;height:14px;}
+.jx-locationMenu{width:220px;}
+:is(.jx-projectMenu,.jx-locationMenu) .jx-menuItem[aria-checked="true"]{background:var(--color-fill-hover);}
+:is(.jx-projectMenu,.jx-locationMenu) .jx-menuItem:disabled,:is(.jx-projectMenu,.jx-locationMenu) .jx-menuItem:disabled>svg{color:var(--color-text-tertiary);}
 .jx-modelMenu{width:100%;}
 .jx-modelMenu>.jx-menuScroll{max-height:none;}
 .jx-effortSeg{display:flex;flex-wrap:wrap;margin:2px 5px 4px;padding:1px;border:1px solid var(--color-border);border-radius:16px;}

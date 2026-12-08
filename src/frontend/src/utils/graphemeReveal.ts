@@ -17,12 +17,25 @@ function sharedPrefix(a: string, b: string): number {
  * after a DOM mutation forces a synchronous style + layout of the whole
  * document, so callers read it once, before they mutate anything, and test
  * nodes against the returned ranges (intersectsNode needs no layout).
+ *
+ * The answer is kept until the current task ends: a commit that patches many
+ * bodies (opening a chat, a grammar arriving) would otherwise force one full
+ * layout per body, because each read follows the previous body's mutations.
+ * The user cannot change the selection mid-task, and the returned ranges are
+ * live, so they still track the nodes they cover.
  */
+let selectionRead: { doc: Document; ranges: Range[] | null } | null = null;
+
 function selectedRanges(doc: Document): Range[] | null {
+  if (selectionRead?.doc === doc) return selectionRead.ranges;
   const selection = doc.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-  const ranges: Range[] = [];
-  for (let i = 0; i < selection.rangeCount; i += 1) ranges.push(selection.getRangeAt(i));
+  let ranges: Range[] | null = null;
+  if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+    ranges = [];
+    for (let i = 0; i < selection.rangeCount; i += 1) ranges.push(selection.getRangeAt(i));
+  }
+  selectionRead = { doc, ranges };
+  queueMicrotask(() => { selectionRead = null; });
   return ranges;
 }
 

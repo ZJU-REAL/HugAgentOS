@@ -37,6 +37,17 @@ pub fn local_server_base() -> String {
     format!("http://127.0.0.1:{LOCAL_SERVER_PORT}")
 }
 const MAX_LOG_LINES: usize = 80;
+/// A busy backend (capability sync, a long tool call) can answer `/health` late;
+/// that is not an outage.
+const HEALTH_PROBE_TIMEOUT_SECS: u64 = 5;
+/// Consecutive failed probes before a still-running backend is reported offline.
+/// One miss used to disable local chat and re-push the bridge identity.
+const HEALTH_FAILURES_BEFORE_OFFLINE: u32 = 3;
+/// The monitor wakes this often to notice a process exit (a cheap `try_wait`).
+const HEALTH_TICK_SECS: u64 = 5;
+/// While healthy, `/health` is probed this often (hung-but-alive backends);
+/// after a miss it drops back to every tick until it recovers or goes offline.
+const HEALTH_IDLE_PROBE_SECS: u64 = 30;
 #[derive(Clone, Debug, Serialize)]
 pub struct LocalServerStatus {
     pub phase: String,
@@ -81,6 +92,10 @@ pub struct LocalServerManager {
     /// `status_version` it does not move on log lines or bridge-state changes,
     /// so consumers can tell an actual restart from unrelated UI updates.
     ready_generation: AtomicU64,
+    /// PID of the child that the current `ready_generation` belongs to. A health
+    /// check that fails and then recovers on the same child is not a restart: the
+    /// backend kept its memory-only bridge state, so nothing needs re-pushing.
+    ready_child_pid: Mutex<Option<u32>>,
     child: Mutex<Option<ManagedProcess>>,
     install_running: AtomicBool,
     shutting_down: Arc<AtomicBool>,
@@ -124,6 +139,7 @@ impl LocalServerManager {
             status: RwLock::new(initial_status),
             status_version: watch::channel(0).0,
             ready_generation: AtomicU64::new(0),
+            ready_child_pid: Mutex::new(None),
             child: Mutex::new(None),
             install_running: AtomicBool::new(false),
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -231,21 +247,12 @@ impl LocalServerManager {
         self.status.read().await.ready
     }
 
+    /// The status as the supervisor maintains it. No probe here: the health
+    /// monitor owns readiness, so a single missed `/health` (which it tolerates)
+    /// is never pushed to the webview as a disconnect, and status frames do not
+    /// each cost an extra local round trip.
     pub async fn snapshot(&self) -> LocalServerStatus {
-        let mut value = self.status.read().await.clone();
-        if !self.install_running.load(Ordering::SeqCst) && value.installed && self.is_ready().await
-        {
-            value.phase = "ready".to_string();
-            value.progress = 100;
-            value.message = "本机服务已就绪".to_string();
-            value.ready = true;
-        } else if value.ready {
-            value.phase = "error".into();
-            value.ready = false;
-            value.progress = 0;
-            value.message = "本机服务连接已断开，请重试".into();
-        }
-        value
+        self.status.read().await.clone()
     }
 
     async fn update(&self, phase: &str, progress: u8, message: impl Into<String>) {
@@ -258,12 +265,30 @@ impl LocalServerManager {
         }
         let was_ready = status.ready;
         status.ready = phase == "ready";
-        // A not-ready → ready transition: the backend just finished (re)starting.
-        if !was_ready && status.ready {
+        // A not-ready → ready transition on a new child: the backend just
+        // (re)started. The same child coming back after missed health checks kept
+        // its state. Without a known child (tests, adopted listener) every edge counts.
+        if !was_ready && status.ready && self.record_ready_child() {
             self.ready_generation.fetch_add(1, Ordering::SeqCst);
         }
         drop(status);
         self.notify_changed();
+    }
+
+    /// Remember which child just became ready; true when it is not the one the
+    /// current generation already belongs to.
+    fn record_ready_child(&self) -> bool {
+        let pid = self
+            .child
+            .lock()
+            .ok()
+            .and_then(|child| child.as_ref().map(ManagedProcess::id));
+        let Ok(mut recorded) = self.ready_child_pid.lock() else {
+            return true;
+        };
+        let restarted = pid.is_none() || *recorded != pid;
+        *recorded = pid;
+        restarted
     }
 
     async fn append_log(&self, line: impl Into<String>) {
@@ -306,20 +331,33 @@ impl LocalServerManager {
     }
 
     async fn probe_ready(&self) -> bool {
+        self.probe_health().await.is_ok()
+    }
+
+    /// One `/health` round trip; the error says why it failed so the health
+    /// monitor can log it.
+    async fn probe_health(&self) -> Result<(), String> {
         let target = format!("{}/health", local_server_base());
-        let Ok(response) = self
+        let response = self
             .http
             .get(target)
-            .timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(HEALTH_PROBE_TIMEOUT_SECS))
             .send()
             .await
-        else {
-            return false;
-        };
-        if !response.status().is_success() {
-            return false;
+            .map_err(|error| {
+                if error.is_timeout() {
+                    format!("超过 {HEALTH_PROBE_TIMEOUT_SECS} 秒未响应")
+                } else if error.is_connect() {
+                    "无法连接".to_string()
+                } else {
+                    format!("请求失败：{error}")
+                }
+            })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {status}"));
         }
-        response
+        let service = response
             .json::<serde_json::Value>()
             .await
             .ok()
@@ -327,8 +365,11 @@ impl LocalServerManager {
                 body.get("service")
                     .and_then(|value| value.as_str())
                     .map(str::to_owned)
-            })
-            .as_deref()
-            == Some(crate::brand::LOCAL_SERVICE_NAME)
+            });
+        if service.as_deref() == Some(crate::brand::LOCAL_SERVICE_NAME) {
+            Ok(())
+        } else {
+            Err("响应不是本机服务".to_string())
+        }
     }
 }

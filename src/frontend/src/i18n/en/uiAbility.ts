@@ -100,7 +100,6 @@ export const UI_ABILITY_DICT: Record<string, string> = {
   '文件夹不完整，或还没复制完': 'The folder is incomplete or still being copied',
   '新智能体': 'New agent',
   '新连接器': 'New connector',
-  '智能体停用了，API 还能调用': 'The agent is disabled, but the API still works',
   '智能体将不能用它的工具。': 'Agents will no longer be able to use its tools.',
   '智能体市场没有加载出来': 'The agent market did not load',
   '暂停安装': 'Installs paused',

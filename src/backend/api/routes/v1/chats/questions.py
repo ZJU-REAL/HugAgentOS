@@ -22,10 +22,8 @@ async def list_pending_user_questions(
     from core.llm.tools import user_questions
 
     items = []
-    for chat_id in await user_questions.list_pending_chat_ids_shared():
-        if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-        ):
-            continue
+    pending = await user_questions.list_pending_chat_ids_shared()
+    for chat_id in await chat_pending_access.owned_pending_chat_ids(pending, user.user_id):
         items.extend(
             {"chat_id": chat_id, **request}
             for request in await user_questions.get_all_pending_shared(chat_id)

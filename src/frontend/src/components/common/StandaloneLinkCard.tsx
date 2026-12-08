@@ -34,15 +34,12 @@ export function StandaloneLinkCard({ kind, resourceId, canManage = true }: Stand
   };
   return <section className="jx-apiAccess" aria-label={t('独立对话链接')}>
     <header><h3>{t('对话链接')}</h3>
-      {!error && <Switch size="small" checked={!!link?.enabled} loading={loading || busy} aria-label={t('启用免登录对话')} onChange={enabled => void update(enabled)} />}
+      {!error && <Switch size="small" checked={!!link?.enabled} loading={loading || busy} aria-label={t('启用对话链接')} onChange={enabled => void update(enabled)} />}
     </header>
     {error && <Blank error title={t('链接加载失败')} onRetry={() => setAttempt(value => value + 1)} />}
-    {link && <>
-      <div className="jx-apiAccess-link"><span title={url}>{url.replace(/^https?:\/\//, '')}</span>
-        {link.enabled && <><CopyButton size="small" text={url}>{t('复制')}</CopyButton>
-          <Button type="text" size="small" href={url} target="_blank" rel="noopener noreferrer">{t('打开')}</Button></>}
-      </div>
-      <small>{t('获得链接的用户无需登录即可对话，费用由你承担')}</small>
-    </>}
+    {link && <div className="jx-apiAccess-link"><span title={url}>{url.replace(/^https?:\/\//, '')}</span>
+      {link.enabled && <><CopyButton size="small" text={url}>{t('复制')}</CopyButton>
+        <Button type="text" size="small" href={url} target="_blank" rel="noopener noreferrer">{t('打开')}</Button></>}
+    </div>}
   </section>;
 }

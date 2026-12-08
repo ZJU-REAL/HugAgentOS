@@ -141,6 +141,9 @@ setHybridDual(initial.provisionMode === 'dual');
 
 export const useDeploymentModeStore = create<DeploymentModeState>(() => initial);
 
+/** Desktop local + cloud mode. Fixed at startup (web boots with an empty provisionMode), same answer as isHybridDual(). */
+export const useHybridDualMode = () => useDeploymentModeStore(s => s.provisionMode === 'dual');
+
 if (initial.isDesktop && typeof EventSource !== 'undefined') {
   // EventSource 自带断线重连；每帧都是完整状态，丢帧无害。
   const events = new EventSource('/__desktop/events');

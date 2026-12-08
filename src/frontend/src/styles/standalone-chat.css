@@ -1,25 +1,22 @@
-/* 公开对话页：一条顶栏，下面是对话；看文件时在右边打开。 */
-.jx-publicChat{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--color-bg-chat);color:var(--color-text);}
-.jx-publicChat>header{/* layout-ok: buttons shrink to icons on phones */display:flex;flex:none;align-items:center;gap:8px;height:56px;padding:0 20px;}
-.jx-publicChat>header>strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;}
-.jx-publicHistory{max-width:min(320px,calc(100vw - 24px));max-height:60vh;overflow:auto;}
-.jx-publicHistoryItem{display:flex;gap:16px;}
-.jx-publicHistoryItem>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.jx-publicHistoryItem>small{font-size:13px;color:var(--color-text-tertiary);}
-.jx-publicBody{display:flex;flex:1;min-height:0;}
-.jx-publicMain{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;}
-.jx-publicContent{display:flex;flex:1;flex-direction:column;min-height:0;overflow:hidden;}
+/* 公开对话页：和主界面经典排布一样，左边侧栏放新建对话和历史对话，右边白卡是对话；看文件时在卡里右侧打开。 */
+.jx-publicChat.ant-layout{height:100%;min-height:0;}
+.jx-publicChat .jx-sider .jx-historyItem{width:100%;text-align:left;}
+.jx-publicChat .jx-frameTop>.jx-chatTopbarTitle{min-width:0;}
+.jx-content.jx-publicContent{flex-direction:column;justify-content:flex-start;overflow:hidden;scrollbar-gutter:auto;}
 .jx-publicContent>.jx-emptyPage{flex:1;overflow-y:auto;}
+/* 空对话：智能体名称和简介在中间，输入框贴底，和有消息时的位置一致 */
+.jx-emptyPage--public{justify-content:flex-end;padding-bottom:16px;}
+.jx-publicIntro{display:flex;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:736px;max-width:100%;padding:32px 0;text-align:center;}
+.jx-publicIntro>h1{margin:4px 0 0;font-size:24px;line-height:32px;font-weight:500;color:var(--color-text);}
+.jx-publicIntro>p{max-width:560px;margin:0;color:var(--color-text-secondary);white-space:pre-wrap;}
+.jx-publicIntro>.jx-homeGrid{width:100%;margin-top:12px;text-align:left;}
+.jx-publicComposer{flex:none;width:736px;max-width:100%;}
 .jx-publicState{display:flex;flex-direction:column;gap:12px;align-items:flex-start;box-sizing:border-box;width:100%;max-width:784px;margin:0 auto;padding:18vh 24px 0;}
 .jx-publicState>h1{margin:0;font-size:24px;line-height:32px;font-weight:500;}
-.jx-publicState>p{margin:0;color:var(--color-text-secondary);}
 .jx-publicState>.jx-listSkeleton{width:100%;}
-.jx-publicFile{display:flex;flex:0 0 55%;flex-direction:column;min-width:0;border-top:1px solid var(--color-border);border-left:1px solid var(--color-border);}
+.jx-publicFile{display:flex;flex:0 0 55%;flex-direction:column;min-width:0;border-left:1px solid var(--color-border);}
 .jx-publicFile>header{display:flex;flex:none;align-items:center;height:48px;padding:0 12px 0 24px;}
 .jx-publicFile>header>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 @media (max-width:760px){
-  .jx-publicChat>header{padding:0 8px 0 16px;gap:0;}
-  .jx-publicChat>header .ant-btn{border:0;background:none;padding:0 8px;}
-  .jx-publicChat>header .ant-btn>span:not(.ant-btn-icon){display:none;}
   .jx-publicFile{position:fixed;inset:0;z-index:100;background:var(--color-bg-base);border:0;}
 }

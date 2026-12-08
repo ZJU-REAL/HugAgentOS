@@ -10,6 +10,8 @@ import { chatIdFromPath, panelFromPath } from '../../routing/navigation';
 import { loadJsonPref, saveJsonPref } from '../../storage';
 import { useChatStore, useSidebarOrderStore } from '../../stores';
 import { projectCreationTargets, useDeploymentModeStore } from '../../stores/deploymentModeStore';
+import { useEffectiveSidebarLocationFilter } from '../../stores/sidebarLocationFilterStore';
+import { projectKindIcon } from '../projects/projectKindIcon';
 import type { ChatItem } from '../../types';
 import { daysAgo } from '../../utils/listTime';
 import { LAYOUT_ANIM_MAX_ITEMS } from '../../utils/motionTokens';
@@ -73,6 +75,7 @@ const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navig
   const isDesktop = useDeploymentModeStore(s => s.isDesktop);
   const provisionMode = useDeploymentModeStore(s => s.provisionMode);
   const { cloud: canCreateCloudProject, local: canCreateLocalProject } = projectCreationTargets(isDesktop, provisionMode);
+  const locationFilter = useEffectiveSidebarLocationFilter();
   const sortedProjectGroups = useMemo(() => projectSort === 'name'
     ? [...projectGroups].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || a.name.localeCompare(b.name))
     : projectGroups, [projectGroups, projectSort]);
@@ -119,7 +122,7 @@ const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navig
     <button type="button" className="jx-rowAction" aria-label={t('新建项目')} title={t('新建项目')} onClick={onClick}><Plus /></button>;
   const newProject = isDesktop && canCreateCloudProject && canCreateLocalProject
     ? <Dropdown trigger={['click']} placement="bottomRight" classNames={{ root: 'jx-rowMenu' }} menu={{ items: [
-        { key: 'cloud', icon: <FolderPlus />, label: t('新建云端项目'), onClick: () => setCreateProjectOpen(true) },
+        { key: 'cloud', icon: projectKindIcon('personal', FolderPlus), label: t('新建云端项目'), onClick: () => setCreateProjectOpen(true) },
         { key: 'local', icon: <FolderOpen />, label: t('打开本机文件夹'), onClick: pickLocalFolder },
       ] }}>{newProjectButton()}</Dropdown>
     : (canCreateCloudProject || canCreateLocalProject) && newProjectButton(canCreateCloudProject ? () => setCreateProjectOpen(true) : pickLocalFolder);
@@ -129,7 +132,8 @@ const ChatSidebarBody = memo(function ChatSidebarBody({ actions, children, navig
   return <>
     <button type="button" className="jx-newChatBtn" onClick={actions.onNewChat}><Plus aria-hidden="true" /><span>{t('新建对话')}</span></button>
     {navigation}
-    <PersonalAgentSidebarEntry onOpen={() => actions.onSetPanel('personal_agent')} />
+    {/* 个人助理在云端运行，只看本机对话时不列出（desk-67）。 */}
+    {locationFilter !== 'local' && <PersonalAgentSidebarEntry onOpen={() => actions.onSetPanel('personal_agent')} />}
     <div className="jx-sidebarScrollArea">
       {children}
       {loading && <HistorySkeleton />}

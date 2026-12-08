@@ -47,10 +47,17 @@ export function RollingText({ text, shimmer = false, animate = true, smoothWidth
     const wrap = wrapRef.current;
     const current = currentRef.current;
     if (!wrap || !current) return;
+    // A static label (history, or no width follow) never animates its width: measuring it would
+    // force a layout per tool row while a whole conversation mounts.
+    if (!smoothWidth || !animate) {
+      lastWidth.current = null;
+      wrap.style.width = '';
+      return;
+    }
     const to = current.getBoundingClientRect().width;
     const from = lastWidth.current;
     lastWidth.current = to;
-    if (!smoothWidth || !animate || from === null || from === to) {
+    if (from === null || from === to) {
       wrap.style.width = '';
       return;
     }

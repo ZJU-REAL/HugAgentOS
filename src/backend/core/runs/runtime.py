@@ -277,22 +277,27 @@ def list_active_runs_for_user(
     window, newest first, so a page finds a chat started elsewhere (Personal
     Agent, API, another device) even when its run ended between two checks.
     """
-    live = models.ChatRun.status.in_(settings.LIVE_STATUSES)
     since = clock._utcnow() - _datetime.timedelta(
         seconds=min(recent_seconds, settings.MAX_RECENT_RUN_SECONDS)
     )
+    # Two narrow, disjoint reads instead of ``live OR recent``: an OR across columns
+    # cannot use either index, so it walked (and JSON-decoded) every run this user
+    # ever had on each sidebar poll. The live half uses (user_id, status), the
+    # recent half (user_id, created_at) and skips live rows the first half has.
+    live = models.ChatRun.status.in_(settings.LIVE_STATUSES)
+    conditions = [live]
+    if recent_seconds:
+        conditions.append((models.ChatRun.created_at >= since) & ~live)
+    rows: _typing.List[models.ChatRun] = []
     with engine.SessionLocal() as db:
-        rows = (
-            db.query(models.ChatRun)
-            .filter(
+        for condition in conditions:
+            rows.extend(db.query(models.ChatRun).filter(
                 models.ChatRun.user_id == user_id,
-                (live | (models.ChatRun.created_at >= since)) if recent_seconds else live,
+                condition,
                 # Module-owned chats (Personal Agent) never belong in the ordinary sidebar.
                 reserved_chats.ordinary_chat_filter(models.ChatRun.chat_id),
-            )
-            .order_by(models.ChatRun.created_at.desc())
-            .all()
-        )
+            ))
+    rows.sort(key=lambda row: row.created_at, reverse=True)
     latest_per_chat: _typing.Dict[str, models.ChatRun] = {}
     recent: _typing.Dict[str, None] = {}
     for row in rows:

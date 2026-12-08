@@ -5,22 +5,22 @@ import { authFetch,chatTargetHeaders,checkSession,isHybridDual } from '../api';
 import { usePanel } from '../routing/usePanel';
 import { newDraftChatId } from '../storage';
 import { isLocalDraftChat,useAuthStore,useAutomationChatStore,useCatalogStore,useChatStore,useSettingsStore,useSidebarOrderStore,useUIStore } from '../stores';
+import { bootAppAuth } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ChatItem,UpdateEntry } from '../types';
 import { preservedChatsOnRebuild } from '../utils/sessionRebuild';
-import { inflightMsgLoads,MSG_LOAD_MAX_RETRIES,msgLoadRetryCounts,reloadChatHistory } from './chatHistoryLoader';
+import { inflightMsgLoads,MSG_LOAD_MAX_RETRIES,msgLoadRetryCounts,reloadChatHistory,startHistoryPage } from './chatHistoryLoader';
 import { isLocalSidebarChat,mergeLocalSessions,sessionToChatItem } from './chatSessionMapping';
 import { API_BASE } from '../utils/apiBase';
+import { subscribeChatStatusPoll } from './chatStatusPoll';
 
 export { ensureFullMessages,loadOlderMessages,MESSAGE_PAGE_SIZE,reloadChatHistory } from './chatHistoryLoader';
 export { parseHistoryMessage } from './chatHistoryMessage';
 const effectiveApiUrl = API_BASE;
-/** 人在窗口前时「别处在跑」与新会话的对账间隔。 */
-const RUNNING_REFRESH_MS = 15_000;
 
 export function useChatInit() {
-  const { authUser, authExpiredUrl, authChecking, initAuth } = useAuthStore(useShallow((s) => ({
-    authUser: s.authUser, authExpiredUrl: s.authExpiredUrl, authChecking: s.authChecking, initAuth: s.initAuth,
+  const { authUser, authExpiredUrl, authChecking } = useAuthStore(useShallow((s) => ({
+    authUser: s.authUser, authExpiredUrl: s.authExpiredUrl, authChecking: s.authChecking,
   })));
   const loadMemorySettings = useSettingsStore((s) => s.loadMemorySettings);
   const loadOntologySettings = useSettingsStore((s) => s.loadOntologySettings);
@@ -43,8 +43,8 @@ export function useChatInit() {
 
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Auth initialization
-  useEffect(() => { initAuth(); }, []);
+  // Auth initialization (normally already started by main.tsx before the first render)
+  useEffect(() => { void bootAppAuth(); }, []);
 
   // Load memory settings when auth is ready
   useEffect(() => {
@@ -263,25 +263,16 @@ export function useChatInit() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveApiUrl, authUserId, authChecking]);
 
-  // 「别处在跑」对账的唯一入口：切回前台立刻问一次，人在窗口前时每 RUNNING_REFRESH_MS 再问。
+  // 「别处在跑」对账的唯一入口：切回前台立刻问一次，人在窗口前时按共享的会话状态
+  // 节拍（CHAT_STATUS_POLL_MS）再问。
   //
   // 这盏灯反映的是别处（另一台设备 / 另一个标签页 / Personal Agent）的进度，本标签页
-  // 收不到它的事件，所以跑完之后得有人来灭灯；别处新开的会话也借这份运行列表并进侧边栏。
+  // 收不到它的事件，所以跑完之后得有人来灭灯；别处新开的会话也借这份运行列表并进侧边栏；
+  // 屏幕上这条会话若在服务端被别处起了一轮，也是靠这份列表发现并接上（见 useStreaming）。
   // 隐藏的标签页不请求：人不在窗口前时灯亮不亮没人看。
   useEffect(() => {
     if (authChecking || !authUserId) return;
-    const refresh = () => {
-      if (document.visibilityState !== 'visible') return;
-      useChatStore.getState().refreshRemoteRunningChats().catch(() => { /* 下一次再问 */ });
-    };
-    const timer = window.setInterval(refresh, RUNNING_REFRESH_MS);
-    document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('focus', refresh);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('focus', refresh);
-    };
+    return subscribeChatStatusPoll(() => useChatStore.getState().refreshRemoteRunningChats());
   }, [authUserId, authChecking]);
 
   // 双模式：本机执行面就绪（可能晚于首屏）后再并一次本机会话。就绪帧意味着壳已经
@@ -366,9 +357,18 @@ export function useChatInit() {
       }
     };
 
+    // A chat whose session row still has to be looked up: request its first page alongside the
+    // lookup (merged only once the row exists, see startHistoryPage) instead of after it.
+    const needsLookup = !!chatId && !state.backendSessionIds.has(chatId) && !isLocalDraftChat(chatId)
+      && !(state.store.chats[chatId]?.messages.length);
+    const discardEarlyPage = needsLookup ? startHistoryPage(chatId) : undefined;
+
     const fetchMessages = async () => {
       const hydrated = await hydrateSessionIfMissing();
-      if (!hydrated || cancelled) return;
+      if (!hydrated || cancelled) {
+        discardEarlyPage?.();
+        return;
+      }
       // Take the in-flight lock; the "loaded" store mark is only set after
       // the messages are actually written. Keeping the two separate matters:
       // the mark drives the skeleton-vs-empty-state UI, so setting it during

@@ -3,7 +3,7 @@ import type { Catalog, KbTabKey, PanelKey } from '../types';
 import { getCatalog, updateCatalogItem } from '../api';
 import { defaultCatalog } from '../storage';
 import { navigateTo, pathForPanel } from '../routing/navigation';
-import { useDeploymentModeStore } from './deploymentModeStore';
+import { onLocalPlaneReady } from './localReadyHub';
 import { pathForKbTab } from '../routing/subPages';
 
 /**
@@ -96,6 +96,5 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
 
 // 首轮能力同步落完的那一刻，能力目录的来源从云端切到本机（见 api.ts 的
 // capabilityTargetHeaders）。重新拉一次，界面显示的才是真正生效的那份。
-useDeploymentModeStore.subscribe((next, previous) => {
-  if (next.capabilitiesReady && !previous.capabilitiesReady) void useCatalogStore.getState().fetchCatalog();
-});
+// 由 localReadyHub 统一在上升沿、去抖后触发。
+onLocalPlaneReady('capabilities', () => useCatalogStore.getState().fetchCatalog());

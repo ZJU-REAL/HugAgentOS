@@ -51,14 +51,32 @@
         } catch (e) {
           /* 存储被禁或缓存损坏时保持静态默认值 */
         }
+        // 下面两个提前请求只走默认 API 基址 /api；构建时配置了别的 VITE_API_BASE_URL，
+        // 接手方（src/utils/apiBase.ts 的 API_BASE）不会用它们，就不提前发。
+        var apiBase = '%VITE_API_BASE_URL%'.trim().replace(/\/+$/, '')
+        var defaultApi = !apiBase || apiBase.charAt(0) === '%' || apiBase === '/api'
         // 页面配置请求在这里就发出，与入口脚本的下载并行；main.tsx 等它到了再挂载，
         // pageConfigStore 的首次拉取直接接手这个请求。
         try {
-          window.__jxPageConfig = fetch('/api/v1/content/docs')
+          if (defaultApi) window.__jxPageConfig = fetch('/api/v1/content/docs')
             .then(function (r) { return r.ok ? r.json() : null })
             .catch(function () { return null })
         } catch (e) {
           /* fetch 不可用时由 pageConfigStore 自己发请求 */
+        }
+        // 主聊天入口的登录态检查也在这里发出（与 main.tsx 的入口判断一致）；带一次性登录凭据
+        // （?code= / ?ticket=）时要先换会话，不提前问。src/api/auth.ts 的 checkSession 接手。
+        try {
+          var q = new URLSearchParams(location.search)
+          var mainApp = !/^\/(chat\/|config|api-docs)/.test(location.pathname) && !q.has('share')
+          if (defaultApi && mainApp && !q.has('code') && !q.has('ticket')) {
+            window.__jxSessionCheck = fetch('/api/v1/auth/session/check', {
+              credentials: 'include',
+              headers: { 'Content-Type': 'application/json' },
+            })
+          }
+        } catch (e) {
+          /* fetch 不可用时由 checkSession 自己发请求 */
         }
       })()
     </script>

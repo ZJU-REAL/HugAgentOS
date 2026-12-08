@@ -288,17 +288,26 @@ def export_all(db: Session) -> dict:
 
 
 def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
-    """Import providers + role assignments. Returns counts."""
+    """Import providers + role assignments. Returns counts and whether anything changed.
+
+    Re-importing the topology already stored is a no-op: no row is touched and the
+    model revision is not bumped. The desktop shell re-imports the cloud topology on
+    every token rotation, and the rotating token itself is persisted only as a stable
+    account reference (``model_credentials.sanitize_import``), so those imports carry
+    nothing new.
+    """
     from core.models.import_validation import validate_import_graph
     validate_import_graph(db, data, overwrite)
     imported_providers = 0
     imported_roles = 0
+    changed = False
 
     for p in data.get("providers", []):
         existing = get_provider(db, p["provider_id"])
         if existing and not overwrite:
             continue
         if existing:
+            row_changed = False
             for key in ("display_name", "provider_type", "provider", "base_url", "api_key",
                         "model_name", "gateway_group", "weight", "priority", "extra_config", "is_active"):
                 if key in p:
@@ -314,9 +323,14 @@ def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
                                if k in secrets},
                             **(value or {}),
                         }
-                    setattr(existing, key, value)
-            existing.updated_at = utc_now()
+                    if getattr(existing, key) != value:
+                        setattr(existing, key, value)
+                        row_changed = True
+            if row_changed:
+                existing.updated_at = utc_now()
+                changed = True
         else:
+            changed = True
             db.add(ModelProvider(
                 provider_id=p["provider_id"],
                 display_name=p["display_name"],
@@ -343,10 +357,13 @@ def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
             ModelRoleAssignment.role_key == role_key
         ).first()
         if existing:
-            existing.provider_id = a["provider_id"]
-            existing.updated_at = utc_now()
-            existing.updated_by = "import"
+            if existing.provider_id != a["provider_id"]:
+                existing.provider_id = a["provider_id"]
+                existing.updated_at = utc_now()
+                existing.updated_by = "import"
+                changed = True
         else:
+            changed = True
             db.add(ModelRoleAssignment(
                 role_key=role_key,
                 provider_id=a["provider_id"],
@@ -354,6 +371,9 @@ def import_all(db: Session, data: dict, overwrite: bool = True) -> dict:
             ))
         imported_roles += 1
 
+    if not changed:
+        db.rollback()
+        return {"imported_providers": imported_providers, "imported_roles": imported_roles, "changed": False}
     bump_revision(db)
     db.commit()
-    return {"imported_providers": imported_providers, "imported_roles": imported_roles}
+    return {"imported_providers": imported_providers, "imported_roles": imported_roles, "changed": True}

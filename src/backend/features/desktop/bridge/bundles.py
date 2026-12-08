@@ -61,7 +61,7 @@ def _fetch(kind: str, state: Dict[str, Any]) -> Dict[str, Any]:
         timeout=10.0,
     )
     if resp.status_code == 304 and current:
-        return manifest_order.stamp(current, ticket)
+        return manifest_order.stamp(current, ticket, not_modified=True)
     resp.raise_for_status()
     body = resp.json()
     return manifest_order.stamp(
@@ -156,15 +156,24 @@ def _reconcile(
     from features.desktop.bridge.identity import account_scope
 
     profile = _profile(state)
-    with account_scope(state):
-        with manifest_order.apply(kind, profile, manifest):
-            candidates = _apply_intent(kind, manifest, state)
-            with _lock:
-                _manifests[kind], _errors[kind] = manifest, None
-        # Inside the account scope: a logout that already cleared the cache is never undone.
-        from features.desktop.bridge import manifest_cache
+    if manifest_order.not_modified(manifest):
+        # 304: intent and cache file for this snapshot are already published; skip
+        # per-row upserts and the cache write, only retry unfinished packages.
+        with account_scope(state):
+            with manifest_order.apply(kind, profile, manifest):
+                with _lock:
+                    _manifests[kind], _errors[kind] = manifest, None
+        candidates = _unfinished(kind, manifest, state)
+    else:
+        with account_scope(state):
+            with manifest_order.apply(kind, profile, manifest):
+                candidates = _apply_intent(kind, manifest, state)
+                with _lock:
+                    _manifests[kind], _errors[kind] = manifest, None
+            # Inside the account scope: a logout that already cleared the cache is never undone.
+            from features.desktop.bridge import manifest_cache
 
-        manifest_cache.save(state, kind, manifest)
+            manifest_cache.save(state, kind, manifest)
     prepared = 0
     if prepare and candidates:
         from concurrent.futures import ThreadPoolExecutor
@@ -195,6 +204,23 @@ def _reconcile(
         logger.info("[cloud-%s] packages prepared count=%d elapsed_ms=%.3f", kind, prepared,
                     (time.perf_counter_ns() - started) / 1_000_000)
     return prepared
+
+
+def _needs_prepare(inst: registry_types.Installation) -> bool:
+    return not (inst.ready and inst.resolved_revision == revision_for_hash(inst.content_hash or ""))
+
+
+def _unfinished(
+    kind: str, manifest: Dict[str, Any], state: Dict[str, Any]
+) -> List[registry_types.Installation]:
+    """Installations of an already-applied snapshot that still need preparing (read-only)."""
+    id_key = entity_id_key(kind)
+    wanted = {str(e["slug"] if kind == KIND_PLUGIN else e[id_key]) for e in manifest["entries"]}
+    return [
+        inst
+        for inst in registry.list_installations(kind=kind, profile_id=_profile(state))
+        if inst.key in wanted and _needs_prepare(inst)
+    ]
 
 
 def _apply_intent(
@@ -231,9 +257,7 @@ def _apply_intent(
             payload=payload,
             initial_enabled=enabled,
         )
-        if not (
-            inst.ready and inst.resolved_revision == revision_for_hash(inst.content_hash or "")
-        ):
+        if _needs_prepare(inst):
             candidates.append(inst)
     for ident, inst in existing.items():
         if ident not in wanted and inst.state != "removed":
@@ -311,6 +335,12 @@ def synced_manifests() -> Dict[str, Optional[Dict[str, Any]]]:
 
     with _lock:
         return copy.deepcopy(_manifests)
+
+
+def synced_revisions() -> Dict[str, Optional[str]]:
+    """The accepted snapshots' revisions only: no copy, for cheap update checks."""
+    with _lock:
+        return {kind: None if m is None else str(m.get("revision") or "") for kind, m in _manifests.items()}
 
 
 def status() -> Dict[str, Any]:

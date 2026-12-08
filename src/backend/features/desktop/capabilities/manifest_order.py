@@ -24,9 +24,10 @@ class Ticket:
 
 
 class Snapshot(dict):
-    def __init__(self, manifest, ticket):
+    def __init__(self, manifest, ticket, not_modified=False):
         super().__init__(manifest)
         self._manifest_ticket = ticket
+        self._not_modified = not_modified
 
 
 _lock = threading.RLock()
@@ -41,8 +42,13 @@ def begin(kind, profile):
         return Ticket(kind, profile, sequence)
 
 
-def stamp(manifest, ticket):
-    return Snapshot(manifest, ticket)
+def stamp(manifest, ticket, *, not_modified=False):
+    """``not_modified``: the cloud answered 304 for the snapshot this process already applied."""
+    return Snapshot(manifest, ticket, not_modified)
+
+
+def not_modified(manifest):
+    return bool(getattr(manifest, "_not_modified", False))
 
 
 @contextmanager

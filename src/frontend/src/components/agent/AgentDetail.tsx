@@ -7,6 +7,7 @@ import { formatDayLabel } from '../../utils/listTime';
 import { CapabilityComposer } from '../catalog/CapabilityComposer';
 import { LibraryDetail, LibraryFacts, LibraryProse } from '../catalog/library';
 import { AgentIcon } from './AgentIcon';
+import { DEFAULT_AGENT_MAX_ITERS } from '../../utils/constants';
 
 interface AgentDetailProps { agent: UserAgentItem; resources: AvailableResources | null; source?: string; menu: MenuProps['items']; onEdit?: () => void; children?: ReactNode }
 
@@ -27,7 +28,7 @@ export function AgentDetail({ agent, resources, source, menu, onEdit, children }
       { label: t('权限'), value: builtin ? t('和你的账号相同') : undefined },
       { label: t('谁能用'), value: builtin ? undefined : agent.owner_type === 'user' ? t('仅自己') : policy.scopeLabel(agent) },
       { label: t('简介'), value: agent.system_prompt ? agent.description : undefined },
-      { label: t('推理轮次'), value: t('最多 {n} 轮', { n: agent.max_iters ?? 10 }) },
+      { label: t('推理轮次'), value: t('最多 {n} 轮', { n: agent.max_iters ?? DEFAULT_AGENT_MAX_ITERS }) },
       { label: t('完整对话'), value: agent.extra_config?.shared_context ? t('被调用时读取') : t('被调用时不读取') },
       { label: t('来源'), value: builtin ? t('系统自带') : source },
       { label: t('版本'), value: builtin ? undefined : [agent.version || 'V1.0', ...dates].filter(Boolean).join(t('，')) },

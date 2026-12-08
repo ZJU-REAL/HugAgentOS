@@ -112,7 +112,11 @@ __SHELL_CSS__
     if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}
     try{
       var response=await fetch('/__desktop/setup/status',{cache:'no-store'});
-      var s=await response.json();
+      await render(await response.json());
+    }catch(e){ if(installing) showError('读取安装状态失败：'+e.message); }
+  }
+  async function render(s){
+    try{
       activeLocal=!!s.active_local;
       var active=['installing','starting','ready','error'].includes(s.phase) || installing;
       if(active) document.getElementById('progressWrap').style.display='flex';
@@ -167,10 +171,14 @@ __SHELL_CSS__
     }catch(e){ if(installing) showError('读取安装状态失败：'+e.message); }
   }
   // 状态由壳推送；推送断开时才退回到间隔轮询。
-  var events=new EventSource('/__desktop/events');
-  events.onmessage=function(){ poll(); };
-  events.onerror=function(){ events.close(); (function fallback(){ poll().then(function(){ pollTimer=setTimeout(fallback,900); }); })(); };
-  poll();
+  // 推送帧本身就是完整状态，直接渲染，不再回头拉一次。EventSource 断开会自动重连；
+  // 只有它彻底放弃（CLOSED）时才退回到 3 秒一次的轮询。
+  var events=new EventSource('/__desktop/events?logs=1');
+  events.onmessage=function(e){ try{ render(JSON.parse(e.data)); }catch(_){ poll(); } };
+  events.onerror=function(){
+    if(events.readyState!==EventSource.CLOSED) return;
+    (function fallback(){ poll().then(function(){ pollTimer=setTimeout(fallback,3000); }); })();
+  };
 </script>
 </body>
 </html>

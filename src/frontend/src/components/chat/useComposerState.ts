@@ -1,5 +1,5 @@
 import { chatDraftKey, useComposerDraft, useComposerStore } from '../../stores/composerStore';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { message } from 'antd';
 import { useChatStore, useCatalogStore, useAuthStore, usePluginStore, usePluginUiStore, useEditionStore } from '../../stores';
@@ -14,6 +14,7 @@ import { resolveWorkflowModeActive } from '../../utils/chatMode';
 import { canInitializeProject } from '../../utils/projectCommands';
 import type { ComposerOptions } from './composerTypes';
 import { t } from '../../i18n';
+import { isImeKey } from '../../utils/ime';
 
 export function useComposerState({
   abort, chatId, compact = false,
@@ -51,14 +52,7 @@ export function useComposerState({
       projectOverviewId: projectOverviewId(chat),
     };
   }));
-  // The latest answer's top follow-up question, offered as ghost text in an empty composer
-  // (Tab takes it into the box, Enter sends it). Only once that answer has finished.
-  const suggestedFollowUp = useChatStore((s) => {
-    const messages = s.store.chats[chatId]?.messages;
-    const last = messages?.[messages.length - 1];
-    if (!last || last.role !== 'assistant' || last.isStreaming) return null;
-    return last.followUpQuestions?.find((q) => q.trim())?.trim() ?? null;
-  });
+  const suggestedFollowUp = useSuggestedFollowUp(chatId);
   // Plan / loop / workflow are modes of the main conversation; a compact (side) composer is plain chat.
   const planMode = !compact && isCurrentChat && currentPlanMode;
   const loopMode = !compact && isCurrentChat && currentLoopMode;
@@ -232,3 +226,22 @@ export function useComposerState({
 }
 
 export type ComposerState = ReturnType<typeof useComposerState>;
+
+/** The latest answer's top follow-up question, offered as ghost text in an empty composer
+ *  (Tab takes it into the box, Enter sends it). Only once that answer has finished.
+ *  Shared by the workspace composer and the chat-link composer. */
+export function useSuggestedFollowUp(chatId: string) {
+  return useChatStore((s) => {
+    const messages = s.store.chats[chatId]?.messages;
+    const last = messages?.[messages.length - 1];
+    if (!last || last.role !== 'assistant' || last.isStreaming) return null;
+    return last.followUpQuestions?.find((q) => q.trim())?.trim() ?? null;
+  });
+}
+
+/** What a key press does to the follow-up ghost text: Enter sends it, Tab fills the box with it.
+ *  Typing with an IME or any modifier leaves it alone. Both composers branch on this. */
+export function followUpKeyAction(event: KeyboardEvent, hint: string | null): 'send' | 'fill' | null {
+  if (!hint || isImeKey(event) || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return null;
+  return event.key === 'Enter' ? 'send' : event.key === 'Tab' ? 'fill' : null;
+}

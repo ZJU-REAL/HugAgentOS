@@ -3,6 +3,6 @@
   "name": "执行员",
   "description": "实施改动、修复问题、在明确边界内产出内容（包括写文件、把数据落盘），完成后自己验证再回报。需要写入或落盘的任务只交给它；拿不准选哪个角色时也选它。",
   "shared_context": true,
-  "max_iters": 30,
+  "max_iters": 50,
   "sort_order": 1
 }

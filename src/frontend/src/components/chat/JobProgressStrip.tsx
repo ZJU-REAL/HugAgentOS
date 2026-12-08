@@ -4,7 +4,9 @@ import { CircleAlert, CircleStop, X } from 'lucide-react';
 import { IconButton } from '../ui';
 import { ComposerStrip, Spinner } from './ComposerStrip';
 import { listChatJobs, cancelJobApi, getJobApi, getChatDetail, toPlanProgress } from '../../api';
-import { useChatStore } from '../../stores';
+import { isLocalDraftChat, useChatStore } from '../../stores';
+import { subscribeJobActivity } from '../../utils/jobActivity';
+import { createJobPoller } from './jobPolling';
 import { reloadChatHistory } from '../../hooks/useChatInit';
 import type { JobBrief } from '../../types';
 import { t } from '../../i18n';
@@ -22,6 +24,10 @@ import { t } from '../../i18n';
 
 /** 作业活着时轮询要跟得上肉眼；不活跃就彻底停表，别给后端凭空加常驻负载。 */
 const POLL_MS = 5000;
+
+/** 作业都结束了、还在等交付轮的那段时间：交付轮本身会被运行列表发现并实时跟随，
+ *  这里只是兜底，看得慢一点。 */
+const TAIL_POLL_MS = 15_000;
 
 /** 作业进终态后还要盯多久 —— 交付轮（后端自己发起的那一轮）通常一两分钟内跑完，
  *  留足余量；到点停表，不给后端留常驻轮询。 */
@@ -66,44 +72,21 @@ export function JobProgressStrip({ chatId }: { chatId: string }) {
   // 见过的在跑作业。列表接口只给未结束的，作业一旦进终态就直接从列表里消失——
   // 没有这份记录，失败的作业就是「状态条忽然不见了」，用户永远不知道它是跑完了还是崩了。
   const seenRef = useRef<Set<string>>(new Set());
-  // 会话追平用的两个游标：上次看到的 updated_at（服务端又写东西了的判据），以及
-  // 作业结束后还要继续盯到什么时候。
+  // 会话追平用的游标：上次看到的 updated_at（服务端又写东西了的判据）。
+  // 作业结束后还要盯多久由 createJobPoller 管。
   const sessionStampRef = useRef<string>('');
-  const watchUntilRef = useRef<number>(0);
+
+  // 浏览器里的新对话草稿（还没发过一句话）服务端没有它，也不可能有作业
+  const isDraft = useChatStore((s) => !chatId || isLocalDraftChat(chatId) || !s.currentUserId);
 
   useEffect(() => {
     seenRef.current = new Set();
+    sessionStampRef.current = '';
     setEnded([]);
-    if (!chatId) {
-      setJobs([]);
-      return;
-    }
+    setJobs([]);
+    if (!chatId || isDraft) return;
     let alive = true;
-    let timer: number | undefined;
-
-    // 刷新/切回会话后补一次终态回捞。`ended` 只活在组件 state 里，重新挂载就清零——
-    // 作业要是在页面不在的时候崩了，用户回来看到的是一条**什么都没有**的输入框，
-    // 和"作业压根没跑过"完全无法区分。这一发把最近没善终的作业捞回来补上告警。
-    const seedEnded = async () => {
-      try {
-        const all = await listChatJobs(chatId, false);
-        if (!alive || chatRef.current !== chatId) return;
-        const cutoff = Date.now() - ENDED_LOOKBACK_MS;
-        const stale = all.filter((j) => {
-          if (j.status === 'completed' || j.status === 'pending' || j.status === 'running') return false;
-          const ts = parseServerTime(j.completed_at || j.created_at);
-          return Number.isFinite(ts) && ts >= cutoff;
-        });
-        if (stale.length === 0) return;
-        setEnded((prev) => {
-          const known = new Set(prev.map((j) => j.job_id));
-          return [...prev, ...stale.filter((j) => !known.has(j.job_id))];
-        });
-      } catch {
-        // 回捞失败就算了：轮询照跑，少一条历史告警比卡住状态条好
-      }
-    };
-    void seedEnded();
+    const current = () => alive && chatRef.current === chatId;
 
     /** 把服务端这段时间自己产出的东西**拉回页面** —— 这是后台作业最容易掉链子的地方。
      *
@@ -124,7 +107,7 @@ export function JobProgressStrip({ chatId }: { chatId: string }) {
       } catch {
         return; // 查不到就等下一轮，别把状态条搞抖
       }
-      if (!alive || chatRef.current !== chatId) return;
+      if (!current()) return;
 
       const store = useChatStore.getState();
       const persisted = toPlanProgress((detail.metadata as Record<string, unknown> | undefined)?.plan_progress);
@@ -149,56 +132,112 @@ export function JobProgressStrip({ chatId }: { chatId: string }) {
       void reloadChatHistory(chatId);
     };
 
-    const tick = async () => {
-      try {
-        const rows = await listChatJobs(chatId);
-        if (!alive || chatRef.current !== chatId) return;
-        setJobs(rows);
-        if (rows.length > 0) watchUntilRef.current = Date.now() + POST_JOB_WATCH_MS;
-
-        const liveIds = new Set(rows.map((r) => r.job_id));
-        const vanished = [...seenRef.current].filter((id) => !liveIds.has(id));
-        seenRef.current = liveIds;
-        // 消失的作业补查一次终态：跑完了就安静收场，没善终就把原因摆到台面上
-        for (const id of vanished) {
-          try {
-            const final = await getJobApi(id);
-            if (!alive || chatRef.current !== chatId) return;
-            if (final.status !== 'completed') {
-              setEnded((prev) => (prev.some((j) => j.job_id === id) ? prev : [...prev, final]));
-            }
-            // 作业进终态 = 计划栏没有理由再转圈。
-            //
-            // 交付轮（作业跑完后端自己发起的那一轮）会把清单更新到最终状态，但那要
-            // 这个标签页正好在跟那条流才看得到；失联（interrupted）的作业更是连唤醒都
-            // 不触发。所以这里先就地收尾——之后交付轮真来了，它的 plan_update 会覆盖
-            // 这份状态（整份替换），不会互相打架。
-            const pp = useChatStore.getState().planProgress[chatRef.current];
-            if (pp && pp.source === 'agent' && !pp.done) {
-              useChatStore
-                .getState()
-                .setPlanProgress(chatRef.current, { ...pp, done: true, updatedAt: Date.now() });
-            }
-          } catch {
-            // 查不到就算了：宁可少说一句，也不要编一个结局
+    /** 记下这一眼看到的在跑作业；消失的补查一次终态。 */
+    const applyLive = async (rows: JobBrief[]) => {
+      setJobs(rows);
+      const liveIds = new Set(rows.map((r) => r.job_id));
+      const vanished = [...seenRef.current].filter((id) => !liveIds.has(id));
+      seenRef.current = liveIds;
+      // 消失的作业补查一次终态：跑完了就安静收场，没善终就把原因摆到台面上
+      for (const id of vanished) {
+        try {
+          const final = await getJobApi(id);
+          if (!current()) return;
+          if (final.status !== 'completed') {
+            setEnded((prev) => (prev.some((j) => j.job_id === id) ? prev : [...prev, final]));
           }
+          // 作业进终态 = 计划栏没有理由再转圈。
+          //
+          // 交付轮（作业跑完后端自己发起的那一轮）会把清单更新到最终状态，但那要
+          // 这个标签页正好在跟那条流才看得到；失联（interrupted）的作业更是连唤醒都
+          // 不触发。所以这里先就地收尾——之后交付轮真来了，它的 plan_update 会覆盖
+          // 这份状态（整份替换），不会互相打架。
+          const pp = useChatStore.getState().planProgress[chatRef.current];
+          if (pp && pp.source === 'agent' && !pp.done) {
+            useChatStore
+              .getState()
+              .setPlanProgress(chatRef.current, { ...pp, done: true, updatedAt: Date.now() });
+          }
+        } catch {
+          // 查不到就算了：宁可少说一句，也不要编一个结局
         }
-      } catch {
-        // 轮询失败保持上一帧：状态条抖成空白比慢一拍更糟
       }
-      // 作业在跑、以及作业刚结束的那段时间里，顺带把服务端自己产出的轮次追回来
-      if (alive && chatRef.current === chatId && Date.now() < watchUntilRef.current) {
-        await catchUpWithServer();
-      }
-      if (alive) timer = window.setTimeout(tick, POLL_MS);
     };
-    void tick();
+
+    // 只有这条会话真的有作业时才走表：首屏回捞看到在跑的、流里出现 run_job / 作业进度、
+    // 本会话一轮刚结束（作业可能就是这一轮提交的），才去看一眼；没有作业的会话不发任何轮询。
+    const poller = createJobPoller({
+      intervalMs: POLL_MS,
+      tailIntervalMs: TAIL_POLL_MS,
+      watchMs: POST_JOB_WATCH_MS,
+      listLive: async () => {
+        const rows = await listChatJobs(chatId);
+        if (!current()) return false;
+        await applyLive(rows);
+        return rows.length > 0;
+      },
+      catchUp: async () => {
+        if (current()) await catchUpWithServer();
+      },
+    });
+
+    // 刷新/切回会话后的第一眼：一次拿全量（含终态）。`ended` 只活在组件 state 里，重新挂载就清零——
+    // 作业要是在页面不在的时候崩了，用户回来看到的是一条**什么都没有**的输入框，
+    // 和"作业压根没跑过"完全无法区分。这一发把最近没善终的作业捞回来补上告警，
+    // 顺带看出现在有没有在跑的作业，决定要不要开始走表。
+    const seed = async () => {
+      let all: JobBrief[];
+      try {
+        all = await listChatJobs(chatId, false);
+      } catch {
+        return; // 回捞失败：等流里的作业信号或下一轮结束再看
+      }
+      if (!current()) return;
+      const cutoff = Date.now() - ENDED_LOOKBACK_MS;
+      const stale = all.filter((j) => {
+        if (j.status === 'completed' || j.status === 'pending' || j.status === 'running') return false;
+        const ts = parseServerTime(j.completed_at || j.created_at);
+        return Number.isFinite(ts) && ts >= cutoff;
+      });
+      if (stale.length > 0) {
+        setEnded((prev) => {
+          const known = new Set(prev.map((j) => j.job_id));
+          return [...prev, ...stale.filter((j) => !known.has(j.job_id))];
+        });
+      }
+      const live = all.filter((j) => j.status === 'pending' || j.status === 'running');
+      if (live.length === 0) return;
+      setJobs(live);
+      seenRef.current = new Set(live.map((j) => j.job_id));
+      poller.arm();
+      // 作业在跑时顺带记下会话基准，之后的变化才能识别出来
+      void catchUpWithServer();
+    };
+    void seed();
+
+    const stopJobSignal = subscribeJobActivity((id) => {
+      if (id === chatId) poller.wake();
+    });
+    let busy = (() => {
+      const s = useChatStore.getState();
+      return s.sendingChatIds.has(chatId) || !!s.activeRuns[chatId];
+    })();
+    const stopRunWatch = useChatStore.subscribe((s) => {
+      const next = s.sendingChatIds.has(chatId) || !!s.activeRuns[chatId];
+      if (busy && !next) poller.wake();
+      busy = next;
+    });
+    const onVisibility = () => poller.visibilityChanged();
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       alive = false;
-      if (timer) window.clearTimeout(timer);
+      poller.dispose();
+      stopJobSignal();
+      stopRunWatch();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [chatId]);
+  }, [chatId, isDraft]);
 
   const onCancel = async (jobId: string) => {
     setCancelling(jobId);

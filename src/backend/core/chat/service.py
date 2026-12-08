@@ -6,7 +6,7 @@ from core.chat import message_queries
 from core.chat import compaction_snapshots
 from core.chat import compaction_checkpoints
 from dataclasses import replace
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from core.auth.edition import ChatAccessLevel
 from core.db.models import ChatCompactionState, ChatMessage, ChatSession
 from core.db.repository import AuditLogRepository, ChatMessageRepository, ChatSessionRepository
@@ -58,6 +58,9 @@ class ChatService:
 
     def get_session(self, chat_id: str, user_id: str) -> Optional[ChatSession]:
         return session_operations.get_session(self, chat_id, user_id)
+
+    def owned_session_ids(self, chat_ids: Iterable[str], user_id: str) -> Set[str]:
+        return session_operations.owned_session_ids(self, chat_ids, user_id)
 
     def get_session_with_access(
         self, chat_id: str, user_id: str

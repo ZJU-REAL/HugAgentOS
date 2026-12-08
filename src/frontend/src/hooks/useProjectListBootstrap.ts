@@ -1,13 +1,9 @@
 import { useEffect } from 'react';
-import { useDeploymentModeStore } from '../stores/deploymentModeStore';
+import { useOnLocalPlaneReady } from '../stores/localReadyHub';
 import { useProjectStore } from '../stores/projectStore';
 
 /** The sidebar needs projects even when the project panel has never mounted. */
 export function useProjectListBootstrap(userId?: string) {
-  const localReady = useDeploymentModeStore(
-    (s) => s.provisionMode === 'dual' && s.localReady,
-  );
-
   useEffect(() => {
     const reset = useProjectStore.getState().resetProjectList;
     reset();
@@ -17,8 +13,14 @@ export function useProjectListBootstrap(userId?: string) {
 
   useEffect(() => {
     if (!userId) return;
-    // Login can precede identity bridging. Repeat once the local proxy can serve
-    // projects; unchanged SSE frames do not retrigger this effect.
     void useProjectStore.getState().fetchProjects();
-  }, [userId, localReady]);
+  }, [userId]);
+
+  // Login can precede identity bridging, so the first list can miss local folders.
+  // Refetch once the local plane comes up (rising edge only, debounced by the hub). This
+  // is the single project-list refresh for local readiness.
+  useOnLocalPlaneReady('local', () => {
+    const projects = useProjectStore.getState();
+    if (projects.listLoaded || projects.listLoading) void projects.fetchProjects();
+  }, !!userId);
 }

@@ -7,6 +7,7 @@ import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useProjectStore } from '../../stores/projectStore';
 import { LocalTag, LocationNote, LocationSwitch } from '../desktop/hybrid/LocationSwitch';
+import { projectKindIcon } from '../projects/projectKindIcon';
 import { availableTimezones, currentTimezone, defaultExecutionLocation, executionLocationError, type ExecutionLocation } from './automationLocation';
 import type { AutomationPreset } from './automationPresets';
 import { channelKey, channelTargetOptions, formatTimezone } from './automationUtils';
@@ -89,7 +90,12 @@ function CreateTaskForm({ preset, onCancel, onCreated }: { preset?: AutomationPr
       </Form.Item>}
       <Form.Item label={t('关联项目')} extra={project?.local_path}>
         <Select allowClear aria-label={t('关联项目')} value={projectId} onChange={setProjectId} placeholder={t('无')}
-          options={projects.map(item => ({ value: item.project_id, label: item.name + (item.kind === 'local' ? t('，本机') : '') }))} />
+          options={projects.map(item => {
+            const text = item.name + (item.kind === 'local' ? t('，本机') : '');
+            // Only local + cloud mode marks where each project lives.
+            const icon = projectKindIcon(item.kind, undefined, { 'aria-hidden': true });
+            return { value: item.project_id, label: icon ? <span className="jx-projectKindLabel">{icon}{text}</span> : text };
+          })} />
       </Form.Item>
       <Form.Item label={t('时区')}>
         <Select showSearch aria-label={t('时区')} value={timezone} onChange={setTimezone}

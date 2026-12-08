@@ -38,6 +38,30 @@ def _read(key):
         return json.loads(decrypt_secret(row.payload["encrypted"])) if row else None
 
 
+# key -> (updated_at, revision). A baseline blob holds every file of the capability
+# (several MB each); listings only need its revision, so decrypt a row only when
+# its updated_at moved. Every write goes through ``_save``, which bumps updated_at.
+_base_revisions: dict = {}
+
+
+def _base_revision(key):
+    """The recorded baseline's revision, without decrypting an unchanged blob again."""
+    with registry._session() as db:
+        found = db.query(ContentBlock.id, ContentBlock.updated_at).filter(ContentBlock.id == key).first()
+    if found is None:
+        _base_revisions.pop(key, None)
+        return None
+    stamp = found.updated_at
+    cached = _base_revisions.get(key)
+    if stamp is not None and cached is not None and cached[0] == stamp:
+        return cached[1]
+    base = _read(key)
+    value = base["revision"] if base else None
+    if stamp is not None and value is not None:
+        _base_revisions[key] = (stamp, value)
+    return value
+
+
 def _save(key, payload):
     payload = {"encrypted": encrypt_secret(json.dumps(payload))}
     with registry._session() as db:
@@ -388,10 +412,10 @@ def annotate(user_id, listing):
         item["change_state"] = "unavailable"
         try:
             kind, _, files, _ = source(user_id, iid)
-            base = _read(_key("cap-change-base:", user_id, profile, iid))
-            if base:
+            base_revision = _base_revision(_key("cap-change-base:", user_id, profile, iid))
+            if base_revision is not None:
                 item["change_state"] = (
-                    "synced" if revision(files) == base["revision"] else "modified"
+                    "synced" if revision(files) == base_revision else "modified"
                 )
             elif item["source"] == "local":
                 item["change_state"] = "new"

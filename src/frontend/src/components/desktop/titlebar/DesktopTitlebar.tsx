@@ -3,14 +3,16 @@ import { useLocation, useNavigationType } from 'react-router';
 import { ArrowLeft, ArrowRight, PanelLeft, Search } from 'lucide-react';
 import { usePageConfig } from '../../../hooks/usePageConfig';
 import { t } from '../../../i18n';
+import { useHybridDualMode } from '../../../stores/deploymentModeStore';
 import { useUIStore } from '../../../stores/uiStore';
 import { IconButton } from '../../ui';
+import { LocationFilterButton } from './LocationFilterButton';
 import type { DesktopPlatform } from './platform';
 import './titlebar.css';
 
 /**
  * The left half of the desktop title row: room for the traffic lights (macOS) or the product logo
- * (Windows/Linux), then sidebar, back, forward and search. The conversation title and its tools
+ * (Windows/Linux), then sidebar, back, forward, the location filter (local + cloud mode only) and search. The conversation title and its tools
  * continue the same row from WorkspaceHeader, aligned with the content card.
  */
 export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPlatform; canCollapse: boolean }) {
@@ -20,6 +22,7 @@ export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPl
   const openSearch = useUIStore(s => s.openSearchModal);
   const logo = usePageConfig('branding.logo_url', '/home/logo.svg');
   const { back, forward } = useHistoryEdges();
+  const dual = useHybridDualMode();
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -49,6 +52,7 @@ export function DesktopTitlebar({ platform, canCollapse }: { platform: DesktopPl
     <span className="jx-desktopTitlebarGap" />
     <IconButton label={t('后退')} icon={<ArrowLeft />} disabled={!back} onClick={() => window.history.back()} />
     <IconButton label={t('前进')} icon={<ArrowRight />} disabled={!forward} onClick={() => window.history.forward()} />
+    {dual && <LocationFilterButton />}
     <IconButton label={t('搜索对话')} icon={<Search />} onClick={openSearch} />
   </div>;
 }

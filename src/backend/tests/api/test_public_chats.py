@@ -99,10 +99,11 @@ def request(token, visitor, path, method="GET"):
             "path": path,
             "headers": [
                 (b"x-public-chat", token.encode()),
-                (b"x-public-visitor", visitor.encode()),
                 (b"cookie", b"jx_session=owner-cookie"),
             ],
             "query_string": b"",
+            # The signed-in visitor, as resolve_public_identity leaves it for the request.
+            "state": {"public_identity": visitor},
         }
     )
 
@@ -147,7 +148,7 @@ def test_link_lifecycle_and_visitor_isolation(db, kind, resource):
     assert optional.public_chat_visitor == first.public_chat_visitor
     service.set_enabled(db, "owner", kind, resource, False)
     with pytest.raises(HTTPException):
-        asyncio.run(get_current_user(allowed, None))
+        asyncio.run(get_current_user(request(link["token"], "a" * 48, "/v1/chats/visitor-chat/messages"), None))
     assert service.get_link(db, "owner", kind, resource)["enabled"] is False
     service.set_enabled(db, "owner", kind, resource, True)
     assert resolve_public_user(db, link["token"], "a" * 48)
@@ -170,10 +171,70 @@ def test_bootstrap_returns_only_current_visitor(db):
         prepare_agent_api_request(
             db, user, ChatRequest(chat_id=chat_id, message="Hi", agent_id="agent")
         )
-    result = bootstrap(Response(), first, db)
+    result = bootstrap(request(link["token"], "a" * 48, "/v1/public-chats/session"), Response(), first, db)
     assert result["data"]["name"] == "Assistant"
     assert [c["chat_id"] for c in result["data"]["chats"]] == ["first"]
     assert "system_prompt" not in result["data"]
+
+
+def _bare_request(headers=()):
+    return Request({"type": "http", "method": "GET", "path": "/v1/public-chats/session",
+                    "headers": [(b"x-public-chat", b"t" * 43), *headers], "query_string": b""})
+
+
+def test_link_visitor_is_the_signed_in_account(monkeypatch):
+    from core.auth import backend
+    from core.auth.backend import UserContext
+    from core.auth.public_identity import resolve_public_identity
+
+    async def no_host(_request):
+        return None
+
+    async def no_session(_request):
+        return None
+
+    monkeypatch.setattr(backend, "_auth_mode", lambda: "session")
+    monkeypatch.setattr(backend, "_resolve_host_user", no_host)
+    monkeypatch.setattr(backend, "_resolve_session_user", no_session)
+    with pytest.raises(HTTPException) as denied:
+        asyncio.run(resolve_public_identity(_bare_request()))
+    assert denied.value.status_code == 401
+    assert "login_url" in denied.value.detail["data"]
+
+    calls = []
+
+    async def alice(_request):
+        calls.append(1)
+        return UserContext(user_id="alice", user_center_id="", username="Alice")
+
+    monkeypatch.setattr(backend, "_resolve_session_user", alice)
+    signed_in = _bare_request([(b"cookie", b"jx_session=alice")])
+    assert asyncio.run(resolve_public_identity(signed_in)) == "user:alice"
+    # The middleware and the route dependency share one lookup per request.
+    assert asyncio.run(resolve_public_identity(signed_in)) == "user:alice"
+    assert calls == [1]
+
+
+def test_signing_in_claims_this_browsers_old_conversations(db):
+    from api.routes.v1.public_chats import bootstrap
+
+    link = service.create_link(db, "owner", "agents", "agent")
+    browser = resolve_public_user(db, link["token"], "a" * 48)
+    stranger = resolve_public_user(db, link["token"], "b" * 48)
+    for user, chat_id in ((browser, "old"), (stranger, "theirs")):
+        prepare_agent_api_request(db, user, ChatRequest(chat_id=chat_id, message="Hi", agent_id="agent"))
+    account = resolve_public_user(db, link["token"], "user:alice")
+    page = request(link["token"], "user:alice", "/v1/public-chats/session")
+    assert bootstrap(page, Response(), account, db)["data"]["chats"] == []
+    page.scope["headers"].append((b"x-public-legacy-visitor", b"a" * 48))
+    claimed = bootstrap(Request(page.scope), Response(), account, db)
+    assert [c["chat_id"] for c in claimed["data"]["chats"]] == ["old"]
+    assert public_session_matches(db.get(ChatSession, "old"), account)
+    assert not public_session_matches(db.get(ChatSession, "old"), browser)
+    assert public_session_matches(db.get(ChatSession, "theirs"), stranger)
+    # A key that holds nothing, or a malformed one, claims nothing.
+    assert service.claim_browser_conversations(db, account, "c" * 48) == 0
+    assert service.claim_browser_conversations(db, account, "../bad") == 0
 
 
 def test_public_agent_artifact_roundtrip(db, monkeypatch):

@@ -32,7 +32,7 @@ function Fixture() {
    <button onClick={() => showPanel(true)}>Panel with permission</button>
    <button onClick={() => showPanel(false)}>Panel without permission</button>
    <button onClick={() => { document.documentElement.dataset.theme = 'dark'; setDark(true); }}>Dark</button>
- </nav>{open && <div className="jx-lib is-detail"><section className="jx-libDetail"><AgentApi key={agent.agent_id} agent={agent} onBack={() => setOpen(false)} onEnable={() => {}} /></section></div>}{panel && <MemoryRouter><div style={{ height: 700 }}><AgentPanel /></div></MemoryRouter>}</ConfigProvider>;
+ </nav>{open && <div className="jx-lib is-detail"><section className="jx-libDetail"><AgentApi key={agent.agent_id} agent={agent} onBack={() => setOpen(false)} /></section></div>}{panel && <MemoryRouter><div style={{ height: 700 }}><AgentPanel /></div></MemoryRouter>}</ConfigProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
@@ -96,16 +96,19 @@ try {
   const back = page.getByRole('button', { name: '返回', exact: true });
   const secret = page.getByRole('textbox', { name: '完整密钥', exact: true });
   const add = page.getByRole('button', { name: /^新\s*建$/ });
+  const createInDialog = () => page.getByRole('dialog').getByRole('button', { name: /^创\s*建$/ }).click();
   const open = () => page.getByRole('button', { name: 'Open API', exact: true }).click();
   await open();
   await page.getByText('Temporary key failure', { exact: false }).waitFor();
   await page.getByRole('button', { name: /重\s*试/ }).first().click();
   await page.getByText('Temporary key failure', { exact: false }).waitFor({ state: 'detached' });
   await add.click();
-  await page.getByRole('textbox', { name: '密钥名称', exact: true }).fill('Integration');
-  await page.getByRole('combobox', { name: '过期时间' }).click();
-  await page.locator('.ant-select-item-option-content').getByText('90 天', { exact: true }).click();
-  await add.click();
+  await page.getByRole('dialog').getByRole('textbox', { name: '名称', exact: true }).fill('Integration');
+  await page.getByRole('combobox', { name: '有效期' }).click();
+  await page.locator('.ant-select-item-option-content').getByText('90 天', { exact: true }).waitFor();
+  await page.keyboard.press('ArrowDown'); // 30 天 (default) -> 90 天
+  await page.keyboard.press('Enter');
+  await createInDialog();
   await secret.waitFor();
   assert.equal(await secret.inputValue(), 'fake-secret-created-1');
   assert.deepEqual(calls.find(call => call.method === 'POST').body, { name: 'Integration', expires_in_days: 90 });
@@ -158,16 +161,18 @@ try {
   // A key created for one agent must not show up after switching to another.
   delayedCreate = true;
   await add.click();
-  await add.click();
+  await createInDialog();
   await page.waitForTimeout(200);
-  await page.getByRole('button', { name: 'Switch agent', exact: true }).click();
+  // The create dialog's overlay covers the page; the switch stands for any navigation away.
+  await page.getByRole('button', { name: 'Switch agent', exact: true }).dispatchEvent('click');
   releaseCreate();
   await page.waitForTimeout(400);
   assert.equal(await secret.count(), 0, 'Late creation cannot leak plaintext into another agent');
   assert.ok(calls.some(call => call.agentId === 'agent-b'));
   delayedCreate = false;
   await page.getByRole('button', { name: 'Disabled agent', exact: true }).click();
-  await page.getByText('智能体停用了，API 还能调用', { exact: true }).waitFor();
+  // A disabled agent's keys still work, so the page stays fully usable.
+  await add.waitFor();
   assert.equal(await add.isDisabled(), false);
   await back.click();
   await back.waitFor({ state: 'detached' });

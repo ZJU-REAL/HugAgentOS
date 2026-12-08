@@ -63,7 +63,9 @@ async def set_cloud_bridge(
         or parsed.fragment
     ):
         raise HTTPException(status_code=400, detail="cloud_base 必须是不含凭据的 http(s) 地址")
-    set_state(base, body.token, body.expires_in, device_id=body.device_id)
+    # Blocking work (state lock, account-switch cache restore, skill view rebuild)
+    # runs off the event loop so a push can never stall /health.
+    await asyncio.to_thread(set_state, base, body.token, body.expires_in, device_id=body.device_id)
     logger.info("[cloud-bridge] 桥配置已更新（cloud_base=%s）", base)
     return success_response(data={"ok": True})
 
@@ -73,7 +75,7 @@ async def clear_cloud_bridge(_: None = Depends(require_desktop_shell_control)):
     require_desktop_bridge_process()
     from features.desktop.bridge.identity import clear_state
 
-    clear_state()
+    await asyncio.to_thread(clear_state)
     return success_response(data={"ok": True})
 
 

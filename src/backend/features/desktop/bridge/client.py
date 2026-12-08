@@ -42,23 +42,26 @@ def set_state(
         changed = bridge_identity.state_fingerprint(bridge_client_state.state) != bridge_identity.state_fingerprint(payload)
         renewed_after_rejection = not changed and bridge_client_state.credential_rejected == bridge_identity.state_fingerprint(payload)
         bridge_client_state.credential_rejected = ""
-        bridge_client_state.state = payload
-        bridge_client_state.state_loaded = True
         if changed:
             bridge_identity.clear_partial_selection()
             # Never expose a previous cloud account's tools while the replacement
             # dynamic manifest is still in flight. Skill files stay in the previous
             # account's isolated profile directory; only the runtime view changes.
+            # Cleared *before* the new state is published: ``get_state`` reads
+            # without the lock, so the order is what keeps accounts apart.
             with bridge_client_state.manifest_lock:
                 bridge_client_state.manifest = None
                 bridge_client_state.manifest_ts = 0.0
                 bridge_client_state.manifest_error = None
+                bridge_client_state.manifest_retry_s = 0.0
             from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
 
             desktop_cloud_skills.on_account_switch()
             desktop_cloud_bundles.on_account_switch()
+        bridge_client_state.state = payload
+        bridge_client_state.state_loaded = True
+        if changed:
             restore_cached_manifests(payload)
-    bridge_identity.purge_persisted_state()
     if changed:
         bridge_identity.rebuild_identity_views()
         refresh_manifest_async(force=True)
@@ -127,6 +130,7 @@ def sync_tool_manifest(st: Dict[str, Any]) -> None:
         with bridge_identity.account_scope(st), bridge_client_state.manifest_lock:
             bridge_client_state.manifest_ts = time.monotonic()
             bridge_client_state.manifest_error = None
+            bridge_client_state.manifest_retry_s = 0.0
     else:
         resp.raise_for_status()
         body = resp.json()
@@ -137,6 +141,7 @@ def sync_tool_manifest(st: Dict[str, Any]) -> None:
                 bridge_client_state.manifest = manifest
                 bridge_client_state.manifest_ts = time.monotonic()
                 bridge_client_state.manifest_error = None
+                bridge_client_state.manifest_retry_s = 0.0
             bridge_managed_connectors.project_managed_profile(st, manifest)
             from features.desktop.bridge import manifest_cache
 
@@ -165,6 +170,10 @@ def fetch_manifest_blocking(st: Dict[str, Any]) -> None:
             with bridge_client_state.manifest_lock:
                 bridge_client_state.manifest_ts = time.monotonic()
                 bridge_client_state.manifest_error = cloud_http.describe(exc)
+                bridge_client_state.manifest_retry_s = min(
+                    max(bridge_client_state.manifest_retry_s * 2, bridge_client_state.MANIFEST_NEG_TTL_S),
+                    bridge_client_state.MANIFEST_NEG_TTL_MAX_S,
+                )
         logger.warning("[cloud-bridge] manifest 拉取失败: %s", exc)
     finally:
         with bridge_client_state.manifest_lock:
@@ -195,8 +204,8 @@ def sync_capabilities_blocking(st: Dict[str, Any]) -> None:
 
 def refresh_manifest_async(force: bool = False) -> None:
     """后台同步一次云端清单。没有定时器：``force`` 由登录 / 变更通知触发，非
-    ``force`` 只是「还没有可用清单」时的有界重试（离线登录后的自愈），一旦拿到
-    清单就不再有任何后台请求。"""
+    ``force`` 只是「还没有可用清单」时的有界重试（离线登录后的自愈），间隔从 30 秒
+    指数退避到 10 分钟，一旦拿到清单就不再有任何后台请求。"""
     st = bridge_identity.get_state()
     if not st:
         return
@@ -207,7 +216,8 @@ def refresh_manifest_async(force: bool = False) -> None:
         if not force:
             if bridge_client_state.manifest is not None and not bridge_client_state.manifest_error:
                 return
-            if bridge_client_state.manifest_ts and time.monotonic() - bridge_client_state.manifest_ts < bridge_client_state.MANIFEST_NEG_TTL_S:
+            retry_after = bridge_client_state.manifest_retry_s or bridge_client_state.MANIFEST_NEG_TTL_S
+            if bridge_client_state.manifest_ts and time.monotonic() - bridge_client_state.manifest_ts < retry_after:
                 return
         bridge_client_state.manifest_fetching = True
     threading.Thread(

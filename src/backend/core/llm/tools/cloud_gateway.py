@@ -25,6 +25,17 @@ async def _http(transport):
     yield client
 
 
+def _clear_bridge_for(captured):
+    """Cloud refused this account: log it out (state lock + file IO, so off the event loop)."""
+    with bridge_identity.account_scope(captured):
+        bridge_identity.clear_state()
+
+
+def _localize_for(captured, localize, data, kwargs, headers):
+    with bridge_identity.account_scope(captured):
+        localize(data, captured["cloud_base"], kwargs, headers)
+
+
 class GatewayMCPTool(ToolBase):
     """MCP-shaped tool built from a cloud-owned runtime manifest snapshot."""
 
@@ -117,8 +128,7 @@ class GatewayMCPTool(ToolBase):
                     )
                 bridge_identity.require_current_account(captured)
                 if reply.status_code in (401, 403):
-                    with bridge_identity.account_scope(captured):
-                        bridge_identity.clear_state()
+                    await asyncio.to_thread(_clear_bridge_for, captured)
                 if not reply.is_success:
                     raise ValueError("本机任务工具授权已变更或不可用，请同步云端能力后重试")
             try:
@@ -192,8 +202,7 @@ class GatewayMCPTool(ToolBase):
 
                 localize = result_localizer(self._source_plugin, self.name)
                 if localize is not None:
-                    with bridge_identity.account_scope(captured):
-                        localize(data, captured["cloud_base"], kwargs, headers)
+                    await asyncio.to_thread(_localize_for, captured, localize, data, kwargs, headers)
             chunk = ToolChunk.model_validate(data)
             chunk.metadata.setdefault("origin", "cloud")
             chunk.metadata.setdefault("mcp_server_id", self.mcp_name)
@@ -211,8 +220,7 @@ class GatewayMCPTool(ToolBase):
             if not self.is_read_only and (exc.response.status_code >= 500 or exc.response.status_code == 422):
                 return self._unknown_outcome()
             if captured is not None and exc.response.status_code in (401, 403):
-                with bridge_identity.account_scope(captured):
-                    bridge_identity.clear_state()
+                await asyncio.to_thread(_clear_bridge_for, captured)
             if exc.response.status_code == 409:
                 # 云端在此明确告知能力已变——这是「不轮询」下发现云端改动的信号之一，
                 # 立刻后台同步一次清单，下一轮对话就是新的。

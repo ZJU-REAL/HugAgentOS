@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.engine import SessionLocal
-from features.desktop.capability.configs import _EFFECTIVE_TTL_S, _effective_lock, _ttl_put
+from features.desktop.capability import manifest_cache
 from features.desktop.capability.credentials import CapabilityContentRejected
 
 # ── 智能体 / 插件清单与定义包（云端侧） ──────────────────────────────────
@@ -40,7 +39,6 @@ _AGENT_PUBLIC_KEYS = (
     "ontology_tags",
     "version",
 )
-_entity_manifest_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
 
 
 def _zip_files(root: str, files: Dict[str, str]) -> bytes:
@@ -257,11 +255,11 @@ def build_user_agent_manifest(user_id: str, *, use_cache: bool = True) -> Dict[s
 
     uid = str(user_id)
     now = time.monotonic()
+    stamp = manifest_cache.capability_stamp()
     if use_cache:
-        with _effective_lock:
-            hit = _entity_manifest_cache.get(("agent", uid))
-            if hit and (now - hit[0]) < _EFFECTIVE_TTL_S:
-                return copy.deepcopy(hit[1])
+        hit = manifest_cache.get("agent", uid)
+        if hit is not None:
+            return hit
     entries = [
         {
             "agent_id": a["agent_id"],
@@ -274,8 +272,7 @@ def build_user_agent_manifest(user_id: str, *, use_cache: bool = True) -> Dict[s
         for a in _user_agents(uid)
     ]
     manifest = build_entity_manifest("agent", entries)
-    with _effective_lock:
-        _ttl_put(_entity_manifest_cache, ("agent", uid), (now, copy.deepcopy(manifest)), now)
+    manifest_cache.put("agent", uid, manifest, stamp=stamp, built_at=now)
     return manifest
 
 
@@ -294,11 +291,11 @@ def build_user_plugin_manifest(user_id: str, *, use_cache: bool = True) -> Dict[
 
     uid = str(user_id)
     now = time.monotonic()
+    stamp = manifest_cache.capability_stamp()
     if use_cache:
-        with _effective_lock:
-            hit = _entity_manifest_cache.get(("plugin", uid))
-            if hit and (now - hit[0]) < _EFFECTIVE_TTL_S:
-                return copy.deepcopy(hit[1])
+        hit = manifest_cache.get("plugin", uid)
+        if hit is not None:
+            return hit
     entries = [
         {
             "install_id": p["install_id"],
@@ -315,8 +312,7 @@ def build_user_plugin_manifest(user_id: str, *, use_cache: bool = True) -> Dict[
         for p in _user_plugins(uid)
     ]
     manifest = build_entity_manifest("plugin", entries)
-    with _effective_lock:
-        _ttl_put(_entity_manifest_cache, ("plugin", uid), (now, copy.deepcopy(manifest)), now)
+    manifest_cache.put("plugin", uid, manifest, stamp=stamp, built_at=now)
     return manifest
 
 

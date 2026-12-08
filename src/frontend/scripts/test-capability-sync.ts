@@ -104,23 +104,36 @@ const api = await import('../src/api');
 api.setHybridDual(true);
 api.setCapabilityPlaneReady(true);
 let hints = 0;
-api.setCapabilityCheckListener(() => { hints++; });
+let forced = 0;
+api.setCapabilityCheckListener((force) => { hints++; if (force) forced++; });
 globalThis.fetch = async (_url, init) => {
   const local = new Headers(init?.headers).get('x-hugagent-target') === 'local';
   return new Response(JSON.stringify({ code: 0, data: local ? { changed: false } : {} }), {
     headers: { 'x-hugagent-capability-epoch': hints % 2 ? 'old-worker' : 'new-worker' },
   });
 };
+// An idle window (no recent pointer/key gesture) never asks: the check is not an idle timer.
+api.markUserGestureForTest(Date.now() - 60_000);
+await api.apiRequest('/v1/me', undefined, 'cloud');
+assert.equal(hints, 0, 'requests without recent user activity never request a comparison');
+api.markUserGestureForTest(Date.now());
+await api.apiRequest('/v1/me', { background: true }, 'cloud');
+assert.equal(hints, 0, 'background polls never request a comparison');
 await api.apiRequest('/v1/me', undefined, 'cloud');
 await api.apiRequest('/v1/me', undefined, 'cloud');
-assert.equal(hints, 2, 'successful cloud activity requests comparison, not pending=true');
+assert.equal(hints, 2, 'successful user-initiated cloud requests request comparison, not pending=true');
 assert.deepEqual(await api.checkDeviceCapabilitySync(), { changed: false });
 assert.equal(hints, 2, 'local comparison cannot recursively request itself');
 globalThis.fetch = async () => new Response('{}', { status: 500 });
 await assert.rejects(() => api.apiRequest('/v1/me', undefined, 'cloud'));
 assert.equal(hints, 2, 'failed requests cannot signal updates');
+globalThis.fetch = async () => new Response('{}');
+api.markUserGestureForTest(Date.now() - 60_000);
+await api.apiRequest('/v1/plugins/marketplace/demo/install', { method: 'POST' }, 'cloud');
+assert.deepEqual([hints, forced], [3, 1], 'a completed cloud capability edit forces a comparison');
 api.setHybridDual(false);
 globalThis.fetch = async () => new Response('{}');
+api.markUserGestureForTest(Date.now());
 await api.apiRequest('/v1/me');
-assert.equal(hints, 2, 'web/cloud-only mode never schedules checks');
+assert.equal(hints, 3, 'web/cloud-only mode never schedules checks');
 console.log('capability sync: comparison, throttling, account/sync races, errors and API routing passed');

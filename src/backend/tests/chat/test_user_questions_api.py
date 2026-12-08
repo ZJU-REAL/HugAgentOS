@@ -37,6 +37,9 @@ def api_app(monkeypatch):
                 return object()
             return None
 
+        def owned_session_ids(self, chat_ids, user_id):
+            return {cid for cid in chat_ids if self.get_session(cid, user_id) is not None}
+
     monkeypatch.setattr(chat_services_ChatService_module, "ChatService", FakeChatService)
     app = FastAPI()
     app.include_router(chats.router)

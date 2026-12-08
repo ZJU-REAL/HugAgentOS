@@ -123,11 +123,6 @@
     height:34px;
     min-height:34px;
   }
-
-  /* 追问建议卡片：39px 高，差一点点 */
-  .jx-followUpBtn{
-    min-height:var(--jx-touch-min);
-  }
 }
 
 /* ── 4. 触屏交互态 ───────────────────────────────────────────────────

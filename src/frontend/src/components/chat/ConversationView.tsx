@@ -209,7 +209,6 @@ export function ConversationView({
                     m={m}
                     messageIndex={idx}
                     currentChatId={chatId}
-                    send={stableSend}
                     exportChatRecord={stableExportChatRecord}
                     regenerate={stableRegenerate}
                     editAndResend={stableEditAndResend}

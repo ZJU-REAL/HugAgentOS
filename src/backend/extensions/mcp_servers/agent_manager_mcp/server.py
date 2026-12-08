@@ -88,7 +88,7 @@ async def create_agent(
       输出成什么样。怎么写见本插件打包的 agent-designer 技能，别糊一段空泛的话交差。
     - skill_ids / mcp_server_ids / plugin_ids / kb_ids：绑给它的能力，
       **id 必须来自 list_bindable_capabilities**。宁窄勿宽，只绑真正用得着的。
-    - max_iters：一次任务最多干几轮（1–100，默认 10）。
+    - max_iters：一次任务最多干几轮（1–100，默认 50）。
     建出来的智能体仅自己可见可用，下一轮对话即可指派任务。
     【铁律】未成功拿到 ✅ 前不要声称已创建。需要管理员开启"自助添加智能体"权限。
     """

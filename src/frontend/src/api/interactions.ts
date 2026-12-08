@@ -224,7 +224,7 @@ export async function listPendingUserQuestions(): Promise<
     targets.map((target) =>
       apiRequest<{ items?: Record<string, unknown>[] }>(
         '/v1/chats/pending-user-questions',
-        undefined,
+        { background: true },
         target,
       ),
     ),

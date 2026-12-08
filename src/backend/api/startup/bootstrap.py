@@ -17,9 +17,13 @@ async def _startup_ensure_tables():
     the dialect-aware type variants.  For PostgreSQL this is a no-op because
     tables are already managed by alembic.
     """
-    from core.db.engine import DATABASE_URL, init_db
+    from core.db.engine import DATABASE_URL, init_db, schema_already_reconciled
 
     if DATABASE_URL.startswith("sqlite://"):
+        if schema_already_reconciled():
+            # ``hugagent serve`` reconciled this same schema moments ago in this process.
+            logger.info("[startup] SQLite schema already reconciled by the launcher")
+            return
         logger.info("[startup] SQLite detected – ensuring tables via create_all()")
         init_db()
 

@@ -174,6 +174,8 @@ async fn login_status(State(state): State<ProxyState>, headers: HeaderMap) -> Re
     ([(header::CACHE_CONTROL, "no-store")], Json(view)).into_response()
 }
 
+#[cfg(test)]
+mod bench;
 mod deadline;
 mod spa;
 mod pages;

@@ -12,10 +12,17 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
-const snapshot = () => revision;
+/** Changes whenever more grammars are registered (highlighted output may differ after it). */
+export const syntaxHighlightRevision = () => revision;
+
+// Two separate functions on purpose: Vite gives a `cond ? import(a) : import(b)` expression a single
+// preload list covering both targets, so loading the common set also preloaded the full set
+// (~780 KB, ~250 KB gzip) on every page that showed a code block.
+const loadCommonSet = () => import('highlight.js/lib/common');
+const loadFullSet = () => import('highlight.js');
 
 function loadNextSet(): Promise<void> {
-  loading ??= (stage === 0 ? import('highlight.js/lib/common') : import('highlight.js')).then(() => {
+  loading ??= (stage === 0 ? loadCommonSet() : loadFullSet()).then(() => {
     stage = stage === 0 ? 1 : 2;
     loading = undefined;
     revision += 1;
@@ -36,7 +43,7 @@ export function requestLanguage(language: string): void {
 }
 
 export function useSyntaxHighlighting(): number {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
+  return useSyncExternalStore(subscribe, syntaxHighlightRevision, syntaxHighlightRevision);
 }
 
 export default hljs;

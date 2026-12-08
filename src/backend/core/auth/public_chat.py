@@ -1,4 +1,8 @@
-"""Explicit visitor credentials take precedence over any account cookie."""
+"""A link request acts as the link's owner, scoped to one visitor's conversations.
+
+The visitor is the signed-in person (see public_identity); the owner's account
+cookie never widens the link scope.
+"""
 
 import re
 
@@ -18,10 +22,29 @@ def public_session_matches(session, user):
     return project_session_matches(session, make_project_api_scope(user, session.chat_id))
 
 
+async def authenticate_public_request(request):
+    """The link context for a request, once: the ASGI middleware and the route
+    dependency share the request state, so neither repeats the other's lookups."""
+    cached = getattr(request.state, "public_user", None)
+    if cached is not None:
+        return cached
+    from core.auth.public_identity import resolve_public_identity
+    from core.db.threads import run_in_session
+
+    await resolve_public_identity(request)
+    user = await run_in_session(lambda db: authenticate_public_chat(request, db))
+    request.state.public_user = user
+    return user
+
+
 def authenticate_public_chat(request, db):
-    user = resolve_public_user(
-        db, request.headers.get("x-public-chat", ""), request.headers.get("x-public-visitor", "")
-    )
+    """Authorize one link request for the visitor resolve_public_identity left on its state."""
+    identity = getattr(request.state, "public_identity", None)
+    if not identity:
+        from core.auth.public_identity import login_required
+
+        raise login_required()
+    user = resolve_public_user(db, request.headers.get("x-public-chat", ""), identity)
     path = request.url.path.removeprefix("/api")
     if request.method == "GET" and path == "/v1/public-chats/session":
         return user

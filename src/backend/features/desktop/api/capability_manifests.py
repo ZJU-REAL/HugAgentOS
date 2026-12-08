@@ -8,6 +8,30 @@ from fastapi import Depends, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from features.desktop.api import capability_dependencies
 from features.desktop.api import desktop_capability_state
+from typing import Optional
+
+
+def _cached_not_modified(request: Request, kind: str, user_id: str) -> Optional[Response]:
+    """Answer a background revalidation from the cached revision alone.
+
+    No rebuild, copy, credential scan or hash: a 304 releases no content, and
+    the client only holds this revision because it was served (and scanned)
+    earlier. ``Cache-Control: no-cache`` (older clients, explicit sync) still
+    takes the full uncached path.
+    """
+    from features.desktop.capability import manifest_cache
+
+    if_none_match = request.headers.get("if-none-match")
+    if not if_none_match or request.headers.get("cache-control") == "no-cache":
+        return None
+    revision = manifest_cache.revision(kind, user_id)
+    if revision is None or if_none_match != f'"{revision}"':
+        return None
+    return Response(
+        status_code=304,
+        headers={"ETag": if_none_match, "Cache-Control": "private, max-age=0, must-revalidate"},
+    )
+
 
 @router.get("/manifest", summary="当前用户的云端能力清单")
 async def get_manifest(
@@ -17,6 +41,8 @@ async def get_manifest(
 ):
     from features.desktop.capability.service import build_user_capability_manifest
 
+    if (cached := await run_in_threadpool(_cached_not_modified, request, "mcp", user_id)) is not None:
+        return cached
     use_cache = request.headers.get("cache-control") != "no-cache"
     manifest = await run_in_threadpool(
         capability_dependencies.public_content, user_id,
@@ -57,6 +83,8 @@ async def get_skill_manifest(
 ):
     from features.desktop.capability.service import build_user_skill_manifest
 
+    if (cached := await run_in_threadpool(_cached_not_modified, request, "skill", user_id)) is not None:
+        return cached
     use_cache = request.headers.get("cache-control") != "no-cache"
     manifest = await run_in_threadpool(
         capability_dependencies.public_content, user_id,
@@ -97,6 +125,8 @@ async def get_agent_manifest(
 ):
     from features.desktop.capability.service import build_user_agent_manifest
 
+    if (cached := await run_in_threadpool(_cached_not_modified, request, "agent", user_id)) is not None:
+        return cached
     use_cache = request.headers.get("cache-control") != "no-cache"
     manifest = await run_in_threadpool(
         capability_dependencies.public_content, user_id,
@@ -125,6 +155,8 @@ async def get_plugin_manifest(
 ):
     from features.desktop.capability.service import build_user_plugin_manifest
 
+    if (cached := await run_in_threadpool(_cached_not_modified, request, "plugin", user_id)) is not None:
+        return cached
     use_cache = request.headers.get("cache-control") != "no-cache"
     manifest = await run_in_threadpool(
         capability_dependencies.public_content, user_id,

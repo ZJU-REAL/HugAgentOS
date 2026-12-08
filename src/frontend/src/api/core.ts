@@ -409,23 +409,72 @@ export function throwIfSessionExpired(status: number, payload: unknown, localTar
   throw new Error('Session expired');
 }
 
-/** Cloud activity offers a rate-limited account comparison, never a raw epoch prompt.
- * Content edits may leave the legacy global epoch unchanged, so observe successful
- * requests too. The store owns readiness, concurrency and the check interval. */
-let _onCapabilityCheck: (() => void) | null = null;
-export function setCapabilityCheckListener(fn: (() => void) | null) {
+/** Capability sync check (cloud vs local snapshot comparison) hook. It is driven by
+ * user activity only and must never become an idle timer:
+ * - a successful cloud request the user caused (not `background`, and a pointer or key
+ *   gesture happened recently) offers an ordinary, store-throttled check;
+ * - a completed cloud capability edit (a mutating cloud request on a capability path, e.g. a
+ *   marketplace install) forces a check: the check compares the cloud manifest with the
+ *   snapshot this device last accepted, so only cloud-side edits can make them differ.
+ * Window focus / visibility checks live in the store module. */
+let _onCapabilityCheck: ((force: boolean) => void) | null = null;
+export function setCapabilityCheckListener(fn: ((force: boolean) => void) | null) {
   _onCapabilityCheck = fn;
+}
+
+/** A request is treated as user-initiated only within this window after a gesture. */
+const USER_ACTIVITY_WINDOW_MS = 10_000;
+let _lastUserGesture = -Infinity;
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const mark = () => { _lastUserGesture = Date.now(); };
+  window.addEventListener('pointerdown', mark, { capture: true, passive: true });
+  window.addEventListener('keydown', mark, { capture: true, passive: true });
+}
+/** Test seam: pretend a user gesture happened at `at` (ms since epoch). */
+export function markUserGestureForTest(at: number) {
+  _lastUserGesture = at;
+}
+function userRecentlyActive(): boolean {
+  return Date.now() - _lastUserGesture < USER_ACTIVITY_WINDOW_MS;
+}
+
+const CAPABILITY_EDIT_PATHS: (string | RegExp)[] = [...LOCAL_CAPABILITY_PATHS, 'plugins'];
+function isCapabilityEdit(path: string, method: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  const pathname = new URL(path, 'http://request.invalid').pathname;
+  const start = pathname.indexOf('/v1/');
+  if (start < 0) return false;
+  const v1 = pathname.slice(start);
+  if (v1 === '/v1/agents/responses' || v1 === '/v1/agents/responses/') return false;
+  return !underPrefix(v1, CLOUD_ONLY_PREFIXES) && underPrefix(v1, CAPABILITY_EDIT_PATHS);
+}
+
+/** Decide whether a finished request should ask for a capability sync check. Exported for tests. */
+export function capabilityCheckSignal(
+  path: string, init: { method?: string; background?: boolean } | undefined, ok: boolean, localTarget: boolean,
+): 'force' | 'activity' | null {
+  if (!ok || !_hybridDual || localTarget) return null;
+  if (isCapabilityEdit(path, (init?.method || 'GET').toUpperCase())) return 'force';
+  if (init?.background || !userRecentlyActive()) return null;
+  return 'activity';
+}
+
+/** `background: true` marks polls and refreshes nobody asked for (timers, long-polls,
+ * readiness refetches). They never count as user activity. */
+export interface ApiRequestInit extends RequestInit {
+  background?: boolean;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options?: RequestInit,
+  init?: ApiRequestInit,
   target?: RequestTarget,
 ): Promise<T> {
   const url = `${getApiUrl()}${path}`;
+  const { background, ...options } = init ?? {};
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...publicChatHeaders(),
+    ...publicChatHeaders(url),
     // 混合路由：显式声明本地目标时打头（web / 非双模式下反代忽略该头）。
     ...(target === 'local' ? localHeader() : {}),
     ...(target === 'cloud' ? {} : capabilityTargetHeaders(path)),
@@ -433,7 +482,7 @@ export async function apiRequest<T>(
     // 否则 file-confirm / pending-confirm 等会话作用域请求会被误发云端，
     // 云端无此会话而报「会话不存在或无权访问」。
     ...inferTargetHeadersFromUrl(path),
-    ...((options?.headers as Record<string, string> | undefined) ?? {}),
+    ...((options.headers as Record<string, string> | undefined) ?? {}),
   };
   const localTarget = headers[LOCAL_TARGET_HEADER] === 'local';
   const response = await fetch(url, {
@@ -441,7 +490,21 @@ export async function apiRequest<T>(
     credentials: 'include',
     headers,
   });
-  if (!localTarget && response.ok && _hybridDual) _onCapabilityCheck?.();
+  return readApiResponse<T>(response, path, { method: options.method, background }, localTarget);
+}
+
+/**
+ * `apiRequest`'s handling of a response: capability-check signal, 204, envelope errors, 401 → login.
+ * Also used for a GET that index.html sent before any script loaded (see `checkSession`).
+ */
+export async function readApiResponse<T>(
+  response: Response,
+  path: string,
+  init: { method?: string; background?: boolean },
+  localTarget: boolean,
+): Promise<T> {
+  const signal = capabilityCheckSignal(path, init, response.ok, localTarget);
+  if (signal) _onCapabilityCheck?.(signal === 'force');
 
   if (response.status === 204) {
     return undefined as T;
@@ -466,7 +529,7 @@ export async function apiRequest<T>(
 export function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = input instanceof Request ? input : undefined;
   const url = request?.url ?? String(input);
-  const headers = new Headers({ ...inferTargetHeadersFromUrl(url), ...publicChatHeaders() });
+  const headers = new Headers({ ...inferTargetHeadersFromUrl(url), ...publicChatHeaders(url) });
   new Headers(init?.headers ?? request?.headers).forEach((value, key) => headers.set(key, value));
   for (const [key, value] of Object.entries(capabilityTargetHeaders(url))) {
     headers.set(key, value);

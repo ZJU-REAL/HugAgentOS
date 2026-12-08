@@ -1,6 +1,7 @@
 import { marked, type Tokens } from 'marked';
 import DOMPurify from 'dompurify';
 import { highlightSyntax, lazyHighlightedHtml } from './syntaxHighlight';
+import { syntaxHighlightRevision } from './syntaxHighlighting';
 import { wrapTablesWithCopy } from './tableCopy';
 import { wrapCodeWithCopy } from './codeCopy';
 
@@ -166,6 +167,42 @@ export function mdToHtml(md: string): string {
   // Browser output can contain model-authored HTML. Node callers only
   // serialize markup; DOMPurify has no DOM there and marks itself unsupported.
   return DOMPurify.isSupported ? DOMPurify.sanitize(html, { ADD_ATTR: ['target'] }) : html;
+}
+
+// Settled message bodies are parsed again every time a conversation is reopened. The output only
+// depends on the text, the registered grammars and whether KaTeX is loaded, so remember recent ones.
+const SETTLED_CACHE_ENTRIES = 400;
+const SETTLED_CACHE_CHARS = 8_000_000;
+/** Keyed by the text itself; the grammar revision and KaTeX state live in the entry. */
+const settledHtml = new Map<string, { revision: number; katex: boolean; html: string }>();
+let settledChars = 0;
+
+/**
+ * `mdToHtml` for text that no longer changes (history, finished replies). Do not use it for
+ * streaming text: every frame is a new string and would only push useful entries out.
+ */
+export function settledMdToHtml(md: string): string {
+  const revision = syntaxHighlightRevision();
+  const katex = !!katexModule;
+  const hit = settledHtml.get(md);
+  if (hit) {
+    settledHtml.delete(md);
+    settledChars -= md.length + hit.html.length;
+    if (hit.revision === revision && hit.katex === katex) {
+      settledHtml.set(md, hit);
+      settledChars += md.length + hit.html.length;
+      return hit.html;
+    }
+  }
+  const html = mdToHtml(md);
+  settledHtml.set(md, { revision, katex, html });
+  settledChars += md.length + html.length;
+  while (settledHtml.size > SETTLED_CACHE_ENTRIES || settledChars > SETTLED_CACHE_CHARS) {
+    const [oldMd, old] = settledHtml.entries().next().value as [string, { html: string }];
+    settledHtml.delete(oldMd);
+    settledChars -= oldMd.length + old.html.length;
+  }
+  return html;
 }
 
 /**

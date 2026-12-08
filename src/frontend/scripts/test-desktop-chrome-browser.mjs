@@ -81,9 +81,10 @@ try{
     assert.equal(surfaces.main.y,height,platform+' content clears window controls');
     {
      assert.equal(surfaces.titlebar.y,height,platform+' title row sits under the shell row');
-     assert.deepEqual(surfaces.buttons.map(b=>b.x),mac?[88,126,156,186]:[46,84,114,144],platform+' sidebar, back, forward and search keep their place');
+     // The UOS proxy harness boots in local + cloud mode, which adds the location filter before search.
+     assert.deepEqual(surfaces.buttons.map(b=>b.x),mac?[88,126,156,186]:uos?[46,84,114,144,174]:[46,84,114,144],platform+' sidebar, back, forward, (filter) and search keep their place');
      assert.ok(surfaces.buttons.every(b=>b.width===28&&b.y===height+6),'title row buttons are 28px and centred');
-     assert.equal(surfaces.headerStart,collapsed?(mac?238:196):316,'title aligns with the content card, or follows the buttons when collapsed');
+     assert.equal(surfaces.headerStart,collapsed?(mac?238:uos?226:196):316,'title aligns with the content card, or follows the buttons when collapsed');
      assert.equal(await page.locator('.jx-moduleSidebarHeader').count(),0,'conversation sidebar drops its brand and search row');
     }
     for(const key of uos?[]:['color','image','size','attachment'])assert.equal(surfaces.bar[key],surfaces.rail[key],'chrome and rail share '+key);
@@ -97,6 +98,20 @@ try{
    }
   }
   await page.evaluate(()=>{window.__fixture.collapse(false);window.__fixture.theme('light');});
+  {
+   const filter=page.locator('.jx-desktopTitlebar button[aria-haspopup="menu"]');
+   assert.equal(await filter.count(),uos?1:0,'the chat location filter shows only in local + cloud mode');
+   if(uos){
+    await filter.click();
+    await page.getByRole('menuitem',{name:'本机对话'}).waitFor();
+    await page.screenshot({path:resolve(output,platform+'-location-filter.png'),animations:'disabled'});
+    await page.getByRole('menuitem',{name:'本机对话'}).click();
+    assert.equal(await filter.getAttribute('aria-pressed'),'true','a narrowed filter shows the pressed state');
+    await filter.click();
+    await page.getByRole('menuitem',{name:'全部对话'}).click();
+    assert.equal(await filter.getAttribute('aria-pressed'),'false','all chats clears the pressed state');
+   }
+  }
   await page.locator('.jx-newChatBtn').click();
   assert.equal(await page.locator('html').getAttribute('data-chat-clicked'),'yes');
   if(!mac&&!uos){await page.getByRole('button',{name:'文件',exact:true}).click();await page.locator('#hugagent-file-menu').waitFor({state:'visible'});await page.keyboard.press('Escape');await page.locator('#hugagent-file-menu').waitFor({state:'hidden'});}

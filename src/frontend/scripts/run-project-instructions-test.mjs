@@ -27,12 +27,12 @@ await build({
           ? `export const getProject=(...a)=>globalThis.projectTestApi.read(...a);
              export const updateProjectInstructions=(...a)=>globalThis.projectTestApi.write(...a);
              export const listProjectChats=(...a)=>globalThis.projectTestApi.chats(...a);
-             export const listProjectFiles=(...a)=>globalThis.projectTestApi.files(...a);
+             export const listProjectFilePage=(...a)=>globalThis.projectTestApi.files(...a);
              ${apiNames.map(n => `export const ${n}=()=>{throw new Error('Unexpected API call: ${n}');};`).join('\n')}`
           : args.path === '../routing/navigation' ? 'export const navigateTo=()=>{}; export const pathForPanel=()=>"/projects/p1"; export const setProjectOpener=()=>{};'
           : args.path === '../editionApi' ? 'export const listMyTeamsForProjects=async()=>[];'
           : args.path === '../storage' ? 'export const registerUnboundProject=()=>{};'
-          : args.path === './chatStore' ? `export { useChatStore, isAddressableChat, isLocalDraftChat, withoutChatUrlSync } from ${JSON.stringify(resolve('src/stores/chatStore.ts'))};`
+          : args.path === './chatStore' ? `export { useChatStore, isAddressableChat, withoutChatUrlSync } from ${JSON.stringify(resolve('src/stores/chatStore.ts'))};`
           : 'export const t=(value)=>value;',
         loader: 'js', resolveDir: process.cwd(),
       }));

@@ -72,7 +72,7 @@ def _fetch_manifest(state: Dict[str, Any]) -> Dict[str, Any]:
         timeout=10.0,
     )
     if resp.status_code == 304 and current:
-        return manifest_order.stamp(current, ticket)
+        return manifest_order.stamp(current, ticket, not_modified=True)
     resp.raise_for_status()
     body = resp.json()
     return manifest_order.stamp(validate_skill_manifest(body.get("data") if isinstance(body, dict) else None), ticket)
@@ -82,6 +82,16 @@ def _reconcile_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[s
     """Atomically gate intent/cache publication against newer in-flight requests."""
     global _manifest, _error
     from features.desktop.bridge.identity import account_scope
+
+    if manifest_order.not_modified(manifest):
+        # 304: this exact snapshot's intent and cache file are already published
+        # (a restored snapshot was applied by the process that saved it). Skip the
+        # per-row upserts and the cache write; only retry unfinished preparation.
+        with account_scope(state):
+            with manifest_order.apply(KIND_SKILL, _profile(state), manifest):
+                with _lock:
+                    _manifest, _error = manifest, None
+        return _unfinished(manifest, state)
 
     with account_scope(state):
         with manifest_order.apply(KIND_SKILL, _profile(state), manifest):
@@ -93,6 +103,16 @@ def _reconcile_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[s
 
         manifest_cache.save(state, KIND_SKILL, manifest)
     return updates
+
+
+def _unfinished(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
+    """Installations of an already-applied snapshot that still need preparing (read-only)."""
+    wanted = {s["skill_id"] for s in manifest["skills"]}
+    return [
+        inst.install_id
+        for inst in registry.list_installations(kind=KIND_SKILL, profile_id=_profile(state))
+        if inst.key in wanted and (not inst.ready or inst.payload.get("update_available"))
+    ]
 
 
 def _apply_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
@@ -287,6 +307,12 @@ def synced_manifest() -> Optional[Dict[str, Any]]:
 
     with _lock:
         return copy.deepcopy(_manifest)
+
+
+def synced_revision() -> Optional[str]:
+    """The accepted snapshot's revision only: no copy, for cheap update checks."""
+    with _lock:
+        return None if _manifest is None else str(_manifest.get("revision") or "")
 
 
 def status() -> Dict[str, Any]:

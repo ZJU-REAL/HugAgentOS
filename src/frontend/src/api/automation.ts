@@ -81,38 +81,61 @@ function locatedTask(task: AutomationTask, local: boolean): AutomationTask {
   if (task.latest_chat_run) located.latest_chat_run = locatedRun(task.latest_chat_run, taskId, local);
   return located;
 }
-let automationUnavailable: string[] = [];
+const SIDE_UNAVAILABLE = { cloud: '云端暂不可用，当前仅显示本机结果', local: '本机服务暂不可用，当前仅显示云端结果' };
+const automationUnavailable = { cloud: false, local: false };
 export function automationAvailabilityWarning(): string {
-  return automationUnavailable.join('；');
+  return (['cloud', 'local'] as const).filter(side => automationUnavailable[side])
+    .map(side => SIDE_UNAVAILABLE[side]).join('；');
 }
 async function availableAutomationSides<T>(fetchSide: (local: boolean) => Promise<T[]>): Promise<T[]> {
   const results = await Promise.allSettled([fetchSide(false), fetchSide(true)]);
-  automationUnavailable = results.flatMap((result, index) => result.status === 'rejected'
-    ? [index === 0 ? '云端暂不可用，当前仅显示本机结果' : '本机服务暂不可用，当前仅显示云端结果'] : []);
+  automationUnavailable.cloud = results[0].status === 'rejected';
+  automationUnavailable.local = results[1].status === 'rejected';
   if (results.every(result => result.status === 'rejected')) throw new Error('本机和云端服务均暂不可用');
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
 }
 const LIST_PAGE = 200;
-interface ListQuery { status?: string; projectId?: string; withLatestRun?: boolean }
-// The backend pages at 50 by default; walk every page so no task is silently dropped.
-async function automationList({ status, projectId, withLatestRun }: ListQuery = {}): Promise<AutomationTask[]> {
+export interface AutomationListOptions {
+  status?: string;
+  projectId?: string;
+  /** Mark the requests as a background poll (see `ApiRequestInit.background`). */
+  background?: boolean;
+}
+interface ListQuery extends AutomationListOptions { withLatestRun?: boolean }
+function automationSideFetcher({ status, projectId, withLatestRun, background }: ListQuery) {
   const params = new URLSearchParams({ limit: String(LIST_PAGE) });
   if (status) params.set('status', status);
   if (projectId) params.set('project_id', projectId);
   if (withLatestRun) params.set('include', 'latest_run');
-  const fetchSide = async (local: boolean) => {
+  // The backend pages at 50 by default; walk every page so no task is silently dropped.
+  return async (local: boolean) => {
     const all: AutomationTask[] = [];
     for (let offset = 0; ; offset += LIST_PAGE) {
       params.set('offset', String(offset));
-      const res = await apiRequest<unknown>(`/v1/automations?${params}`, undefined, local ? 'local' : undefined);
+      const res = await apiRequest<unknown>(`/v1/automations?${params}`, background ? { background } : undefined,
+        local ? 'local' : undefined);
       const page = unwrapData<AutomationTask[]>(res);
       all.push(...page.map(task => locatedTask(task, local)));
       if (page.length < LIST_PAGE) return all;
     }
   };
-  if (!isHybridDual()) { automationUnavailable = []; return fetchSide(false); }
+}
+async function automationList(query: ListQuery = {}): Promise<AutomationTask[]> {
+  const fetchSide = automationSideFetcher(query);
+  if (!isHybridDual()) { automationUnavailable.cloud = automationUnavailable.local = false; return fetchSide(false); }
   const items = await availableAutomationSides(fetchSide);
   return items.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+}
+/** Dual mode only: this device's tasks alone, for a local-plane readiness refresh. */
+export async function listLocalAutomations(options: { background?: boolean } = {}): Promise<AutomationTask[]> {
+  try {
+    const items = await automationSideFetcher({ withLatestRun: true, background: options.background })(true);
+    automationUnavailable.local = false;
+    return items;
+  } catch (error) {
+    automationUnavailable.local = true;
+    throw error;
+  }
 }
 
 export async function createAutomation(data: CreateAutomationRequest): Promise<AutomationTask> {
@@ -123,7 +146,7 @@ export async function createAutomation(data: CreateAutomationRequest): Promise<A
   return locatedTask(unwrapData<AutomationTask>(res), local);
 }
 /** All tasks with `latest_run` / `latest_chat_run` (an older backend leaves them `undefined`). */
-export async function listAutomations(options: { status?: string; projectId?: string } = {}): Promise<AutomationTask[]> {
+export async function listAutomations(options: AutomationListOptions = {}): Promise<AutomationTask[]> {
   return automationList({ ...options, withLatestRun: true });
 }
 export async function getAutomation(taskId: string): Promise<AutomationTask> {

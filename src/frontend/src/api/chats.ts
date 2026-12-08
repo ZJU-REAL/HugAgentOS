@@ -2,8 +2,11 @@ import type { ChatItem, ReferencableChat } from '../types';
 import type { EditionChatDetailFields } from '../editionModelTypes';
 import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest } from './core';
 
-export async function listSessions(page: number = 1, pageSize: number = 50): Promise<SessionListResponse> {
-  const wrapped = await apiRequest<unknown>(`/v1/chats?page=${page}&page_size=${pageSize}`);
+export async function listSessions(
+  page: number = 1, pageSize: number = 50, options: { background?: boolean } = {},
+): Promise<SessionListResponse> {
+  const wrapped = await apiRequest<unknown>(`/v1/chats?page=${page}&page_size=${pageSize}`,
+    options.background ? { background: true } : undefined);
   const data = unwrapData<PaginatedData<JsonObject>>(wrapped);
   const items = Array.isArray(data.items) ? data.items.map((item) => toChatItem(item)) : [];
   const pagination = data.pagination;

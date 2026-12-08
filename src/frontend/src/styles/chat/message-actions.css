@@ -11,11 +11,6 @@
 .jx-editMessage-input .jx-richComposer{min-height:72px;max-height:300px;box-sizing:border-box;padding:12px 16px;overflow:auto;border:1px solid var(--color-primary);border-radius:20px;background:var(--color-bg-container);}
 .jx-editMessage-btns{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;}
 .jx-editMessage-btns>span{margin-right:auto;color:var(--color-text-tertiary);}
-.jx-followUpQuestions{display:flex;flex-direction:column;align-items:flex-start;gap:8px;}
-.jx-followUpBtn{max-width:100%;min-height:36px;padding:6px 14px;border:1px solid var(--color-control);border-radius:18px;background:var(--color-bg-container);color:var(--color-text);font:inherit;text-align:left;cursor:pointer;transition:background-color .15s,border-color .15s;}
-.jx-followUpBtn:hover:not(:disabled){background:var(--color-fill-hover);border-color:var(--color-text-tertiary);}
-.jx-followUpBtn:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;}
-.jx-followUpBtn:disabled{color:var(--color-text-tertiary);cursor:default;}
 /* 收成一行的内容：计划、记住的内容、规则核对 */
 .jx-foldLine{color:var(--color-text-secondary);}
 :is(.jx-foldLine-toggle,.jx-foldLine>summary),.jx-ruleLine{display:inline-flex;align-items:center;gap:6px;min-height:24px;padding:0;border:0;background:none;color:var(--color-text-tertiary);font:inherit;cursor:pointer;}

@@ -66,3 +66,6 @@
 .jx-taskSettings-row>span{flex:none;width:72px;color:var(--color-text-secondary);}
 .jx-taskSettings-row>div{flex:1;min-width:0;overflow-wrap:anywhere;}
 .jx-taskSettings-row .ant-input{padding-inline:0;}
+/* Project picker option in local + cloud mode: the icon says where the project lives. */
+.jx-projectKindLabel{display:inline-flex;align-items:center;gap:6px;min-width:0;}
+.jx-projectKindLabel>svg{flex:none;width:14px;height:14px;color:var(--color-text-secondary);}

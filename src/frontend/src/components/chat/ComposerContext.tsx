@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Bot, Layers, ListChecks, Quote, Repeat, X } from 'lucide-react';
 import { quoteSourceLabel } from '../../utils/quotedFollowUp';
 import { t } from '../../i18n';
+import { useHybridDualMode } from '../../stores/deploymentModeStore';
 import { ComposerProjectMenu } from './ComposerProjectMenu';
 import type { ComposerState } from './useComposerState';
 
@@ -18,8 +19,10 @@ function ContextItem({ icon, label, detail, closeLabel, onClose }: {
 export function ComposerContext({ state }: { state: ComposerState }) {
   const { compact, planMode, workflowModeOn, loopMode, showLoopEntry, quotedFollowUp, chatSummary } = state;
   const empty = !chatSummary?.messageCount;
+  // 桌面双模式开聊后也留着（锁定的）位置与项目，说明这条对话在哪一侧运行。
+  const dual = useHybridDualMode();
   // 项目页里的输入框已经在项目里了，不再重复写项目名。
-  const showProject = !compact && empty && !chatSummary?.agentId && !chatSummary?.siteChat && !chatSummary?.projectOverviewId;
+  const showProject = !compact && (empty || dual) && !chatSummary?.agentId && !chatSummary?.siteChat && !chatSummary?.projectOverviewId;
   const showAgent = empty && !!chatSummary?.agentId;
   const showLoop = showLoopEntry && loopMode;
   if (!showProject && !showAgent && !planMode && !workflowModeOn && !showLoop && !quotedFollowUp) return null;

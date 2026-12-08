@@ -19,7 +19,7 @@ import {
   uploadProjectFile,
 } from '../api';
 import { registerUnboundProject } from '../storage';
-import { isAddressableChat, isLocalDraftChat, useChatStore, withoutChatUrlSync } from './chatStore';
+import { isAddressableChat, useChatStore, withoutChatUrlSync } from './chatStore';
 import { navigateTo, pathForPanel, setProjectOpener } from '../routing/navigation';
 
 import { t } from '../i18n';
@@ -165,15 +165,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       || window.location.pathname !== originPath || useChatStore.getState().currentChatId !== originChatId) return;
     withoutChatUrlSync(() => {
       if (chat.currentChat()?.projectId !== projectId || chat.currentChat()?.automationTaskId || isAddressableChat(chat.currentChatId)) {
-        const draft = Object.values(chat.store.chats).find(item =>
-          item.projectId === projectId && !item.automationTaskId && isLocalDraftChat(item.id));
-        if (draft) {
-          chat.bindChatProject(draft.id, projectId, project.name);
-          chat.setCurrentChatId(draft.id);
-        }
-        else {
-          chat.newChat({ projectId, projectName: project.name });
-        }
+        chat.newChat({ projectId, projectName: project.name });
       } else {
         chat.bindChatProject(chat.currentChatId, projectId, project.name);
         chat.setCurrentChatId(chat.currentChatId);

@@ -49,9 +49,14 @@ pub fn start(app: tauri::AppHandle, base: String, client: reqwest::Client) {
         let endpoint = format!("{}/api/v1/desktop/events", base.trim_end_matches('/'));
         let mut failures = 0;
         let mut last_fallback: Option<Instant> = None;
+        // Kept across reconnects: the server replays the current revision on every
+        // subscribe, and an unchanged one must not trigger another update check.
+        let mut previous: Option<String> = None;
         loop {
             let started = Instant::now();
-            let unsupported = listen(&client, &endpoint, &demand).await.unwrap_or(false);
+            let unsupported = listen(&client, &endpoint, &demand, &mut previous)
+                .await
+                .unwrap_or(false);
             if last_fallback.map_or(true, |last| last.elapsed().as_secs() >= FALLBACK_SECONDS) {
                 demand.notify_one();
                 last_fallback = Some(Instant::now());
@@ -67,7 +72,12 @@ pub fn start(app: tauri::AppHandle, base: String, client: reqwest::Client) {
 }
 
 /// A true return marks a server that has not deployed release notifications yet.
-async fn listen(client: &reqwest::Client, endpoint: &str, demand: &Notify) -> Result<bool, ()> {
+async fn listen(
+    client: &reqwest::Client,
+    endpoint: &str,
+    demand: &Notify,
+    previous: &mut Option<String>,
+) -> Result<bool, ()> {
     let response = tokio::time::timeout(
         crate::net::CLOUD_REQUEST_TIMEOUT,
         client
@@ -94,7 +104,6 @@ async fn listen(client: &reqwest::Client, endpoint: &str, demand: &Notify) -> Re
     }
     let mut stream = response.bytes_stream();
     let mut decoder = ReleaseDecoder::default();
-    let mut previous = None;
     // A low-frequency safety check also covers a failed manifest request after a notice.
     let mut safety = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(1800),
@@ -107,7 +116,7 @@ async fn listen(client: &reqwest::Client, endpoint: &str, demand: &Notify) -> Re
                 let bytes = chunk.map_err(|_| ())?.ok_or(())?.map_err(|_| ())?;
                 for revision in decoder.push(&bytes)? {
                     if previous.as_ref() != Some(&revision) {
-                        previous = Some(revision);
+                        *previous = Some(revision);
                         demand.notify_one();
                     }
                 }

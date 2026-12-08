@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dropdown } from 'antd';
 import { Check, ChevronDown, Eye, FolderCog, Shield, ShieldCheck, Zap } from 'lucide-react';
-import { getToolApprovalMode, setToolApprovalMode, type ToolApprovalMode } from '../../api';
+import { getToolApprovalMode, peekToolApprovalMode, setToolApprovalMode, type ToolApprovalMode } from '../../api';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import LocalPermissionsModal from './LocalPermissionsModal';
@@ -24,7 +24,7 @@ export default function ApprovalPill() {
   const provisionMode = useDeploymentModeStore((s) => s.provisionMode);
   // 只用来决定要不要露出「授权目录」入口：混合架构下本机执行面常驻，同样需要它。
   const localCapable = isDesktop && (activeLocal || provisionMode === 'dual');
-  const [approval, setApproval] = useState<ToolApprovalMode | null>(null);
+  const [approval, setApproval] = useState<ToolApprovalMode | null>(peekToolApprovalMode);
   const [permOpen, setPermOpen] = useState(false);
   const [approvalOpen, setApprovalOpen] = useState(false);
 
@@ -37,7 +37,9 @@ export default function ApprovalPill() {
 
   useEffect(() => {
     if (saveInFlight.current) return;
-    setApproval(null);
+    // Keep the last confirmed preset on screen while re-checking; a failed
+    // re-check still clears it below.
+    setApproval(peekToolApprovalMode());
     setLoadFailed(false);
     let cancelled = false;
     const version = ++requestVersion.current;

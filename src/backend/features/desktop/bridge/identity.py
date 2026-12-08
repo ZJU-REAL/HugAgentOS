@@ -58,7 +58,11 @@ def ensure_current_authorization(state: Optional[Dict[str, Any]] = None) -> None
 
 
 def purge_persisted_state() -> None:
-    """Remove credentials left by an earlier release; bridge tokens are memory-only."""
+    """Remove credentials left by an earlier release; bridge tokens are memory-only.
+
+    Runs once per process from the startup hook (``_startup_purge_desktop_bridge``):
+    a DB scan + commit on every shell push or logout was pure overhead.
+    """
     try:
         from features.desktop.bridge.model_credentials import scrub_legacy_rows
 
@@ -82,11 +86,6 @@ def purge_persisted_state() -> None:
         )
 
 
-def load_state_from_db() -> None:
-    purge_persisted_state()
-    return None
-
-
 def current_credentials(state: Dict[str, Any]) -> Dict[str, Any]:
     """The credential belongs to the account, not to the snapshot a pass started with.
 
@@ -94,8 +93,7 @@ def current_credentials(state: Dict[str, Any]) -> Dict[str, Any]:
     renewed it. Same account → newest token; another account → untouched, so the
     surrounding identity checks reject it.
     """
-    with bridge_client_state.state_lock:
-        live = bridge_client_state.state
+    live = bridge_client_state.state  # whole-dict swap: a plain read is consistent
     if live and state_fingerprint(live) == state_fingerprint(state):
         return live
     return state
@@ -137,12 +135,12 @@ def clear_state() -> None:
         clear_partial_selection()
         with bridge_client_state.manifest_lock:
             bridge_client_state.manifest, bridge_client_state.manifest_error, bridge_client_state.manifest_ts = None, None, 0.0
+            bridge_client_state.manifest_retry_s = 0.0
             bridge_client_state.manifest_restored = False
         from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
 
         desktop_cloud_skills.on_account_switch()
         desktop_cloud_bundles.on_account_switch()
-    purge_persisted_state()
     from features.desktop.bridge import manifest_cache
 
     manifest_cache.clear_all()
@@ -167,11 +165,16 @@ def rebuild_identity_views() -> None:
 
 
 def get_state() -> Optional[Dict[str, Any]]:
-    with bridge_client_state.state_lock:
-        if not bridge_client_state.state_loaded:
-            bridge_client_state.state = load_state_from_db()
-            bridge_client_state.state_loaded = True
-        st = bridge_client_state.state
+    """Lock-free read of the live bridge state.
+
+    Writers replace ``state`` as a whole dict (never mutate it in place), so one
+    attribute read is a consistent snapshot. Not taking ``state_lock`` matters: a
+    background reconcile holds it across DB upserts, and request handlers on the
+    event loop read the state constantly. Writers clear the previous account's
+    manifests *before* publishing a new state, so a reader never pairs a new
+    account with the old account's tools.
+    """
+    st = bridge_client_state.state
     if not st:
         return None
     if float(st.get("expires_at") or 0) < time.time():
@@ -198,8 +201,8 @@ def get_identity_state() -> Optional[Dict[str, Any]]:
     """Last shell-authenticated identity for offline local resources; never a cloud grant."""
     from core.capabilities.manifest_protocol import token_claims
 
-    with bridge_client_state.state_lock:
-        st = dict(bridge_client_state.state) if bridge_client_state.state else None
+    live = bridge_client_state.state
+    st = dict(live) if live else None
     if not st:
         return None
     claims = token_claims(str(st.get("token") or ""))
@@ -238,6 +241,7 @@ def reset_for_tests() -> None:  # pragma: no cover - 仅测试用
         bridge_client_state.manifest = None
         bridge_client_state.manifest_ts = 0.0
         bridge_client_state.manifest_error = None
+        bridge_client_state.manifest_retry_s = 0.0
         bridge_client_state.manifest_fetching = False
         bridge_client_state.refresh_pending = False
         bridge_client_state.manifest_restored = False

@@ -14,19 +14,33 @@ pub struct SessionEpoch {
     value: AtomicU64,
     active: AtomicU64,
     pub local_write: Mutex<()>,
+    /// Wakes waiters on every advance/activate so they need not poll the atomics.
+    changes: tokio::sync::watch::Sender<()>,
 }
 impl SessionEpoch {
     pub fn current(&self) -> u64 {
         self.value.load(Ordering::SeqCst)
     }
     pub fn advance(&self) -> u64 {
-        self.value.fetch_add(1, Ordering::SeqCst) + 1
+        let next = self.value.fetch_add(1, Ordering::SeqCst) + 1;
+        self.changes.send_replace(());
+        next
     }
     pub fn advance_if_current(&self, expected: u64) -> Option<u64> {
-        self.value
+        let next = self
+            .value
             .compare_exchange(expected, expected + 1, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| expected + 1)
+            .map(|_| expected + 1);
+        if next.is_some() {
+            self.changes.send_replace(());
+        }
+        next
+    }
+    /// Receiver that wakes when the epoch advances or a session activates.
+    /// Subscribe before checking `matches`/`is_active` so no change is missed.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<()> {
+        self.changes.subscribe()
     }
     pub fn matches(&self, expected: u64) -> bool {
         self.current() == expected
@@ -37,6 +51,7 @@ impl SessionEpoch {
     pub fn activate(&self, expected: u64) {
         if self.matches(expected) {
             self.active.store(expected, Ordering::SeqCst);
+            self.changes.send_replace(());
         }
     }
 }

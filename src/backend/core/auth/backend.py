@@ -253,10 +253,9 @@ async def get_current_user(
     call it directly with the request and credentials they have.
     """
     if request.headers.get("x-public-chat") is not None:
-        from core.auth.public_chat import authenticate_public_chat
+        from core.auth.public_chat import authenticate_public_request
 
-        return await run_in_session(lambda db: authenticate_public_chat(request, db))
-    auth_mode = _auth_mode()
+        return await authenticate_public_request(request)
 
     # An explicit API credential must not be widened by an accompanying cookie
     # or desktop identity. Invalid/revoked scoped keys likewise fail closed.
@@ -267,6 +266,15 @@ async def get_current_user(
         bearer_token = credentials.credentials.strip()
     if is_api_key_token(bearer_token):
         return await run_in_session(_require_api_key_context, bearer_token, request)
+    return await resolve_account_user(request, credentials)
+
+
+async def resolve_account_user(
+    request: Request, credentials: Optional[HTTPAuthorizationCredentials]
+) -> UserContext:
+    """The platform account behind a request (no API key): desktop bridge, cookie
+    session, then the mode's Bearer path. Also identifies chat-link visitors."""
+    auth_mode = _auth_mode()
 
     # ── 0. 桌面桥接（仅桌面壳孵化的本机后端启用；混合架构 P2）──
     # 桌面壳注入的云端身份优先于本机自身的会话体系；未启用/未命中时零开销回落。
@@ -326,9 +334,9 @@ def require_auth(required: bool = True):
 
         async def optional_user(request: Request) -> Optional[UserContext]:
             if request.headers.get("x-public-chat") is not None:
-                from core.auth.public_chat import authenticate_public_chat
+                from core.auth.public_chat import authenticate_public_request
 
-                return await run_in_session(lambda db: authenticate_public_chat(request, db))
+                return await authenticate_public_request(request)
             auth_mode = _auth_mode()
             from core.auth.api_keys import api_key_token_from_header
 

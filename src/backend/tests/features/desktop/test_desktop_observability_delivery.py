@@ -136,8 +136,8 @@ def test_401_renewal_retries_to_real_cloud_endpoint_without_losing_records(
     assert not bridge_client_state.credential_rejected
     assert refreshed == [{"force": True}]
     asyncio.run(worker.sync_once())
-    asyncio.run(worker.sync_once())  # Cloud accepts the duplicate heartbeat idempotently.
-    assert seen == [f"Bearer {state['token']}", f"Bearer {renewed}", f"Bearer {renewed}"]
+    asyncio.run(worker.sync_once())  # Nothing new: an unchanged empty status is not re-sent.
+    assert seen == [f"Bearer {state['token']}", f"Bearer {renewed}"]
     with factory() as db:
         assert prepare_batch(db, identity)["events"] == []
         assert db.get(ChatSession, "c").title == "private-business-content"

@@ -13,11 +13,32 @@ import { applyDefaultChatMode, loadPendingScrollMessageTs, loadQueuedMessages } 
 
 let unsubscribeExternalChanges: (() => void) | null = null;
 
+/** A draft chat that was never sent: not in history, not on the server, no messages. */
+function isUnsentDraft({ store, backendSessionIds, currentUserId }: ChatState, id: string): boolean {
+  return !store.chats[id]?.messages?.length && !store.order.includes(id)
+    && !backendSessionIds.has(id) && isDraftChatId(currentUserId, id);
+}
+
+/** The project's most recently updated unsent draft. */
+function unsentProjectDraftId(state: ChatState, projectId: string): string | undefined {
+  return Object.values(state.store.chats)
+    .filter(chat => chat.projectId === projectId && !chat.automationTaskId && isUnsentDraft(state, chat.id))
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0]?.id;
+}
+
 export function createChatLifecycleActions({ set, get, initializeDraftRunTarget, syncChatUrl }: ChatActionsContext): Pick<ChatState,
   'newChat' | 'deleteChat' | 'updateMessages' | 'currentChat' | 'hydrateForUser' | 'clearForLogout' | 'resumeHomeChat'
 > {
   return {
     newChat: (project) => {
+        // Like the home entry, a project's unsent draft is resumed instead of replaced: the draft
+        // never enters the sidebar, so a fresh id would strand the text typed into it.
+        const projectDraft = project && unsentProjectDraftId(get(), project.projectId);
+        if (projectDraft) {
+          get().bindChatProject(projectDraft, project.projectId, project.projectName);
+          get().setCurrentChatId(projectDraft);
+          return;
+        }
         const id = newDraftChatId(get().currentUserId);
         syncChatUrl(id);
         set({
@@ -192,7 +213,7 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
       },
     resumeHomeChat: () => {
         const id = get().homeDraftId;
-        if (id && !get().store.chats[id]?.projectId && isDraftChatId(get().currentUserId, id) && !get().backendSessionIds.has(id) && !(get().store.chats[id]?.messages.length)) get().adoptChatFromUrl(id);
+        if (id && !get().store.chats[id]?.projectId && isUnsentDraft(get(), id)) get().adoptChatFromUrl(id);
         else get().newChat();
       }
   };

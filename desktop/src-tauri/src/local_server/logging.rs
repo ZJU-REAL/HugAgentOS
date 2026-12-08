@@ -1,8 +1,5 @@
-use std::collections::VecDeque;
 use std::fs::File;
 use std::fs::OpenOptions;
-use std::io::BufRead;
-use std::io::BufReader;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -94,13 +91,33 @@ pub(super) fn pump_output<R: std::io::Read + Send + 'static>(
     });
 }
 
+/// The last `max_lines` lines. Reads only the file's tail (the service log can
+/// reach 32 MB), widening the window until it holds enough lines.
 pub(super) fn tail_file(path: &Path, max_lines: usize) -> Vec<String> {
-    let Ok(file) = File::open(path) else {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
-    let mut lines: VecDeque<String> = BufReader::new(file).lines().map_while(Result::ok).collect();
-    while lines.len() > max_lines {
-        lines.pop_front();
+    let Ok(size) = file.metadata().map(|m| m.len()) else {
+        return Vec::new();
+    };
+    let mut window: u64 = 64 * 1024;
+    loop {
+        let start = size.saturating_sub(window);
+        let mut bytes = Vec::new();
+        if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut bytes).is_err() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines: Vec<&str> = text.lines().collect();
+        // A window that starts mid-file may start mid-line: drop that fragment.
+        if start > 0 && !lines.is_empty() {
+            lines.remove(0);
+        }
+        if lines.len() >= max_lines || start == 0 {
+            let skip = lines.len().saturating_sub(max_lines);
+            return lines[skip..].iter().map(|line| line.to_string()).collect();
+        }
+        window = window.saturating_mul(4);
     }
-    lines.into_iter().collect()
 }

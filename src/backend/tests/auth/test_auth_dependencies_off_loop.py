@@ -55,6 +55,11 @@ async def test_public_chat_resolution_runs_in_a_worker_thread(monkeypatch, threa
     from core.auth import public_chat
 
     monkeypatch.setattr(public_chat, "authenticate_public_chat", threads(_user()))
+
+    async def signed_in(_request):
+        return "user:u1"
+
+    monkeypatch.setattr("core.auth.public_identity.resolve_public_identity", signed_in)
     for dependency in (backend.get_current_user, backend.require_auth(False)):
         request = _request(headers={"X-Public-Chat": "token"})
         if dependency is backend.get_current_user:

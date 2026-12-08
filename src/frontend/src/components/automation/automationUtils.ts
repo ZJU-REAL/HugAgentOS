@@ -28,6 +28,18 @@ export function isRunActive(run: Pick<AutomationRun, 'status'>): boolean {
   return run.status === 'running' || run.status === 'pending';
 }
 
+const DUE_WINDOW_MS = 2 * 60_000;
+
+/** A task has a queued or running run, or a run due within two minutes (or just overdue). */
+export function automationRunsLive(tasks: AutomationTask[], now = Date.now()): boolean {
+  return tasks.some(task => {
+    if (task.latest_run && isRunActive(task.latest_run)) return true;
+    if (task.status !== 'active' || !task.next_run_at) return false;
+    const due = Date.parse(task.next_run_at);
+    return Number.isFinite(due) && Math.abs(due - now) <= DUE_WINDOW_MS;
+  });
+}
+
 // First, second … tenth; above 10 use Arabic numerals
 const CN_DIGITS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 export function formatRunOrdinal(n: number): string {

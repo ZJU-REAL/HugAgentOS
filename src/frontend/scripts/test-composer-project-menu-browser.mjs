@@ -1,4 +1,4 @@
-// 输入框项目菜单（桌面双模式）：云端/本机两组、本机不可用时整组置灰、开聊后位置锁定。
+// 输入框位置+项目（桌面双模式）：左段选本机/云端，右段只列该位置的项目；本机不可用时置灰；开聊后两段锁定。
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -16,6 +16,7 @@ import { useDeploymentModeStore } from './src/stores/deploymentModeStore';
 import { registerLocalChat, registerLocalProject, setHybridDual } from './src/api';
 const projects = [
   { project_id: 'c1', name: '2027 预算', kind: 'personal' },
+  { project_id: 't1', name: '华东销售复盘', kind: 'team' },
   { project_id: 'l1', name: '展厅搬迁', kind: 'local' },
 ];
 registerLocalProject('l1');
@@ -33,10 +34,10 @@ function Fixture({ chatId, messages }) {
   return <div style={{ padding: '420px 40px 40px' }}><ComposerProjectMenu state={state} /></div>;
 }
 const root = createRoot(document.getElementById('root'));
-window.show = ({ plane = 'ready', chatId = 'draft', messages = 0, registered = false }) => {
+window.show = ({ plane = 'ready', chatId = 'draft', messages = 0, registered = false, cloud = false }) => {
   setHybridDual(true);
   if (registered) registerLocalChat(chatId);
-  useChatStore.getState().setChatRunTarget(chatId, 'local');
+  useChatStore.getState().setChatRunTarget(chatId, cloud ? undefined : 'local');
   useDeploymentModeStore.setState({ isDesktop: true, provisionMode: 'dual', localReady: plane !== 'starting',
     localService: { phase: plane === 'offline' ? 'error' : 'ready', message: '', progress: 0, ready: plane === 'ready' } });
   root.render(<Fixture key={chatId + plane} chatId={chatId} messages={messages} />);
@@ -57,35 +58,59 @@ await page.route('http://menu.test/**', async route => {
   if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { code: 0, data: {} } });
   return route.fulfill({ contentType: 'text/html', body: '<meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>' });
 });
-const rows = () => page.locator('.jx-projectMenu .jx-menuItem, .jx-projectMenu .jx-menuGroup');
-const open = async () => { await page.getByRole('button', { name: '选择项目' }).click(); await page.locator('.jx-projectMenu').waitFor(); };
+const rows = (menu = '.jx-projectMenu') => page.locator(`${menu} .jx-menuItem, ${menu} .jx-menuGroup`);
+const project = () => page.locator('.jx-composerCtx-item').nth(1);
+const location = () => page.getByRole('button', { name: '选择位置' });
+const openProjects = async () => { await project().click(); await page.locator('.jx-projectMenu').waitFor(); };
+const openLocations = async () => { await location().click(); await page.locator('.jx-locationMenu').waitFor(); };
 try {
   await page.goto('http://menu.test/');
   await page.waitForFunction(() => !!window.show).catch(e => { throw new Error(e.message + '\n' + errors.join('\n')); });
 
   await page.evaluate(() => window.show({}));
-  assert.equal(await page.getByRole('button', { name: '选择项目' }).innerText(), '本机对话');
-  await open();
-  assert.deepEqual(await rows().allInnerTexts(), ['云端', '云端对话', '2027 预算', '新建云端项目', '本机', '本机对话', '展厅搬迁', '打开本机文件夹'],
-    'dual menu lists a cloud group and a local group, no segmented switch');
-  assert.equal(await page.locator('.jx-projectMenu .ant-segmented').count(), 0);
-  await page.getByRole('menuitemradio', { name: '云端对话' }).click();
-  assert.equal(await page.getByRole('button', { name: '选择项目' }).innerText(), '云端对话', 'picking a group item sets the location');
+  assert.equal(await location().innerText(), '本机');
+  assert.equal(await project().innerText(), '本机对话');
+  await openProjects();
+  assert.deepEqual(await rows().allInnerTexts(), ['本机对话', '展厅搬迁', '打开本机文件夹'], 'local side lists only local folders');
+  await page.getByRole('menuitemradio', { name: '展厅搬迁' }).click();
+  assert.equal(await project().innerText(), '展厅搬迁');
+
+  await openLocations();
+  assert.deepEqual(await rows('.jx-locationMenu').allInnerTexts(), ['本机', '云端']);
+  await page.getByRole('menuitemradio', { name: '云端' }).click();
+  assert.equal(await location().innerText(), '云端');
+  assert.equal(await project().innerText(), '云端对话', 'switching location resets the project to that side\'s plain chat');
+  await openProjects();
+  assert.deepEqual(await rows().allInnerTexts(), ['云端对话', '我的项目', '2027 预算', '团队项目', '华东销售复盘', '新建云端项目'],
+    'cloud side groups personal and team projects');
+  assert.equal(await page.locator('.jx-projectMenu .lucide-users').count(), 1, 'team projects use the team icon');
+  await page.getByPlaceholder('搜索项目').fill('华东');
+  assert.deepEqual(await rows().allInnerTexts(), ['团队项目', '华东销售复盘'], 'search keeps group headers, hides plain chat and create');
+  await page.getByRole('menuitemradio', { name: '华东销售复盘' }).click();
+  assert.equal(await project().innerText(), '华东销售复盘');
+  await openLocations();
+  await page.getByRole('menuitemradio', { name: '本机' }).click();
+  assert.equal(await project().innerText(), '本机对话', 'switching back unbinds the cloud project');
 
   for (const [plane, label] of [['starting', '本机服务正在启动'], ['offline', '连不上本机服务']]) {
     await page.evaluate(p => window.show({ plane: p, chatId: 'draft-' + p }), plane);
-    await open();
+    await openProjects();
     await page.getByRole('menuitem', { name: label }).waitFor();
-    assert.equal(await page.getByRole('menuitemradio', { name: '本机对话' }).isDisabled(), true, plane + ' disables the local group');
+    assert.equal(await page.getByRole('menuitemradio', { name: '本机对话' }).isDisabled(), true, plane + ' disables local chat');
     assert.equal(await page.getByRole('menuitemradio', { name: '展厅搬迁' }).isDisabled(), true);
-    assert.equal(await page.getByRole('menuitemradio', { name: '云端对话' }).isDisabled(), false, plane + ' keeps the cloud group');
     assert.equal(await page.getByRole('menuitem', { name: '打开本机文件夹' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.evaluate(p => window.show({ plane: p, chatId: 'cloud-' + p, cloud: true }), plane);
+    await openLocations();
+    assert.equal(await page.getByRole('menuitemradio', { name: label }).isDisabled(), true, plane + ' disables the local location');
+    assert.equal(await page.getByRole('menuitemradio', { name: '云端' }).isDisabled(), false, plane + ' keeps the cloud location');
     await page.keyboard.press('Escape');
   }
 
   await page.evaluate(() => window.show({ chatId: 'started', registered: true }));
-  assert.equal(await page.getByRole('button', { name: '选择项目' }).count(), 0, 'a started unbound local chat cannot switch location');
-  assert.equal(await page.getByTitle('对话开始后不可更改').innerText(), '本机对话');
+  assert.equal(await location().count(), 0, 'a started chat cannot switch location');
+  assert.equal(await page.getByRole('button', { name: '选择项目' }).count(), 0, 'a started chat cannot switch project');
+  assert.deepEqual(await page.getByTitle('对话开始后不可更改').allInnerTexts(), ['本机', '本机对话']);
   assert.deepEqual(errors, []);
-  console.log('composer project menu: grouped locations, blocked local group and started-chat lock passed');
+  console.log('composer project menu: location picker, location-scoped projects, blocked local side and started-chat lock passed');
 } finally { await browser.close(); }

@@ -2,7 +2,6 @@ import { isSideChat } from '../../utils/sideChat';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Checkbox } from 'antd';
-import { motion } from 'motion/react';
 import { FileAttachmentCard } from '../file';
 import { ToolMessageContext, type ToolMessageIdentity } from '../tool/ToolMessageContext';
 import { EvolutionCard } from './EvolutionCard';
@@ -23,7 +22,6 @@ interface MessageBubbleProps {
   m: ChatMessage;
   messageIndex: number;
   currentChatId: string;
-  send: (text?: string) => void;
   exportChatRecord: (id: string) => Promise<void>;
   regenerate?: (messageIndex: number) => void;
   editAndResend?: (messageIndex: number, newContent: string) => void;
@@ -37,7 +35,7 @@ interface MessageBubbleProps {
  * 在上下文里做掉了——回调由 ChatArea 用 useStableCallback 稳住身份，store 逐项订阅
  * 且 messages 只订到本条为止。
  */
-export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, send, exportChatRecord, regenerate, editAndResend }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, exportChatRecord, regenerate, editAndResend }: MessageBubbleProps) {
   const publicChat = usePublicChat();
   // 「本轮新增记忆」 is display only: hiding it never stops memory from being written.
   const showMemoryNotice = useShowMemoryNotice();
@@ -120,12 +118,6 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
         {!publicChat && <MessageActions m={m} messageIndex={messageIndex} currentChatId={currentChatId}
           exportChatRecord={exportChatRecord} regenerate={regenerate} editAndResend={editAndResend} />}
 
-        {/* Follow-up questions: the workspace composer offers the top one as ghost text
-            (useComposerState.suggestedFollowUp); only the public chat still lists them here. */}
-        {publicChat && m.role === 'assistant' && m.followUpQuestions && m.followUpQuestions.length > 0 && (
-          <FollowUpQuestions questions={m.followUpQuestions} chatId={currentChatId} send={send} />
-        )}
-
         {m.role === 'assistant' && m.evolution && !inherited && showMemoryNotice && (
           <EvolutionCard
             summary={m.evolution}
@@ -142,35 +134,3 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
     </ToolMessageContext.Provider>
   );
 });
-
-/**
- * Follow-up buttons subscribe to `sending` themselves: a subscription in the bubble
- * re-rendered every message twice per turn (send start and end) only to disable these.
- */
-function FollowUpQuestions({ questions, chatId, send }: { questions: string[]; chatId: string; send: (text?: string) => void }) {
-  // This bubble's own conversation: a side chat streams independently of the main chat.
-  const sending = useChatStore((s) => s.sendingChatIds.has(chatId));
-  return (
-    <motion.div
-      className="jx-followUpQuestions"
-      initial="hidden"
-      animate="visible"
-      variants={{ visible: { transition: { staggerChildren: 0.06, delayChildren: 0.05 } } }}
-    >
-      {questions.map((q, qi) => (
-        <motion.button
-          key={qi}
-          className="jx-followUpBtn"
-          variants={{
-            hidden: { opacity: 0, y: 6 },
-            visible: { opacity: 1, y: 0, transition: { duration: 0.2, ease: 'easeOut' } },
-          }}
-          onClick={() => send(q)}
-          disabled={sending}
-        >
-          {q}
-        </motion.button>
-      ))}
-    </motion.div>
-  );
-}

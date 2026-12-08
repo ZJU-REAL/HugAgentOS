@@ -53,6 +53,7 @@ function Fixture() {
     <button onClick={() => { actions.newChat(inputRef); }}>新对话</button>
     <button onClick={() => openProject('p1')}>项目一</button>
     <button onClick={() => openProject('p2')}>项目二</button>
+    <button onClick={() => useChatStore.getState().newChat({ projectId: 'p3', projectName: '项目三' })}>项目三新对话</button>
     <button onClick={() => useChatStore.getState().adoptChatFromUrl('a')}>返回当前对话</button>
     <button onClick={() => { window.drafts.transfer(); }}>提交项目草稿</button>
     <button onClick={() => useChatStore.getState().setCurrentChatId('a')}>对话 A</button>
@@ -99,6 +100,14 @@ try {
  assert.equal(await editor.innerText(), 'A 的未发送草稿', '返回必须恢复原草稿');
 
  const click = name => page.getByRole('button',{name,exact:true}).click();
+ // The sidebar's per-project "new chat" entry resumes that project's unsent draft.
+ await click('项目三新对话');
+ const projectDraftId = await page.evaluate(() => window.drafts.read().key);
+ await editor.pressSequentially('项目三草稿');
+ await click('对话 B'); await click('项目三新对话');
+ assert.equal(await editor.innerText(), '项目三草稿', 'project new-chat entry must restore the unsent project draft');
+ assert.equal(await page.evaluate(() => window.drafts.read().key), projectDraftId, 'project new-chat entry must not allocate another draft');
+ await click('对话 B');
  await click('新对话');
  await editor.pressSequentially('首页草稿');
  await click('对话 B'); await click('新对话');

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Input, message } from 'antd';
 import { useProjectStore } from '../../stores/projectStore';
+import { useChatStore } from '../../stores/chatStore';
 import type { ProjectDetail } from '../../types';
 import { Blank } from '../ui';
 import { t } from '../../i18n';
@@ -30,7 +31,15 @@ function InstructionsEditor({ project, onClose }: { project: ProjectDetail; onCl
   </div>;
 }
 
+/** A run can rewrite AGENTS.md: look every 10 s while one is going. */
 const SYNC_MS = 10_000;
+/** Nothing runs: only an edit from elsewhere (another device, a file sync) can change it. */
+const IDLE_SYNC_MS = 60_000;
+
+function anyRunGoing(): boolean {
+  const { sendingChatIds, remoteRunningChatIds, activeRuns } = useChatStore.getState();
+  return sendingChatIds.size > 0 || remoteRunningChatIds.size > 0 || Object.keys(activeRuns).length > 0;
+}
 
 /** 项目指令，和项目根目录的 AGENTS.md 是同一份内容。 */
 export default function ProjectInstructionsPane({ project }: { project: ProjectDetail }) {
@@ -51,11 +60,24 @@ export default function ProjectInstructionsPane({ project }: { project: ProjectD
       catch (error) { if (!disposed) setSyncError((error as Error).message || t('加载失败')); }
       finally { refreshing = false; }
     };
-    const timer = window.setInterval(() => void sync(), SYNC_MS);
+    // One 10 s tick; while no run is going a tick only syncs once a minute has passed.
+    const timer = window.setInterval(() => {
+      if (anyRunGoing() || Date.now() - syncedAt >= IDLE_SYNC_MS) void sync();
+    }, SYNC_MS);
+    // A run just ended: it may have written AGENTS.md.
+    let running = anyRunGoing();
+    const unsubscribe = useChatStore.subscribe((state, prev) => {
+      // Streaming deltas change other fields on every frame; only the run sets matter here.
+      if (state.sendingChatIds === prev.sendingChatIds && state.remoteRunningChatIds === prev.remoteRunningChatIds
+        && state.activeRuns === prev.activeRuns) return;
+      const next = anyRunGoing();
+      if (running && !next) void sync();
+      running = next;
+    });
     // Hidden tabs skip the timer, so a tab shown again catches up at once; an alt-tab (focus) does not.
     const onVisible = () => { if (Date.now() - syncedAt >= SYNC_MS) void sync(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { disposed = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { disposed = true; window.clearInterval(timer); unsubscribe(); document.removeEventListener('visibilitychange', onVisible); };
   }, [projectId, refresh]);
   const edit = async () => {
     try { await refresh(); setSyncError(''); setEditing(true); }

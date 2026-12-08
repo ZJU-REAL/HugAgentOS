@@ -1,11 +1,14 @@
 import { useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { isLocalChat, isLocalProject } from '../../api/core';
 import { t } from '../../i18n';
 import { useChatStore, useSidebarOrderStore } from '../../stores';
 import { useProjectStore } from '../../stores/projectStore';
 import type { ChatItem, ChatStore } from '../../types';
 import { isAutomationHistoryChat } from '../../utils/history';
 import { compareSidebarItems } from '../../utils/sidebarOrder';
+import { useEffectiveSidebarLocationFilter } from '../../stores/sidebarLocationFilterStore';
+import { matchesLocation } from './locationFilter';
 export interface SidebarProjectGroup {
   projectId: string;
   name: string;
@@ -82,10 +85,13 @@ export function useSidebarHistory() {
   const chats = useChatStore(useShallow(s => sidebarChats(s.store)));
   const projects = useProjectStore(s => s.list);
   const manualOrder = useSidebarOrderStore(s => s.order);
+  // Local + cloud mode can narrow the list to one location (title-bar filter); elsewhere this is always 'all'.
+  const locationFilter = useEffectiveSidebarLocationFilter();
   const sortedHistoryList = useMemo(() => {
     const index = new Map(manualOrder.map((id, i) => [id, i]));
-    return [...chats].sort((a, b) => compareSidebarItems(a, b, index));
-  }, [chats, manualOrder]);
+    // A chat in a local project counts as local (isLocalChat follows its project), so project groups stay whole.
+    return chats.filter(item => matchesLocation(locationFilter, isLocalChat(item.id))).sort((a, b) => compareSidebarItems(a, b, index));
+  }, [chats, manualOrder, locationFilter]);
   const knownProjectIds = useMemo(
     () => new Set(projects.map((p) => p.project_id)),
     [projects],
@@ -142,16 +148,16 @@ export function useSidebarHistory() {
         canAdmin: false,
         canDelete: false,
         known: false,
-        isLocal: false,
+        isLocal: isLocalProject(pid),
         isTeam: false,
         items,
         lastActivity: Math.max(...items.map((i) => i.updatedAt || 0)),
       });
     }
-    groups.sort((a, b) =>
-      (Number(b.pinned) - Number(a.pinned)) || (b.lastActivity - a.lastActivity));
-    return groups.map(stableGroup);
-  }, [sortedHistoryList, projects, knownProjectIds, isProjectOrphan]);
+    return groups.filter(group => matchesLocation(locationFilter, group.isLocal))
+      .sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (b.lastActivity - a.lastActivity))
+      .map(stableGroup);
+  }, [sortedHistoryList, projects, knownProjectIds, isProjectOrphan, locationFilter]);
 
   /** Every conversation regardless of project, for the list grouped by day. */
   const allItems = useMemo(() => stableList('all', sortedHistoryList.filter(item => !item.automationRun)), [sortedHistoryList]);

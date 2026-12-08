@@ -5,7 +5,7 @@ import { useEditionAgentPolicy } from '../../agentEdition';
 import { t } from '../../i18n';
 import { useAgentStore, type UserAgentItem } from '../../stores/agentStore';
 import { getOntologyBuildFailure, type OntologyBuildFailure } from '../../utils/apiError';
-import { AGENT_DESCRIPTION_MAX_LENGTH } from '../../utils/constants';
+import { AGENT_DESCRIPTION_MAX_LENGTH, AGENT_MAX_ITERS_LIMIT, DEFAULT_AGENT_MAX_ITERS } from '../../utils/constants';
 import { LibraryDetail, useUnsavedGuard } from '../catalog/library';
 import { OntologyBuildValidationModal } from '../common/OntologyBuildValidationModal';
 import { AgentAbilityPicker } from './AgentAbilityPicker';
@@ -15,8 +15,8 @@ interface AgentEditorProps { /** 不传是新建 */ agent?: UserAgentItem; onSav
 const initialOf = (agent?: UserAgentItem) => (agent ? {
   name: agent.name, description: agent.description, system_prompt: agent.system_prompt, welcome_message: agent.welcome_message,
   mcp_server_ids: agent.mcp_server_ids || [], skill_ids: agent.skill_ids || [], plugin_ids: agent.plugin_ids || [], ontology_tags: agent.ontology_tags || [],
-  max_iters: agent.max_iters ?? 10, temperature: agent.temperature ?? undefined, shared_context: !!agent.extra_config?.shared_context,
-} : { scope: '', max_iters: 10, shared_context: false, ontology_tags: [], mcp_server_ids: [], skill_ids: [], plugin_ids: [] });
+  max_iters: agent.max_iters ?? DEFAULT_AGENT_MAX_ITERS, temperature: agent.temperature ?? undefined, shared_context: !!agent.extra_config?.shared_context,
+} : { scope: '', max_iters: DEFAULT_AGENT_MAX_ITERS, shared_context: false, ontology_tags: [], mcp_server_ids: [], skill_ids: [], plugin_ids: [] });
 
 /** 新建、编辑智能体，直接在详情里改。 */
 export function AgentEditor({ agent, onSaved, onClose }: AgentEditorProps) {
@@ -65,7 +65,7 @@ export function AgentEditor({ agent, onSaved, onClose }: AgentEditorProps) {
         <div className="is-full"><Button type="text" size="small" className="jx-libMore" aria-expanded={more} icon={more ? <ChevronDown /> : <ChevronRight />} iconPlacement="end" onClick={() => setMore(!more)}>{t('更多设置')}</Button></div>
         <div className="jx-libForm is-full" hidden={!more}>
           <Form.Item name="description" label={t('简介')}><Input maxLength={AGENT_DESCRIPTION_MAX_LENGTH} /></Form.Item>
-          <Form.Item name="max_iters" label={t('最多推理轮次')}><InputNumber min={1} max={30} style={{ width: '100%' }} /></Form.Item>
+          <Form.Item name="max_iters" label={t('最多推理轮次')}><InputNumber min={1} max={AGENT_MAX_ITERS_LIMIT} style={{ width: '100%' }} /></Form.Item>
           <Form.Item name="temperature" label={t('温度')} tooltip={t('0 到 2，越低越稳定，默认 0.6')}><InputNumber min={0} max={2} step={0.1} placeholder="0.6" style={{ width: '100%' }} /></Form.Item>
           <div className="is-full jx-libLine"><Form.Item name="shared_context" valuePropName="checked" noStyle><Switch size="small" aria-label={t('被调用时读取完整对话')} /></Form.Item>{t('被调用时读取完整对话')}</div>
         </div>
