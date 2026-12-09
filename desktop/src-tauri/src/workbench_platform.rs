@@ -65,8 +65,18 @@ impl NativePlatform {
     pub(crate) fn watch_session(&self, session: Arc<crate::session_state::SessionState>) {
         let grants = self.grants.clone();
         tauri::async_runtime::spawn(async move {
+            // Sign-out/account switch drops grants at once; TTL expiry is swept once a
+            // minute (`request` also prunes before every use), not polled every 100 ms.
+            let mut changes = session.epoch.subscribe();
             loop {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::select! {
+                    changed = changes.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                }
                 let epoch = session.epoch.current();
                 if let Ok(mut items) = grants.lock() {
                     items.retain(|_, g| {

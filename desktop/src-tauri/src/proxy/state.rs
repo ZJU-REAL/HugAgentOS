@@ -2,6 +2,7 @@ use super::transport::is_same_origin;
 use super::ProxyState;
 use crate::config::ProvisionMode;
 use crate::local_server::LocalServerStatus;
+use axum::extract::Query;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
@@ -53,37 +54,62 @@ pub(super) async fn setup_status(State(state): State<ProxyState>) -> Json<SetupS
     Json(setup_status_value(&state).await)
 }
 
+#[derive(serde::Deserialize, Default)]
+pub(super) struct EventsQuery {
+    /// `1`: include the installer log tail (setup page only). The SPA never shows
+    /// it, so its frames leave the 80 lines out and log-only changes send nothing.
+    #[serde(default)]
+    logs: Option<String>,
+}
+
 /// 状态推送：本机服务安装/启动进度与桥接就绪一有变化就推一帧完整状态。
-/// 进度页与 SPA 订阅它，不再定时轮询。
+/// 进度页与 SPA 订阅它，不再定时轮询。内容与上一帧相同就不发。
 pub(super) async fn desktop_events(
     State(state): State<ProxyState>,
+    Query(query): Query<EventsQuery>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let with_logs = query.logs.as_deref() == Some("1");
     let receiver = state.local_server.subscribe();
     let updates = crate::update::subscribe();
     let stream = futures_util::stream::unfold(
-        (state, receiver, updates, None::<SetupStatus>),
-        |(state, mut receiver, mut updates, cached)| async move {
-            let service_changed = if cached.is_some() {
-                tokio::select! {
-                    result = receiver.changed() => { result.ok()?; true },
-                    result = updates.changed() => { result.ok()?; false },
+        (
+            state,
+            receiver,
+            updates,
+            None::<SetupStatus>,
+            None::<String>,
+        ),
+        move |(state, mut receiver, mut updates, mut cached, last)| async move {
+            loop {
+                let service_changed = if cached.is_some() {
+                    tokio::select! {
+                        result = receiver.changed() => { result.ok()?; true },
+                        result = updates.changed() => { result.ok()?; false },
+                    }
+                } else {
+                    true
+                };
+                // 更新版本/busy 变化只替换内存中的更新字段，不重读服务状态。
+                let mut status = if service_changed {
+                    setup_status_value(&state).await
+                } else {
+                    cached.take()?
+                };
+                if !with_logs {
+                    status.service.logs.clear();
                 }
-            } else {
-                true
-            };
-            // 更新版本/busy 变化只替换内存中的更新字段，不触发本机健康探测。
-            // 保持完整帧格式，兼容安装进度页与 SPA 的已有订阅者。
-            let mut status = if service_changed {
-                setup_status_value(&state).await
-            } else {
-                cached?
-            };
-            status.update = updates.borrow_and_update().clone();
-            let event = Event::default().json_data(&status).ok()?;
-            Some((
-                Ok::<_, Infallible>(event),
-                (state, receiver, updates, Some(status)),
-            ))
+                status.update = updates.borrow_and_update().clone();
+                let data = serde_json::to_string(&status).ok()?;
+                cached = Some(status);
+                if last.as_deref() == Some(data.as_str()) {
+                    continue;
+                }
+                let event = Event::default().data(data.clone());
+                return Some((
+                    Ok::<_, Infallible>(event),
+                    (state, receiver, updates, cached, Some(data)),
+                ));
+            }
         },
     );
     Sse::new(stream).keep_alive(KeepAlive::default())

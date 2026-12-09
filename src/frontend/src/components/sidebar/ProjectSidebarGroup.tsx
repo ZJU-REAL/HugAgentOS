@@ -5,6 +5,7 @@ import { memo, type useRef } from 'react';
 import { t } from '../../i18n';
 import { projectOverviewId, useChatStore } from '../../stores/chatStore';
 import { useProjectStore } from '../../stores/projectStore';
+import { projectKindIcon } from '../projects/projectKindIcon';
 import { confirmDanger } from '../ui';
 import { useLocalPlane } from '../desktop/hybrid/localPlane';
 import { ChatSidebarItem } from './ChatSidebarItem';
@@ -23,7 +24,9 @@ export const ProjectSidebarGroup = memo(function ProjectSidebarGroup({ pg, actio
   const selectedProjectId = useChatStore(s => projectOverviewId(s.store.chats[s.currentChatId]));
   // 本机文件夹：本机服务启动中时图标转圈（desk-44）。
   const localStarting = useLocalPlane() === 'starting' && pg.isLocal;
-  const ProjectIcon = localStarting ? LoaderCircle : pg.isLocal ? Laptop : pg.isTeam ? FolderUp : Folder;
+  // 本机 + 云端：图标说明项目在哪（云端 / 团队 / 本机文件夹，desk-41）。单一形态下位置不用区分，保留原图标。
+  const projectIcon = localStarting ? <LoaderCircle className="jx-projectRowIcon jx-spin" />
+    : projectKindIcon(pg.isLocal ? 'local' : pg.isTeam ? 'team' : 'personal', pg.isLocal ? Laptop : pg.isTeam ? FolderUp : Folder, { className: 'jx-projectRowIcon' });
 
   const togglePinned = async () => {
     try { await useProjectStore.getState().togglePinnedById(pg.projectId, !pg.pinned); }
@@ -51,7 +54,7 @@ export const ProjectSidebarGroup = memo(function ProjectSidebarGroup({ pg, actio
       <div className={`jx-projectRow${chatPanel && selectedProjectId === pg.projectId ? ' active' : ''}`}>
         <button type="button" className="jx-projectRowToggle" title={pg.name} aria-expanded={!collapsed}
           aria-label={collapsed ? t('展开项目会话') : t('收起项目会话')} onClick={() => onCollapse(!collapsed)}>
-          <ProjectIcon className={`jx-projectRowIcon${localStarting ? ' jx-spin' : ''}`} />
+          {projectIcon}
           <span className="jx-projectRowName">{pg.name}</span>
           {pg.pinned && <span className="jx-historyEnd" role="img" aria-label={t('已置顶')}><Pin /></span>}
         </button>

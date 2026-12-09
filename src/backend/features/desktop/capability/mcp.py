@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
@@ -22,7 +23,14 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
     凭据（URL 内嵌密钥、headers、OAuth）一律留在云端连接层，manifest 不携带任何密钥。
     """
     from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS as _DEFAULT_MCP_ICONS
+    from features.desktop.capability import manifest_cache
 
+    built_at = time.monotonic()
+    stamp = manifest_cache.capability_stamp()
+    if use_cache:
+        hit = manifest_cache.get("mcp", user_id)
+        if hit is not None:
+            return hit
     keys, enabled_keys, all_cfgs = _user_capability_configs(user_id, use_cache=use_cache)
     enabled = set(enabled_keys)
 
@@ -63,7 +71,9 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
     from extensions.mcp_servers.registry import gateway_manifests, gateway_server
     servers = [server for server in servers if gateway_server(server["server_id"]) is None]
     servers.extend(gateway_manifests(user_id))
-    return build_manifest(servers)
+    manifest = build_manifest(servers)
+    manifest_cache.put("mcp", user_id, manifest, stamp=stamp, built_at=built_at)
+    return manifest
 
 
 def resolve_gateway_target(user_id: str, server_id: str, *, fresh: bool = False) -> Optional[dict]:

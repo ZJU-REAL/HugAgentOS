@@ -1,4 +1,4 @@
-import {apiRequest,authFetch,getApiUrl, type RequestTarget} from '../api';
+import {apiRequest,authFetch,getApiUrl, type ApiRequestInit, type RequestTarget} from '../api';
 import {useDeploymentModeStore} from '../stores/deploymentModeStore';
 import {originHeaders, requestOrigin, requireSource,type WorkbenchSource,type WorkbenchOrigin} from './sourceIdentity';
 let hostedOrigin:WorkbenchOrigin | undefined;
@@ -11,7 +11,7 @@ export class WorkbenchSourceError extends Error {
 }
 
 /** No retry to another origin. Callers keep each failure scoped to its source. */
-function requestOptions(path:string,options?:RequestInit,target?:RequestTarget) {
+function requestOptions(path:string,options?:ApiRequestInit,target?:RequestTarget) {
   const origin = requestOrigin(path);
   const selected = origin?.kind ?? target;
   if (origin && target && origin.kind !== target) throw new WorkbenchSourceError(origin.kind,'origin_mismatch');
@@ -37,7 +37,7 @@ export async function workbenchFetch(path:string,options?:RequestInit,target?:Re
  const selected=requestOptions(path,options,target);
  return authFetch(getApiUrl()+path,selected.options);
 }
-export async function workbenchRequest<T>(path:string,options?:RequestInit,target?:RequestTarget):Promise<T> {
+export async function workbenchRequest<T>(path:string,options?:ApiRequestInit,target?:RequestTarget):Promise<T> {
  const {selected,options:validated}=requestOptions(path,options,target);
  try { return await apiRequest<T>(path,validated,selected); } catch(error) {
     if(error instanceof TypeError && selected)throw new WorkbenchSourceError(selected,'origin_unavailable');

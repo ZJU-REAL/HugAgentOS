@@ -966,5 +966,8 @@ def import_endpoint(
         result = import_all(db, payload, overwrite=body.overwrite)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
-    _invalidate_model_caches()
+    if result.get("changed", True):
+        # Same topology (e.g. only the shell's capability token rotated): nothing was
+        # written, so the memory runtime keeps its clients.
+        _invalidate_model_caches()
     return success_response(data=result)

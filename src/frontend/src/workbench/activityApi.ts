@@ -9,9 +9,9 @@ export function activityPath(context: Pick<ActivityContext, 'applicationKey'|'in
   return '/v1/workbench/applications/' + encodeURIComponent(context.applicationKey) +
     '/instances/' + encodeURIComponent(context.instanceId) + '/activity';
 }
-export async function activityRequest<T>(path: string, method: string, body?: unknown, signal?: AbortSignal, target?: RequestTarget, originId?: string): Promise<T> {
+export async function activityRequest<T>(path: string, method: string, body?: unknown, signal?: AbortSignal, target?: RequestTarget, originId?: string, background?: boolean): Promise<T> {
   const response = await apiRequest<{data: T}>(path, {
-    method, ...(body !== undefined ? {body: JSON.stringify(body)} : {}), signal,
+    method, ...(body !== undefined ? {body: JSON.stringify(body)} : {}), signal, ...(background ? {background} : {}),
     ...(originId ? {headers: {'x-workbench-origin': originId}} : {}),
   }, target);
   return response.data;

@@ -1,33 +1,22 @@
 import { SidebarLayoutGate } from './SidebarLayoutGate';
 import { lazy, Suspense, type ReactNode } from 'react';
-import { useDelayedFlag } from '../hooks/useDelayedFlag';
-import { t } from '../i18n';
 import { useAuthStore } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
-import { AppLoadingSkeleton, AuthExpiredModal } from './common';
 import { CapabilitySyncGate } from './desktop/CapabilitySyncGate';
 import { CloudReconnectNotice } from './desktop/CloudReconnectNotice';
-import { AuthCard } from './onboarding/AuthCard';
+import { AccountGate } from './AccountGate';
+import { AppLoadingSkeleton } from './common';
 
-// One-off screens (first-run setup, forced password change) stay out of the boot bundle.
+// The first-run setup stays out of the boot bundle.
 const FirstRunSetup = lazy(() => import('./onboarding/FirstRunSetup').then(m => ({ default: m.FirstRunSetup })));
-const PasswordManagementPanel = lazy(() => import('./settings/PasswordManagementPanel').then(m => ({ default: m.PasswordManagementPanel })));
 export function AppAuthGate({ children }: { children: ReactNode }) {
-  const { authUser, authChecking, authExpiredUrl, setAuthUser } = useAuthStore();
+  return <AccountGate><WorkspaceGate>{children}</WorkspaceGate></AccountGate>;
+}
+
+function WorkspaceGate({ children }: { children: ReactNode }) {
+  const authUser = useAuthStore(s => s.authUser)!;
+  const setAuthUser = useAuthStore(s => s.setAuthUser);
   const { isDesktop: isDesktopShell, provisionMode: desktopProvisionMode, capabilityGateOpen, loaded: deploymentModeLoaded } = useDeploymentModeStore();
-  const showAuthSkeleton = useDelayedFlag(authChecking);
-
-  if (authChecking) {
-    return showAuthSkeleton ? <AppLoadingSkeleton /> : null;
-  }
-
-  if (!authUser || window.location.pathname.startsWith('/mock-sso/login')) {
-    return authExpiredUrl ? <AuthExpiredModal /> : null;
-  }
-
-  if (authUser.must_change_password) {
-    return <AuthCard title={t('先换掉默认密码')}><Suspense fallback={null}><PasswordManagementPanel forced /></Suspense></AuthCard>;
-  }
 
   // CE 首次配置向导（模型/搜索引擎等）只面向云端部署/Web 侧与桌面纯本机形态。
   // 桌面双模式跳过：配置以云端为准并经身份桥下发本机，客户端无需再引导一遍。

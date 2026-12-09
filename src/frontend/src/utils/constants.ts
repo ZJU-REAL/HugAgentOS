@@ -53,6 +53,10 @@ export const MARKETPLACE_CATEGORIES = [
 /** Agent description limit; matches AGENT_DESCRIPTION_MAX_LENGTH in core/capabilities/agents/base_constants.py. */
 export const AGENT_DESCRIPTION_MAX_LENGTH = 200;
 
+/** Rounds an agent gets per task when it sets none (backend DEFAULT_AGENT_MAX_ITERS); the editor accepts up to AGENT_MAX_ITERS_LIMIT. */
+export const DEFAULT_AGENT_MAX_ITERS = 50;
+export const AGENT_MAX_ITERS_LIMIT = 100;
+
 /** The sub-agent marketplace's fixed 9 categories. See the backend constant of the same name in core/services/agent_market_categories.py. */
 export const AGENT_MARKETPLACE_CATEGORIES = [
   '通用助手', '职场办公', '商业分析', '数据分析', '研发编程',

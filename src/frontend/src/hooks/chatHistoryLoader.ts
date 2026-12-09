@@ -97,20 +97,61 @@ const pendingReloads = new Map<string, Promise<boolean>>();
  */
 export function reloadChatHistory(chatId: string): Promise<boolean> {
   const userId = useAuthStore.getState().authUser?.user_id;
-  const key = JSON.stringify([userId, chatId, chatTargetHeaders(chatId)]);
+  const key = historyRequestKey(userId, chatId);
   const pending = pendingReloads.get(key);
   if (pending) return pending;
-  const task = fetchAndMergeHistoryPage(chatId, userId).finally(() => pendingReloads.delete(key));
+  // A page requested early for the same account and execution target is used instead of a new request.
+  const early = earlyPages.get(key);
+  earlyPages.delete(key);
+  const task = fetchAndMergeHistoryPage(chatId, userId, early).finally(() => pendingReloads.delete(key));
   pendingReloads.set(key, task);
   return task;
 }
 
-async function fetchAndMergeHistoryPage(chatId: string, userId: string | undefined): Promise<boolean> {
-  const contextRequest = captureContextState(useChatStore.getState(), chatId);
-  const r = await authFetch(
+function historyRequestKey(userId: string | undefined, chatId: string): string {
+  return JSON.stringify([userId, chatId, chatTargetHeaders(chatId)]);
+}
+
+function requestHistoryPage(chatId: string, signal?: AbortSignal): Promise<Response> {
+  return authFetch(
     `${effectiveApiUrl}/v1/chats/${chatId}/messages?page=1&page_size=${MESSAGE_PAGE_SIZE}&order=desc&cursor=true`,
-    { headers: { ...chatTargetHeaders(chatId) } },
+    { headers: { ...chatTargetHeaders(chatId) }, signal },
   );
+}
+
+interface EarlyPage {
+  contextRequest: ReturnType<typeof captureContextState>;
+  response: Promise<Response>;
+}
+
+const earlyPages = new Map<string, EarlyPage>();
+
+/**
+ * Request a chat's first page now; the next `reloadChatHistory` for it merges this response
+ * instead of sending its own. Opening a chat that is not in the loaded session list first looks
+ * up its session row, and merging has to wait for that row (a page for a chat the store does
+ * not hold yet would be dropped) — but the download no longer has to. Returns a function that
+ * discards the request if nobody has used it (the lookup found no session, or the user left).
+ */
+export function startHistoryPage(chatId: string): () => void {
+  const key = historyRequestKey(useAuthStore.getState().authUser?.user_id, chatId);
+  if (pendingReloads.has(key) || earlyPages.has(key)) return () => {};
+  const contextRequest = captureContextState(useChatStore.getState(), chatId);
+  const abort = new AbortController();
+  const response = requestHistoryPage(chatId, abort.signal);
+  response.catch(() => { /* reported by the merge that uses it; an unused one is discarded */ });
+  const page = { contextRequest, response };
+  earlyPages.set(key, page);
+  return () => {
+    if (earlyPages.get(key) !== page) return;
+    earlyPages.delete(key);
+    abort.abort();
+  };
+}
+
+async function fetchAndMergeHistoryPage(chatId: string, userId: string | undefined, early?: EarlyPage): Promise<boolean> {
+  const contextRequest = early?.contextRequest ?? captureContextState(useChatStore.getState(), chatId);
+  const r = await (early?.response ?? requestHistoryPage(chatId));
   if (!r.ok) return false;
   const payload = await r.json();
   if (useAuthStore.getState().authUser?.user_id !== userId) return false;

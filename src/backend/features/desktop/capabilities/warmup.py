@@ -10,11 +10,19 @@ from features.desktop.capabilities import skills
 
 import logging
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
 logger = logging.getLogger(__name__)
+
+# Package revisions already read in this process, per local user. Revisions are
+# immutable, so one full read per process is enough to warm the OS cache and the
+# stat-signature hash cache; later sync passes only read newly prepared revisions.
+# Execution still runs its own fresh integrity check.
+_warm_lock = threading.Lock()
+_warmed: set = set()
 
 
 def warmup_current_account(state):
@@ -38,6 +46,12 @@ def warmup_current_account(state):
     profile = skill_account.current_account_profile()
     if not user_id or not profile or not skill_account.account_authorized_for(user_id):
         return
+
+    def warm_key(row):
+        return (user_id, row.kind, row.profile_id, row.key, row.resolved_revision)
+
+    with _warm_lock:
+        done = set(_warmed)
     rows = [
         row
         for row in registry.list_installations()
@@ -46,7 +60,10 @@ def warmup_current_account(state):
         and row.enabled
         and row.profile_id in (LOCAL_PROFILE, BUILTIN_PROFILE, profile)
         and (not row.payload.get("owner_user_id") or str(row.payload["owner_user_id"]) == user_id)
+        and warm_key(row) not in done
     ]
+    if not rows:
+        return
 
     def read(row):
         if not current():
@@ -56,6 +73,8 @@ def warmup_current_account(state):
             component_hash(component, fresh=True)
             if row.kind == "skill":
                 skill_definition(component.path)
+            with _warm_lock:
+                _warmed.add(warm_key(row))
 
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cap-startup-read") as pool:
         futures = [pool.submit(copy_context().run, read, row) for row in rows]
@@ -68,3 +87,8 @@ def warmup_current_account(state):
             len(rows),
             (time.perf_counter_ns() - started) / 1e6,
         )
+
+
+def reset_for_tests() -> None:  # pragma: no cover - 仅测试用
+    with _warm_lock:
+        _warmed.clear()

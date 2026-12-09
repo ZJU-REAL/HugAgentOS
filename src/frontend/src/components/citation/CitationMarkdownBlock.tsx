@@ -2,7 +2,7 @@ import { useSyntaxHighlighting } from '../../utils/syntaxHighlighting';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import CitationHtmlBlock, { type CitationMarker } from './CitationHtmlBlock';
-import { mdToHtml, ensureKatexLoaded, hasLatex, hasMermaid } from '../../utils/markdown';
+import { mdToHtml, settledMdToHtml, ensureKatexLoaded, hasLatex, hasMermaid } from '../../utils/markdown';
 import { MermaidBlock, extractMermaidCharts } from '../chat/MermaidBlock';
 import type { CitationItem } from '../../types';
 import { citationMarkerParts, citationMarkerRe } from '../../utils/citations';
@@ -92,6 +92,11 @@ const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
     });
   }, [text, messageIsStreaming, citations]);
 
+  // Only fenced code goes through the highlighter (utils/markdown.ts `code`), so a grammar arriving
+  // must not re-parse and re-patch every other message body on screen.
+  const hasFencedCode = useMemo(() => /```|~~~/.test(normalizedText), [normalizedText]);
+  const codeRevision = isMarkdown && hasFencedCode ? highlightRevision : 0;
+
   const hasCit = useMemo(
     () => citations.length > 0 && markerRe().test(normalizedText),
     [citations, normalizedText],
@@ -100,7 +105,8 @@ const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
   // Select the citation representation before parsing: a streamed frame only
   // pays for Markdown/highlighting once. Reparse when lazy KaTeX becomes ready.
   const { html: renderedHtml, markers } = useMemo(() => {
-    if (!hasCit) return { html: isMarkdown ? mdToHtml(normalizedText) : escapeText(normalizedText), markers: [] as CitationMarker[] };
+    const toHtml = messageIsStreaming ? mdToHtml : settledMdToHtml;
+    if (!hasCit) return { html: isMarkdown ? toHtml(normalizedText) : escapeText(normalizedText), markers: [] as CitationMarker[] };
     const markers: CitationMarker[] = [];
     const tokenPrefix = 'JXCITTOKEN';
     const tokenSuffix = 'JXCITEND';
@@ -108,7 +114,7 @@ const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
       markers.push(markerParts([match, groups[0], groups[1], groups[2], groups[3]] as unknown as RegExpMatchArray));
       return `${tokenPrefix}${markers.length - 1}${tokenSuffix}`;
     });
-    const htmlBase = isMarkdown ? mdToHtml(withTokens) : escapeText(withTokens);
+    const htmlBase = isMarkdown ? toHtml(withTokens) : escapeText(withTokens);
     const html = htmlBase.replace(
       new RegExp(`${tokenPrefix}(\\d+)${tokenSuffix}`, 'g'),
       (_m: string, idx: string) =>
@@ -117,8 +123,9 @@ const CitationMarkdownBlock = memo(function CitationMarkdownBlock({
 
     return { html, markers };
   // These readiness signals invalidate HTML after asynchronous renderer loading.
+  // messageIsStreaming only picks the parser: a reply that just settled with the same text keeps its HTML.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [normalizedText, isMarkdown, hasCit, latexReady, highlightRevision]);
+  }, [normalizedText, isMarkdown, hasCit, latexReady, codeRevision]);
   const shouldRenderMermaid = !messageIsStreaming
     && isMarkdown
     && hasMermaid(normalizedText);

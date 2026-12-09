@@ -102,7 +102,8 @@ async def execution_budget(
     # budget, and the CHAT_MAIN_MAX_ITERS opt-in for operators who do want the
     # main agent fenced.
     _UNBOUNDED_ITERS = 100_000
-    _DEFAULT_SUBAGENT_ITERS = 10
+    from core.db.models.agent import DEFAULT_AGENT_MAX_ITERS as _DEFAULT_SUBAGENT_ITERS
+
     _agent_name = "hugagent_agent"
     _max_iters = _UNBOUNDED_ITERS
     if request.max_iters is not None:

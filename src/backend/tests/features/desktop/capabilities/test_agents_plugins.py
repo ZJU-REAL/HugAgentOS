@@ -19,6 +19,7 @@ from core.capabilities.reference import profile_id
 from core.db.models import InstalledPlugin, UserAgent, UserShadow
 from features.desktop.capability import service as cloud
 from features.desktop.capability import entities as entities
+from features.desktop.capability import manifest_cache
 from features.desktop.bridge import client as bridge
 from features.desktop.bridge import bundles as bundles
 from core.capabilities.manifest_protocol import CapabilityManifestError, build_entity_manifest, entity_content_hash, validate_entity_manifest
@@ -107,7 +108,7 @@ def cloud_db(tmp_path, monkeypatch):
             )
         )
         db.commit()
-    entities._entity_manifest_cache.clear()
+    manifest_cache.clear()
     return factory
 
 

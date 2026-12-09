@@ -246,3 +246,22 @@ def test_inaccessible_cloud_name_can_be_forked_without_reading_foreign_files(cli
     assert response.status_code == 200, response.text
     assert posted[0][0] == "my-news"
     assert posted[0][1]["create_only"]
+
+
+def test_listing_reads_a_baseline_revision_without_redecrypting_unchanged_rows(client, monkeypatch):
+    from features.desktop.capabilities import change_sync
+
+    key = change_sync._key("cap-change-base:", "user", "profile", "skill:local:news")
+    assert change_sync._base_revision(key) is None
+    change_sync._save(key, {"files": {"SKILL.md": "a"}, "revision": "rev-1", "cloud_key": "news"})
+
+    decrypted = []
+    real = change_sync.decrypt_secret
+    monkeypatch.setattr(change_sync, "decrypt_secret", lambda t: decrypted.append(1) or real(t))
+
+    assert change_sync._base_revision(key) == "rev-1"
+    assert change_sync._base_revision(key) == "rev-1"
+    assert len(decrypted) == 1
+
+    change_sync._save(key, {"files": {"SKILL.md": "b"}, "revision": "rev-2", "cloud_key": "news"})
+    assert change_sync._base_revision(key) == change_sync._read(key)["revision"] == "rev-2"

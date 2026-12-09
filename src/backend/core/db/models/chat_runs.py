@@ -91,6 +91,11 @@ class ChatRun(Base):
         Index("idx_chat_runs_created_at", "created_at"),
         Index("idx_chat_runs_message_id", "message_id"),
         Index("idx_chat_runs_user_updated", "user_id", "updated_at"),
+        # The sidebar's "started recently" probe (``list_active_runs_for_user``):
+        # without it SQLite reads past every run's request payload to reach created_at.
+        Index("idx_chat_runs_user_created", "user_id", "created_at"),
+        # Its live half (status IN pending/running) for the same user.
+        Index("idx_chat_runs_user_status", "user_id", "status"),
     )
 
 

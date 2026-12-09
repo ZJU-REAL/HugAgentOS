@@ -7,6 +7,8 @@ import asyncio
 import json
 import logging
 import random
+import time
+from datetime import datetime
 
 from core.db.models import (
     ChatMessage,
@@ -33,6 +35,24 @@ SOURCES = {
     "usage": (HarnessUsageAttempt, "attempt_id"),
 }
 capture_errors = 0
+# Delivery cadence. Busy ticks keep the historical 3 s spacing; an idle worker
+# sleeps longer and is woken by committed captures instead of polling.
+IDLE_INTERVAL = 45.0
+# An unchanged empty status is re-sent at most this often, so the cloud device
+# list (last_seen) stays meaningful without an upload every tick.
+HEARTBEAT_SECONDS = 15 * 60
+# Full history reconciliation is persisted per account; it reruns only after
+# this long, or after a capture failure in this process.
+RECONCILE_SECONDS = 24 * 60 * 60
+RECONCILE_AFTER_ERROR_SECONDS = 10 * 60
+BACKFILL_MARKER = ("backfill", "complete")
+_wakers = set()
+
+
+def notify_pending():
+    """Wake delivery workers after a capture commit; safe from any thread."""
+    for wake in list(_wakers):
+        wake()
 
 
 def scope(identity):
@@ -99,6 +119,7 @@ def install_capture(factory, identity_provider):
     """One short reference write in the source transaction; no payload serialization or networking."""
 
     identity_key = "desktop_observability_identity"
+    captured_key = "desktop_observability_captured"
 
     def snapshot_identity(db, transaction):
         if transaction.parent is None:
@@ -111,6 +132,12 @@ def install_capture(factory, identity_provider):
     def forget_identity(db, transaction):
         if transaction.parent is None:
             db.info.pop(identity_key, None)
+            db.info.pop(captured_key, None)
+
+    def wake_after_commit(db):
+        # Wake only once the rows are visible to the worker's own session.
+        if db.info.pop(captured_key, False):
+            notify_pending()
 
     def transaction_identity(db):
         if not db.in_transaction():
@@ -146,6 +173,7 @@ def install_capture(factory, identity_provider):
                             str(getattr(row, pk)),
                             deleted=row in db.deleted,
                         )
+                        db.info[captured_key] = True
         except Exception:
             capture_errors += 1
             logger.warning("desktop observation capture failed; pending reconciliation required")
@@ -199,6 +227,7 @@ def install_capture(factory, identity_provider):
                 with db.connection().begin_nested():
                     for oid in selected_ids:
                         enqueue(db, identity, local_id, kind, oid, deleted=state.is_delete)
+                db.info[captured_key] = True
             except Exception:
                 capture_errors += 1
                 logger.warning("desktop bulk observation capture failed")
@@ -207,12 +236,14 @@ def install_capture(factory, identity_provider):
     event.listen(factory, "after_transaction_create", snapshot_identity)
     event.listen(factory, "after_transaction_end", forget_identity)
     event.listen(factory, "after_flush", capture)
+    event.listen(factory, "after_commit", wake_after_commit)
     event.listen(factory, "do_orm_execute", capture_statement, retval=True)
 
     def remove():
         event.remove(factory, "after_transaction_create", snapshot_identity)
         event.remove(factory, "after_transaction_end", forget_identity)
         event.remove(factory, "after_flush", capture)
+        event.remove(factory, "after_commit", wake_after_commit)
         event.remove(factory, "do_orm_execute", capture_statement)
 
     return remove
@@ -292,10 +323,13 @@ def acknowledge(db, identity, response):
 
 
 def backfill_step(db, identity, cursors):
-    """Bounded historical reconciliation, outside task execution; resume on the next worker tick."""
+    """Bounded historical reconciliation, outside task execution; resume on the next worker tick.
+
+    Returns whether a step ran (False when the account has no local owner yet).
+    """
     local_id = local_owner(db, identity)
     if not local_id:
-        return
+        return False
     for kind, (model, pk) in SOURCES.items():
         if cursors.get(kind) is None and kind in cursors:
             continue
@@ -327,47 +361,158 @@ def backfill_step(db, identity, cursors):
                 enqueue(db, identity, local_id, kind, oid)
         cursors[kind] = str(getattr(rows[-1], pk)) if len(rows) == 64 else None
         db.commit()
-        break
+        return True
+    return False
+
+
+def backfill_done(cursors):
+    return len(cursors) == len(SOURCES) and all(v is None for v in cursors.values())
+
+
+def marker_id(identity):
+    return key(identity["cloud_base"], identity["subject"], identity["device_id"], *BACKFILL_MARKER)
+
+
+def backfill_completed_at(db, identity):
+    """Wall-clock completion of the last full reconciliation for this account, or None.
+
+    The marker is a never-pending outbox row in the account's own scope, so it is
+    never uploaded and disappears with that account's outbox.
+    """
+    row = db.get(DesktopOutbox, marker_id(identity))
+    if row is None:
+        return None
+    try:
+        return datetime.fromisoformat(row.updated_at).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def mark_backfill_complete(db, identity):
+    now = utc_now_iso()
+    values = dict(
+        id=marker_id(identity),
+        cloud_base=identity["cloud_base"],
+        subject=identity["subject"],
+        device_id=identity["device_id"],
+        local_user_id=local_owner(db, identity) or "",
+        kind=BACKFILL_MARKER[0],
+        object_id=BACKFILL_MARKER[1],
+        revision=1,
+        pending=False,
+        deleted=False,
+        digest="",
+        updated_at=now,
+    )
+    db.execute(
+        insert_for(db, DesktopOutbox)
+        .values(**values)
+        .on_conflict_do_update(index_elements=["id"], set_={"updated_at": now, "pending": False})
+    )
+    db.commit()
 
 
 class DesktopSyncWorker:
-    def __init__(self, factory, *, interval=3.0, transport=None):
+    def __init__(self, factory, *, interval=3.0, idle_interval=IDLE_INTERVAL, transport=None):
         self.factory, self.interval, self.transport = factory, interval, transport
+        self.idle_interval = idle_interval
         self.task = None
         self.cursors = {}
         self.account = None
-        self.reconciled_at = 0.0
+        # Wall-clock time of the last completed reconciliation (persisted per account).
+        self.reconciled_at = None
+        self.errors_at_reconcile = capture_errors
+        self.delivered = None
+        self.delivered_at = 0.0
+        self.client = None
+        self.client_key = None
+        self.wake = None
+
+    async def switch_account(self, account, identity):
+        """Isolate per-account state; a persisted completed scan is not repeated."""
+        self.account, self.cursors, self.delivered = account, {}, None
+        self.errors_at_reconcile = capture_errors
+        await self.close_client()
+
+        def load():
+            with self.factory() as db:
+                return backfill_completed_at(db, identity)
+
+        self.reconciled_at = await asyncio.to_thread(load)
+        if self.reconciled_at is not None:
+            self.cursors = dict.fromkeys(SOURCES)
+
+    def reconcile_due(self):
+        if not backfill_done(self.cursors):
+            return False
+        if self.reconciled_at is None or time.time() - self.reconciled_at > RECONCILE_SECONDS:
+            return True
+        # A failed capture may have dropped a change; rescan, but not on every failure.
+        return (
+            capture_errors > self.errors_at_reconcile
+            and time.time() - self.reconciled_at > RECONCILE_AFTER_ERROR_SECONDS
+        )
+
+    async def http_client(self):
+        from features.desktop.observability.delivery import new_client
+
+        client_key = (self.account, asyncio.get_running_loop())
+        if self.client is not None and self.client_key != client_key:
+            await self.close_client()
+        if self.client is None:
+            self.client, self.client_key = new_client(self.transport), client_key
+        return self.client
+
+    async def close_client(self):
+        client, loop = self.client, (self.client_key or (None, None))[1]
+        self.client, self.client_key = None, None
+        # A client bound to another (closed) event loop cannot be closed from here.
+        if client is not None and loop is asyncio.get_running_loop():
+            try:
+                await client.aclose()
+            except Exception:
+                pass
 
     async def sync_once(self):
-        from features.desktop.bridge import client as bridge
+        """One delivery tick. Returns True while more work is immediately available."""
         from features.desktop.observability.delivery import deliver_batch
 
         state, identity = bridge_identity.get_state(), bridge_identity.get_identity_state()
         if not state or not identity or not identity.get("device_id"):
-            return
+            return False
         account = key(identity["cloud_base"], identity["subject"], identity["device_id"])
         if account != self.account:
-            self.account, self.cursors = account, {}
-        import time
-
-        if len(self.cursors) == len(SOURCES) and all(v is None for v in self.cursors.values()):
-            if not self.reconciled_at:
-                self.reconciled_at = time.monotonic()
-            elif time.monotonic() - self.reconciled_at > 30:
-                self.cursors, self.reconciled_at = {}, 0.0
+            await self.switch_account(account, identity)
+        if self.reconcile_due():
+            self.cursors = {}
+            self.errors_at_reconcile = capture_errors
 
         def prepare():
             with self.factory() as db:
-                backfill_step(db, identity, self.cursors)
+                progressed = False
+                if not backfill_done(self.cursors):
+                    progressed = backfill_step(db, identity, self.cursors)
+                    if backfill_done(self.cursors):
+                        mark_backfill_complete(db, identity)
+                        self.reconciled_at = time.time()
                 batch = prepare_batch(db, identity)
-                batch["reconciling"] = len(self.cursors) < len(SOURCES) or any(
-                    v is not None for v in self.cursors.values()
-                )
-                return batch
+                batch["reconciling"] = not backfill_done(self.cursors)
+                return batch, progressed
 
-        batch = await asyncio.to_thread(prepare)
-        body = await deliver_batch(state, batch, transport=self.transport)
+        batch, progressed = await asyncio.to_thread(prepare)
+        status = (account, batch["pending"], batch["capture_errors"], batch["reconciling"])
+        more = bool(batch["pending"]) or (batch["reconciling"] and progressed)
+        if (
+            not batch["events"]
+            and status == self.delivered
+            and time.monotonic() - self.delivered_at < HEARTBEAT_SECONDS
+        ):
+            # Nothing new to report: no upload.
+            return more
+        client = await self.http_client()
+        body = await deliver_batch(state, batch, client=client)
         bridge_identity.require_current_account(state)
+        self.delivered, self.delivered_at = status, time.monotonic()
         result = body.get("data", {})
         # Accept acknowledgements only for this exact sent batch.
         allowed = {(e["kind"], e["object_id"], e["revision"]) for e in batch["events"]}
@@ -387,21 +532,60 @@ class DesktopSyncWorker:
                 acknowledge(db, identity, {"acknowledged": acks})
 
         await asyncio.to_thread(finish)
+        return more or bool(batch["events"])
+
+    async def pause(self, delay, *, wakeable):
+        if not wakeable:
+            await asyncio.sleep(delay)
+            return
+        try:
+            await asyncio.wait_for(self.wake.wait(), delay)
+        except asyncio.TimeoutError:
+            pass
 
     async def run(self):
-        failures = 0
-        while True:
-            await asyncio.sleep(
-                min(60, self.interval * 2 ** min(failures, 5)) + random.random() * 0.3
-            )
+        loop = asyncio.get_running_loop()
+        self.wake = asyncio.Event()
+
+        def waker():
             try:
-                await self.sync_once()
-                failures = 0
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                failures += 1
-                logger.warning("desktop log delivery deferred error_type=%s", type(exc).__name__)
+                loop.call_soon_threadsafe(self.wake.set)
+            except RuntimeError:
+                pass  # The loop is closing.
+
+        _wakers.add(waker)
+        failures, busy, last = 0, True, None
+        try:
+            while True:
+                if failures:
+                    # Backoff is never cut short by new captures.
+                    await self.pause(
+                        min(60, self.interval * 2 ** min(failures, 5)) + random.random() * 0.3,
+                        wakeable=False,
+                    )
+                elif busy:
+                    await self.pause(self.interval + random.random() * 0.3, wakeable=False)
+                else:
+                    await self.pause(self.idle_interval + random.random() * 0.3, wakeable=True)
+                    # Bursts of commits still deliver at most once per busy interval.
+                    if last is not None:
+                        wait = self.interval - (time.monotonic() - last)
+                        if wait > 0:
+                            await asyncio.sleep(wait)
+                self.wake.clear()
+                last = time.monotonic()
+                try:
+                    busy = await self.sync_once()
+                    failures = 0
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    failures += 1
+                    logger.warning(
+                        "desktop log delivery deferred error_type=%s", type(exc).__name__
+                    )
+        finally:
+            _wakers.discard(waker)
 
     def start(self):
         if self.task is None:
@@ -415,3 +599,4 @@ class DesktopSyncWorker:
             except asyncio.CancelledError:
                 pass
             self.task = None
+        await self.close_client()

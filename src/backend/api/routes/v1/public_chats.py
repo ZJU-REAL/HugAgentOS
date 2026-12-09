@@ -7,7 +7,7 @@ from core.db.threads import run_in_session
 from core.db.models import ChatSession, Project, UserAgent
 from core.infra.responses import success_response
 from core.chat import public as service
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -70,11 +70,17 @@ async def toggle_link(
 
 @router.get("/v1/public-chats/session")
 def bootstrap(
-    response: Response, user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)
+    request: Request,
+    response: Response,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
     if not user.public_chat_visitor:
         raise HTTPException(403, detail="Visitor credential required")
+    legacy = request.headers.get("x-public-legacy-visitor", "")
+    if legacy:
+        service.claim_browser_conversations(db, user, legacy)
     resource = (
         db.get(UserAgent, user.api_key_agent_id)
         if user.api_key_agent_id
@@ -84,18 +90,9 @@ def bootstrap(
         raise HTTPException(404, detail="Resource unavailable")
     from core.chat.operations.sessions import session_to_dict as _session_to_dict
 
-    scope_name = "agent_api_scope" if user.api_key_agent_id else "project_api_scope"
-    # JSON extraction is supported by both SQLite and Postgres. Bound the result,
-    # and still check the complete scope before returning any session metadata.
+    # Bounded, and every row's complete scope is still checked before any metadata is returned.
     rows = (
-        db.query(ChatSession)
-        .filter(
-            ChatSession.user_id == user.user_id,
-            ChatSession.deleted_at.is_(None),
-            ChatSession.extra_data[scope_name]["api_key_id"].as_string() == user.api_key_id,
-            ChatSession.extra_data[scope_name]["public_chat_visitor"].as_string()
-            == user.public_chat_visitor,
-        )
+        service.visitor_sessions(db, user)
         .order_by(ChatSession.updated_at.desc())
         .limit(100)
         .all()
@@ -106,6 +103,7 @@ def bootstrap(
             "kind": "agents" if user.api_key_agent_id else "projects",
             "name": resource.name,
             "description": resource.description or "",
+            "welcome_message": (getattr(resource, "welcome_message", None) or "").strip(),
             "suggested_questions": getattr(resource, "suggested_questions", None) or [],
             "visitor_id": service.digest(f"{user.api_key_id}:{user.public_chat_visitor}"),
             "chats": [_session_to_dict(row) for row in rows if public_session_matches(row, user)],

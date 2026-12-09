@@ -1,7 +1,7 @@
 export const AGENT_API_DICT: Record<string, string> = {
   '对话历史': 'Conversation history',
   '发送失败': 'Could not send the message',
-  '启用免登录对话': 'Enable public chat',
+  '启用对话链接': 'Enable chat link',
   '更新链接失败，请重试': 'Could not update the link. Please retry.',
   '对话暂不可用，请重试或联系发布者。': 'Chat is unavailable. Retry or contact the publisher.',
   '中止失败，请重试': 'Could not stop the response. Please retry',
@@ -18,9 +18,9 @@ export const AGENT_API_DICT: Record<string, string> = {
   '全部状态': 'All statuses',
   '错误码': 'Error code',
   '完成时间': 'Completed at',
-  '密钥名称': 'Key name',
   '响应方式': 'Response mode',
   '完整密钥': 'Full key',
+  '新密钥': 'New key',
   '启用密钥': 'Enable key',
   '调用记录': 'API calls',
 };

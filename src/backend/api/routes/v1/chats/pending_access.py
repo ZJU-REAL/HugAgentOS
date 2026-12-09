@@ -2,6 +2,7 @@
 
 
 import core.chat.service as chat_services_ChatService_module
+from core.db.threads import run_in_session
 from sqlalchemy.orm import Session
 
 
@@ -42,3 +43,20 @@ def _detect_chat_run_interrupted(db: Session, chat_id: str) -> bool:
 
 def _owns_pending_chat(db, chat_id, user_id):
     return chat_services_ChatService_module.ChatService(db).get_session(chat_id, user_id) is not None
+
+
+def _owned_pending_chats(db, chat_ids, user_id):
+    """The subset of ``chat_ids`` that ``_owns_pending_chat`` accepts, in one query.
+
+    The pending registries hold every user's chats, so checking them one by one cost
+    the sidebar listings one worker-thread hop and one session per pending chat.
+    """
+    return chat_services_ChatService_module.ChatService(db).owned_session_ids(chat_ids, user_id)
+
+
+async def owned_pending_chat_ids(chat_ids, user_id):
+    """``chat_ids`` (a shared pending registry, every user's chats) narrowed to this user's, in order."""
+    if not chat_ids:
+        return []
+    owned = await run_in_session(_owned_pending_chats, chat_ids, user_id)
+    return [chat_id for chat_id in chat_ids if chat_id in owned]

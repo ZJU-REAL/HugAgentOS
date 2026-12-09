@@ -17,8 +17,8 @@ async def list_pending_confirms(
 ):
     """前端刷新/首屏加载时一次性拉取——用于在侧边栏对应会话上点亮蓝点。
 
-    注册表跨 worker 共享，逐个对候选 chat_id 做归属校验，只下发
-    本人会话；待确认项数量天然很小（确认队列），逐条 DB 校验开销可忽略。
+    注册表跨 worker 共享（所有用户的待确认都在里面），候选 chat_id 用一次查询
+    做归属校验，只下发本人会话。
 
     注意：本路由必须声明在 ``GET /{chat_id}`` **之前**，否则会被 path
     参数路由吞掉（FastAPI 按声明顺序匹配）。
@@ -26,10 +26,8 @@ async def list_pending_confirms(
     from core.llm.tools import confirmation as _mc
 
     items = []
-    for cid in await _mc.list_pending_chat_ids_shared():
-        if not await run_in_session(chat_pending_access._owns_pending_chat, cid, user.user_id
-        ):
-            continue
+    pending = await _mc.list_pending_chat_ids_shared()
+    for cid in await chat_pending_access.owned_pending_chat_ids(pending, user.user_id):
         # Cannot just take "the latest one" (get_pending): when the latest is a
         # design_pick it would mask an earlier write-confirm in the same chat and
         # the blue dot would never light up. Prefer the latest write-confirm

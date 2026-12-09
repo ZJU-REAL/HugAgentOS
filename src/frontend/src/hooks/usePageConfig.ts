@@ -4,7 +4,9 @@ import type { PageConfig } from '../utils/pageConfigDefaults';
 import { t } from '../i18n';
 import { usePolling } from './usePolling';
 
-const POLL_INTERVAL_MS = 15_000;
+/** Admin edits are rare: same-browser tabs sync at once over BroadcastChannel, other
+ *  devices within a minute, and returning to the page checks right away. */
+const POLL_INTERVAL_MS = 60_000;
 const BROADCAST_CHANNEL_NAME = 'jx_page_config';
 
 /**
@@ -59,7 +61,7 @@ export function usePageConfigAll(): PageConfig {
 }
 
 /**
- * Call once in the root component. Startup fetch + 15s polling (paused while hidden) + BroadcastChannel cross-tab sync.
+ * Call once in the root component. Startup fetch + 60s version check (paused while hidden, once on return) + BroadcastChannel cross-tab sync.
  */
 export function usePageConfigPolling(): void {
   // Version checks pause while the tab is hidden and run once when it becomes visible again.

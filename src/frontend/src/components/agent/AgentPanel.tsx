@@ -148,7 +148,7 @@ export function AgentPanel() {
     const id = agent.agent_id;
     if (doing === 'edit') return <AgentEditor key={id} agent={agent} onSaved={done} onClose={done} />;
     if (doing === 'history') return <AgentHistory agent={agent} onBack={done} />;
-    if (doing === 'api') return <AgentApi key={id} agent={agent} onBack={done} onEnable={() => void toggle(agent)} />;
+    if (doing === 'api') return <AgentApi key={id} agent={agent} onBack={done} />;
     if (doing === 'bots') return <LibraryDetail title={t('{name}的机器人', { name: agent.name })} onBack={done}><ChannelBotsPanel agentId={id} agentName={agent.name} /></LibraryDetail>;
     if (doing === 'changes') return <CapabilityChanges key={id} name={agent.name} installId={device(agent.name).installId ?? ''} onClose={done} />;
     if (doing === 'rename') return <AgentRename key={id} agent={agent} onClose={done} />;

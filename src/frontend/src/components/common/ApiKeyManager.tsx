@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { Button, Input, Select, Switch, message } from 'antd';
+import { Button, Input, Switch, message } from 'antd';
 import { Copy, RefreshCw } from 'lucide-react';
 import type { ApiKeyItem } from '../../api';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDateKey } from '../../utils/date';
 import { formatDayLabel } from '../../utils/listTime';
 import { AskCard, Blank, IconButton, List, Row, confirmDanger } from '../ui';
-import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from './apiKeyExpiry';
+import { CreateApiKeyModal, type CreateApiKeyInput } from './CreateApiKeyModal';
 import { CopyButton } from './CopyButton';
 import { SkeletonLines } from './LoadState';
 import { useApiKeys } from './useApiKeys';
@@ -24,12 +24,10 @@ interface ApiKeyActions {
 /** 智能体和项目共用的密钥列表。 */
 export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: ApiKeyActions }) {
   const { keys, loading, error, pending, reload, perform } = useApiKeys(resourceId, api.list);
-  // null 表示没有在新建
-  const [name, setName] = useState<string | null>(null);
-  const [expiry, setExpiry] = useState<ApiKeyExpiry>(DEFAULT_API_KEY_EXPIRY);
+  const [creating, setCreating] = useState(false);
   const [plaintext, setPlaintext] = useState('');
-  const create = () => void perform('create', signal => api.create(resourceId, name?.trim() || 'API Key', expiryToDays(expiry), signal), async key => {
-    setName(null);
+  const create = ({ name, expiryDays }: CreateApiKeyInput) => void perform('create', signal => api.create(resourceId, name, expiryDays, signal), async key => {
+    setCreating(false);
     setPlaintext(key.api_key || '');
     await reload();
   });
@@ -37,7 +35,6 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
     void perform(key.id, signal => api.toggle(resourceId, key.id, enabled, signal), () => reload());
   const revoke = (key: ApiKeyItem) => confirmDanger({
     title: t('撤销“{name}”的密钥？', { name: key.name }),
-    content: t('使用该密钥的系统将立即无法访问，此操作不可恢复。'),
     okText: t('撤销'),
     onOk: () => perform(key.id, signal => api.revoke(resourceId, key.id, signal), async () => { setPlaintext(''); await reload(); }),
   });
@@ -52,16 +49,11 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
   return <section className="jx-apiAccess">
     <header><h3>{t('密钥')}</h3>
       <IconButton label={t('刷新')} icon={<RefreshCw />} loading={loading} onClick={() => void reload()} />
-      {name === null && <Button size="small" onClick={() => { setName(''); setExpiry(DEFAULT_API_KEY_EXPIRY); }}>{t('新建')}</Button>}
+      <Button size="small" onClick={() => setCreating(true)}>{t('新建')}</Button>
     </header>
-    {name !== null && <form className="jx-apiAccess-form" onSubmit={event => { event.preventDefault(); create(); }}
-      onKeyDown={event => { if (event.key === 'Escape') setName(null); }}>
-      <Input autoFocus aria-label={t('密钥名称')} placeholder={t('名称')} value={name} maxLength={128} onChange={event => setName(event.target.value)} />
-      <Select aria-label={t('过期时间')} value={expiry} onChange={setExpiry} options={apiKeyExpiryOptions()} />
-      <Button type="text" onClick={() => setName(null)}>{t('取消')}</Button>
-      <Button type="primary" htmlType="submit" loading={pending.has('create')}>{t('新建')}</Button>
-    </form>}
-    {plaintext && <AskCard title={t('密钥仅显示一次，请妥善保存')} actions={<>
+    <CreateApiKeyModal open={creating} loading={pending.has('create')} onClose={() => setCreating(false)}
+      onSubmit={create} />
+    {plaintext && <AskCard title={t('新密钥')} actions={<>
       <CopyButton type="primary" text={plaintext}>{t('复制')}</CopyButton>
       <Button onClick={() => setPlaintext('')}>{t('我已保存')}</Button>
     </>}><Input readOnly autoComplete="off" aria-label={t('完整密钥')} value={plaintext} onFocus={event => event.target.select()} /></AskCard>}

@@ -3,17 +3,8 @@ import { Button, message } from 'antd';
 import { LoaderCircle, Unplug } from 'lucide-react';
 import { t } from '../../../i18n';
 import { useDeploymentModeStore } from '../../../stores/deploymentModeStore';
-import { useProjectStore } from '../../../stores/projectStore';
-import { localPlaneBlocked, localPlaneOf, repairLocalService, type LocalPlane } from './localPlane';
+import { repairLocalService, type LocalPlane } from './localPlane';
 import './hybrid.css';
-
-// 本机执行面从不可用变成可用时重新拉一次项目列表：首次拉取时本机没起来，本机文件夹不会进列表。
-let wasBlocked = localPlaneBlocked(localPlaneOf(useDeploymentModeStore.getState()));
-useDeploymentModeStore.subscribe((state) => {
-  const blocked = localPlaneBlocked(localPlaneOf(state));
-  if (wasBlocked && !blocked && useProjectStore.getState().listLoaded) void useProjectStore.getState().fetchProjects();
-  wasBlocked = blocked;
-});
 
 /**
  * 本机文件夹对话里本机服务不能用时的状态（desk-44 / desk-45）：已开始的对话代替消息列表居中显示，

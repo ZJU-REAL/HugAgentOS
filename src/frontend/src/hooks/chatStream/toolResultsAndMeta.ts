@@ -4,6 +4,7 @@ import type { CitationItem,ToolCall } from '../../types';
 import { activateStructuredReasoning,rearmInlineReasoning } from './messageReducer';
 import { applySubagentEvent,canOpenPluginCanvasForChat,canvasTabTitle,findAutoCanvas,maybeRefreshCatalogAfterTool } from './runtime';
 import type { ChatStreamState } from './state';
+import { isJobToolName,notifyJobActivity } from '../../utils/jobActivity';
 
 import { appendLateStructuredThinkContent,appendThinkContent,autoOpenOntologySidebar,ensureOntologyGovernance,ensureOntologyRevision,findToolCallIndex,getEventToolDisplayName,getEventToolId,getEventToolRawName,toolStartedAt } from './messageReducer';
 import { appendOrUpdate } from './messageStore';
@@ -35,6 +36,8 @@ if (eventType === 'tool_result' || eventType === 'tool_end') {
         s.segments.push({ type: 'tool', toolIndex: s.toolCalls.length - 1 });
     }
     maybeRefreshCatalogAfterTool(confirmToolName, status || 'success');
+    // run_job 返回时作业已经建好（或刚结束）：叫状态条看一眼
+    if (isJobToolName(confirmToolName)) notifyJobActivity(s.chatId);
     const completedCanvas = findAutoCanvas(confirmToolName);
     // An interrupted run leaves the tab in its loading state rather than
     // committing a half-finished payload to the canvas.
@@ -78,6 +81,7 @@ if (eventType === 'tool_result' || eventType === 'tool_end') {
     return true;
 }
 if (eventType === 'subagent_event') {
+    if (eventObj.sub_type === 'job_progress') notifyJobActivity(s.chatId);
     // The sub-agent's internal streaming sub-steps — attached under the call_subagent tool card.
     if (applySubagentEvent(s.toolCalls, eventObj)) {
         appendOrUpdate(s, true, s.allCitations);

@@ -135,6 +135,19 @@ def get_session(self, chat_id: str, user_id: str) -> Optional[ChatSession]:
     return session
 
 
+def owned_session_ids(self, chat_ids, user_id: str) -> set[str]:
+    """The ids among ``chat_ids`` that :func:`get_session` returns for ``user_id``, in one query."""
+    candidates = [cid for cid in dict.fromkeys(chat_ids) if not reserved_chat_owner(cid)]
+    if not candidates:
+        return set()
+    rows = self.db.query(ChatSession.chat_id).filter(
+        ChatSession.chat_id.in_(candidates),
+        ChatSession.deleted_at.is_(None),
+        ChatSession.user_id == user_id,
+    )
+    return {chat_id for (chat_id,) in rows}
+
+
 def get_session_with_access(
     self, chat_id: str, user_id: str
 ) -> Optional[Tuple[ChatSession, ChatAccessLevel]]:

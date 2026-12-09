@@ -142,14 +142,37 @@ function queueApprovalSync<T>(operation: () => Promise<T>): Promise<T> {
   return result;
 }
 
+// The last preset both backends were confirmed to hold. Composers remount often
+// (switching chats, the local executor coming back); they show this at once
+// instead of a loading label while the re-check runs.
+let confirmedApprovalMode: ToolApprovalMode | null = null;
+let approvalRead: Promise<ToolApprovalMode> | null = null;
+
+export function peekToolApprovalMode(): ToolApprovalMode | null {
+  return confirmedApprovalMode;
+}
+
+/** Concurrent callers share one read instead of queueing a cloud + local round trip each. */
 export function getToolApprovalMode(): Promise<ToolApprovalMode> {
-  return queueApprovalSync(readAndSyncToolApprovalMode);
+  if (!approvalRead) {
+    approvalRead = queueApprovalSync(readAndSyncToolApprovalMode)
+      .then((mode) => { confirmedApprovalMode = mode; return mode; },
+        (error: unknown) => { confirmedApprovalMode = null; throw error; })
+      .finally(() => { approvalRead = null; });
+  }
+  return approvalRead;
 }
 
 export function setToolApprovalMode(mode: ToolApprovalMode): Promise<void> {
   return queueApprovalSync(async () => {
-    await writeToolApprovalMode(mode);
-    if (isHybridDual()) await writeToolApprovalMode(mode, 'local');
+    try {
+      await writeToolApprovalMode(mode);
+      if (isHybridDual()) await writeToolApprovalMode(mode, 'local');
+      confirmedApprovalMode = mode;
+    } catch (error) {
+      confirmedApprovalMode = null;
+      throw error;
+    }
   });
 }
 

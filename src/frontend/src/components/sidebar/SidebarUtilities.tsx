@@ -76,7 +76,8 @@ export function HelpMenu({ onSetPanel }: Pick<SidebarProps, 'onSetPanel'>) {
   </>;
 }
 
-function AccountMenu({ onSetPanel, expanded }: UtilitiesProps) {
+/** The signed-in account: name, settings, admin console and sign-out. */
+export function AccountMenu({ onSetPanel, expanded }: UtilitiesProps) {
   const user = useAuthStore(s => s.authUser);
   const doLogout = useAuthStore(s => s.doLogout);
   const [open, setOpen] = useState(false);

@@ -1,6 +1,7 @@
 import { getDeviceCapabilities } from '../api';
 import { useDeploymentModeStore } from './deploymentModeStore';
 import { useAuthStore } from './authStore';
+import { onLocalPlaneReady } from './localReadyHub';
 import { createDesktopCapabilityStore } from './desktopCapabilityState';
 
 export const useDesktopCapabilityStore = createDesktopCapabilityStore(
@@ -14,7 +15,6 @@ useAuthStore.subscribe((next, previous) => {
 useDeploymentModeStore.subscribe((next, previous) => {
   if (next.provisionMode !== previous.provisionMode || next.serverBase !== previous.serverBase) {
     useDesktopCapabilityStore.getState().reset();
-  } else if (next.capabilitiesReady && !previous.capabilitiesReady) {
-    useDesktopCapabilityStore.getState().reloadAll();
   }
 });
+onLocalPlaneReady('capabilities', () => useDesktopCapabilityStore.getState().reloadAll());

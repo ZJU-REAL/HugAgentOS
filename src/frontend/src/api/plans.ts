@@ -52,6 +52,7 @@ export async function generatePlanStream(
 export async function listChatJobs(chatId: string, live = true): Promise<JobBrief[]> {
   const res = await apiRequest<unknown>(
     `/v1/jobs?chat_id=${encodeURIComponent(chatId)}&live=${live ? 'true' : 'false'}`,
+    { background: true },
   );
   const data = unwrapData<{ jobs?: JobBrief[] }>(res);
   return data?.jobs ?? [];

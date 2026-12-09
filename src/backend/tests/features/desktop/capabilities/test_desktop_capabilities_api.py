@@ -71,6 +71,8 @@ class _Cloud:
         self.connectors = build_manifest([])
         self.entities = {kind: build_entity_manifest(kind, []) for kind in ("agent", "plugin")}
         self.requests = []
+        self.headers = []
+        self.honor_etag = False  # opt-in: answer If-None-Match like the real cloud
 
         for sid, files in files_by_id.items():
             md = files.get("SKILL.md") or _md(sid)
@@ -92,18 +94,24 @@ class _Cloud:
             self.bundles[sid] = _zip(sid, {"SKILL.md": md, **extra})
         self.manifest = build_skill_manifest(entries)
 
+    def _manifest_reply(self, manifest, headers):
+        if self.honor_etag and (headers or {}).get("If-None-Match") == f'"{manifest["revision"]}"':
+            return _Resp(304)
+        return _Resp(200, body={"data": manifest})
+
     def get(self, url, headers=None, timeout=None):
         self.requests.append(url)
+        self.headers.append(dict(headers or {}))
         if url.endswith("/skills/manifest"):
-            return _Resp(200, body={"data": self.manifest})
+            return self._manifest_reply(self.manifest, headers)
         for kind, endpoint in (("agent", "agents"), ("plugin", "plugins")):
             if url.endswith(f"/{endpoint}/manifest"):
-                return _Resp(200, body={"data": self.entities[kind]})
+                return self._manifest_reply(self.entities[kind], headers)
         if "/skills/" in url:
             sid = url.rsplit("/skills/", 1)[1].split("/")[0]
             return _Resp(200, content=self.bundles[sid]) if sid in self.bundles else _Resp(404)
         if url.endswith("/capability/manifest"):
-            return _Resp(200, body={"data": self.connectors})
+            return self._manifest_reply(self.connectors, headers)
         return _Resp(404)
 
 
@@ -304,3 +312,74 @@ def test_check_rejects_an_account_switch_during_request(client, cloud, monkeypat
     response = client.get(CHECK)
     assert response.status_code == 409
     assert "changed" not in response.json().get("data", {})
+
+
+def _check_requests(cloud):
+    return [(url, headers) for url, headers in zip(cloud.requests, cloud.headers) if url.endswith("manifest")]
+
+
+def test_unchanged_account_is_confirmed_by_304s_without_copies_or_hashes(client, cloud, monkeypatch):
+    from features.desktop.capability import sync_check
+
+    assert client.post(SYNC).status_code == 200
+    cloud.honor_etag = True
+    cloud.requests.clear(), cloud.headers.clear()
+
+    def must_not_run(*_a, **_k):
+        raise AssertionError("matching revisions need no manifest copy or content hash")
+
+    monkeypatch.setattr(sync_check, "_content", must_not_run)
+    monkeypatch.setattr(sync_check, "_snapshot", must_not_run)
+    assert client.get(CHECK).json()["data"]["changed"] is False
+    sent = _check_requests(cloud)
+    assert len(sent) == 4
+    assert all("Cache-Control" not in headers and headers["If-None-Match"] for _url, headers in sent)
+
+
+def test_real_change_is_still_detected_with_revalidation(client, cloud):
+    assert client.post(SYNC).status_code == 200
+    cloud.honor_etag = True
+    newer = _Cloud({"ppt-design": {"SKILL.md": _md("ppt-design", "edited")}, "market-x": {"a.py": "1"}})
+    cloud.manifest = newer.manifest
+    assert client.get(CHECK).json()["data"]["changed"] is True
+
+
+def test_toggle_only_difference_is_hashed_once_then_revalidated(client, cloud, monkeypatch):
+    from features.desktop.capability import sync_check
+
+    assert client.post(SYNC).status_code == 200
+    cloud.honor_etag = True
+    entries = copy.deepcopy(cloud.manifest["skills"])
+    for entry in entries:
+        entry["enabled"] = not entry["enabled"]
+    cloud.manifest = build_skill_manifest(entries)
+    assert client.get(CHECK).json()["data"]["changed"] is False
+    # The next check revalidates against the equivalent cloud revision: 304, no hashing.
+    content = sync_check._content
+    monkeypatch.setattr(sync_check, "_content", lambda *_a: (_ for _ in ()).throw(AssertionError("hashed")))
+    assert client.get(CHECK).json()["data"]["changed"] is False
+    # ...and a real edit after the toggle is still an update.
+    monkeypatch.setattr(sync_check, "_content", content)
+    entries[0]["content_hash"] = "f" * 64
+    cloud.manifest = build_skill_manifest(entries)
+    assert client.get(CHECK).json()["data"]["changed"] is True
+
+
+def test_manifests_are_fetched_in_parallel_without_the_check_lock(client, cloud, monkeypatch):
+    import threading
+    from features.desktop.capability import sync_check
+
+    assert client.post(SYNC).status_code == 200
+    cloud.honor_etag = True
+    original = cloud.get
+    gate = threading.Barrier(4, timeout=5)
+    seen = []
+
+    def concurrent(url, headers=None, timeout=None):
+        seen.append(sync_check._lock.locked())
+        gate.wait()  # only passes when all four requests are in flight together
+        return original(url, headers=headers, timeout=timeout)
+
+    monkeypatch.setattr("features.desktop.bridge.cloud_http.get", concurrent)
+    assert client.get(CHECK).json()["data"]["changed"] is False
+    assert seen == [False] * 4

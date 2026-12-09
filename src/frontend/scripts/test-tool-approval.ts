@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { setHybridDual, getToolApprovalMode, setToolApprovalMode } from "../src/api";
+import { setHybridDual, getToolApprovalMode, peekToolApprovalMode, setToolApprovalMode } from "../src/api";
 let cloud = "ask";
 let local = "ask";
 let failLocal = false;
@@ -31,6 +31,7 @@ for (const mode of ["ask", "auto", "full"] as const) {
 failLocal = true;
 await assert.rejects(setToolApprovalMode("ask"));
 await assert.rejects(getToolApprovalMode(), "must not display full access when the host cannot be checked");
+assert.equal(peekToolApprovalMode(), null, "a failed check must not leave a cached preset on screen");
 failLocal = false;
 await getToolApprovalMode();
 assert.equal(local, "ask", "retry repairs a partially saved preference");
@@ -63,6 +64,12 @@ await Promise.all([reading, saving]);
 assert.equal(cloud, "full");
 assert.equal(local, "full", "late startup repair must not overwrite a newer selection");
 globalThis.fetch = fetchNormally;
+assert.equal(peekToolApprovalMode(), "full", "remounted composers show the last confirmed preset at once");
+// Composers mounting together share one read instead of queueing one each.
+calls.length = 0;
+const reads = await Promise.all([getToolApprovalMode(), getToolApprovalMode(), getToolApprovalMode()]);
+assert.deepEqual(reads, ["full", "full", "full"]);
+assert.deepEqual(calls, ["cloud:GET", "local:GET"], "concurrent reads must collapse into one round trip");
 setHybridDual(false);
 calls.length = 0;
 await setToolApprovalMode("auto");

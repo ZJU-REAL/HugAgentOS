@@ -276,6 +276,5 @@
 .jx-keyCreate{gap:16px;padding-top:8px;}
 .jx-keyCreate .jx-setRowLabel{flex-basis:64px;}
 .jx-keyCreate .ant-select{width:100%;}
-.jx-keyGateway{gap:4px;}
 .jx-keyEndpoints>.jx-keyExample{display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:8px;}
 .jx-keyCode{margin:0;padding:14px 16px;overflow:auto;border-radius:12px;background:var(--color-fill-hover);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:20px;white-space:pre;color:var(--color-text);}

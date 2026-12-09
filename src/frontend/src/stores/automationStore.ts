@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import {
   automationAvailabilityWarning,
   deleteAutomation as deleteAutomationApi,
+  isHybridDual,
   listAutomations,
+  listLocalAutomations,
   pauseAutomation as pauseApi,
   resumeAutomation as resumeApi,
   triggerAutomation as triggerApi,
@@ -19,7 +21,10 @@ interface AutomationState {
 
   setSelectedTaskId: (id: string | null) => void;
 
-  fetchTasks: () => Promise<void>;
+  /** `background` marks timer polls so they never count as user activity. */
+  fetchTasks: (options?: { background?: boolean }) => Promise<void>;
+  /** Dual mode: refresh only this device's tasks, keeping the cloud ones (local plane came up). */
+  refreshLocalTasks: () => Promise<void>;
   removeTask: (taskId: string) => Promise<void>;
   togglePause: (task: AutomationTask) => Promise<void>;
   triggerNow: (taskId: string) => Promise<void>;
@@ -28,6 +33,8 @@ interface AutomationState {
 }
 
 let taskRequestVersion = 0;
+/** A full list (both sides) has landed since the last reset; a local-only merge needs one. */
+let fullListLoaded = false;
 
 export const useAutomationStore = create<AutomationState>((set, get) => ({
   tasks: [],
@@ -37,18 +44,38 @@ export const useAutomationStore = create<AutomationState>((set, get) => ({
   // 打开 / 关闭任务详情 = 换地址（/automation/<任务id>），不在 store 里另存一份位置
   setSelectedTaskId: (id) => navigateTo(pathForPanel('automation', id)),
 
-  fetchTasks: async () => {
+  fetchTasks: async (options) => {
     const version = ++taskRequestVersion;
     set({ loading: true });
     try {
-      const tasks = await listAutomations();
+      const tasks = await listAutomations({ background: options?.background });
       if (version !== taskRequestVersion) return;
+      fullListLoaded = true;
       set({ tasks, availabilityWarning: automationAvailabilityWarning() });
     } catch (e) {
       if (version !== taskRequestVersion) return;
       set({ availabilityWarning: e instanceof Error ? e.message : '任务列表暂不可用' });
       console.error('Failed to fetch automations:', e);
     } finally {
+      if (version === taskRequestVersion) set({ loading: false });
+    }
+  },
+
+  refreshLocalTasks: async () => {
+    if (!isHybridDual() || !fullListLoaded) return get().fetchTasks({ background: true });
+    const version = ++taskRequestVersion;
+    try {
+      const local = await listLocalAutomations({ background: true });
+      if (version !== taskRequestVersion) return;
+      const cloud = get().tasks.filter((task) => !task.task_id.startsWith('local:'));
+      const tasks = [...cloud, ...local].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+      set({ tasks, availabilityWarning: automationAvailabilityWarning() });
+    } catch (e) {
+      if (version !== taskRequestVersion) return;
+      set({ availabilityWarning: automationAvailabilityWarning() });
+      console.error('Failed to refresh local automations:', e);
+    } finally {
+      // A superseded full fetch left `loading` set; this request now owns the version.
       if (version === taskRequestVersion) set({ loading: false });
     }
   },
@@ -92,5 +119,5 @@ export const useAutomationStore = create<AutomationState>((set, get) => ({
     return updated;
   },
 
-  reset: () => { taskRequestVersion += 1; set({ tasks: [], availabilityWarning: '', loading: false }); },
+  reset: () => { taskRequestVersion += 1; fullListLoaded = false; set({ tasks: [], availabilityWarning: '', loading: false }); },
 }));

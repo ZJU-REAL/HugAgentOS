@@ -12,6 +12,7 @@ import {
 deferThinkingTextFragmentBeforeTool
 } from '../../utils/streamSegments';
 import { resolveToolCardIndex,toolCardIndexById } from '../../utils/toolMatching';
+import { isJobToolName,notifyJobActivity } from '../../utils/jobActivity';
 import { _seenRuns,applySubagentEvent,canOpenPluginCanvasForChat,canvasTabTitle,findAutoCanvas } from './runtime';
 import type { ChatStreamState } from './state';
 
@@ -268,6 +269,8 @@ if (eventType === 'tool_use' || eventType === 'tool_call_start' || eventType ===
         s.deferredThinkingText = deferThinkingTextFragmentBeforeTool(s.segments, s.enableThinking, s.deferredThinkingText);
         s.segments.push({ type: 'tool', toolIndex: s.toolCalls.length - 1 });
     }
+    // 作业状态条只在会话真有作业时才走表：看到 run_job 就叫醒它
+    if (isJobToolName(activeToolName)) notifyJobActivity(s.chatId);
     const pendingCanvas = findAutoCanvas(activeToolName);
     if (pendingCanvas && canOpenPluginCanvasForChat(s.chatId)) {
         useCanvasStore.getState().openPluginView({

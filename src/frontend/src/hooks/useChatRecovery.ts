@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent } from 'react';
 import { getPendingConfirm, getPendingUserQuestions, listPendingConfirms, listPendingUserQuestions, mergePendingUserQuestionRecovery } from '../api';
 import { isLocalDraftChat, useAuthStore, useUIStore } from '../stores';
 import type { UserQuestionRequest } from '../types';
+import { subscribeChatStatusPoll } from './chatStatusPoll';
 /**
  * Per-conversation recovery, keyed by chat id: re-follow a run the backend still has in
  * progress, and restore that chat's pending confirmations / questions. The main pane runs
@@ -118,11 +119,12 @@ export function useChatRecovery(currentChatId: string, resumeRunIfAny: (id: stri
     };
 
     void reconcile();
-    // A hidden tab skips the check; the next visible tick catches up.
-    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void reconcile(); }, 15_000);
+    // Shares the chat status timer with the running-chat check: hidden tabs skip it,
+    // and returning to the page checks once right away.
+    const unsubscribe = subscribeChatStatusPoll(reconcile);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      unsubscribe();
     };
   }, [authUserId]);
 

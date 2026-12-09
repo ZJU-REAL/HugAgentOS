@@ -143,9 +143,10 @@ pub(super) async fn proxy_handler(State(state): State<ProxyState>, req: Request<
         for (name, value) in headers.iter() {
             match name.as_str() {
                 // host 让 reqwest 按目标地址重置；cookie 我们重新注入；
-                // accept-encoding 去掉以拿 identity（避免转发压缩流时还要解码）；
                 // content-length / connection 交给 reqwest / axum 自管。
-                "host" | "cookie" | "accept-encoding" | "content-length" | "connection" => continue,
+                // accept-encoding 原样转发：上游（云端 nginx 对 JSON 开了 gzip）压缩后的字节
+                // 不解码、原样流回 WebView，由 WebView 解压——与浏览器直连时同一份字节。
+                "host" | "cookie" | "content-length" | "connection" => continue,
                 // 路由标记不透传；桥接头只能由壳注入——WebView 带来的一律剥离（防伪造）。
                 TARGET_HEADER | BRIDGE_SECRET_HEADER | BRIDGE_USER_HEADER
                 | "x-workbench-native" => continue,
@@ -213,11 +214,10 @@ pub(super) async fn proxy_handler(State(state): State<ProxyState>, req: Request<
             let mut builder = Response::builder().status(status);
 
             for (name, value) in upstream.headers().iter() {
-                // 这些头与「逐帧流式 + 已解压」语义冲突，去掉让 axum 自管分块。
+                // 这些头与「逐帧流式」语义冲突，去掉让 axum 自管分块。content-encoding 保留：
+                // 响应体按上游字节原样透传（reqwest 未启用解压），WebView 据此解码。
                 match name.as_str() {
-                    "connection" | "transfer-encoding" | "content-encoding" | "content-length" => {
-                        continue
-                    }
+                    "connection" | "transfer-encoding" | "content-length" => continue,
                     _ => {
                         builder = builder.header(name, value);
                     }

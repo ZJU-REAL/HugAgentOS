@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Dropdown, message } from 'antd';
-import { ArrowUpDown, Check, FolderPlus, Laptop, User, Users } from 'lucide-react';
+import { ArrowUpDown, Check, FolderPlus, Laptop, User, Users, type LucideIcon } from 'lucide-react';
 import { createLocalProject } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { projectSource } from '../../projectEdition';
@@ -11,6 +11,9 @@ import type { ProjectItem } from '../../types';
 import { Blank, IconButton, List, Page, SearchAction, Section } from '../ui';
 import CreateProjectModal from './CreateProjectModal';
 import ProjectRow from './ProjectRow';
+import { projectKindIcon } from './projectKindIcon';
+
+const GROUP_ICON: Record<string, LucideIcon> = { personal: User, local: Laptop, team: Users };
 import { ProjectListSkeleton } from './ProjectSkeletons';
 import { useProjectActivity } from './useProjectActivity';
 import { t } from '../../i18n';
@@ -94,8 +97,8 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
 
   let create: ReactNode = null;
   if (isDesktop && cloud && local) create = <Dropdown trigger={['click']} menu={{ items: [
-    { key: 'cloud', icon: <FolderPlus />, label: t('云端项目'), onClick: () => setDraft('') },
-    { key: 'local', icon: <Laptop />, label: t('本机文件夹'), onClick: pickLocalFolder },
+    { key: 'cloud', icon: projectKindIcon('personal', FolderPlus), label: t('云端项目'), onClick: () => setDraft('') },
+    { key: 'local', icon: projectKindIcon('local', Laptop), label: t('本机文件夹'), onClick: pickLocalFolder },
   ] }}><Button type="primary">{t('新建项目')}</Button></Dropdown>;
   else if (local) create = <Button type="primary" onClick={pickLocalFolder}>{t('新建本机项目')}</Button>;
   else if (cloud) create = <Button type="primary" onClick={() => setDraft('')}>{isDesktop ? t('新建云端项目') : t('新建项目')}</Button>;
@@ -117,7 +120,7 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
       <Button type="text" onClick={() => setSearch('')}>{t('清除搜索')}</Button>
     </>} /> : <div className="jx-projectGroups">
       {favorites.length > 0 && <Section title={t('收藏')}>{rows('favorites', favorites, groupBySource(favorites).length > 1)}</Section>}
-      {groups.map(group => <Section key={group.key} title={<>{group.kind === 'personal' ? <User /> : group.kind === 'local' ? <Laptop /> : <Users />}{group.title}<span className="jx-projectGroupCount">{group.rows.length}</span></>}>{rows(group.key, group.rows)}</Section>)}
+      {groups.map(group => <Section key={group.key} title={<>{projectKindIcon(group.kind, GROUP_ICON[group.kind] ?? Users)}{group.title}<span className="jx-projectGroupCount">{group.rows.length}</span></>}>{rows(group.key, group.rows)}</Section>)}
     </div>}
     {empty && !keyword && !listError && <Blank title={t('暂无项目')} action={cloud && <Button onClick={() => setDraft('')}>{t('新建项目')}</Button>} />}
     {cloud && <CreateProjectModal open={draft !== null} initialName={draft || ''}

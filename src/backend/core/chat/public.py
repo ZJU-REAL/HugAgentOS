@@ -112,6 +112,62 @@ def set_enabled(db, user_id, kind, resource_id, enabled):
 
 
 
+def _scope_name(user):
+    return "agent_api_scope" if user.api_key_agent_id else "project_api_scope"
+
+
+def visitor_sessions(db, user):
+    """Candidate sessions of this link visitor (callers order and bound them).
+
+    JSON extraction works on SQLite and Postgres; it only narrows the scan, so
+    callers still check each row's complete scope with public_session_matches.
+    """
+    from core.db.models import ChatSession
+
+    scope_name = _scope_name(user)
+    return db.query(ChatSession).filter(
+        ChatSession.user_id == user.user_id,
+        ChatSession.deleted_at.is_(None),
+        ChatSession.extra_data[scope_name]["api_key_id"].as_string() == user.api_key_id,
+        ChatSession.extra_data[scope_name]["public_chat_visitor"].as_string() == user.public_chat_visitor,
+    )
+
+
+def claim_browser_conversations(db, user, browser_key):
+    """Move one browser's conversations on this link onto the signed-in visitor.
+
+    Links used to recognise visitors by a random key kept in the browser. Whoever
+    still holds that key could read those conversations, so presenting it once
+    while signed in hands them to the account. Returns how many moved.
+    """
+    import copy
+    import re
+    from core.auth.public_chat import public_session_matches
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,64}", browser_key or ""):
+        return 0
+    old = digest(browser_key)
+    if old == user.public_chat_visitor:
+        return 0
+    previous = user.model_copy(update={"public_chat_visitor": old})
+    scope_name = _scope_name(user)
+    rows = visitor_sessions(db, previous).limit(500).all()
+    moved = 0
+    for row in rows:
+        if not public_session_matches(row, previous):
+            continue
+        extra = copy.deepcopy(row.extra_data)
+        extra[scope_name]["public_chat_visitor"] = user.public_chat_visitor
+        row.extra_data = extra
+        moved += 1
+    preference = db.get(ContentBlock, visitor_preference_id(previous))
+    if preference and not db.get(ContentBlock, visitor_preference_id(user)):
+        db.add(ContentBlock(id=visitor_preference_id(user), payload=dict(preference.payload), updated_by=user.user_id))
+    if moved or preference:
+        db.commit()
+    return moved
+
+
 def visitor_preference_id(user):
     return "publicchat:preferences:" + digest(f"{user.api_key_id}:{user.public_chat_visitor}")
 

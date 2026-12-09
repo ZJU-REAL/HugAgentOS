@@ -13,7 +13,6 @@ import { ComposerContext } from './ComposerContext';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { extractClipboardImageFiles } from '../../utils/clipboardFiles';
 import { hasChatInvocation } from '../../utils/chatInvocation';
-import { isImeKey } from '../../utils/ime';
 import { t } from '../../i18n';
 import { richEditor } from './composerRichText';
 import { pastePlainText, insertClipboardContent } from './composerClipboard';
@@ -24,7 +23,7 @@ import { useVoiceInput } from '../voice/useVoiceInput';
 import { useComposerStore } from '../../stores/composerStore';
 import { useConversationChatId, useIsCompactConversation } from '../../hooks/useConversationChatId';
 import { ComposerToolbar } from './ComposerToolbar';
-import { useComposerState } from './useComposerState';
+import { followUpKeyAction, useComposerState } from './useComposerState';
 import { useComposerSuggestions } from './useComposerSuggestions';
 import { useComposerEditor } from './useComposerEditor';
 import type { ComposerOptions, InputAreaProps, SlashEntry } from './composerTypes';
@@ -128,24 +127,21 @@ function MainInputArea({
     ? suggestedFollowUp : null;
   const shownPlaceholder = localBlocked ? t('本机服务就绪后可以继续') : followUpHint || placeholder;
   const acceptFollowUpHint = (e: React.KeyboardEvent<HTMLDivElement>): boolean => {
-    if (!followUpHint || composingRef.current || isImeKey(e)) return false;
-    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
-    if (e.key === 'Enter') {
+    const action = composingRef.current ? null : followUpKeyAction(e, followUpHint);
+    if (!action || !followUpHint) return false;
+    if (action === 'send') {
       e.preventDefault();
       e.stopPropagation();
       send(followUpHint);
       return true;
     }
-    if (e.key === 'Tab') {
-      const rich = editorRef.current && richEditor(editorRef.current);
-      if (!rich) return false;
-      e.preventDefault();
-      e.stopPropagation();
-      rich.chain().focus('end').insertContent({ type: 'text', text: followUpHint }).run();
-      syncText();
-      return true;
-    }
-    return false;
+    const rich = editorRef.current && richEditor(editorRef.current);
+    if (!rich) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    rich.chain().focus('end').insertContent({ type: 'text', text: followUpHint }).run();
+    syncText();
+    return true;
   };
   const canSteerQueued = !!activeRunId
     && !hasAttachments

@@ -172,8 +172,6 @@ export const UI_SPACE_DICT: Record<string, string> = {
   '暂无更新记录': 'No updates',
   '请联系分享者重新获取': 'Ask the sharer for a new link',
   '链接不可用': 'Link unavailable',
-  '链接可能已停用，请联系链接提供者': 'The link may be disabled. Contact whoever provided it.',
-  '仅保存在当前设备': 'Saved on this device only',
   '文件和图片（当前模型不支持识图）': 'Files and images (this model cannot read images)',
   '名称不能包含 / 或 \\': 'Names cannot contain / or \\',
   '松开以上传文件': 'Release to upload',

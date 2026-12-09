@@ -1,38 +1,40 @@
 import { useState, type ReactNode } from 'react';
 import { Dropdown } from 'antd';
-import { ChevronDown, Cloud, Folder, FolderOpen, Laptop, LoaderCircle, Lock, MessageCircle, Plus, Unplug } from 'lucide-react';
+import { ChevronDown, Folder, FolderOpen, Laptop, MessageCircle, Plus } from 'lucide-react';
 import { isLocalChat, isLocalProject, isRegisteredLocalChat } from '../../api';
 import { useChatStore } from '../../stores';
 import { useProjectStore } from '../../stores/projectStore';
-import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
+import { useHybridDualMode } from '../../stores/deploymentModeStore';
 import { localPlaneBlocked, pickLocalFolder, useLocalPlane } from '../desktop/hybrid/localPlane';
 import CreateProjectModal from '../projects/CreateProjectModal';
+import { isTeamProject, projectKindIcon } from '../projects/projectKindIcon';
 import { t } from '../../i18n';
-import { Menu, MenuDivider, MenuItem, MenuSearch } from './menu';
+import { Menu, MenuDivider, MenuGroup, MenuItem, MenuSearch } from './menu';
+import { ComposerLocationMenu, LocalPlaneWaitingItem, LockedCtxItem } from './ComposerLocationMenu';
 import type { ComposerState } from './useComposerState';
 
 const GROUP_LIMIT = 5;
 
-function GroupHead({ icon, label }: { icon: ReactNode; label: string }) {
-  return <div className="jx-menuGroup jx-menuGroup--icon" role="presentation">{icon}{label}</div>;
-}
+type ProjectRow = ComposerState['projects'][number];
+// 双模式下按位置给图标（本机文件夹 / 云端 / 团队），其它形态沿用原来的本机笔记本 / 文件夹。
+const rowIcon = (kind: string | undefined) => projectKindIcon(kind, kind === 'local' ? Laptop : Folder);
 
 /**
  * 输入框上层的项目位：新对话放进哪个项目。
  *
- * 桌面双模式下位置跟着选择走：菜单分「云端」「本机」两组，选了哪一组里的一项，对话就在
- * 哪一侧运行；没放进项目时是「云端对话 / 本机对话」。开聊之后绑定的项目不能再换
- * （会话已经落在某一侧，中途搬家会割裂历史）。
+ * 桌面双模式下分两段：左段选位置（本机 / 云端），右段只列这个位置的项目；换位置时项目回到
+ * 那一侧的「本机对话 / 云端对话」。开聊之后两段都锁定（会话已经落在某一侧，中途搬家会割裂历史）。
  */
 export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const { currentChatId, boundProjectId, boundProjectName, projects, projectOpen, setProjectOpen } = state;
-  const dual = useDeploymentModeStore((s) => s.provisionMode) === 'dual';
-  // 与输入框、对话区同一个判断：本机启动中/连不上时本机组整组不可选。
+  const dual = useHybridDualMode();
+  // 与输入框、对话区同一个判断：本机启动中/连不上时本机一侧不可选。
   const plane = useLocalPlane();
   const setChatRunTarget = useChatStore((s) => s.setChatRunTarget);
   const [query, setQuery] = useState('');
   const started = !!state.chatSummary && (state.chatSummary.messageCount > 0 || isRegisteredLocalChat(currentChatId));
   const local = boundProjectId ? isLocalProject(boundProjectId) : isLocalChat(currentChatId);
+  const waiting = localPlaneBlocked(plane);
 
   const close = () => setProjectOpen(false);
   const pickPlain = (wantLocal: boolean) => {
@@ -44,51 +46,61 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   const createCloud = () => { close(); state.setProjectCreateModalOpen(true); };
   const openFolder = () => { close(); pickLocalFolder(); };
 
-  const needle = query.trim().toLowerCase();
-  const matches = projects.filter((p) => !needle || p.name.toLowerCase().includes(needle));
   const canCreateCloud = !state.isDesktopShell || state.canCreateCloudProject;
   const canOpenFolder = state.isDesktopShell && state.canCreateLocalProject;
   const name = boundProjectId ? boundProjectName : dual ? (local ? t('本机对话') : t('云端对话')) : t('默认');
-  const icon = local ? <Laptop /> : boundProjectId || !dual ? <Folder /> : <Cloud />;
-  const projectRow = (p: typeof projects[number], disabled = false) => <MenuItem key={p.project_id} label={p.name} title={p.name}
-    checked={p.project_id === boundProjectId} disabled={disabled}
-    icon={p.kind === 'local' ? <Laptop /> : <Folder />} onClick={() => pickProject(p.project_id, p.name)} />;
+  // 双模式里没放进项目是对话气泡。
+  const icon = dual && !boundProjectId ? <MessageCircle />
+    : rowIcon(local ? 'local' : projects.find((p) => p.project_id === boundProjectId)?.kind);
+  const location = dual && <ComposerLocationMenu local={local} plane={plane} waiting={waiting} locked={started} onPick={pickPlain} />;
 
   // 开聊后位置锁定：绑定的项目不能换；双模式下没放进项目的对话也不能在云端/本机之间换（请求已落在一侧）。
-  if (started && (boundProjectId || dual)) {
-    return <span className="jx-composerCtx-item" title={t('对话开始后不可更改')}>{icon}<span>{name}</span><Lock className="jx-chevron" /></span>;
-  }
+  if (started && (boundProjectId || dual)) return <>{location}<LockedCtxItem icon={icon} name={name} /></>;
+
+  const needle = query.trim().toLowerCase();
+  const matches = projects.filter((p) => !needle || p.name.toLowerCase().includes(needle));
+  const empty = needle && <div className="jx-menuEmpty">{t('无匹配结果')}</div>;
+  const projectRow = (p: ProjectRow, disabled = false) => <MenuItem key={p.project_id} label={p.name} title={p.name}
+    checked={p.project_id === boundProjectId} disabled={disabled} icon={rowIcon(p.kind)}
+    onClick={() => pickProject(p.project_id, p.name)} />;
 
   let body: ReactNode;
   if (dual) {
-    // 不搜索时每组只列最近几个（列表已按活跃度排好），本机组不会被一长串云端项目挤出视野；其余靠搜索。
-    const group = (local: boolean) => {
-      const rows = matches.filter((p) => (p.kind === 'local') === local);
-      return needle ? rows : rows.filter((p, i) => i < GROUP_LIMIT || p.project_id === boundProjectId);
-    };
-    const cloudRows = group(false);
-    const localRows = group(true);
-    const waiting = localPlaneBlocked(plane);
-    body = <div className="jx-menuScroll">
-      {(!needle || cloudRows.length > 0) && <GroupHead icon={<Cloud />} label={t('云端')} />}
-      {!needle && <MenuItem label={t('云端对话')} icon={<MessageCircle />} checked={!boundProjectId && !local} onClick={() => pickPlain(false)} />}
-      {cloudRows.map((p) => projectRow(p))}
-      {!needle && canCreateCloud && <MenuItem label={t('新建云端项目')} icon={<Plus />} onClick={createCloud} />}
-      {!needle && <MenuDivider />}
-      {(!needle || localRows.length > 0) && <GroupHead icon={<Laptop />} label={t('本机')} />}
-      {!needle && waiting && <MenuItem label={plane === 'offline' ? t('连不上本机服务') : t('本机服务正在启动')}
-        icon={plane === 'offline' ? <Unplug /> : <LoaderCircle className="jx-spin" />} disabled onClick={() => undefined} />}
-      {!needle && <MenuItem label={t('本机对话')} icon={<MessageCircle />} checked={!boundProjectId && local} disabled={waiting} onClick={() => pickPlain(true)} />}
-      {localRows.map((p) => projectRow(p, waiting))}
-      {!needle && !waiting && canOpenFolder && <MenuItem label={t('打开本机文件夹')} icon={<FolderOpen />} onClick={openFolder} />}
-      {needle && matches.length === 0 && <div className="jx-menuEmpty">{t('无匹配结果')}</div>}
-    </div>;
+    // 不搜索时每组只列最近几个（列表已按活跃度排好），其余靠搜索。
+    const limit = (rows: ProjectRow[]) => needle ? rows : rows.filter((p, i) => i < GROUP_LIMIT || p.project_id === boundProjectId);
+    if (local) {
+      const rows = limit(matches.filter((p) => p.kind === 'local'));
+      body = <>
+        <div className="jx-menuScroll">
+          {!needle && waiting && <LocalPlaneWaitingItem plane={plane} />}
+          {!needle && <MenuItem label={t('本机对话')} icon={<MessageCircle />} checked={!boundProjectId} disabled={waiting} onClick={() => pickPlain(true)} />}
+          {rows.map((p) => projectRow(p, waiting))}
+          {rows.length === 0 && empty}
+        </div>
+        {!needle && !waiting && canOpenFolder && <><MenuDivider /><MenuItem label={t('打开本机文件夹')} icon={<FolderOpen />} onClick={openFolder} /></>}
+      </>;
+    } else {
+      const cloud = matches.filter((p) => p.kind !== 'local');
+      const mine = limit(cloud.filter((p) => !isTeamProject(p.kind)));
+      const team = limit(cloud.filter((p) => isTeamProject(p.kind)));
+      body = <>
+        <div className="jx-menuScroll">
+          {!needle && <MenuItem label={t('云端对话')} icon={<MessageCircle />} checked={!boundProjectId} onClick={() => pickPlain(false)} />}
+          {mine.length > 0 && <MenuGroup>{t('我的项目')}</MenuGroup>}
+          {mine.map((p) => projectRow(p))}
+          {team.length > 0 && <MenuGroup>{t('团队项目')}</MenuGroup>}
+          {team.map((p) => projectRow(p))}
+          {mine.length + team.length === 0 && empty}
+        </div>
+        {!needle && canCreateCloud && <><MenuDivider /><MenuItem label={t('新建云端项目')} icon={<Plus />} onClick={createCloud} /></>}
+      </>;
+    }
   } else {
     body = <>
       <div className="jx-menuScroll">
         {!needle && <MenuItem label={t('不放进项目')} icon={<MessageCircle />} checked={!boundProjectId} onClick={() => pickPlain(false)} />}
         {matches.map((p) => projectRow(p))}
-        {needle && matches.length === 0 && <div className="jx-menuEmpty">{t('无匹配结果')}</div>}
+        {matches.length === 0 && empty}
       </div>
       {(canCreateCloud || canOpenFolder) && <MenuDivider />}
       {canCreateCloud && <MenuItem label={t('新建项目')} icon={<Plus />} onClick={createCloud} />}
@@ -97,6 +109,7 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   }
 
   return <>
+    {location}
     <Dropdown trigger={['click']} placement="topLeft" destroyOnHidden open={projectOpen}
       onOpenChange={(open) => {
         setProjectOpen(open);

@@ -22,12 +22,17 @@ async def _startup_validate_space_transport():
     logger.info("[startup] space transport: %s", validate_space_transport())
 
 
-async def _startup_watch_capability_changes():
-    """智能体 / 技能 / 连接器 / 插件被增删时递增能力变更号，桌面端据此同步一次。"""
-    from features.desktop.capabilities.change_signal import watch_capability_tables
-    from core.db.engine import engine
+async def _startup_purge_desktop_bridge():
+    """Desktop local backend: drop bridge credentials an older release persisted (once per process)."""
+    from features.desktop.auth.bridge import bridge_enabled
 
-    watch_capability_tables(engine)
+    if not bridge_enabled():
+        return
+    import asyncio
+
+    from features.desktop.bridge.identity import purge_persisted_state
+
+    await asyncio.to_thread(purge_persisted_state)
 
 async def _startup_recover_chat_runs():
     """Resume claimable chat_runs; valid leases are retried by the recovery loop."""

@@ -11,6 +11,7 @@ export const CE_SHARED_DICT: Record<string, string> = {
   '应用 ID 已存在': 'Application ID already exists',
   '下载失败': 'Download failed',
   '团队文件夹': 'Team Folder',
+  '团队项目': 'Team projects',
   '发布': 'Publish',
   '重新加载': 'Reload',
   '必填': 'Required',

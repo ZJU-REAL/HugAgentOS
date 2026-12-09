@@ -2,7 +2,6 @@
 .jx-apiAccess{container:api-access / inline-size;display:flex;flex-direction:column;gap:8px;min-width:0;}
 .jx-apiAccess>header{display:flex;align-items:center;gap:4px;min-height:28px;}
 .jx-apiAccess h3{flex:1;margin:0;font-size:14px;line-height:20px;font-weight:500;color:var(--color-text);}
-.jx-apiAccess small{font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
 .jx-apiAccess .jx-list:not(.jx-list--boxed){margin:0 -8px;}
 .jx-apiAccess .jx-row{padding:4px 8px;}
 .jx-apiAccess .is-error{color:var(--color-error-text);}

@@ -15,6 +15,19 @@ const DISCOVERY_OVERLAP_S = 5;
 let discovery: { owner: string | null; since: number; seen: Set<string> } = { owner: null, since: Date.now(), seen: new Set() };
 let inflight: Promise<void> | null = null;
 
+type RunningListener = (running: ReadonlySet<string>) => void;
+const runningListeners = new Set<RunningListener>();
+
+/**
+ * Called after every successful running-chat check with the chats that have a live run
+ * on the server. The stream layer uses it to attach to runs started elsewhere, so the
+ * open chat needs no separate active-run poll.
+ */
+export function subscribeRunningChatsRefresh(listener: RunningListener): () => void {
+  runningListeners.add(listener);
+  return () => { runningListeners.delete(listener); };
+}
+
 export function createChatRunActions({ set, get }: ChatActionsContext): Pick<ChatState,
   'setSending' | 'addSendingChatId' | 'removeSendingChatId' | 'refreshRemoteRunningChats' | 'setActiveRun' | 'clearActiveRun' | 'setQueuedMessage' | 'updateQueuedMessage' | 'setVisionReading' | 'setCompactionNotice' | 'dismissCompactionNotice' | 'setContextCompaction' | 'setContextUsage' | 'truncateMessagesFrom' | 'setPlanProgress'
 > {
@@ -42,6 +55,9 @@ export function createChatRunActions({ set, get }: ChatActionsContext): Pick<Cha
     // (side chats stay in remoteRunningChatIds: the parent's side chat card reads it for its timer)
     const lit = get().remoteRunningChatIds;
     if (running.size !== lit.size || [...running].some((id) => !lit.has(id))) set({ remoteRunningChatIds: running });
+    runningListeners.forEach((listener) => {
+      try { listener(running); } catch { /* a listener must not break the sidebar refresh */ }
+    });
     if (!discover || get().currentUserId !== owner) return;
     discovery.since = started;
     // A chat that the Personal Agent, the API or another device started has a run but no

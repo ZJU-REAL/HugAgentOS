@@ -7,6 +7,7 @@ import {setHostedWorkbenchOrigin} from './sourceRequest';
 import {sourceDirectory, projectedSource, type SourceDirectory} from './sourceCatalog';
 import {workbenchRequest} from './sourceRequest';
 import {identityKey,reconcileWorkbenchSessions,subscribeDirectoryInvalidation} from './invalidation';
+import {onLocalPlaneReady} from '../stores/localReadyHub';
 import {sourceTargets, type WorkbenchOrigin, type WorkbenchSource, type SourceFailure} from './sourceIdentity';
 
 /** Back-off between directory refreshes after consecutive failures: 1 min doubling up to 10 min. */
@@ -50,8 +51,13 @@ function failure(source:WorkbenchSource, error:unknown):SourceFailure {
     value.message?.includes('origin_mismatch') ? 'origin_mismatch' : 'origin_unavailable');
   return {source,code};
 }
-export async function reloadDirectory() {
+/** Reload the directory (all sources). Safe to pass straight to onClick/onRetry. */
+export function reloadDirectory():Promise<void> { return reloadSources(); }
+/** `only` refreshes those sources and keeps the others' last snapshot (and last error). */
+async function reloadSources(options?:{only?:WorkbenchSource[]}) {
   const current=context();
+  // Never let a partial reload cancel a full one in flight: widen it instead.
+  if(options?.only && request && !request.signal.aborted)options=undefined;
   request?.abort();
   const controller = new AbortController();
   request = controller;
@@ -64,13 +70,19 @@ export async function reloadDirectory() {
    useDirectory.setState({items:[],policy:emptyPolicy,loading:false,error:'',sourceErrors:[],revision:''});return;
   }
   const sources=sourceTargets(current.mode);
-  const results=await Promise.allSettled(sources.map(source=>sourceDirectory(source,controller.signal,snapshots[source])));
+  const previousErrors=useDirectory.getState().sourceErrors;
+  const carried=(source:WorkbenchSource)=>previousErrors.find(error=>error.source===(snapshots[source]?.origin.kind ?? source));
+  const skip=sources.map(source=>!!options?.only && !options.only.includes(source) && !!snapshots[source]);
+  const results=await Promise.allSettled(sources.map((source,index)=>!skip[index] ? sourceDirectory(source,controller.signal,snapshots[source])
+    : carried(source) ? Promise.reject(CARRIED) : Promise.resolve(snapshots[source]!)));
   if(controller.signal.aborted || context().id!==current.id)return;
+  if(request===controller)request=undefined;
   const errors:SourceFailure[]=[];
   const items:CatalogItem[]=[];
   results.forEach((result,index)=>{
     const source=sources[index];
     if(result.status==='fulfilled')snapshots[source]=result.value;
+    else if(result.reason===CARRIED)errors.push(carried(source)!);
     else {
       errors.push(failure(snapshots[source]?.origin.kind ?? source,result.reason));
       const error=result.reason as {status?:number};
@@ -97,23 +109,49 @@ export async function reloadDirectory() {
   useDirectory.setState({userId:current.userId,contextId:current.id,identity:identityKey(),revision:JSON.stringify(sources.map(source=>snapshots[source]?.revision)),items,policy,loading:false,
     error:errors.length===sources.length?'应用目录加载失败':'',sourceErrors:errors});
   failures=errors.length?failures+1:0;
-  clearTimeout(timer);if(consumers)timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));
-  if(!events && !errors.length){
-   const watcher=new AbortController();events=watcher;
-   void Promise.allSettled(sources.map(async source=>{
-    while(!watcher.signal.aborted && context().id===current.id){
-     const revision=snapshots[source]?.revision;if(!revision)return;
-     const result=await workbenchRequest<{data:{revision:string}}>('/v1/workbench/catalog/events?revision='+encodeURIComponent(revision),{signal:watcher.signal},source);
-     if(result?.data?.revision && result.data.revision!==revision)await reloadDirectory();
-    }
-   })).finally(()=>{if(events===watcher)events=undefined;});
-  }
+  if(!events && !errors.length && pageVisible())watchRevisions(current.id,sources);
+  // The revision long-poll keeps a healthy directory fresh; the timer is only the fallback
+  // while it is not running (a source failed, or the stream ended), with back-off.
+  scheduleFallback();
 }
-// A hidden tab skips the periodic reload; focusing it again reloads at once (the focus listener).
+const CARRIED=Symbol('carried-source-error');
+function pageVisible(){return typeof document==='undefined'||document.visibilityState!=='hidden';}
+function scheduleFallback(){
+  clearTimeout(timer);timer=undefined;
+  if(consumers && !events && pageVisible())timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));
+}
+function watchRevisions(id:string,sources:WorkbenchSource[]){
+  const watcher=new AbortController();events=watcher;
+  void Promise.allSettled(sources.map(async source=>{
+    while(!watcher.signal.aborted && context().id===id){
+      const revision=snapshots[source]?.revision;if(!revision)return;
+      const result=await workbenchRequest<{data:{revision:string}}>('/v1/workbench/catalog/events?revision='+encodeURIComponent(revision),
+        {signal:watcher.signal,background:true},source);
+      if(result?.data?.revision && result.data.revision!==revision)await reloadSources({only:[source]});
+    }
+  })).finally(()=>{
+    if(events!==watcher)return;
+    events=undefined;
+    // The stream ended on its own (error, source down): fall back to the timer.
+    if(!watcher.signal.aborted)scheduleFallback();
+  });
+}
 function reloadWhenVisible(){
-  if(typeof document!=='undefined'&&document.visibilityState==='hidden'){timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));return;}
+  if(!pageVisible())return; // the visibility listener reloads on return
   void reloadDirectory();
 }
+// Hidden: stop the long-poll and the timer. Visible again: one reload restarts both.
+function onVisibility(){
+  if(pageVisible()){void reloadDirectory();return;}
+  events?.abort();events=undefined;clearTimeout(timer);timer=undefined;
+}
+// Window focus without a visibility change (desktop app switching): only reload when the
+// long-poll is not keeping the directory fresh and nothing is already loading.
+function onFocus(){if(!events && !useDirectory.getState().loading)void reloadDirectory();}
+function onNetwork(){void reloadDirectory();}
+// The local plane came up: refresh only its source (rising edge, debounced by localReadyHub).
+// The long-poll restarts too, now including the local source.
+onLocalPlaneReady('local',()=>{if(!consumers)return;events?.abort();events=undefined;void reloadSources({only:['local']});});
 export function useApplicationDirectory() {
   const userId = useAuthStore(s => s.authUser?.user_id);
   const mode=useDeploymentModeStore(s=>s.provisionMode);
@@ -122,20 +160,25 @@ export function useApplicationDirectory() {
   useEffect(() => {
     const first = consumers++ === 0;
     if (first) {
-      window.addEventListener('focus', reloadDirectory);
-      window.addEventListener('online', reloadDirectory);
-      window.addEventListener('offline', reloadDirectory);
+      window.addEventListener('focus', onFocus);
+      window.addEventListener('online', onNetwork);
+      window.addEventListener('offline', onNetwork);
+      document.addEventListener('visibilitychange', onVisibility);
       invalidationUnsubscribe=subscribeDirectoryInvalidation(()=>void reloadDirectory());
       unsubscribe=useDeploymentModeStore.subscribe((next,previous)=>{
-        if(next.localReady!==previous.localReady || next.localBase!==previous.localBase)void reloadDirectory();
+        // Rising localReady goes through localReadyHub. Falling needs no cloud request:
+        // the local source fails before sending and its applications turn unavailable.
+        if(next.localBase!==previous.localBase)void reloadDirectory();
+        else if(previous.localReady && !next.localReady){events?.abort();events=undefined;void reloadSources({only:['local']});}
       });
     }
     if (first || owner !== context().id) void reloadDirectory();
     return () => {
       if (--consumers === 0) {
-        window.removeEventListener('focus', reloadDirectory);
-        window.removeEventListener('online', reloadDirectory);
-        window.removeEventListener('offline', reloadDirectory);
+        window.removeEventListener('focus', onFocus);
+        window.removeEventListener('online', onNetwork);
+        window.removeEventListener('offline', onNetwork);
+        document.removeEventListener('visibilitychange', onVisibility);
         clearTimeout(timer); events?.abort();events=undefined;invalidationUnsubscribe?.(); unsubscribe?.(); unsubscribe=undefined;
         request?.abort(); request = undefined;
       }

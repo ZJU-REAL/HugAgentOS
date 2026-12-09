@@ -15,7 +15,8 @@ interface SyncApi {
   afterSync: () => void;
 }
 
-/** Activity-driven checks, never an idle timer. Global epochs are only hints. */
+/** Activity-driven checks (user requests, window focus/visibility, cloud capability edits),
+ * never an idle timer. Global epochs are only hints. */
 export function createCapabilitySyncStore(
   api: SyncApi,
   enabled: () => boolean,

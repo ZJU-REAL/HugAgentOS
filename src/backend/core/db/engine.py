@@ -80,14 +80,13 @@ if DATABASE_URL.startswith("sqlite://"):
     engine_kwargs["connect_args"] = {"check_same_thread": False}
     # Streaming requests can hold connections for a long time. NullPool avoids
     # exhausting a small QueuePool in local SQLite dev mode.
-    if (
-        os.name == "nt"
-        and settings.deploy.is_local
-        and make_url(DATABASE_URL).database not in (None, "", ":memory:")
-    ):
+    if settings.deploy.is_local and make_url(DATABASE_URL).database not in (None, "", ":memory:"):
         # Retain a few SQLite page/schema caches instead of reopening the file
         # for every capability lookup. Unlimited overflow keeps the old NullPool
         # behavior for long streams: no request waits for a free connection.
+        # A fresh connection re-parses the whole schema (hundreds of tables) and
+        # re-applies the WAL pragma before its first statement, which on a real
+        # desktop database costs several milliseconds per request on every OS.
         engine_kwargs.update(poolclass=QueuePool, pool_size=8, max_overflow=-1, pool_use_lifo=True)
     else:
         engine_kwargs["poolclass"] = NullPool
@@ -175,6 +174,33 @@ def _merge_duplicate_identities() -> None:
             logger.warning("Duplicate user shadows merged: %s", report)
     except Exception as error:  # noqa: BLE001 - 启动路径，任何失败都只记录
         logger.error("Duplicate user shadow merge failed, leaving rows untouched: %s", error)
+
+
+# What ``init_db`` last reconciled in this process on behalf of the CLI launcher.
+# ``hugagent serve`` reconciles the schema before importing the app, and the app's
+# lifespan would otherwise reconcile the very same schema again a second later.
+_reconciled_schema: tuple | None = None
+
+
+def _schema_fingerprint() -> tuple:
+    from core.harness.registry.schema_lifecycle import registration_state
+
+    return (
+        str(engine.url),
+        tuple(sorted(Base.metadata.tables)),
+        tuple(registration_state().callbacks),
+    )
+
+
+def remember_reconciled_schema() -> None:
+    """Record that ``init_db`` just completed for the current models and schema hooks."""
+    global _reconciled_schema
+    _reconciled_schema = _schema_fingerprint()
+
+
+def schema_already_reconciled() -> bool:
+    """True when this process already reconciled exactly this schema (no new models or hooks)."""
+    return _reconciled_schema is not None and _reconciled_schema == _schema_fingerprint()
 
 
 def init_db():

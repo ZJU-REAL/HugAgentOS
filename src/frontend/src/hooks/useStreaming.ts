@@ -2,6 +2,7 @@ import { useCommandCompletions } from './useCommandCompletions';
 import { useComposerFiles } from './useComposerFiles';
 import { useEffect, useRef } from 'react';
 import { useChatStore } from '../stores';
+import { subscribeRunningChatsRefresh } from '../stores/chatRunActions';
 import { getStreamActivityTs } from './chatStream';
 import { createStreamQueue } from './streamQueue';
 import { createStreamSend } from './streamSend';
@@ -94,8 +95,9 @@ generateSummary: (chatId: string) => Promise<void>
   useCommandCompletions(recovery.attachServerStartedRun);
 
   useEffect(() => {
+    // 只看本地时钟，不发请求：没有在跟的流时这一拍什么都不做
     const timer = window.setInterval(() => {
-      const { sendingChatIds, activeRuns, currentChatId } = useChatStore.getState();
+      const { sendingChatIds, activeRuns } = useChatStore.getState();
       const now = Date.now();
       sendingChatIds.forEach((cid) => {
         // 还没拿到 run_id 的（刚 POST 出去、首帧未到）不归看门狗管
@@ -104,16 +106,30 @@ generateSummary: (chatId: string) => Promise<void>
         if (!last || now - last < RUN_STALL_MS) return;
         void recovery.reconcileStalledRun(cid);
       });
-      // 后台标签页不必占着这一发：切回来时 currentChatId 的 effect 本来就会补跟随。
-      // 屏幕上开着的侧边对话同样要补：它和主对话并行跑，各自的服务端轮次各自跟随。
-      if (typeof document !== 'undefined' && document.visibilityState !== 'hidden') {
-        const visible = new Set([currentChatId, ...mountedConversationIds()].filter(Boolean));
-        visible.forEach((cid) => { void recovery.attachServerStartedRun(cid); });
-      }
     }, RUN_WATCH_EVERY_MS);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 服务端在别处（Personal Agent、API、另一台设备、作业唤醒）给屏幕上这条会话起了一轮：
+  // 「别处在跑」的运行列表本来就在按会话状态节拍刷新，这条会话出现在里面就接上它的流，
+  // 不再为每条打开的会话单独轮询 /active-run。屏幕上开着的侧边对话同样要接。
+  // 本地没流、服务端也没在跑、最后一条助手气泡却还挂着 isStreaming（断流后那一轮在服务端
+  // 结束了）：也走一次 attach，让它按服务端终态把气泡收掉。
+  // 后台标签页不必占着这一发：切回来时运行列表会立刻刷新一次。
+  useEffect(() => subscribeRunningChatsRefresh((running) => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const state = useChatStore.getState();
+    const visible = new Set([state.currentChatId, ...mountedConversationIds()].filter(Boolean));
+    visible.forEach((cid) => {
+      if (state.sendingChatIds.has(cid) || state.activeRuns[cid]) return;
+      const msgs = state.store.chats[cid]?.messages;
+      const last = msgs?.[msgs.length - 1];
+      const staleBubble = last?.role === 'assistant' && !!last.isStreaming;
+      if (running.has(cid) || staleBubble) void recovery.attachServerStartedRun(cid);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
 
 
   // Every entry point names the conversation it acts on; callers bind their own chat id

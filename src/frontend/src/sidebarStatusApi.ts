@@ -8,7 +8,7 @@ export interface SidebarRunStatus {
 export async function listSidebarChatRuns(recentSeconds:number) {
   const targets:Array<'local'|undefined>=isHybridDual()?[undefined,'local']:[undefined];
   const results=await Promise.all(targets.map(async target=>{
-    const result=await apiRequest<unknown>('/v1/chats/active-runs?include_status=true&recent_seconds='+recentSeconds,undefined,target);
+    const result=await apiRequest<unknown>('/v1/chats/active-runs?include_status=true&recent_seconds='+recentSeconds,{background:true},target);
     return {target,data:unwrapData<{items?:ActiveChatRunSummary[];recent_chat_ids?:string[];statuses?:SidebarRunStatus[]}>(result)};
   }));
   const items:ActiveChatRunSummary[]=[],recent:RecentRunChat[]=[],statuses:SidebarRunStatus[]=[];

@@ -5,7 +5,7 @@ import { useAuthStore, useChatStore, useEditionStore, useModelCapabilitiesStore,
 import { useAutomationChatStore } from '../stores/automationChatStore';
 import { useAutomationStore } from '../stores/automationStore';
 import { useCanvasStore } from '../stores/canvasStore';
-import { useDeploymentModeStore } from '../stores/deploymentModeStore';
+import { useLocalReadyGeneration, useOnLocalPlaneReady } from '../stores/localReadyHub';
 import { useRunMonitorOpenByDefault, useRunMonitorStore } from '../stores/runMonitorStore';
 import { useAutomationConversations } from './useAutomationConversations';
 import { usePageConfigAll } from './usePageConfig';
@@ -80,20 +80,27 @@ export function useAppBootstrap(chatSurface: boolean) {
     void fetchEdition();
   }, [fetchEdition]);
 
-  // Refresh all tasks every 60s so newly completed runs appear without reloading the page.
-  // The 定时任务 badge itself follows the run reminders (useAutomationUnreadCount).
+  // Refresh tasks periodically so newly completed runs appear without reloading the page.
+  // The 定时任务 badge itself follows the run reminders (useAutomationUnreadCount), so
+  // outside the automation module a slow poll is enough; the module itself polls faster.
   const fetchTasks = useAutomationStore(s => s.fetchTasks);
-  const localReady = useDeploymentModeStore(s => s.localReady);
-  useAutomationConversations(authUserId, panel === 'automation', localReady);
+  const localReadyGeneration = useLocalReadyGeneration();
+  const automationOpen = panel === 'automation';
+  useAutomationConversations(authUserId, automationOpen, localReadyGeneration);
   useEffect(() => {
     useAutomationStore.getState().reset();
     useAutomationChatStore.getState().exitAutomationChat();
   }, [authUserId]);
   useEffect(() => {
     if (authUserId) void fetchTasks();
-  }, [authUserId, fetchTasks, localReady]);
+  }, [authUserId, fetchTasks]);
+  // The local plane came up: fetch only this device's tasks (rising edge, debounced).
+  useOnLocalPlaneReady('local', () => useAutomationStore.getState().refreshLocalTasks(), !!authUserId);
   // Paused while the tab is hidden; refreshed once when it becomes visible again.
-  usePolling(() => fetchTasks(), { interval: 60_000, enabled: !!authUserId });
+  usePolling(() => fetchTasks({ background: true }), {
+    interval: automationOpen ? 60_000 : 300_000,
+    enabled: !!authUserId,
+  });
 
   // Right-side content belongs to the current main panel/chat. Clear it when
   // context changes so a file or ontology result never leaks into another chat.

@@ -233,6 +233,8 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
         body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
         return "dcap2." + body + ".test-signature"
 
+    # Legacy persisted credentials are removed once at process startup, before any push.
+    bridge_identity.purge_persisted_state()
     bridge_client.set_state("https://cloud.example", token(1, "one"), 600, device_id="device-a")
     captured = bridge_identity.get_state()
     with durable_index() as db:

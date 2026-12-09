@@ -91,7 +91,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '已撤销': 'Revoked',
   '已复制到剪贴板': 'Copied to clipboard',
   '复制失败，请手动选择文本复制': 'Copy failed. Please select and copy manually.',
-  '过期时间': 'Expiry',
   '最近使用': 'Last Used',
   '撤销': 'Revoke',
   '新建 API-Key': 'New API Key',

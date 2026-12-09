@@ -418,3 +418,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     window.location.href = loginUrl;
   },
 }));
+
+let appAuthBoot: Promise<void> | null = null;
+
+/**
+ * The main app checks its session once per page load. main.tsx starts it while the page
+ * config is still loading and before React mounts, so every user-scoped request after it
+ * is not also queued behind the first render; useChatInit joins the same run.
+ */
+export function bootAppAuth(): Promise<void> {
+  appAuthBoot ??= useAuthStore.getState().initAuth();
+  return appAuthBoot;
+}

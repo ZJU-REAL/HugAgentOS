@@ -102,9 +102,10 @@ pub(super) async fn upgrade(
             }
         };
         let account = async {
+            let mut changes = state.session.epoch.subscribe();
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 if !state.session.epoch.matches(expected) || !state.session.epoch.is_active() { break; }
+                if changes.changed().await.is_err() { break; }
             }
         };
         tokio::select! { _ = downstream => {}, _ = outgoing => {}, _ = account => {} }

@@ -7,6 +7,9 @@ use super::process::stop_recorded_process_tree;
 use super::process::stop_recorded_server;
 #[cfg(target_os = "windows")]
 use super::process::windows_local_server_pids;
+use super::HEALTH_FAILURES_BEFORE_OFFLINE;
+use super::HEALTH_IDLE_PROBE_SECS;
+use super::HEALTH_TICK_SECS;
 use super::LOCAL_SERVER_PORT;
 use crate::child_process::hide_console;
 use crate::local_payload;
@@ -18,6 +21,12 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+/// Overall budget for a freshly spawned backend to pass its health check.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// How often the start routine probes while it waits. It used to be 1 s, which
+/// left the app on the progress page for up to a second after the backend was up.
+const STARTUP_PROBE_INTERVAL: Duration = Duration::from_millis(200);
+
 impl LocalServerManager {
     /// 后台启动已安装的本机服务；重复调用是幂等的。
     pub fn start_in_background(self: &Arc<Self>) {
@@ -182,7 +191,9 @@ impl LocalServerManager {
         }
 
         self.update("starting", 92, "正在启动本机服务…").await;
-        for attempt in 0..90u8 {
+        let started = std::time::Instant::now();
+        let mut shown_step = None;
+        while started.elapsed() < STARTUP_TIMEOUT {
             if self.probe_ready().await {
                 self.update("ready", 100, "本机服务已就绪").await;
                 self.monitor_health();
@@ -220,13 +231,21 @@ impl LocalServerManager {
                     Err(stop_error) => format!("{exited}；清理进程失败：{stop_error}"),
                 });
             }
-            self.update(
-                "starting",
-                92 + (attempt / 12).min(7),
-                "正在等待本机服务通过健康检查…",
-            )
-            .await;
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // Push a frame only when the visible progress moves (every 12 s), not
+            // on every probe with the same numbers.
+            let step = started.elapsed().as_secs() / 12;
+            if shown_step != Some(step) {
+                shown_step = Some(step);
+                self.update(
+                    "starting",
+                    92 + step.min(7) as u8,
+                    "正在等待本机服务通过健康检查…",
+                )
+                .await;
+            }
+            // A refused connect on loopback costs microseconds; probing often only
+            // shortens the gap between the backend becoming healthy and the UI moving on.
+            tokio::time::sleep(STARTUP_PROBE_INTERVAL).await;
         }
         for line in tail_file(&self.log_path(), 30) {
             self.append_log(line).await;
@@ -261,8 +280,10 @@ impl LocalServerManager {
         }
         let weak = Arc::downgrade(self);
         tauri::async_runtime::spawn(async move {
+            let mut failures = 0u32;
+            let mut last_probe: Option<std::time::Instant> = None;
             loop {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::time::sleep(Duration::from_secs(HEALTH_TICK_SECS)).await;
                 let Some(manager) = weak.upgrade() else {
                     return;
                 };
@@ -270,6 +291,7 @@ impl LocalServerManager {
                     return;
                 }
                 if manager.install_running.load(Ordering::SeqCst) {
+                    failures = 0;
                     continue;
                 }
                 let alive = manager
@@ -278,8 +300,45 @@ impl LocalServerManager {
                     .ok()
                     .and_then(|mut c| c.as_mut().and_then(|p| p.try_wait().ok()))
                     .is_some_and(|s| s.is_none());
-                let ready = alive && manager.is_ready().await;
                 let previous = manager.status.read().await.ready;
+                // A process exit is seen every tick for free. While the backend is
+                // healthy, `/health` only needs an occasional look (a hung process);
+                // after a miss or before ready it is checked every tick again.
+                let due = !previous
+                    || failures > 0
+                    || last_probe.map_or(true, |at| {
+                        at.elapsed() >= Duration::from_secs(HEALTH_IDLE_PROBE_SECS)
+                    });
+                if alive && !due {
+                    continue;
+                }
+                let probe = if alive {
+                    last_probe = Some(std::time::Instant::now());
+                    manager.probe_health().await
+                } else {
+                    Err("进程已退出".to_string())
+                };
+                *manager.ready_cache.lock().await =
+                    Some((std::time::Instant::now(), probe.is_ok()));
+                let ready = match &probe {
+                    Ok(()) => {
+                        failures = 0;
+                        true
+                    }
+                    Err(reason) => {
+                        failures = failures.saturating_add(1);
+                        if previous {
+                            manager
+                                .append_log(format!(
+                                    "本机服务健康检查未通过（连续第 {failures} 次）：{reason}"
+                                ))
+                                .await;
+                        }
+                        // An exited process is gone at once; a live one only after
+                        // several misses in a row.
+                        previous && alive && failures < HEALTH_FAILURES_BEFORE_OFFLINE
+                    }
+                };
                 if ready != previous {
                     manager
                         .update(

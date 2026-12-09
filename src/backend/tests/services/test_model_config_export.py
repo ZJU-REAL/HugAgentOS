@@ -103,7 +103,7 @@ def test_import_new_config_without_key(model_db):
     exported["providers"][0]["provider_id"] = "new-provider"
     exported["role_assignments"][0]["provider_id"] = "new-provider"
     result = import_all(model_db, exported)
-    assert result == {"imported_providers": 1, "imported_roles": 1}
+    assert result == {"imported_providers": 1, "imported_roles": 1, "changed": True}
     assert get_provider(model_db, "new-provider").api_key == ""
 
 

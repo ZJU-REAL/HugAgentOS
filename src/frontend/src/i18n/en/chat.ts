@@ -297,4 +297,6 @@ export const CHAT_DICT: Record<string, string> = {
   '本机服务启动后可选本机': 'Local becomes available once the local service starts',
   '没保存的修改会丢失': 'Unsaved changes will be lost',
   '本机 · {name}': 'Local · {name}',
+  '选择位置': 'Choose location',
+  '我的项目': 'My projects',
 };

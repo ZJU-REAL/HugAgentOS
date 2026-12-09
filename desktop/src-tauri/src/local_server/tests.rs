@@ -118,6 +118,14 @@ fn log_tail_keeps_only_recent_lines() {
     std::fs::write(&log, "one\ntwo\nthree\n").unwrap();
 
     assert_eq!(tail_file(&log, 2), vec!["two", "three"]);
+
+    // Larger than the first read window: only whole trailing lines come back.
+    let big: String = (0..20_000).map(|i| format!("line-{i:06}\n")).collect();
+    std::fs::write(&log, big).unwrap();
+    assert_eq!(tail_file(&log, 3), vec!["line-019997", "line-019998", "line-019999"]);
+    let wide = tail_file(&log, 15_000);
+    assert_eq!(wide.len(), 15_000);
+    assert_eq!(wide[0], "line-005000");
 }
 
 #[test]
@@ -413,4 +421,32 @@ async fn ready_generation_moves_only_on_a_not_ready_to_ready_edge() {
     manager.update("error", 0, "lost").await;
     manager.update("ready", 100, "ready").await;
     assert_eq!(manager.ready_generation(), 3);
+}
+
+/// A missed health check on a backend that kept running must not look like a
+/// restart: that used to re-push the bridge identity and re-import every model.
+#[cfg(unix)]
+#[tokio::test]
+async fn same_child_recovering_from_missed_health_checks_is_not_a_restart() {
+    use std::process::Command;
+    let manager = manager("same-child-recovers");
+    let spawn = || {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30"]);
+        super::process::configure_process_group(&mut command);
+        ManagedProcess::spawn(&mut command).unwrap()
+    };
+    *manager.child.lock().unwrap() = Some(spawn());
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 1);
+    manager.update("error", 0, "lost").await;
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 1);
+    // A new child is a real restart.
+    manager.stop_server().unwrap();
+    *manager.child.lock().unwrap() = Some(spawn());
+    manager.update("error", 0, "lost").await;
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 2);
+    manager.stop_server().unwrap();
 }

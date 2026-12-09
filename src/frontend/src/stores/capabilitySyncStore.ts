@@ -19,7 +19,16 @@ export const useCapabilitySyncStore = createCapabilitySyncStore({
     && !!useAuthStore.getState().authUser;
 });
 
-setCapabilityCheckListener(() => { void useCapabilitySyncStore.getState().check(); });
+// Checks follow user activity only (see api/core.ts): a request the user caused, a
+// completed cloud capability edit (forced), or the window coming back into view.
+setCapabilityCheckListener((force) => { void useCapabilitySyncStore.getState().check(force); });
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const onReturn = () => {
+    if (document.visibilityState !== 'hidden') void useCapabilitySyncStore.getState().check();
+  };
+  window.addEventListener('focus', onReturn);
+  document.addEventListener('visibilitychange', onReturn);
+}
 
 useAuthStore.subscribe((next, previous) => {
   if (next.authUser?.user_id !== previous.authUser?.user_id) {

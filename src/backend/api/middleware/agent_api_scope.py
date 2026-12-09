@@ -35,9 +35,6 @@ class AgentApiScopeMiddleware:
 
         def authorize():
             with SessionLocal() as db:
-                if public:
-                    from core.auth.public_chat import authenticate_public_chat
-                    return authenticate_public_chat(request, db)
                 identity = resolve_api_key_identity(db, raw)
                 if identity is None:
                     raise HTTPException(status_code=401, detail="Invalid or expired API key")
@@ -57,9 +54,23 @@ class AgentApiScopeMiddleware:
                 return context
 
         try:
-            context = await run_in_threadpool(authorize)
+            if public:
+                from core.auth.public_chat import authenticate_public_request
+
+                context = await authenticate_public_request(request)
+            else:
+                context = await run_in_threadpool(authorize)
         except HTTPException as exc:
             detail = exc.detail
+            if isinstance(detail, dict) and isinstance(detail.get("data"), dict):
+                # Structured auth errors keep their payload, e.g. the login URL a link visitor needs.
+                response = error_response(
+                    code=detail.get("code", 30001),
+                    message=detail.get("message", "Authorization required"),
+                    data=detail["data"],
+                    status_code=exc.status_code,
+                )
+                return await response(scope, receive, send)
             response = error_response(
                 code=30002 if exc.status_code == 401 else 30004,
                 message=(

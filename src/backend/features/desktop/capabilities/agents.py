@@ -9,6 +9,7 @@ projection so the directory contract holds for every agent the user can see.
 """
 
 from __future__ import annotations
+from core.db.models.agent import DEFAULT_AGENT_MAX_ITERS
 
 import json
 import logging
@@ -75,7 +76,7 @@ class AgentDefinition:
     model_provider_id: Optional[str] = None
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
-    max_iters: Optional[int] = 10
+    max_iters: Optional[int] = DEFAULT_AGENT_MAX_ITERS
     timeout: Optional[int] = 120
     is_enabled: bool = True
     sort_order: int = 0

@@ -1,7 +1,7 @@
 import type { EditionAuthUserFields } from '../editionApiTypes';
 import { readErrorMessage } from '../utils/apiError';
 import { t } from '../i18n';
-import { apiRequest, getApiUrl, throwIfSessionExpired, unwrapData, type UserPreferences } from './core';
+import { apiRequest, getApiUrl, readApiResponse, throwIfSessionExpired, unwrapData, type UserPreferences } from './core';
 
 export async function getUserPreferences(userId: string): Promise<UserPreferences> {
   const wrapped = await apiRequest<unknown>(`/v1/users/${userId}/preferences`);
@@ -211,9 +211,27 @@ export async function getSsoAuthorizeUrl(): Promise<string | undefined> {
   return data?.authorize_url || undefined;
 }
 
+const SESSION_CHECK_PATH = '/v1/auth/session/check';
+
+/**
+ * index.html sends the main app's first session check before any script loads (only on the
+ * default API base, and not while a login credential still has to be exchanged). The first
+ * check takes that request over instead of sending its own after the bundle has run.
+ */
+function takeEarlySessionCheck(): Promise<Response> | null {
+  if (typeof window === 'undefined' || getApiUrl() !== '/api') return null;
+  const host = window as Window & { __jxSessionCheck?: Promise<Response> };
+  const early = host.__jxSessionCheck ?? null;
+  delete host.__jxSessionCheck;
+  return early;
+}
+
 /** Check if the current cookie session is still valid. */
 export async function checkSession(): Promise<AuthUser> {
-  const wrapped = await apiRequest<unknown>('/v1/auth/session/check');
+  const early = takeEarlySessionCheck();
+  const wrapped = early
+    ? await readApiResponse<unknown>(await early, SESSION_CHECK_PATH, {}, false)
+    : await apiRequest<unknown>(SESSION_CHECK_PATH);
   return unwrapData<AuthUser>(wrapped);
 }
 

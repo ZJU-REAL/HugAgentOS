@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Checkbox, Input, Modal, Popover, Select, Switch, message } from 'antd';
+import { Button, Input, Popover, Select, Switch, message } from 'antd';
 import { Copy } from 'lucide-react';
 import { createApiKey, getApiUrl, listApiKeys, revealApiKey, revokeApiKey, toggleApiKey, type ApiKeyItem } from '../../api';
 import { t } from '../../i18n';
@@ -9,51 +9,13 @@ import { agentApiExamples, gatewayApiExamples, resolveAgentApiEndpoint } from '.
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDateKey } from '../../utils/date';
 import { formatListTime } from '../../utils/listTime';
-import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from '../common/apiKeyExpiry';
+import { CreateApiKeyModal, type CreateApiKeyInput } from '../common/CreateApiKeyModal';
 import { CopyButton } from '../common/CopyButton';
 import { AskCard, Blank, IconButton, Page, confirmDanger } from '../ui';
 
 async function copy(text: string) {
   if (await copyToClipboard(text)) message.success(t('已复制到剪贴板'));
   else message.warning(t('复制失败，请手动选择文本复制'));
-}
-
-function CreateKey({ gateway, open, onClose, onCreated }: {
-  gateway: boolean; open: boolean; onClose: () => void; onCreated: (key: ApiKeyItem) => void;
-}) {
-  const [name, setName] = useState('');
-  const [expiry, setExpiry] = useState<ApiKeyExpiry>(DEFAULT_API_KEY_EXPIRY);
-  const [forGateway, setForGateway] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const create = async () => {
-    if (creating) return;
-    setCreating(true);
-    try {
-      onCreated(await createApiKey(name.trim() || 'API Key', expiryToDays(expiry), gateway && forGateway));
-    } catch (error) {
-      message.error(t('创建失败：{msg}', { msg: (error as Error).message }));
-    } finally {
-      setCreating(false);
-    }
-  };
-  // 每次打开都从默认值开始
-  const reset = () => { setName(''); setExpiry(DEFAULT_API_KEY_EXPIRY); setForGateway(false); };
-  return <Modal open={open} title={t('创建密钥')} width={440} centered destroyOnHidden afterOpenChange={visible => { if (!visible) reset(); }}
-    okText={t('创建')} cancelText={t('取消')} cancelButtonProps={{ type: 'text' }} confirmLoading={creating}
-    onOk={() => void create()} onCancel={onClose}>
-    <div className="jx-setForm jx-keyCreate">
-      <div className="jx-setRow"><label className="jx-setRowLabel" htmlFor="jx-keyName">{t('名称')}</label>
-        <div className="jx-setRowBody"><Input id="jx-keyName" autoFocus value={name} maxLength={128} placeholder="API Key"
-          onChange={event => setName(event.target.value)} onPressEnter={() => void create()} /></div></div>
-      <div className="jx-setRow"><span className="jx-setRowLabel">{t('有效期')}</span>
-        <div className="jx-setRowBody"><Select value={expiry} aria-label={t('有效期')} onChange={setExpiry} options={apiKeyExpiryOptions()} /></div></div>
-      {gateway && <div className="jx-setRow"><span className="jx-setRowLabel" />
-        <div className="jx-setRowBody jx-keyGateway">
-          <Checkbox checked={forGateway} onChange={event => setForGateway(event.target.checked)}>{t('允许调用模型网关')}</Checkbox>
-          {forGateway && <span className="jx-setNote">{t('持有此密钥即拥有你的全部权限')}</span>}
-        </div></div>}
-    </div>
-  </Modal>;
 }
 
 type ExampleTarget = 'agent' | 'openai' | 'anthropic';
@@ -103,6 +65,7 @@ export function ApiKeyPanel() {
   const [failed, setFailed] = useState(false);
   const [created, setCreated] = useState<ApiKeyItem | null>(null);
   const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const reload = useCallback(() => listApiKeys()
     .then(next => { setItems(next); setFailed(false); })
@@ -129,8 +92,21 @@ export function ApiKeyPanel() {
       message.error(t('复制失败：{msg}', { msg: (error as Error).message }));
     }
   };
+  const create = async ({ name, expiryDays, gateway: forGateway }: CreateApiKeyInput) => {
+    setSaving(true);
+    try {
+      const key = await createApiKey(name, expiryDays, forGateway);
+      setCreating(false);
+      setCreated(key);
+      void reload();
+    } catch (error) {
+      message.error(t('创建失败：{msg}', { msg: (error as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
   const revoke = (row: ApiKeyItem) => confirmDanger({
-    title: t('撤销“{name}”？', { name: row.name }), content: t('撤销后使用该密钥的程序将立即失效，且无法恢复。'), okText: t('撤销'),
+    title: t('撤销“{name}”？', { name: row.name }), okText: t('撤销'),
     onOk: async () => {
       try {
         await revokeApiKey(row.id);
@@ -143,9 +119,8 @@ export function ApiKeyPanel() {
   });
 
   return <Page title="API-Key" width="set" actions={<Button onClick={() => setCreating(true)}>{t('创建')}</Button>}>
-    <CreateKey gateway={gateway} open={creating} onClose={() => setCreating(false)}
-      onCreated={key => { setCreating(false); setCreated(key); void reload(); }} />
-    {created?.api_key && <AskCard title={created.revealable ? t('密钥已创建') : t('请立即复制，关闭后将无法查看完整密钥')}>
+    <CreateApiKeyModal gateway={gateway} open={creating} loading={saving} onClose={() => setCreating(false)} onSubmit={input => void create(input)} />
+    {created?.api_key && <AskCard title={t('新密钥')}>
       <div className="jx-setInline"><Input readOnly value={created.api_key} aria-label={t('完整密钥')} />
         <Button type="primary" onClick={() => void copy(created.api_key ?? '')}>{t('复制')}</Button></div>
     </AskCard>}
