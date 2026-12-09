@@ -90,6 +90,8 @@ pub async fn serve(
             "active_local": state.active_local,
             "server_base": state.server_base,
             "local_base": state.local_base,
+            // The SPA follows /__desktop/events/socket instead of the SSE stream.
+            "events_socket": true,
         }).to_string().replace('<', "\\u003c"),
         serde_json::json!({"platform":"tauri","key":native.key})
     );
@@ -120,6 +122,7 @@ pub async fn serve(
         .route("/__desktop/setup/status", get(setup_status))
         .route("/__desktop/setup/install", post(start_local_install))
         .route("/__desktop/events", get(desktop_events))
+        .route("/__desktop/events/socket", get(desktop_events_socket))
         .route("/__desktop/zoom/:action", post(zoom_action))
         .route(
             "/__desktop/update/status",
@@ -192,7 +195,7 @@ mod state;
 mod transport;
 mod websocket;
 use pages::*;
-use state::{desktop_events, setup_status, start_local_install};
+use state::{desktop_events, desktop_events_socket, setup_status, start_local_install};
 #[cfg(test)]
 use transport::is_cloud_site_path;
 use transport::{is_same_origin, proxy_handler};

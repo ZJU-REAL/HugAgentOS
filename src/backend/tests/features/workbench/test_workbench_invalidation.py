@@ -112,6 +112,20 @@ def test_notifications_timeout_and_reject_unbounded_revision(client, monkeypatch
     assert http.get("/v1/workbench/catalog/events?revision=secret-token").status_code == 422
 
 
+def test_desktop_checks_return_immediately(client):
+    import time
+
+    http, _ = client
+    revision = http.get("/v1/workbench/catalog").json()["data"]["revision"]
+    started = time.monotonic()
+    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=0").status_code == 204
+    assert time.monotonic() - started < 5
+    changed = http.get("/v1/workbench/catalog/events?revision=" + "0" * 64 + "&wait=0")
+    assert changed.status_code == 200 and changed.json()["data"]["revision"] == revision
+    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=26").status_code == 422
+    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=-1").status_code == 422
+
+
 def test_passive_notifications_do_not_keep_an_idle_session_alive(client, monkeypatch):
     from datetime import datetime, timedelta, timezone
 

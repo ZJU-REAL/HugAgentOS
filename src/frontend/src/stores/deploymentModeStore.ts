@@ -12,7 +12,7 @@ import { setCapabilityPlaneReady, setHybridDual } from '../api';
  * (My Space) entry when running against the local backend.
  *
  * In dual mode the shell also pushes readiness of the local execution plane
- * over ``/__desktop/events`` (SSE): ``localReady`` flips once the cloud identity
+ * over ``/__desktop/events`` (a WebSocket where the shell offers one, else SSE): ``localReady`` flips once the cloud identity
  * has been bridged to the local backend, i.e. once local-routed requests can
  * be served.
  */
@@ -21,6 +21,8 @@ interface DesktopBoot {
   active_local?: boolean;
   server_base?: string;
   local_base?: string;
+  /** The shell also serves the status frames over ``/__desktop/events/socket``. */
+  events_socket?: boolean;
 }
 
 export interface DesktopUpdateStatus {
@@ -141,71 +143,121 @@ setHybridDual(initial.provisionMode === 'dual');
 
 export const useDeploymentModeStore = create<DeploymentModeState>(() => initial);
 
+/**
+ * The desktop window is served by a plain-HTTP loopback proxy: the engine allows six HTTP/1.1
+ * connections per origin, and every request held open takes one from the user's own calls
+ * (answering a question once queued behind long-polls). Long-lived streams hold connections
+ * only briefly when this is true.
+ */
+export const connectionLimited = () => useDeploymentModeStore.getState().isDesktop;
+
 /** Desktop local + cloud mode. Fixed at startup (web boots with an empty provisionMode), same answer as isHybridDual(). */
 export const useHybridDualMode = () => useDeploymentModeStore(s => s.provisionMode === 'dual');
 
-if (initial.isDesktop && typeof EventSource !== 'undefined') {
-  // EventSource 自带断线重连；每帧都是完整状态，丢帧无害。
-  const events = new EventSource('/__desktop/events');
-  import.meta.hot?.dispose(() => events.close());
-  events.onmessage = (message) => {
-    try {
-      const status = JSON.parse(message.data) as DesktopEvent;
-      if (status.update) {
-        const previous = useDeploymentModeStore.getState().desktopUpdate;
-        if (previous?.available_version !== status.update.available_version ||
-            previous?.busy !== status.update.busy) {
-          useDeploymentModeStore.setState({ desktopUpdate: status.update });
-        }
-      }
-      if (initial.provisionMode !== 'dual') {
-        if (initial.provisionMode === 'local_only') {
-          const service = status.service ?? status;
-          const localService: LocalServiceState = {
-            phase: service.phase || '', message: service.message || '',
-            progress: service.progress ?? 0, ready: !!service.ready,
-          };
-          const previous = useDeploymentModeStore.getState().localService;
-          if (localService.phase !== previous?.phase || localService.message !== previous?.message ||
-              localService.progress !== previous?.progress || localService.ready !== previous?.ready) {
-            useDeploymentModeStore.setState({localService, localReady:localService.ready});
-          }
-        }
-        return;
-      }
-      const localReady = !!status.bridge?.identity_ready;
-      const capabilitiesReady = !!status.bridge?.capabilities_ready;
-      const modelsReady = !!status.bridge?.models_ready;
-      const capabilitySyncError = status.bridge?.error || null;
-      const capabilitySyncRetrying = !!status.bridge?.retrying;
-      // Tauri's published protocol flattens the service; Electron nests it.
-      const service = status.service ?? status;
-      const localService: LocalServiceState = {
-        phase: service.phase || '',
-        message: service.message || '',
-        progress: service.progress ?? 0,
-        ready: !!service.ready,
-      };
-      const previous = useDeploymentModeStore.getState();
-      const serviceChanged = localService.phase !== previous.localService?.phase
-        || localService.message !== previous.localService?.message
-        || localService.progress !== previous.localService?.progress
-        || localService.ready !== previous.localService?.ready;
-      if (capabilitiesReady !== previous.capabilitiesReady) setCapabilityPlaneReady(capabilitiesReady);
-      if (serviceChanged || localReady !== previous.localReady || capabilitiesReady !== previous.capabilitiesReady
-          || modelsReady !== previous.modelsReady || capabilitySyncError !== previous.capabilitySyncError
-          || capabilitySyncRetrying !== previous.capabilitySyncRetrying) {
-        useDeploymentModeStore.setState({ localReady, capabilitiesReady, modelsReady, capabilitySyncError,
-          capabilitySyncRetrying, localService,
-          // 同步页只挡首次同步：放行后本机身份丢失/本机服务出错，云端工作台照常可用，
-          // 状态改由本机文件夹对话里的提示呈现（components/desktop/hybrid）。
-          ...(!localReady && !previous.capabilitySynced ? { capabilityGateOpen: true, partialCapabilities: false } : {}),
-        });
-      }
-    } catch {
-      /* 非 JSON 帧（心跳）忽略 */
-    }
+/**
+ * Follow the shell's status frames; each is the full state, so a lost frame or a reconnect is
+ * harmless. A WebSocket stays out of the connection budget (see connectionLimited). Shells that
+ * do not announce the socket, or a socket that never opens, use SSE.
+ */
+function followDesktopEvents(onFrame: (data: string) => void, socket: boolean): () => void {
+  let closed = false;
+  let source: EventSource | undefined;
+  let current: WebSocket | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let everOpened = false;
+  let failures = 0;
+  const followSse = () => {
+    if (closed || typeof EventSource === 'undefined') return;
+    // EventSource 自带断线重连。
+    source = new EventSource('/__desktop/events');
+    source.onmessage = message => onFrame(message.data);
   };
+  const connect = () => {
+    if (closed) return;
+    const url = new URL('/__desktop/events/socket', location.href);
+    url.protocol = url.protocol.replace('http', 'ws');
+    current = new WebSocket(url);
+    current.onopen = () => { everOpened = true; failures = 0; };
+    current.onmessage = message => { if (typeof message.data === 'string') onFrame(message.data); };
+    current.onclose = () => {
+      current = undefined;
+      if (closed) return;
+      if (!everOpened) { followSse(); return; }
+      timer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
+    };
+  };
+  if (socket && typeof WebSocket !== 'undefined') connect();
+  else followSse();
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+    source?.close();
+    current?.close();
+  };
+}
+
+if (initial.isDesktop) {
+  const stop = followDesktopEvents(handleDesktopFrame, !!window.__HG_DESKTOP__?.events_socket);
+  import.meta.hot?.dispose(stop);
+}
+
+function handleDesktopFrame(data: string) {
+  try {
+    const status = JSON.parse(data) as DesktopEvent;
+    if (status.update) {
+      const previous = useDeploymentModeStore.getState().desktopUpdate;
+      if (previous?.available_version !== status.update.available_version ||
+          previous?.busy !== status.update.busy) {
+        useDeploymentModeStore.setState({ desktopUpdate: status.update });
+      }
+    }
+    if (initial.provisionMode !== 'dual') {
+      if (initial.provisionMode === 'local_only') {
+        const service = status.service ?? status;
+        const localService: LocalServiceState = {
+          phase: service.phase || '', message: service.message || '',
+          progress: service.progress ?? 0, ready: !!service.ready,
+        };
+        const previous = useDeploymentModeStore.getState().localService;
+        if (localService.phase !== previous?.phase || localService.message !== previous?.message ||
+            localService.progress !== previous?.progress || localService.ready !== previous?.ready) {
+          useDeploymentModeStore.setState({localService, localReady:localService.ready});
+        }
+      }
+      return;
+    }
+    const localReady = !!status.bridge?.identity_ready;
+    const capabilitiesReady = !!status.bridge?.capabilities_ready;
+    const modelsReady = !!status.bridge?.models_ready;
+    const capabilitySyncError = status.bridge?.error || null;
+    const capabilitySyncRetrying = !!status.bridge?.retrying;
+    // Tauri's published protocol flattens the service; Electron nests it.
+    const service = status.service ?? status;
+    const localService: LocalServiceState = {
+      phase: service.phase || '',
+      message: service.message || '',
+      progress: service.progress ?? 0,
+      ready: !!service.ready,
+    };
+    const previous = useDeploymentModeStore.getState();
+    const serviceChanged = localService.phase !== previous.localService?.phase
+      || localService.message !== previous.localService?.message
+      || localService.progress !== previous.localService?.progress
+      || localService.ready !== previous.localService?.ready;
+    if (capabilitiesReady !== previous.capabilitiesReady) setCapabilityPlaneReady(capabilitiesReady);
+    if (serviceChanged || localReady !== previous.localReady || capabilitiesReady !== previous.capabilitiesReady
+        || modelsReady !== previous.modelsReady || capabilitySyncError !== previous.capabilitySyncError
+        || capabilitySyncRetrying !== previous.capabilitySyncRetrying) {
+      useDeploymentModeStore.setState({ localReady, capabilitiesReady, modelsReady, capabilitySyncError,
+        capabilitySyncRetrying, localService,
+        // 同步页只挡首次同步：放行后本机身份丢失/本机服务出错，云端工作台照常可用，
+        // 状态改由本机文件夹对话里的提示呈现（components/desktop/hybrid）。
+        ...(!localReady && !previous.capabilitySynced ? { capabilityGateOpen: true, partialCapabilities: false } : {}),
+      });
+    }
+  } catch {
+    /* 非 JSON 帧（心跳）忽略 */
+  }
 }
 
 /** 能力同步完成（或用户选择带着部分能力继续）：放行工作台，本次会话不再因本机状态回到同步页。 */

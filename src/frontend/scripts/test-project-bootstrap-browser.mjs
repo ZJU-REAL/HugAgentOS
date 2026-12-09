@@ -13,12 +13,18 @@ import { useProjectListBootstrap } from './src/hooks/useProjectListBootstrap';
 import { useProjectStore } from './src/stores/projectStore';
 import { useSidebarHistory } from './src/components/sidebar/useSidebarHistory';
 import { isLocalProject } from './src/api';
+import { useChatProject } from './src/components/monitor/useChatProject';
+// The run monitor's environment card for a chat in the local folder project.
+function LocalChatEnvironment() {
+  const info = useChatProject('Local project');
+  return info ? <output data-environment={info.environment || ''} data-kind={info.project.kind} /> : null;
+}
 function Workspace() {
   const [user, setUser] = useState('account-a');
   useProjectListBootstrap(user);
   const { projectGroups } = useSidebarHistory();
   window.fixture = { setUser, store: useProjectStore, isLocalProject };
-  return <aside>{projectGroups.map(p => <div key={p.projectId} data-project={p.projectId}>{p.name}</div>)}</aside>;
+  return <aside><LocalChatEnvironment/>{projectGroups.map(p => <div key={p.projectId} data-project={p.projectId}>{p.name}</div>)}</aside>;
 }
 createRoot(document.getElementById('root')).render(<Workspace/>);
 `, resolveDir: process.cwd(), loader: 'tsx' },
@@ -63,6 +69,17 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
       }
       return route.fulfill({ json: mode === 'local_only' ? local : reply });
     }
+    if (url.pathname.startsWith('/api/v1/projects/')) {
+      // Only the local backend knows the local folder project; the cloud answers 404.
+      const isLocal = mode === 'local_only' || route.request().headers()['x-hugagent-target'] === 'local';
+      if (!isLocal || !decodeURIComponent(url.pathname).includes('Local project')) {
+        return route.fulfill({ status: 404, json: { code: 404, message: 'not found' } });
+      }
+      const data = url.pathname.endsWith('/environment')
+        ? { config: { mode: 'custom', agent_ids: [], plugin_ids: [], skill_ids: [], mcp_ids: [] } }
+        : project('Local project', 'local');
+      return route.fulfill({ json: { code: 0, data } });
+    }
     return route.fulfill({ contentType: 'text/html', body:
       '<html><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
   });
@@ -71,7 +88,8 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   const identity = async value => {
     ready = value;
     await page.evaluate(value => window.desktopEvents.onmessage({
-      data: JSON.stringify({ bridge: { identity_ready: value } }),
+      // The local plane is up once identity is bridged and the local service reports ready.
+      data: JSON.stringify({ bridge: { identity_ready: value }, phase: value ? 'ready' : 'starting', ready: value }),
     }), value);
   };
   return { page, errors, identity, calls: () => ({ localCalls, cloudCalls }), account: value => { account = value; }, release: () => releaseCloud?.() };
@@ -81,8 +99,12 @@ try {
   const normal = await setup();
   await normal.page.getByText('Cloud project', { exact: true }).waitFor();
   assert.equal(await normal.page.getByText('Local project', { exact: true }).count(), 0);
+  assert.equal(await normal.page.locator('output[data-environment]').count(), 0);
   await normal.identity(true);
   await normal.page.getByText('Local project', { exact: true }).waitFor({ timeout: 3000 });
+  // A chat already open in the local project before the local plane came up: its first
+  // detail request went to the cloud (404); the environment card must still appear.
+  await normal.page.locator('output[data-kind="local"][data-environment="custom"]').waitFor({ state: 'attached', timeout: 3000 });
   assert.equal(await normal.page.evaluate(() => location.pathname), '/', 'project panel was never opened');
   assert.equal(await normal.page.evaluate(() => window.fixture.isLocalProject('Local project')), true);
   const count = normal.calls();
@@ -150,5 +172,5 @@ try {
     assert.deepEqual(fixture.errors, []);
     await fixture.page.close();
   }
-  console.log('Project bootstrap browser: delayed identity/503 recovery, no panel navigation, routing registration, repeated SSE, stale success/error/loading, logout, account switch and single modes passed');
+  console.log('Project bootstrap browser: delayed identity/503 recovery, no panel navigation, routing registration, local chat environment after late local plane, repeated SSE, stale success/error/loading, logout, account switch and single modes passed');
 } finally { await browser.close(); }

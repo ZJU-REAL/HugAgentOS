@@ -61,3 +61,24 @@ pub(super) fn set_available(version: Option<String>) {
         true
     });
 }
+
+/// Serializes the manual install and the background prefetch: both write the staging directory.
+pub(super) fn stage() -> &'static tokio::sync::Mutex<()> {
+    static STAGE: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    STAGE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn preemptions() -> &'static watch::Sender<()> {
+    static PREEMPT: OnceLock<watch::Sender<()>> = OnceLock::new();
+    PREEMPT.get_or_init(|| watch::channel(()).0)
+}
+
+/// A user's update click stops the background prefetch; its partial file stays for resumption.
+pub(super) fn preempt_background() {
+    preemptions().send_replace(());
+}
+
+/// Changes when a user's update click, after this call, wants the staging directory.
+pub(super) fn preemption() -> watch::Receiver<()> {
+    preemptions().subscribe()
+}

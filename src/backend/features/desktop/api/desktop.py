@@ -43,6 +43,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import quote
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -53,6 +54,12 @@ from core.infra.logging import get_logger
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/v1/desktop", tags=["Desktop"])
+
+# Set only by the bundled nginx's release-download location, which serves
+# `_RELEASE_ACCEL_PREFIX` from a read-only mount of the release directory and falls back to
+# this endpoint (without the header) when its mount lacks the file. See default.conf.template.
+_RELEASE_ACCEL_HEADER = "x-desktop-release-accel"
+_RELEASE_ACCEL_PREFIX = "/_desktop_release/"
 
 
 def _release_dir() -> Path:
@@ -163,8 +170,12 @@ async def release_events(request: Request) -> StreamingResponse:
 
 
 @router.get("/download/{filename}", summary="桌面安装包下载（公开）")
-async def download_installer(filename: str) -> Response:
-    """按文件名从发布目录返回安装包。做严格的路径穿越防护。"""
+async def download_installer(filename: str, request: Request) -> Response:
+    """按文件名从发布目录返回安装包。做严格的路径穿越防护。
+
+    经 nginx 转发时只做校验，文件交给 nginx 直接发送（X-Accel-Redirect），大文件不占后端 worker；
+    nginx 与直连都支持 Range，客户端可断点续传。
+    """
     # Allow only the final filename; reject any path separators/traversal.
     safe_name = Path(filename).name
     if safe_name != filename or safe_name in ("", ".", ".."):
@@ -181,6 +192,13 @@ async def download_installer(filename: str) -> Response:
 
     if not resolved.is_file():
         return Response(status_code=404)
+
+    if request.headers.get(_RELEASE_ACCEL_HEADER) == "1":
+        return Response(headers={
+            "X-Accel-Redirect": _RELEASE_ACCEL_PREFIX + quote(safe_name),
+            "Content-Type": "application/octet-stream",
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(safe_name)}",
+        })
 
     return FileResponse(
         path=str(resolved),

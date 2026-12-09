@@ -57,6 +57,7 @@
 /* 对话与项目 */
 .jx-historyItem,.jx-projectRow{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;margin-bottom:2px;padding:0 8px;border-radius:8px;font-size:14px;line-height:20px;color:var(--color-text);overflow:hidden;cursor:pointer;}
 .jx-projectChatList .jx-historyItem{padding-left:34px;}
+.jx-sider .jx-projectShowMore{width:100%;text-align:left;font:inherit;color:var(--color-text-tertiary);}
 .jx-historyAgent{display:inline-flex;flex:none;margin-right:-2px;color:var(--color-text-tertiary);}
 .jx-historyAgent>svg.lucide{width:14px;height:14px;}
 .jx-historyTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
@@ -98,6 +99,9 @@
 .jx-sideUser>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-sideMenu.ant-dropdown .ant-dropdown-menu{min-width:200px;}
 :is(.jx-moreModulesMenu,.jx-rowMenu).ant-dropdown .ant-dropdown-menu{min-width:170px;}
+.jx-projectMenu.ant-dropdown .ant-dropdown-menu{width:max-content;min-width:180px;padding:4px;}
+.jx-projectMenu .ant-dropdown-menu .ant-dropdown-menu-item{min-height:28px;padding:3px 10px 3px 8px;font-size:13px;line-height:22px;}
+.jx-projectMenu .ant-dropdown-menu .ant-dropdown-menu-item-icon{min-width:14px;width:14px;height:14px;margin-inline-end:8px;}
 .jx-moreModulesMenu .ant-dropdown-menu{max-height:calc(100vh - 32px);overflow-y:auto;}
 .jx-accountMenu{border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);}
 .jx-accountMenu>header{display:flex;align-items:center;gap:10px;padding:11px 15px 10px;border-bottom:1px solid var(--color-border);font-size:14px;line-height:20px;}

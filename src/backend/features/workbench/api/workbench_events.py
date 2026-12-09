@@ -23,9 +23,11 @@ async def directory_events(
     request: Request,
     response: Response,
     revision: str = Query(default="", max_length=64, pattern="^[a-f0-9]*$"),
+    # Connection-limited clients (the desktop's HTTP/1.1 proxy) check with wait=0.
+    wait: int | None = Query(default=None, ge=0, le=WAIT_SECONDS),
     user: UserContext = Depends(require_auth()),
 ):
-    deadline = time.monotonic() + WAIT_SECONDS
+    deadline = time.monotonic() + (WAIT_SECONDS if wait is None else wait)
     while True:
         # No request-long transaction or cached user capabilities. Recheck session and
         # projection even if Last-Event-ID/revision comes from an authenticated client.

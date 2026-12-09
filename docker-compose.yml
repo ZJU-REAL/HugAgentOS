@@ -427,6 +427,7 @@ services:
     volumes:
     - manual_data:/usr/share/nginx/html/docs/manual
     - page_config_data:/usr/share/nginx/html/docs/page_config
+    - ${HOST_STORAGE_PATH:?HOST_STORAGE_PATH must be set in .env (host absolute path to storage dir)}/desktop_release:/srv/desktop_release:ro
     depends_on:
     - backend
     healthcheck:
