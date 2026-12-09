@@ -317,6 +317,7 @@ MCP Server 的配置真源是数据库表 `admin_mcp_servers`（ORM：`core/db/m
 | GitHub MCP | Fine-grained PAT，或 OAuth App 登录 | GitHub 官方远程 MCP 不支持 DCR 与 CIMD；管理员可在市场编辑中统一配置 OAuth App，配置后用户只需授权，否则用户需填写自行注册的 Client ID/Secret。 |
 | GitLab MCP | 浏览器 OAuth（推荐），或带 `mcp` scope 的 access token | GitLab 官方 MCP 仍为 Beta；浏览器方式支持 DCR、PKCE 和刷新令牌，普通 PAT 可能无法连接。 |
 | 阿里云可观测 MCP | 已配置好的个人 SSE 地址 | 按阿里云安全建议先在 ModelScope Hosted、函数计算或受保护环境配置 AK/SK；平台不直接接收云 AK/SK。 |
+| Floo MCP | Floo API Key（`FLOO_KEY`） | Floo 官方远程 MCP，地址 `https://api.getfloo.com/mcp`（streamable HTTP，同时支持 OAuth）。运行时自动组装 `Authorization: Bearer …`。Floo 让智能体创建和运行生产环境 Web 应用，提供托管、Postgres、登录、定时任务和文件存储；含应用创建、部署等写工具，安装前需明确确认。文档：https://getfloo.com/docs/guides/mcp |
 
 精选模板使用 `per_install` 工具发现：市场详情展示官方能力示例，安装时再用当前用户的凭据连接官方端点、读取实际工具 Schema、重新评估风险并保存到该用户的私有 MCP。GitHub、GitLab 这类含写操作的模板预先标为高风险，必须明确确认后才能安装。
 
