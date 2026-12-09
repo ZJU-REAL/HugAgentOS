@@ -140,6 +140,34 @@ def copy_permission_bits(conn: sa.engine.Connection, pairs) -> int:
     return changed
 
 
+def merge_permission_bit(conn: sa.engine.Connection, source: str, target_bit: str) -> int:
+    """Fold a retired capability bit into the bit that replaces it.
+
+    Wherever ``source`` is granted (personal, team or role), ``target_bit`` becomes
+    granted too, so nobody who had ``source`` loses access; then ``source`` is removed
+    from every layer. Missing tables (CE has no teams or roles) are skipped. Returns rows
+    changed.
+    """
+    import json
+
+    tables = set(sa.inspect(conn).get_table_names())
+    changed = 0
+    for table, key, column, _grant_only in _CAPABILITY_STORES:
+        if table not in tables:
+            continue
+        target = sa.table(table, sa.column(key), sa.column(column, sa.JSON))
+        for row_key, raw in conn.execute(sa.select(target.c[key], target.c[column])).fetchall():
+            value = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(value, dict) or source not in value:
+                continue
+            merged = {k: v for k, v in value.items() if k != source}
+            if value[source] is True:
+                merged[target_bit] = True
+            conn.execute(target.update().where(target.c[key] == row_key).values({column: merged}))
+            changed += 1
+    return changed
+
+
 def grant_bit_to_all_roles(conn: sa.engine.Connection, bit: str) -> int:
     """Grant a new default-on capability bit to every existing role.
 

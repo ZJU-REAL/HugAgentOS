@@ -1,4 +1,6 @@
 import { useCanvasPane } from './useCanvasPane';
+import { ChevronLeft, ChevronRight, Copy, LoaderCircle } from 'lucide-react';
+import { Button, message as toast } from 'antd';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getToolCallResult } from '../../api';
 import { t } from '../../i18n';
@@ -6,7 +8,6 @@ import { useChatStore } from '../../stores';
 import type { SubagentPanelTarget } from '../../stores/canvasStore';
 import type { ChatMessage, ToolCall } from '../../types';
 import { subagentDisplayText, subagentStatus } from '../../utils/subagentView';
-import { AgentIcon } from '../agent/AgentIcon';
 import { CitationMarkdownBlock } from '../citation';
 import { ElapsedTimer } from '../common';
 import { SubagentStatus } from '../tool/SubagentCallRow';
@@ -14,7 +15,12 @@ import { useSubagentIdentity } from '../../hooks/useSubagentIdentity';
 import { ToolRunShell } from '../tool/ToolRunShell';
 import { groupExecutionRuns } from '../../utils/executionRuns';
 import { ToolMessageContext } from '../tool/ToolMessageContext';
-import { CanvasTabBar } from './CanvasTabBar';
+import { useCanvasStore, subagentTabId } from '../../stores/canvasStore';
+import { copyToClipboard } from '../../utils/clipboard';
+import { DockButton, DockGroup, ViewerDock, ViewerMessage } from '../file/viewer';
+import { IconButton } from '../ui';
+import { CanvasFrame } from './CanvasFrame';
+import { quoteIntoChat } from './selection/canvasChat';
 
 export function SubagentSidebarPanel() {
   const target = useCanvasPane((state) => state.subagentTarget);
@@ -22,14 +28,11 @@ export function SubagentSidebarPanel() {
     ? state.store.chats[target.chatId]?.messages.find((item) => item.uid === target.messageUid)
     : undefined);
   const tool = message?.toolCalls?.find((item) => item.id === target?.toolId);
-  return (
-    <aside className="jx-rightSidebar jx-rightSidebar--subagent" aria-label={t('子智能体')}>
-      <CanvasTabBar />
-      {target && message && tool ? <SubagentDetail key={`${target.messageUid}:${target.toolId}`} target={target} message={message} tool={tool} /> : (
-        <div className="jx-rightSidebar-empty">{t('暂无智能体执行记录')}</div>
-      )}
-    </aside>
-  );
+  return <CanvasFrame label={t('子智能体')}>
+    {target && message && tool
+      ? <SubagentDetail key={`${target.messageUid}:${target.toolId}`} target={target} message={message} tool={tool} />
+      : <div className="jx-canvas-body"><ViewerMessage text={t('暂无执行记录')} /></div>}
+  </CanvasFrame>;
 }
 
 function SubagentDetail({ target, message, tool }: { target: SubagentPanelTarget; message: ChatMessage; tool: ToolCall }) {
@@ -39,7 +42,6 @@ function SubagentDetail({ target, message, tool }: { target: SubagentPanelTarget
   const following = useRef(true);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   // Text already streamed before the panel opened is shown at once; only later deltas fade in.
   const [revealSnapshot] = useState(() => Date.now());
   const applyOutput = useChatStore((state) => state.applyToolCallOutput);
@@ -87,22 +89,23 @@ function SubagentDetail({ target, message, tool }: { target: SubagentPanelTarget
   }
   const { runs, suppressedIdx } = groupExecutionRuns(transcript);
   const runByAnchor = new Map(runs.map((run) => [run.anchor, run]));
-  return (
-    <div className="jx-rightSidebar-body jx-subagentDetail" ref={body} onScroll={() => {
+  const siblings = (message.toolCalls || []).filter((item) => item.name === 'call_subagent' && item.id);
+  const position = siblings.findIndex((item) => item.id === tool.id);
+  // Stepping through the agents of one answer stays in this tab.
+  const openSibling = (delta: number) => {
+    const next = siblings[(position + delta + siblings.length) % siblings.length];
+    const store = useCanvasStore.getState();
+    store.openSubagent({ ...target, toolId: next.id!, agent: {
+      agent_id: String(next.input?.agent_id || ''), name: next.subagentName || t('子智能体'), avatar: null,
+    } });
+    store.closeTab(subagentTabId(target));
+  };
+  return <>
+    <div className="jx-canvas-body" ref={body} onScroll={() => {
       const element = body.current;
-      if (!element) return;
-      following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72;
-      setScrolled(element.scrollTop > 0);
+      if (element) following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 72;
     }}>
-      <header className={`jx-subagentDetail-head${scrolled ? ' jx-subagentDetail-head--scrolled' : ''}`}>
-        <AgentIcon agent={agent} size={28} />
-        <strong>{agent.name}</strong>
-        <span className={`jx-subagentDetail-meta${running ? ' jx-subagentDetail-meta--running' : ''}`}>
-          <SubagentStatus tool={tool} isStreaming={message.isStreaming} />
-          {running && tool.timestamp ? <ElapsedTimer startTs={tool.timestamp} className="jx-subagentDetail-time" /> : null}
-          {!running && tool.durationMs != null ? <span className="jx-subagentDetail-time">{t('用时 {sec}秒', { sec: (tool.durationMs / 1000).toFixed(1) })}</span> : null}
-        </span>
-      </header>
+      <div className="jx-subagentDetail">
       <div className="jx-msg assistant">
         <ToolMessageContext.Provider value={null}>
           {transcript.segments!.map((segment, index) => {
@@ -118,8 +121,27 @@ function SubagentDetail({ target, message, tool }: { target: SubagentPanelTarget
           })}
         </ToolMessageContext.Provider>
       </div>
-      {loading && <p role="status">{t('正在加载完整结果…')}</p>}
-      {failed && <button type="button" onClick={() => void loadOutput()}>{t('加载完整结果失败，请重试')}</button>}
+      {loading && <p className="jx-subagentDetail-note" role="status"><LoaderCircle className="jx-viewerState-spin" />{t('正在加载完整结果')}</p>}
+      {failed && <p className="jx-subagentDetail-note" role="alert"><span>{t('完整结果加载失败')}</span>
+        <Button size="small" onClick={() => void loadOutput()}>{t('重试')}</Button></p>}
+      </div>
     </div>
-  );
+    <div className="jx-canvas-dock"><ViewerDock label={t('子智能体')}>
+      <DockGroup>
+        {siblings.length > 1 && <IconButton label={t('上一个')} icon={<ChevronLeft />} onClick={() => openSibling(-1)} />}
+        <span className="jx-subagentDetail-name">
+          <SubagentStatus tool={tool} isStreaming={message.isStreaming} />
+          <strong>{agent.name}</strong>
+          {running && tool.timestamp ? <ElapsedTimer startTs={tool.timestamp} /> : null}
+          {!running && tool.durationMs != null && <span>{t('{n} 秒', { n: Math.max(1, Math.round(tool.durationMs / 1000)) })}</span>}
+        </span>
+        {siblings.length > 1 && <IconButton label={t('下一个')} icon={<ChevronRight />} onClick={() => openSibling(1)} />}
+      </DockGroup>
+      {siblings.length > 1 && <DockGroup><span className="jx-dock-note">{position + 1} / {siblings.length}</span></DockGroup>}
+      {result && !running && <DockGroup>
+        <IconButton label={t('复制结果')} icon={<Copy />} onClick={() => { void copyToClipboard(result).then((ok) => { if (ok) toast.success(t('已复制')); }); }} />
+        <DockButton onClick={() => quoteIntoChat(target.chatId, { text: result })}>{t('引用到主对话')}</DockButton>
+      </DockGroup>}
+    </ViewerDock></div>
+  </>;
 }

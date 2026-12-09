@@ -85,7 +85,7 @@ window.finish=()=>{
  finalController.close();
 };
 window.ready=true;
-`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,format:'esm',jsx:'automatic',outdir:output,
+`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,splitting:true,format:'esm',jsx:'automatic',outdir:output,
  define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'},
  loader:{'.svg':'dataurl','.png':'dataurl','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.md':'text'}});
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});

@@ -45,17 +45,12 @@ export function useAppController() {
   const pageConfig = usePageConfigAll();
   const panelTitles = pageConfig.navigation.panel_titles;
   const brandName = usePageConfig('branding.product_name', 'HugAgentOS');
-  const recommendBannerText = usePageConfig('texts.recommend_banner_text', '');
   const authUserId = useAuthStore((s) => s.authUser?.user_id);
   const {
     detailModal, setDetailModal,
-    recommendBarVisible, setRecommendBarVisible,
-    promptHubOpen,
     siderCollapsed, setSiderCollapsed,
   } = useUIStore(useShallow((s) => ({
     detailModal: s.detailModal, setDetailModal: s.setDetailModal,
-    recommendBarVisible: s.recommendBarVisible, setRecommendBarVisible: s.setRecommendBarVisible,
-    promptHubOpen: s.promptHubOpen,
     siderCollapsed: s.siderCollapsed, setSiderCollapsed: s.setSiderCollapsed,
   })));
   // Subscribe to primitives derived from the current chat only: streaming replies (in this chat
@@ -287,11 +282,6 @@ export function useAppController() {
     return stop;
   }, [isDesktopShell, desktopProvisionMode, bootstrapUserId]);
 
-  const handleCapabilityClick = (capabilityId: string) => {
-    // 知识库已并入「我的空间」的 Tab，首页快捷入口直接落到那个 Tab
-    if (capabilityId === 'knowledge') setPanelSafe('my_space', 'kb');
-  };
-
   // ── Derived header text (for non-chat panels) ──
   const title = panelTitles[panel as string] || brandName;
   const panelSubtitles = pageConfig.navigation.panel_subtitles;
@@ -327,10 +317,6 @@ export function useAppController() {
     title,
     hint,
     chatProjectName,
-    recommendBarVisible,
-    recommendBannerText,
-    handleCapabilityClick,
-    setRecommendBarVisible,
     handleContentRef,
     panel,
     send,
@@ -351,7 +337,6 @@ export function useAppController() {
     overviewProjectId,
     setCatalogPanel,
     toolResultPanel,
-    promptHubOpen,
     isCE,
     automationActiveGroup,
     rightSidebarView,

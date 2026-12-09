@@ -51,7 +51,7 @@ def _hooks(request) -> list:
 
 def _steering(request):
     # A task's Worker: issued tool calls (a long Bash) finish; every update that arrived
-    # meanwhile enters together at the next reasoning boundary (SUPERAGENT_DESIGN §6.2).
+    # meanwhile enters together at the next reasoning boundary.
     from core.chat.steer_hook import SteeringHook
     return SteeringHook(interrupt_tools=False, take_batch=True)
 

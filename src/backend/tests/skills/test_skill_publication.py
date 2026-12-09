@@ -71,7 +71,7 @@ def cloud(tmp_path, monkeypatch):
     import core.db.engine as dbe
     from core.capabilities.skills import config, loader
     from api.routes.v1 import me_capabilities, admin_skills
-    from api.deps import require_admin
+    from api.deps import require_config
 
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "skills"))
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
@@ -108,7 +108,7 @@ def cloud(tmp_path, monkeypatch):
     app.dependency_overrides[me_capabilities.get_current_user] = lambda: SimpleNamespace(
         user_id="alice"
     )
-    app.dependency_overrides[require_admin] = lambda: None
+    app.dependency_overrides[require_config] = lambda: None
     with TestClient(app) as client:
         yield SimpleNamespace(
             client=client, factory=factory, builtin=builtin, storage=tmp_path / "skills"

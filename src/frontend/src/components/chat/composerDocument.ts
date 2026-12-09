@@ -53,5 +53,7 @@ export function restoreComposer(editor: Editor, draft: ComposerDraft) {
   });
 }
 export function sameDocument(a: JSONContent | null, b: JSONContent | null): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Published drafts share the snapshot object, so identity settles the common case
+  // without stringifying the whole document on every render.
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }

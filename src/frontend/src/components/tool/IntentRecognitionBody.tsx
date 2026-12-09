@@ -27,7 +27,7 @@ export function IntentRecognitionBody({ route, input }: IntentRecognitionBodyPro
   const question = intentQuestion(input);
 
   if (!route) {
-    return <div className="jx-tr-empty">{t('没有拿到识别结果')}</div>;
+    return <div className="jx-tr-empty">{t('未获取到识别结果')}</div>;
   }
 
   // source=fallback 是约定的标志；fallback_cause 非空（timeout / parse_error …）同样说明没识别成功

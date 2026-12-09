@@ -153,7 +153,7 @@ import type { ChatItem, ChatMessage } from '../src/types';
 
 // ── 问题五：侧边栏项目名使用浏览器默认按钮字体，与下方对话标题不一致 ──
 {
-  const sidebarCss = readFileSync('src/styles/sidebar.css', 'utf8') + '\n' + readFileSync('src/styles/sidebar-history.css', 'utf8');
+  const sidebarCss = readFileSync('src/styles/sidebar.css', 'utf8');
   const chatCss = readStylesheet('src/styles/chat.css');
   const resolveDeclarations = (selector: string, sources: string[]) => {
     const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -175,12 +175,12 @@ import type { ChatItem, ChatMessage } from '../src/types';
     return declarations;
   };
 
-  const projectToggle = resolveDeclarations('.jx-projectRowToggle', [sidebarCss]);
+  const projectToggle = resolveDeclarations('.jx-projectRow .jx-projectRowToggle', [sidebarCss]);
   const projectName = resolveDeclarations('.jx-projectRowName', [sidebarCss, chatCss]);
   const historyTitle = resolveDeclarations('.jx-historyTitle', [sidebarCss, chatCss]);
 
   assert.equal(
-    projectToggle.get('font-family'),
+    projectToggle.get('font'),
     'inherit',
     '项目行按钮必须继承侧边栏字体族',
   );
@@ -216,17 +216,12 @@ import type { ChatItem, ChatMessage } from '../src/types';
   );
   assert.match(
     chatCss,
-    /\.jx-primaryPane\.is-chatSurface,\s*\.jx-content\.jx-content--chatSurface\s*\{[^}]*background:var\(--color-bg-chat\);/s,
-    '聊天主面板和内容区必须引用同一背景令牌',
+    /\.jx-primaryPane > \.jx-mainRow\{[^}]*background:var\(--color-bg-container\);/s,
+    '对话、首页和底部输入区都在同一张内容卡上，底色只由内容卡给出',
   );
   assert.match(
     chatCss,
-    /\.jx-primaryPane\.is-chatSurface \.jx-chatFooter\s*\{[^}]*background:var\(--color-bg-chat\);/s,
-    '具体对话页的底部输入区也必须与页面底色一致',
-  );
-  assert.match(
-    chatCss,
-    /\.jx-homeInput \.jx-composerPlaceholder\s*\{[^}]*color:var\(--color-text-placeholder\) !important;/s,
+    /\.jx-composerPlaceholder\s*\{[^}]*color:var\(--color-text-placeholder\);/s,
     '首页问题提示必须使用柔和的 placeholder 灰色，不能继承正文黑色',
   );
 }

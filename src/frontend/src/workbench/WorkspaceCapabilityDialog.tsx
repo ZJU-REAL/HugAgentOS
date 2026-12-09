@@ -1,6 +1,8 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Modal} from 'antd';
-import {HostButton,HostField,HostSelect} from './ui';
+import {Check,FileText} from 'lucide-react';
+import {List,Row} from '../components/ui';
+import {HostButton} from './ui';
 import {t} from '../i18n';
 import type {HostConfirm,HostPrompt} from './capabilityHost';
 interface Pending {prompt:HostPrompt;resolve:(id:string)=>void;reject:(error:Error)=>void;clear:()=>void}
@@ -24,18 +26,13 @@ export function useWorkspaceConfirmation(){
   if(p.prompt.kind==='file'&&!selection)return;
   active.current=null;p.clear();setPending(null);p.resolve(selection);
  };
- const dialog=pending?<Modal open title={t(TITLES[pending.prompt.kind])} footer={null} onCancel={cancel}>
-  <div className="jx-hostDialog">
-   <p>{pending.prompt.detail}</p>
-   {pending.prompt.files && <HostField label={t('文件')}><HostSelect value={selection} onChange={e=>setSelection(e.target.value)}>
-    <option value="">{t('请选择文件')}</option>
-    {pending.prompt.files.map(f=><option key={f.fileId} value={f.fileId}>{f.name}</option>)}
-   </HostSelect></HostField>}
-   <div className="jx-hostDialog-actions">
-    <HostButton onClick={cancel}>{t('取消')}</HostButton>
-    <HostButton tone="primary" onClick={allow} disabled={pending.prompt.kind==='file'&&!selection}>{t('允许')}</HostButton>
-   </div>
-  </div>
+ const dialog=pending?<Modal open centered width={400} title={t(TITLES[pending.prompt.kind])} onCancel={cancel} footer={<>
+  <HostButton tone="text" onClick={cancel}>{t('取消')}</HostButton>
+  <HostButton tone="primary" onClick={allow} disabled={pending.prompt.kind==='file'&&!selection}>{t('允许')}</HostButton>
+ </>}>
+  <p>{pending.prompt.detail}</p>
+  {pending.prompt.files&&<div role="listbox" aria-label={t('文件')}><List>{pending.prompt.files.map(file=><Row key={file.fileId} icon={<FileText/>}
+   title={file.name} selected={selection===file.fileId} end={selection===file.fileId&&<Check/>} onClick={()=>setSelection(file.fileId)}/>)}</List></div>}
  </Modal>:null;
  return {confirm,dialog};
 }

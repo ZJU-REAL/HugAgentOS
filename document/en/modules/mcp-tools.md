@@ -345,7 +345,7 @@ Implementation reuses the same `admin_mcp_servers` table: `owner_user_id` = curr
 
 ## MCP marketplace
 
-System marketplace governance lives at **`/config → MCP Tools`**. Matching Skill Management, the MCP server toolbar exposes two modal actions—MCP Marketplace and Listing Reviews—without another nested management tab; `/admin` has no duplicate entry. It lists and globally installs entries, reviews submissions, manages visibility, revalidates remote tools, suspends unsafe listings, and removes entries. It uses `CONFIG_TOKEN` or `can_system_config`.
+System marketplace governance lives at **`/config → MCP Tools`**. Matching Skill Management, the MCP server toolbar exposes two modal actions—MCP Marketplace and Listing Reviews—without another nested management tab. It lists and globally installs entries, reviews submissions, manages visibility, revalidates remote tools, suspends unsafe listings, and removes entries. It uses `CONFIG_TOKEN` or `can_system_config`.
 
 The capability center's MCP marketplace uses the same listing-visibility model as the skill, sub-agent, and plugin marketplaces, including public listings and grants to selected users, teams, or roles. A marketplace listing stores only a **credential-free, reviewed version snapshot**. An administrator-published listing may retain administrator-managed credentials on its source `admin_mcp_servers` row; during installation the backend copies them into the user's private instance under encryption, without putting credential values in marketplace tables or frontend responses:
 

@@ -187,8 +187,8 @@ CE routes live under `api/routes/v1/`; physically split commercial routes live u
 | Content and files | `content.py`, `file_upload.py`, `file_parse.py`, `artifacts.py`, `myspace_folders.py`, `kb.py` (+ `kb_models.py`, Pydantic models only), `projects.py` |
 | Capabilities and config | `catalog.py`, `models.py`, `config.py`, `marketplace.py`, `me_capabilities.py` (self-service capability center), `agents.py`, `plans.py`, `automations.py`, `meta.py` (edition / feature probe, unauthenticated) |
 | Users and auth | `users.py`, `me.py`, `api_keys.py`, `mock_sso.py` (dev) |
-| Content console (Enterprise Edition, EE; backend of `/admin`) | `admin_skills.py`, `admin_prompts.py`, `admin_kb.py`, `admin_agents.py`, `admin_mcp_servers.py`, `admin_marketplace.py`, `admin_skill_drafts.py`, `admin_sandbox.py`, `admin_logs.py`, `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py` |
-| System console (Enterprise Edition, EE; backend of `/config`) | `config_users.py`, `config_teams.py`, `config_invites.py`, `config_security.py`, `config_verify.py`, `config_license.py`, `service_configs.py` |
+| Console content management (Enterprise Edition, EE; backend of `/config`) | `admin_skills.py`, `admin_prompts.py`, `admin_kb.py`, `admin_agents.py`, `admin_mcp_servers.py`, `admin_marketplace.py`, `admin_skill_drafts.py`, `admin_sandbox.py`, `admin_logs.py`, `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py` |
+| Console system configuration (Enterprise Edition, EE; backend of `/config`) | `config_users.py`, `config_teams.py`, `config_invites.py`, `config_security.py`, `config_verify.py`, `config_license.py`, `service_configs.py` |
 | Other Enterprise Edition (EE) | `auth.py` (SSO ticket exchange), `audit.py`, `team_files.py`, `data_sources.py`, `db_metadata.py`, `gateway_admin.py`, `gateway_anthropic.py` |
 
 ## extensions/mcp_servers/ and sidecars

@@ -23,3 +23,10 @@ export function moduleNavigation(config: Partial<LayoutNavigation> | null | unde
 export function secondaryModule(panel: PanelKey, more: readonly ModuleEntry[]) {
   return more.some(entry => entry.meta.targetPanel === panel);
 }
+
+const OWN_PAGES: readonly PanelKey[] = ['my_space', 'automation', 'ability_center', 'settings'];
+
+/** Modules with pages of their own list them; the others in 「更多」 list their siblings. */
+export const hasModulePages = (panel: PanelKey, more: readonly ModuleEntry[]) =>
+  OWN_PAGES.includes(panel) || secondaryModule(panel, more);
+export const listsSiblings = (panel: PanelKey) => !OWN_PAGES.includes(panel);

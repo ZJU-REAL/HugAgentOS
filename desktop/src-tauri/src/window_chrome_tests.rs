@@ -19,10 +19,11 @@ fn windows_titlebar_has_compact_localized_menus_without_a_context_tab() {
     assert!(TB_JS.contains("new_window:'New Window'"));
     assert!(TB_JS.contains("event.shiftKey?'new_window':'new_chat'"));
     let block = titlebar_block(TB_OFFSET_SPA);
+    // The logo, sidebar, back/forward and search live in the app's own title row below.
     assert!(!block.contains("tb-logo"));
     assert!(!block.contains(brand::LOGIN_LOGO_URL));
-    assert!(!block.contains("tb-name"));
     assert!(!block.contains(&format!(">{}<", brand::NAME)));
+    assert!(!block.contains("history.back()"));
     for label in [">文件<", ">编辑<", ">视图<", ">帮助<"] {
         assert!(block.contains(label));
     }
@@ -47,66 +48,81 @@ fn windows_titlebar_has_compact_localized_menus_without_a_context_tab() {
         assert!(block.contains(&format!("data-edit=\"{edit_action}\"")));
     }
     assert_eq!(TB_MENU.matches("class=\"tb-menuGroup\"").count(), 4);
-    assert!(!block.contains("data-nav=\"back\""));
-    assert!(!block.contains("data-nav=\"forward\""));
-    assert!(!block.contains("history.back()"));
-    assert!(!block.contains("history.forward()"));
     assert!(block.contains("aria-haspopup=\"menu\""));
     assert!(block.contains("aria-expanded=\"false\""));
     assert!(block.contains("role=\"menuitem\""));
-    assert!(block.contains("ResizeObserver"));
     assert!(block.contains("event.ctrlKey&&!event.altKey&&key==='n'"));
     assert!(block.contains("event.key==='F11'"));
     assert!(block.contains("event.key==='ArrowDown'"));
-    assert!(block.contains("inset:0 0 auto 0"));
+    // One 32px row: menus on the left, window buttons on the right; no sidebar-width tracking.
+    assert!(block.contains("inset:0 0 auto 0;height:var(--hugagent-desktop-titlebar-height,32px)"));
+    assert!(block.contains("--hugagent-desktop-titlebar-height:32px"));
+    assert!(!block.contains("class=\"tb-sidebarZone\""));
+    assert!(!block.contains("ResizeObserver"));
+    assert!(!block.contains("subtree:true"));
     assert!(block.contains("background-color:var(--module-rail-bg,var(--color-bg-layout))"));
-    assert!(block.contains("class=\"tb-sidebarZone\""));
-    assert!(block.contains("class=\"tb-mainChrome\""));
-    assert!(!block.contains("class=\"tb-currentTab\""));
-    assert!(!block.contains("class=\"tb-tabText\""));
-    assert!(!block.contains(".jx-historyItem.active .jx-historyTitle"));
-    assert!(!block.contains("resolveTabLabel"));
     assert!(block.contains("body{box-sizing:border-box!important;padding-top:0!important}"));
     assert!(block.contains("padding-top:var(--hugagent-desktop-titlebar-height)"));
-    assert!(block.contains(".jx-moduleRail"));
     assert!(block.contains("background-attachment:fixed"));
-    assert!(!block.contains("sampleBg("));
-    assert!(!block.contains("--hugagent-desktop-main-chrome"));
-    assert!(block.contains("font-family:inherit;font-size:12px;line-height:1;"));
     assert!(!block.contains("border-bottom:1px"));
-    assert!(block.find("tb-sidebarZone") < block.find("<nav class=\"tb-menu\""));
+    // Dropdowns follow the app's menus: grey hover, not the brand blue.
+    assert!(block.contains(".tb-item:hover,#hugagent-titlebar .tb-item:focus-visible{background:var(--color-fill-hover)"));
+    assert!(!block.contains("--color-primary-light"));
+    assert!(block.find("<nav class=\"tb-menu\"") < block.find("class=\"tb-controls\""));
     assert!(block.contains("data-win=\"minimize\""));
     assert!(block.contains("data-win=\"close\""));
 }
 
 #[test]
-fn mac_titlebar_is_a_compact_drag_region_without_duplicate_actions() {
+fn mac_titlebar_steps_aside_for_the_apps_title_row() {
     let block = mac_titlebar_block(MAC_OFFSET_SPA);
     assert!(block.contains("hugagent-mac-titlebar"));
-    assert!(block.contains("height:28px"));
-    assert!(block.contains("background-color:var(--module-rail-bg,var(--color-bg-layout))"));
-    assert!(!block.contains("border-bottom"));
-    assert!(!block.contains("backdrop-filter"));
-    assert!(!block.contains("data-act="));
-    assert!(!block.contains("mac-toolButton"));
-    assert!(!block.contains("data-win=\"minimize\""));
-    assert!(!block.contains("data-win=\"close\""));
-    assert!(!block.contains("tb-menuLabel"));
-    assert!(block.contains("background-attachment:fixed"));
-    // The sidebar supplies the background; only its controls need an inset.
-    assert!(!block.contains("linear-gradient(90deg"));
-    assert!(block.contains("padding-top:0!important"));
-    assert!(!block.contains("width:88px"));
-    assert!(!block.contains("width:368px"));
-    assert!(block.contains("flex:0 0 64px"));
     assert!(block.contains("dataset.desktopPlatform='macos'"));
-    assert!(block.contains("if(event.button!==0||!isDragSurface(event))return"));
-    assert!(!block.contains("ResizeObserver"));
+    // Older SPAs get the 28px drag strip; one that draws its own row marks <html> and gets none.
+    assert!(block.contains(":root{--hugagent-desktop-titlebar-height:28px}"));
+    assert!(block.contains(":root[data-desktop-titlebar]{--hugagent-desktop-titlebar-height:0px}"));
+    assert!(block.contains(":root[data-desktop-titlebar] #hugagent-mac-titlebar{display:none}"));
+    assert!(block.contains("height:var(--hugagent-desktop-titlebar-height)"));
+    assert!(block.contains("background-color:var(--module-rail-bg,var(--color-bg-layout))"));
+    assert!(!block.contains("data-act="));
+    assert!(!block.contains("data-win=\"minimize\""));
+    assert!(!block.contains("tb-menuLabel"));
+    // Shell pages keep a full-width 40px title row for the traffic lights.
+    assert!(mac_titlebar_block(MAC_OFFSET_PAGE).contains("padding-top:40px!important"));
+}
+
+#[test]
+fn both_platforms_drag_from_the_title_row_but_not_its_controls() {
+    for block in [
+        titlebar_block(TB_OFFSET_SPA),
+        mac_titlebar_block(MAC_OFFSET_SPA),
+    ] {
+        assert!(block.contains(DRAG_JS));
+    }
+    for surface in [
+        ".jx-desktopTitlebar",
+        ".jx-chatTopbar",
+        ".jx-frameTop",
+        "#hugagent-titlebar",
+        "#hugagent-mac-titlebar",
+    ] {
+        assert!(
+            DRAG_JS.contains(surface),
+            "{surface} should drag the window"
+        );
+    }
+    for control in ["button", "input", "[role=menuitem]", ".tb-drop"] {
+        assert!(DRAG_JS.contains(control), "{control} must not start a drag");
+    }
+    assert!(DRAG_JS.contains("action=drag"));
+    assert!(DRAG_JS.contains("action=toggle-maximize"));
+    assert!(DRAG_JS.contains("quickask"));
 }
 
 #[test]
 fn injected_shell_styles_carry_no_hardcoded_colors() {
     for css in [
+        OVERLAY_OFFSET,
         MAC_OFFSET_SPA,
         MAC_OFFSET_PAGE,
         TB_OFFSET_SPA,
@@ -149,8 +165,6 @@ fn desktop_titlebar_offsets_fixed_feedback_overlays() {
             ".ant-notification-top,.ant-notification-topLeft,.ant-notification-topRight"
         ));
     }
-    assert!(titlebar_block(TB_OFFSET_SPA).contains("--hugagent-desktop-titlebar-height:34px"));
-    assert!(mac_titlebar_block(MAC_OFFSET_SPA).contains("--hugagent-desktop-titlebar-height:28px"));
 }
 
 #[test]

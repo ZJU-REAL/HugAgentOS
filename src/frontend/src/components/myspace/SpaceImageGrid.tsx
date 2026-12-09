@@ -1,43 +1,69 @@
-import { useEffect, useState } from 'react';
-import { Dropdown } from 'antd';
-import { DownloadOutlined, MoreOutlined } from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import type { MenuProps } from 'antd';
+import { Download } from 'lucide-react';
 import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../api';
-import type { ResourceItem } from '../../types';
 import { t } from '../../i18n';
+import { IconButton, MoreMenu } from '../ui';
+import { spaceQuery, type SpaceEntry } from './spaceFilesApi';
 
-function Thumbnail({ item }: { item: ResourceItem }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    const controller = new AbortController();
-    let objectUrl = '';
-    void authFetch(getApiUrl() + item.download_url, {
-      signal: controller.signal, headers: { [LOCAL_TARGET_HEADER]: 'cloud' },
-    }).then(async response => {
-      if (!response.ok) throw new Error(String(response.status));
-      const blob = await response.blob();
-      if (!controller.signal.aborted) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); }
-    }).catch(() => { if (!controller.signal.aborted) setUrl(''); });
-    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [item.download_url]);
-  return <div className="jx-mySpace-imgCell">{url ? <img className="jx-mySpace-imgThumb loaded" src={url} alt={item.name} />
-    : <span className="jx-mySpace-imgPlaceholder">{item.name}</span>}</div>;
+const vectorImage = (name: string) => /\.svgz?$/i.test(name);
+
+/** Fetch `url` with the session and return an object URL; null when the server has no such route. */
+async function fetchImage(url: string, signal: AbortSignal): Promise<string | null> {
+  const response = await authFetch(url, { signal, headers: { [LOCAL_TARGET_HEADER]: 'cloud' } });
+  if (response.status === 404 || response.status === 405) return null;
+  if (!response.ok) throw new Error(String(response.status));
+  return URL.createObjectURL(await response.blob());
 }
 
-export function SpaceImageGrid({ items, onPreview, onDownload, onRename, onDelete }: {
-  items: ResourceItem[]; onPreview: (item: ResourceItem) => void; onDownload: (item: ResourceItem) => void; onRename?: (item: ResourceItem) => void; onDelete?: (item: ResourceItem) => void;
+/**
+ * A server-side thumbnail (a few KB) instead of the full original, requested only once the
+ * tile scrolls near the viewport. The URL carries the file version, so the browser cache can
+ * reuse it until the file changes. Vector images, and backends without thumbnails, fall back
+ * to the original file.
+ */
+function Thumbnail({ space, entry }: { space: string; entry: SpaceEntry }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const node = ref.current;
+    if (visible || !node) return;
+    const observer = new IntersectionObserver(items => { if (items.some(item => item.isIntersecting)) setVisible(true); }, { rootMargin: '200px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    let objectUrl = '';
+    const query = spaceQuery(space, entry.path);
+    const original = `${getApiUrl()}/v1/myspace/content?${query}`;
+    const width = window.devicePixelRatio > 1.5 ? 480 : 320;
+    const version = encodeURIComponent(entry.etag || entry.version || entry.modified_at || '');
+    const load = async () => {
+      if (!vectorImage(entry.name)) objectUrl = await fetchImage(`${getApiUrl()}/v1/myspace/content/thumbnail?${query}&w=${width}&v=${version}`, controller.signal) || '';
+      if (!objectUrl) objectUrl = await fetchImage(original, controller.signal) || '';
+      if (controller.signal.aborted) URL.revokeObjectURL(objectUrl); else setUrl(objectUrl);
+    };
+    load().catch(() => { if (!controller.signal.aborted) setUrl(''); });
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [visible, space, entry.path, entry.name, entry.etag, entry.version, entry.modified_at]);
+  return url ? <img src={url} alt={entry.name} decoding="async" /> : <span ref={ref} className="jx-spaceImageBlank" />;
+}
+
+export function SpaceImageGrid({ space, entries, menu, onOpen, onDownload }: {
+  space: string; entries: SpaceEntry[]; menu: (entry: SpaceEntry) => MenuProps['items'];
+  onOpen: (entry: SpaceEntry) => void; onDownload: (entry: SpaceEntry) => void;
 }) {
-  return <div className="jx-mySpace-imgGrid">{items.map(item => <div key={item.id} className="jx-mySpace-imgItem"
-    role="button" tabIndex={0} aria-label={item.name} onClick={() => onPreview(item)}
-    onKeyDown={event => { if (event.key === 'Enter') onPreview(item); }}>
-    <Thumbnail item={item} />
-    <div className="jx-mySpace-imgOverlay"><button className="jx-mySpace-actionBtn" title={t('下载')}
-      onClick={event => { event.stopPropagation(); onDownload(item); }}><DownloadOutlined /></button>
-      {(onRename || onDelete) && <Dropdown trigger={['click']} menu={{ items: [
-        ...(onRename ? [{ key: 'rename', label: t('重命名'), onClick: () => onRename(item) }] : []),
-        ...(onDelete ? [{ key: 'delete', label: t('删除'), danger: true, onClick: () => onDelete(item) }] : []),
-      ], onClick: ({ domEvent }) => domEvent.stopPropagation() }}>
-        <button className="jx-mySpace-actionBtn" title={t('更多操作')} onClick={event => event.stopPropagation()}><MoreOutlined /></button>
-      </Dropdown>}
-    </div>
-  </div>)}</div>;
+  return <div className="jx-spaceImages">{entries.map(entry => <figure key={entry.path} className="jx-revealHost" role="button" tabIndex={0} aria-label={entry.name}
+    onClick={() => onOpen(entry)} onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(entry); }}>
+    <Thumbnail space={space} entry={entry} />
+    <figcaption>{entry.name}</figcaption>
+    {/* layout-ok: two icon buttons over one picture */}
+    <span className="jx-spaceImageActions jx-reveal" onClick={event => event.stopPropagation()}>
+      <IconButton label={t('下载')} icon={<Download />} onClick={() => onDownload(entry)} />
+      <MoreMenu items={menu(entry)} />
+    </span>
+  </figure>)}</div>;
 }

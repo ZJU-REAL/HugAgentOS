@@ -97,7 +97,7 @@ export async function reloadDirectory() {
   useDirectory.setState({userId:current.userId,contextId:current.id,identity:identityKey(),revision:JSON.stringify(sources.map(source=>snapshots[source]?.revision)),items,policy,loading:false,
     error:errors.length===sources.length?'应用目录加载失败':'',sourceErrors:errors});
   failures=errors.length?failures+1:0;
-  clearTimeout(timer);if(consumers)timer=setTimeout(()=>void reloadDirectory(),directoryPollDelay(failures));
+  clearTimeout(timer);if(consumers)timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));
   if(!events && !errors.length){
    const watcher=new AbortController();events=watcher;
    void Promise.allSettled(sources.map(async source=>{
@@ -108,6 +108,11 @@ export async function reloadDirectory() {
     }
    })).finally(()=>{if(events===watcher)events=undefined;});
   }
+}
+// A hidden tab skips the periodic reload; focusing it again reloads at once (the focus listener).
+function reloadWhenVisible(){
+  if(typeof document!=='undefined'&&document.visibilityState==='hidden'){timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));return;}
+  void reloadDirectory();
 }
 export function useApplicationDirectory() {
   const userId = useAuthStore(s => s.authUser?.user_id);

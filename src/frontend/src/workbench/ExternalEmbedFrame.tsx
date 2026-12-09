@@ -2,7 +2,10 @@ import {useEffect, useRef, useState} from 'react';
 import {t} from '../i18n';
 import {openExternalApplication} from './openExternal';
 import {externalCarrierDocument, externalPermissionsPolicy, type ExternalEmbedLaunch} from './externalEmbed';
-import {HostButton, HostNotice} from './ui';
+import {ExternalLink, RefreshCw, X} from 'lucide-react';
+import {FrameTop, IconButton} from '../components/ui';
+import {navigateTo, pathForPanel} from '../routing/navigation';
+import {HostNotice} from './ui';
 import './workspace.css';
 
 const STATUS = {
@@ -12,8 +15,8 @@ const STATUS = {
   invalid: {tone: 'error', text: '应用嵌入配置无效'},
 } as const;
 
-function ExternalEmbedCarrier({launch, onRetry}: {
-  launch: ExternalEmbedLaunch; onRetry: () => void;
+function ExternalEmbedCarrier({launch, title, onRetry}: {
+  launch: ExternalEmbedLaunch; title?: string; onRetry: () => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [document, setDocument] = useState('');
@@ -68,11 +71,12 @@ function ExternalEmbedCarrier({launch, onRetry}: {
   const current = STATUS[status];
   // The status line is always present (role=status), only its tone changes.
   return <section aria-label={t('外部嵌入工作区')} className="jx-workspaceEmbed">
-    <div className="jx-workspaceEmbed-bar">
+    <FrameTop title={title}>
       <span role="status" className={'jx-workspaceEmbed-status jx-workspaceEmbed-status--' + current.tone}>{t(current.text)}</span>
-      <HostButton size="small" onClick={() => void browser()}>{t('在浏览器中打开')}</HostButton>
-      <HostButton size="small" tone="text" onClick={onRetry}>{t('重试')}</HostButton>
-    </div>
+      <IconButton label={t('重试')} icon={<RefreshCw />} onClick={onRetry} />
+      <IconButton label={t('在浏览器中打开')} icon={<ExternalLink />} onClick={() => void browser()} />
+      <IconButton label={t('关闭')} icon={<X />} onClick={() => navigateTo(pathForPanel('app_center'))} />
+    </FrameTop>
     {error && <HostNotice tone="error">{t(error)}</HostNotice>}
     {document && <iframe ref={frame} srcDoc={document} onLoad={attach} className="jx-workspaceEmbed-frame"
       title={t('外部页面承载器')} sandbox={'allow-scripts allow-same-origin' + (launch.embedding.allowForms ? ' allow-forms' : '')}
@@ -80,7 +84,7 @@ function ExternalEmbedCarrier({launch, onRetry}: {
   </section>;
 }
 
-export function ExternalEmbedFrame(props: {launch:ExternalEmbedLaunch; onRetry:() => void}) {
+export function ExternalEmbedFrame(props: {launch:ExternalEmbedLaunch; title?:string; onRetry:() => void}) {
   // A new launch cannot keep an old iframe or its private message port.
   return <ExternalEmbedCarrier key={JSON.stringify([
     props.launch.applicationKey, props.launch.revision, props.launch.target, props.launch.embedding,

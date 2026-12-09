@@ -52,7 +52,8 @@ export function useActivity() {
   useEffect(() => {
     if (consumers++ === 0) {
       reloadActivity(); window.addEventListener('focus', reloadActivity);
-      timer = setInterval(reloadActivity, 15000);
+      // A hidden tab skips its polls; focusing it again refreshes at once.
+      timer = setInterval(() => { if (document.visibilityState !== 'hidden') reloadActivity(); }, 15000);
     } else if (owner !== identityKey()) reloadActivity();
     return () => {
       if (--consumers === 0) {

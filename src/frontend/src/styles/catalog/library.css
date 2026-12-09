@@ -1,0 +1,190 @@
+/* 智能体、技能、连接器、插件共用：左边清单，右边详情（components/catalog/library）。 */
+.jx-lib{container:library / inline-size;display:flex;width:100%;height:100%;min-height:0;color:var(--color-text);}
+.jx-libList{box-sizing:border-box;display:flex;flex:0 0 328px;flex-direction:column;gap:12px;min-width:0;min-height:0;padding:20px 8px 0 12px;border-right:1px solid var(--color-border);}
+.jx-libHead{display:flex;align-items:center;gap:4px;min-height:30px;padding:0 4px 0 10px;}
+.jx-libHead>h1{flex:1;min-width:0;margin:0;overflow:hidden;font-size:16px;line-height:24px;font-weight:500;text-overflow:ellipsis;white-space:nowrap;}
+.jx-libHead:has(.jx-pageSearch)>h1{display:none;}
+.jx-libHead .jx-pageSearch.ant-input-affix-wrapper{flex:1;width:auto;min-width:0;}
+.jx-libHead .ant-btn-sm:not(.ant-btn-circle){padding:0 10px 0 8px;gap:4px;}
+.jx-libTabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-left:6px;}
+.jx-libTabs>.ant-select{margin-left:auto;margin-right:4px;}
+.jx-libRows{display:flex;flex:1;flex-direction:column;gap:1px;min-height:0;padding-bottom:20px;overflow:hidden auto;}
+.jx-libRows>.jx-ask{margin:4px 4px 8px;}
+.jx-libGroup{box-sizing:border-box;display:flex;flex:none;align-items:center;gap:6px;width:100%;height:30px;margin:0;padding:6px 10px 0;border:0;background:none;color:var(--color-text-tertiary);font:inherit;font-size:13px;line-height:20px;font-weight:400;text-align:left;}
+button.jx-libGroup{cursor:pointer;}
+.jx-libGroup>svg{width:14px;height:14px;}
+.jx-lib .jx-libRows>.jx-row{flex:none;gap:10px;min-height:34px;padding:0 4px 0 10px;border-radius:8px;}
+.jx-lib .jx-libRows .jx-rowTitle{flex:0 1 auto;}
+.jx-lib .jx-libRows .jx-rowDetail{flex:0 100 auto;font-size:13px;}
+.jx-lib .jx-libRows .jx-rowActions{margin-left:auto;}
+.jx-lib .jx-libRows .jx-rowIcon{align-items:center;gap:10px;min-width:20px;justify-content:center;}
+.jx-lib .jx-libRows .jx-capTile svg.lucide{width:13px;height:13px;}
+.jx-lib .jx-libRows .jx-rowIcon svg.lucide{width:18px;height:18px;}
+.jx-lib .lucide-ellipsis-vertical{transform:rotate(90deg);}
+
+.jx-libDetail{display:flex;flex:1;min-width:0;min-height:0;}
+.jx-libPane{box-sizing:border-box;display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;}
+.jx-libBody{box-sizing:border-box;display:flex;flex:1;flex-direction:column;gap:20px;min-height:0;padding:20px 40px 24px;overflow:hidden auto;}
+.jx-libBody>*{flex:none;box-sizing:border-box;width:100%;max-width:600px;}
+.jx-libPane.is-wide .jx-libBody>*{max-width:720px;}
+.jx-libTitle{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:30px;}
+.jx-libTitle>h1{flex:0 1 auto;min-width:0;margin:0 8px 0 0;overflow:hidden;font-size:20px;line-height:28px;font-weight:500;text-overflow:ellipsis;white-space:nowrap;}
+.jx-libIcon{display:inline-flex;flex:none;align-items:center;margin-right:4px;}
+.jx-libIcon>svg.lucide{width:24px;height:24px;}
+.jx-libIcon .jx-capTile svg.lucide{width:18px;height:18px;}
+.jx-libClose{display:none;}
+.jx-libFoot{padding:0 40px 16px;}
+.jx-libFoot>*{max-width:600px;}
+.jx-libFacts{display:flex;flex-direction:column;gap:8px;margin:0;}
+.jx-libFacts>div{display:flex;align-items:flex-start;gap:12px;}
+.jx-libFacts dt{flex:none;width:88px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-libFacts dd{flex:1;min-width:0;margin:0;overflow-wrap:anywhere;}
+
+.jx-libSkeleton i{display:block;height:8px;border-radius:4px;background:var(--color-fill-hover);}
+.jx-libRows>.jx-libSkeleton>div{display:flex;align-items:center;gap:12px;height:35px;padding:0 10px;}
+.jx-libRows>.jx-libSkeleton i:first-child{width:18px;height:18px;border-radius:5px;}
+.jx-libBody.jx-libSkeleton>i:first-child{height:20px;}
+
+/* 窄屏一次只显示一边 */
+@container library (max-width:720px){
+  .jx-libList{flex:1;padding:16px 8px 0;border-right:0;}
+  .jx-lib:not(.is-detail) .jx-libDetail,.jx-lib.is-detail .jx-libList{display:none;}
+  .jx-libBody{padding:16px 16px 24px;}
+  .jx-libFoot{padding:0 16px 12px;}
+  .jx-libClose{display:inline-flex;}
+  .jx-lib .jx-libRows>.jx-row{min-height:44px;}
+  .jx-lib .jx-libRows>.jx-row.is-on{background:none;}
+}
+
+/* 详情里的内容 */
+.jx-libSection{display:flex;flex-direction:column;gap:8px;}
+.jx-libSection>h2{margin:0;font-size:14px;line-height:20px;font-weight:500;}
+.jx-lib .jx-libProse{font-size:14px;line-height:24px;color:var(--color-text);background:none;}
+.jx-lib .jx-libProse :is(h1,h2,h3,h4){margin:20px 0 8px;padding:0;border:0;font-size:14px;line-height:20px;font-weight:500;}
+.jx-lib .jx-libProse>:first-child{margin-top:0;}
+.jx-lib .jx-libProse>:last-child{margin-bottom:0;}
+.jx-libTools{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.jx-libTools>div{width:100%;}
+.jx-libTool{display:flex;gap:12px;width:100%;padding:2px 0;border:0;background:none;color:inherit;font:inherit;line-height:20px;text-align:left;cursor:pointer;}
+.jx-libTool>span{flex:none;width:168px;overflow-wrap:anywhere;}
+.jx-libTools small{flex:1;min-width:0;overflow:hidden;font-size:14px;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
+.jx-libTools .is-open small{white-space:normal;}
+.jx-libTool:hover small{color:var(--color-text);}
+.jx-libTools dl{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px 12px;}
+.jx-libTools dl>div{display:flex;gap:12px;}
+.jx-libTools dt{flex:none;width:156px;font-weight:400;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-libTools dd{margin:0;min-width:0;overflow-wrap:anywhere;}
+.jx-libTools>.ant-btn{margin-left:-7px;color:var(--color-text-tertiary);}
+
+/* 表单：两列，长字段占满一行 */
+.jx-libForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;}
+.jx-libForm>.is-full{grid-column:1 / -1;}
+.jx-libForm .ant-form-item{margin:0;}
+.jx-libForm .ant-form-item-label{padding:0 0 4px;}
+.jx-libForm .ant-form-item-label>label{height:auto;font-size:13px;line-height:20px;color:var(--color-text-secondary);}
+.jx-libForm .ant-form-item-label>label::before{display:none !important;}
+
+.jx-capIcon{display:inline-flex;flex:none;align-items:center;justify-content:center;box-sizing:border-box;object-fit:contain;color:inherit;}
+.jx-capTile{background:color-mix(in srgb,var(--jx-cap-accent) 13%,transparent);color:var(--jx-cap-accent);}
+:root[data-theme='dark'] .jx-capTile{background:color-mix(in srgb,var(--jx-cap-accent) 26%,transparent);color:color-mix(in srgb,var(--jx-cap-accent) 45%,#fff);}
+.jx-capText{line-height:1;}
+.jx-libRows .jx-capIcon{width:20px !important;height:20px !important;}
+.jx-libIcon .jx-capIcon{width:28px !important;height:28px !important;border-radius:7px !important;}
+
+.jx-libDialog .ant-modal-container{padding:0;overflow:hidden;}
+.jx-libDialog .ant-modal-body{height:min(680px,calc(100dvh - 96px));}
+.jx-libDialog .jx-libTitle{padding-right:28px;}
+@container library (max-width:720px){
+  .jx-libDialog .jx-libHead{padding-right:36px;}
+  .jx-libTool>span{width:120px;}
+}
+
+.jx-libSteps{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none;color:var(--color-text-tertiary);}
+.jx-libSteps>li{display:flex;align-items:center;gap:8px;}
+.jx-libSteps>li.is-on{color:var(--color-text);}
+
+/* 详情底部的输入框 */
+.jx-libComposer{padding:4px;border:1px solid var(--color-border);border-radius:24px;background:var(--color-bg-layout);}
+.jx-libComposer>div{cursor:text;display:flex;flex-direction:column;gap:12px;padding:14px 8px 8px 14px;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);}
+.jx-libComposer textarea.ant-input{padding:0 6px 0 0;line-height:20px;}
+.jx-libComposer footer{display:flex;justify-content:space-between;margin-left:-6px;}
+.jx-libSend.ant-btn.ant-btn{background:var(--color-fill-hover);}
+.jx-libSend.is-ready.ant-btn.ant-btn:not(:disabled){background:var(--color-text);color:var(--color-bg-container);}
+.jx-libError{color:var(--color-error-text);}
+.jx-libNone{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px 4px 10px;}
+
+/* 编辑 */
+.jx-libTitle>.jx-libName.ant-input{flex:0 1 260px;min-width:120px;margin-right:8px;}
+.jx-lib [hidden]{display:none;}
+.jx-libMore.ant-btn{margin-left:-7px;}
+.jx-skillFiles{display:grid;grid-template-columns:216px minmax(0,1fr);gap:16px;min-height:420px;}
+.jx-skillFiles>div:first-child{display:flex;flex-direction:column;gap:1px;}
+.jx-skillFiles .jx-row{flex:none;min-height:34px;padding:0 4px 0 10px;border-radius:8px;}
+.jx-skillFiles>textarea.ant-input{height:100%;min-height:420px;padding:14px 16px;border-radius:12px;font-family:var(--font-family-code,monospace);font-size:13px;line-height:20px;resize:none;}
+.jx-skillFiles>p{color:var(--color-text-tertiary);}
+
+/* 提交本机修改 */
+.jx-change{display:flex;flex-direction:column;gap:8px;}
+.jx-change>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;}
+.jx-changePath{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;overflow-wrap:anywhere;cursor:pointer;}
+.jx-changeSides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;}
+.jx-changeSides>div{min-width:0;}
+.jx-changeSides pre{max-height:220px;margin:4px 0 0;padding:10px 12px;overflow:auto;border-radius:12px;background:var(--color-fill-hover);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;}
+@container library (max-width:720px){.jx-skillFiles{grid-template-columns:minmax(0,1fr);}}
+.jx-libTitle>.jx-libCategory.ant-input{flex:0 1 110px;min-width:80px;margin-right:8px;}
+.jx-libMuted{color:var(--color-text-tertiary);}
+.jx-libLine{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-pluginParts>h2{margin:0;padding-bottom:10px;border-bottom:1px solid var(--color-border);font-size:14px;line-height:20px;font-weight:500;}
+.jx-pluginParts>ul{margin:0;padding:0;list-style:none;}
+.jx-pluginParts li{display:flex;align-items:center;gap:12px;min-height:52px;border-bottom:1px solid var(--color-border);}
+.jx-pluginPart{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:10px 0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;}
+.jx-pluginPart>strong{font-weight:400;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-pluginPart>span{font-size:13px;line-height:18px;color:var(--color-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-pluginPartOpen{flex:none;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;padding:0;border:0;border-radius:6px;background:none;color:var(--color-text-tertiary);cursor:pointer;}
+.jx-pluginPartOpen:hover{background:var(--color-fill-hover);color:var(--color-text);}
+.jx-pluginPartOpen svg{width:16px;height:16px;}
+.jx-libLinks{display:flex;flex-direction:column;align-items:flex-start;gap:4px;}
+.jx-libLink{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:2px 0;border:0;background:none;color:inherit;font:inherit;line-height:20px;text-align:left;cursor:pointer;}
+.jx-libLinks small{font-size:13px;color:var(--color-text-tertiary);}
+.jx-libLinks svg{width:14px;height:14px;color:var(--color-text-tertiary);}
+.jx-libLink:hover svg{color:var(--color-text);}
+.jx-libCode{max-height:340px;margin:0;padding:14px 16px;overflow:auto;border-radius:12px;background:var(--color-fill-hover);font-size:13px;line-height:20px;white-space:pre;}
+
+/* 智能体：能用什么 */
+.jx-abilityChips{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:28px;}
+.jx-abilityChips .ant-tag{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:0;padding:2px 8px;border-radius:8px;font-size:14px;line-height:22px;color:var(--color-text) !important;}
+.jx-abilityPicker{display:flex;flex-direction:column;gap:10px;width:300px;max-width:84vw;}
+.jx-abilityPicker>div:not(.ant-segmented){display:flex;flex-direction:column;max-height:280px;overflow:hidden auto;}
+.jx-abilityPicker>.ant-segmented{align-self:flex-start;}
+.jx-abilityPicker .ant-checkbox-wrapper{min-height:34px;margin:0;align-items:center;}
+.jx-abilityPicker .ant-checkbox-label{display:inline-flex;align-items:center;gap:8px;min-width:0;}
+.jx-abilityPicker :is(small,p){margin:0;font-size:13px;color:var(--color-text-tertiary);}
+.jx-abilityPicker>footer{display:flex;gap:4px;margin-left:-7px;}
+
+.jx-agentChange{display:flex;flex-direction:column;gap:2px;}
+.jx-agentChange>header{display:flex;flex-wrap:wrap;gap:0 10px;}
+.jx-agentChange strong{font-weight:500;}
+.jx-agentChange :is(header>span,small,del){font-size:13px;color:var(--color-text-tertiary);}
+.jx-agentChange del{display:block;text-decoration:line-through;white-space:pre-wrap;}
+.jx-agentChange p{margin:0;white-space:pre-wrap;}
+.jx-larkApp{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:12px;}
+.jx-larkQr{display:block;width:148px;height:148px;border-radius:8px;background:#fff;/* dark-ok: 二维码要白底才能扫 */}
+
+/* 没通过治理规则 */
+.jx-buildIssues{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto;}
+.jx-buildIssues p{margin:0;}
+.jx-buildIssues p>span{margin-left:8px;color:var(--color-text-tertiary);}
+.jx-buildIssues small{font-size:13px;color:var(--color-text-secondary);}
+.jx-buildIssues dl{margin:4px 0 0;}
+.jx-buildIssues dl>div{display:flex;gap:12px;}
+.jx-buildIssues dt{flex:none;width:72px;font-weight:400;color:var(--color-text-tertiary);}
+.jx-buildIssues dd{margin:0;}
+
+/* 图标选择 */
+.jx-iconPicker{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:280px;max-width:84vw;}
+.jx-iconPicker-trigger.ant-btn{display:inline-flex;flex:none;align-items:center;justify-content:center;width:34px;height:34px;border-radius:10px;}
+.jx-iconPicker-grid{display:grid;grid-template-columns:repeat(7,36px);gap:4px;max-height:236px;overflow:hidden auto;}
+.jx-iconPicker-grid>.ant-btn{width:36px;height:36px;border-radius:8px;}
+.jx-iconPicker-grid>.ant-btn.is-on{background:var(--color-fill);color:var(--color-text);}
+.jx-iconPicker>p{margin:0;color:var(--color-error-text);}
+.jx-iconPicker-actions{display:flex;align-items:center;gap:8px;}

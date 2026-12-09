@@ -6,8 +6,9 @@ import { renderToolOutputBody } from './ToolOutputRenderer';
 import { t } from '../../i18n';
 
 export function ToolResultPanel() {
-  const { toolResultPanel, setToolResultPanel } = useChatStore();
-  const { setDetailModal } = useUIStore();
+  const toolResultPanel = useChatStore((s) => s.toolResultPanel);
+  const setToolResultPanel = useChatStore((s) => s.setToolResultPanel);
+  const setDetailModal = useUIStore((s) => s.setDetailModal);
   const trpBodyRef = useRef<HTMLDivElement | null>(null);
   const showScrollbar = () => trpBodyRef.current?.classList.add('show-scrollbar');
   const hideScrollbar = () => trpBodyRef.current?.classList.remove('show-scrollbar');

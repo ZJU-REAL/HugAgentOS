@@ -77,7 +77,7 @@ try {
  await skillRow.click();
  assert.equal(await page.locator('aside').count(), 0, 'Capability icons retain inline expansion');
  assert.equal(await rows.first().getByLabel('正在执行').count(), 1);
- await rows.first().getByText('🔎', { exact: true }).waitFor();
+ await rows.first().locator('svg').first().waitFor();
  await rows.first().focus(); await page.keyboard.press('Enter');
  await page.getByRole('tab', { name: /Research agent/ }).waitFor();
  assert.equal(await page.locator('#conversation .jx-tcr-subagent').count(), 0);

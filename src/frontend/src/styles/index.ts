@@ -1,6 +1,8 @@
 import '../platformTypography';
 import './variables.css';
 import './motion.css';
+import './antd.css';
+import './ui.css';
 import './skeleton.css';
 import './panel-loading.css';
 import './sidebar.css';
@@ -10,32 +12,19 @@ import './tool.css';
 import './data-view.css';
 import './code-highlight.css';
 import './catalog.css';
-import './device-capability.css';
-import './kb-wiki.css';
+import './kb.css';
 import './common.css';
 import './form-layout.css';
 import './settings.css';
-import './mcp.css';
 import './myspace.css';
-import './storage-usage.css';
-import './team-folder.css';
 import './canvas.css';
 // 插件 UI 素材库自带样式（jx-pv-*），与宿主样式解耦，见 src/plugin-ui/README.md
 import '../plugin-ui/styles.css';
-import './plan.css';
 import './config.css';
-import './task-monitor.css';
+// task-monitor.css and console.css load with the console entry (main.tsx).
 import './projects.css';
-import './admin.css';
-import './console.css';
-import './evolution.css';
-import './memory-graph.css';
 import './onboarding.css';
 import './apidoc.css';
 import './share-preview.css';
 import './quickask.css';
 import './mobile.css';
-
-import './sidebar-history.css';
-import './module-navigation.css';
-import './capability-browser.css';

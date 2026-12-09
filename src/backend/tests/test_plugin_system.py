@@ -354,6 +354,9 @@ def test_firecrawl_admin_config_schema_and_guards(db_session):
     by_key = {f["key"]: f for f in admin_view["fields"]}
     assert "value" in by_key["firecrawl.api_key"] and by_key["firecrawl.api_key"]["secret"] is True
     assert by_key["firecrawl.api_url"]["secret"] is False
+    # The admin plugin list reads the same "configured" flag in one call per list
+    assert ps.admin_config_configured("firecrawl") is False
+    assert ps.admin_config_configured("no-such-plugin") is None
 
     # Writing an out-of-scope key is rejected
     with pytest.raises(Exception):

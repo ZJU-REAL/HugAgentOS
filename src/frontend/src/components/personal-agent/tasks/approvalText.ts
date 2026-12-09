@@ -1,6 +1,6 @@
 import { t } from '../../../i18n';
+import type { PersonalTask } from '../api';
 
-const SESSION_OPERATIONS: Record<string, string> = { 'chat.create': '新建会话', 'chat.update': '修改会话', 'chat.delete': '删除会话', 'chat.send': '向会话发送消息', 'run.cancel': '停止运行', 'run.steer': '追加指令' };
 // The same words as the backend's IM notice (personal_agent/channels/im_actions.py).
 const COMPUTER_ACTIONS: Record<string, string> = { click: '点击', double_click: '双击', right_click: '右键点击', move: '移动鼠标', type: '输入文字', set_value: '填写', key: '按键', hotkey: '按组合键', scroll: '滚动', open_browser: '打开网页', menu: '选择菜单' };
 const SCROLL_WAYS: Record<string, string> = { up: '向上滚动', down: '向下滚动', left: '向左滚动', right: '向右滚动' };
@@ -44,32 +44,79 @@ function describeStep(step: Record<string, unknown>, targets?: Record<string, un
   return label + parts.map(part => (part.startsWith('「') ? part : ' ' + part)).join('');
 }
 
-/** The computer an action runs on and its application / window, as far as the action itself says. */
-function computerPlace(value: Record<string, unknown>): string {
-  const where = value.target === 'cloud' ? t('你的云电脑') : t('你的电脑');
-  const app = value.app ? clip(value.app, 60) : '';
-  const title = value.title ? clip(value.title, 60) : '';
-  const window = app && title ? app + ' · ' + title : app || title || (value.window === 'screen' ? t('整个屏幕') : '');
-  return [where, window].filter(Boolean).join(' · ');
+/** What a decision card says: the question as its title, then everything the owner must be able to read before answering. */
+export interface ApprovalText {
+  title: string;
+  ok: string;
+  no: string;
+  danger?: boolean;
+  /** Something is off (for example the recipient is not who wrote the mail): shown in red. */
+  warnings: string[];
+  /** Where it happens, or the mail's subject. */
+  lead?: string;
+  steps: string[];
+  /** Any other field of the action, as "label：value". */
+  lines: string[];
+  /** The whole text that would go out, never cut. */
+  body: string;
+  /** Sender and attachments, in small grey type beside the buttons. */
+  foot?: string;
 }
 
+const unquote = (text = '') => text.replace(/^「([\s\S]*)」$/, '$1');
+
 /**
- * One operation label and one line of detail, the same shape as the HugAgentOS confirmation bar.
- * A computer action also lists every step.
+ * The backend gives every field of the action as "label：value" (personal_agent/channels/im_actions.py, explain).
+ * A field the title does not already say is always shown; a line without a label is a warning.
  */
-export function describeApproval(value: Record<string, unknown>): { op: string; detail: string; preview?: string; steps?: string[] } {
-  const where = value.target === 'cloud' ? t('云端') : t('本机');
-  if (value.kind === 'hugagent.session') {
-    const args = (value.args || {}) as Record<string, unknown>;
-    const subject = [args.title, args.message].filter(Boolean).map(String).join(' · ');
-    return { op: t(SESSION_OPERATIONS[String(value.operation)] || 'HugAgentOS 会话操作'), detail: [where, subject].filter(Boolean).join(' · ') };
+export function approvalText(pending: NonNullable<PersonalTask['pending_approval']>): ApprovalText {
+  const { action, detail } = pending;
+  const fields = new Map<string, string>();
+  const warnings: string[] = [];
+  for (const line of detail?.lines || []) {
+    const at = line.indexOf('：');
+    if (at > 0 && at <= 8) fields.set(line.slice(0, at), line.slice(at + 1));
+    else warnings.push(line);
   }
-  if (value.kind === 'email.send') {
-    const files = Array.isArray(value.attachments) ? value.attachments.length : 0;
-    return { op: t('发送邮件'), detail: [t('收件人：{to}', { to: String(value.to || '') }), String(value.subject || ''), files ? t('{n} 个附件', { n: files }) : ''].filter(Boolean).join(' · '), preview: String(value.body || '') };
+  const take = (label: string) => { const value = fields.get(label); fields.delete(label); return value; };
+  const operation = take('操作');
+  const rest = () => [...fields].map(([label, value]) => label + '：' + value);
+  const base = { no: t('不允许'), ok: t('允许'), warnings, body: detail?.body || '' };
+
+  if (action.kind === 'email.send') {
+    const to = take('收件人') || String(action.to || '');
+    const lead = take('主题') || String(action.subject || '');
+    const files = take('附件');
+    const from = take('发件邮箱');
+    return { ...base, title: t('发邮件给 {to}？', { to }), ok: t('发送'), no: t('不发'), lead, steps: [], lines: rest(), body: detail ? base.body : String(action.body || ''),
+      foot: [files && t('附 {files}', { files }), from && t('从 {from} 发', { from })].filter(Boolean).join('  ') };
   }
-  const steps = computerSteps(value);
-  const targets = value.targets && typeof value.targets === 'object' ? value.targets as Record<string, unknown> : undefined;
-  if (steps.length === 1) return { op: t(COMPUTER_ACTIONS[String(steps[0].type)] || '电脑操作'), detail: [computerPlace(value), describeStep(steps[0], targets)].join(' · ') };
-  return { op: t('电脑操作（共 {n} 步）', { n: steps.length }), detail: computerPlace(value), steps: steps.map((step, index) => t('第 {n} 步：{step}', { n: index + 1, step: describeStep(step, targets) })) };
+  if (action.kind === 'hugagent.session') {
+    const args = (action.args || {}) as Record<string, unknown>;
+    const chat = unquote(take('对话') || detail?.chat_title || '') || t('该会话');
+    const name = unquote(take('新标题') || String(args.title || ''));
+    const place = take('位置') || detail?.place || (action.target === 'cloud' ? t('云端') : t('本机'));
+    const body = detail ? base.body : String(args.message || '');
+    const text = ({
+      'chat.create': { title: t('新建会话“{name}”？', { name }), ok: t('新建') },
+      'chat.update': { title: name ? t('把“{chat}”改名为“{name}”？', { chat, name }) : t('修改会话“{chat}”？', { chat }), ok: t('重命名') },
+      'chat.delete': { title: t('删除会话“{chat}”？', { chat }), ok: t('删除'), danger: true },
+      'chat.send': { title: t('在“{chat}”里发这句话？', { chat }), ok: t('发送') },
+      'run.steer': { title: t('向“{chat}”追加指令？', { chat }), ok: t('追加') },
+      'run.cancel': { title: t('停止“{chat}”？', { chat }), ok: t('停止') },
+    } as Record<string, { title: string; ok: string; danger?: boolean }>)[String(action.operation)]
+      || { title: t('允许这个操作：{operation}？', { operation: operation || t('HugAgentOS 会话操作') }), ok: t('允许') };
+    return { ...base, ...text, body, lead: action.operation === 'chat.delete' ? t('{place}，不能恢复', { place }) : place, steps: [], lines: rest() };
+  }
+  // A computer action, or a kind this version does not know: then the backend's own words are the title.
+  const targets = action.targets && typeof action.targets === 'object' ? action.targets as Record<string, unknown> : undefined;
+  const own = computerSteps(action).map(step => describeStep(step, targets));
+  const device = take('设备') || (action.target === 'cloud' ? t('你的云电脑') : t('你的电脑'));
+  const app = take('应用') || clip(action.app || '', 60);
+  const window = take('窗口') || clip(action.title || '', 120) || (action.window === 'screen' ? t('整个屏幕') : '');
+  const numbered = [...fields].filter(([label]) => /^第 \d+ 步$/.test(label));
+  numbered.forEach(([label]) => fields.delete(label));
+  const steps = numbered.length ? numbered.map(([, value]) => value) : own.length > 1 ? own : [];
+  return { ...base, title: steps.length ? t('在{where}里操作 {n} 步？', { where: app ? ' ' + app + ' ' : device, n: steps.length }) : t('允许这个操作：{operation}？', { operation: operation || own[0] || t('电脑操作') }),
+    lead: [device, app, window].filter(Boolean).join(' · '), steps, lines: rest() };
 }

@@ -40,6 +40,9 @@ def _require_can_install_market_mcp(user_id: str, db: Session) -> None:
 
 @router.get("/items", summary="MCP 市场列表")
 def list_items(
+    fields: Optional[str] = Query(
+        None, description="summary = 列表用的精简字段（不含工具清单和长介绍，详情接口再取）"
+    ),
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -49,6 +52,7 @@ def list_items(
             db,
             owner_user_id=str(user.user_id),
             viewer_user_id=str(user.user_id),
+            summary=fields == "summary",
         )
     )
 

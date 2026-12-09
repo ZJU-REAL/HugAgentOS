@@ -1,30 +1,37 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
- /* dark-ok-begin: 独立更新进度页沿用系统深浅外观，无需主界面加载完成。 */
- html,body{margin:0;height:100%}
- body{font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;background:#f7f8fa;color:#1f2329;display:flex;align-items:center;justify-content:center}
- @media (prefers-color-scheme:dark){body{background:#1f2023;color:#e6e6e6}.track{background:#3a3c40 !important}}
- .card{width:100%;box-sizing:border-box;padding:22px 26px}
- .title{font-size:14px;font-weight:600;margin-bottom:16px;line-height:1.4}
- .track{height:10px;border-radius:6px;background:#e6e8eb;overflow:hidden}
- .fill{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#2f6bff,#5b8dff);transition:width .15s ease}
- .fill.indet{width:40% !important;animation:slide 1.1s ease-in-out infinite}
- @keyframes slide{0%{margin-left:-40%}100%{margin-left:100%}}
- .meta{display:flex;justify-content:space-between;font-size:12px;color:#8a9099;margin-top:12px}
+ /* dark-ok-begin: 独立更新进度页由 update/progress.rs 原样提供，不经壳页面的主题引导，只能跟随系统外观。
+    取值与 desktop/shared/pages/shell-css.html 同名令牌一致。 */
+ :root{color-scheme:light;--bg:#FFFFFF;--t1:#1C1C1C;--t3:#767676;--track:#E9E9E9;--er:#D92D20;--er-t:#C9271B}
+ @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1E1E1E;--t1:#EDEDED;--t3:#8A8A8A;--track:#2A2A2A;--er:#E5483C;--er-t:#FF8A80}}
  /* dark-ok-end */
-</style></head><body><div class="card">
- <div class="title" id="t">正在准备更新…</div>
+ *{box-sizing:border-box}
+ html,body{margin:0;height:100%}
+ body{font:14px/20px -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+   background:var(--bg);color:var(--t1);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:20px 24px;-webkit-user-select:none;user-select:none}
+ h1{margin:0 0 4px;font-size:16px;line-height:24px;font-weight:600}
+ .row{display:flex;align-items:center;gap:12px}.grow{flex:1;min-width:0}
+ .t3{color:var(--t3);font-variant-numeric:tabular-nums}
+ .track{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+ .fill{height:100%;width:0;border-radius:2px;background:var(--t1);transition:width .15s ease}
+ .fill.indet{width:40% !important;animation:slide 1.1s ease-in-out infinite}
+ .fill.bad{background:var(--er)}
+ .bad-text{color:var(--er-t)}
+ @keyframes slide{0%{margin-left:-40%}100%{margin-left:100%}}
+ @media (prefers-reduced-motion:reduce){.fill{transition:none}.fill.indet{animation-duration:3s}}
+</style></head><body>
+ <h1>正在更新</h1>
+ <div class="row"><span class="grow" id="t">正在准备更新…</span><span class="t3" id="s"></span><span class="t3" id="p">0%</span></div>
  <div class="track"><div class="fill" id="f"></div></div>
- <div class="meta"><span id="p">0%</span><span id="s"></span></div>
-</div><script>
+<script>
  var f=document.getElementById('f'),p=document.getElementById('p'),s=document.getElementById('s'),t=document.getElementById('t');
  window.__set=function(pct,d,tt){
    if(pct<0){f.className='fill indet';p.textContent='';}
    else{f.className='fill';f.style.width=pct+'%';p.textContent=pct+'%';}
-   t.textContent='正在下载新版本…';
+   t.textContent='正在下载更新…';
    s.textContent=tt>0?(d.toFixed(1)+' / '+tt.toFixed(1)+' MB'):(d.toFixed(1)+' MB');
  };
- window.__done=function(msg){f.className='fill';f.style.width='100%';p.textContent='100%';t.textContent=msg||'下载完成，正在安装…';};
- window.__fail=function(msg){f.className='fill';f.style.background='#f5222d';t.textContent=msg||'更新失败';};
+ window.__done=function(msg){f.className='fill';f.style.width='100%';p.textContent='100%';s.textContent='';t.textContent=msg||'下载完成，正在安装…';};
+ window.__fail=function(msg){f.className='fill bad';t.className='grow bad-text';t.textContent=msg||'更新失败';};
 </script></body></html>

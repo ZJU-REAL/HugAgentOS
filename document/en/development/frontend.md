@@ -33,9 +33,8 @@ cd src/frontend && npm run lint
 ```
 src/frontend/src/
 ├── App.tsx              # main application shell
-├── AdminApp.tsx         # /admin content console (EE)
-├── ConfigApp.tsx        # /config system console (EE)
-├── main.tsx             # entry routing (the CE tree uses an overlay version without admin/config)
+├── ConfigApp.tsx        # /config back-office console (EE; content management and system configuration)
+├── main.tsx             # entry routing (the CE tree uses an overlay version without /config)
 ├── api.ts               # typed API client (envelope unwrapping)
 ├── types.ts             # shared TypeScript types
 ├── storage.ts           # localStorage persistence
@@ -82,7 +81,7 @@ Steps for a new API call:
 1. Define the request/response types in `types.ts` (shared) or `api.ts` (API-layer only);
 2. Add an exported function in `api.ts` that goes through the shared request wrapper (auth header, 401 triggers the login flow, envelope unwrapping) and returns the unwrapped `data` — model it on an existing function such as `getEditionInfo()`;
 3. Components and stores call `api.ts` functions only — **no** scattered raw `fetch` calls;
-4. Console pages (/admin, /config) use `adminFetch` / `configFetch` from `utils/adminApi.ts` (the token is passed down by the shell component).
+4. The console (/config) uses `configFetch` from `utils/adminApi.ts` (the token is passed down by the shell component).
 
 Error handling is centralized in `utils/apiError.ts`: `readErrorMessage()` parses the envelope/detail; HTTP 402 (feature not licensed) is identified by the `LicenseError` **type** (not by message substring), and `licenseErrorMessage()` appends guidance to activate a license.
 
@@ -129,7 +128,7 @@ Existing in-repo examples:
 Caveats:
 
 - Frontend hiding is **purely a UX improvement**; the security boundary is the backend `requires_feature` guard (402) — never treat frontend hiding as access control;
-- When adding new EE UI: ① gate it with the selector on the matching feature bit; ② if the entire page is EE (like /admin, /config), no runtime gating is needed — the CE derived tree physically excludes the component directories and removes the routes via the overlay `main.tsx` (see [CE Build Pipeline](../editions/build-ce.md));
+- When adding new EE UI: ① gate it with the selector on the matching feature bit; ② if the entire page is EE (like /config), no runtime gating is needed — the CE derived tree physically excludes the component directories and removes the routes via the overlay `main.tsx` (see [CE Build Pipeline](../editions/build-ce.md));
 - When handling API errors, branch on `LicenseError` (402) and show "contact your administrator to update the license" rather than a generic failure message.
 
 ## Container-responsive layout

@@ -1,23 +1,18 @@
+import { BotMessageSquare, Bird, Cat, Leaf, Panda, Squirrel, Star, Zap } from 'lucide-react';
+
 /** Built-in avatars. The value saved on the agent is `preset:<id>`; uploads are data URLs. */
 export const AVATAR_PRESETS = [
-  { id: 'robot', glyph: '🤖', tint: 'blue' },
-  { id: 'fox', glyph: '🦊', tint: 'amber' },
-  { id: 'cat', glyph: '🐱', tint: 'purple' },
-  { id: 'owl', glyph: '🦉', tint: 'teal' },
-  { id: 'panda', glyph: '🐼', tint: 'green' },
-  { id: 'star', glyph: '⭐', tint: 'amber' },
-  { id: 'bolt', glyph: '⚡', tint: 'cyan' },
-  { id: 'leaf', glyph: '🍃', tint: 'green' },
-] as const;
-
-type AvatarPreset = (typeof AVATAR_PRESETS)[number];
+  { id: 'robot', Icon: BotMessageSquare }, { id: 'fox', Icon: Squirrel }, { id: 'cat', Icon: Cat }, { id: 'owl', Icon: Bird },
+  { id: 'panda', Icon: Panda }, { id: 'star', Icon: Star }, { id: 'bolt', Icon: Zap }, { id: 'leaf', Icon: Leaf },
+];
 
 /** Default name, after HugAgentOS. Users rename it in settings or by asking the agent. */
 export const DEFAULT_AGENT_NAME = 'Hugo';
 
-export function presetOf(avatar?: string): AvatarPreset | undefined {
-  if (!avatar?.startsWith('preset:')) return avatar ? undefined : AVATAR_PRESETS[0];
-  return AVATAR_PRESETS.find(item => item.id === avatar.slice(7)) || AVATAR_PRESETS[0];
+/** The built-in avatar chosen, or undefined for an uploaded picture. */
+export function presetOf(avatar?: string) {
+  if (avatar && !avatar.startsWith('preset:')) return undefined;
+  return AVATAR_PRESETS.find(item => item.id === avatar?.slice(7)) || AVATAR_PRESETS[0];
 }
 
 /** Square-crop and downscale an uploaded image to a small JPEG data URL. */

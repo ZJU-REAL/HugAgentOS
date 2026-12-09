@@ -1,160 +1,98 @@
-import { useEffect } from 'react';
-import { FolderAddOutlined, LaptopOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Dropdown, Empty, Input, Select, Spin, message } from 'antd';
-
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { Button, Dropdown, message } from 'antd';
+import { ArrowUpDown, Check, FolderPlus, Laptop } from 'lucide-react';
 import { createLocalProject } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
-import { t } from '../../i18n';
 import { projectCreationTargets, useDeploymentModeStore } from '../../stores/deploymentModeStore';
-import { useProjectStore } from '../../stores/projectStore';
+import { useProjectStore, type SortKey } from '../../stores/projectStore';
+import type { ProjectItem } from '../../types';
+import { Blank, IconButton, List, Page, SearchAction, Section } from '../ui';
 import CreateProjectModal from './CreateProjectModal';
-import ProjectCard from './ProjectCard';
+import ProjectRow from './ProjectRow';
+import { ProjectListSkeleton } from './ProjectSkeletons';
+import { useProjectActivity } from './useProjectActivity';
+import { t } from '../../i18n';
+
+const SORTS: Array<[SortKey, string]> = [['activity', t('最近活动')], ['name', t('名称')], ['created', t('创建时间')]];
+const pickLocalFolder = () => { window.location.href = '/__desktop/pick-local-folder'; };
 
 export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (projectId: string) => void }) {
-  const list = useProjectStore((state) => state.list);
-  const loading = useProjectStore((state) => state.listLoading);
-  const search = useProjectStore((state) => state.searchKeyword);
-  const setSearch = useProjectStore((state) => state.setSearchKeyword);
-  const sort = useProjectStore((state) => state.sort);
-  const setSort = useProjectStore((state) => state.setSort);
-  const fetchProjects = useProjectStore((state) => state.fetchProjects);
-  const setCreateOpen = useProjectStore((state) => state.setCreateModalOpen);
-  const toggleFavoriteById = useProjectStore((state) => state.toggleFavoriteById);
-  const isDesktop = useDeploymentModeStore((state) => state.isDesktop);
-  const provisionMode = useDeploymentModeStore((state) => state.provisionMode);
-  const {
-    cloud: canCreateCloudProject,
-    local: canCreateLocalProject,
-  } = projectCreationTargets(isDesktop, provisionMode);
-  const { title, subtitle } = usePanelHeader('projects', {
-    title: '项目',
-    subtitle: '把对话、文件和指令打包成专属工作空间',
-  });
+  const { list, listLoaded, listError, searchKeyword: search, setSearchKeyword: setSearch, sort, setSort, fetchProjects } = useProjectStore(useShallow(s => ({
+    list: s.list, listLoaded: s.listLoaded, listError: s.listError, searchKeyword: s.searchKeyword,
+    setSearchKeyword: s.setSearchKeyword, sort: s.sort, setSort: s.setSort, fetchProjects: s.fetchProjects
+  })));
+  const isDesktop = useDeploymentModeStore(s => s.isDesktop);
+  const provisionMode = useDeploymentModeStore(s => s.provisionMode);
+  const { cloud, local } = projectCreationTargets(isDesktop, provisionMode);
+  const { title } = usePanelHeader('projects', { title: t('项目') });
+  const activity = useProjectActivity();
+  // 新建弹窗；字符串是带进去的名称，null 表示关着
+  const [draft, setDraft] = useState<string | null>(null);
+  const [localError, setLocalError] = useState('');
 
-  useEffect(() => { void fetchProjects(); }, [fetchProjects, sort]);
+  // 首次和改排序立即加载，只有打字才延迟。
+  const lastSearch = useRef<string | null>(null);
   useEffect(() => {
-    const timer = setTimeout(() => void fetchProjects(), 300);
-    return () => clearTimeout(timer);
-  }, [fetchProjects, search]);
+    const typed = lastSearch.current !== null && lastSearch.current !== search;
+    lastSearch.current = search;
+    if (!typed) { void fetchProjects(); return; }
+    const id = setTimeout(() => void fetchProjects(), 300);
+    return () => clearTimeout(id);
+  }, [search, sort, fetchProjects]);
 
+  // 桌面端选好文件夹后发事件回来；这一页没有输入框，由它来接。
   useEffect(() => {
-    if (!isDesktop || !canCreateLocalProject) return;
+    if (!isDesktop || !local) return;
     const onFolder = (event: Event) => {
       const path = (event as CustomEvent<string>).detail;
       if (!path) return;
-      const name = path.split(/[/\\]/).filter(Boolean).pop() || '本地项目';
-      void createLocalProject({ name, local_path: path })
-        .then(async (project) => {
-          await fetchProjects();
-          onOpenProject(project.project_id);
-        })
-        .catch((error) => {
-          message.error(`${t('新建本地项目')}：${error?.message || error}`);
-        });
+      setLocalError('');
+      const name = path.split(/[/\\]/).filter(Boolean).pop() || t('本地项目');
+      createLocalProject({ name, local_path: path }).then(async project => {
+        await fetchProjects();
+        onOpenProject(project.project_id);
+      }).catch(error => setLocalError((error as Error)?.message || t('创建失败')));
     };
-    window.addEventListener('hugagent:local-folder', onFolder as EventListener);
-    return () => window.removeEventListener('hugagent:local-folder', onFolder as EventListener);
-  }, [isDesktop, canCreateLocalProject, fetchProjects, onOpenProject]);
+    window.addEventListener('hugagent:local-folder', onFolder);
+    return () => window.removeEventListener('hugagent:local-folder', onFolder);
+  }, [isDesktop, local, fetchProjects, onOpenProject]);
 
-  const pickLocalProjectFolder = () => {
-    window.location.href = '/__desktop/pick-local-folder';
-  };
+  const created = (id: string) => { message.success(t('项目已创建')); onOpenProject(id); };
+  const favorites = list.filter(item => item.favorite);
+  const others = list.filter(item => !item.favorite);
+  const rows = (items: ProjectItem[]) => <List stack className="jx-projectList">{items.map(item =>
+    <ProjectRow key={item.project_id} project={item} activity={activity.get(item.project_id)} onOpen={() => onOpenProject(item.project_id)} />)}</List>;
 
-  const createButton = (
-    <Button
-      type="primary"
-      icon={<PlusOutlined />}
-      onClick={
-        canCreateLocalProject && !canCreateCloudProject
-          ? pickLocalProjectFolder
-          : canCreateCloudProject && !canCreateLocalProject
-            ? () => setCreateOpen(true)
-            : undefined
-      }
-    >
-      {isDesktop && canCreateLocalProject && !canCreateCloudProject
-        ? t('新建本地项目')
-        : isDesktop && canCreateCloudProject && !canCreateLocalProject
-          ? t('新建云端项目')
-          : t('新建项目')}
-    </Button>
-  );
+  let create: ReactNode = null;
+  if (isDesktop && cloud && local) create = <Dropdown trigger={['click']} menu={{ items: [
+    { key: 'cloud', icon: <FolderPlus />, label: t('云端项目'), onClick: () => setDraft('') },
+    { key: 'local', icon: <Laptop />, label: t('本机文件夹'), onClick: pickLocalFolder },
+  ] }}><Button type="primary">{t('新建项目')}</Button></Dropdown>;
+  else if (local) create = <Button type="primary" onClick={pickLocalFolder}>{t('新建本机项目')}</Button>;
+  else if (cloud) create = <Button type="primary" onClick={() => setDraft('')}>{isDesktop ? t('新建云端项目') : t('新建项目')}</Button>;
 
-  return (
-    <div className="jx-projects">
-      <div className="jx-projects-shell">
-        <div className="jx-projects-header">
-          <div>
-            <div className="jx-agentPage-title">{title}</div>
-            {subtitle ? <div className="jx-agentPage-subtitle">{subtitle}</div> : null}
-          </div>
-          <div className="jx-projects-actions">
-            <span className="jx-projects-sortLabel">Sort by</span>
-            <Select
-              value={sort}
-              onChange={setSort}
-              style={{ width: 120 }}
-              options={[
-                { value: 'activity', label: t('活跃度') },
-                { value: 'name', label: t('名称') },
-                { value: 'created', label: t('创建时间') },
-              ]}
-            />
-            {isDesktop && canCreateCloudProject && canCreateLocalProject ? (
-              <Dropdown
-                trigger={['click']}
-                menu={{
-                  items: [
-                    {
-                      key: 'new-cloud-project',
-                      icon: <FolderAddOutlined />,
-                      label: t('新建云端项目'),
-                      onClick: () => setCreateOpen(true),
-                    },
-                    {
-                      key: 'new-local-project',
-                      icon: <LaptopOutlined />,
-                      label: t('新建本地项目'),
-                      onClick: pickLocalProjectFolder,
-                    },
-                  ],
-                }}
-              >
-                {createButton}
-              </Dropdown>
-            ) : createButton}
-          </div>
-        </div>
-        <Input
-          allowClear
-          prefix={<SearchOutlined />}
-          placeholder={t('搜索项目...')}
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          className="jx-projects-searchInput"
-        />
-        {loading && list.length === 0 ? (
-          <div className="jx-projects-loading"><Spin /></div>
-        ) : list.length === 0 ? (
-          <Empty description={t('还没有项目，创建一个开始吧')} style={{ marginTop: 60 }} />
-        ) : (
-          <section className="jx-projects-section">
-            <div className="jx-projects-sectionTitle">{t('个人项目')}</div>
-            <div className="jx-projects-grid jx-anim-stagger">
-              {list.map((project, index) => (
-                <ProjectCard
-                  key={project.project_id}
-                  project={project}
-                  staggerIndex={index}
-                  onOpen={() => onOpenProject(project.project_id)}
-                  onToggleFavorite={() => void toggleFavoriteById(project.project_id, !project.favorite)}
-                />
-              ))}
-            </div>
-          </section>
-        )}
-      </div>
-      {canCreateCloudProject && <CreateProjectModal onCreated={onOpenProject} />}
-    </div>
-  );
+  const keyword = search.trim();
+  const empty = listLoaded && !listError && !list.length;
+  return <Page title={title} actions={<>
+    <SearchAction value={search} onChange={setSearch} placeholder={t('搜索项目')} />
+    <Dropdown trigger={['click']} menu={{ items: SORTS.map(([key, label]) =>
+      ({ key, label, extra: key === sort ? <Check /> : undefined, onClick: () => setSort(key) })) }}>
+      <IconButton label={t('排序')} icon={<ArrowUpDown />} />
+    </Dropdown>
+    {create}
+  </>}>
+    {localError && <Blank error title={localError} action={<Button onClick={pickLocalFolder}>{t('重新选择')}</Button>} />}
+    {listError && <Blank error title={t('项目加载失败')} detail={listError} action={<Button onClick={() => void fetchProjects()}>{t('重新加载')}</Button>} />}
+    {!listLoaded ? <ProjectListSkeleton /> : empty && keyword ? <Blank title={t('未找到名为“{name}”的项目', { name: keyword })} action={<>
+      {cloud && <Button onClick={() => { setDraft(keyword); setSearch(''); }}>{t('新建“{name}”', { name: keyword })}</Button>}
+      <Button type="text" onClick={() => setSearch('')}>{t('清除搜索')}</Button>
+    </>} /> : <div className="jx-projectGroups">
+      {favorites.length > 0 && <Section title={t('收藏')}>{rows(favorites)}</Section>}
+      {others.length > 0 && <Section title={favorites.length ? t('其他') : undefined}>{rows(others)}</Section>}
+    </div>}
+    {empty && !keyword && !listError && <Blank title={t('暂无项目')} action={cloud && <Button onClick={() => setDraft('')}>{t('新建项目')}</Button>} />}
+    {cloud && <CreateProjectModal open={draft !== null} initialName={draft || ''}
+      onOpenChange={open => { if (!open) setDraft(null); }} onCreated={created} />}
+  </Page>;
 }

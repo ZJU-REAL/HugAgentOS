@@ -17,15 +17,13 @@ await build({
   stdin:{contents:`
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
-import {ExternalApplicationEditor} from './src/workbench/ExternalApplicationEditor';
 import {EmbeddedExternalApplication} from './src/workbench/EmbeddedExternalApplication';
 import {useApplicationDirectory, reloadDirectory} from './src/workbench/catalog';
 import {useAuthStore} from './src/stores/authStore';
 useAuthStore.setState({authUser:{user_id:'fixture',sso_token:'must-never-leak'}});
 function Fixture(){
  const catalog=useApplicationDirectory(), [key,setKey]=useState('');
- return <><ExternalApplicationEditor token="wb14-test-config"/>
- <button onClick={reloadDirectory}>Reload catalog</button>
+ return <><button onClick={reloadDirectory}>Reload catalog</button>
  {catalog.items.filter(i=>i.declaration.target.mode==='embedded').map(i=>
  <button key={i.applicationKey} onClick={()=>setKey(i.applicationKey)}>{i.applicationKey}</button>)}
  <button onClick={()=>setKey('')}>Close embed</button>
@@ -103,14 +101,11 @@ try{
  }
  await page.goto(host);
  await page.evaluate(()=>localStorage.setItem('host-secret','must-never-leak'));
- // Edit the real administrator UI; policy fields must round-trip through HTTP.
- const editor=page.getByRole('region',{name:'普通外部应用',exact:true});
- await editor.getByRole('button',{name:'ready',exact:true}).click();
- assert.equal(await editor.getByLabel('打开方式',{exact:true}).inputValue(),'embedded');
- assert.equal(await editor.getByLabel('精确外部 origin',{exact:true}).inputValue(),external);
- assert.equal(await editor.getByLabel('信任此独立 origin，允许其自身存储（集成握手必需）',{exact:true}).isChecked(),true);
- await editor.getByRole('button',{name:'保存外部应用',exact:true}).click();
- await editor.getByText('外部应用已保存',{exact:true}).waitFor();
+ // Embedding policy must round-trip through the administrator API.
+ const saved=(await(await fetch(host+'/api/v1/workbench/admin/external-applications',{headers})).json()).data.items.find(item=>item.declaration.id==='ready');
+ assert.deepEqual(saved.embedding,{origin:external,ready:'integrated',originStorage:true,allowForms:false});
+ assert.equal((await fetch(host+'/api/v1/workbench/admin/external-applications/'+encodeURIComponent(saved.applicationKey),{method:'PUT',headers,
+  body:JSON.stringify({declaration:saved.declaration,enabled:true,embedding:saved.embedding,revision:saved.revision})})).status,200);
  // Discovery must not create external frames or fetch sites.
  await page.getByRole('button',{name:'external:ready',exact:true}).waitFor();
  assert.equal(destinations.length,0);

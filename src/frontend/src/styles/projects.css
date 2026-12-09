@@ -1,349 +1,69 @@
+@import './draft-card.css';
 @import './project-rail.css';
-@import './project-skeleton.css';
 
-/* Projects (Claude-style 工作空间) */
+/* ── 项目列表：名称、归属、最近的对话、时间 ── */
+.jx-projectGroups{display:flex;flex-direction:column;gap:14px;margin:0 -12px;}
+.jx-projectList{--row-title:212px;}
+.jx-projectList .jx-row{gap:16px;min-height:42px;}
+.jx-projectList .jx-rowDetail{display:flex;gap:16px;color:var(--color-text-secondary);}
+.jx-projectList .jx-rowDetail>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-projectList-source{flex:0 0 60px;color:var(--color-text-tertiary);}
+.jx-projectList-waiting{display:inline-flex;align-items:center;gap:8px;color:var(--color-text);}
+.jx-projectList-waiting::before{width:6px;height:6px;border-radius:50%;background:var(--color-primary);content:'';}
+.jx-projectList.is-loading{margin:0 -12px;}
+.jx-projectList.is-loading .jx-skeletonBlock{width:120px;height:12px;}
+.jx-projectList.is-loading .jx-skeletonBlock:nth-child(2){margin-left:auto;width:200px;}
+.jx-projectList.is-loading .jx-skeletonBlock:nth-child(3){width:40px;}
+@container page (max-width:620px){.jx-projectList-source{display:none;}}
 
-.jx-projects {
-  background: var(--color-bg-container);
-  padding: 28px 24px 80px;
-  container: projects / inline-size;
+/* ── 选择浮层：搜索、可勾选的列表、底部一个操作 ── */
+.jx-pickList{display:flex;flex-direction:column;gap:2px;width:min(260px,calc(100vw - 48px));}
+.jx-pickList.is-flat{width:100%;}
+.jx-pickList svg.lucide{color:var(--color-text-secondary);}
+.jx-pickList-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;}
+.jx-pickList-scroll{display:flex;flex-direction:column;max-height:300px;overflow:auto;}
+.jx-pickList .ant-checkbox-wrapper{display:flex;align-items:center;min-height:32px;padding:0 8px;border-radius:8px;}
+.jx-pickList .ant-checkbox-wrapper:hover{background:var(--color-fill-hover);}
+.jx-pickList .ant-checkbox-label{display:flex;flex:1;gap:8px;min-width:0;}
+.jx-pickList small{color:var(--color-text-tertiary);}
+
+/* ── 项目概览：名称、目标、输入框、对话和定时任务 ── */
+.jx-projectHeader{box-sizing:border-box;width:100%;max-width:720px;margin:0 auto;padding:36px 40px 20px;color:var(--color-text);}
+.jx-projectHeader h1{min-width:0;margin:0;font-size:20px;line-height:28px;font-weight:500;overflow-wrap:anywhere;}
+.jx-projectHeader p{margin:4px 0 0;color:var(--color-text-secondary);white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-projectHeader-heading{display:flex;align-items:center;gap:4px;}
+.jx-projectHeader-heading .is-on svg{fill:currentColor;}
+.jx-projectHeader-skeleton{width:200px;height:28px;}
+.jx-projectHeader-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-projectHeader-form{display:flex;flex-direction:column;gap:8px;}
+.jx-projectHeader-form>.ant-input:first-child{font-size:16px;font-weight:500;}
+.jx-projectHeader-formActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;}
+.jx-mainRow--project .jx-emptyPage{min-height:0;padding:0;}
+.jx-mainRow--project .jx-emptyCenter{flex:none;width:100%;max-width:720px;padding:0 40px;box-sizing:border-box;justify-content:flex-start;gap:20px;}
+.jx-projectActivity{display:flex;flex-direction:column;gap:20px;width:100%;}
+.jx-projectActivity-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:-14px;}
+.jx-projectActivity-tools{display:inline-flex;align-items:center;gap:4px;}
+.jx-projectActivity .jx-list{margin:0 -12px;}
+.jx-projectActivity .jx-row{min-height:38px;}
+.jx-projectActivity time{min-width:40px;text-align:right;}
+.jx-projectActivity>.ant-btn{align-self:flex-start;}
+.jx-projectTasks{--row-title:150px;}
+@media (max-width:960px){
+  .jx-projectHeader{padding:12px 16px 16px;}
+  .jx-projectHeader-heading h1{flex:1;font-size:16px;line-height:24px;}
+  .jx-mainRow--project .jx-emptyCenter{padding:0 16px 16px;}
+  .jx-projectActivity .jx-rowActions>.ant-btn:not(.jx-iconBtn){display:none;}
+  .jx-projectTasks{--row-title:110px;}
 }
 
-.jx-projects-shell {
-  /* 792 = .jx-agentPage 的 840 减去两侧 24px 内边距，两类页面左缘对齐 */
-  max-width: 792px;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
+/* 新项目还没有对话时，名称和输入框放在页面中间 */
+.jx-mainRow--project .jx-content>.jx-panel{display:flex;flex-direction:column;min-height:100%;}
+.jx-mainRow--project .jx-emptyPage{flex:1;}
+.jx-mainRow--project .jx-aiDisclaimer{margin-top:auto;}
+@media (min-width:961px){.jx-mainRow--project .jx-panel:not(:has(.jx-projectActivity))>.jx-projectHeader{padding-top:calc(40vh - 120px);}}
 
-.jx-projects-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.jx-projects-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.jx-projects-sortLabel {
-  font-size: 13px;
-  color: var(--color-text-tertiary);
-}
-
-.jx-projects-searchInput {
-  max-width: 640px;
-}
-
-.jx-projects-section {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.jx-projects-sectionTitle {
-  font-size: 13px;
-  color: var(--color-text-tertiary);
-  font-weight: 600;
-  margin-top: 8px;
-}
-
-.jx-projects-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: 16px;
-}
-
-/* Card */
-.jx-projectCard {
-  background: var(--color-bg-container);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 16px 18px;
-  cursor: pointer;
-  transition: box-shadow 0.15s, border-color 0.15s, transform 0.15s;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 140px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.jx-projectCard:hover {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-card-hover);
-  transform: translateY(-2px);
-}
-
-.jx-projectCard-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.jx-projectCard-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--color-text);
-  line-height: 1.4;
-  flex: 1;
-  min-width: 0;
-}
-
-.jx-projectCard-star {
-  color: var(--color-text-tertiary);
-  font-size: 16px;
-}
-
-.jx-projectCard-teamTag {
-  align-self: flex-start;
-  margin: 0 !important;
-}
-
-.jx-projectCard-desc {
-  font-size: 13px;
-  color: var(--color-text-secondary);
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.jx-projectCard-footer {
-  margin-top: auto;
-  font-size: 12px;
-  color: var(--color-text-tertiary);
-}
-
-/* Project context shares the main conversation column. */
-.jx-projectHeader { max-width: 840px; margin: 0 auto 20px; }
-.jx-projectHeader-back { margin-left: -8px; margin-bottom: 8px; }
-.jx-projectHeader-heading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-.jx-projectHeader-title { font-size:20px; font-weight:700; margin:0; color:var(--color-text); overflow-wrap:anywhere; }
-.jx-projectHeader-actions { margin-left:auto; display:flex; gap:4px; }
-.jx-projectHeader-description { font-size:13px; color:var(--color-text-secondary); line-height:1.6; margin-top:8px; }
-.jx-mainRow--project .jx-emptyPage { padding:0; min-height:calc(100% - 140px); }
-.jx-mainRow--project .jx-emptyCenter { justify-content:flex-start; padding-top:0; }
-
-/* Reference modal rows */
-
-.jx-projectConversationHistory { width:100%; margin-top:28px; }
-.jx-projectConversationHistory-header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding-bottom:12px; }
-.jx-projectConversationHistory-header > .ant-btn { margin-left:auto; }
-.jx-projectConversationHistory-list { width:100%; }
-.jx-projectConversationHistory-item { display:flex; align-items:center; gap:12px; width:100%; min-width:0; padding:14px 4px; border:0; border-top:1px solid var(--color-border); background:transparent; text-align:left; color:var(--color-text); font:inherit; cursor:pointer; }
-.jx-projectConversationHistory-item:hover { background:var(--color-fill-hover); }
-.jx-projectConversationHistory-item:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
-.jx-projectConversationHistory-body { display:flex; flex-direction:column; gap:4px; flex:1; min-width:0; }
-.jx-projectConversationHistory-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.jx-projectConversationHistory-title .ant-tag { margin-left:8px; }
-.jx-projectConversationHistory-meta { font-size:12px; color:var(--color-text-secondary); overflow-wrap:anywhere; }
-
-.jx-projectEnvironment { display: flex; flex-direction: column; gap: 14px; }
-.jx-projectEnvironment-modes { display: flex; flex-direction: column; gap: 10px; width: 100%; }
-.jx-projectEnvironment-modes .ant-radio-wrapper {
-  margin: 0; padding: 12px; border: 1px solid var(--color-border);
-  border-radius: 10px; align-items: flex-start;
-}
-.jx-projectEnvironment-modes .ant-radio-wrapper-checked {
-  border-color: var(--color-primary); background: var(--color-primary-light);
-}
-.jx-projectEnvironment-modes strong { display: block; margin-bottom: 4px; }
-.jx-projectEnvironment-modes span:not(.ant-radio):not(.ant-radio-inner):not(.ant-radio-input) {
-  font-size: 13px;
-}
-.jx-projectEnvironment-label { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.jx-projectEnvironment-label label { font-weight: 600; }
-.jx-projectEnvironment-hint {
-  font-size: 13px; color: var(--color-text-secondary); line-height: 1.7;
-}
-@container projects (max-width: 600px){
-
-  .jx-projects-shell{
-    width:100%;
-    max-width:none;
-    gap:16px;
-  }
-
-  .jx-projects-header{
-    flex-direction:column;
-    align-items:stretch;
-    gap:16px;
-  }
-
-  .jx-projects-header .jx-agentPage-title{
-    margin:0 0 5px;
-    color:var(--color-text);
-    font-size:34px;
-    font-weight:720;
-    line-height:1.18;
-    letter-spacing:-.045em;
-  }
-
-  .jx-projects-header .jx-agentPage-subtitle{
-    color:var(--color-text-tertiary);
-    font-size:15px;
-    line-height:1.55;
-  }
-
-  .jx-projects-actions{
-    display:grid;
-    grid-template-columns:minmax(0,1fr) auto;
-    width:100%;
-    gap:8px;
-  }
-
-  .jx-projects-sortLabel{
-    display:none;
-  }
-
-  .jx-projects-actions .ant-select{
-    width:100% !important;
-    min-width:0;
-  }
-
-  .jx-projects-actions .ant-select-selector{
-    min-height:42px !important;
-    padding:5px 12px !important;
-    border-color:color-mix(in srgb, var(--color-text) 8%, transparent) !important;
-    border-radius:14px !important;
-    background:color-mix(in srgb, var(--color-bg-container) 82%, transparent) !important;
-    box-shadow:0 4px 14px color-mix(in srgb, var(--color-primary) 4.5%, transparent) !important;
-  }
-
-  .jx-projects-actions .ant-btn{
-    min-height:42px;
-    margin:0;
-    padding-inline:15px;
-    border-radius:14px;
-    box-shadow:0 7px 18px color-mix(in srgb, var(--color-primary) 18%, transparent);
-    white-space:nowrap;
-  }
-
-  .jx-projects-searchInput.ant-input-affix-wrapper{
-    width:100%;
-    min-height:44px;
-    border-color:color-mix(in srgb, var(--color-text) 8%, transparent);
-    border-radius:14px;
-    background:color-mix(in srgb, var(--color-bg-container) 84%, transparent);
-    box-shadow:0 5px 16px color-mix(in srgb, var(--color-primary) 4.5%, transparent);
-  }
-
-  .jx-projects-section{
-    gap:8px;
-  }
-
-  .jx-projects-sectionTitle{
-    margin-top:4px;
-    padding:0 4px;
-    color:var(--color-text-tertiary);
-    font-size:13px;
-    font-weight:600;
-  }
-
-  .jx-projects-grid{
-    display:grid;
-    overflow:hidden;
-    border:1px solid color-mix(in srgb, var(--color-text) 6.5%, transparent);
-    border-radius:20px;
-    background:var(--color-bg-container);
-    box-shadow:var(--shadow-card);
-  }
-
-  .jx-projectCard{
-    min-height:0;
-    padding:18px 16px;
-    gap:8px;
-    border:0;
-    border-radius:0;
-    background:transparent;
-    box-shadow:none;
-    transform:none;
-  }
-
-  .jx-projectCard + .jx-projectCard{
-    border-top:1px solid var(--color-border);
-  }
-
-  .jx-projectCard:hover{
-    border-color:transparent;
-    background:color-mix(in srgb, var(--color-primary) 2.5%, transparent);
-    box-shadow:none;
-    transform:none;
-  }
-
-  .jx-projectCard-header{
-    align-items:flex-start;
-  }
-
-  .jx-projectCard-title{
-    color:var(--color-text);
-    font-size:17px;
-    font-weight:650;
-    line-height:1.42;
-    overflow-wrap:anywhere;
-  }
-
-  .jx-projectCard-star{
-    display:flex;
-    width:36px;
-    height:36px;
-    margin:-7px -7px 0 0;
-    align-items:center;
-    justify-content:center;
-    flex:0 0 auto;
-    border-radius:50%;
-  }
-
-  .jx-projectCard-desc{
-    color:var(--color-text-tertiary);
-    font-size:14px;
-    line-height:1.62;
-    -webkit-line-clamp:2;
-  }
-
-  .jx-projectCard-footer{
-    color:var(--color-text-placeholder);
-    font-size:12px;
-  }
-}
-
-/* ── Compact project dialogs (create project / bind environment) ──
-   Mode cards side by side, resource pickers in a 2-column grid, folder
-   choice on one row, so the dialog fits one screen. */
-.jx-projectEnvironment{ container-type:inline-size; gap:12px; }
-.jx-projectEnvironment-modes{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.jx-projectEnvironment-modes .ant-radio-wrapper{ padding:8px 12px; }
-.jx-projectEnvironment-pickers{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:12px 16px;
-}
-@container (max-width:480px){
-  .jx-projectEnvironment-modes,
-  .jx-projectEnvironment-pickers{ grid-template-columns:minmax(0,1fr); }
-}
-.jx-projectEnvironment-intro{ margin:0 0 12px; color:var(--color-text-secondary); }
-
-.jx-createProject{ display:flex; flex-direction:column; gap:16px; padding-top:8px; }
-.jx-createProject-row{ display:flex; flex-wrap:wrap; gap:12px 24px; }
-.jx-createProject-row > .jx-createProject-field{ flex:1 1 240px; min-width:0; }
-.jx-createProject-label{
-  display:flex; align-items:center; gap:6px;
-  margin-bottom:6px; font-weight:600; font-size:13px;
-}
-.jx-createProject-label--split{ justify-content:space-between; }
-.jx-createProject-required{ color:var(--color-error); }
-.jx-createProject-count{ color:var(--color-text-tertiary); font-size:12px; font-weight:400; }
-.jx-createProject-help{ color:var(--color-text-tertiary); font-weight:400; cursor:help; }
-.jx-createProject-folderRow{ display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; }
-.jx-createProject-folderRow > .ant-radio-group{ flex:none; }
-.jx-createProject-folderPicker{ flex:1 1 240px; min-width:0; }
+/* 新建项目弹窗 */
+.jx-createProject .ant-form-item{margin-bottom:16px;}
+.jx-createProject .jx-projectEnvironment{margin:-8px -12px 8px;}
+.jx-createProject-error{margin-bottom:12px;color:var(--color-error-text);}
+.jx-createProject-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;}

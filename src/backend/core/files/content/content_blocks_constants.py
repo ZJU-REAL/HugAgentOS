@@ -46,14 +46,13 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
         "login_background_url": "/home/mock-sso-bg-original.png",
         "page_title": BRAND_NAME,
         "hero_title": f"你好，我是 {BRAND_NAME}",
-        "hero_subtitle": "今天想从哪里开始？",
+        "hero_subtitle": "",
         "disclaimer": "本平台生成内容由AI大模型生成，不构成任何建议；涉及业务决策请以权威信息为准。",
     },
     "homepage": {
-        # The homepage uses the transparent standalone brand mark rather than
-        # the square sidebar logo, mirroring the lighter Qwen Office hero.
-        "show_logo": True,
-        "logo_url": "/icon.png",
+        # The home page starts with the composer; a mark and title appear only when set.
+        "show_logo": False,
+        "logo_url": "",
         "show_suggestions": True,
         # Nightly personal questions (core.chat.home_suggestions). They are stored per user,
         # never in this publicly readable block.

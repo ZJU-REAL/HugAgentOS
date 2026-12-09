@@ -12,13 +12,47 @@ function sharedPrefix(a: string, b: string): number {
   return i;
 }
 
-function hasSelection(el: Node): boolean {
-  const selection = el.ownerDocument?.getSelection();
-  if (!selection || selection.isCollapsed) return false;
-  for (let i = 0; i < selection.rangeCount; i += 1) {
-    if (selection.getRangeAt(i).intersectsNode(el)) return true;
+/**
+ * Ranges of a non-collapsed selection, or null. Reading the selection right
+ * after a DOM mutation forces a synchronous style + layout of the whole
+ * document, so callers read it once, before they mutate anything, and test
+ * nodes against the returned ranges (intersectsNode needs no layout).
+ */
+function selectedRanges(doc: Document): Range[] | null {
+  const selection = doc.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const ranges: Range[] = [];
+  for (let i = 0; i < selection.rangeCount; i += 1) ranges.push(selection.getRangeAt(i));
+  return ranges;
+}
+
+function intersects(ranges: Range[] | null, node: Node): boolean {
+  return !!ranges && ranges.some(range => range.intersectsNode(node));
+}
+
+const DEFAULT_STAGGER = 65;
+const DEFAULT_BACKLOG = 600;
+const timingCache = new WeakMap<Document, { stagger: number; backlog: number }>();
+
+/** Reveal pacing comes from CSS custom properties; read them once per document. */
+function revealTiming(container: HTMLElement): { stagger: number; backlog: number } {
+  const doc = container.ownerDocument;
+  const cached = timingCache.get(doc);
+  if (cached) return cached;
+  const style = getComputedStyle(container);
+  const stagger = parseFloat(style.getPropertyValue('--jx-reveal-stagger'));
+  const backlog = parseFloat(style.getPropertyValue('--jx-reveal-backlog'));
+  // Stylesheet not applied yet: use the defaults without caching them.
+  if (!Number.isFinite(stagger) || !Number.isFinite(backlog)) {
+    return { stagger: DEFAULT_STAGGER, backlog: DEFAULT_BACKLOG };
   }
-  return false;
+  const timing = { stagger, backlog };
+  timingCache.set(doc, timing);
+  return timing;
+}
+
+function isRevealText(node: Text): boolean {
+  return !!node.textContent?.trim() && !node.parentElement?.closest(SKIP_TEXT);
 }
 
 /** Cut only a changed suffix; the stable text nodes retain browser selections. */
@@ -46,21 +80,61 @@ export class GraphemeReveal {
   private snapshot: number | undefined;
   private nextStart = 0;
   private pending = new Set<HTMLElement>();
+  private finished = new Set<HTMLElement>();
+  private flushScheduled = false;
 
-  private finish(span: HTMLElement) {
+  private finish(span: HTMLElement, ranges: Range[] | null) {
     this.pending.delete(span);
     span.removeAttribute('class');
     span.removeAttribute('style');
     const parent = span.parentElement;
     // Removing a selected node invalidates the browser's range, even if its
     // replacement has identical text. Keep that node until a later render.
-    if (!parent || hasSelection(span)) return;
+    if (!parent || intersects(ranges, span)) return;
     span.replaceWith(span.ownerDocument.createTextNode(span.textContent ?? ''));
-    if (parent.childElementCount === 0 && !hasSelection(parent)) parent.normalize();
+    if (parent.childElementCount === 0 && !intersects(ranges, parent)) parent.normalize();
   }
 
-  settle() {
-    for (const span of [...this.pending]) this.finish(span);
+  /** animationend fires once per grapheme; finish them in one batch per frame. */
+  private queueFinish(span: HTMLElement) {
+    this.finished.add(span);
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    const view = span.ownerDocument.defaultView;
+    const flush = () => {
+      this.flushScheduled = false;
+      const spans = [...this.finished].filter(item => this.pending.has(item));
+      this.finished.clear();
+      if (spans.length === 0) return;
+      const ranges = selectedRanges(spans[0].ownerDocument);
+      for (const item of spans) this.finish(item, ranges);
+    };
+    if (view?.requestAnimationFrame) view.requestAnimationFrame(flush);
+    else setTimeout(flush, 0);
+  }
+
+  settle(ranges?: Range[] | null) {
+    this.finished.clear();
+    if (this.pending.size > 0) {
+      const first = this.pending.values().next().value as HTMLElement;
+      const current = ranges === undefined ? selectedRanges(first.ownerDocument) : ranges;
+      for (const span of [...this.pending]) this.finish(span, current);
+    }
+    this.nextStart = 0;
+  }
+
+  /**
+   * Take over a body whose DOM already holds `html` (first mount of a settled
+   * message): nothing to patch, only remember its text for a later stream.
+   */
+  adopt(container: HTMLElement, snapshot?: number) {
+    let text = '';
+    const walker = container.ownerDocument.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (isRevealText(node as Text)) text += node.textContent;
+    }
+    this.previousText = text;
+    this.snapshot = snapshot;
     this.nextStart = 0;
   }
 
@@ -71,7 +145,7 @@ export class GraphemeReveal {
     let nextText = '';
     const walker = container.ownerDocument.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!node.textContent?.trim() || node.parentElement?.closest(SKIP_TEXT)) continue;
+      if (!isRevealText(node as Text)) continue;
       starts.set(node, nextText.length);
       nextText += node.textContent;
     }
@@ -87,12 +161,12 @@ export class GraphemeReveal {
       prefix = nextText.length;
       count = 0;
     }
-    if (!revealing) this.settle();
+    // One selection read per patch, before any mutation (see selectedRanges).
+    const ranges = selectedRanges(container.ownerDocument);
+    if (!revealing) this.settle(ranges);
     for (const span of this.pending) if (!span.isConnected) this.pending.delete(span);
 
-    const style = getComputedStyle(container);
-    const stagger = parseFloat(style.getPropertyValue('--jx-reveal-stagger'));
-    const backlog = parseFloat(style.getPropertyValue('--jx-reveal-backlog'));
+    const { stagger, backlog } = revealing ? revealTiming(container) : { stagger: 0, backlog: 0 };
     const now = performance.now();
     let cursor = Math.min(now + backlog, Math.max(now, this.nextStart));
     // Keep normal 30ms pacing, but catch up for large server bursts. The
@@ -111,7 +185,7 @@ export class GraphemeReveal {
       if (!revealing || start + text.length <= prefix) {
         if (text.startsWith(previous)) el.append(container.ownerDocument.createTextNode(text.slice(previous.length)));
         else el.textContent = text;
-        if (!hasSelection(el)) el.normalize();
+        if (!intersects(ranges, el)) el.normalize();
         return el;
       }
       const segments = [...segmenter.segment(text)];
@@ -138,7 +212,7 @@ export class GraphemeReveal {
         span.style.setProperty('--jx-reveal-delay', `${Math.max(0, cursor - now)}ms`);
         cursor += interval;
         this.pending.add(span);
-        span.addEventListener('animationend', () => this.finish(span), { once: true });
+        span.addEventListener('animationend', () => this.queueFinish(span), { once: true });
         fragment.append(span);
       }
       el.append(fragment);

@@ -1,7 +1,7 @@
 """What a proactive task must leave as it found it: the persona files, the proactive list and the memory.
 
-Its file tools cannot write them, but its command line can: /workspace is one read-write mount
-(PROACTIVE_DESIGN §6.1). A line a mail or a page talked the task into writing there would stay
+Its file tools cannot write them, but its command line can: /workspace is one read-write mount.
+A line a mail or a page talked the task into writing there would stay
 for good and be read into every later turn. So the files are copied when the task starts,
 next to the workspace where the sandbox cannot reach, and compared when one of its runs ends:
 a file that changed without a record in the memory's write log is put back, and the task's

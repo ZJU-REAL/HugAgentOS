@@ -334,6 +334,8 @@ export function useChatInit() {
     // If the chat also isn't in the local store (i.e. a brand-new local chat
     // the user hasn't typed into yet), the 404 response short-circuits us.
     const hydrateSessionIfMissing = async (): Promise<boolean> => {
+      // No conversation selected yet (boot): `/v1/chats/` would be the list endpoint, not a session.
+      if (!chatId) return false;
       if (state.backendSessionIds.has(chatId)) return true;
       // 只在浏览器里存在、还没发过一句话的新对话：服务端必然 404，别去问。
       if (isLocalDraftChat(chatId)) return false;

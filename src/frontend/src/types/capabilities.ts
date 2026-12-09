@@ -225,7 +225,7 @@ export interface InstalledPluginDetail {
   mcp: PluginMcpComponent[];
 }
 
-// Injection interface decoupling the marketplace dialog from the concrete transport (user apiRequest / admin adminFetch).
+// Injection interface decoupling the marketplace dialog from the concrete transport (user apiRequest / console configFetch).
 export interface MarketplaceFetchers extends EditionMarketplaceFetcherFields {
   loadList: () => Promise<MarketplaceListResult>;
   loadDetail: (slug: string) => Promise<MarketplaceSkillDetail>;

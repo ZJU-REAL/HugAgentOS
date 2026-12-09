@@ -114,7 +114,8 @@ export function usePublicConversation(info: PublicChatInfo) {
           uid: newMessageUid(), role: 'user', content, ts: Date.now(), ...(attachments.length ? { attachments } : {}),
         }],
       } }, order: prev.order.includes(id) ? prev.order : [id, ...prev.order] }));
-      hydrated.current.add(id);
+      // This turn creates the chat; until then there is no server history to load for it.
+      hydrated.current.add(id); st.addLoadedMsgId(id);
       const response = await request('/v1/agents/responses', { method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
           chat_id: id, message: content, stream: true, chat_mode: mode === 'turbo' ? 'fast' : mode,
@@ -125,7 +126,7 @@ export function usePublicConversation(info: PublicChatInfo) {
         }),
       });
       await processChatStream(response, { chatId: id, enableThinking: true, signal: controller.signal });
-      st.addBackendSessionId(id); st.addLoadedMsgId(id);
+      st.addBackendSessionId(id);
     })().catch(e => {
       if (!controller.signal.aborted) void message.error(e instanceof Error ? e.message : t('发送失败'));
     }).finally(() => { controllers.current.delete(id); st.removeSendingChatId(id); });

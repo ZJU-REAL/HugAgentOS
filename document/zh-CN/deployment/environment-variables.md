@@ -52,8 +52,6 @@
 | `MODEL_URL` | `http://your-model-host:3001/v1` | OpenAI 兼容主模型端点（**必填**） | CE |
 | `API_KEY` | `your-api-key` | 主模型 API Key（**必填**） | CE |
 | `BASE_MODEL_NAME` | `deepseek-chat` | 主对话模型名（**必填**） | CE |
-| `QWEN_MODEL_NAME` | `qwen3_80b` | 辅助模型名（部分工具 / 分类用） | CE |
-| `SUMMARIZE_MODEL_NAME` | `qwen3_80b` | 会话标题摘要模型 | CE |
 | `ENABLE_SUMMARY` | `true` | 关闭则标题回退为消息截断 | CE |
 | `SUMMARY_MAX_ROUNDS` | `3` | 超过该轮数后标题不再更新 | CE |
 | `OPENAI_API_KEY` / `OPENAI_API_BASE` | （空）/ `https://api.openai.com/v1` | 备用 OpenAI 直连配置（compose 透传） | CE |
@@ -70,8 +68,11 @@
 | `LOCAL_AUTH_ENABLED` | `true`（代码默认） | 本地账号体系（注册 / 登录） | CE |
 | `PASSWORD_MIN_LENGTH` | `8`（代码默认） | 本地账号密码最小长度 | CE |
 | `INVITE_CODE_DEFAULT_TTL_HOURS` | `168`（代码默认） | 邀请码默认有效期（小时） | EE |
-| `ADMIN_TOKEN` | （**必填**） | `/admin` 管理台与 `/v1/content/*` 写接口令牌 | CE |
-| `CONFIG_TOKEN` | （**必填**） | `/config` 配置台与 `/v1/config/*`、`/v1/models/*` 等令牌 | CE |
+| `CONFIG_TOKEN` | （**必填**） | `/config` 管理台令牌，覆盖内容管理（`/v1/content/*` 写接口、`/v1/admin/*`）与系统配置（`/v1/config/*`、`/v1/models/*` 等）；拥有 `can_system_config` 能力的登录用户也可访问 | CE |
+| `EMAIL_SECRET_KEY` | （空） | 邮箱授权码等凭据的加密密钥，生产必须配置并在升级时保持不变；未配置时仅用开发兜底密钥 | CE |
+| `PLUGIN_RESOURCE_SECRET_KEY` | （空） | 插件资源凭据（如浏览器登录状态）加密密钥；未配置时沿用 `EMAIL_SECRET_KEY` | CE |
+
+> **升级提示（移除 `ADMIN_TOKEN`）**：`ADMIN_TOKEN` 已删除，`/admin` 管理台并入 `/config`。旧版本在未配置 `EMAIL_SECRET_KEY` 时会用 `ADMIN_TOKEN` 加密邮箱授权码与插件资源凭据。若部署从未设置 `EMAIL_SECRET_KEY`，**升级前**请把 `EMAIL_SECRET_KEY` 设为原 `ADMIN_TOKEN` 的值，否则已保存的邮箱连接授权码将无法解密，需要用户重新绑定。
 
 ### SSO 单点登录（商业版 EE）
 
@@ -102,7 +103,7 @@
 
 ### 问题反馈与 GitHub Issue（商业版 EE）
 
-这些变量是 `/admin`「问题处置」中 GitHub 绑定配置的部署级兜底。管理台保存到 `system_configs` 的值优先；令牌只在服务端使用，读取接口仅返回脱敏提示。
+这些变量是 `/config`「问题处置」中 GitHub 绑定配置的部署级兜底。管理台保存到 `system_configs` 的值优先；令牌只在服务端使用，读取接口仅返回脱敏提示。
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
@@ -133,7 +134,6 @@
 | `STORAGE_PATH` | `./storage`（容器内固定 `/app/storage`） | 本地存储根目录 | CE |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | （空）/ `us-east-1` / …… | S3 或兼容服务配置 | EE |
 | `S3_CDN_DOMAIN` | （空） | CDN 加速域名 | EE |
-| `S3_PRESIGNED_URL_EXPIRY` | `900` | 预签名 URL 有效期（秒） | EE |
 | `OSS_ENDPOINT` / `OSS_BUCKET` / `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET` / `OSS_KEY_PREFIX` | （空） | 阿里云 OSS 配置 | EE |
 | `OSS_PRESIGNED_URL_EXPIRY` | `900` | OSS 预签名 URL 有效期（秒） | EE |
 | `PROJECT_FILE_CAPACITY_BYTES` | `209715200`（200 MB） | 单项目 upload 类文件总量上限 | CE |
@@ -206,7 +206,6 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `SANDBOX_FILE_TRANSFER_TIMEOUT_S` | `120` | 文件传输请求超时（秒），不限制命令运行时长 | CE |
 | `SANDBOX_IDLE_TTL_S` | `3600` | 沙盒唯一的时长参数（秒，最小 60，全 provider 共用）：服务端 TTL、空闲回收阈值、长任务保活间隔都由它推导。会话闲置超过它，先 snapshot 再释放，下轮从快照还原 | CE |
 | `SANDBOX_ARTIFACT_MAX_BYTES` | `104857600` | 沙盒文件大小唯一开关（100 MiB）：取件、自动收集产物、送入沙盒、`/myspace` 写回同步共用 | CE |
-| `SANDBOX_TOOLS_MAX_MEMORY` | `256` | script_runner 内存上限（MB） | CE |
 | `MYSPACE_WRITE_CONFIRM` | `true`（代码默认） | 沙盒对 `/myspace` 写操作须用户带外确认 | CE |
 
 ### OpenSandbox（CE / EE 共享）
@@ -318,10 +317,6 @@ License 细节见 [License 机制](../editions/license.md)。
 | 变量 | 默认值 | 说明 | 版本 |
 |---|---|---|---|
 | `CORS_ORIGINS` | compose 默认 `http://localhost:3000,http://localhost:5173` | 允许跨域来源 | CE |
-| `ENABLE_SECURITY_HEADERS` | （注释，建议生产 `true`） | 安全响应头 | CE |
-| `AUDIT_LOG_RETENTION_DAYS` / `AUDIT_LOG_EXPORT_ENABLED` | `90` / `true`（注释示例） | 审计日志保留 / 导出 | EE |
-| `ENABLE_LOG_MASKING` | （注释，建议 `true`） | 日志敏感信息脱敏 | CE |
-| `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` / `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | （注释） | 告警邮件 | CE |
 | `PROMPT_PROVIDER` / `PROMPT_DIR` / `PROMPT_INLINE_TEMPLATE` / `JX_PROMPT_CONFIG` | `filesystem` /（空） | 提示词来源覆盖（默认 DB 优先、文件系统兜底） | CE |
 | `HOME_SUGGESTIONS_ENABLED` / `HOME_SUGGESTIONS_CRON` / `HOME_SUGGESTIONS_TZ` | `true` / `45 4 * * *` / `Asia/Shanghai` | 每晚生成首页个性化建议问题的任务开关与时间；后台「首页内容」开关关闭时任务不做任何事 | CE |
 | `HOME_SUGGESTIONS_MAX_USERS` | `500` | 上述任务每晚最多处理的用户数（按最近活跃优先） | CE |

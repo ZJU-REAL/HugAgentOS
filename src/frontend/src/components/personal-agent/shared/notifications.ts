@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { useAuthStore } from '../../../stores/authStore';
 import { useTaskNotificationStore, normalizeTaskStatus } from '../../../stores/taskNotificationStore';
 import { personalRequest, type PersonalTask } from '../api';
-import { subscribePersonalChanges } from './liveFeed';
+import { signalScope, subscribePersonalChanges } from './liveFeed';
 
 interface PersonalSidebarStatus {tasks:Array<PersonalTask & {result_seq?:number}>;replying:boolean;latest_seq:number;unread_count:number;
   /** Server read position shared by every client; absent on backends that do not track it. */
@@ -40,14 +40,21 @@ export function usePersonalAgentNotifications() {
       }catch{ /* Keep existing reminders across network failures; the next signal or reconnection reads again. */ }
       finally{inflight=false;}
     };
-    // Read again only when the server says something changed, or on (re)connecting; a read in flight absorbs the rest.
-    let again=false;
+    // Read again only when the server says tasks or messages changed, or on (re)connecting; a read in flight absorbs
+    // the rest. Signals held while the tab was hidden arrive when it is shown, so focus needs no read of its own.
+    let again=false;let heard=false;
     const wake=()=>{if(inflight){again=true;return;}void refresh().then(()=>{if(again){again=false;wake();}});};
-    const unsubscribe=subscribePersonalChanges(signal=>{if(signal.type!=='down')wake();});
-    void refresh();window.addEventListener('focus',wake);document.addEventListener('visibilitychange',wake);
+    const unsubscribe=subscribePersonalChanges(signal=>{
+      if(signal.type==='down')return;
+      if(signal.type==='ready'){heard=true;wake();return;}
+      const scope=signalScope(signal.topics);
+      if(scope.state||scope.conversations.length)wake();
+    });
+    // The connection's first `ready` triggers the first read; read anyway if it is slow to arrive.
+    const fallback=window.setTimeout(()=>{if(!heard)wake();},3000);
     window.addEventListener('hugagent:personal-agent-updated',wake);
-    return()=>{controller.abort();unsubscribe();window.removeEventListener('focus',wake);
-      document.removeEventListener('visibilitychange',wake);window.removeEventListener('hugagent:personal-agent-updated',wake);};
+    return()=>{controller.abort();unsubscribe();window.clearTimeout(fallback);
+      window.removeEventListener('hugagent:personal-agent-updated',wake);};
   },[available,scope]);
 }
 export function usePersonalTaskIndicator(){

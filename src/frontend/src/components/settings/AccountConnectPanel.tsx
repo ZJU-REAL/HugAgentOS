@@ -1,134 +1,80 @@
-import type { ReactNode } from 'react';
-import { Button, Popconfirm } from 'antd';
-import {
-  CheckCircleFilled, DisconnectOutlined, LinkOutlined, LoadingOutlined, ReloadOutlined,
-} from '@ant-design/icons';
-
+import { useState, type ReactNode } from 'react';
+import { Button, Radio, Spin, message } from 'antd';
+import { Copy, RefreshCw } from 'lucide-react';
 import { t } from '../../i18n';
+import { copyToClipboard } from '../../utils/clipboard';
+import { AskCard, IconButton, confirmDanger } from '../ui';
 
 interface AccountConnectPanelProps {
-  /** BEM modifier for `.jx-conn--{provider}` and `.jx-conn-logo--{provider}`. */
-  provider: string;
-  logo: ReactNode;
-  title: string;
-  description: string;
-  /** Badge class and label for the current status. */
-  badge: { cls: string; label: string };
-  /** Shows the spinner badge (pending, or waiting for the user to pick something). */
-  busy: boolean;
+  /** 平台名称，例如「飞书」 */
+  name: string;
+  /** 断开后智能体不能做什么 */
+  loses: string;
   connected: boolean;
-  account?: ReactNode;
-  connectLabel: string;
-  disconnectConfirm: string;
+  account?: string | null;
+  /** 正在扫码或选组织时的卡片；没有时按连接状态显示 */
+  flow?: ReactNode;
+  /** 连不上或登录过期的原因 */
+  problem?: string | null;
   connecting: boolean;
-  loading: boolean;
   onConnect: () => void;
   onDisconnect: () => void;
   onRefresh: () => void;
-  /** Body under the status bar (QR code, organization picker, error notes). */
-  children?: ReactNode;
 }
 
-/** Shared shell of the Feishu / DingTalk / Yida account-connection panels. */
-export function AccountConnectPanel({
-  provider, logo, title, description, badge, busy, connected, account,
-  connectLabel, disconnectConfirm, connecting, loading,
-  onConnect, onDisconnect, onRefresh, children,
-}: AccountConnectPanelProps) {
-  return (
-    <div className={`jx-conn jx-conn--${provider}`}>
-      <div className="jx-conn-head">
-        <div className={`jx-conn-logo jx-conn-logo--${provider}`}>{logo}</div>
-        <div className="jx-conn-headText">
-          <div className="jx-conn-title">{title}</div>
-          <div className="jx-conn-desc">{description}</div>
-        </div>
-      </div>
-
-      <div className="jx-conn-statusBar">
-        <div className="jx-conn-statusLeft">
-          <span className={`jx-conn-badge jx-conn-badge--${badge.cls}`}>
-            {connected ? <CheckCircleFilled />
-              : busy ? <LoadingOutlined />
-                : <span className="jx-conn-dot" />}
-            {badge.label}
-          </span>
-          {connected && account ? <span className="jx-conn-account">{account}</span> : null}
-        </div>
-        <div className="jx-conn-actions">
-          {connected ? (
-            <Popconfirm title={disconnectConfirm} onConfirm={onDisconnect} okText={t('断开')} cancelText={t('取消')}>
-              <Button danger icon={<DisconnectOutlined />}>{t('断开连接')}</Button>
-            </Popconfirm>
-          ) : (
-            <Button type="primary" icon={<LinkOutlined />} loading={connecting} onClick={onConnect}>
-              {busy ? t('重新发起') : connectLabel}
-            </Button>
-          )}
-          <Button icon={<ReloadOutlined />} onClick={onRefresh} loading={loading}>{t('刷新状态')}</Button>
-        </div>
-      </div>
-
-      {children}
-    </div>
-  );
+/** 连接自己的工作账号（飞书、钉钉、宜搭共用）。 */
+export function AccountConnectPanel({ name, loses, connected, account, flow, problem, connecting, onConnect, onDisconnect, onRefresh }: AccountConnectPanelProps) {
+  if (flow) return flow;
+  if (connected) {
+    return <div className="jx-connected"><i className="jx-connectedDot" aria-hidden />
+      <span>{t('已连接')}{account && <small>{account}</small>}</span>
+      <Button size="small" onClick={() => confirmDanger({ title: t('断开{name}？', { name }), content: loses, okText: t('断开'), onOk: onDisconnect })}>{t('断开')}</Button>
+      <IconButton label={t('刷新状态')} icon={<RefreshCw />} onClick={onRefresh} />
+    </div>;
+  }
+  const connect = <Button type="primary" size="small" loading={connecting} onClick={onConnect}>{problem ? t('重新登录') : t('连接{name}账号', { name })}</Button>;
+  return problem ? <AskCard title={problem} actions={connect} /> : <div className="jx-account">{connect}</div>;
 }
 
-interface DeviceFlowPendingStatus {
-  qr_data_uri: string | null;
-  verification_url: string | null;
-  verification_url_complete: string | null;
-  user_code: string | null;
-  last_error: string | null;
-}
-
-/** Pending body for OAuth device flows (QR code, verification link, user code). */
-export function DeviceFlowPendingBody({ status, qrAlt, qrTip, title }: {
-  status: DeviceFlowPendingStatus;
-  qrAlt: string;
-  qrTip: string;
+interface ScanCardProps {
   title: string;
-}) {
-  const link = status.verification_url_complete || status.verification_url;
-  return (
-    <div className="jx-conn-pending">
-      {(status.qr_data_uri || status.verification_url) ? (
-        <>
-          {status.qr_data_uri && (
-            <div className="jx-conn-qr">
-              <img src={status.qr_data_uri} alt={qrAlt} />
-              <div className="jx-conn-qrTip">{qrTip}</div>
-            </div>
-          )}
-          <div className="jx-conn-pendingMain">
-            <div className="jx-conn-pendingTitle">{title}</div>
-            {link && (
-              <a className="jx-conn-link" href={link} target="_blank" rel="noreferrer">
-                <LinkOutlined /> {t('或点此在浏览器中打开授权页')}
-              </a>
-            )}
-            {status.user_code && (
-              <div className="jx-conn-code">{t('授权码')}：<code>{status.user_code}</code></div>
-            )}
-            <div className="jx-conn-hint">{t('授权完成后将自动连接，无需手动刷新。')}</div>
-          </div>
-        </>
-      ) : (
-        <div className="jx-conn-note jx-conn-note--warning">{status.last_error || t('正在获取授权二维码…')}</div>
-      )}
-    </div>
-  );
+  qrAlt: string;
+  image: string | null;
+  /** 在浏览器里授权的地址和授权码，有些平台没有 */
+  link?: string | null;
+  code?: string | null;
+  problem?: string | null;
+  connecting: boolean;
+  onRestart: () => void;
+  onCancel: () => void;
 }
 
-/** Error / expired-login notes shared by the OAuth device-flow panels. */
-export function DeviceFlowNotes({ status }: { status: { status: string; last_error: string | null } }) {
-  if (!status.last_error) return null;
-  if (status.status === 'error') {
-    return <div className="jx-conn-note jx-conn-note--error">{status.last_error}</div>;
-  }
-  // After a server-side rotation/expiry the status falls back to disconnected with a note: prompt to reconnect.
-  if (status.status === 'disconnected') {
-    return <div className="jx-conn-note jx-conn-note--warning">{status.last_error}</div>;
-  }
-  return null;
+/** 扫码授权：二维码、授权码和浏览器里的授权页。 */
+export function ScanCard({ title, qrAlt, image, link, code, problem, connecting, onRestart, onCancel }: ScanCardProps) {
+  const ready = !!image || !!link;
+  const copy = async () => { if (code && await copyToClipboard(code)) message.success(t('已复制到剪贴板')); };
+  return <AskCard title={!ready && problem ? problem : title} actions={<>
+    {link && <Button size="small" href={link} target="_blank" rel="noreferrer">{t('在浏览器中授权')}</Button>}
+    {(ready || problem) && <Button size="small" loading={connecting} onClick={onRestart}>{t('重新获取二维码')}</Button>}
+    <Button type="text" size="small" onClick={onCancel}>{t('取消')}</Button>
+  </>}>
+    {ready
+      ? <div className="jx-accountScan">{image && <img src={image} alt={qrAlt} />}
+        {code && <div className="jx-account"><code>{code}</code><IconButton label={t('复制')} icon={<Copy />} onClick={() => void copy()} /></div>}</div>
+      : !problem && <div className="jx-account" role="status"><Spin size="small" />{t('正在获取二维码')}</div>}
+  </AskCard>;
+}
+
+/** 一个账号属于多个组织时，选用哪一个。 */
+export function OrganizationCard({ organizations, onPick, onCancel }: {
+  organizations: Array<{ corp_id: string; corp_name: string; main_org?: boolean }>; onPick: (id: string) => void; onCancel: () => void;
+}) {
+  const [picked, setPicked] = useState((organizations.find(item => item.main_org) ?? organizations[0])?.corp_id);
+  return <AskCard title={t('选择组织')} actions={<>
+    <Button type="primary" size="small" disabled={!picked} onClick={() => picked && onPick(picked)}>{t('确定')}</Button>
+    <Button type="text" size="small" onClick={onCancel}>{t('取消')}</Button>
+  </>}>
+    <Radio.Group vertical value={picked} onChange={event => setPicked(event.target.value)}
+      options={organizations.map(item => ({ value: item.corp_id, label: item.corp_name }))} />
+  </AskCard>;
 }

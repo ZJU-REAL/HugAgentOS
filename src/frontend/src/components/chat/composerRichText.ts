@@ -16,7 +16,7 @@ export function createRichEditor(element: HTMLElement, onUpdate: () => void): Ed
     enablePasteRules: false,
     extensions: composerExtensions(),
     editorProps: {
-      attributes: { class: 'jx-composer jx-composerEditor jx-richComposer', role: 'textbox', 'aria-multiline': 'true' },
+      attributes: { class: 'jx-composerEditor jx-richComposer', role: 'textbox', 'aria-multiline': 'true' },
       handlePaste(_view, event) {
         const data = event.clipboardData;
         if (!data) return false;

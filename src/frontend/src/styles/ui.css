@@ -1,0 +1,118 @@
+/* 公共界面组件样式，对应 components/ui。 */
+svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
+.ant-btn .ant-btn-icon:has(>svg.lucide){display:inline-flex;align-items:center;}
+
+/* 版心。宿主或模块只改变量：--page-pad 内边距、--page-gap 块间距、--page-max 最大宽度 */
+.jx-page{container:page / inline-size;box-sizing:border-box;width:100%;max-width:var(--page-max,880px);margin:0 auto;padding:var(--page-pad,40px 24px 48px);display:flex;flex-direction:column;gap:var(--page-gap,24px);color:var(--color-text);}
+.jx-page--set{max-width:var(--page-max,688px);}
+.jx-page--full{max-width:var(--page-max,none);padding:var(--page-pad,28px 32px 32px);}
+/* fill：占满宿主高度，内容自己滚动；bare：嵌在别的页面里，不要内边距 */
+.jx-page.is-fill{height:100%;min-height:0;padding-bottom:0;}
+.jx-page.is-bare{padding:0;}
+.jx-pageHead{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:32px;}
+.jx-pageHead>h1{flex:0 1 auto;min-width:0;margin:0;font-size:20px;line-height:28px;font-weight:500;color:var(--color-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-pageActions{/* layout-ok: the header row wraps as a whole */display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;max-width:100%;}
+.jx-pageSearch.ant-input-affix-wrapper{width:220px;border-radius:16px;background:var(--color-fill-hover);border-color:var(--color-border);}
+.jx-pageSearch svg{color:var(--color-text-tertiary);cursor:inherit;}
+
+/* 图标按钮 */
+.jx-iconBtn.ant-btn{width:28px;min-width:28px;height:28px;padding:0;color:var(--color-text-secondary);flex:none;}
+/* antd 圆形按钮的 min-width 权重更高；只在宽屏压回 28px，窄屏保留 touch.css 的大触控区 */
+@media(min-width:961px){.jx-iconBtn.ant-btn.ant-btn{width:28px;min-width:28px}}
+.jx-iconBtn.ant-btn.is-on{background:var(--color-fill);color:var(--color-text);}
+
+/* 分组与列表 */
+.jx-section{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.jx-sectionHead{display:flex;align-items:center;gap:8px;min-height:28px;padding:0 12px;color:var(--color-text-tertiary);}
+.jx-sectionHead>h2{flex:1;min-width:0;margin:0;font-size:13px;line-height:20px;font-weight:400;color:inherit;}
+.jx-list{display:grid;grid-template-columns:minmax(0,1fr);}
+.jx-row{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:12px;min-height:40px;min-width:0;padding:4px 12px;border-radius:10px;font-size:14px;line-height:20px;color:var(--color-text);}
+.jx-row.is-link{cursor:pointer;}
+.jx-row:is(.is-link,.has-actions):hover,.jx-row:focus-within{background:var(--color-fill-hover);}
+.jx-row.is-on,.jx-row.is-on:hover{background:var(--color-fill);}
+.jx-row:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-rowIcon{display:inline-flex;flex:none;color:var(--color-text-secondary);}
+.jx-rowTitle{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-row.is-muted .jx-rowTitle{color:var(--color-text-tertiary);}
+.jx-rowDetail{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
+.jx-rowDetail.is-error{color:var(--color-error-text);}
+.jx-rowEnd{display:inline-flex;align-items:center;gap:8px;flex:none;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+.jx-rowActions{/* layout-ok: short hover actions inside a single-line row */display:none;align-items:center;gap:4px;flex:none;}
+.jx-row:is(:hover,:focus-within)>.jx-rowActions,.jx-row:has(.ant-dropdown-open)>.jx-rowActions{display:inline-flex;}
+.jx-row.has-actions:is(:hover,:focus-within)>.jx-rowEnd:not(:has(.ant-switch)){display:none;}
+@media (hover:none){.jx-rowActions{display:inline-flex;}.jx-row{min-height:48px;}}
+/* 表格式列表：名称一列定宽（模块设 --row-title），说明占满其余，结尾和操作靠右 */
+.jx-list--cols .jx-rowTitle{flex:0 0 var(--row-title,168px);}
+.jx-list--cols .jx-rowDetail{flex:1 1 0;}
+.jx-list--cols :is(.jx-rowEnd,.jx-rowActions){margin-left:auto;}
+/* stack：版心窄于 620 时（比模块里的 .x .jx-row 高一级，模块的行高间距在窄屏让位）说明换到第二行，结尾和操作跨两行，只留最后一个按钮 */
+@container page (max-width:620px){
+  .jx-list.jx-list--stack .jx-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;min-height:58px;align-content:center;}
+  .jx-list.jx-list--stack .jx-rowDetail{grid-row:2;font-size:13px;}
+  .jx-list.jx-list--stack :is(.jx-rowEnd,.jx-rowActions){grid-row:1/3;grid-column:-2;}
+  .jx-list.jx-list--stack .jx-rowActions>.ant-btn:not(:last-child){display:none;}
+}
+
+/* 悬停才出现的操作。容器加 jx-revealHost（表格行自动算），操作加 jx-reveal（占着位置，只是看不见）
+   或 jx-revealSwap（不占位置）；操作出现时让位的文字加 jx-revealHide。键盘聚焦、菜单打开、容器带 is-revealed
+   都算悬停。触屏没有悬停，操作一直显示。 */
+@media (hover:hover){
+  :is(.jx-revealHost,.ant-table-row):not(:hover,:focus-within,.is-revealed,:has(.ant-dropdown-open)) .jx-reveal{opacity:0;}
+  :is(.jx-revealHost,.ant-table-row):not(:hover,:focus-within,.is-revealed,:has(.ant-dropdown-open)) .jx-revealSwap{display:none;}
+  :is(.jx-revealHost,.ant-table-row):is(:hover,:focus-within,.is-revealed,:has(.ant-dropdown-open)) .jx-revealHide{display:none;}
+}
+
+/* 设置分组 */
+.jx-group{border:1px solid var(--color-border);border-radius:14px;padding:0 16px;}
+.jx-groupRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;min-height:48px;padding:6px 0;box-sizing:border-box;}
+.jx-groupRow+.jx-groupRow{border-top:1px solid var(--color-border);}
+.jx-groupLabel{flex:1 1 180px;min-width:0;}
+.jx-groupValue{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;margin-left:auto;color:var(--color-text-secondary);}
+
+/* 需要用户决定的事 */
+.jx-ask{display:flex;flex-direction:column;gap:12px;padding:14px 16px;border:1px solid var(--color-control);border-radius:16px;background:var(--color-bg-container);}
+.jx-ask>h2{margin:0;font-size:14px;line-height:22px;font-weight:500;color:var(--color-text);}
+.jx-askBody{min-width:0;color:var(--color-text-secondary);}
+.jx-askActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+
+.jx-blank{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px;color:var(--color-text-secondary);}
+.jx-blank>strong{font-weight:500;color:var(--color-text);}
+.jx-blank.is-inline{flex-flow:row wrap;align-items:center;gap:8px 12px;}
+.jx-blank.is-inline>strong{font-weight:400;}
+.jx-blank.is-inline[role="alert"]>strong{color:var(--color-error-text);}
+
+/* 顶条上的模块标签和工具 */
+.jx-frameTools{display:flex;align-items:center;gap:4px;flex:1;min-width:0;}
+.jx-frameTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center;}
+
+/* 左边列表、右边内容 */
+.jx-content--moduleSurface:has(.jx-split){overflow:hidden;scrollbar-gutter:auto;}
+.jx-content--moduleSurface:has(.jx-split)>.jx-panel.jx-panel--moduleSurface{height:100%;min-height:0;padding:0;overflow:hidden;}
+.jx-split{container:split / inline-size;display:flex;height:100%;min-height:0;}
+.jx-splitList,.jx-splitDetail{flex:1 1 0;min-width:0;min-height:0;overflow:auto;}
+.jx-splitList{container:pane / inline-size;}
+.jx-splitDetail{container:detail / inline-size;display:flex;flex-direction:column;}
+@media (max-width:960px){.jx-splitDetail>.jx-frameTools{flex:none;min-height:44px;padding:0 8px;}}
+.jx-split.has-detail>.jx-splitList{flex:0 0 min(var(--split-list),50%);border-right:1px solid var(--color-border);}
+@media (max-width:960px){.jx-split.has-detail>.jx-splitList{display:none;}}
+
+/* 第三方产品标志 */
+.jx-brandLogo{display:block;flex:none;object-fit:contain;}
+[data-theme='dark'] .jx-brandLogo.is-mono{filter:brightness(0) invert(1);}
+/* 分栏或画布旁边的窄列表：四周收紧，行直接贴近边缘 */
+@container pane (max-width:620px){
+  .jx-page{--page-pad:16px 8px 24px;--page-gap:8px;}
+  .jx-pageHead{padding:0 8px 0 12px;gap:4px;min-height:32px;}
+  .jx-pageActions{gap:4px;}
+  .jx-pageSearch.ant-input-affix-wrapper{width:148px;}
+}
+
+/* 加载 */
+.jx-listSkeleton{display:flex;flex-direction:column;}
+.jx-listSkeleton>div{display:flex;align-items:center;justify-content:space-between;gap:24px;height:38px;padding:0 12px;}
+.jx-listSkeleton .jx-skeletonBlock{height:8px;border-radius:4px;}
+.jx-listSkeleton .jx-skeletonBlock:last-child{width:40px;}
+/* motion-keep: 表示正在进行，停下会被当成卡死 */
+.jx-spin{animation:jx-spin 1s linear infinite;}
+@keyframes jx-spin{to{transform:rotate(360deg);}}
+.jx-mobileHeader:has(>.jx-frameTools)>:is(.jx-chatTopbarTitle,.jx-mobileNewChatBtn){display:none!important;}

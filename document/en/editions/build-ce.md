@@ -35,7 +35,7 @@ Glob patterns (relative to the repo root); a match means the file is never copie
 - **The entire main-repo alembic chain** (`alembic/versions/**` — CE uses an independent chain from the overlay, see below);
 - **10 industry/branded skills** (under `extensions/skills/marketplace/`; the first 5 hard-depend on EE industry MCPs, the other 5 contain branded domain copy);
 - **EE-coupled tests** and `tests/licensing/**`;
-- **Frontend consoles**: `AdminApp.tsx`, `ConfigApp.tsx`, `components/admin/**`, `components/config/**` (lab = the automation lab is CE and stays);
+- **Frontend console**: `ConfigApp.tsx`, `components/admin/**`, `components/config/**` (lab = the automation lab is CE and stays);
 - **Root-level EE deployment assets and open-source hygiene items**: EE Dockerfiles / compose fragments, LiteLLM gateway config (`docker/litellm/**`), `internal design docs`, `CLAUDE.md`, `.github/**`, internal `.env` defaults, branded manual PDFs, bundled commercial-font assets, a skill with embedded third-party credentials, the issuance tool `scripts/license_tool.py`, and the generator itself (`ce/**`, `scripts/build_ce.py`);
 - **EE-only templates inside the project dev skills**: `.claude/skills/*/templates/admin_route.py`, `admin-editor.tsx` (admin routes / the admin console physically don't exist in CE).
 
@@ -94,7 +94,7 @@ Industry-chain, news, and company-profile presentation remains an EE feature.
 | `src/backend/api/routes/v1/{agents,content,kb_models,projects}.py` | CE API contracts with administration endpoints and organization fields removed |
 | `src/backend/extensions/mcp_servers/_ports.py` | Port table for the 7 general tools (EE industry-tool and retired ports marked reserved) |
 | `src/frontend/default.conf.template` | CE frontend Nginx template with `/gateway/**` proxying and the litellm upstream removed |
-| `src/frontend/src/main.tsx` | CE entry: mounts only the main app / API docs / share preview — no /admin, no /config |
+| `src/frontend/src/main.tsx` | CE entry: mounts only the main app / API docs / share preview — no /config console |
 | `.claude/skills/hugagent-{backend,frontend}-dev/…` | CE versions of the project dev skills' SKILL.md and references (admin-console / EE router-registration sections stripped) |
 
 > License, Team/RBAC, EE ORM, and Dify implementations all live under `edition_ee/**`. CE supplies no same-name implementation stubs; module discovery for `edition_ee` must report that it is absent.

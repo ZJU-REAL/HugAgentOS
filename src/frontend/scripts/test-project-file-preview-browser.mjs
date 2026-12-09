@@ -9,7 +9,7 @@ await mkdir(output, { recursive: true });
 await build({
   stdin: { contents: `
 import { createRoot } from 'react-dom/client';
-import ProjectRightRail from './src/components/projects/ProjectRightRail';
+import ProjectWorkspaceRail from './src/components/projects/ProjectWorkspaceRail';
 import { useProjectStore } from './src/stores/projectStore';
 import './src/styles/variables.css';
 import './src/styles/common.css';
@@ -32,10 +32,10 @@ useProjectStore.setState({
   refreshInstructions: async () => {},
 });
 createRoot(document.getElementById('root')).render(
-  <main style={{width: 420, margin: '24px auto'}}><ProjectRightRail /></main>
+  <main style={{display: 'flex', width: 420, height: 480, margin: '24px auto'}}><ProjectWorkspaceRail projectId="preview-project" /></main>
 );
 `, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  outdir: output, entryNames: 'fixture', splitting: true, bundle: true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
   });
@@ -52,7 +52,7 @@ try {
   await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
   await page.route('https://project-preview.test/**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/fixture.js' || url.pathname === '/fixture.css') {
+    if (/\.(js|css)$/.test(url.pathname)) {
       return route.fulfill({ contentType: url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css',
         body: await readFile(resolve(output, url.pathname.slice(1))) });
     }
@@ -73,18 +73,18 @@ try {
   await page.goto('https://project-preview.test/');
   const tree = page.getByRole('tree');
   const holder = tree.locator('.ant-tree-list-holder');
-  const data = page.locator('.jx-projectRail-groupName[title="data"]');
-  const ontology = page.locator('.jx-projectRail-groupName[title="ontology"]');
+  const data = page.locator('.jx-projectFiles-name[title="data"]');
+  const ontology = page.locator('.jx-projectFiles-name[title="ontology"]');
   await data.click();
   await ontology.click();
   await page.waitForTimeout(400);
-  const beforeRows = await page.locator('.jx-projectRail-fileItem').count();
+  const beforeRows = await page.locator('.jx-projectFiles-row:not(.is-folder)').count();
   assert.ok(beforeRows < 30, 'The 100-file inventory stays virtualized');
 
   async function scrollToFiles() {
     // Real wheel input, followed by a click from outside the tree, reproduces the
     // focus-to-first-row bug instead of invoking the preview callback directly.
-    await page.getByText('项目文件', { exact: true }).click();
+    await page.getByText('101 个文件', { exact: true }).click();
     await holder.hover();
     await page.mouse.wheel(0, -10000);
     await page.waitForFunction(() => document.querySelector('.ant-tree-list-holder').scrollTop === 0);
@@ -99,7 +99,7 @@ try {
     const name = index === 81 ? 'file-81.md' : 'file-' + index + '.jsonl';
     const button = page.getByTitle('data/ontology/' + name, { exact: true });
     if (action === 'eye') {
-      const row = page.locator('.jx-projectRail-fileItem').filter({ has: button });
+      const row = page.locator('.jx-projectFiles-row:not(.is-folder)').filter({ has: button });
       await row.hover();
       await row.getByRole('button', { name: '预览', exact: true }).click();
     } else if (action === 'Enter' || action === 'Space') {
@@ -137,11 +137,11 @@ try {
   // must preserve list position. Cancel without mutating any file.
   await scrollToFiles();
   const deleteScroll = await holder.evaluate(el => el.scrollTop);
-  const row = page.locator('.jx-projectRail-fileItem')
+  const row = page.locator('.jx-projectFiles-row:not(.is-folder)')
     .filter({ has: page.getByTitle('data/ontology/file-80.jsonl', { exact: true }) });
   await row.hover();
   await row.getByRole('button', { name: '删除', exact: true }).click();
-  const confirmation = page.getByRole('dialog', { name: '删除文件？' });
+  const confirmation = page.getByRole('dialog', { name: /^删除“file-80.jsonl”/ });
   await confirmation.waitFor();
   assert.equal(await holder.evaluate(el => el.scrollTop), deleteScroll);
   await confirmation.getByRole('button', { name: /取.*消/ }).click();
@@ -150,13 +150,13 @@ try {
   // Tree-level navigation is still available when the tree itself has focus.
   await tree.focus();
   await tree.press('Home');
-  assert.equal(await page.locator('.jx-projectRail-groupName[title="runs"]')
+  assert.equal(await page.locator('.jx-projectFiles-name[title="runs"]')
     .locator('xpath=ancestor::*[@role="treeitem"][1]').getAttribute('aria-expanded'), 'false',
     'File keyboard input must not expand the first folder');
   await tree.press('Enter');
-  await page.locator('.jx-projectRail-groupName[title="runs"]').locator('xpath=ancestor::*[@role="treeitem"][1]')
+  await page.locator('.jx-projectFiles-name[title="runs"]').locator('xpath=ancestor::*[@role="treeitem"][1]')
     .waitFor();
-  assert.equal(await page.locator('.jx-projectRail-groupName[title="runs"]')
+  assert.equal(await page.locator('.jx-projectFiles-name[title="runs"]')
     .locator('xpath=ancestor::*[@role="treeitem"][1]').getAttribute('aria-expanded'), 'true');
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ checks: ['scrolled JSONL filename click', 'eye click', 'Enter', 'Space',

@@ -125,7 +125,7 @@ try {
     await page.goto('https://side.test/');
     await page.getByText('serialises access to shared state', { exact: false }).first().waitFor();
 
-    // 1. Select text in the main answer → toolbar offers 在侧边提问 before 追问.
+    // 1. Select text in the main answer → toolbar offers 追问, then 另开一边问.
     const selectText = async (scope, text) => page.evaluate(({ scope, text }) => {
       const root = document.querySelector(scope);
       if (!root) throw new Error('no element for ' + scope + ' in ' + document.body.innerHTML.slice(0, 400));
@@ -155,7 +155,7 @@ try {
     const toolbar = page.getByRole('toolbar', { name: '选中内容操作' });
     await toolbar.waitFor();
     const labels = await toolbar.locator('.jx-selectionToolbarLabel').allTextContents();
-    assert.deepEqual(labels, ['复制', '在侧边提问', '追问'], 'main surface actions');
+    assert.deepEqual(labels, ['复制', '追问', '在侧边提问'], 'main surface actions');
     // A real click: the action runs on mousedown, then the mouseup lands on the text the toolbar
     // covered. The selection must be gone by then, or the toolbar reappears and typing in the
     // side composer goes into the stale main-chat selection instead.
@@ -165,16 +165,16 @@ try {
     assert.equal(await toolbar.count(), 0, 'the toolbar does not come back after the click');
 
     // 2. The side chat opens as a canvas tab with its quote header; the composer gets focus after it enters.
-    const panel = page.locator('aside.jx-rightSidebar--sideChat');
+    const panel = page.locator('aside.jx-canvas', { has: page.locator('.jx-sideChat') });
     await panel.waitFor();
     assert.equal(posts[0].body.anchor_message_id, 'msg-a1');
     assert.equal(posts[0].body.quote.text, 'serialises access to shared state');
     assert.match(posts[0].body.request_id, /^[0-9a-f-]{36}$/);
-    await panel.locator('.jx-sideChat-quote').getByText('serialises access to shared state').waitFor();
+    await panel.getByText(/serialises access to shared/).first().waitFor(); // the quote waits in the side composer
     await page.locator('.jx-canvasTab.is-active').getByText('A mutex serialises…').waitFor();
     await page.waitForFunction(() => document.activeElement?.closest('.jx-sideChat') && document.activeElement.getAttribute('contenteditable') === 'true', null, { timeout: 3000 });
-    assert.equal(await panel.locator('.jx-runTargetRow').count(), 0, 'compact composer has no mode / run target row');
-    assert.equal(await panel.locator('.jx-promptHubBtn').count(), 0, 'nor the prompt hub');
+    assert.equal(await panel.locator('.jx-composerCtx-item.is-link').count(), 0, 'compact composer has no project / mode row');
+    assert.equal(await panel.locator('.jx-modelEffort').count(), 0, 'nor a model menu');
     assert.equal(await page.evaluate(() => window.__side.useChatStore.getState().store.order.includes('side_one')), false, 'not in the sidebar order');
 
     // 3. Send in the side chat: normal chat stream with the side id; the main chat is untouched.
@@ -202,11 +202,11 @@ try {
     assert.equal(await row.getAttribute('data-active'), 'true');
 
     // 5. Side surface: 追问 into the side composer, 带回主对话 into the parent composer.
-    assert.ok(await selectText('aside.jx-rightSidebar--sideChat .jx-chatList', 'one owner'));
+    assert.ok(await selectText('.jx-sideChat .jx-chatList', 'one owner'));
     await toolbar.waitFor();
     assert.deepEqual(await toolbar.locator('.jx-selectionToolbarLabel').allTextContents(), ['复制', '追问', '带回主对话'], 'side surface actions');
     await toolbar.getByRole('button', { name: '带回主对话' }).dispatchEvent('mousedown');
-    await page.locator('#conversation .jx-inputQuoteText').getByText('one owner').waitFor();
+    await page.locator('#conversation .jx-composerCtx').getByText('one owner').waitFor();
     assert.equal(await page.evaluate(() => window.__side.readComposer(window.__side.chatDraftKey('side_one')).quotedFollowUp), null, 'the side composer is not quoted');
     if (process.env.SIDE_CHAT_SHOTS && reducedMotion === 'no-preference') {
       await page.waitForTimeout(600);
@@ -219,7 +219,7 @@ try {
 
     // 6. Delete from the run monitor (confirm) closes the tab and removes the entry.
     await page.locator('#rail .jx-runMonitor-sideRow').hover();
-    await page.getByRole('button', { name: /删除侧边对话/ }).click();
+    await page.getByRole('button', { name: /^删除侧边对话「/ }).click();
     await page.locator('.ant-modal-confirm-btns .ant-btn-dangerous').click();
     await panel.waitFor({ state: 'detached' });
     await card.waitFor({ state: 'detached' });

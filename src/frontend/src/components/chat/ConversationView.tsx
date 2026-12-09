@@ -2,7 +2,7 @@ import { ChatSlot } from '../../customization/ChatCustomization';
 import { toMessageView } from '../../customization/chatView';
 import { useChatResultRead } from '../../hooks/useChatResultRead';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { EASE } from '../../utils/motionTokens';
 import {
@@ -15,13 +15,17 @@ import { loadOlderMessages } from '../../hooks/useChatInit';
 import { useStableCallback } from '../../hooks/useStableCallback';
 import { ConversationScopeContext, type ConversationVariant } from '../../hooks/useConversationChatId';
 import { mountConversation } from '../../utils/mountedConversations';
+import { isForkedHistory } from '../../utils/forkHistory';
 import { t } from '../../i18n';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { FileConfirmBar } from './FileConfirmBar';
 import { DesignPickerCard } from './DesignPickerCard';
 import { AskUserQuestionComposer } from './AskUserQuestionComposer';
+import { PlanApproval } from './PlanApproval';
+import { PlanStrip } from './PlanStrip';
 import { ContentErrorBoundary } from '../common';
+import { ArrowDown } from 'lucide-react';
 
 // Enter/exit animation params for the back-to-bottom button (module-level constants — the view
 // re-renders frequently with the message stream, so avoid rebuilding the object inside the render body)
@@ -56,10 +60,12 @@ export interface ConversationViewProps extends ConversationActions {
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   /** Shown above the message viewport (main: share/fork banners, navigation). */
   header?: ReactNode;
-  /** Shown over the bottom of the viewport (main: evaluation reminder). */
-  viewportOverlay?: ReactNode;
+  /** Shown inside the list, after inherited history (main: where a fork split off). */
+  listLead?: ReactNode;
   /** Shown at the top of the footer, above confirmations and the composer (main: job strip). */
   footerLead?: ReactNode;
+  /** Floats over the bottom-right of the message viewport, above the composer (main: evaluation reminder). */
+  overlay?: ReactNode;
   /** Replaces the composer, e.g. a read-only share notice. */
   composerOverride?: ReactNode;
   /** Shown in the viewport when the conversation has no messages yet (compact only). */
@@ -78,11 +84,12 @@ export function ConversationView({
   chatId, variant, send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, exportChatRecord,
   handleFileSelect, removeFile, regenerate, editAndResend,
   inputRef, fileInputRef, chatListRef, messagesEndRef, onViewportMount, isPaneHidden = false,
-  header, viewportOverlay, footerLead, composerOverride, emptyState, placeholder, disableMention, className,
+  header, listLead, footerLead, overlay, composerOverride, emptyState, placeholder, disableMention, className,
 }: ConversationViewProps) {
   const publicChat = usePublicChat();
   const compact = variant === 'compact';
   const chat = useChatStore((s) => s.store.chats[chatId]);
+  const sending = useChatStore((s) => s.sendingChatIds.has(chatId));
   const scope = useMemo(() => ({ chatId, variant }), [chatId, variant]);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
@@ -175,6 +182,7 @@ export function ConversationView({
   };
 
   const messages = chat?.messages || [];
+  const lastInherited = listLead ? messages.reduce((found, m, index) => (isForkedHistory(m) ? index : found), -1) : -1;
   return (
     <ConversationScopeContext.Provider value={scope}>
       <div className={`jx-chatWrap${compact ? ' jx-chatWrap--compact' : ''}${className ? ` ${className}` : ''}`} ref={chatWrapRef}>
@@ -188,13 +196,12 @@ export function ConversationView({
                 </div>
               )}
               {messages.length === 0 && emptyState}
-              {messages.map((m, idx) => (
+              {messages.map((m, idx) => (<Fragment key={m.uid}>
                 <ContentErrorBoundary
-                  key={m.uid}
                   resetKey={`${chatId}:${m.uid}`}
                   fallback={(
                     <div className="jx-messageRenderError" role="alert">
-                      {t('这条消息包含无法显示的旧格式数据，已跳过异常内容。')}
+                      {t('该消息格式过旧，无法显示')}
                     </div>
                   )}
                 >
@@ -208,7 +215,8 @@ export function ConversationView({
                     editAndResend={stableEditAndResend}
                   /></ChatSlot>
                 </ContentErrorBoundary>
-              ))}
+                {idx === lastInherited && listLead}
+              </Fragment>))}
               <div ref={messagesEndRef} />
             </div>
           </div>
@@ -226,35 +234,40 @@ export function ConversationView({
                 exit={SCROLL_BTN_EXIT}
                 transition={SCROLL_BTN_TRANSITION}
               >
-                <img src="/home/arrow-down.svg" alt="" className="jx-scrollToBottomIcon" />
+                <ArrowDown />
               </motion.button>
             )}
           </AnimatePresence>
-          {viewportOverlay}
+          {overlay}
         </div>
         <div className="jx-chatFooter" ref={setFooterEl}>
-          {footerLead}
-          <FileConfirmBar />
-          <DesignPickerCard />
-          {composerOverride ?? (hasPendingUserQuestion ? (
-            <AskUserQuestionComposer />
-          ) : (
-            <ChatSlot name="composer"><InputArea
-              chatId={chatId}
-              compact={compact}
-              inputRef={inputRef}
-              fileInputRef={fileInputRef}
-              send={() => send()}
-              abort={abort}
-              activateQueuedMessage={activateQueuedMessage}
-              discardQueuedMessage={discardQueuedMessage}
-              continueLoop={continueLoop}
-              handleFileSelect={handleFileSelect}
-              removeFile={removeFile}
-              placeholder={placeholder}
-              disableMention={disableMention}
-            /></ChatSlot>
-          ))}
+          {/* 需要用户决定的事、进度和输入框在同一个外壳里，从上到下：进度、待决定、输入。 */}
+          <div className="jx-composer">
+            {footerLead}
+            {!publicChat && <PlanStrip chatId={chatId} />}
+            <FileConfirmBar />
+            <DesignPickerCard />
+            {!publicChat && !sending && <PlanApproval chatId={chatId} send={stableSend} />}
+            {composerOverride ?? (hasPendingUserQuestion ? (
+              <AskUserQuestionComposer />
+            ) : (
+              <ChatSlot name="composer"><InputArea
+                chatId={chatId}
+                compact={compact}
+                inputRef={inputRef}
+                fileInputRef={fileInputRef}
+                send={stableSend}
+                abort={abort}
+                activateQueuedMessage={activateQueuedMessage}
+                discardQueuedMessage={discardQueuedMessage}
+                continueLoop={continueLoop}
+                handleFileSelect={handleFileSelect}
+                removeFile={removeFile}
+                placeholder={placeholder}
+                disableMention={disableMention}
+              /></ChatSlot>
+            ))}
+          </div>
         </div>
       </div>
     </ConversationScopeContext.Provider>

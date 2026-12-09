@@ -87,7 +87,7 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness：你提出的问题�
 | 文档 | 说明 |
 |------|------|
 | [认证与权限](modules/auth.md) | AUTH_MODE、SSO、权限位、管理凭证 |
-| [管理台](modules/admin-console.md) | /admin 与 /config 管理台 |
+| [管理台](modules/admin-console.md) | /config 管理台 |
 
 ## API 参考
 

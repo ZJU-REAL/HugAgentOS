@@ -46,7 +46,7 @@ export function useAutomationConversations(userId: string, enabled: boolean, loc
       }
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 15_000);
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh(); }, 15_000);
     const visible = () => { if (!document.hidden) void refresh(); };
     document.addEventListener('visibilitychange', visible);
     return () => {

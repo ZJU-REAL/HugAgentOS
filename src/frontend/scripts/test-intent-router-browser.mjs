@@ -30,8 +30,7 @@ import { useChatStore } from './src/stores/chatStore';
 import { MessageBubble } from './src/components/chat/MessageBubble';
 import { processChatStream } from './src/hooks/chatStream';
 import { parseHistoryMessage } from './src/hooks/chatHistoryMessage';
-import ChatModeSwitch from './src/components/chat/ChatModeSwitch';
-import ModelEffortChip from './src/components/chat/ModelEffortChip';
+import ComposerModelMenu from './src/components/chat/ComposerModelMenu';
 import { requestChatRerun } from './src/api/chatReruns';
 import { useChatModeStore } from './src/stores/chatModeStore';
 import { useModelCapabilitiesStore } from './src/stores/modelCapabilitiesStore';
@@ -91,7 +90,7 @@ function App() {
   const [history, setHistory] = React.useState(null);
   window.showHistory = (raw) => setHistory(parseHistoryMessage(raw));
   return <div style={{ width: 720, padding: 16 }}>
-    <div id="seat" style={{ paddingTop: 360 }}><ChatModeSwitch /><ModelEffortChip /></div>
+    <div id="seat" style={{ paddingTop: 360 }}><ComposerModelMenu /></div>
     <div id="live"><Messages /></div>
     {history && <History message={history} />}
   </div>;
@@ -158,21 +157,18 @@ try {
   await page.waitForFunction(() => typeof window.startStream === 'function');
 
   // ── 1. 模式菜单 ──
-  const seatBtn = page.locator('.jx-modeSeatBtn');
-  assert.equal(await seatBtn.innerText(), '标准模式');
-  await seatBtn.click();
-  const titles = await page.locator('.jx-modeSeatMenu .jx-menuOption-title').allTextContents();
-  assert.deepEqual(titles, ['智能路由', '标准模式', '极速模式', '台账查询'], 'router listed first');
-  assert.equal(await page.locator('.jx-modeSeatMenu .jx-modeSeatDivider').count(), 1);
+  const menuBtn = page.getByRole('button', { name: '切换模型与思考强度' });
+  await menuBtn.click();
+  const menu = page.getByRole('menu');
+  const titles = await menu.getByRole('menuitemradio').locator('.jx-menuItem-label').allTextContents();
+  assert.deepEqual(titles.slice(-4), ['智能路由', '标准模式', '极速模式', '台账查询'], 'router listed first');
   await page.getByRole('menuitemradio', { name: /智能路由/ }).click();
   let state = await page.evaluate(() => window.chatState());
   assert.equal(state.modeSlug, 'auto');
   assert.equal(state.chatModeSlug, 'auto', 'mode follows the conversation');
   assert.equal(state.chatMode, 'high', 'picking the router keeps the user effort');
   assert.equal(state.fallback, 'standard', 'unknown slug never falls back to the router');
-  assert.match(await seatBtn.getAttribute('class'), /\brouter\b/);
-  const effortChip = page.getByRole('button', { name: '切换模型与思考强度' });
-  assert.match(await effortChip.innerText(), /思考·高/, 'effort chip shows the user effort under auto');
+  assert.match(await menuBtn.innerText(), /高/, 'the button shows the user effort under auto');
 
   // ── 2. 流式工具卡 ──
   await page.evaluate(() => window.startStream());
@@ -216,7 +212,6 @@ try {
   state = await page.evaluate(() => window.chatState());
   assert.equal(state.modeSlug, 'ledger', 'leaves smart routing');
   assert.equal(state.chatModeSlug, 'ledger');
-  assert.equal(await seatBtn.innerText(), '台账查询');
 
   // ── 4. 刷新后的历史卡（fallback） ──
   await page.evaluate(() => window.showHistory({

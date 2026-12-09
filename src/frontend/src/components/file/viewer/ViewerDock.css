@@ -1,0 +1,18 @@
+/* 文件底部的工具条：一条 40px 胶囊，组与组之间一条细线 */
+.jx-dock{display:flex;align-items:center;flex:0 1 auto;box-sizing:border-box;min-width:0;max-width:100%;height:40px;padding:0 6px;border:1px solid var(--color-border);border-radius:20px;background:var(--color-bg-container);color:var(--color-text);white-space:nowrap;overflow-x:auto;scrollbar-width:none;}
+.jx-dock::-webkit-scrollbar{display:none;}
+.jx-dock-slot{display:contents;}
+.jx-dock-group{display:flex;flex:none;align-items:center;gap:2px;}
+.jx-dock-group:empty{display:none;}
+.jx-dock-group:not(:empty)~.jx-dock-group:not(:empty)::before,
+.jx-dock-slot:has(>.jx-dock-group:not(:empty))~.jx-dock-group:not(:empty)::before{content:"";width:1px;height:16px;margin:0 4px;background:var(--color-border);}
+.jx-dock:has(.jx-dock-solo)>:not(.jx-dock-slot){display:none;}/* 改动对照时只留它自己的操作 */
+.jx-dock-text.ant-btn{height:26px;padding:0 10px;border-radius:13px;font-size:13px;color:var(--color-text);}
+.jx-dock-text.ant-btn.is-on{background:var(--color-fill);}
+.jx-dock-note{padding:0 10px;font-size:13px;color:var(--color-text-tertiary);}
+.jx-dock-note.is-error{color:var(--color-error-text);}
+/* 放不下时中间滚动，最后一组（更多、保存）始终看得到 */
+.jx-dock>.jx-dock-group:last-child{position:sticky;right:-6px;padding-right:6px;margin-right:-6px;border-radius:0 20px 20px 0;background:var(--color-bg-container);}
+.jx-dock-slot>.jx-dock-group:last-child{position:static;}
+/* 没有任何操作时不留空胶囊 */
+.jx-dock[role="toolbar"]:not(:has(.jx-dock-group)){display:none;}

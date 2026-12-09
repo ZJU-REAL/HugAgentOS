@@ -1,4 +1,4 @@
-"""Personal Agent Assignments: a task's Worker runs on the core chat runtime (SUPERAGENT_DESIGN §5, stage 2).
+"""Personal Agent Assignments: a task's Worker runs on the core chat runtime.
 
 Running tasks need no data change: the executor recovers a running task that has no
 live assignment as an interrupted run (§6.5) once its old lease expires.

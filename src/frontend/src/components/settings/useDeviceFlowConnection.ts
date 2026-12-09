@@ -130,5 +130,11 @@ export function useDeviceFlowConnection<S extends DeviceFlowStatusBase, P = void
     }
   }, []);
 
-  return { status, loading, connecting, refresh, connect, continueWith, disconnect };
+  /** 不扫了：停止等待，后端留下的半截登录一并清掉。 */
+  const cancel = useCallback(async () => {
+    generation.current += 1;
+    try { setStatus(await apiRef.current.disconnect()); } catch { await refresh(); }
+  }, [refresh]);
+
+  return { status, loading, connecting, refresh, connect, continueWith, disconnect, cancel };
 }

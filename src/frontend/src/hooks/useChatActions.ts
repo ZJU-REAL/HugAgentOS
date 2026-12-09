@@ -12,7 +12,7 @@ import { usePageConfigStore } from '../stores/pageConfigStore';
 import { useProjectStore } from '../stores/projectStore';
 import type { ChatItem, ChatMessage, ShareExpiryOption } from '../types';
 import { collectMessageArtifacts } from '../utils/messageArtifacts';
-import { confirmDeleteChat } from '../utils/conversationDeletion';
+import { deleteConversation } from '../utils/conversationDeletion';
 import { ensureFullMessages, reloadChatHistory } from './useChatInit';
 
 /** Files a share may carry for one message: a reply's delivered files, or a question's server-side uploads. */
@@ -57,7 +57,7 @@ export function useChatActions(effectiveApiUrl: string) {
     inputRef.current?.focus();
   }
 
-  const deleteChat = confirmDeleteChat;
+  const deleteChat = deleteConversation;
 
   function patchChat(id: string, patch: Partial<ChatItem>) {
     // Favorite-only changes should NOT reorder or bump updatedAt

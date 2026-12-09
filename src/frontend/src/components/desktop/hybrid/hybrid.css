@@ -1,0 +1,21 @@
+/* 双模式：本机文件夹对话里的本机服务状态 */
+.jx-localPlane{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;color:var(--color-text);}
+.jx-localPlane h2{margin:0;font-size:14px;line-height:20px;font-weight:500;}
+.jx-localPlane-icon.lucide{width:24px;height:24px;color:var(--color-text-secondary);}
+.jx-localPlane--compact{flex:none;flex-direction:row;gap:10px;min-height:32px;padding:0 14px 8px;justify-content:flex-start;}
+.jx-localPlane--compact .jx-localPlane-icon.lucide{width:16px;height:16px;}
+.jx-localPlane--compact h2{font-weight:400;}
+.jx-localPlane-bar{appearance:none;width:320px;max-width:100%;height:4px;border:0;border-radius:2px;overflow:hidden;background:var(--color-fill);}
+.jx-localPlane-bar::-webkit-progress-bar{background:var(--color-fill);}
+.jx-localPlane-bar::-webkit-progress-value{background:var(--color-text);border-radius:2px;}
+.jx-localPlane-bar::-moz-progress-bar{background:var(--color-text);}
+.jx-chatWrap--localWait>.jx-chatViewportFrame{display:none;}
+/* 运行位置：云端 | 本机 */
+.jx-localTag{display:inline-flex;align-items:center;gap:5px;max-width:100%;height:22px;padding:0 8px;border-radius:11px;background:var(--color-fill);color:var(--color-text-secondary);font-size:12px;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.jx-localTag>svg.lucide{flex:none;width:13px;height:13px;}
+.jx-locNote{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:22px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-locNote>svg.lucide{flex:none;}
+/* 定时任务「更多」面板的行布局会把首个 span 当标签列，这里让补充行贴着开关右对齐 */
+.jx-taskMore>div.jx-locNote{justify-content:flex-end;gap:4px 8px;min-height:22px;padding-bottom:6px;text-align:right;}
+.jx-taskMore>div.jx-locNote>span:first-child{width:auto;color:var(--color-text-secondary);}
+.jx-taskMore>div.jx-locNote>:last-child:not(:first-child){margin-left:0;white-space:normal;}

@@ -119,7 +119,7 @@ try {
   await page.goto(origin+'/projects');
   await page.locator('[data-panel="projects"]').getByText('Research project',{exact:true}).waitFor();
   await page.goto(origin+'/settings');
-  await page.locator('[data-panel="settings"]').getByText('个人信息',{exact:true}).first().waitFor();
+  await page.locator('[data-panel="settings"]').getByText('外观',{exact:true}).first().waitFor();
   await page.goBack();
   await page.locator('[data-panel="projects"]').getByText('Research project',{exact:true}).waitFor();
   await page.evaluate(()=>window.__workbench.layout('classic'));

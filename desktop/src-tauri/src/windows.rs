@@ -159,8 +159,8 @@ pub(crate) fn build_window(app: &tauri::AppHandle, label: &str, url: &str) -> ta
         .decorations(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Move the native controls down 8 logical pixels within the existing sidebar inset.
-        .traffic_light_position(tauri::LogicalPosition::new(14.0, 21.0));
+        // Centres the traffic lights in the app's 40px title row (window_chrome.rs).
+        .traffic_light_position(tauri::LogicalPosition::new(18.0, 21.0));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
 

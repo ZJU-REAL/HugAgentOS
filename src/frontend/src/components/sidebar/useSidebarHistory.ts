@@ -1,11 +1,11 @@
 import { useCallback, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { t } from '../../i18n';
 import { useChatStore, useSidebarOrderStore } from '../../stores';
 import { useProjectStore } from '../../stores/projectStore';
-import type { ChatItem } from '../../types';
+import type { ChatItem, ChatStore } from '../../types';
 import { isAutomationHistoryChat } from '../../utils/history';
 import { compareSidebarItems } from '../../utils/sidebarOrder';
-type HistoryGroupKey = 'history';
 export interface SidebarProjectGroup {
   projectId: string;
   name: string;
@@ -21,14 +21,71 @@ export interface SidebarProjectGroup {
   lastActivity: number;
 }
 
+// What a sidebar row shows or sorts by. Messages are not part of it: streaming must not reach the list.
+const ROW_FIELDS = ['title', 'pinned', 'favorite', 'updatedAt', 'projectId', 'projectName', 'automationRun',
+  'automationTaskId', 'agentName', 'personalAgentTask', 'planChat'] as const satisfies readonly (keyof ChatItem)[];
+const sameRow = (a: ChatItem, b: ChatItem) => ROW_FIELDS.every(key => a[key] === b[key]);
+
+// One row object per chat, kept while its row fields are equal, so the selected list stays shallow-equal
+// across streaming flushes. Rows read `messages` only from the store, never from these objects.
+let rows = new Map<string, ChatItem>();
+let listed: { store: ChatStore | null; list: ChatItem[] } = { store: null, list: [] };
+function sidebarChats(store: ChatStore): ChatItem[] {
+  if (listed.store === store) return listed.list;
+  const next = new Map<string, ChatItem>();
+  const list: ChatItem[] = [];
+  for (const id of store.order) {
+    const chat = store.chats[id];
+    if (!chat || isAutomationHistoryChat(chat)) continue;
+    const previous = rows.get(id);
+    const row = previous && sameRow(previous, chat) ? previous : chat;
+    next.set(id, row);
+    list.push(row);
+  }
+  rows = next;
+  listed = { store, list };
+  return list;
+}
+
+// Lists handed to memoized rows keep their identity while their rows are the same, so a change
+// elsewhere in the sidebar does not re-render every row of an unchanged group.
+const lists = new Map<string, ChatItem[]>();
+/** Collapse-state key of a project group in the sidebar. */
+export const projectKey = (id: string) => 'project:' + id;
+
+export function stableList(key: string, next: ChatItem[]): ChatItem[] {
+  const previous = lists.get(key);
+  if (previous && previous.length === next.length && previous.every((item, i) => item === next[i])) return previous;
+  lists.set(key, next);
+  return next;
+}
+// One getter per list key, so memoized rows can read their current group when dropped
+// without re-rendering every time the group changes.
+const getters = new Map<string, () => ChatItem[]>();
+export function listGetter(key: string): () => ChatItem[] {
+  let getter = getters.get(key);
+  if (!getter) { getter = () => lists.get(key) ?? []; getters.set(key, getter); }
+  return getter;
+}
+const groupCache = new Map<string, SidebarProjectGroup>();
+function stableGroup(next: SidebarProjectGroup): SidebarProjectGroup {
+  const items = stableList('project:' + next.projectId, next.items);
+  const previous = groupCache.get(next.projectId);
+  if (previous && previous.items === items && (Object.keys(next) as (keyof SidebarProjectGroup)[])
+    .every(key => key === 'items' || previous[key] === next[key])) return previous;
+  const group = { ...next, items };
+  groupCache.set(next.projectId, group);
+  return group;
+}
+
 export function useSidebarHistory() {
-  const store = useChatStore(s => s.store);
+  const chats = useChatStore(useShallow(s => sidebarChats(s.store)));
   const projects = useProjectStore(s => s.list);
   const manualOrder = useSidebarOrderStore(s => s.order);
   const sortedHistoryList = useMemo(() => {
     const index = new Map(manualOrder.map((id, i) => [id, i]));
-    return store.order.map(id => store.chats[id]).filter(item => item && !isAutomationHistoryChat(item)).sort((a, b) => compareSidebarItems(a, b, index));
-  }, [store, manualOrder]);
+    return [...chats].sort((a, b) => compareSidebarItems(a, b, index));
+  }, [chats, manualOrder]);
   const knownProjectIds = useMemo(
     () => new Set(projects.map((p) => p.project_id)),
     [projects],
@@ -43,17 +100,10 @@ export function useSidebarHistory() {
     [knownProjectIds],
   );
 
-  // Grouping: Automation (shown only when there are tasks) + History (title always shown).
-  // Chats belonging to a project don't go into the History group — they're nested under their respective projects in the "Projects" section above;
-  // project orphans (see isProjectOrphan) are the exception and fall back to History.
-  // Pinned items are no longer a separate group; per the sort above they appear at the top of the History group + rendered with 📌.
-  const groupedHistoryList = useMemo(() => {
-    const historyItems = sortedHistoryList.filter(
-      (item) => !item.automationRun && (!item.projectId || isProjectOrphan(item)));
-    const result: Array<{ key: HistoryGroupKey; label: string; items: ChatItem[] }> = [];
-    result.push({ key: 'history', label: t('历史对话'), items: historyItems });
-    return result;
-  }, [sortedHistoryList, isProjectOrphan]);
+  // Chats owned by a project are nested under it; orphans (see isProjectOrphan) stay in History.
+  const historyItems = useMemo(
+    () => stableList('history', sortedHistoryList.filter(item => !item.automationRun && (!item.projectId || isProjectOrphan(item)))),
+    [sortedHistoryList, isProjectOrphan]);
 
   // "Projects" section: one group per project in the project list, with its owned chats attached (reusing the pinned+updated-time sort).
   // When the project list doesn't yet contain a projectId (not fetched / lost access) but a chat has cached a project name, use that name
@@ -100,8 +150,10 @@ export function useSidebarHistory() {
     }
     groups.sort((a, b) =>
       (Number(b.pinned) - Number(a.pinned)) || (b.lastActivity - a.lastActivity));
-    return groups;
+    return groups.map(stableGroup);
   }, [sortedHistoryList, projects, knownProjectIds, isProjectOrphan]);
 
-  return { projectGroups, groupedHistoryList };
+  /** Every conversation regardless of project, for the list grouped by day. */
+  const allItems = useMemo(() => stableList('all', sortedHistoryList.filter(item => !item.automationRun)), [sortedHistoryList]);
+  return { projectGroups, historyItems, allItems };
 }

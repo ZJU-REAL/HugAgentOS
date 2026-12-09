@@ -2,6 +2,9 @@ import { type ReactNode } from 'react';
 import { validateChatCustomization, useOptionalChatRuntime, type ChatSlotProps, type MessageView } from '@hugagent/chat-sdk/react';
 import customization from './selected';
 
+/** Build-time constant: whether this build selected a chat customization. */
+export const hasChatCustomization = customization !== null;
+
 function selected() {
   if (customization === null) return null;
   validateChatCustomization(customization);

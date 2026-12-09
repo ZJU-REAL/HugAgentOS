@@ -28,10 +28,10 @@ def _bearer_matches(authorization: Optional[str], token: str) -> bool:
 def _require_token_or_flag(
     env_var: str, settings_attr: str, label: str, action_base: str, meta_flag: str
 ):
-    """Factory for admin/config auth dependencies.
+    """Factory for the console auth dependency (``require_config``).
 
     Either path grants access:
-    1. Static token: ``Authorization: Bearer <ADMIN_TOKEN/CONFIG_TOKEN>`` matches (original behavior);
+    1. Static token: ``Authorization: Bearer <CONFIG_TOKEN>`` matches;
     2. Session user: the current logged-in user's ``metadata`` carries ``meta_flag``
        (or ``role==super_admin``) — this lets an admin grant console access per
        user on the user-management page, and grantees reach it via session cookie
@@ -40,7 +40,7 @@ def _require_token_or_flag(
     When neither holds, keep the original logic: write an audit denial only if a
     header was sent (avoids amplifying probe traffic), then raise 401.
 
-    ``action_base`` (e.g. ``"admin"`` / ``"config"``) derives the paired audit
+    ``action_base`` (e.g. ``"config"``) derives the paired audit
     actions ``{base}.access_granted`` / ``{base}.access_denied``, so the two
     action names are not string-derived from each other (fragile coupling).
 
@@ -111,7 +111,7 @@ _AUDIT_GRANT_METHODS = ("POST", "PUT", "PATCH", "DELETE")
 def _audit_grant(
     db: Session, request: Request, granted_action: str, *, user_id: Optional[str], via: str
 ) -> None:
-    """Audit **successful use** of a console key (P0 instrumentation: answers "who did what with ADMIN/CONFIG privileges").
+    """Audit **successful use** of a console key (P0 instrumentation: answers "who did what with console privileges").
 
     Only write operations (POST/PUT/PATCH/DELETE) are recorded — GET polling /
     list refreshes are high-volume and low-risk, and recording them all would
@@ -143,49 +143,9 @@ def _audit_grant(
         pass
 
 
-require_admin = _require_token_or_flag(
-    "ADMIN_TOKEN", "admin_token", "Admin", "admin", "can_content_manage"
-)
 require_config = _require_token_or_flag(
     "CONFIG_TOKEN", "config_token", "Config", "config", "can_system_config"
 )
-
-
-async def require_admin_or_config(
-    request: Request,
-    authorization: Optional[str] = Header(None),
-) -> None:
-    """Accept either ADMIN_TOKEN or CONFIG_TOKEN (static tokens only, no session users).
-
-    Guards the prompt snapshot export/import endpoints (``/v1/content/prompts/*``,
-    used for cross-environment migration with either token) and the official
-    chat-mode endpoints in ``chat_modes.py``. Denials from every caller are
-    audited under the same ``prompt_snapshot.access_denied`` action.
-    """
-    admin_token = _static_token("ADMIN_TOKEN", "admin_token")
-    config_token = _static_token("CONFIG_TOKEN", "config_token")
-    if not admin_token and not config_token:
-        raise HTTPException(
-            status_code=503,
-            detail="Admin/Config access not configured (ADMIN_TOKEN / CONFIG_TOKEN not set)",
-        )
-    if authorization:
-        if _bearer_matches(authorization, admin_token):
-            return
-        if _bearer_matches(authorization, config_token):
-            return
-        await run_in_session(
-            lambda db: AuditLogRepository(db).log_denial(
-                user_id=None,
-                action="prompt_snapshot.access_denied",
-                reason="invalid_token",
-                required="admin_or_config_token",
-                actual="mismatch",
-                resource_type="token",
-                request=request,
-            )
-        )
-    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def _resolve_current_user_id(request: Request) -> Optional[str]:
@@ -238,7 +198,7 @@ def _user_has_meta_flag(db: Session, user_id: str, flag: str) -> bool:
 
     Thin wrapper over ``capabilities.user_has_capability`` (single implementation,
     shared with the security plugin) — super_admin implies everything;
-    role-granted can_system_config / can_content_manage also open the console
+    role-granted can_system_config also opens the console
     through this path.
     """
     from core.auth.capabilities import user_has_capability

@@ -88,7 +88,7 @@ Start with the [Deployment Guide (choosing a method)](deployment/README.md), the
 | Document | Description |
 |------|------|
 | [Authentication & Permissions](modules/auth.md) | AUTH_MODE, SSO, permission bits, admin credentials |
-| [Admin Consoles](modules/admin-console.md) | The /admin and /config consoles |
+| [Admin Consoles](modules/admin-console.md) | The /config console |
 
 ## API Reference
 

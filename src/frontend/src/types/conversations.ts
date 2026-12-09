@@ -1,3 +1,5 @@
+import type { ChatAttachment } from '../utils/chatAttachments';
+import type { ChatInvocationContext } from '../utils/chatInvocation';
 import type { ChatRole, EvolutionSummary, MessageSegment, OntologyGovernanceSummary, ThinkingBlock, ToolCall } from './messages';
 import type { ChatShareScope, CitationItem } from './workspace';
 
@@ -81,8 +83,10 @@ export interface ChatMessage {
   /** Set on an assistant row the backend is still writing: the last SSE event
    *  it folded in. Resuming follows the run stream from there. */
   inFlight?: { eventOffset?: number; textSnapshotOffset?: number };
-  /** Terminal error recorded on the row when its run failed. */
+  /** Why this turn failed: on the answer, or on a question that never left. */
   error?: string;
+  /** What a question that was never sent carried, so it can be sent again as it was. */
+  unsent?: { attachments: ChatAttachment[]; invocation: ChatInvocationContext };
   /** Total generation duration of this agent answer (ms): total wall-clock time from
    *  initiating the answer to the end of streaming output. Only carried by locally
    *  newly-generated assistant messages; backend history messages lack this field. Used

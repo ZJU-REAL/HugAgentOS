@@ -49,6 +49,9 @@ export interface AutomationTask {
   conversation_id?: string | null;
   created_at: string;
   updated_at: string;
+  /** Only with `include=latest_run`: the newest run, and the newest run that has a conversation. */
+  latest_run?: AutomationRun | null;
+  latest_chat_run?: AutomationRun | null;
 }
 
 export interface AutomationChatGroup {

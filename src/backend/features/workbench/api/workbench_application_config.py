@@ -1,5 +1,5 @@
 """Protected administration of exact installed Workbench configuration."""
-from api.deps import require_system_settings, require_admin
+from api.deps import require_system_settings, require_config
 from features.workbench.api.workbench_capabilities import CapabilityRoute
 from features.workbench import application_config as config
 from features.workbench.application_config_bindings import selections, resolve_admin
@@ -22,8 +22,8 @@ async def configuration_admin(request: Request,
     try:
         return await require_system_settings(request, user)
     except HTTPException:
-        await require_admin(request, request.headers.get("authorization"))
-        return user.user_id if user is not None else "admin_token"
+        await require_config(request, request.headers.get("authorization"))
+        return user.user_id if user is not None else "config_token"
 
 
 class Write(BaseModel):

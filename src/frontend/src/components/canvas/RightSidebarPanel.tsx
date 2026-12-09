@@ -1,9 +1,8 @@
 import { useCanvasPane } from './useCanvasPane';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { CanvasPaneContext } from './CanvasPaneContext';
 import { useCanvasPaneId } from './useCanvasPane';
-import './CanvasSplit.css';
 import { CanvasLauncher } from './CanvasLauncher';
 import { useCanvasLauncherStore } from './canvasLauncherStore';
 
@@ -12,7 +11,9 @@ import { t } from '../../i18n';
 import { ContentErrorBoundary } from '../common';
 import { SubagentSidebarPanel } from './SubagentSidebarPanel';
 import { CanvasPanel } from './CanvasPanel';
-import { CanvasTabBar } from './CanvasTabBar';
+import { CanvasFrame } from './CanvasFrame';
+import { CanvasResizeHandle } from './CanvasResizeHandle';
+import { ViewerMessage } from '../file/viewer';
 import { PluginCanvasPanel } from './PluginCanvasPanel';
 import { SideChatPanel } from './SideChatPanel';
 import { canvasRenderer } from './customCanvasRegistry';
@@ -39,6 +40,7 @@ export function RightSidebarPanel() {
   useEffect(() => { if (!isSplit) cleanup.current?.(); }, [isSplit]);
   return <div ref={root} className={'jx-canvasSplit' + (isSplit ? ' is-split' : '')}
     style={{ '--canvas-split': clamp(fraction) } as CSSProperties}>
+    <CanvasResizeHandle />
     <section className="jx-canvasSplit-pane" aria-label={t('左侧分屏')}
       onPointerDownCapture={() => focusPane('primary')} onFocusCapture={() => focusPane('primary')}>
       <CanvasPaneContext.Provider value="primary"><CanvasPane /></CanvasPaneContext.Provider>
@@ -103,37 +105,14 @@ function SidebarContent() {
   // key=页签 id：切换页签必须换一份面板实例，否则上一份的预览状态（xlsx 编辑缓冲、
   // 画布视口、加载中的 blob）会漏到新页签上。
   if (activeView === 'file' && artifact) return <CanvasPanel key={activeTabId} />;
-  if (activeView === 'subagent') {
-    return (
-      <ContentErrorBoundary
-        resetKey={activeTabId || ''}
-        fallback={(
-          <aside className="jx-rightSidebar">
-            <CanvasTabBar />
-            <div className="jx-rightSidebar-empty">{t('暂无智能体执行记录')}</div>
-          </aside>
-        )}
-      >
-        <SubagentSidebarPanel key={activeTabId} />
-      </ContentErrorBoundary>
-    );
-  }
+  const guarded = (label: string, message: string, panel: ReactNode) => (
+    <ContentErrorBoundary resetKey={activeTabId || ''} fallback={<CanvasFrame label={label}><ViewerMessage text={message} /></CanvasFrame>}>
+      {panel}
+    </ContentErrorBoundary>
+  );
+  if (activeView === 'subagent') return guarded(t('子智能体'), t('暂无执行记录'), <SubagentSidebarPanel key={activeTabId} />);
   if (activeView === 'plugin') return <PluginCanvasPanel key={activeTabId} />;
-  if (activeView === 'sideChat') {
-    return (
-      <ContentErrorBoundary
-        resetKey={activeTabId || ''}
-        fallback={(
-          <aside className="jx-rightSidebar" role="alert">
-            <CanvasTabBar />
-            <div className="jx-rightSidebar-empty">{t('侧边对话暂时无法显示')}</div>
-          </aside>
-        )}
-      >
-        <SideChatPanel key={activeTabId} />
-      </ContentErrorBoundary>
-    );
-  }
+  if (activeView === 'sideChat') return guarded(t('侧边对话'), t('侧边对话加载失败'), <SideChatPanel key={activeTabId} />);
   if (activeView === 'custom') return <CustomCanvasPanel key={activeTabId} />;
   // No evolution view: what a turn learned is now shown, and edited, inline on
   // the card itself. A side panel could only restate it one click further away.
@@ -144,13 +123,10 @@ function SidebarContent() {
 function CustomCanvasPanel() {
   const target = useCanvasPane((state) => state.customTarget);
   const View = target ? canvasRenderer(target.renderer)?.component : undefined;
-  return (
-    <aside className="jx-rightSidebar jx-rightSidebar--custom" aria-label={target?.title}>
-      <CanvasTabBar />
-      <div className="jx-rightSidebar-body">
-        {View ? <ContentErrorBoundary resetKey={target?.renderer || ''} fallback={<div className="jx-rightSidebar-empty">{t('内容暂时无法显示')}</div>}><View /></ContentErrorBoundary>
-          : <div className="jx-rightSidebar-empty">{t('内容暂时无法显示')}</div>}
-      </div>
-    </aside>
-  );
+  const missing = <ViewerMessage text={t('内容加载失败')} />;
+  return <CanvasFrame label={target?.title}>
+    <div className="jx-canvas-body">
+      {View ? <ContentErrorBoundary resetKey={target?.renderer || ''} fallback={missing}><View /></ContentErrorBoundary> : missing}
+    </div>
+  </CanvasFrame>;
 }

@@ -1,463 +1,96 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { Button, Input, Popconfirm, Popover, Tag, Tooltip, Typography, message } from 'antd';
-import { t } from '../../i18n';
-import { ExportOutlined, EyeOutlined, InfoCircleOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
-import { CopyButton } from '../common/CopyButton';
-import { EASE } from '../../utils/motionTokens';
+import { useCallback, useEffect, useState } from 'react';
+import { Button, message, type MenuProps } from 'antd';
+import { Ban, Copy, Globe, Hash, Link, MessageCircle, RefreshCw, Settings2, Trash2 } from 'lucide-react';
 import { deleteChatShare, listChatShares, listSites, restoreChatShare, revokeChatShare, type ChatShareRecord, type SiteItem } from '../../api';
-import { useAuthStore, useCatalogStore, useChatStore } from '../../stores';
-import { userScopedKey } from '../../storage';
-import { formatDateTime, parseServerTime } from '../../utils/date';
 import { getSiteVisibilityTag } from '../../editionSiteVisibility';
-import { SitePasswordTag } from '../sites/SitePasswordField';
-import '../../styles/sites.css';
+import { t } from '../../i18n';
+import { useCatalogStore, useChatStore } from '../../stores';
+import { copyToClipboard } from '../../utils/clipboard';
+import { formatDateKey, parseServerTime } from '../../utils/date';
+import { undoToast } from '../common/undoToast';
+import { Blank, confirmDanger, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
 
-const SHARE_RECORDS_CACHE_KEY = 'hugagent_share_records_cache';
-
-/** Link glyph drawn with currentColor so it follows the theme (the old gray SVG asset was fixed to one color). */
-function ShareLinkIcon() {
-  return (
-    <svg className="jx-shareRecordJumpIcon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M6.1 9.9L9.9 6.1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M6 5.15H4.95C3.51406 5.15 2.35 6.31406 2.35 7.75C2.35 9.18594 3.51406 10.35 4.95 10.35H6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M10 5.15H11.05C12.4859 5.15 13.65 6.31406 13.65 7.75C13.65 9.18594 12.4859 10.35 11.05 10.35H10" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
+const openTab = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
+const inTime = (share: ChatShareRecord) => !share.expires_at || parseServerTime(share.expires_at) > Date.now();
+const expiry = (share: ChatShareRecord) => share.expires_at ? t('{date} 到期', { date: formatDateKey(share.expires_at).slice(5) }) : t('长期有效');
+async function copy(text: string, done: string) {
+  if (await copyToClipboard(text)) void message.success(done); else void message.error(t('复制失败，请手动复制'));
 }
+const copyLink = (url: string) => void copy(new URL(url, window.location.origin).toString(), t('链接已复制'));
 
-/** Published sites are also a kind of outbound share link — show a compact list at the top of the share records page. */
-function SiteShareSection() {
+export default function ShareRecordsPage() {
+  const [shares, setShares] = useState<ChatShareRecord[] | null>(null);
   const [sites, setSites] = useState<SiteItem[]>([]);
-
-  useEffect(() => {
-    void listSites().then((r) => setSites(r.items)).catch(() => setSites([]));
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const read = useCallback(() => {
+    listChatShares().then(setShares, reason => setError(reason instanceof Error ? reason.message : String(reason)));
+    listSites().then(result => setSites(result.items), () => setSites([]));
   }, []);
+  useEffect(read, [read]);
+  const load = () => { setError(''); read(); };
 
-  if (!sites.length) return null;
-
-  return (
-    <div className="jx-shareSites">
-      <div className="jx-shareSitesTitle">{t('已发布站点')}（{sites.length}）</div>
-      {sites.map((site) => {
-        const fullUrl = `${window.location.origin}${site.url}`;
-        const visibilityTag = getSiteVisibilityTag(site.visibility);
-        return (
-          <div key={site.site_id} className="jx-shareSiteRow">
-            <span className="jx-shareSiteName">{site.title}</span>
-            <a className="jx-shareSiteUrl" href={site.url} target="_blank" rel="noopener noreferrer">{fullUrl}</a>
-            <Tag color={visibilityTag.color}>{visibilityTag.label}</Tag>
-            <SitePasswordTag site={site} />
-            <span className="jx-shareSiteViews"><EyeOutlined /> {site.view_count}</span>
-            <CopyButton text={fullUrl} size="small" />
-          </div>
-        );
-      })}
-      <div className="jx-shareSitesHint">{t('站点的可见性与删除在「站点」页中管理')}</div>
-    </div>
-  );
-}
-
-function formatShareExpiry(value?: string | null) {
-  if (!value) return t('长期');
-  return formatDateTime(value, '--');
-}
-
-function getShareStatusLabel(record: ChatShareRecord) {
-  return record.status === 'valid' ? t('生效中') : t('已失效');
-}
-
-function getShareExpiryLabel(record: ChatShareRecord) {
-  if (record.expiry_option === '3d') return t('有效期3天');
-  if (record.expiry_option === '15d') return t('有效期15天');
-  if (record.expiry_option === '3m') return t('有效期3个月');
-  if (record.expiry_option === 'permanent' || !record.expires_at) return t('长期有效');
-
-  const createdAt = parseServerTime(record.created_at);
-  const expiresAt = parseServerTime(record.expires_at);
-  if (!Number.isNaN(createdAt) && !Number.isNaN(expiresAt)) {
-    const diffDays = (expiresAt - createdAt) / (24 * 60 * 60 * 1000);
-    if (diffDays <= 3.5) return t('有效期3天');
-    if (diffDays <= 15.5) return t('有效期15天');
-    if (diffDays <= 95) return t('有效期3个月');
-  }
-
-  return t('有效期');
-}
-
-function isShareWithinExpiry(expiresAt?: string | null) {
-  if (!expiresAt) return true;
-  const ts = new Date(expiresAt).getTime();
-  return !Number.isNaN(ts) && ts > Date.now();
-}
-
-function loadCachedShareRecords(userId: string | null | undefined): ChatShareRecord[] {
-  if (typeof window === 'undefined') return [];
-  const key = userScopedKey(SHARE_RECORDS_CACHE_KEY, userId);
-  if (!key) return [];
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveCachedShareRecords(userId: string | null | undefined, records: ChatShareRecord[]) {
-  if (typeof window === 'undefined') return;
-  const key = userScopedKey(SHARE_RECORDS_CACHE_KEY, userId);
-  if (!key) return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(records));
-  } catch {
-    // ignore cache write errors
-  }
-}
-
-function copyTextFallback(text: string) {
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', 'true');
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  textarea.style.pointerEvents = 'none';
-  document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  textarea.setSelectionRange(0, textarea.value.length);
-  const copied = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  return copied;
-}
-
-interface ShareRecordsPageProps {
-  embedded?: boolean;
-  hideEmbeddedDesc?: boolean;
-}
-
-export default function ShareRecordsPage({ embedded = false, hideEmbeddedDesc = false }: ShareRecordsPageProps) {
-  const authUserId = useAuthStore((s) => s.authUser?.user_id ?? null);
-  const [records, setRecords] = useState<ChatShareRecord[]>(() => loadCachedShareRecords(authUserId));
-  // Cached records render immediately; the skeleton only shows when there is nothing to display yet.
-  const [loading, setLoading] = useState(() => records.length === 0);
-  const [keyword, setKeyword] = useState('');
-  const [messageApi, contextHolder] = message.useMessage();
-  const loadingCardCount = useMemo(() => {
-    if (records.length > 0) return Math.min(Math.max(records.length, 1), 4);
-    return embedded ? 3 : 4;
-  }, [embedded, records.length]);
-  const loadingCards = useMemo(
-    () => Array.from({ length: loadingCardCount }, (_, index) => index),
-    [loadingCardCount],
-  );
-
-  const handleJumpToOriginChat = (record: ChatShareRecord) => {
+  const patch = (id: string, change: Partial<ChatShareRecord>) => setShares(value => value && value.map(share => share.share_id === id ? { ...share, ...change } : share));
+  const attempt = (run: () => Promise<void>) => void run().catch(reason => message.error(reason instanceof Error ? reason.message : String(reason)));
+  const restore = (share: ChatShareRecord) => attempt(async () => {
+    await restoreChatShare(share.share_id);
+    patch(share.share_id, { status: 'valid', revoked: false });
+  });
+  const revoke = (share: ChatShareRecord) => attempt(async () => {
+    await revokeChatShare(share.share_id);
+    patch(share.share_id, { status: 'expired', revoked: true });
+    undoToast(t('已终止访问，有效期内可重新启用'), () => restore(share));
+  });
+  const remove = (share: ChatShareRecord) => confirmDanger({
+    title: t('删除分享“{name}”？', { name: share.title || t('未命名分享') }), content: t('删除后链接立即失效，此操作无法恢复。'),
+    onOk: async () => {
+      try {
+        await deleteChatShare(share.share_id);
+        setShares(value => value && value.filter(item => item.share_id !== share.share_id));
+      } catch (reason) { void message.error(reason instanceof Error ? reason.message : t('删除失败')); }
+    },
+  });
+  const openChat = (share: ChatShareRecord) => {
     useCatalogStore.getState().setPanel('chat');
-    useChatStore.getState().setCurrentChatId(record.chat_id);
-    useChatStore.getState().setPendingScrollMessageTs(record.origin_message_ts ?? null);
+    useChatStore.getState().setCurrentChatId(share.chat_id);
+    useChatStore.getState().setPendingScrollMessageTs(share.origin_message_ts ?? null);
   };
+  const menu = (share: ChatShareRecord): MenuProps['items'] => [
+    ...(share.status !== 'valid' && share.revoked && inTime(share) ? [{ key: 'restore', icon: <Link />, label: t('重新启用'), onClick: () => restore(share) }] : []),
+    { key: 'chat', icon: <MessageCircle />, label: t('查看原对话'), onClick: () => openChat(share) },
+    { key: 'id', icon: <Hash />, label: t('复制分享 ID'), onClick: () => void copy(share.share_id, t('分享 ID 已复制')) },
+    { type: 'divider' },
+    ...(share.status === 'valid' ? [{ key: 'revoke', icon: <Ban />, label: t('终止访问'), onClick: () => revoke(share) }] : []),
+    { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => remove(share) },
+  ];
+  const copyButton = (url: string) => <IconButton label={t('复制链接')} icon={<Copy />} onClick={() => copyLink(url)} />;
 
-  const loadRecords = async (options?: { silent?: boolean }) => {
-    const silent = options?.silent ?? false;
-    if (!silent) setLoading(true);
-    try {
-      const items = await listChatShares();
-      setRecords(items);
-      saveCachedShareRecords(authUserId, items);
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : t('加载分享记录失败'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void loadRecords({ silent: records.length > 0 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount
-  }, []);
-
-  const sortedRecords = useMemo(
-    () => [...records].sort((a, b) => parseServerTime(b.created_at) - parseServerTime(a.created_at)),
-    [records],
-  );
-
-  const filteredRecords = useMemo(() => {
-    const query = keyword.trim().toLowerCase();
-    if (!query) return sortedRecords;
-    return sortedRecords.filter((record) => (
-      `${record.title}`.toLowerCase().includes(query)
-      || `${record.share_id}`.toLowerCase().includes(query)
-    ));
-  }, [keyword, sortedRecords]);
-
-  const handleCopyLink = async (previewUrl: string): Promise<boolean> => {
-    const targetUrl = new URL(previewUrl, window.location.origin).toString();
-    try {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(targetUrl);
-      } else {
-        const copied = copyTextFallback(targetUrl);
-        if (!copied) throw new Error('copy_failed');
-      }
-      messageApi.success(t('分享链接已复制'));
-      return true;
-    } catch {
-      const copied = copyTextFallback(targetUrl);
-      if (copied) {
-        messageApi.success(t('分享链接已复制'));
-        return true;
-      }
-      messageApi.error(t('复制失败，请手动复制'));
-      return false;
-    }
-  };
-
-  const handleRevoke = async (shareId: string) => {
-    try {
-      await revokeChatShare(shareId);
-      setRecords((current) => {
-        const next = current.map((record) => (
-          record.share_id === shareId
-            ? { ...record, status: 'expired' as const, revoked: true }
-            : record
-        ));
-        saveCachedShareRecords(authUserId, next);
-        return next;
-      });
-      messageApi.success(t('访问已终止'));
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : t('终止访问失败'));
-    }
-  };
-
-  const handleDelete = async (shareId: string) => {
-    try {
-      await deleteChatShare(shareId);
-      setRecords((current) => {
-        const next = current.filter((record) => record.share_id !== shareId);
-        saveCachedShareRecords(authUserId, next);
-        return next;
-      });
-      messageApi.success(t('分享记录已删除'));
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : t('删除失败'));
-    }
-  };
-
-  const handleRestore = async (shareId: string) => {
-    try {
-      await restoreChatShare(shareId);
-      setRecords((current) => {
-        const next = current.map((record) => (
-          record.share_id === shareId
-            ? { ...record, status: 'valid' as const, revoked: false }
-            : record
-        ));
-        saveCachedShareRecords(authUserId, next);
-        return next;
-      });
-      messageApi.success(t('访问已启用'));
-    } catch (error) {
-      messageApi.error(error instanceof Error ? error.message : t('启用访问失败'));
-    }
-  };
-
-  return (
-    <div className={`jx-shareRecordsPage${embedded ? ' embedded' : ''}`}>
-      {contextHolder}
-      <div className={`jx-shareRecordsHead${embedded && hideEmbeddedDesc ? ' noDesc' : ''}`}>
-        <div className="jx-shareRecordsHeadMain">
-          {!embedded && <h2 className="jx-shareRecordsTitle">{t('分享记录')}</h2>}
-          {!(embedded && hideEmbeddedDesc) && (
-            <p className="jx-shareRecordsDesc">{t('查看并管理已生成的分享链接与有效状态，查看浏览量')}</p>
-          )}
-        </div>
-        <div className="jx-shareRecordsToolbar">
-          <Input
-            allowClear
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder={t('搜索标题关键词/分享ID')}
-            prefix={<SearchOutlined />}
-            className="jx-shareRecordsSearch"
-          />
-          <Button icon={<ReloadOutlined />} onClick={() => void loadRecords()} disabled={loading}>
-            {t('刷新')}
-          </Button>
-        </div>
-      </div>
-
-      <SiteShareSection />
-
-      {loading ? (
-        <div className="jx-shareRecordsLoading">
-          {loadingCards.map((item) => (
-            <div key={item} className="jx-shareRecordCard jx-shareRecordCardSkeleton" aria-hidden="true" aria-busy="true">
-              <div className="jx-shareRecordTop">
-                <div className="jx-shareRecordMain">
-                  <div className="jx-shareRecordTitleRow">
-                    <div className="jx-skeletonBlock jx-shareSkTitle" />
-                    <div className="jx-skeletonBlock jx-shareSkTag" />
-                    <div className="jx-skeletonBlock jx-shareSkTag jx-shareSkTagWide" />
-                  </div>
-                  <div className="jx-shareRecordMeta">
-                    <div className="jx-skeletonBlock jx-shareSkMeta" />
-                    <div className="jx-skeletonBlock jx-shareSkMeta" />
-                    <div className="jx-skeletonBlock jx-shareSkMeta jx-shareSkMetaShort" />
-                  </div>
-                </div>
-                <div className="jx-shareRecordSide jx-shareRecordSideSkeleton">
-                  <div className="jx-skeletonBlock jx-shareSkAction" />
-                  <div className="jx-skeletonBlock jx-shareSkAction" />
-                  <div className="jx-shareRecordViewsRow">
-                    <div className="jx-skeletonBlock jx-shareSkViews" />
-                    <div className="jx-skeletonBlock jx-shareSkTextBtn" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : records.length === 0 ? (
-        <div className="jx-shareRecordsEmpty">
-          <Typography.Text type="secondary">{t('暂无分享记录')}</Typography.Text>
-        </div>
-      ) : filteredRecords.length === 0 ? (
-        <div className="jx-shareRecordsEmpty">
-          <Typography.Text type="secondary">{t('没有匹配的分享记录')}</Typography.Text>
-        </div>
-      ) : (
-        <div className="jx-shareRecordsList jx-anim-fadeIn">
-          {/* initial=false: the whole list does not replay on first paint / refresh; only deletion/filtering triggers the exit collapse; layout lets the cards below smoothly fill in */}
-          <AnimatePresence initial={false}>
-          {filteredRecords.map((record) => (
-            <motion.div
-              key={record.share_id}
-              layout
-              className="jx-shareRecordCard"
-              exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0 }}
-              transition={{ duration: 0.25, ease: EASE.standard }}
-              style={{ overflow: 'hidden' }}
-            >
-              <div className="jx-shareRecordTop">
-                <div className="jx-shareRecordMain">
-                  <div className="jx-shareRecordTitleRow">
-                    <button
-                      type="button"
-                      className="jx-shareRecordTitleBtn"
-                      onClick={() => window.open(record.preview_url, '_blank', 'noopener,noreferrer')}
-                    >
-                      <span className="jx-shareRecordTitle">{record.title || t('未命名分享')}</span>
-                    </button>
-                    {/* Status flip (terminate/enable) keyed pop-in confirmation */}
-                    <motion.span
-                      key={`${record.share_id}-${record.status}`}
-                      style={{ display: 'inline-block' }}
-                      initial={{ scale: 0.8, opacity: 0 }}
-                      animate={{ scale: 1, opacity: 1 }}
-                      transition={{ duration: 0.18, ease: 'backOut' }}
-                    >
-                      <Tag color={record.status === 'valid' ? 'green' : 'default'}>
-                        {getShareStatusLabel(record)}
-                      </Tag>
-                    </motion.span>
-                    <Tag className="jx-shareRecordExpiryTag">
-                      {getShareExpiryLabel(record)}
-                    </Tag>
-                    <button
-                      type="button"
-                      className="jx-shareRecordJumpBtn"
-                      onClick={() => handleJumpToOriginChat(record)}
-                      title={t('跳转关联会话记录')}
-                      aria-label={t('跳转关联会话记录')}
-                    >
-                      <ShareLinkIcon />
-                    </button>
-                  </div>
-                  <div className="jx-shareRecordMeta">
-                    <span>{t('链接生成：{date}', { date: formatDateTime(record.created_at, '--') })}</span>
-                    <span>{t('有效期至：{date}', { date: formatShareExpiry(record.expires_at) })}</span>
-                    <Popover
-                      trigger="click"
-                      placement="bottomLeft"
-                      classNames={{ root: "jx-shareRecordIdPopover" }}
-                      content={<span className="jx-shareRecordIdValue">{record.share_id}</span>}
-                    >
-                      <button type="button" className="jx-shareRecordMetaBtn">
-                        <span>{t('分享ID')}</span>
-                        <InfoCircleOutlined />
-                      </button>
-                    </Popover>
-                  </div>
-                </div>
-                <div className="jx-shareRecordSide">
-                  <CopyButton
-                    className="jx-shareRecordActionCopy"
-                    onCopy={() => handleCopyLink(record.preview_url)}
-                  >
-                    {t('复制链接')}
-                  </CopyButton>
-                  <Button
-                    icon={<ExportOutlined />}
-                    onClick={() => window.open(record.preview_url, '_blank', 'noopener,noreferrer')}
-                    className="jx-shareRecordActionPreview"
-                  >
-                    {t('打开预览')}
-                  </Button>
-                  <div className="jx-shareRecordViewsRow">
-                    <Tooltip title={t('总浏览量')}>
-                      <span className="jx-shareRecordViewsMain" aria-label={t('浏览 {n} 次', { n: record.view_count ?? 0 })}>
-                        <EyeOutlined />
-                        <span>{record.view_count ?? 0}</span>
-                      </span>
-                    </Tooltip>
-                    <span className="jx-shareRecordActions">
-                      {record.status === 'valid' ? (
-                        <>
-                          <Popconfirm
-                            title={t('确认终止该访问？')}
-                            description={t('终止后，该链接将立即失效，无法继续访问')}
-                            okText={t('确认')}
-                            cancelText={t('取消')}
-                            onConfirm={() => void handleRevoke(record.share_id)}
-                          >
-                            <button type="button" className="jx-shareRecordTerminateBtn">
-                              {t('终止访问')}
-                            </button>
-                          </Popconfirm>
-                          <span className="jx-shareRecordActionDivider" aria-hidden="true" />
-                        </>
-                      ) : record.revoked && isShareWithinExpiry(record.expires_at) ? (
-                        <>
-                          <button type="button" className="jx-shareRecordTerminateBtn" onClick={() => void handleRestore(record.share_id)}>
-                            {t('启用访问')}
-                          </button>
-                          <span className="jx-shareRecordActionDivider" aria-hidden="true" />
-                        </>
-                      ) : null}
-                      <Popconfirm
-                        title={t('确认删除该分享记录？')}
-                        description={t('删除后链接立即失效且无法恢复')}
-                        okText={t('确认删除')}
-                        cancelText={t('取消')}
-                        okButtonProps={{ danger: true }}
-                        onConfirm={() => void handleDelete(record.share_id)}
-                      >
-                        <button type="button" className="jx-shareRecordTerminateBtn jx-shareRecordDeleteBtn">
-                          {t('删除')}
-                        </button>
-                      </Popconfirm>
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          ))}
-          </AnimatePresence>
-        </div>
-      )}
-    </div>
-  );
+  const keyword = query.trim().toLowerCase();
+  const shown = (shares ?? []).filter(share => `${share.title} ${share.share_id}`.toLowerCase().includes(keyword))
+    .sort((a, b) => parseServerTime(b.created_at) - parseServerTime(a.created_at));
+  const valid = shown.filter(share => share.status === 'valid');
+  const ended = shown.filter(share => share.status !== 'valid');
+  const shownSites = sites.filter(site => site.title.toLowerCase().includes(keyword));
+  return <div className="jx-space"><Page className="jx-spacePage" title={t('分享记录')} actions={<>
+    <SearchAction value={query} onChange={setQuery} placeholder={t('搜索名称或分享 ID')} />
+    <IconButton label={t('刷新')} icon={<RefreshCw />} onClick={load} />
+  </>}>
+    {error ? <Blank inline error title={t('分享记录加载失败：{reason}', { reason: error })} onRetry={load} />
+      : !shares ? <ListSkeleton />
+      : !shown.length && !shownSites.length ? (keyword
+        ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
+        : <Blank inline title={t('暂无分享记录')} />) : null}
+    {valid.length > 0 && <Section title={t('对话')}><List>{valid.map(share => <Row key={share.share_id} title={share.title || t('未命名分享')}
+      detail={expiry(share)} end={t('{n} 次', { n: (share.view_count ?? 0).toLocaleString() })} onClick={() => openTab(share.preview_url)}
+      actions={<>{copyButton(share.preview_url)}<MoreMenu items={menu(share)} /></>} />)}</List></Section>}
+    {shownSites.length > 0 && <Section title={t('站点')}><List>{shownSites.map(site => <Row key={site.site_id} title={site.title}
+      detail={[getSiteVisibilityTag(site.visibility).label, site.has_password && t('有密码')].filter(Boolean).join(t('，'))}
+      end={t('{n} 次', { n: site.view_count.toLocaleString() })} onClick={() => openTab(site.url)}
+      actions={<>{copyButton(site.url)}<MoreMenu items={[
+        { key: 'open', icon: <Globe />, label: t('打开站点'), onClick: () => openTab(site.url) },
+        { key: 'manage', icon: <Settings2 />, label: t('管理站点'), onClick: () => useCatalogStore.getState().setPanel('sites') },
+      ]} /></>} />)}</List></Section>}
+    {ended.length > 0 && <Section title={t('已失效')}><List>{ended.map(share => <Row key={share.share_id} muted title={share.title || t('未命名分享')}
+      end={share.revoked && inTime(share) ? t('已终止') : t('已过期')} actions={<MoreMenu items={menu(share)} />} />)}</List></Section>}
+  </Page></div>;
 }

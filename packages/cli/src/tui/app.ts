@@ -44,7 +44,7 @@ type PendingPrompt =
 
 const DOUBLE_PRESS_MS = 1000;
 const CANCEL_GRACE_MS = 3000;
-/** Backend cap on steer messages (DESIGN.md §8.3); normal sends allow 100000. */
+/** Backend cap on steer messages; normal sends allow 100000. */
 
 
 export interface AppOptions extends RunOptions {

@@ -40,3 +40,7 @@ export function createActivityExtension(context: ActivityContext) {
     },
   };
 }
+
+export const PERMISSION_LABELS = { badge: '显示角标', notification: '发通知', background: '关掉后继续运行 15 分钟' } as const;
+export type ActivityPermission = keyof typeof PERMISSION_LABELS;
+export const activityPermissions = (declared: readonly string[]) => (Object.keys(PERMISSION_LABELS) as ActivityPermission[]).filter(key => declared.includes(key));

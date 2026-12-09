@@ -50,7 +50,7 @@ HugAgentOS 后端是一个 FastAPI 应用，所有业务接口挂在 `/v1/*` 前
 }
 ```
 
-> 注意：FastAPI 依赖层直接抛出的 `HTTPException`（如 ADMIN_TOKEN 校验失败）返回的是 FastAPI 原生形如 `{"detail": ...}` 的响应，不走信封；前端对两种形态都做了兼容（`api.ts` 同时读取 `payload.data.login_url` 与 `payload.detail.data.login_url`）。
+> 注意：FastAPI 依赖层直接抛出的 `HTTPException`（如 CONFIG_TOKEN 校验失败）返回的是 FastAPI 原生形如 `{"detail": ...}` 的响应，不走信封；前端对两种形态都做了兼容（`api.ts` 同时读取 `payload.data.login_url` 与 `payload.detail.data.login_url`）。
 
 ## 认证方式
 
@@ -61,9 +61,7 @@ HugAgentOS 后端是一个 FastAPI 应用，所有业务接口挂在 `/v1/*` 前
 | **会话 Cookie** | `Cookie: jx_session=<token>`（登录后自动种下） | 所有面向最终用户的 `/v1/*` 接口（chats、projects、kb、memories…） | `get_current_user`：Cookie → Redis 会话查找 |
 | **个人 API-Key** | `Authorization: Bearer sk-jx-...` | 与会话 Cookie 等价的用户身份，适合脚本/第三方集成调用 | `sk-jx-` 前缀识别；明文仅创建时返回一次，DB 只存 SHA256（`core/auth/api_keys.py`）；在 `/v1/me/api-keys` 自助管理 |
 | **Bearer token（mock/remote 模式）** | `Authorization: Bearer <token>` | `AUTH_MODE=mock`（开发：任意 token / 缺省 token 均放行为 mock 用户）或 `remote`（对接用户中心校验） | `get_current_user` 的兜底分支；`AUTH_MODE=session` 下不接受 |
-| **ADMIN_TOKEN** | `Authorization: Bearer <ADMIN_TOKEN>` | `/admin` 管理台后端（`/v1/admin/skills`、`/v1/admin/kb` 等）及内容块写接口 | `require_admin`（环境变量 `ADMIN_TOKEN`） |
-| **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>` | `/config` 系统配置台后端（`/v1/config/*`、`/v1/models`、`/v1/service-configs`、部分 `/v1/admin/*` 观测接口） | `require_config`（环境变量 `CONFIG_TOKEN`） |
-| **ADMIN 或 CONFIG 任一** | 同上 | 提示词快照导入/导出（`/v1/content/prompts/export|import`） | `require_admin_or_config` |
+| **CONFIG_TOKEN** | `Authorization: Bearer <CONFIG_TOKEN>`，或拥有 `can_system_config` 能力（`super_admin` 隐含）的会话 Cookie | `/config` 管理台后端：内容管理（`/v1/admin/skills`、`/v1/admin/kb` 等及内容块写接口、提示词快照导入/导出 `/v1/content/prompts/export|import`）与系统配置（`/v1/config/*`、`/v1/models`、`/v1/service-configs`、`/v1/admin/*` 观测接口） | `require_config`（环境变量 `CONFIG_TOKEN`） |
 | **BACKEND_INTERNAL_TOKEN** | `Authorization: Bearer <token>` | 站点、浏览器与安全工具的内部服务调用；未配置时拒绝请求 | `features/sites/api/internal_site_auth.py`、`internal_security.py` |
 
 鉴权优先级（`get_current_user`）：**Cookie 会话 → API-Key Bearer（`sk-jx-` 前缀）→ mock/remote Bearer**。携带了形似 API-Key 的 Bearer 但校验失败时直接 401，绝不静默降级为匿名。
@@ -75,9 +73,9 @@ token 校验失败会写入审计日志（`AuditLogRepository.log_denial`）；�
 curl http://localhost:3000/api/v1/chats \
   -H "Authorization: Bearer sk-jx-xxxxxxxx"
 
-# 管理台身份（ADMIN_TOKEN）
+# 管理台身份（CONFIG_TOKEN）
 curl http://localhost:3000/api/v1/admin/skills \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
+  -H "Authorization: Bearer $CONFIG_TOKEN"
 ```
 
 ## 统一回复接口
@@ -242,7 +240,7 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 
 路由注册表的单一真源是 `src/backend/api/routes/v1/__init__.py`：`CE_ROUTERS` 元组列出社区版路由，`EE_ROUTERS` 列出商业版路由及其对应的 license 能力位。EE 路由在 CE 派生树中被物理删除（注册表静默跳过），在 EE 部署中由 license 能力位做第二道守卫——**未授权能力位的请求统一返回 HTTP 402 / code 40201**（机制详见 [License 说明](../editions/license.md)）。
 
-鉴权列说明：「用户」= 会话 Cookie 或个人 API-Key（`get_current_user`）；「ADMIN」/「CONFIG」分别指对应 token 的 Bearer 头。
+鉴权列说明：「用户」= 会话 Cookie 或个人 API-Key（`get_current_user`）；「CONFIG」指 `CONFIG_TOKEN` 的 Bearer 头，或拥有 `can_system_config` 能力的会话。
 
 ### 社区版（CE）路由
 
@@ -269,7 +267,7 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 文件 | `file_upload.py` | `/v1/file` | `POST /upload`、`PUT /{file_id}` | 用户 |
 | 文件文本 | `file_text.py`（由 file 路由注册） | `/v1/file` | `GET/PUT /{file_id}/text`（UTF-8 正文与版本校验保存） | 用户，保存须有写权限 |
 | 文件 | `file_parse.py` | `/v1/file` | `POST /parse`（文档解析） | 用户 |
-| 内容块 | `content.py` | `/v1/content` | `GET /docs`（公开读）；`PUT /docs/{block_id}`（ADMIN）、`GET /prompts/export` / `POST /prompts/import`（ADMIN 或 CONFIG） | 公开 / ADMIN / CONFIG |
+| 内容块 | `content.py` | `/v1/content` | `GET /docs`（公开读）；`PUT /docs/{block_id}`（CONFIG）、`GET /prompts/export` / `POST /prompts/import`（CONFIG） | 公开 / CONFIG |
 | 自动化 | `automations.py` | `/v1/automations` | `GET/POST /`、`POST /{task_id}/trigger` | 用户 |
 | 计划模式 | `plans.py` | `/v1/plans` | `POST /generate`、`POST /{plan_id}/execute`、`POST /{plan_id}/cancel` | 用户 |
 | 系统信息 | `config.py` | `/v1/config` | `GET /tool-names`（工具显示名映射，公开） | 公开 |
@@ -283,15 +281,15 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 分组 | 模块 | 前缀 | 代表端点 | 鉴权 | 能力位 |
 |---|---|---|---|---|---|
 | 审计 | `audit.py` | `/v1/audit` | `GET /logs`、`GET /logs/export/csv`、`GET /stats` | 用户 | `audit` |
-| 内容管理台 | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`、`POST /upload`、`PUT /{skill_id}/toggle` | ADMIN | `content_admin` |
-| 内容管理台 | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`、`POST /{kb_id}/documents`、`GET /{kb_id}/chunks` | ADMIN | `content_admin` |
+| 内容管理台 | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`、`POST /upload`、`PUT /{skill_id}/toggle` | CONFIG | `content_admin` |
+| 内容管理台 | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`、`POST /{kb_id}/documents`、`GET /{kb_id}/chunks` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_prompts.py` | `/v1/admin/prompts` | `GET /parts`、`GET/POST /versions`、`POST /preview` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_mcp_servers.py` | `/v1/admin/mcp-servers` | `GET/POST /`、`POST /{server_id}/test`、`POST /reload-pool` | CONFIG | `content_admin` |
-| 内容管理台 | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`、`PUT /{agent_id}/toggle`、`GET /export` | ADMIN | `content_admin` |
-| 内容管理台 | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`、`POST /{draft_id}/approve`（技能蒸馏审核） | ADMIN | `content_admin` |
-| 问题反馈 | `edition_ee/routes/feedbacks.py`、`admin_feedbacks.py` | `/v1/feedbacks`、`/v1/admin/feedbacks` | 用户提交表单/截图；管理员筛选、驳回、审核通过并发布 GitHub Issue | 用户 / ADMIN | `content_admin` |
-| 内容管理台 | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`、`POST /rebuild`（沙盒依赖重建） | ADMIN | `content_admin` |
-| 内容管理台 | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`、`POST /submissions/{id}/approve`（上架审核） | ADMIN | `content_admin` |
+| 内容管理台 | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`、`PUT /{agent_id}/toggle`、`GET /export` | CONFIG | `content_admin` |
+| 内容管理台 | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`、`POST /{draft_id}/approve`（技能蒸馏审核） | CONFIG | `content_admin` |
+| 问题反馈 | `edition_ee/routes/feedbacks.py`、`admin_feedbacks.py` | `/v1/feedbacks`、`/v1/admin/feedbacks` | 用户提交表单/截图；管理员筛选、驳回、审核通过并发布 GitHub Issue | 用户 / CONFIG | `content_admin` |
+| 内容管理台 | `admin_sandbox.py` | `/v1/admin/sandbox` | `GET /deps`、`POST /rebuild`（沙盒依赖重建） | CONFIG | `content_admin` |
+| 内容管理台 | `admin_marketplace.py` | `/v1/admin/marketplace` | `GET /submissions`、`POST /submissions/{id}/approve`（上架审核） | CONFIG | `content_admin` |
 | 计费 | `admin_usage_logs.py` | `/v1/admin/usage-logs` | `GET /`、`GET /summary`、`GET /models` | CONFIG | `billing` |
 | 计费 | `admin_billing.py` | `/v1/admin/billing` | `GET /summary`、`GET/POST /pricing` | CONFIG | `billing` |
 | 观测与审计 | `admin_chat_history.py` | `/v1/admin/chat-history` | `GET /sessions`、`GET /export`（全量会话审查） | CONFIG | `audit` |

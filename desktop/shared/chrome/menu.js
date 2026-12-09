@@ -142,34 +142,7 @@ bar.querySelectorAll('[data-edit]').forEach(function(item){item.addEventListener
   document.execCommand(command,false,null);
 });});
 document.addEventListener('click',function(event){if(!bar.contains(event.target))closeMenus(false);});
-var observedSidebar=null;
-var sidebarResizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(syncSidebarWidth):null;
-// Only geometry is observed; CSS theme tokens own all chrome colors.
-var lastRootVar={};
-function setRootVar(name,value){
-  if(!value||lastRootVar[name]===value)return;
-  lastRootVar[name]=value;document.documentElement.style.setProperty(name,value);
-}
-function syncSidebarWidth(){
-  var sidebar=document.querySelector('.jx-sider,.jx-appLoading-sidebar');
-  if(sidebarResizeObserver&&sidebar&&sidebar!==observedSidebar){
-    if(observedSidebar)sidebarResizeObserver.unobserve(observedSidebar);
-    observedSidebar=sidebar;sidebarResizeObserver.observe(sidebar);
-  }
-  if(!sidebar)return;
-  var rect=sidebar.getBoundingClientRect();
-  var width=Math.max(0,Math.min(window.innerWidth,Math.round(rect.right)));
-  setRootVar('--hugagent-desktop-sidebar-width',width+'px');
-}
-var chromeSyncQueued=false;
-function scheduleChromeSync(){
-  if(chromeSyncQueued)return;chromeSyncQueued=true;
-  requestAnimationFrame(function(){chromeSyncQueued=false;syncSidebarWidth();syncLocale();});
-}
-syncSidebarWidth();syncLocale();
-new MutationObserver(scheduleChromeSync).observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','style','data-theme','lang']});
-window.addEventListener('resize',scheduleChromeSync);
-function isControl(target){return target instanceof Element&&!!target.closest('.tb-menu,.tb-controls,button');}
-bar.addEventListener('mousedown',function(event){if(event.button!==0||isControl(event.target))return;sentinel('/__desktop/win?action=drag');});
-bar.addEventListener('dblclick',function(event){if(isControl(event.target))return;sentinel('/__desktop/win?action=toggle-maximize');});
+syncLocale();
+// 语言切换只改 <html lang>；只盯这一个属性，别让整棵 DOM 的变动（流式回答）反复触发。
+new MutationObserver(syncLocale).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 })();

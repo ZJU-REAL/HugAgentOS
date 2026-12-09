@@ -1,0 +1,11 @@
+.jx-canvas-univer{position:relative;width:100%;overflow:hidden;}
+.jx-canvas--xlsx .jx-canvas-body{overflow:hidden;scrollbar-gutter:auto;}
+.jx-canvas-univer-host,.jx-canvas-univer-loading{position:absolute;inset:0;}
+.jx-canvas-univer-loading{z-index:10;display:flex;background:var(--color-bg-container);}
+/* 完整工具栏平时收起，点工具条上的「格式」才出来 */
+.jx-canvas-univer:not(.is-ribbonOpen) [data-u-comp="headerbar"],
+.jx-canvas-univer:not(.is-ribbonOpen) [data-u-comp="ribbon-toolbar"]{display:none;}
+.jx-sheetSelection{position:absolute;z-index:12;}
+.jx-sheetMenu{display:flex;flex-direction:column;gap:4px;width:180px;}
+.jx-sheetMenu-item{height:30px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--color-text);font:inherit;text-align:left;cursor:pointer;}
+.jx-sheetMenu-item:hover{background:var(--color-fill-hover);}

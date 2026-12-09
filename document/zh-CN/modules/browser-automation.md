@@ -30,7 +30,7 @@ Docker 使用沙箱镜像内的 Python Playwright 与 Chromium；桌面完整包
 | `PLUGIN_RESOURCE_IDLE_SECONDS` | `1800` | 没有观看者且无操作时的退出时限 |
 | `PLUGIN_RESOURCE_TTL_SECONDS` | `86400` | 资源总寿命 |
 | `PLUGIN_RESOURCE_RECONCILE_SECONDS` | `30` | 失效资源清理检查间隔 |
-| `PLUGIN_RESOURCE_SECRET_KEY` | 空 | 稳定的资源加密密钥；可沿用 `EMAIL_SECRET_KEY` 或 `ADMIN_TOKEN` |
+| `PLUGIN_RESOURCE_SECRET_KEY` | 空 | 稳定的资源加密密钥；未配置时沿用 `EMAIL_SECRET_KEY` |
 | `BACKEND_INTERNAL_TOKEN` | 现有内部回调配置 | 后端与内置 MCP 共享的调用签名密钥，云端必须配置；本机运行时可使用其随机 runner 密钥 |
 
 本机未配置加密密钥时，在私有数据目录创建随机密钥，不使用固定开发密钥。保留该密钥才能恢复之前保存的登录状态；不要将密钥写入插件包或仓库。云端未配置加密密钥或内部调用签名密钥时拒绝创建或操作浏览器。

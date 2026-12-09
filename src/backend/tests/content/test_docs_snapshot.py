@@ -81,14 +81,14 @@ def test_invalid_snapshot_is_rejected(seeded, snapshot):
 
 
 def test_export_and_import_routes(seeded):
-    from api.deps import require_admin
+    from api.deps import require_config
     from api.routes.v1 import content as content_route
     from core.db.engine import get_db
 
     app = FastAPI()
     app.include_router(content_route.router)
     app.dependency_overrides[get_db] = lambda: seeded
-    app.dependency_overrides[require_admin] = lambda: None
+    app.dependency_overrides[require_config] = lambda: None
     client = TestClient(app)
 
     exported = client.get("/v1/content/docs/export")

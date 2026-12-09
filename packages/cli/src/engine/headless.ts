@@ -1,6 +1,6 @@
 /**
  * One non-interactive turn, shared by the text and JSON output modes: picks the session, applies the
- * non-interactive approval policy (DESIGN.md §8.4: deny file_confirm unless --auto-approve, skip
+ * non-interactive approval policy (deny file_confirm unless --auto-approve, skip
  * every user_question) and turns Ctrl+C into a run cancel.
  */
 import type { ChatEvent, Engine, FileDecision, QuestionAnswer } from './engine.js';
@@ -71,7 +71,7 @@ export async function runHeadless(
   }
 }
 
-/** Exit code per DESIGN.md §8.4: 0 completed, 130 interrupted, the CliError's own code, else 1. */
+/** Exit code: 0 completed, 130 interrupted, the CliError's own code, else 1. */
 export function headlessExitCode(outcome: HeadlessOutcome): number {
   if (outcome.result) {
     if (outcome.result.status === 'completed') return EXIT.ok;

@@ -1,79 +1,28 @@
 import { useEffect, useRef } from 'react';
-import { Button, Divider, Layout, Typography } from 'antd';
-import {
-  ArrowLeftOutlined, FileTextOutlined, LinkOutlined, ProfileOutlined, ReloadOutlined,
-} from '@ant-design/icons';
+import { Button } from 'antd';
+import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
 import { ApiDocPanel } from './components/apidoc';
-import { usePageConfig, usePageConfigPolling } from './hooks/usePageConfig';
+import { IconButton } from './components/ui';
 import { useAdminPlatformFavicon } from './hooks/useDocumentFavicon';
+import { usePageConfig, usePageConfigPolling } from './hooks/usePageConfig';
 import { t } from './i18n';
-
-const { Title, Text } = Typography;
-const { Header, Content } = Layout;
 
 export default function ApiDocApp() {
   usePageConfigPolling();
-  // Unified admin-platform branding + the "API Docs" tab name (configurable at /config → Page Config → Admin Platform).
   const platformName = usePageConfig('navigation.admin_platform.product_name', 'HugAgentOS');
-  const apidocLabel = usePageConfig('navigation.admin_platform.apidoc_label', '接口文档');
-  const docTitle = `${platformName} — ${apidocLabel}`;
-  // The browser tab title follows the admin-platform branding (index.html's static <title> is only a first-frame fallback).
-  useEffect(() => { if (typeof document !== 'undefined') document.title = docTitle; }, [docTitle]);
+  const label = usePageConfig('navigation.admin_platform.apidoc_label', t('接口文档'));
+  const logo = usePageConfig('branding.logo_url', '/home/logo.svg');
+  useEffect(() => { document.title = `${platformName} — ${label}`; }, [platformName, label]);
   useAdminPlatformFavicon();
-  const reloadRef = useRef<(() => void) | null>(null);
-
-  return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Header style={{
-        background: 'var(--color-bg-container)',
-        borderBottom: '1px solid #E3E6EA',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '0 32px',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <Title level={5} style={{ margin: 0 }}>
-            <ProfileOutlined style={{ marginRight: 8, color: 'var(--color-primary)' }} />
-            {docTitle}
-          </Title>
-          <Divider type="vertical" />
-          <Text type="secondary">{`${platformName} API`}</Text>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Button
-            icon={<ArrowLeftOutlined />}
-            size="small"
-            onClick={() => { window.location.href = '/config'; }}
-          >
-            {t('返回 Config')}
-          </Button>
-          <Button
-            icon={<LinkOutlined />}
-            size="small"
-            onClick={() => window.open('/docs', '_blank')}
-          >
-            {t('打开 Swagger')}
-          </Button>
-          <Button
-            icon={<FileTextOutlined />}
-            size="small"
-            onClick={() => window.open('/redoc', '_blank')}
-          >
-            {t('打开 ReDoc')}
-          </Button>
-          <Button
-            icon={<ReloadOutlined />}
-            size="small"
-            onClick={() => reloadRef.current?.()}
-          >
-            {t('刷新')}
-          </Button>
-        </div>
-      </Header>
-      <Content style={{ background: 'var(--color-bg-container)', height: 'calc(100vh - 64px)', overflow: 'hidden' }}>
-        <ApiDocPanel onReloadRef={reloadRef} />
-      </Content>
-    </Layout>
-  );
+  const reload = useRef<(() => void) | null>(null);
+  return <div className="jx-apiDoc">
+    <header>
+      <IconButton label={t('返回后台')} icon={<ArrowLeft />} onClick={() => { window.location.href = '/config'; }} />
+      <img src={logo} alt="" /><strong>{label}</strong>
+      <Button type="text" size="small" icon={<ExternalLink />} onClick={() => window.open('/docs', '_blank')}>Swagger</Button>
+      <Button type="text" size="small" icon={<ExternalLink />} onClick={() => window.open('/redoc', '_blank')}>ReDoc</Button>
+      <IconButton label={t('刷新')} icon={<RefreshCw />} onClick={() => reload.current?.()} />
+    </header>
+    <ApiDocPanel onReloadRef={reload} />
+  </div>;
 }

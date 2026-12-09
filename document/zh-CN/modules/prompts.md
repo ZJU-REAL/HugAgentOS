@@ -108,7 +108,7 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 提示词广场是面向最终用户的模板库，存于 `ContentBlock(id="prompt_hub")`：
 
 - **前台读取**：`GET /v1/content/docs`（无需鉴权）返回 `prompt_hub` 列表，前端 `src/frontend/src/components/chat/PromptHubPanel.tsx` 在输入区展示、一键填入。
-- **后台维护**：`PUT /v1/content/docs/prompt_hub`（`ADMIN_TOKEN`），编辑 UI 为 `src/frontend/src/components/admin/PromptHubEditor.tsx`。
+- **后台维护**：`PUT /v1/content/docs/prompt_hub`（`CONFIG_TOKEN`），编辑 UI 为 `src/frontend/src/components/admin/PromptHubEditor.tsx`。
 
 ## 跨环境迁移
 
@@ -121,7 +121,7 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 | `GET /v1/content/prompts/export` | 导出 `prompt_versions` + `prompt_hub` 两个内容块为快照 JSON（与 `page_config` 解耦，不夹带品牌字段） |
 | `POST /v1/content/prompts/import?overwrite=true` | 导入快照；**导入后自动失效** `prompt_version_service` 与 `prompt_runtime` 缓存，无需重启后端 |
 
-两端点接受 `ADMIN_TOKEN` 或 `CONFIG_TOKEN`。快照 schema 经 `PROMPT_BLOCK_MAP` 校验，docs 快照与 prompts 快照不能从错误的端点互导。
+两端点需要 `CONFIG_TOKEN`（或拥有 `can_system_config` 能力的会话）。快照 schema 经 `PROMPT_BLOCK_MAP` 校验，docs 快照与 prompts 快照不能从错误的端点互导。
 
 离线生产环境（镜像包交付，DB 卷持久化）同样适用：快照文件随镜像包拷入，在 backend 容器内 `curl -X POST .../v1/content/prompts/import` 导入即可，无需重启。换品牌环境迁移时，需人工通读快照逐处改写品牌相关话术后再导入（不要机械查找替换）。
 

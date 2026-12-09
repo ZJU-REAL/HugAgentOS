@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Button, Checkbox, Dropdown, Input, Modal, message } from 'antd';
+import { Button, Switch, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { DesktopOutlined, LaptopOutlined, MoreOutlined, PlusOutlined } from '@ant-design/icons';
+import { MessageSquare, Plus, Shield, Unplug } from 'lucide-react';
 import { deviceLinkApi, personalApi, type DeviceConsent, type DeviceLinkStatus, type PersonalDevice, errorText } from '../api';
-import { useDeploymentModeStore } from '../../../stores/deploymentModeStore';
+import { useCanLinkThisComputer } from './useCanLinkThisComputer';
 import { t } from '../../../i18n';
 import { useCanvasStore } from '../../../stores/canvasStore';
+import { MoreMenu, Row, Section, confirmDanger } from '../../ui';
 import { COMPUTER_CANVAS } from './canvasIds';
 import './ComputerCanvas';
-import { DeviceSessions } from './DeviceSessions';
+import { PairingCard } from './PairingCard';
 import { followLocalLink } from './localLinkFeed';
 import { subscribePersonalChanges } from '../shared/liveFeed';
 
@@ -21,49 +22,40 @@ interface PersonalComputersProps {
   /** False until the cloud's device list has loaded: an empty list then means nothing. */
   devicesLoaded?: boolean;
   status?: string;
+  /** What the agent is doing right now, if anything. */
+  activity?: string;
+  pairing: boolean;
+  onPairing: (open: boolean) => void;
+  onSessions: (device: PersonalDevice) => void;
   onChange: () => Promise<void>;
-}
-
-/** Only the desktop app in dual mode runs a local backend that can link this computer. */
-function useCanLinkThisComputer() {
-  return useDeploymentModeStore(s => s.isDesktop && s.provisionMode === 'dual' && s.localReady);
 }
 
 /** A long action is worth naming: it explains why the agent is waiting on this computer. */
 const BUSY_NOTE_AFTER = 5;
 
-function deviceNote(device: PersonalDevice, local: DeviceLinkStatus | null) {
+interface DeviceNote { text: string; error?: boolean; fix?: 'permissions' | 'consent' | 'reconnect' }
+
+/** What to say at the end of a computer's row; nothing when it is simply connected. */
+function deviceNote(device: PersonalDevice, local: DeviceLinkStatus | null): DeviceNote | null {
   const link = local?.link?.device_id === device.id ? local.link : null;
   // On this computer the link itself says why the cloud cannot hear it.
-  if (link && local?.state === 'unavailable') return t('连接凭据已失效，请断开后重新连接');
-  if (link && local?.state === 'offline') return t('本机无法连接云端，正在重试');
-  if (link && local?.state === 'error') return t('本机连接异常，正在恢复');
-  if (!device.online) return link && local?.state === 'connecting' ? t('正在连接') : t('离线');
-  if (link && local?.activity && Date.now() / 1000 - local.activity.since > BUSY_NOTE_AFTER) {
-    return t('已连接') + ' · ' + t('正在执行操作');
-  }
-  if (link?.control_enabled && local?.permissions && !(local.permissions.screen && local.permissions.input)) {
-    return t('已连接') + ' · ' + t('等待系统授权');
-  }
-  if (link && !link.control_enabled && !link.sessions_enabled) return t('已连接') + ' · ' + t('未开启任何许可');
-  if (!link && !device.control_enabled) return t('已连接') + ' · ' + t('等待本机允许接管');
-  return t('已连接');
+  if (link && local?.state === 'unavailable') return { text: t('重新连接'), fix: 'reconnect' };
+  if (link && local?.state === 'offline') return { text: t('无法连接云端，正在重试'), error: true };
+  if (link && local?.state === 'error') return { text: t('连接出错，正在恢复'), error: true };
+  if (!device.online) return { text: link && local?.state === 'connecting' ? t('正在连接') : t('离线') };
+  if (link && local?.activity && Date.now() / 1000 - local.activity.since > BUSY_NOTE_AFTER) return { text: t('操作中') };
+  if (link?.control_enabled && local?.permissions && !(local.permissions.screen && local.permissions.input)) return { text: t('授予系统权限'), fix: 'permissions' };
+  if (link && !link.control_enabled && !link.sessions_enabled) return { text: local?.control_supported ? t('允许屏幕控制') : t('允许管理会话'), fix: 'consent' };
+  return link || device.control_enabled ? null : { text: t('等待该电脑授权') };
 }
 
-/** Cloud computer with a live thumbnail, then linked local computers. */
-export function PersonalComputers({ agentName, devices, devicesLoaded = true, status, onChange }: PersonalComputersProps) {
+/** The agent's own computer with its screen, then the owner's linked computers. */
+export function PersonalComputers({ agentName, devices, devicesLoaded = true, status, activity, pairing, onPairing, onSessions, onChange }: PersonalComputersProps) {
   const ready = status === 'ready';
-  const computerNote = status === 'degraded' ? t('连接异常，正在重试')
-    : status === 'recovering' ? t('正在恢复')
-    : status === 'not_provisioned' ? t('等待启动')
-    : ready ? t('已连接') : t('准备中');
+  const title = t('{name} 的电脑', { name: agentName });
+  const computerNote = status === 'degraded' ? t('连接中断，正在重连') : status === 'recovering' ? t('正在恢复') : status === 'not_provisioned' ? t('等待启动') : t('正在准备');
   const canLink = useCanLinkThisComputer();
   const [local, setLocal] = useState<DeviceLinkStatus | null>(null);
-  const [sessions, setSessions] = useState<PersonalDevice | null>(null);
-  const [pairing, setPairing] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [name, setName] = useState('');
-  const [consent, setConsent] = useState<Required<DeviceConsent>>({ control_enabled: false, sessions_enabled: false });
   const [preview, setPreview] = useState<string>();
 
   // The thumbnail is read when the screen changed (the agent acted on it, or the owner handed control back), on
@@ -115,18 +107,9 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
   const signedOut = local?.state === 'signed_out';
   const canPair = !!local && !signedOut && devicesLoaded && !thisDevice;
 
-  function openPairing() {
+  async function connect(label: string, consent: Required<DeviceConsent>) {
     if (!local) return;
-    setName(local.default_name);
-    setConsent({ control_enabled: false, sessions_enabled: false });
-    setPairing(true);
-  }
-
-  async function connect() {
-    if (!local) return;
-    setConnecting(true);
     try {
-      const label = name.trim();
       const previous = local.link?.device_id;
       const device = await personalApi.pairDevice(label, local.platform, local.capabilities);
       try {
@@ -137,10 +120,9 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
       }
       // The link this computer used before is replaced; its cloud device would stay offline forever.
       if (previous && previous !== device.id) await personalApi.revokeDevice(previous).catch(() => undefined);
-      setPairing(false);
+      onPairing(false);
       await onChange();
     } catch (exc) { message.error(errorText(exc)); }
-    finally { setConnecting(false); }
   }
 
   async function updateLocal(change: Promise<DeviceLinkStatus>) {
@@ -156,54 +138,46 @@ export function PersonalComputers({ agentName, devices, devicesLoaded = true, st
     } catch (exc) { message.error(errorText(exc)); }
   }
 
+  const disconnect = (device: PersonalDevice) => confirmDanger({ title: t('断开“{name}”？', { name: device.name }), content: t('重新连接需要在该电脑上操作。'), okText: t('断开'), onOk: () => revoke(device.id) });
+
   function menu(device: PersonalDevice): MenuProps['items'] {
     const link = device.id === thisDevice ? local?.link : null;
     const permissions = local?.permissions;
+    const option = (key: string, label: string, patch: DeviceConsent, checked: boolean) => ({ key, onClick: () => void updateLocal(deviceLinkApi.consent(patch)),
+      label: <span className="pa-option">{label}<Switch size="small" aria-label={label} checked={checked} /></span> });
+    const missing = permissions && !(permissions.screen && permissions.input);
     return [
-      ...(link && local?.control_supported ? [{
-        key: 'control', label: link.control_enabled ? t('关闭屏幕接管') : t('允许接管屏幕'),
-        onClick: () => void updateLocal(deviceLinkApi.consent({ control_enabled: !link.control_enabled })),
-      }] : []),
-      ...(link && permissions && !(permissions.screen && permissions.input) ? [{
-        key: 'permissions', label: t('授予系统权限'), onClick: () => void updateLocal(deviceLinkApi.requestPermissions()),
-      }] : []),
-      ...(link ? [{
-        key: 'sessions-consent', label: link.sessions_enabled ? t('关闭会话管理') : t('允许管理会话'),
-        onClick: () => void updateLocal(deviceLinkApi.consent({ sessions_enabled: !link.sessions_enabled })),
-      }] : []),
-      { key: 'sessions', label: t('管理会话'), disabled: !device.online || !device.sessions_enabled, onClick: () => setSessions(device) },
-      { key: 'revoke', danger: true, label: t('断开连接'), onClick: () => void revoke(device.id) },
+      ...(link && local?.control_supported ? [option('control', t('允许 {name} 控制屏幕', { name: agentName }), { control_enabled: !link.control_enabled }, link.control_enabled)] : []),
+      ...(link ? [option('sessions-consent', t('允许 {name} 管理会话', { name: agentName }), { sessions_enabled: !link.sessions_enabled }, link.sessions_enabled), { type: 'divider' as const }] : []),
+      ...(link && missing ? [{ key: 'permissions', icon: <Shield />, label: t('授予系统权限'), onClick: () => void updateLocal(deviceLinkApi.requestPermissions()) }] : []),
+      { key: 'sessions', icon: <MessageSquare />, label: t('会话'), disabled: !device.online || !device.sessions_enabled, onClick: () => onSessions(device) },
+      { type: 'divider' as const },
+      { key: 'revoke', icon: <Unplug />, label: t('断开'), onClick: () => disconnect(device) },
     ];
   }
+  const fixes = {
+    permissions: () => void updateLocal(deviceLinkApi.requestPermissions()),
+    consent: () => void updateLocal(deviceLinkApi.consent(local?.control_supported ? { control_enabled: true } : { sessions_enabled: true })),
+    reconnect: () => onPairing(true),
+  };
+  const openComputer = () => useCanvasStore.getState().openCustom({ renderer: COMPUTER_CANVAS, title });
 
+  if (pairing && local && !signedOut) return <PairingCard agentName={agentName} local={local} onConnect={connect} onClose={() => onPairing(false)} />;
   return <>
-    <button type="button" className="pa-side-row pa-side-row--computer" disabled={!ready} onClick={() => useCanvasStore.getState().openCustom({ renderer: COMPUTER_CANVAS, title: t('{name} 的电脑', { name: agentName }) })} aria-label={t('在右侧查看云电脑')}>
-      <span className="pa-side-icon"><DesktopOutlined /><i className={'pa-dot' + (ready ? ' pa-dot--on' : '')} /></span>
-      <span className="pa-side-text"><strong title={t('{name} 的电脑', { name: agentName })}>{t('{name} 的电脑', { name: agentName })}</strong><small>{computerNote}</small></span>
-      {ready && <span className="pa-side-thumb">{preview ? <img src={preview} alt={t('云电脑屏幕')} /> : <span className="jx-skeletonBlock" />}</span>}
-    </button>
-    {devices.map(device => <div className="pa-side-row" key={device.id}>
-      <span className="pa-side-icon"><LaptopOutlined /><i className={'pa-dot' + (device.online ? ' pa-dot--on' : '')} /></span>
-      <span className="pa-side-text"><strong>{device.name}{device.id === thisDevice ? ' · ' + t('本机') : ''}</strong>
-        <small>{deviceNote(device, device.id === thisDevice ? local : null)}</small></span>
-      <Dropdown trigger={['click']} menu={{ items: menu(device) }}><Button type="text" size="small" icon={<MoreOutlined />} aria-label={t('更多操作')} /></Dropdown>
-    </div>)}
-    {signedOut && <p className="pa-hint">{t('本机登录已过期，重新登录后恢复电脑连接')}</p>}
-    {canPair && <button type="button" className="pa-side-link" onClick={openPairing}><PlusOutlined /> {t('连接这台电脑')}</button>}
-    {sessions && <DeviceSessions target={'device:' + sessions.id} name={sessions.name} onClose={() => setSessions(null)} />}
-    <Modal open={pairing} title={t('连接这台电脑')} onCancel={() => setPairing(false)} footer={null}>
-      <div className="pa-pairing">
-        <Input aria-label={t('电脑名称')} placeholder={t('电脑名称')} value={name} maxLength={100} onChange={event => setName(event.target.value)} />
-        <Checkbox checked={consent.control_enabled} disabled={!local?.control_supported} onChange={event => setConsent({ ...consent, control_enabled: event.target.checked })}>
-          {t('允许接管屏幕、鼠标和键盘')}
-        </Checkbox>
-        {!local?.control_supported && <p className="pa-hint">{t('这台电脑暂不支持屏幕接管。')}</p>}
-        <Checkbox checked={consent.sessions_enabled} onChange={event => setConsent({ ...consent, sessions_enabled: event.target.checked })}>
-          {t('允许管理本机会话')}
-        </Checkbox>
-        <p className="pa-hint">{t('许可只能在这台电脑上开启，随时可以在设备菜单中关闭。')}</p>
-        <Button type="primary" loading={connecting} disabled={!name.trim()} onClick={() => void connect()}>{t('连接')}</Button>
-      </div>
-    </Modal>
+    <Section title={activity && ready ? title : undefined}>
+      <Row title={ready && activity ? activity : title} detail={ready ? undefined : computerNote} error={status === 'degraded'}
+        end={ready ? <Button size="small" aria-label={t('在右侧查看云电脑')} onClick={openComputer}>{t('打开')}</Button> : undefined} />
+      {ready && <button type="button" className="pa-screen-preview" aria-label={t('打开{name}', { name: title })} onClick={openComputer}>{preview ? <img src={preview} alt={t('云电脑屏幕')} /> : <span className="jx-skeletonBlock" />}</button>}
+    </Section>
+    <Section title={t('你的电脑')}>
+      {devices.map(device => {
+        const note = deviceNote(device, device.id === thisDevice ? local : null);
+        return <Row key={device.id} title={device.name} muted={!device.online} detail={note && !note.fix ? note.text : undefined} error={note?.error}
+          end={note?.fix ? <Button size="small" onClick={fixes[note.fix]}>{note.text}</Button> : undefined} actions={<MoreMenu items={menu(device)} />} />;
+      })}
+      {signedOut && <p className="pa-muted">{t('本机登录已过期，重新登录后恢复连接')}</p>}
+      {canPair && <Row icon={<Plus />} title={t('连接这台电脑')} onClick={() => onPairing(true)} />}
+      {!devices.length && !canPair && !signedOut && <p className="pa-muted">{t('请在桌面客户端中连接')}</p>}
+    </Section>
   </>;
 }

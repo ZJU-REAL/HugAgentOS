@@ -10,15 +10,17 @@ await build({stdin:{contents:`
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {ComposerToolbar} from './src/components/chat/ComposerToolbar';
+import {ComposerContext} from './src/components/chat/ComposerContext';
 import {useModelCapabilitiesStore} from './src/stores/modelCapabilitiesStore';
 import './src/styles/variables.css';
+import './src/styles/antd.css';
+import './src/styles/ui.css';
 import './src/styles/common.css';
 import './src/styles/chat.css';
 import './src/styles/catalog.css';
 import './src/styles/mcp.css';
 import './src/styles/projects.css';
 import './src/styles/mobile.css';
-import './src/styles/capability-browser.css';
 const noop=()=>{};
 useModelCapabilitiesStore.setState(s=>({capabilities:{...s.capabilities,user_model_switch_enabled:true,
  user_selectable_models:[{provider_id:'long',display_name:'ExtremelyLongModelNameWithoutAnyBreaks'.repeat(4),is_default:true}]}}));
@@ -37,26 +39,24 @@ function Fixture(){
   projects:[],boundProjectId:'long',boundProjectName:'LongProjectNameWithoutAnyBreaks'.repeat(10),
   currentChatId:'test',draftKey:'test',onPickProject:noop,isDesktopShell:false,
   setProjectCreateModalOpen:noop,setProjectOpen,fetchProjects:noop,projectOpen,
-  setPromptHubOpen:noop,promptHubOpen:false,uploadingFiles:new Set(),
+  setInput:noop,uploadingFiles:new Set(),
  };
- return <><section id="toolbar-host"><ComposerToolbar state={state}
+ return <><section id="toolbar-host" className="jx-composer"><ComposerContext state={state}/><ComposerToolbar state={state}
   editor={{forkPending:false,sendFromComposer:()=>{document.documentElement.dataset.sent='yes';setStopping(true)},
     onPickAgentFromMenu:noop,onPickSkillFromMenu:noop,onPickConnectorFromMenu:noop,onPickPluginFromMenu:noop}}
   options={{abort:()=>{document.documentElement.dataset.stopped='yes';setStopping(false)}}}
   fileInputRef={fileRef} composerHasContent={true} showStopButton={stopping}/></section>
   <section id="cards-host">
-  <div className="jx-abilityCenter"><div className="jx-agentPage"><div className="jx-agentPage-grid">
-  {[1,2,3].map(i=><article key={i} className="jx-agentCard"><div className="jx-agentCard-name">{'LongAgentName'.repeat(20)}</div></article>)}
+  <div className="jx-lib"><section className="jx-libList"><div className="jx-libRows">
+  {[1,2,3].map(i=><article key={i} className="jx-row"><span className="jx-rowTitle">{'LongAgentName'.repeat(20)}</span></article>)}
+  </div></section></div>
+  <div className="jx-page"><div><div className="jx-projectList">
+  {[1,2,3].map(i=><article key={i} className="jx-row"><div className="jx-rowTitle">{'LongProjectName'.repeat(20)}</div></article>)}
   </div></div></div>
-  <div className="jx-projects"><div className="jx-projects-shell"><div className="jx-projects-grid">
-  {[1,2,3].map(i=><article key={i} className="jx-projectCard"><div className="jx-projectCard-title">{'LongProjectName'.repeat(20)}</div></article>)}
-  </div></div></div>
-  <div className="jx-mk-grid">{[1,2,3].map(i=><article key={i} className="jx-mk-card"><div className="jx-mk-cardName">{'LongSkillName'.repeat(20)}</div></article>)}</div>
-  <div className="jx-kbView"><div className="jx-kbLibraryGrid">{[1,2,3].map(i=><article key={i} className="jx-kbLibraryCard"><div className="jx-kbLibraryTitle">{'LongKnowledgeName'.repeat(20)}</div></article>)}</div></div>
   </section></>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
-`,resolveDir:process.cwd(),loader:'tsx'},outfile:resolve(output,'fixture.js'),
+`,resolveDir:process.cwd(),loader:'tsx'},outdir:output,entryNames:'fixture',splitting:true,
 bundle:true,format:'esm',jsx:'automatic',define:{'import.meta.env':'{}'},
 loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
 const browser=await chromium.launch({headless:true});
@@ -67,15 +67,14 @@ try {
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://containers.test/**',async route=>{
    const path=new URL(route.request().url()).pathname;
-   if(path==='/fixture.js'||path==='/fixture.css')return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(resolve(output,path.slice(1)))});
+   if(/^\/[\w-]+\.(js|css)$/.test(path))return route.fulfill({contentType:path.endsWith('.js')?'text/javascript':'text/css',body:await readFile(resolve(output,path.slice(1)))});
    if(path.includes('tool-approval'))return route.fulfill({json:{mode:'ask'}});
    if(path.startsWith('/api'))return route.fulfill({json:{code:0,data:[]}});
    if(path.endsWith('.svg'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>'});
    return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><link rel="stylesheet" href="/fixture.css"><style>*{box-sizing:border-box}html,body,#root{height:auto;overflow:auto}body{margin:0;font:15px Arial;background:var(--color-bg-container);color:var(--color-text)}#toolbar-host,#cards-host{width:800px;margin:20px}#toolbar-host{border:1px solid var(--color-border)}#cards-host>div{height:auto;min-height:0}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'});
   });
   await page.goto('https://containers.test/');
-  await page.locator('.jx-modeChip-close').first().waitFor();
-  await page.waitForFunction(()=>[...document.querySelectorAll('.jx-modeChip')].every(el=>getComputedStyle(el).transform==='none'));
+  await page.locator('.jx-composerCtx-close').first().waitFor();
   for(const theme of ['light','dark']){
    await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);
    // Let the theme color transitions settle before measuring and capturing.
@@ -108,12 +107,12 @@ try {
      }
      const bar=document.querySelector('.jx-composerBar');
      if(bar.hasAttribute('data-compact')){
-      for(const label of bar.querySelectorAll('.jx-composerChip-label,.jx-modelEffortAside,.jx-modeArrow')){
+      for(const label of bar.querySelectorAll('.jx-composerChip-label,.jx-modelEffortAside,.jx-composerBar .jx-chevron')){
        if(label.getBoundingClientRect().width>0)problems.push('compact label visible');
       }
       if(document.querySelector('.jx-modelEffortCompactIcon').getBoundingClientRect().width===0)problems.push('model icon missing');
      }
-     for(const grid of document.querySelectorAll('#cards-host [class$="-grid"],.jx-kbLibraryGrid')){
+     for(const grid of document.querySelectorAll('#cards-host .jx-libRows,#cards-host .jx-projectList')){
       if(grid.scrollWidth>grid.clientWidth+1)problems.push('grid overflow: '+grid.className+' '+JSON.stringify({width:grid.clientWidth,scroll:grid.scrollWidth,columns:getComputedStyle(grid).gridTemplateColumns,children:[...grid.children].map(el=>({width:el.clientWidth,scroll:el.scrollWidth}))}));
      }
      return problems;
@@ -134,14 +133,14 @@ try {
     const r=el.getBoundingClientRect(); return r.left>=host.left&&r.right<=host.right;
    });
   }),true,'expanded controls fit after labels return');
-  await page.evaluate(()=>{document.querySelector('#toolbar-host').style.width='1600px';});
+  await page.evaluate(()=>{document.querySelector('#toolbar-host').style.width='900px';});
   await page.waitForFunction(()=>document.querySelector('.jx-composerBar').hasAttribute('data-compact'));
   assert.equal(await page.locator('.jx-modelEffortCompactIcon').isVisible(),true,'long model switches to an icon instead of truncating');
   await page.evaluate(()=>{document.querySelector('#toolbar-host').style.width='320px';});
   await page.waitForFunction(()=>document.querySelector('.jx-composerBar').hasAttribute('data-compact'));
   await page.screenshot({path:resolve(output,(touch?'touch-':'desktop-')+viewport+'.png'),fullPage:true});
   await page.evaluate(()=>{document.querySelector('#toolbar-host').style.width='240px';});
-  await page.locator('.jx-attachBtn').focus();
+  await page.locator('.jx-composerCtx-close').first().focus();
   const tabbed=[];
   for(let i=0;i<10;i++){tabbed.push(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')));await page.keyboard.press('Tab');}
   assert.equal(new Set(tabbed.filter(label=>label?.startsWith('关闭'))).size,3);
@@ -149,8 +148,8 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-sent'),'yes');
   await page.getByRole('button',{name:'中止',exact:true}).click();
   assert.equal(await page.locator('html').getAttribute('data-stopped'),'yes');
-  await page.locator('.jx-modeChip-close').first().click();
-  assert.equal(await page.locator('.jx-modeChip-close').count(),2);
+  await page.locator('.jx-composerCtx-close').first().click();
+  assert.equal(await page.locator('.jx-composerCtx-close').count(),2);
   await page.getByRole('button',{name:'添加文件',exact:true}).click();
   await page.getByRole('menu').waitFor();
   await page.keyboard.press('Escape');

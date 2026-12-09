@@ -7,15 +7,9 @@ import { saveBlob } from './download';
 
 export { API_BASE };
 
-// Admin platform
-export const ADMIN_STORAGE_KEY = 'jx_admin_token';
-export const ADMIN_AUTH_EXPIRED_EVENT = 'jx-admin-auth-expired';
-// Config platform
+// Console (/config) access token
 export const CONFIG_STORAGE_KEY = 'jx_config_token';
 export const CONFIG_AUTH_EXPIRED_EVENT = 'jx-config-auth-expired';
-
-/** @deprecated Use ADMIN_STORAGE_KEY; kept only until components/admin/LoginView.tsx switches over. */
-export const STORAGE_KEY = ADMIN_STORAGE_KEY;
 
 export function move<T>(arr: T[], from: number, to: number): T[] {
   if (to < 0 || to >= arr.length) return arr;
@@ -47,11 +41,11 @@ export const ADMIN_TABLE_PAGINATION = {
 };
 
 /**
- * The console request core shared by Admin and Config: API base, session cookie, optional Bearer token,
+ * The console request core: API base, session cookie, optional Bearer token,
  * JSON content type (except for FormData bodies), and on 401/403 drop the stored token and announce expiry.
  * Error message extraction goes uniformly through utils/apiError.ts (shared with api.ts, single source of copy).
  * When token is an empty string, no Authorization header is sent and the session cookie authenticates instead
- * (users granted admin permissions get direct access without a token).
+ * (users granted the system-config permission get direct access without a token).
  */
 function createAuthRequest(storageKey: string, expiredEvent: string) {
   return async (token: string, path: string, init?: RequestInit, fallbackMessage?: string): Promise<Response> => {
@@ -99,19 +93,17 @@ function createAuthDownload(storageKey: string, expiredEvent: string) {
 }
 
 const configRequest = createAuthRequest(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
-export const adminFetch = createAuthFetch(ADMIN_STORAGE_KEY, ADMIN_AUTH_EXPIRED_EVENT);
 export const configFetch = createAuthFetch(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
-export const adminDownload = createAuthDownload(ADMIN_STORAGE_KEY, ADMIN_AUTH_EXPIRED_EVENT);
 export const configDownload = createAuthDownload(CONFIG_STORAGE_KEY, CONFIG_AUTH_EXPIRED_EVENT);
 
-export const fetchContent = (token: string) => adminFetch(token, '/v1/content/docs');
+export const fetchContent = (token: string) => configFetch(token, '/v1/content/docs');
 
 export async function saveBlock(
   token: string,
   blockId: string,
   payload: unknown[] | Record<string, unknown>,
 ) {
-  return adminFetch(token, `/v1/content/docs/${blockId}`, {
+  return configFetch(token, `/v1/content/docs/${blockId}`, {
     method: 'PUT',
     body: JSON.stringify({ payload }),
   });

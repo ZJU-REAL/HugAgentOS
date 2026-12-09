@@ -52,6 +52,7 @@ fn only_this_windows_own_pages_may_use_the_injected_credentials() {
 
 /// 每张壳页面都必须成对具备：`<head>` 里的主题引导脚本 + `:root[data-theme="dark"]` 覆盖块。
 /// 少了脚本 → 深色偏好读不到，页面恒亮；少了覆盖块 → 属性打上了也没有对应样式。
+/// 两套令牌在共用样式 shell-css.html 里，按渲染后的页面检查。
 #[test]
 fn every_shell_page_boots_and_defines_both_themes() {
     for (name, html) in [
@@ -62,23 +63,28 @@ fn every_shell_page_boots_and_defines_both_themes() {
         ("close-confirm", CLOSE_CONFIRM_HTML),
         ("server-config", SERVER_CONFIG_HTML),
     ] {
+        assert!(html.contains("__SHELL_CSS__"), "{name} 页没引用共用样式");
+        let booted = shell_page(html);
         assert!(
-            html.contains(":root[data-theme=\"dark\"]"),
+            booted.contains(":root[data-theme=\"dark\"]"),
             "{name} 页缺少深色覆盖块"
         );
-        let booted = with_theme_boot(html);
+        assert!(
+            !booted.contains("__SHELL_CSS__") && !booted.contains("__BRAND_MARK__"),
+            "{name} 页还留着共用样式 / 标志占位符"
+        );
         assert!(
             booted.contains(brand::THEME_STORAGE_KEY),
             "{name} 页没注入主题引导"
         );
         // 引导必须早于 <style>，否则深色用户会先闪一帧白底
         assert!(
-            booted.find(brand::THEME_STORAGE_KEY) < booted.find("<style>"),
+            booted.find(brand::THEME_STORAGE_KEY) < booted.find("<style"),
             "{name} 页的主题引导排在样式之后，会闪白"
         );
         // 壳页面不许用媒体查询判深浅：那只认系统外观，会和手动三档打架
         assert!(
-            !html.contains("prefers-color-scheme"),
+            !html.contains("prefers-color-scheme") && !SHELL_CSS.contains("prefers-color-scheme"),
             "{name} 页用了 prefers-color-scheme，应改用 data-theme"
         );
     }
@@ -105,15 +111,22 @@ fn setup_mac_copy_and_single_primary_action_are_present() {
     assert_eq!(SETUP_HTML.matches("id=\"install\"").count(), 1);
     assert!(!SETUP_HTML.contains("class=\"choices\""));
     assert!(!SETUP_HTML.contains("border-top:1px solid"));
-    assert!(SETUP_HTML.contains("transform:scale(.97)"));
     assert!(SETUP_HTML.contains("prefers-reduced-motion:reduce"));
-    assert!(SETUP_HTML.contains("prefers-reduced-transparency:reduce"));
-    assert!(SETUP_HTML.contains("prefers-contrast:more"));
+    // 按压反馈、减弱动效与高对比度在共用样式里，所有壳页面一起生效。
+    assert!(SHELL_CSS.contains("transform:scale(.97)"));
+    assert!(SHELL_CSS.contains("prefers-reduced-motion:reduce"));
+    assert!(SHELL_CSS.contains("prefers-contrast:more"));
+    // 菜单「本机服务…」进来是管理入口；不支持本机时给出改用云端的按钮。
+    assert!(SETUP_HTML.contains("安装或修复本机服务"));
+    assert!(SETUP_HTML.contains("改用云端模式"));
+    assert!(SETUP_HTML.contains("var hybridOnly = __HYBRID_ONLY__;"));
 }
 
 #[test]
 fn init_page_offers_three_modes_and_conditional_cloud_field() {
-    // 三种运行模式都在下拉里。
+    // 三种运行模式是三行单选。
+    assert!(!INIT_HTML.contains("<select"));
+    assert_eq!(INIT_HTML.matches("type=\"radio\" name=\"mode\"").count(), 3);
     assert!(INIT_HTML.contains("value=\"local\""));
     assert!(INIT_HTML.contains("value=\"cloud\""));
     assert!(INIT_HTML.contains("value=\"dual\""));
@@ -126,6 +139,9 @@ fn init_page_offers_three_modes_and_conditional_cloud_field() {
     assert!(INIT_HTML.contains("__CURRENT_MODE__"));
     assert!(INIT_HTML.contains("__CLOUD_BASE__"));
     assert!(INIT_HTML.contains("__LOCAL_SUPPORTED__"));
+    // 从菜单「运行模式…」进来（manage=1）：切换要重启，按钮写明。
+    assert!(INIT_HTML.contains("get('manage') === '1'"));
+    assert!(INIT_HTML.contains("切换并重启"));
 }
 
 /// 仅交付混合模式的构建：初始化页不问模式也不问地址，只有一个确认动作。
@@ -140,23 +156,26 @@ fn fixed_init_page_asks_nothing_and_only_confirms() {
     assert!(INIT_FIXED_HTML.contains("__LOCAL_SUPPORTED__"));
 }
 
-/// 初始化的动画视觉：首启页与安装进度页共用同一套（光晕 + 轨道 + 浮动核心），
-/// 并且都尊重「减少动态效果」的系统偏好。
+/// 初始化页与安装进度页是同一个静态版式：标志 + 标题 + 细进度条，不再有光晕 / 轨道动画。
 #[test]
-fn initialization_pages_share_the_same_animated_visual() {
+fn initialization_pages_share_the_same_static_layout() {
     for (name, html) in [("init-fixed", INIT_FIXED_HTML), ("setup", SETUP_HTML)] {
-        assert!(html.contains("class=\"orbit\""), "{name} 页缺少轨道动画");
-        assert!(html.contains("class=\"halo\""), "{name} 页缺少光晕");
-        assert!(html.contains("@keyframes spin"), "{name} 页缺少旋转关键帧");
-        assert!(html.contains("@keyframes float"), "{name} 页缺少浮动关键帧");
-        assert!(html.contains("@keyframes halo"), "{name} 页缺少光晕关键帧");
-        assert!(
-            html.contains("prefers-reduced-motion"),
-            "{name} 页没有为减少动态效果的用户关掉动画"
-        );
+        assert!(html.contains("__BRAND_MARK__"), "{name} 页缺少标志");
+        assert!(!html.contains("class=\"orbit\""), "{name} 页还留着轨道动画");
+        assert!(!html.contains("class=\"halo\""), "{name} 页还留着光晕");
     }
-    // 进度条的流光只在进度页上。
-    assert!(SETUP_HTML.contains("@keyframes sweep"));
+    assert!(SETUP_HTML.contains("class=\"pbar progress\""));
+    assert!(SHELL_CSS.contains(".pbar{height:4px"));
+}
+
+#[test]
+fn custom_brand_builds_keep_their_own_logo() {
+    let mark = brand_mark();
+    if brand::NAME == "HugAgentOS" && brand::LOGIN_LOGO_URL == "/icon.png" {
+        assert!(mark.starts_with("<span class=\"logo\""));
+    } else {
+        assert!(mark.contains(brand::LOGIN_LOGO_URL));
+    }
 }
 
 /// 首启确认后进度页自己开装，用户不用在两张页面上各点一次；但纯云端形态落到

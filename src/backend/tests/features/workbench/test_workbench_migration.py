@@ -160,11 +160,10 @@ def test_new_state_write_is_exported_and_blocks_lossy_downgrade(seeded, tmp_path
 
 
 def test_content_v1_writes_canonical_rows_and_order_without_dual_source(seeded, tmp_path):
-    from api.deps import require_admin, require_config
+    from api.deps import require_config
 
     client = http(seeded)
     client.app.dependency_overrides[require_config] = lambda: None
-    client.app.dependency_overrides[require_admin] = lambda: None
     report = inventory(seeded, tmp_path / "before.json")
     apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
     apps = {

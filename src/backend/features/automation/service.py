@@ -5,7 +5,7 @@ from core.infra.time import utc_now
 import uuid
 
 from features.automation import scheduling
-from sqlalchemy import func, or_, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from features.automation.models import ScheduledTask, ScheduledTaskRun
@@ -143,13 +143,76 @@ class AutomationService:
         sidebar_activated: Optional[bool] = None,
         limit: int = 50,
         offset: int = 0,
+        project_id: Optional[str] = None,
     ) -> List[ScheduledTask]:
         q = self.db.query(ScheduledTask).filter(ScheduledTask.user_id == user_id)
         if status_filter:
             q = q.filter(ScheduledTask.status == status_filter)
         if sidebar_activated is not None:
             q = q.filter(ScheduledTask.sidebar_activated == sidebar_activated)
-        return q.order_by(ScheduledTask.created_at.desc()).offset(offset).limit(limit).all()
+        q = q.order_by(ScheduledTask.created_at.desc(), ScheduledTask.task_id.desc())
+        if project_id is None:
+            return q.offset(offset).limit(limit).all()
+        # project_id lives in extra_data (JSON); filtering in Python keeps SQLite and
+        # PostgreSQL identical. One user's task list is small enough to scan.
+        matched = [task for task in q.all() if (task.extra_data or {}).get("project_id") == project_id]
+        return matched[offset:offset + limit]
+
+    def recent_runs(
+        self,
+        task_ids: List[str],
+        *,
+        per_task: int,
+        with_chat_only: bool = False,
+    ) -> List[ScheduledTaskRun]:
+        """The newest ``per_task`` runs of each task, in one query (callers have checked ownership)."""
+        if not task_ids:
+            return []
+        rank = func.row_number().over(
+            partition_by=ScheduledTaskRun.task_id,
+            order_by=(ScheduledTaskRun.started_at.desc(), ScheduledTaskRun.run_id.desc()),
+        ).label("rank")
+        ranked = select(ScheduledTaskRun.run_id, rank).where(ScheduledTaskRun.task_id.in_(task_ids))
+        if with_chat_only:
+            ranked = ranked.where(ScheduledTaskRun.chat_id.isnot(None))
+        ranked = ranked.subquery()
+        return (
+            self.db.query(ScheduledTaskRun)
+            .join(ranked, ranked.c.run_id == ScheduledTaskRun.run_id)
+            .filter(ranked.c.rank <= per_task)
+            .order_by(ScheduledTaskRun.started_at.desc(), ScheduledTaskRun.run_id.desc())
+            .all()
+        )
+
+    def latest_runs(self, task_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """``{task_id: {"latest_run": dict|None, "latest_chat_run": dict|None}}`` in two queries.
+
+        ``latest_chat_run`` is the newest run that has a conversation to open, sent only
+        when ``latest_run`` itself has none. The list shows one line per task, so summaries
+        use the brief limit: the task list is polled and should stay small.
+        """
+        result: Dict[str, Dict[str, Any]] = {
+            task_id: {"latest_run": None, "latest_chat_run": None} for task_id in task_ids
+        }
+        def brief(run: ScheduledTaskRun) -> Dict[str, Any]:
+            item = self.run_to_dict(run, summary_limit=SUMMARY_LIMIT_BRIEF)
+            item.pop("usage", None)  # token counts are shown only in a run's own detail
+            return item
+
+        for run in self.recent_runs(task_ids, per_task=1):
+            result[run.task_id]["latest_run"] = brief(run)
+        without_chat = [task_id for task_id, item in result.items()
+                        if not (item["latest_run"] or {}).get("chat_id")]
+        for run in self.recent_runs(without_chat, per_task=1, with_chat_only=True):
+            result[run.task_id]["latest_chat_run"] = brief(run)
+        return result
+
+    def user_recent_runs(self, user_id: str, *, per_task: int, limit: int) -> List[ScheduledTaskRun]:
+        """Recent runs across all of a user's tasks, at most ``per_task`` from each task."""
+        task_ids = [
+            row[0] for row in self.db.query(ScheduledTask.task_id).filter(ScheduledTask.user_id == user_id)
+        ]
+        return self.recent_runs(task_ids, per_task=per_task)[:limit]
 
     def update_task(
         self,

@@ -31,15 +31,14 @@ def boundary(monkeypatch):
     session.process_state().MEMORY_SESSIONS.clear()
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
-        for name in ("owner", "other", "admin", "content-admin"):
+        for name in ("owner", "other", "admin"):
             db.add(UserShadow(user_id=name, user_center_id=name, username=name,
                               extra_data={"can_import_plugin": True,
                                           "can_system_config": name == "admin",
-                                          "can_content_manage": name == "content-admin",
                                           "can_use_api_key": name == "admin"}))
         db.commit()
     clients = {}
-    for name in ("owner", "other", "admin", "content-admin"):
+    for name in ("owner", "other", "admin"):
         client = TestClient(app)
         token = asyncio.run(session.create_session({"user_id": name, "username": name}))
         client.cookies.set(settings.session.cookie_name, token)
@@ -259,18 +258,18 @@ def test_real_admin_diagnostics_uses_full_origin_key_and_owner_receipt(boundary)
     assert application["permissionStatus"] == "authorized"
 
 
-def test_real_legacy_content_admin_authority_and_admin_api_key_denial(boundary):
+def test_console_admin_authority_and_admin_api_key_denial(boundary):
     clients, upstream, _ = boundary
     item, path, _ = install(clients["owner"], package())
-    content = clients["content-admin"]
-    assert content.get("/v1/admin/plugins/installed").status_code == 200
-    assert content.get("/v1/service-configs").status_code in (401, 403)
-    listing = content.get(ROOT + "/configurable", headers=HOST)
+    console = clients["admin"]
+    assert console.get("/v1/admin/plugins/installed").status_code == 200
+    assert clients["other"].get("/v1/admin/plugins/installed").status_code in (401, 403)
+    listing = console.get(ROOT + "/configurable", headers=HOST)
     assert listing.status_code == 200, listing.text
     assert any(row["ownerUserId"] == "owner" for row in listing.json()["data"]["items"])
-    response = configure(content, item, {"endpoint": upstream, "token": "content-admin-scoped"})
+    response = configure(console, item, {"endpoint": upstream, "token": "console-admin-scoped"})
     assert response.status_code == 200, response.text
-    assert "content-admin-scoped" not in response.text
+    assert "console-admin-scoped" not in response.text
     response = clients["admin"].post("/v1/me/api-keys", json={"name": "isolated-denied-admin-key"})
     assert response.status_code == 201, response.text
     issued_key = response.json()["data"]["api_key"]

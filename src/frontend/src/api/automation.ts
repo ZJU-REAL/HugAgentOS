@@ -1,4 +1,5 @@
 import type { AutomationTask, AutomationRun } from '../types';
+import { ApiResponseError } from '../utils/apiError';
 import { apiRequest, isHybridDual, registerLocalChat, unwrapData } from './core';
 
 // ── Automation API ──────────────────────────────────────────────
@@ -69,9 +70,16 @@ function automationPath(id: string, suffix = ''): string {
   const raw = id.startsWith('local:') ? id.slice(6) : id;
   return `/v1/automations/${encodeURIComponent(raw)}${suffix}`;
 }
+function locatedRun(run: AutomationRun, taskId: string, local: boolean): AutomationRun {
+  if (local && run.chat_id) registerLocalChat(run.chat_id);
+  return { ...run, task_id: taskId };
+}
 function locatedTask(task: AutomationTask, local: boolean): AutomationTask {
-  return { ...task, task_id: local && isHybridDual() ? `local:${task.task_id}` : task.task_id,
-    execution_location: local ? 'local' : task.execution_location || 'cloud' };
+  const taskId = local && isHybridDual() ? `local:${task.task_id}` : task.task_id;
+  const located: AutomationTask = { ...task, task_id: taskId, execution_location: local ? 'local' : task.execution_location || 'cloud' };
+  if (task.latest_run) located.latest_run = locatedRun(task.latest_run, taskId, local);
+  if (task.latest_chat_run) located.latest_chat_run = locatedRun(task.latest_chat_run, taskId, local);
+  return located;
 }
 let automationUnavailable: string[] = [];
 export function automationAvailabilityWarning(): string {
@@ -84,10 +92,23 @@ async function availableAutomationSides<T>(fetchSide: (local: boolean) => Promis
   if (results.every(result => result.status === 'rejected')) throw new Error('本机和云端服务均暂不可用');
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
 }
-async function automationList(query = ''): Promise<AutomationTask[]> {
+const LIST_PAGE = 200;
+interface ListQuery { status?: string; projectId?: string; withLatestRun?: boolean }
+// The backend pages at 50 by default; walk every page so no task is silently dropped.
+async function automationList({ status, projectId, withLatestRun }: ListQuery = {}): Promise<AutomationTask[]> {
+  const params = new URLSearchParams({ limit: String(LIST_PAGE) });
+  if (status) params.set('status', status);
+  if (projectId) params.set('project_id', projectId);
+  if (withLatestRun) params.set('include', 'latest_run');
   const fetchSide = async (local: boolean) => {
-    const res = await apiRequest<unknown>(`/v1/automations${query}`, undefined, local ? 'local' : undefined);
-    return unwrapData<AutomationTask[]>(res).map(task => locatedTask(task, local));
+    const all: AutomationTask[] = [];
+    for (let offset = 0; ; offset += LIST_PAGE) {
+      params.set('offset', String(offset));
+      const res = await apiRequest<unknown>(`/v1/automations?${params}`, undefined, local ? 'local' : undefined);
+      const page = unwrapData<AutomationTask[]>(res);
+      all.push(...page.map(task => locatedTask(task, local)));
+      if (page.length < LIST_PAGE) return all;
+    }
   };
   if (!isHybridDual()) { automationUnavailable = []; return fetchSide(false); }
   const items = await availableAutomationSides(fetchSide);
@@ -101,8 +122,9 @@ export async function createAutomation(data: CreateAutomationRequest): Promise<A
   }, isHybridDual() && local ? 'local' : undefined);
   return locatedTask(unwrapData<AutomationTask>(res), local);
 }
-export async function listAutomations(status?: string): Promise<AutomationTask[]> {
-  return automationList(status ? `?status=${encodeURIComponent(status)}` : '');
+/** All tasks with `latest_run` / `latest_chat_run` (an older backend leaves them `undefined`). */
+export async function listAutomations(options: { status?: string; projectId?: string } = {}): Promise<AutomationTask[]> {
+  return automationList({ ...options, withLatestRun: true });
 }
 export async function getAutomation(taskId: string): Promise<AutomationTask> {
   const target = automationTarget(taskId);
@@ -131,8 +153,21 @@ export async function triggerAutomation(taskId: string): Promise<void> {
 export async function getAutomationRuns(taskId: string, limit?: number): Promise<AutomationRun[]> {
   const target = automationTarget(taskId);
   const res = await apiRequest<unknown>(automationPath(taskId, `/runs?limit=${limit || 10}`), undefined, target);
-  return unwrapData<AutomationRun[]>(res).map(run => {
-    if (target === 'local' && run.chat_id) registerLocalChat(run.chat_id);
-    return { ...run, task_id: taskId };
-  });
+  return unwrapData<AutomationRun[]>(res).map(run => locatedRun(run, taskId, target === 'local'));
+}
+/**
+ * Recent runs of all tasks, newest first, at most `perTask` per task. Returns `null` when a
+ * backend predates the endpoint, so the caller can fall back to per-task requests.
+ */
+export async function listRecentAutomationRuns(perTask = 10): Promise<AutomationRun[] | null> {
+  const fetchSide = async (local: boolean) => {
+    const res = await apiRequest<unknown>(`/v1/automations/recent-runs?per_task=${perTask}&limit=200`, undefined, local ? 'local' : undefined);
+    return unwrapData<AutomationRun[]>(res).map(run => locatedRun(run, local && isHybridDual() ? `local:${run.task_id}` : run.task_id, local));
+  };
+  const sides = await Promise.allSettled(isHybridDual() ? [fetchSide(false), fetchSide(true)] : [fetchSide(false)]);
+  const outdated = sides.some(side => side.status === 'rejected' && side.reason instanceof ApiResponseError && side.reason.status === 404);
+  if (outdated) return null;
+  if (sides.every(side => side.status === 'rejected')) throw (sides[0] as PromiseRejectedResult).reason;
+  return sides.flatMap(side => side.status === 'fulfilled' ? side.value : [])
+    .sort((a, b) => (b.started_at || '').localeCompare(a.started_at || ''));
 }

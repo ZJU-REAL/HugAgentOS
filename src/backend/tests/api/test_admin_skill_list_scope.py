@@ -46,7 +46,7 @@ def skill_api(monkeypatch, tmp_path):
 
     app = FastAPI()
     app.include_router(admin_skills.router)
-    app.dependency_overrides[admin_skills.require_admin] = lambda: None
+    app.dependency_overrides[admin_skills.require_config] = lambda: None
 
     def get_db():
         with sessions() as db:

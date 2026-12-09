@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import CitationBadge from './CitationBadge';
 import type { CitationItem } from '../../types';
@@ -36,13 +36,22 @@ export default function CitationHtmlBlock({
   const [reveal] = useState(() => new GraphemeReveal());
   const [initialHtml] = useState(() => ({ __html: html }));
   const [portals, setPortals] = useState<Array<{ el: HTMLElement; marker: CitationMarker }>>([]);
+  // The first mount already has `html` in the DOM via dangerouslySetInnerHTML.
+  // Re-parsing and morphing it (history, conversation switch, "load older")
+  // costs a lot and changes nothing, so a settled body is only adopted.
+  const patchedRef = useRef(false);
 
   useEffect(() => () => reveal.settle(), [reveal]);
 
   const registerBody = useCallback((container: HTMLDivElement | null) => {
     if (!container) return;
 
-    reveal.patch(container, html, streaming, snapshot);
+    if (!patchedRef.current && !streaming && html === initialHtml.__html) {
+      reveal.adopt(container, snapshot);
+    } else {
+      reveal.patch(container, html, streaming, snapshot);
+    }
+    patchedRef.current = true;
     const next: Array<{ el: HTMLElement; marker: CitationMarker }> = [];
     container.querySelectorAll<HTMLElement>('[data-jxcit]').forEach(span => {
       const idx = parseInt(span.getAttribute('data-jxcit') ?? '-1', 10);
@@ -52,7 +61,7 @@ export default function CitationHtmlBlock({
     setPortals(previous => previous.length === next.length && previous.every((portal, i) =>
       portal.el === next[i].el && portal.marker.id === next[i].marker.id && portal.marker.label === next[i].marker.label
     ) ? previous : next);
-  }, [html, streaming, snapshot, reveal, markers]);
+  }, [html, streaming, snapshot, reveal, markers, initialHtml]);
 
   return (
     <>

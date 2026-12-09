@@ -39,6 +39,5 @@ CE_DEFAULT_ADMIN_CAPABILITIES: Dict[str, Any] = {
     "can_run_autonomous_loop": True,
     "can_manage_chat_modes": False,
     "can_system_config": True,
-    "can_content_manage": True,
     "allowed_apps": "*",
 }

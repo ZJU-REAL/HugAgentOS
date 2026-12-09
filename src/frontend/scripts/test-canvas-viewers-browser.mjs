@@ -100,12 +100,12 @@ try {
   const rendered = await page.locator('.jx-pdfPage canvas').count();
   assert.ok(rendered < 30, `virtualized: only ${rendered} canvases rendered`);
   await page.locator('.jx-pdfPage[data-page="1"] .textLayer span').first().waitFor();
-  assert.equal(await page.locator('.jx-pdfViewer-pageIndicator').innerText(), '1 / 30');
+  assert.equal(await page.locator('.jx-canvas-page').innerText(), '1 / 30');
   // fit width: page width == scroller content width minus padding
   const fit = await page.evaluate(() => {
     const s = document.querySelector('.jx-pdfViewer-scroll');
     const p = document.querySelector('.jx-pdfPage');
-    return { avail: s.clientWidth - 32, page: p.getBoundingClientRect().width };
+    return { avail: s.clientWidth, page: p.getBoundingClientRect().width };
   });
   assert.ok(Math.abs(fit.avail - fit.page) <= 1, `fit width ${JSON.stringify(fit)}`);
   // select text in the text layer with the mouse
@@ -129,7 +129,7 @@ try {
   await page.evaluate(() => window.canvasStore.getState().setPanelWidth(560));
   await page.waitForFunction(() => {
     const s = document.querySelector('.jx-pdfViewer-scroll');
-    return Math.abs(document.querySelector('.jx-pdfPage').getBoundingClientRect().width - (s.clientWidth - 32)) <= 1;
+    return Math.abs(document.querySelector('.jx-pdfPage').getBoundingClientRect().width - (s.clientWidth)) <= 1;
   });
 
   // ── Find in pdf (Ctrl+F while hovering the pane) ──
@@ -139,16 +139,16 @@ try {
   await input.waitFor();
   assert.ok(await input.evaluate((el) => el === document.activeElement), 'find input focused');
   await input.fill('needle marker');
-  await page.locator('.jx-canvasFind-count', { hasText: '1/30' }).waitFor();
+  await page.locator('.jx-canvasFind-count', { hasText: '1 / 30' }).waitFor();
   await page.keyboard.press('Enter'); // -> 2/30
-  await page.locator('.jx-canvasFind-count', { hasText: '2/30' }).waitFor();
+  await page.locator('.jx-canvasFind-count', { hasText: '2 / 30' }).waitFor();
   await page.keyboard.press('Shift+Enter');
   await page.keyboard.press('Shift+Enter'); // wraps to 30/30 -> page 30 must render
-  await page.locator('.jx-canvasFind-count', { hasText: '30/30' }).waitFor();
+  await page.locator('.jx-canvasFind-count', { hasText: '30 / 30' }).waitFor();
   await page.waitForFunction(() => CSS.highlights.get('jx-canvas-find-primary-current')?.size === 1);
   const currentText = await page.evaluate(() => [...CSS.highlights.get('jx-canvas-find-primary-current')][0].toString());
   assert.equal(currentText.toLowerCase(), 'needle marker');
-  assert.equal(await page.locator('.jx-pdfViewer-pageIndicator').innerText(), '30 / 30');
+  assert.equal(await page.locator('.jx-canvas-page').innerText(), '30 / 30');
   await page.screenshot({ path: resolve(dir, 'pdf-find.png') });
   await page.keyboard.press('Escape');
   await input.waitFor({ state: 'detached' });
@@ -160,11 +160,11 @@ try {
   await tree.getByRole('button', { name: 'Chapter 2' }).waitFor();
   assert.ok(await tree.getByRole('button', { name: 'Section 1.2' }).isVisible(), 'first level expanded');
   await tree.getByRole('button', { name: 'Chapter 2' }).click();
-  await page.locator('.jx-pdfViewer-pageIndicator', { hasText: '11 / 30' }).waitFor();
+  await page.locator('.jx-canvas-page', { hasText: '11 / 30' }).waitFor();
   await tree.getByRole('button', { name: 'Section 1.2' }).click();
-  await page.locator('.jx-pdfViewer-pageIndicator', { hasText: '5 / 30' }).waitFor();
+  await page.locator('.jx-canvas-page', { hasText: '5 / 30' }).waitFor();
   await page.screenshot({ path: resolve(dir, 'pdf-outline.png') });
-  await page.getByRole('button', { name: '关闭目录' }).click();
+  await page.keyboard.press('Escape');
 
   // ── Code view ──
   await open('code', 'sample.ts', 'text/plain');
@@ -173,13 +173,13 @@ try {
   assert.ok(await page.locator('.jx-codeView .hljs-keyword').count() > 0, 'syntax highlighted');
   assert.match(await page.locator('.jx-codeView-line').first().evaluate((el) => getComputedStyle(el, '::before').content), /counter/);
   const nowrap = await page.locator('.jx-codeView-line').first().evaluate((el) => getComputedStyle(el).whiteSpace);
-  await page.getByRole('button', { name: '自动换行' }).click();
+  await page.getByRole('button', { name: '换行', exact: true }).click();
   const wrapped = await page.locator('.jx-codeView-line').first().evaluate((el) => getComputedStyle(el).whiteSpace);
   assert.deepEqual([nowrap, wrapped], ['pre', 'pre-wrap']);
   await page.mouse.move(900, 400);
   await page.keyboard.press('Control+f');
   await page.getByRole('textbox', { name: '查找内容' }).fill('needle 5');
-  await page.locator('.jx-canvasFind-count', { hasText: /^1\/11$/ }).waitFor(); // needle 5, 50..59
+  await page.locator('.jx-canvasFind-count', { hasText: /^1 \/ 11$/ }).waitFor(); // needle 5, 50..59
   await page.screenshot({ path: resolve(dir, 'code.png') });
   await page.keyboard.press('Escape');
   await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
@@ -202,7 +202,7 @@ try {
   assert.equal(await page.locator('.jx-canvasOutline-row.is-active').innerText(), 'Part B');
   await page.getByRole('button', { name: '在文件中查找' }).click();
   await page.getByRole('textbox', { name: '查找内容' }).fill('needle');
-  await page.locator('.jx-canvasFind-count', { hasText: '1/2' }).waitFor();
+  await page.locator('.jx-canvasFind-count', { hasText: '1 / 2' }).waitFor();
   await page.screenshot({ path: resolve(dir, 'markdown.png') });
 
   assert.deepEqual(errors.filter((e) => !/favicon|404|Failed to load resource/.test(e)), []);

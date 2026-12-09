@@ -10,7 +10,7 @@ interface ChildLike {
 
 /**
  * "View child chunks" expander: lazily loads and caches the child chunks of a parent chunk on demand, tracking expanded/loading state.
- * Shared by the public library (adminFetch) and the private library (catalog API); the only difference is the `fetchChildren` passed in.
+ * Shared by the public library (configFetch) and the private library (catalog API); the only difference is the `fetchChildren` passed in.
  */
 export function useChunkChildrenExpander<T extends ChildLike>(
   fetchChildren: (parentId: string) => Promise<T[]>,

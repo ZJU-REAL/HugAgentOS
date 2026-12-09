@@ -7,7 +7,7 @@
  * adding a new view kind never means re-implementing that plumbing.
  */
 
-import { ApartmentOutlined, ArrowRightOutlined } from '@ant-design/icons';
+import { ChevronRight, Network } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { callPluginDataSource } from '../api';
@@ -157,12 +157,12 @@ function PluginViewInner({
           className="jx-pv-canvasCard"
           onClick={() => onOpenCanvas(primaryAction.open_canvas)}
         >
-          <span className="jx-pv-canvasCardIcon"><ApartmentOutlined /></span>
+          <Network />
           <span className="jx-pv-canvasCardText">
             <strong>{primaryActionLabel || t('在画布中查看')}</strong>
             {primaryActionSublabel && <small>{primaryActionSublabel}</small>}
           </span>
-          <ArrowRightOutlined className="jx-pv-canvasCardArrow" />
+          <ChevronRight />
         </button>
       )}
       <Component data={data} map={map || EMPTY_MAP} actions={actions} ctx={ctx} />

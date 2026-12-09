@@ -5,7 +5,7 @@ const hasFilePayload = (e: React.DragEvent) =>
 
 /** Drag-and-drop upload zone: enter/leave counter debouncing (crossing child elements fires successive dragenter/leave events).
  *  Usage: const { dragActive, dropZoneProps } = useFileDropZone(enabled, onDropFiles);
- *  Spread dropZoneProps onto the drop-zone container; dragActive drives <DropOverlay />. */
+ *  Spread dropZoneProps onto the drop-zone container; dragActive drives the drop hint. */
 export function useFileDropZone(
   enabled: boolean,
   onDropFiles: (files: FileList) => void,

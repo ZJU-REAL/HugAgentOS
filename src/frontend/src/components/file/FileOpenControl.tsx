@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Dropdown } from 'antd';
 import { DownOutlined, ExportOutlined, FolderOpenOutlined } from '@ant-design/icons';
+import { Check, ChevronDown, FolderOpen, LoaderCircle, RotateCw } from 'lucide-react';
+import { IconButton } from '../ui';
+import { DockButton } from './viewer';
 import { authFetch, unwrapData } from '../../api';
 import { artifactUrl } from '../../utils/artifactAccess';
 import './FileOpenControl.css';
@@ -37,9 +40,11 @@ function ApplicationIcon({ source, size }: { source: string | null; size: number
     : <ExportOutlined aria-hidden="true" />;
 }
 
-export function FileOpenControl({ file, onPhase = ignorePhase, onPath = ignorePath, disabled = false }: {
+export function FileOpenControl({ file, onPhase = ignorePhase, onPath = ignorePath, disabled = false, dock = false }: {
   file: ArtifactLocation & { file_id: string; name?: string };
   disabled?: boolean;
+  /** In a file's toolbar: the action is written out. Delivered file cards keep the icon pair. */
+  dock?: boolean;
   onPhase?: (phase: FileActionPhase | undefined) => void;
   onPath?: (path: string) => void;
 }) {
@@ -90,7 +95,7 @@ export function FileOpenControl({ file, onPhase = ignorePhase, onPath = ignorePa
       const result = await readResponse<Applications>(response);
       if (!Array.isArray(result.applications) || result.applications.some(app =>
         typeof app.id !== 'string' || !app.id || typeof app.name !== 'string')) {
-        throw new Error(t('重新读取关联应用'));
+        throw new Error(t('应用列表读取失败'));
       }
       if (controller.signal.aborted) return;
       setApps(result);
@@ -162,18 +167,29 @@ export function FileOpenControl({ file, onPhase = ignorePhase, onPath = ignorePa
   };
   const label = preferred ? t('使用 {app} 打开', { app: preferred.name }) : t('打开文件');
   const items = [
-    { key: 'reveal', label: t('打开所在文件夹'), icon: <FolderOpenOutlined aria-hidden="true" />,
-      onClick: () => { void execute('reveal'); } },
+    { key: 'reveal', label: t('打开所在文件夹'), icon: <FolderOpen />, onClick: () => { void execute('reveal'); } },
     ...(loading || failed || apps?.applications.length ? [{ key: 'divider', type: 'divider' as const }] : []),
-    ...(loading ? [{ key: 'loading', label: t('正在读取关联应用…'), disabled: true }] : []),
-    ...(failed ? [{ key: 'retry', label: t('重新读取关联应用'), onClick: () => { void load(); } }] : []),
+    ...(loading ? [{ key: 'loading', label: t('正在获取应用列表'), extra: <LoaderCircle className="jx-viewerState-spin" />, disabled: true }] : []),
+    ...(failed ? [{ key: 'retry', label: t('刷新应用列表'), icon: <RotateCw />, onClick: () => { void load(); } }] : []),
     ...(apps?.applications || []).map(app => ({
-      key: 'app:' + app.id,
-      label: app.id === apps?.default_id ? t('{app}（默认）', { app: app.name }) : app.name,
-      icon: <ApplicationIcon key={app.icon} source={app.icon} size={16} />,
+      key: 'app:' + app.id, label: app.name, extra: app.id === apps?.default_id ? <Check aria-label={t('默认')} /> : undefined,
       onClick: () => { void execute('open', app.id); },
     })),
   ];
+  const menu = {
+    trigger: ['click' as const], placement: (dock ? 'topRight' : 'bottomRight') as 'topRight' | 'bottomRight',
+    classNames: { root: 'hg-delivery-app-menu' }, open: menuOpen && !busy && !disabled, disabled: busy || disabled, menu: { items },
+    onOpenChange: (open: boolean, info: { source: string }) => {
+      if (!open && info.source === 'menu') return;
+      setMenuOpen(open);
+      if (open) void load();
+    },
+  };
+  if (dock) return <>
+    <DockButton disabled={disabled || busy} loading={busy} onClick={() => { void execute('open'); }}>
+      {preferred ? t('用 {app} 打开', { app: preferred.name }) : t('打开')}</DockButton>
+    <Dropdown {...menu}><IconButton label={t('打开选项')} icon={<ChevronDown />} disabled={disabled || busy} /></Dropdown>
+  </>;
   return <div className="hg-delivery-split" data-state={busy ? 'busy' : 'idle'}>
     <button type="button" className="hg-delivery-open" disabled={disabled || busy}
       aria-label={label} title={label} onClick={() => { void execute('open'); }}>
@@ -182,13 +198,7 @@ export function FileOpenControl({ file, onPhase = ignorePhase, onPath = ignorePa
     <button type="button" className="hg-delivery-folder" disabled={disabled || busy}
       aria-label={t('打开所在文件夹')} title={t('打开所在文件夹')}
       onClick={() => { void execute('reveal'); }}><FolderOpenOutlined /></button>
-    <Dropdown trigger={['click']} placement="bottomRight" classNames={{ root: 'hg-delivery-app-menu' }}
-      open={menuOpen && !busy && !disabled} onOpenChange={(open, info) => {
-        if (!open && info.source === 'menu') return;
-        setMenuOpen(open);
-        if (open) void load();
-      }}
-      menu={{ items }} disabled={busy || disabled}>
+    <Dropdown {...menu}>
       <button type="button" className="hg-delivery-more" disabled={busy || disabled}
         aria-label={t('打开选项')} aria-haspopup="menu" aria-expanded={menuOpen && !busy && !disabled}>
         <DownOutlined />

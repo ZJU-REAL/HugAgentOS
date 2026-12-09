@@ -1,4 +1,4 @@
-"""Idle batching: the Triggers that waited in one conversation are answered in one turn (ROUTER_DESIGN §10)."""
+"""Idle batching: the Triggers that waited in one conversation are answered in one turn."""
 from datetime import datetime, timedelta, timezone
 
 import pytest

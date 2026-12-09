@@ -1,8 +1,8 @@
 import { parseServerTime } from '../../utils/date';
 import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { CloseOutlined, LoadingOutlined, StopOutlined, WarningOutlined } from '@ant-design/icons';
-import { DUR, EASE } from '../../utils/motionTokens';
+import { CircleAlert, CircleStop, X } from 'lucide-react';
+import { IconButton } from '../ui';
+import { ComposerStrip, Spinner } from './ComposerStrip';
 import { listChatJobs, cancelJobApi, getJobApi, getChatDetail, toPlanProgress } from '../../api';
 import { useChatStore } from '../../stores';
 import { reloadChatHistory } from '../../hooks/useChatInit';
@@ -16,7 +16,7 @@ import { t } from '../../i18n';
    "工作流模式到底有没有在跑"——只能干等或反复追问，而每次追问都是一轮真实推理。
    这条走 REST 轮询（一次 SQL 聚合），和模型完全无关，所以看进度是零推理成本的。
 
-   与 AgentPlanCard 的分工：那张是模型自己报的计划步骤（在回复里），这条是后台作业的
+   与 PlanStrip 的分工：那条是模型自己报的计划步骤，这条是后台作业的
    真实台账。两条可以同时出现，互不干扰。
    ─────────────────────────────────────────── */
 
@@ -30,26 +30,6 @@ const POST_JOB_WATCH_MS = 10 * 60 * 1000;
 /** 重新挂载时往回捞多久的「没善终」作业。太长会把几天前的旧账翻出来，太短又盖不住
  *  「跑着跑着去开了个会」这种再正常不过的离开时长。 */
 const ENDED_LOOKBACK_MS = 6 * 60 * 60 * 1000;
-
-function ProgressRing({ settled, total }: { settled: number; total: number }) {
-  const R = 7;
-  const C = 2 * Math.PI * R;
-  const frac = total > 0 ? Math.min(1, settled / total) : 0;
-  return (
-    <svg className="jx-jobStrip-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden>
-      <circle cx="9" cy="9" r={R} fill="none" stroke="var(--color-primary-bg)" strokeWidth="2.5" />
-      <circle
-        cx="9" cy="9" r={R} fill="none"
-        stroke="var(--color-primary)" strokeWidth="2.5" strokeLinecap="round"
-        strokeDasharray={C}
-        strokeDashoffset={C * (1 - frac)}
-        transform="rotate(-90 9 9)"
-        style={{ transition: 'stroke-dashoffset .35s ease' }}
-      />
-    </svg>
-  );
-}
-
 
 function elapsedLabel(startedAt?: string | null): string {
   const ts = parseServerTime(startedAt);
@@ -232,109 +212,24 @@ export function JobProgressStrip({ chatId }: { chatId: string }) {
     }
   };
 
-  return (
-    <AnimatePresence initial={false}>
-      {jobs.map((job) => {
-        const s = job.stats || ({} as JobBrief['stats']);
-        const total = s.total ?? 0;
-        const settled = s.settled ?? 0;
-        const pct = total > 0 ? Math.floor((settled * 100) / total) : 0;
-        const elapsed = elapsedLabel(job.started_at || job.created_at);
-        return (
-          <motion.div
-            key={job.job_id}
-            className="jx-jobStrip"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6, transition: { duration: DUR.fast, ease: EASE.exit } }}
-            transition={{ duration: DUR.normal, ease: EASE.brandOut }}
-          >
-            {total > 0
-              ? <ProgressRing settled={settled} total={total} />
-              : <LoadingOutlined spin className="jx-jobStrip-spin" />}
-
-            <span className="jx-jobStrip-badge">{t('后台作业')}</span>
-            <span className="jx-jobStrip-title">{job.name || t('批量作业')}</span>
-
-            {total > 0 ? (
-              <>
-                <span className="jx-jobStrip-sep" aria-hidden>·</span>
-                <span className="jx-jobStrip-count">{settled}/{total}（{pct}%）</span>
-              </>
-            ) : (
-              /* 台账还是空的：说清楚现在在哪一步，别让用户对着一个菊花猜 */
-              <>
-                <span className="jx-jobStrip-sep" aria-hidden>·</span>
-                <span className="jx-jobStrip-count">{phaseLabel(job)}</span>
-              </>
-            )}
-            {/* 失败数是最该被看见的数：它决定用户要不要现在就叫停 */}
-            {s.failed > 0 && (
-              <>
-                <span className="jx-jobStrip-sep" aria-hidden>·</span>
-                <span className="jx-jobStrip-fail">{t('失败 {n}', { n: s.failed })}</span>
-              </>
-            )}
-            {elapsed && (
-              <>
-                <span className="jx-jobStrip-sep" aria-hidden>·</span>
-                <span className="jx-jobStrip-elapsed">{t('已运行 {d}', { d: elapsed })}</span>
-              </>
-            )}
-
-            <button
-              type="button"
-              className="jx-jobStrip-cancel"
-              disabled={cancelling === job.job_id}
-              onClick={() => void onCancel(job.job_id)}
-              aria-label={t('取消后台作业')}
-              title={t('取消后台作业')}
-            >
-              <StopOutlined />
-            </button>
-          </motion.div>
-        );
-      })}
-
-      {/* 没善终的作业：不能就这么无声消失——用户得知道它停了、停在哪、怎么接着跑 */}
-      {ended.map((job) => {
-        const s = job.stats || ({} as JobBrief['stats']);
-        const total = s.total ?? 0;
-        const settled = s.settled ?? 0;
-        return (
-          <motion.div
-            key={`ended-${job.job_id}`}
-            className="jx-jobStrip jx-jobStrip--ended"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 6, transition: { duration: DUR.fast, ease: EASE.exit } }}
-            transition={{ duration: DUR.normal, ease: EASE.brandOut }}
-          >
-            <WarningOutlined className="jx-jobStrip-warn" />
-            <span className="jx-jobStrip-badge">{t('后台作业')}</span>
-            <span className="jx-jobStrip-title">{job.name || t('批量作业')}</span>
-            <span className="jx-jobStrip-sep" aria-hidden>·</span>
-            <span className="jx-jobStrip-fail">{endedLabel(job)}</span>
-            {total > 0 && (
-              <>
-                <span className="jx-jobStrip-sep" aria-hidden>·</span>
-                <span className="jx-jobStrip-count">{t('已完成 {n}/{m}', { n: settled, m: total })}</span>
-              </>
-            )}
-            {job.error && <span className="jx-jobStrip-reason" title={job.error}>{job.error}</span>}
-
-            <button
-              type="button"
-              className="jx-jobStrip-cancel"
-              onClick={() => setEnded((prev) => prev.filter((j) => j.job_id !== job.job_id))}
-              aria-label={t('知道了')}
-              title={t('知道了')}
-            >
-              <CloseOutlined />
-            </button>
-          </motion.div>
-        );
-      })}
-    </AnimatePresence>
-  );
+  return <>
+    {/* 没善终的放最前面：用户得知道它停了、停在哪 */}
+    {ended.map((job) => {
+      const { total = 0, settled = 0 } = job.stats || {};
+      return <ComposerStrip key={`ended-${job.job_id}`} icon={<CircleAlert />} title={job.name || t('批量作业')}
+        error={<span title={job.error || undefined}>{[endedLabel(job), job.error].filter(Boolean).join('，')}</span>}
+        detail={total > 0 ? `${settled}/${total}` : undefined}
+        actions={<IconButton label={t('知道了')} icon={<X />}
+          onClick={() => setEnded((prev) => prev.filter((j) => j.job_id !== job.job_id))} />} />;
+    })}
+    {jobs.map((job) => {
+      const { total = 0, settled = 0, failed = 0 } = job.stats || {};
+      const elapsed = elapsedLabel(job.started_at || job.created_at);
+      return <ComposerStrip key={job.job_id} icon={<Spinner />} title={job.name || t('批量作业')}
+        error={failed > 0 ? t('失败 {n}', { n: failed }) : undefined}
+        detail={[total > 0 ? `${settled}/${total}` : phaseLabel(job), elapsed].filter(Boolean).join('，')}
+        actions={<IconButton label={t('取消后台作业')} icon={<CircleStop />} disabled={cancelling === job.job_id}
+          onClick={() => void onCancel(job.job_id)} />} />;
+    })}
+  </>;
 }

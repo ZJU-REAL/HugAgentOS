@@ -1,4 +1,4 @@
-"""Proactive tasks: the task a heartbeat turn starts, while the user has not taken it over (PROACTIVE_DESIGN §6).
+"""Proactive tasks: the task a heartbeat turn starts, while the user has not taken it over.
 
 Nobody is there while it runs. It keeps the tools that read and prepare, asks for every
 approval, cannot ask a question, fails without a message and waits

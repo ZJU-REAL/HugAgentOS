@@ -83,6 +83,8 @@ interface SettingsState {
 // 记忆 / 本体这些开关是账号级配置，真源在数据库（users_shadow.metadata），进页面由
 // loadMemorySettings / loadOntologySettings 从接口取。这里的初值只是接口回来之前的占位，
 // 不做浏览器端缓存——换台机器、换个浏览器读到的值必须一致。
+let memorySettingsRequest: ReturnType<typeof getMemorySettings> | null = null;
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   settingsOpen: false,
   memoryEnabled: false,
@@ -116,7 +118,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   loadMemorySettings: async () => {
     try {
-      const settings = await getMemorySettings();
+      // Callers mounting together (app start, the memory page) share one request.
+      memorySettingsRequest ??= getMemorySettings().finally(() => { memorySettingsRequest = null; });
+      const settings = await memorySettingsRequest;
       set({
         memoryEnabled: settings.memory_enabled,
         memoryWriteEnabled: settings.memory_write_enabled,
@@ -223,10 +227,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   loadMemoryAllLayers: async () => {
     set({ memoryLoading: true });
     try {
+      // The graph is loaded by its own view when it is opened.
       await Promise.all([
         get().loadMemoryProfile(),
         get().loadMemories(),
-        get().loadMemoryGraph(),
       ]);
     } finally {
       set({ memoryLoading: false });

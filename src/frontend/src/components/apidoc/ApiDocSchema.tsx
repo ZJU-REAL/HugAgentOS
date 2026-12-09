@@ -1,169 +1,45 @@
-import { Collapse, Space, Table, Tag, Typography } from 'antd';
+import { useState, type ReactNode } from 'react';
 import { t } from '../../i18n';
-import { fillNodes } from '../common/fillNodes';
-import type { ApiComponents, JsonValue, SchemaDefinition } from './apiDocModel';
+import type { ApiComponents, SchemaDefinition } from './apiDocModel';
 import { resolveRef, typeLabel } from './apiDocSchemaHelpers';
-const { Text } = Typography;
 
-interface SchemaTreeProps {
-  schema: SchemaDefinition | undefined;
-  components: ApiComponents;
-  depth?: number;
-  visited?: Set<string>;
+const MAX_DEPTH = 5;
+
+/** 引用、数组、联合类型展开成能列字段的对象；循环引用到此为止。 */
+function objectSchemas(schema: SchemaDefinition | undefined, components: ApiComponents, seen: string[]): Array<{ schema: SchemaDefinition; seen: string[] }> {
+  if (!schema) return [];
+  if (schema.$ref) return seen.includes(schema.$ref) ? [] : objectSchemas(resolveRef(schema.$ref, components), components, [...seen, schema.$ref]);
+  if (schema.items) return objectSchemas(schema.items, components, seen);
+  const parts = [...(schema.allOf ?? []), ...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
+  return [...(schema.properties ? [{ schema, seen }] : []), ...parts.flatMap(part => objectSchemas(part, components, seen))];
 }
 
-export function SchemaTree({ schema, components, depth = 0, visited }: SchemaTreeProps) {
-  const v = visited ?? new Set<string>();
+const about = (schema: SchemaDefinition) => [schema.description, schema.enum?.length && schema.enum.map(String).join(t('、')),
+  schema.default !== undefined && schema.default !== null && t('默认 {value}', { value: JSON.stringify(schema.default) })].filter(Boolean).join(t('，'));
 
-  if (!schema) return <Text type="secondary">{t('无')}</Text>;
+function Field({ name, schema, required, components, seen, depth }: {
+  name: string; schema: SchemaDefinition; required: boolean; components: ApiComponents; seen: string[]; depth: number;
+}) {
+  const nested = depth < MAX_DEPTH ? objectSchemas(schema, components, seen) : [];
+  const [open, setOpen] = useState(depth === 0 && nested.length === 1);
+  return <>
+    <div className="jx-apiField" style={{ paddingLeft: depth * 16 }}>
+      <span><code>{name}</code><small>{typeLabel(schema)}</small>{required && <b>{t('必填')}</b>}
+        {nested.length > 0 && <button type="button" className="jx-apiExpand" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('收起') : t('展开')}</button>}</span>
+      <span>{about(schema)}</span>
+    </div>
+    {open && nested.map((part, index) => <Fields key={index} {...part} components={components} depth={depth + 1} />)}
+  </>;
+}
 
-  if (depth > 4) return <Text type="secondary">{t('…（已折叠，超过 4 层嵌套）')}</Text>;
+function Fields({ schema, seen, components, depth }: { schema: SchemaDefinition; seen: string[]; components: ApiComponents; depth: number }): ReactNode {
+  return Object.entries(schema.properties ?? {}).map(([name, field]) => <Field key={name} name={name} schema={field} required={!!schema.required?.includes(name)} components={components} seen={seen} depth={depth} />);
+}
 
-  // Empty schema {} —— common when FastAPI declares no response_model
-  if (typeof schema === 'object' && !schema.$ref && Object.keys(schema).length === 0) {
-    return (
-      <Text type="secondary">
-        {fillNodes(t('任意类型（schema 未限定，通常意味着后端返回标准响应包络 {envelope}）'), {
-          envelope: <Text code>{'{ code, message, data, trace_id, timestamp }'}</Text>,
-        })}
-      </Text>
-    );
-  }
-
-  if (schema.$ref) {
-    if (v.has(schema.$ref)) {
-      return <Text type="secondary">{t('…（循环引用：{ref}）', { ref: schema.$ref })}</Text>;
-    }
-    const next = new Set(v);
-    next.add(schema.$ref);
-    const resolved = resolveRef(schema.$ref, components);
-    if (!resolved) return <Text type="secondary">{t('未解析: {ref}', { ref: schema.$ref })}</Text>;
-    return <SchemaTree schema={resolved} components={components} depth={depth} visited={next} />;
-  }
-
-  if (Array.isArray(schema.allOf)) {
-    return (
-      <Space orientation="vertical" style={{ width: '100%' }}>
-        {schema.allOf.map((s: SchemaDefinition, i: number) => (
-          <SchemaTree key={i} schema={s} components={components} depth={depth} visited={v} />
-        ))}
-      </Space>
-    );
-  }
-
-  if (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf)) {
-    const list = schema.anyOf || schema.oneOf || [];
-    return (
-      <div>
-        <Text type="secondary">{t('联合类型（满足任一即可）：')}</Text>
-        {list.map((s: SchemaDefinition, i: number) => (
-          <Collapse size="small" style={{ marginTop: 4 }} key={i}
-            items={[{
-              key: String(i),
-              label: t('选项 {n}：{type}', { n: i + 1, type: typeLabel(s) }),
-              children: <SchemaTree schema={s} components={components} depth={depth + 1} visited={v} />,
-            }]}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (schema.type === 'array') {
-    return (
-      <div>
-        <Text type="secondary">{t('数组，元素类型：')}</Text>
-        <div style={{ marginLeft: 12, marginTop: 4 }}>
-          <SchemaTree schema={schema.items} components={components} depth={depth + 1} visited={v} />
-        </div>
-      </div>
-    );
-  }
-
-  if (schema.type === 'object' || schema.properties) {
-    const props = schema.properties || {};
-    const required: string[] = schema.required || [];
-    const rows = Object.entries(props).map(([name, def]) => ({
-      name,
-      def,
-      isRequired: required.includes(name),
-      typeStr: typeLabel(def),
-      isComplex: def.type === 'object' || def.properties || def.$ref || def.type === 'array' || def.anyOf || def.oneOf || def.allOf,
-    }));
-
-    if (rows.length === 0) {
-      return <Text type="secondary">{schema.additionalProperties ? t('任意键值对（additionalProperties）') : t('空对象')}</Text>;
-    }
-
-    return (
-      <Table
-        dataSource={rows}
-        rowKey="name"
-        pagination={false}
-        size="small"
-        columns={[
-          {
-            title: t('字段'),
-            dataIndex: 'name',
-            width: 200,
-            render: (v: string) => <Text code style={{ fontSize: 12 }}>{v}</Text>,
-          },
-          {
-            title: t('类型'),
-            dataIndex: 'typeStr',
-            width: 140,
-            render: (v: string) => <Tag color="default" style={{ fontFamily: 'monospace' }}>{v}</Tag>,
-          },
-          {
-            title: t('必填'),
-            dataIndex: 'isRequired',
-            width: 70,
-            render: (v: boolean) => v ? <Tag color="red">{t('必填')}</Tag> : <Tag>{t('可选')}</Tag>,
-          },
-          {
-            title: t('说明'),
-            render: (_, r) => (
-              <div>
-                {r.def.description && <div style={{ marginBottom: 4 }}>{r.def.description}</div>}
-                {Array.isArray(r.def.enum) && (
-                  <div style={{ marginBottom: 4 }}>
-                    <Text type="secondary">{t('枚举：')}</Text>
-                    {r.def.enum.map((e: JsonValue, i: number) => (
-                      <Tag key={i} style={{ marginRight: 4 }}>{String(e)}</Tag>
-                    ))}
-                  </div>
-                )}
-                {r.def.default !== undefined && (
-                  <div style={{ marginBottom: 4 }}>
-                    <Text type="secondary">{t('默认：')}</Text>
-                    <Text code>{JSON.stringify(r.def.default)}</Text>
-                  </div>
-                )}
-                {r.isComplex && (
-                  <Collapse size="small" ghost
-                    items={[{
-                      key: 'nested',
-                      label: <Text type="secondary">{t('展开嵌套结构')}</Text>,
-                      children: <SchemaTree schema={r.def} components={components} depth={depth + 1} visited={v} />,
-                    }]}
-                  />
-                )}
-              </div>
-            ),
-          },
-        ]}
-      />
-    );
-  }
-
-  return (
-    <Space size={4} wrap>
-      <Tag style={{ fontFamily: 'monospace' }}>{typeLabel(schema)}</Tag>
-      {schema.format && <Text type="secondary">format: {schema.format}</Text>}
-      {Array.isArray(schema.enum) && (
-        <span>{t('枚举：')}{schema.enum.map((e: JsonValue, i: number) => <Tag key={i}>{String(e)}</Tag>)}</span>
-      )}
-      {schema.description && <Text type="secondary">{schema.description}</Text>}
-    </Space>
-  );
+/** 一组字段：名称、类型、是否必填和说明。 */
+export function SchemaFields({ title, schema, components }: { title: string; schema: SchemaDefinition; components: ApiComponents }) {
+  const parts = objectSchemas(schema, components, []);
+  return <div className="jx-apiFields"><h2>{title}</h2>
+    {parts.length ? parts.map((part, index) => <Fields key={index} {...part} components={components} depth={0} />) : <p>{about(schema) || typeLabel(schema)}</p>}
+  </div>;
 }

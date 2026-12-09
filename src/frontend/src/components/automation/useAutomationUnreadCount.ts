@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../../stores';
 import { latestDayUnread, unreadResult, useTaskNotificationStore } from '../../stores/taskNotificationStore';
@@ -27,9 +26,9 @@ function runGroups(store: ChatStore): string[][] {
 export function useAutomationUnreadCount(): number {
   // Joined ids stay equal while chats only stream messages, so the badge does not re-render then.
   const groups = useChatStore(useShallow(s => runGroups(s.store).map(ids => ids.join(' '))));
-  const notices = useTaskNotificationStore(s => s.notices);
-  return useMemo(() => groups.filter(group => latestDayUnread(group.split(' ')
-    .flatMap(id => notices['chat:' + id] ?? [])
+  // Counted inside the selector: a reminder poll re-renders the sidebar only when the count changes.
+  return useTaskNotificationStore(s => groups.filter(group => latestDayUnread(group.split(' ')
+    .flatMap(id => s.notices['chat:' + id] ?? [])
     // As in the task list: a journal pause is not a result, and does not set the latest day.
-    .filter(n => n.status !== 'waiting')).some(unreadResult)).length, [groups, notices]);
+    .filter(n => n.status !== 'waiting')).some(unreadResult)).length);
 }

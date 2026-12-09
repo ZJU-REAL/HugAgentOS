@@ -35,7 +35,7 @@ def register_personal_tools(toolkit, request, loader=None):
         # What the user still grants this run: the plugins load_plugin may load.
         agent_id, grants = agent.id, runtime_config(db, uid, dict(agent.config or {}))
         scheduled = is_unattended_run(task)
-        # Nobody is there during a proactive check (PROACTIVE_DESIGN §6.1): the file tools write drafts only,
+        # Nobody is there during a proactive check: the file tools write drafts only,
         # and the tools that reach other people, the user's computer or the memory are not registered.
         # The run after a follow-up from the user is an ordinary one again.
         proactive = is_proactive(task)

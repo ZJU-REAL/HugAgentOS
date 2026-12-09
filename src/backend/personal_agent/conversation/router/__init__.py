@@ -1,4 +1,4 @@
-"""The Router: the agent's own turn over Triggers (see ROUTER_DESIGN.md).
+"""The Router: the agent's own turn over Triggers.
 
 kinds      what each kind of Trigger means to a turn
 triggers   enqueue and the Trigger view; producers without a module of their own

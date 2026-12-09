@@ -1,3 +1,4 @@
 
-#hugagent-mac-titlebar{position:fixed;inset:0 0 auto 0;height:28px;z-index:2147483647;background-color:var(--module-rail-bg,var(--color-bg-layout));background-image:var(--module-rail-gradient,none);background-size:100vw 100vh;background-attachment:fixed;border:0;box-shadow:none;-webkit-user-select:none;user-select:none}
-#hugagent-mac-titlebar *{box-sizing:border-box}
+#hugagent-mac-titlebar{position:fixed;inset:0 0 auto 0;height:var(--hugagent-desktop-titlebar-height);z-index:2147483647;background-color:var(--module-rail-bg,var(--color-bg-layout));background-image:var(--module-rail-gradient,none);background-size:100vw 100vh;background-attachment:fixed;border:0;box-shadow:none;-webkit-user-select:none;user-select:none}
+/* 应用自己画了标题栏那一行（红绿灯右侧的侧栏开关、后退、前进、搜索），壳不再盖一条。 */
+:root[data-desktop-titlebar] #hugagent-mac-titlebar{display:none}

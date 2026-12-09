@@ -11,6 +11,6 @@
 
 ## 部署建议
 
-- 生产环境务必修改 `.env` 中的全部默认口令（Postgres / Redis / ADMIN_TOKEN）。
+- 生产环境务必修改 `.env` 中的全部默认口令（Postgres / Redis / CONFIG_TOKEN）。
 - 后端端口不要直接暴露公网，经由反向代理（nginx）转发并启用 HTTPS。
 - 沙箱（script_runner）请保持容器化隔离运行，勿以宿主机进程方式运行。

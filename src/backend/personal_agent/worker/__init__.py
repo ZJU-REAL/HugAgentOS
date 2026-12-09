@@ -1,4 +1,4 @@
-"""The Worker: a task's own ChatSession, driven by core ChatRuns (SUPERAGENT_DESIGN §6, §8).
+"""The Worker: a task's own ChatSession, driven by core ChatRuns.
 
 * ``inputs``: which task updates the Worker session has not received yet, and the hidden rows it reads;
 * ``activation``: the text and run context of one activation, accepted and started as a core ChatRun;

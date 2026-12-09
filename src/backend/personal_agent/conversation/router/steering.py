@@ -1,4 +1,4 @@
-"""A running turn takes in what arrives in its conversation meanwhile (ROUTER_DESIGN §4.2).
+"""A running turn takes in what arrives in its conversation meanwhile.
 
 Before each model call the steering hook asks take() for the conversation's new pending
 Triggers, by the scheduler's batching rules; they are injected as one input. Once the

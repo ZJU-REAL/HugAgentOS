@@ -9,7 +9,7 @@ export { usePersonalAgentNotifications } from './components/personal-agent/share
  * `can_use_personal_agent`: true only when the deployment enables the module
  * (PERSONAL_AGENT_ENABLED) and the account policy allows access.
  */
-import { RobotOutlined } from '@ant-design/icons';
+import { BotMessageSquare } from 'lucide-react';
 import { lazy, useEffect } from 'react';
 import { useAuthStore } from './stores';
 import { DEFAULT_AGENT_NAME } from './components/personal-agent/shared/avatarPresets';
@@ -37,5 +37,5 @@ export function PersonalAgentSidebarEntry({ onOpen }: { onOpen: () => void }) {
   const name = usePersonalAgentName();
   const statusText = usePersonalAgentStatusText();
   if (!name) return null;
-  return <button className="jx-navItem" onClick={onOpen} title={name} aria-label={[name,statusText].filter(Boolean).join(' · ')}><RobotOutlined className="jx-navItemIcon" aria-hidden="true" /><span className="jx-personalNavName">{name}</span><PersonalAgentNavStatus /></button>;
+  return <button className="jx-navItem" onClick={onOpen} title={name} aria-label={[name,statusText].filter(Boolean).join(' · ')}><BotMessageSquare aria-hidden="true" /><span className="jx-navItemLabel">{name}</span><PersonalAgentNavStatus /></button>;
 }

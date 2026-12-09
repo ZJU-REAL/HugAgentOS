@@ -12,7 +12,7 @@ def append(db, session, role, content, metadata=None, ident=None):
     return row
 
 def sync_thread(db, task, uid=None):
-    """The task's Worker session: its persistent model history (SUPERAGENT_DESIGN §8.1).
+    """The task's Worker session: its persistent model history.
 
     Created on first use. Updates and results are not copied into it: the executor
     hands updates to the Worker (worker/inputs.py) and the Worker's runs write the rest."""

@@ -1,18 +1,22 @@
 import { useEffect, useRef } from 'react';
-import { ColumnWidthOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
+import { Dropdown } from 'antd';
+import { Minus, Plus } from 'lucide-react';
 import { t } from '../../i18n';
+import { DockButton, DockGroup } from '../file/viewer';
+import { IconButton } from '../ui';
 import { useCanvasPane } from './useCanvasPane';
 import {
   clampZoom, resolveZoom, stepZoom, useCanvasZoom, useCanvasZoomable, useCanvasZoomStore,
 } from './canvasZoom';
 
 /**
- * Header zoom control for the pane's current tab: fit / − / % / +.
+ * Dock zoom control for the pane's current tab: the current percentage opens the choices.
+ * Images (`expanded`) are mostly zoomed, so there the steps are always out.
  * Also owns Ctrl/⌘ + wheel over this pane, and Ctrl/⌘ + = / − / 0 while focus
  * is inside it (or nothing is focused and the pointer is over it), so browser
  * zoom keeps working everywhere else, including the other pane of a split.
  */
-export function CanvasZoomControl() {
+export function CanvasZoomControl({ expanded = false, hidden = false }: { expanded?: boolean; hidden?: boolean }) {
   // 经 useCanvasPane 取页签：面板退出动画期间保持关闭前的页签，缩放不会中途跳变
   const tabId = useCanvasPane((s) => s.activeTabId);
   const zoomable = useCanvasZoomable(tabId);
@@ -64,17 +68,20 @@ export function CanvasZoomControl() {
   const isFit = zoom === 'fit';
   const percent = Math.round((isFit ? fitScale ?? 1 : zoom) * 100);
   const setZoom = useCanvasZoomStore.getState().setZoom;
-  return (
-    <div ref={rootRef} className="jx-canvasZoom" role="group" aria-label={t('缩放')}>
-      <button type="button" className="jx-canvas-actionBtn" aria-pressed={isFit}
-        aria-label={t('适应宽度')} title={t('适应宽度 (Ctrl/⌘ 0)')}
-        onClick={() => setZoom(tabId, 'fit')}><ColumnWidthOutlined /></button>
-      <button type="button" className="jx-canvas-actionBtn" aria-label={t('缩小')} title={t('缩小 (Ctrl/⌘ −)')}
-        onClick={() => stepZoom(tabId, -1)}><MinusOutlined /></button>
-      <button type="button" className="jx-canvasZoom-value" aria-label={t('当前缩放 {percent}%，点击重置为 100%', { percent })}
-        title={t('重置为 100%')} onClick={() => setZoom(tabId, 1)}>{percent}%</button>
-      <button type="button" className="jx-canvas-actionBtn" aria-label={t('放大')} title={t('放大 (Ctrl/⌘ +)')}
-        onClick={() => stepZoom(tabId, 1)}><PlusOutlined /></button>
-    </div>
-  );
+  const label = t('当前缩放 {percent}%', { percent });
+  return <div ref={rootRef} className="jx-canvasZoom" hidden={hidden}>
+    {expanded ? <DockGroup label={t('缩放')}>
+      <IconButton label={t('缩小')} icon={<Minus />} onClick={() => stepZoom(tabId, -1)} />
+      <DockButton aria-label={label} onClick={() => setZoom(tabId, 1)}>{percent}%</DockButton>
+      <IconButton label={t('放大')} icon={<Plus />} onClick={() => stepZoom(tabId, 1)} />
+      <DockButton active={isFit} onClick={() => setZoom(tabId, 'fit')}>{t('适应宽度')}</DockButton>
+    </DockGroup> : <Dropdown trigger={['click']} placement="top" menu={{ selectable: true, selectedKeys: isFit ? ['fit'] : [], items: [
+      { key: 'in', label: t('放大'), extra: '⌘ +', onClick: () => stepZoom(tabId, 1) },
+      { key: 'out', label: t('缩小'), extra: '⌘ −', onClick: () => stepZoom(tabId, -1) },
+      { key: 'full', label: '100%', onClick: () => setZoom(tabId, 1) },
+      { key: 'fit', label: t('适应宽度'), extra: '⌘ 0', onClick: () => setZoom(tabId, 'fit') },
+    ] }}>
+      <DockButton aria-label={label}>{percent}%</DockButton>
+    </Dropdown>}
+  </div>;
 }

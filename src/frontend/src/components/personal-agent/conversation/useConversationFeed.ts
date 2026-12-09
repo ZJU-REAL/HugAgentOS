@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n';
 import { personalApi, errorText, type PersonalConversation, type PersonalMonitor, type PersonalMessage } from '../api';
 import { MESSAGE_PAGE } from '../shared/limits';
-import { subscribePersonalChanges } from '../shared/liveFeed';
+import { signalScope, subscribePersonalChanges } from '../shared/liveFeed';
+
+interface Parts { monitor: boolean; messages: boolean; conversations: boolean }
+const ALL: Parts = { monitor: true, messages: true, conversations: true };
 
 /** Conversation-scoped loading, live updates and pagination; disposed requests cannot update another chat. */
 export function useConversationFeed(chatId: string | undefined, onError: (message: string) => void) {
@@ -25,14 +28,14 @@ export function useConversationFeed(chatId: string | undefined, onError: (messag
     let first = true;
     // The web conversation's own id, learned from the first snapshot; a signal for it refreshes the messages.
     let ownChat = chatId;
-    const load = async (withMessages: boolean) => {
+    const load = async ({ monitor: withMonitor, messages: withMessages, conversations: withConversations }: Parts) => {
       // Only the newest page of messages is read; older pages load as the reader scrolls up.
-      const [state, rows, channels] = await Promise.all([personalApi.monitor(controller.signal, chatId),
-        withMessages ? personalApi.messages(0, controller.signal, chatId, MESSAGE_PAGE) : null, personalApi.conversations(controller.signal)]);
+      const [state, rows, channels] = await Promise.all([withMonitor ? personalApi.monitor(controller.signal, chatId) : null,
+        withMessages ? personalApi.messages(0, controller.signal, chatId, MESSAGE_PAGE) : null,
+        withConversations ? personalApi.conversations(controller.signal) : null]);
       if (disposed) return;
-      ownChat = chatId || state.agent?.chat_id;
-      setMonitor(state);
-      setConversations(channels);
+      if (state) { ownChat = chatId || state.agent?.chat_id; setMonitor(state); }
+      if (channels) setConversations(channels);
       setCheckedAt(Date.now());
       if (!rows) return;
       if (first) {
@@ -55,12 +58,13 @@ export function useConversationFeed(chatId: string | undefined, onError: (messag
     // One read at a time: signals that arrive meanwhile are merged into a single read after it, and a caller's
     // promise settles only once a read that started after its call has finished.
     let running: Promise<void> | null = null;
-    let wanted: boolean | null = null;
-    const refresh = (withMessages = true): Promise<void> => {
-      wanted = (wanted ?? false) || withMessages;
+    let wanted: Parts | null = null;
+    const refresh = (parts: Parts = ALL): Promise<void> => {
+      wanted = wanted ? { monitor: wanted.monitor || parts.monitor, messages: wanted.messages || parts.messages,
+        conversations: wanted.conversations || parts.conversations } : parts;
       running ??= (async () => {
         while (wanted !== null && !disposed) {
-          const next = wanted;
+          const next: Parts = wanted;
           wanted = null;
           try { await load(next); if (!disposed) setPollError(''); }
           catch (exc) { if (!disposed && !controller.signal.aborted) onError(errorText(exc)); }
@@ -68,15 +72,21 @@ export function useConversationFeed(chatId: string | undefined, onError: (messag
       })().finally(() => { running = null; });
       return running;
     };
-    refreshRef.current = () => refresh(true);
+    refreshRef.current = () => refresh(ALL);
     let ready = false;
     const unsubscribe = subscribePersonalChanges(signal => {
-      if (signal.type === 'down') { if (!disposed) setPollError(t('连接中断，正在重新连接。')); return; }
+      if (signal.type === 'down') { if (!disposed) setPollError(t('正在重新连接')); return; }
       if (!ready) return;
-      // A (re)connection reloads everything; a change reloads the messages only when they are this conversation's.
-      void refresh(signal.type === 'ready' || !ownChat || signal.topics.includes(ownChat));
+      // A (re)connection reloads everything. A change reloads only what it touches: device and operation
+      // topics fire repeatedly while a linked computer is busy and concern other views, so they are ignored.
+      if (signal.type === 'ready') { void refresh(ALL); return; }
+      const scope = signalScope(signal.topics);
+      const own = !ownChat || scope.conversations.includes(ownChat);
+      const parts = { monitor: scope.state || (own && scope.conversations.length > 0), messages: own && (scope.state || scope.conversations.length > 0),
+        conversations: scope.state || scope.channels || scope.conversations.length > 0 };
+      if (parts.monitor || parts.messages || parts.conversations) void refresh(parts);
     });
-    void personalApi.initialize().then(() => { ready = true; return refresh(true); })
+    void personalApi.initialize().then(() => { ready = true; return refresh(ALL); })
       .catch(exc => { if (!disposed) onError(errorText(exc)); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; controller.abort(); unsubscribe(); };

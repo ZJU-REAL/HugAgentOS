@@ -6,16 +6,13 @@
 .jx-tmErrText { color: var(--color-error-text); }
 .jx-tmOkText { color: var(--color-success-text); font-size: 0.75rem; }
 .jx-tmNowrap { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
-.jx-tmNowrap .ant-tag { margin: 0; }
 .jx-tmEllipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jx-tmGrow { flex: 1; }
-.jx-tmCenter { display: flex; justify-content: center; padding: 48px 0; }
 .jx-tmEmpty { padding: 24px 0; text-align: center; color: var(--color-text-tertiary); font-size: 0.8125rem; }
 
 /* Toolbar */
 .jx-tmToolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .jx-tmToolbar-l { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-.jx-tmH1 { margin: 0; font-size: 1.375rem; font-weight: 600; color: var(--color-text); }
 .jx-tmLive { display: inline-flex; align-items: center; gap: 8px; font-size: 0.8125rem; color: var(--color-text-secondary); }
 .jx-tmLive i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
 .jx-tmRangeSelect { min-width: 128px; }
@@ -29,7 +26,6 @@
 .jx-tmCard--fill { height: 100%; }
 .jx-tmTitle { display: inline-flex; align-items: baseline; gap: 8px; }
 .jx-tmTitle-q { font-size: 0.75rem; font-weight: 400; color: var(--color-text-tertiary); }
-.jx-tmExtra { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .jx-tmGrid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 1100px) { .jx-tmGrid2 { grid-template-columns: minmax(0, 1fr); } }
 
@@ -207,7 +203,6 @@
 .jx-tmStepDot--failed { background: var(--color-error); border-radius: 1px; transform: rotate(45deg); }
 .jx-tmStepDot--cancelled { background: var(--color-fill-heavy); }
 .jx-tmStep-m { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.jx-tmStep-m .ant-tag { margin: 0; }
 .jx-tmStep-name { font-weight: 500; color: var(--color-text); }
 .jx-tmSubNo { font-size: 0.75rem; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 .jx-tmSrc { display: inline-flex; padding: 0 6px; border-radius: var(--radius-xs); font-size: 0.6875rem; line-height: 18px; background: var(--color-fill); color: var(--color-text-secondary); }
@@ -231,7 +226,6 @@
 .jx-tmQgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--color-border); border-radius: var(--radius-sm); overflow: hidden; font-size: 0.8125rem; }
 .jx-tmQgrid > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--color-border); }
 .jx-tmQgrid > div:nth-child(-n+2) { border-top: none; }
-.jx-tmQgrid .ant-tag { margin: 0; }
 .jx-tmQgrid-full { grid-column: 1 / -1; }
 .jx-tmQgrid-k { width: 64px; flex-shrink: 0; color: var(--color-text-tertiary); }
 .jx-tmSignals { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
@@ -268,23 +262,6 @@
 @media (prefers-reduced-motion: reduce) {
   .jx-tmToggle .anticon { transition: none; }
 }
-
-/* 内容管理 → 问题处置 → 纠错工单 */
-.jx-ticketAdmin-filters { margin-bottom: 16px; }
-.jx-ticketAdmin-search { width: 320px; max-width: 100%; }
-.jx-ticketAdmin-select { min-width: 128px; }
-.jx-ticketAdmin-sec { margin: 24px 0 8px; font-weight: 600; color: var(--color-text); }
-.jx-ticketAdmin-text { white-space: pre-wrap; margin-bottom: 0; }
-.jx-ticketAdmin-steps { margin: 0; padding-left: 24px; display: grid; gap: 4px; }
-.jx-ticketAdmin-steps li { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.jx-ticketAdmin-steps .ant-tag { margin: 0; }
-.jx-ticketAdmin-stepName { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jx-ticketAdmin-step--suspect .jx-ticketAdmin-stepName { color: var(--color-error-text); font-weight: 600; }
-.jx-ticketAdmin-mono { font-family: var(--font-family-number); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.jx-ticketAdmin-gone { margin-left: 8px; }
-.jx-ticketAdmin-form { display: grid; grid-template-columns: 80px 1fr; gap: 12px 16px; align-items: center; }
-.jx-ticketAdmin-form label { color: var(--color-text-secondary); }
-.jx-ticketAdmin-form label[for="ticket-note"] { align-self: start; padding-top: 4px; }
 
 /* 纠错工单弹窗：执行轨迹步骤多时只占两行高度，其余在框内滚动 */
 .jx-tmTicketForm .jx-tmTrail{

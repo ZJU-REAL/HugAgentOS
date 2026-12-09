@@ -1,124 +1,138 @@
-/* Search button */
-.jx-searchBtn{
-  appearance:none; border:none; background:transparent;
-  padding:0; cursor:pointer; flex-shrink:0;
-  width:28px; height:28px;
-  display:flex; align-items:center; justify-content:center;
-  border-radius:6px; transition:background .15s;
-}
-.jx-searchBtn:hover{ background:var(--color-border); }
-.jx-searchBtn:active{ transform:scale(.92); transition-duration:.06s; }
+/* 侧栏：现代排布（52px 图标栏 + 248px 模块栏）、经典排布（256px，部分模块带 208px 二级栏）、手机抽屉（320px）。
+   三种排布用同一套行、图标按钮和分组；底色与外框相同，没有分隔线。 */
+.jx-sider.ant-layout-sider,.jx-classicModuleShell.ant-layout-sider{background:var(--color-bg-layout);}
+:is(.jx-sider,.jx-classicModuleShell)>.ant-layout-sider-children{display:flex;height:100%;overflow:hidden;color:var(--color-text);}
+:is(.jx-sider,.jx-classicModuleShell) button{appearance:none;border:0;background:transparent;font:inherit;color:inherit;cursor:pointer;}
+:is(.jx-sider,.jx-classicModuleShell) button:disabled{cursor:default;opacity:.5;}
+:is(.jx-sider,.jx-classicModuleShell) button:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-sideLogo{width:26px;height:26px;object-fit:contain;flex:none;}
 
-/* Collapse button — aligned with logo top, 10px from right */
-.jx-collapseBtn{
-  appearance:none; border:none; background:transparent;
-  padding:0; cursor:pointer; flex-shrink:0;
-  width:28px; height:28px;
-  display:flex; align-items:center; justify-content:center;
-  border-radius:6px; transition:background .15s, transform .12s;
-}
-.jx-collapseBtn:hover{ background:var(--color-border); }
-.jx-collapseBtn:active{ transform:scale(.92); transition-duration:.06s; }
+/* 图标栏 */
+.jx-moduleRail{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:4px;flex:none;width:52px;padding:6px 0 10px;background-color:var(--module-rail-bg);background-image:var(--module-rail-gradient);overflow-y:auto;scrollbar-width:none;}
+.jx-moduleRailGap{flex:none;height:6px;}
+.jx-sider .jx-moduleButton,.jx-classicModuleShell .jx-moduleButton{position:relative;display:flex;align-items:center;justify-content:center;flex:none;width:36px;height:36px;padding:0;border-radius:8px;color:var(--color-text-secondary);transition:var(--motion-transition-hover);}
+.jx-moduleButton>svg.lucide{width:18px;height:18px;}
+.jx-moduleButton:hover{background:var(--color-fill-hover);}
+:is(.jx-sider,.jx-classicModuleShell) .jx-moduleButton.active{background:var(--color-fill);color:var(--color-text);}
+.jx-moduleButtonLabel{display:none;}
+.jx-navDot{display:inline-block;flex:none;width:6px;height:6px;border-radius:50%;background:var(--color-primary);}
+.jx-moduleButton>.jx-navDot{position:absolute;top:6px;right:6px;}
 
-/* New conversation fills its sidebar; layout and typography have one owner. */
-.jx-newChatBtn{
-  appearance:none;
-  width:100%;
-  height:38px;
-  padding:10px 14px;
-  border:none;
-  border-radius:100px;
-  background:var(--color-bg-container);
-  color:var(--color-primary);
-  font-size:14px;
-  font-weight:500;
-  line-height:20px;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:6px;
-  cursor:pointer;
-  margin:0 0 16px;
-  flex-shrink:0;
-  transition:background .15s, box-shadow .2s, transform .15s;
-  box-shadow:
-    0 1px 2px var(--color-fill-hover),
-    0 4px 12px var(--color-fill-hover);
-}
-.jx-newChatBtn:hover{
-  background:var(--color-fill-hover);
-  transform:translateY(-1px);
-  box-shadow:
-    0 2px 4px var(--color-fill-hover),
-    0 8px 20px var(--color-fill-hover);
-}
-.jx-newChatBtn:active{
-  transform:translateY(0) scale(.97);
-  transition-duration:.08s;
-  box-shadow:
-    0 1px 2px var(--color-fill-hover),
-    0 2px 6px var(--color-fill-hover);
-}
-.jx-newChatIcon{
-  width:20px; height:20px;
-  filter:brightness(0) saturate(100%) invert(32%) sepia(98%) saturate(1800%) hue-rotate(212deg) brightness(100%) contrast(101%);
+/* 模块栏 */
+.jx-moduleSidebar{box-sizing:border-box;display:flex;flex-direction:column;flex:1;min-width:0;padding:0 8px 8px;overflow:hidden;}
+.jx-moduleRail+.jx-moduleSidebar{padding-left:0;}
+.jx-moduleSidebarHeader{display:flex;align-items:center;gap:2px;flex:none;height:40px;padding:0 2px 0 8px;}
+.jx-moduleSidebarHeader strong{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-sideBrand{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:0;text-align:left;}
+.jx-sideBrand .jx-sideLogo{width:20px;height:20px;}
+.jx-sider .jx-sideAction,.jx-classicModuleShell .jx-sideAction{/* layout-ok: single icon button */display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border-radius:7px;color:var(--color-text-secondary);}
+:is(.jx-sideAction,.jx-rowAction):hover{background:var(--color-fill);}
+
+/* 行 */
+.jx-sider .jx-navItem,.jx-classicModuleShell .jx-navItem,.jx-sider .jx-newChatBtn{box-sizing:border-box;display:flex;align-items:center;gap:10px;flex:none;width:100%;height:30px;margin:0 0 2px;padding:0 8px;border-radius:8px;font-size:14px;line-height:20px;text-align:left;}
+.jx-navItem>svg{flex:none;color:var(--color-text-secondary);}
+.jx-navItem:hover,.jx-historyItem:hover,.jx-projectRow:hover{background:var(--color-fill-hover);}
+:is(.jx-sider,.jx-classicModuleShell) :is(.jx-navItem,.jx-historyItem,.jx-projectRow).active{background:var(--color-fill);}
+.jx-navItemLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+:is(.jx-sider,.jx-classicModuleShell) .jx-navItem--sub{padding-left:34px;}
+.jx-navCount{flex:none;font-size:12px;line-height:18px;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+.jx-sider .jx-newChatBtn{margin-bottom:6px;padding:0 7px;border:1px solid var(--color-control);background:var(--color-fill);}
+.jx-navGroupItems{overflow:hidden;min-height:0;}
+.jx-moduleCategories{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;}
+.jx-classicNav{flex:0 1 auto;min-height:90px;overflow-y:auto;scrollbar-width:none;}
+.jx-taskSidebar{display:flex;flex-direction:column;flex:1;min-height:0;}
+
+/* 分组 */
+.jx-sidebarScrollArea{flex:1 1 40%;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;}
+.jx-taskSidebar>.jx-sidebarScrollArea{margin-top:10px;}
+.jx-historyGroup{animation:jx-kf-fadeIn var(--motion-duration-fast) var(--motion-ease-standard) both;}
+.jx-historyGroupHeaderRow{display:flex;align-items:center;height:28px;margin-top:14px;padding:0 4px 0 8px;font-size:12px;line-height:18px;color:var(--color-text-tertiary);}
+.jx-sider .jx-historyGroupHeader{display:flex;align-items:center;gap:4px;flex:1;min-width:0;height:100%;padding:0;text-align:left;}
+.jx-historyGroupCaret.lucide{width:14px;height:14px;transform:rotate(90deg);opacity:0;transition:transform var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-historyGroupHeader:is(:hover,:focus-visible) .jx-historyGroupCaret{opacity:1;}
+.jx-historyGroup--collapsed .jx-historyGroupCaret{opacity:1;transform:none;}
+.jx-historyGroupList{position:relative;min-height:0;}
+.jx-expandWrap>.jx-historyGroupList{overflow:hidden;}
+
+/* 对话与项目 */
+.jx-historyItem,.jx-projectRow{position:relative;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:30px;margin-bottom:2px;padding:0 8px;border-radius:8px;font-size:14px;line-height:20px;color:var(--color-text);overflow:hidden;cursor:pointer;}
+.jx-projectChatList .jx-historyItem{padding-left:34px;}
+.jx-historyTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-historyEnd{display:inline-flex;flex:none;max-width:40%;font-size:12px;line-height:18px;color:var(--color-text-tertiary);overflow:hidden;white-space:nowrap;}
+.jx-historyEnd>svg.lucide{width:14px;height:14px;}
+.jx-projectRow .jx-projectRowToggle{display:flex;align-items:center;gap:10px;flex:1;min-width:0;height:100%;padding:0;text-align:left;font:inherit;}
+.jx-projectRowIcon{flex:none;color:var(--color-text-secondary);}
+.jx-projectRowName{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+/* 行内操作：悬停、聚焦或菜单打开时出现，替换行尾信息 */
+.jx-historyActions{/* layout-ok: icon-only buttons */display:flex;align-items:center;flex:none;gap:2px;margin-right:-4px;width:0;opacity:0;overflow:hidden;}
+:is(.jx-historyItem,.jx-projectRow,.jx-historyGroupHeaderRow):is(:hover,:has(:focus-visible,.ant-dropdown-open)) .jx-historyActions{width:auto;opacity:1;}
+:is(.jx-historyItem,.jx-projectRow:has(.jx-historyActions)):is(:hover,:has(:focus-visible,.ant-dropdown-open)) :is(.jx-historyEnd,.jx-taskStatus){display:none;}
+.jx-sider .jx-rowAction{/* layout-ok: single icon button */display:grid;place-items:center;flex:none;width:22px;height:22px;padding:0;border-radius:5px;color:var(--color-text-secondary);}
+.jx-rowAction>svg.lucide{width:14px;height:14px;}
+.jx-historyItem.editing{padding:0 7px;border:1px solid var(--color-primary);background:var(--color-bg-container);}
+.jx-historyEditInput.ant-input{padding:0;font-size:14px;line-height:20px;}
+.jx-historyRemoval{display:flex;align-items:center;gap:4px;flex:1;min-width:0;}
+.jx-historyRemoval>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-historyRemoval>span.is-error{color:var(--color-error-text);}
+.jx-sider .jx-historyRemoval>.jx-removalBtn{height:22px;padding:0 8px;border-radius:11px;font-size:13px;line-height:20px;color:var(--color-text-secondary);}
+.jx-sider .jx-historyRemoval>.jx-removalBtn.is-primary{background:var(--color-text);color:var(--color-bg-container);}
+.jx-historyItem--dragging{opacity:.45;}
+.jx-historyItem--dropBefore{box-shadow:inset 0 2px 0 var(--color-primary);}
+.jx-historyItem--dropAfter{box-shadow:inset 0 -2px 0 var(--color-primary);}
+.jx-historySkeletonList{padding-top:14px;}
+.jx-historySkeletonList>div{display:flex;align-items:center;height:32px;padding:0 8px;}
+.jx-historySkeletonList .jx-skeletonBlock{width:64%;height:14px;border-radius:6px;}
+.jx-historySkeletonList>div:nth-child(3n+2) .jx-skeletonBlock{width:50%;}
+.jx-historySkeletonList>div:nth-child(3n) .jx-skeletonBlock{width:72%;}
+
+/* 帮助与账号 */
+.jx-sideFooter{display:flex;flex-direction:column;align-items:center;gap:4px;flex:none;margin-top:auto;}
+.jx-sideFooter--row{flex-direction:row-reverse;height:38px;margin-top:6px;}
+.jx-sideFooter--row .jx-moduleButton{width:28px;height:28px;}
+.jx-sideAvatar{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--color-fill);color:var(--color-text-secondary);font-size:11px;line-height:16px;font-weight:500;overflow:hidden;}
+.jx-sideAvatar>img{width:100%;height:100%;object-fit:cover;}
+.jx-sider .jx-sideUser{display:flex;align-items:center;gap:8px;flex:1;min-width:0;height:30px;padding:0 6px;border-radius:8px;font-size:13px;text-align:left;}
+.jx-sideUser:hover{background:var(--color-fill-hover);}
+.jx-sideUser>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-sideMenu.ant-dropdown .ant-dropdown-menu{min-width:200px;}
+:is(.jx-moreModulesMenu,.jx-rowMenu).ant-dropdown .ant-dropdown-menu{min-width:170px;}
+.jx-moreModulesMenu .ant-dropdown-menu{max-height:calc(100vh - 32px);overflow-y:auto;}
+.jx-accountMenu{border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);}
+.jx-accountMenu>header{display:flex;align-items:center;gap:10px;padding:11px 15px 10px;border-bottom:1px solid var(--color-border);font-size:14px;line-height:20px;}
+.jx-accountMenu>header>span:last-child{min-width:0;}
+.jx-accountMenu b,.jx-accountMenu small{display:block;font-weight:400;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-accountMenu small{color:var(--color-text-tertiary);}
+.jx-accountMenu .jx-sideAvatar{width:28px;height:28px;font-size:13px;}
+.ant-dropdown .jx-accountMenu>.ant-dropdown-menu{border:0;background:transparent;box-shadow:none;}
+
+@media (max-height:600px){
+  .jx-moduleRail{gap:0;padding-block:2px;}
+  .jx-moduleRail .jx-moduleButton{height:30px;}
 }
 
-/* ── Nav menu: items, 36px each, 2px gap ── */
-.jx-navItem{
-  appearance:none;
-  border:none;
-  background:transparent;
-  width:248px;
-  height:34px;
-  display:flex;
-  align-items:center;
-  gap:8px;
-  /* 左 4 + navMenu 外层 16 = 图标 x=20，与 group/chat 项内容左缘一致 */
-  padding:0 12px 0 4px;
-  border-radius:12px;
-  cursor:pointer;
-  font-size:13px;
-  font-weight:400;
-  color:var(--color-text);
-  text-align:left;
-  transition:background .15s, transform .12s;
+/* 手机抽屉 */
+@media (max-width:960px){
+  .jx-mobileSidebarBackdrop{display:block;position:fixed;inset:0;z-index:1001;padding:0;border:0;background:rgba(0,0,0,.28);/* dark-ok: scrim is black in both themes */}
+  .jx-appShell>.jx-sider.ant-layout-sider{position:fixed;inset:0 auto 0 0;z-index:1002;width:min(320px,calc(100vw - 40px)) !important;min-width:0 !important;max-width:none !important;height:100dvh;padding:var(--jx-safe-t,0) 0 var(--jx-safe-b,0) var(--jx-safe-l,0);box-sizing:border-box;box-shadow:var(--shadow-floating);transition:transform var(--motion-duration-normal) var(--motion-ease-standard),visibility var(--motion-duration-normal);}
+  .jx-appShell>.jx-sider.ant-layout-sider-collapsed{transform:translateX(-100%);visibility:hidden;box-shadow:none;}
+  .jx-moduleSidebarHeader{height:48px;}
+  .jx-sider .jx-sideAction,.jx-sideFooter--row .jx-moduleButton{width:40px;height:40px;}
+  .jx-sider .jx-moduleSidebar>.jx-moduleRail{flex-direction:row;width:auto;margin-bottom:8px;padding:0;gap:0;}
+  .jx-sider .jx-moduleSidebar>.jx-moduleRail>.jx-moduleButton{flex:1;flex-direction:column;gap:4px;height:60px;min-width:0;}
+  .jx-moduleSidebar>.jx-moduleRail svg.lucide{width:20px;height:20px;}
+  .jx-moduleSidebar>.jx-moduleRail .jx-moduleButtonLabel{display:block;max-width:100%;font-size:12px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .jx-moduleSidebar>.jx-moduleRail .jx-navDot{top:8px;right:20px;}
+  .jx-sider .jx-navItem,.jx-sider .jx-newChatBtn,.jx-projectRow{gap:12px;height:44px;font-size:15px;line-height:22px;}
+  .jx-historyItem{height:44px;font-size:15px;line-height:22px;}
+  .jx-historyGroupHeaderRow{height:36px;font-size:13px;margin-top:8px;}
+  .jx-sideFooter--row{height:48px;}
+  .jx-sider .jx-sideUser{height:44px;font-size:15px;}
+  .jx-drawerPages :is(.jx-taskSidebar,.jx-moduleCategories,.jx-sidebarScrollArea){flex:none;overflow:visible;}
 }
-.jx-navItem:hover{ background:var(--color-fill-hover); }
-.jx-navItem:active{ transform:scale(.98); transition-duration:.06s; }
-.jx-navItem.active{
-  background:var(--color-fill-hover);
-  color:var(--color-text);
-  font-weight:400;
-}
-.jx-navItemIcon{ width:18px; height:18px; flex-shrink:0; opacity:.7; }
-/* ── Dropdown menus ── */
-.jx-chatItemMenu.ant-dropdown .ant-dropdown-menu{
-  border-radius:10px; padding:4px;
-  box-shadow:0 8px 24px var(--color-fill-hover); border:1px solid color-mix(in srgb, var(--color-text) 8%, transparent); min-width:140px;
-}
-.jx-chatItemMenu.ant-dropdown .ant-dropdown-menu-item{ border-radius:6px; padding:7px 10px; font-size:12px; }
-.jx-chatItemMenu.ant-dropdown .ant-dropdown-menu-item-divider{ margin:4px 0; background:var(--color-fill-hover); }
-
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu{
-  border-radius:12px; padding:4px;
-  box-shadow:0 8px 32px var(--color-fill-hover); border:1px solid color-mix(in srgb, var(--color-text) 8%, transparent); min-width:160px;
-}
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-item,
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-submenu-title{
-  border-radius:8px; padding:8px 12px; font-size:12px; color:color-mix(in srgb, var(--color-text) 82%, transparent);
-}
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-item:hover,
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-submenu-title:hover{
-  background:var(--color-fill-hover); color:var(--color-primary);
-}
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-item-divider{ margin:4px 0; background:var(--color-fill-hover); }
-
-/* 退出登录：悬停时才显示红色背景 */
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-item-danger {
-  color: var(--color-error) !important;
-}
-.jx-settingsMenu.ant-dropdown .ant-dropdown-menu-item-danger:hover {
-  background: var(--color-fill-hover) !important;
-  color: var(--color-error) !important;
+/* 触屏没有悬停：更多菜单常驻，置顶收进详情操作之外的悬停按钮不显示 */
+@media (hover:none){
+  .jx-historyItem .jx-historyActions{width:auto;opacity:1;}
+  .jx-historyItem .jx-rowAction:first-child{display:none;}
+  .jx-sider .jx-historyItem .jx-rowAction{width:32px;height:32px;}
+  .jx-historyItem:is(:hover,:has(:focus-visible,.ant-dropdown-open)) :is(.jx-historyEnd,.jx-taskStatus){display:inline-flex !important;}
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { t } from '../../i18n';
 import { useChatStore } from '../../stores/chatStore';
@@ -8,26 +9,33 @@ import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
 import { useChatViewport } from '../../hooks/useChatViewport';
 import { useConversationRecovery } from '../../hooks/useChatRecovery';
 import { inflightMsgLoads, reloadChatHistory } from '../../hooks/chatHistoryLoader';
-import { DUR, EASE, SPRING } from '../../utils/motionTokens';
+import { DUR, EASE } from '../../utils/motionTokens';
 import { ConversationView } from '../chat/ConversationView';
+import { ViewerLoading, ViewerMessage } from '../file/viewer';
+import { confirmDanger, IconButton } from '../ui';
 import { CanvasTabBar } from './CanvasTabBar';
+import { CanvasFrame } from './CanvasFrame';
 import { useCanvasPane } from './useCanvasPane';
 import { canvasOpenedRecently } from './canvasOpenTracker';
 import './SideChatPanel.css';
 
 const noExport = async () => { /* a side chat is exported with its parent, not on its own */ };
 
-/** Right-sidebar tab for a side chat: quote header + compact conversation. */
+/** A side chat: the compact conversation; the quoted passage waits in its composer. */
 export function SideChatPanel() {
   const target = useCanvasPane((state) => state.sideChatTarget);
-  return (
-    <aside className="jx-rightSidebar jx-rightSidebar--sideChat" aria-label={t('侧边对话')}>
-      <CanvasTabBar />
-      {target
-        ? <SideChatBody key={target.chatId} target={target} />
-        : <div className="jx-rightSidebar-empty">{t('侧边对话已关闭')}</div>}
-    </aside>
-  );
+  const title = useChatStore((s) => (target && s.store.chats[target.chatId]?.title) || t('侧边对话'));
+  const remove = target && <IconButton label={t('删除侧边对话')} icon={<Trash2 />} onClick={() => {
+    const count = useChatStore.getState().store.chats[target.chatId]?.messages.filter((message) => message.role === 'user').length ?? 0;
+    confirmDanger({
+      title: t('删除“{name}”？', { name: title }),
+      content: count > 0 ? t('{n} 条问答会一起删除，不能恢复。', { n: count }) : undefined,
+      onOk: async () => { await useSideChatStore.getState().remove(target.chatId); },
+    });
+  }} />;
+  return <CanvasFrame label={t('侧边对话')} tabBar={<CanvasTabBar actions={remove} />}>
+    {target ? <SideChatBody key={target.chatId} target={target} /> : <ViewerMessage text={t('侧边对话已关闭')} />}
+  </CanvasFrame>;
 }
 
 function SideChatBody({ target }: { target: SideChatPanelTarget }) {
@@ -80,19 +88,6 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
       transition={{ duration: DUR.normal, ease: EASE.brandOut }}
       onAnimationComplete={() => { if (enters) focusComposer(); }}
     >
-      {excerpt && (
-        <header className="jx-sideChat-header">
-          <motion.blockquote
-            className="jx-sideChat-quote"
-            title={excerpt}
-            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={reducedMotion ? { duration: DUR.fast } : SPRING.pop}
-          >
-            {excerpt}
-          </motion.blockquote>
-        </header>
-      )}
       {streaming ? (
         <ConversationView
           chatId={chatId}
@@ -116,13 +111,11 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
           onViewportMount={handleContentRef}
           chatListRef={chatListRef}
           messagesEndRef={messagesEndRef}
-          placeholder={excerpt ? t('就这段内容继续提问，不影响主对话') : t('在侧边继续提问，不影响主对话')}
-          emptyState={!onServer || loaded
-            ? <div className="jx-sideChat-empty">{t('侧边对话能看到主对话的上下文，这里的问答不会写进主对话。')}</div>
-            : <div className="jx-sideChat-empty" role="status">{t('正在加载侧边对话…')}</div>}
+          placeholder={hasMessages ? t('继续提问') : excerpt ? t('针对引用内容提问，不影响主对话') : t('输入问题，不影响主对话')}
+          emptyState={!onServer || loaded ? null : <ViewerLoading text={t('正在打开侧边对话')} />}
         />
       ) : (
-        <div className="jx-rightSidebar-empty">{t('侧边对话暂时无法显示')}</div>
+        <ViewerMessage text={t('侧边对话加载失败')} />
       )}
     </motion.div>
   );

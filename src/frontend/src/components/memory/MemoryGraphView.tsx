@@ -1,194 +1,64 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { CloseOutlined, CompressOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Empty } from 'antd';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button, Dropdown } from 'antd';
+import { ListFilter, Maximize2, RefreshCw, X } from 'lucide-react';
 import { ConceptGraph, type ConceptGraphHandle } from '../kb/ConceptGraph';
 import { t } from '../../i18n';
 import type { MemoryGraphRelation, WikiGraphNode } from '../../types';
-import { buildEntityStats, buildGraphData } from './memoryGraphModel';
-import {
-  MEMORY_ROLE_STYLE,
-  memoryRoleStyleOf,
-  type MemoryEntityRole,
-} from './memoryGraphTheme';
-
-/**
- * L3 图谱记忆的图形视图：实体是点、关系是带名字的边。
- *
- * 之前这里是一行行「源 — 关系 → 目标」的文本，逐条读得懂、整体看不出结构——
- * 而 L3 的价值恰恰在结构：谁是枢纽、哪些实体串在一起。所以直接复用知识库概念
- * 图谱的那张力导向图（ConceptGraph），交互与配色都沿用同一套，用户在两处看到
- * 的是同一种图。
- *
- * 记忆实体没有后端给的类型，按「在关系里担任的角色」着色，见 memoryGraphTheme。
- * 点节点从右侧滑出抽屉，把它参与的每一条关系原样列出来——图看结构，抽屉看原文，
- * 原来列表能读到的信息一条不少。
- */
+import { Blank, IconButton, Page, SearchAction } from '../ui';
+import { buildEntityStats, buildGraphData, type MemoryEntityRole } from './memoryGraphModel';
 
 interface MemoryGraphViewProps {
   relations: MemoryGraphRelation[];
   enabled: boolean;
-  onReload?: () => void;
+  onReload: () => Promise<void>;
+  /** 列表 / 图谱切换和更多菜单 */
+  tools: ReactNode;
 }
 
-export function MemoryGraphView({ relations, enabled, onReload }: MemoryGraphViewProps) {
-  const [selected, setSelected] = useState<string>('');
-  const [hiddenRoles, setHiddenRoles] = useState<Set<string>>(new Set());
+const SHOW: { key: MemoryEntityRole | 'all'; label: string }[] = [
+  { key: 'all', label: '全部' }, { key: 'hub', label: '最常提到的' }, { key: 'subject', label: '人和事' }, { key: 'object', label: '其他关联' },
+];
+
+/** 图谱：记住的人和事是点，关系是带名字的线；点一个看它和谁有关。 */
+export function MemoryGraphView({ relations, enabled, onReload, tools }: MemoryGraphViewProps) {
+  const [selected, setSelected] = useState('');
+  const [show, setShow] = useState<MemoryEntityRole | 'all'>('all');
+  const [query, setQuery] = useState('');
   const graphRef = useRef<ConceptGraphHandle>(null);
+  const text = query.trim().toLowerCase();
+  const matched = useMemo(() => text ? relations.filter(r => (r.source + '\n' + r.target).toLowerCase().includes(text)) : relations, [relations, text]);
+  const stats = useMemo(() => buildEntityStats(relations), [relations]);
+  const graph = useMemo(() => buildGraphData(stats, matched, show === 'all' ? undefined : show), [stats, matched, show]);
+  const related = selected ? relations.filter(r => r.source === selected || r.target === selected) : [];
+  const select = useCallback((node: WikiGraphNode) => setSelected(node.slug), []);
+  const clear = useCallback(() => setSelected(''), []);
+  const ready = enabled && relations.length > 0;
 
-  const entities = useMemo(() => buildEntityStats(relations), [relations]);
-
-  const graph = useMemo(
-    () => buildGraphData(entities, relations, hiddenRoles),
-    [entities, relations, hiddenRoles],
-  );
-
-  /** 选中实体参与的全部关系，抽屉里按「它作为主语 / 作为宾语」原样列出 */
-  const selectedRelations = useMemo(
-    () => relations.filter((r) => r.source === selected || r.target === selected),
-    [relations, selected],
-  );
-
-  const rolesPresent = useMemo(() => {
-    const seen = new Set<MemoryEntityRole>();
-    for (const e of entities.values()) seen.add(e.role);
-    return (Object.keys(MEMORY_ROLE_STYLE) as MemoryEntityRole[]).filter((r) => seen.has(r));
-  }, [entities]);
-
-  const toggleRole = useCallback((role: string) => {
-    setHiddenRoles((prev) => {
-      const next = new Set(prev);
-      if (next.has(role)) next.delete(role);
-      else next.add(role);
-      return next;
-    });
-  }, []);
-
-  const onSelectNode = useCallback((node: WikiGraphNode) => setSelected(node.slug), []);
-  const clearSelect = useCallback(() => setSelected(''), []);
-
-  if (!enabled) {
-    return (
-      <Empty
-        className="jx-anim-fadeIn"
-        description={t('图谱记忆未启用（需配置 MEM0_GRAPH_ENABLED + Neo4j）')}
-      />
-    );
-  }
-  if (!relations.length) {
-    return <Empty className="jx-anim-fadeIn" description={t('暂无实体关系')} />;
-  }
-
-  const selectedStat = selected ? entities.get(selected) : undefined;
-
-  return (
-    <div className="jx-memGraphWrap">
-      <div className="jx-memGraphToolbar">
-        <span className="jx-memGraphToolbarLabel">
-          {t('{entities} 个实体 · {relations} 条关系', {
-            entities: entities.size,
-            relations: relations.length,
-          })}
-        </span>
-        <Button
-          type="text"
-          size="small"
-          icon={<CompressOutlined />}
-          onClick={() => graphRef.current?.fitToView()}
-        >
-          {t('适应屏幕')}
-        </Button>
-        {onReload && (
-          <Button type="text" size="small" icon={<ReloadOutlined />} onClick={onReload}>
-            {t('刷新')}
-          </Button>
-        )}
-      </div>
-
-      <div className="jx-memGraphStage">
-        {graph.nodes.length ? (
-          <ConceptGraph
-            ref={graphRef}
-            data={graph}
-            selectedSlug={selected || undefined}
-            styleOf={memoryRoleStyleOf}
-            showEdgeLabels
-            onSelectNode={onSelectNode}
-            onClearSelect={clearSelect}
-          />
-        ) : (
-          <div className="jx-memGraphEmpty">{t('当前筛选下没有实体')}</div>
-        )}
-
-        <div className="jx-memGraphLegend">
-          {rolesPresent.map((role) => {
-            const style = MEMORY_ROLE_STYLE[role];
-            const off = hiddenRoles.has(role);
-            return (
-              <button
-                key={role}
-                type="button"
-                className={`jx-memGraphLegendItem${off ? ' is-off' : ''}`}
-                onClick={() => toggleRole(role)}
-                title={off ? t('点击显示') : t('点击隐藏')}
-              >
-                <i style={{ background: style.fill, borderColor: style.stroke }} />
-                {t(style.label)}
-              </button>
-            );
-          })}
-          <span className="jx-memGraphLegendHint">{t('拖拽节点 · 滚轮缩放 · 单击看关系')}</span>
-        </div>
-
-        {selectedStat && (
-          <aside className="jx-memGraphDrawer">
-            <div className="jx-memGraphDrawerHead">
-              <i
-                style={{
-                  background: memoryRoleStyleOf(selectedStat.role).fill,
-                  borderColor: memoryRoleStyleOf(selectedStat.role).stroke,
-                }}
-              />
-              <h4 title={selectedStat.name}>{selectedStat.name}</h4>
-              <Button
-                type="text"
-                size="small"
-                icon={<CloseOutlined />}
-                aria-label={t('关闭')}
-                onClick={clearSelect}
-              />
-            </div>
-            <div className="jx-memGraphDrawerMeta">
-              {t('{role} · 参与 {n} 条关系', {
-                role: t(MEMORY_ROLE_STYLE[selectedStat.role].label),
-                n: selectedRelations.length,
-              })}
-            </div>
-            <div className="jx-memGraphDrawerBody">
-              {selectedRelations.map((r, i) => (
-                <div className="jx-memGraphTriple" key={`${r.source}-${r.relationship}-${r.target}-${i}`}>
-                  <button
-                    type="button"
-                    className={`jx-memGraphTripleEnd${r.source === selected ? ' is-self' : ''}`}
-                    onClick={() => setSelected(r.source)}
-                  >
-                    {r.source}
-                  </button>
-                  <span className="jx-memGraphTripleRel">{r.relationship}</span>
-                  <button
-                    type="button"
-                    className={`jx-memGraphTripleEnd${r.target === selected ? ' is-self' : ''}`}
-                    onClick={() => setSelected(r.target)}
-                  >
-                    {r.target}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </aside>
-        )}
-      </div>
-    </div>
-  );
+  return <div className="jx-split jx-memGraph">
+    <Page width="full" title={t('记忆管理')} actions={<>
+      {ready && <>
+        <SearchAction value={query} onChange={setQuery} placeholder={t('搜索实体')} />
+        <Dropdown trigger={['click']} menu={{ selectable: true, selectedKeys: [show], items: SHOW.map(item => ({ key: item.key, label: t(item.label) })), onClick: ({ key }) => setShow(key as MemoryEntityRole | 'all') }}>
+          <Button type="text" shape="circle" className={'jx-iconBtn' + (show === 'all' ? '' : ' is-on')} aria-label={t('显示什么')} icon={<ListFilter />} />
+        </Dropdown>
+        <IconButton label={t('适应屏幕')} icon={<Maximize2 />} onClick={() => graphRef.current?.fitToView()} />
+        <IconButton label={t('刷新')} icon={<RefreshCw />} onClick={() => void onReload()} />
+      </>}
+      {tools}</>}>
+      {!enabled ? <Blank title={t('图谱记忆未启用，请联系管理员')} />
+        : !relations.length ? <Blank title={t('暂无关系')} />
+        : !graph.nodes.length ? (text ? <Blank title={t('图谱中未找到“{query}”', { query })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
+          : <Blank title={t('暂无此类')} action={<Button size="small" onClick={() => setShow('all')}>{t('显示全部')}</Button>} />)
+        : <div className="jx-memGraphStage"><ConceptGraph ref={graphRef} data={graph} selectedSlug={selected || undefined} showEdgeLabels onSelectNode={select} onClearSelect={clear} /></div>}
+    </Page>
+    {selected && related.length > 0 && <aside className="jx-memGraphSide" aria-label={selected}>
+      <header><h2>{selected}</h2><IconButton label={t('关闭')} icon={<X />} onClick={clear} /></header>
+      <p>{t('关联 {n} 项', { n: stats.get(selected)?.neighbours || 0 })}</p>
+      <dl>{related.map((r, index) => {
+        const other = r.source === selected ? r.target : r.source;
+        return <div key={index}><dt title={r.source + ' ' + r.relationship + ' ' + r.target}>{r.relationship}</dt>
+          <dd><Button type="link" size="small" onClick={() => setSelected(other)}>{other}</Button></dd></div>;
+      })}</dl>
+    </aside>}
+  </div>;
 }
-
-export default MemoryGraphView;

@@ -1,67 +1,47 @@
-import { CheckOutlined } from '@ant-design/icons';
-import { Button, Modal, message } from 'antd';
 import { useState } from 'react';
-import { useAuthStore } from '../../stores/authStore';
-import { useSidebarLayoutStore } from '../../stores/sidebarLayoutStore';
+import { Button } from 'antd';
 import { t } from '../../i18n';
+import { useAuthStore } from '../../stores/authStore';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
-import { applySidebarLayout, sidebarLayoutText } from '../../utils/sidebarLayout';
-import '../../styles/sidebar-layout-setting.css';
+import { useSidebarLayoutStore } from '../../stores/sidebarLayoutStore';
+import { applySidebarLayout, type SidebarLayout } from '../../utils/sidebarLayout';
+import { PreviewChoices, type PreviewChoice } from './PreviewChoices';
 
+/** 侧边栏排布：选了另一种才出现一行确认，确认后刷新页面或重启客户端。 */
 export function SidebarLayoutSetting() {
   const applied = useSidebarLayoutStore(s => s.layout);
   const userId = useAuthStore(s => s.authUser?.user_id);
-  const [selected, setSelected] = useState(applied);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [applying, setApplying] = useState(false);
   const isDesktop = useDeploymentModeStore(s => s.isDesktop);
-  const [messageApi, holder] = message.useMessage();
-  const choices = (['classic', 'modern'] as const).map(value => ({ value, ...sidebarLayoutText(value) }));
+  const [selected, setSelected] = useState(applied);
+  const [state, setState] = useState<'idle' | 'applying' | 'failed'>('idle');
+  const choices: PreviewChoice<SidebarLayout>[] = [
+    { value: 'classic', label: t('经典'), preview: <span className="jx-previewPane jx-previewPane--page">
+      <span className="jx-previewNav jx-previewNav--wide"><i /><i /><i /><i /><i /><i /></span><span className="jx-previewBody"><i /><i /></span></span> },
+    { value: 'modern', label: t('现代'), preview: <span className="jx-previewPane jx-previewPane--page">
+      <span className="jx-previewRail"><i /><i /><i /><i /></span><span className="jx-previewNav"><i /><i /><i /></span>
+      <span className="jx-previewBody"><i /><i /></span></span> },
+  ];
+  const apply = async () => {
+    if (!userId) return;
+    setState('applying');
+    try {
+      await applySidebarLayout(userId, selected);
+    } catch {
+      setState('failed');
+    }
+  };
+  const consequence = isDesktop
+    ? (selected === 'classic' ? t('将重启客户端并切换为经典侧边栏，本机运行的任务会中断') : t('将重启客户端并切换为现代侧边栏，本机运行的任务会中断'))
+    : (selected === 'classic' ? t('将刷新页面并切换为经典侧边栏，未保存的编辑会丢失') : t('将刷新页面并切换为现代侧边栏，未保存的编辑会丢失'));
   return <>
-    {holder}
-    <div className="jx-settings-card"><div className="jx-layoutSetting">
-    <div className="jx-settings-rowLeft">
-      <span className="jx-settings-rowLabel">{t('侧边栏排布')}</span>
-      <span className="jx-settings-rowDesc">{t('选择排布后点击应用，确认后生效。')}</span>
-    </div>
-    <fieldset className="jx-layoutChoices">
-      <legend className="jx-layoutLegend">{t('侧边栏排布')}</legend>
-      {choices.map(choice => <label key={choice.value} className={`jx-layoutChoice${selected === choice.value ? ' selected' : ''}`}>
-        <input type="radio" name="sidebar-layout" value={choice.value} checked={selected === choice.value}
-          onChange={() => setSelected(choice.value)} disabled={applying} />
-        <span className={`jx-layoutPreview jx-layoutPreview--${choice.value}`} aria-hidden="true">
-          {choice.value === 'modern' && <span className="jx-layoutPreviewRail"><i /><i /><i /><i /></span>}
-          <span className="jx-layoutPreviewSidebar"><b /><i /><i /><i /><i /><i /><i /></span>
-          <span className="jx-layoutPreviewContent"><i /><i /><b /></span>
-          {selected === choice.value && <span className="jx-layoutCheck"><CheckOutlined /></span>}
-        </span>
-        <span className="jx-layoutChoiceName">{choice.label}</span>
-        <span className="jx-layoutChoiceDesc">{choice.description}</span>
-      </label>)}
-    </fieldset>
-    </div></div>
-    <div className="jx-layoutActions">
-      <span className="jx-settings-rowDesc">{isDesktop ? t('应用后将重启客户端，所有窗口都会关闭。') : t('应用后将刷新当前页面。')}</span>
-      <Button type="primary" disabled={selected === applied || applying} onClick={() => setConfirmOpen(true)}>{t('应用')}</Button>
-    </div>
-    <Modal open={confirmOpen} title={isDesktop ? t('重启客户端并应用排布？') : t('刷新页面并应用排布？')}
-      okText={isDesktop ? t('应用并重启') : t('应用并刷新')} cancelText={t('取消')}
-      confirmLoading={applying} closable={!applying} mask={{ closable: !applying }}
-      onCancel={() => { if (!applying) setConfirmOpen(false); }}
-      onOk={async () => {
-        if (!userId) return;
-        setApplying(true);
-        try {
-          await applySidebarLayout(userId, selected);
-          if (isDesktop) setConfirmOpen(false);
-        } catch {
-          messageApi.error(t('无法保存排布，请检查网络后重试。'));
-        } finally {
-          setApplying(false);
-        }
-      }}>
-      <p>{isDesktop ? t('客户端将关闭所有窗口并重新打开。请先保存尚未完成的编辑。') : t('当前页面将重新加载。请先保存尚未完成的编辑。')}</p>
-      <p>{isDesktop && t('重启会中断正在本机运行的任务。')}{t('取消将保留当前排布。')}</p>
-    </Modal>
+    <PreviewChoices name="sidebar-layout" legend={t('侧边栏排布')} value={selected} choices={choices} disabled={state === 'applying'}
+      onChange={value => { setSelected(value); setState('idle'); }} />
+    {selected !== applied && <div className="jx-setInline" role="status">
+      {state === 'failed'
+        ? <><span className="jx-setError">{t('侧边栏设置保存失败，请检查网络')}</span><Button size="small" onClick={() => void apply()}>{t('重试')}</Button></>
+        : <><span>{consequence}</span>
+          <Button type="primary" size="small" loading={state === 'applying'} onClick={() => void apply()}>{isDesktop ? t('重启') : t('刷新')}</Button>
+          <Button type="text" size="small" disabled={state === 'applying'} onClick={() => setSelected(applied)}>{t('取消')}</Button></>}
+    </div>}
   </>;
 }

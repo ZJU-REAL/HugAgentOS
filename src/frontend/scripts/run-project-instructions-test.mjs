@@ -12,10 +12,10 @@ globalThis.window = {location: {pathname: '/', origin: 'http://localhost'}, loca
 globalThis.projectTestApi = {};
 const apiNames = ['createProject', 'deleteProject', 'listProjects',
   'removeProjectFile', 'toggleProjectFavorite', 'updateProject', 'uploadProjectFile'];
-const outfile = resolve('node_modules/.tmp/test-project-instructions.mjs');
+const outdir = resolve('node_modules/.tmp/project-instructions');
 await build({
   entryPoints: ['scripts/test-project-instructions.ts'], bundle: true, platform: 'node',
-  format: 'esm', outfile, define: { 'import.meta.env': '{}' },
+  format: 'esm', outdir, splitting: true, outExtension: { '.js': '.mjs' }, loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' }, define: { 'import.meta.env': '{}' },
   plugins: [{
     name: 'project-browser-boundaries',
     setup(build) {
@@ -29,14 +29,14 @@ await build({
              export const listProjectChats=(...a)=>globalThis.projectTestApi.chats(...a);
              export const listProjectFiles=(...a)=>globalThis.projectTestApi.files(...a);
              ${apiNames.map(n => `export const ${n}=()=>{throw new Error('Unexpected API call: ${n}');};`).join('\n')}`
-          : args.path === '../routing/navigation' ? 'export const navigateTo=()=>{}; export const pathForPanel=()=>"/projects/p1";'
+          : args.path === '../routing/navigation' ? 'export const navigateTo=()=>{}; export const pathForPanel=()=>"/projects/p1"; export const setProjectOpener=()=>{};'
           : args.path === '../editionApi' ? 'export const listMyTeamsForProjects=async()=>[];'
           : args.path === '../storage' ? 'export const registerUnboundProject=()=>{};'
-          : args.path === './chatStore' ? `export { useChatStore, isAddressableChat, isLocalDraftChat } from ${JSON.stringify(resolve('src/stores/chatStore.ts'))};`
+          : args.path === './chatStore' ? `export { useChatStore, isAddressableChat, isLocalDraftChat, withoutChatUrlSync } from ${JSON.stringify(resolve('src/stores/chatStore.ts'))};`
           : 'export const t=(value)=>value;',
         loader: 'js', resolveDir: process.cwd(),
       }));
     },
   }],
 });
-await import(pathToFileURL(outfile).href);
+await import(pathToFileURL(resolve(outdir, 'test-project-instructions.mjs')).href);

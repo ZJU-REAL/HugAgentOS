@@ -38,7 +38,7 @@ export interface PageConfig {
       subtitle: string;
     };
     /**
-     * Unified branding and per-page labels for the admin platform (content management /admin, system config /config, API docs /api-docs).
+     * Unified branding and per-page labels for the admin platform (console /config, API docs /api-docs).
      * product_name determines the header branding and browser tab title for the three backend pages; the three *_label values are each tab's name.
      * Replaces the old admin_header (which now serves only as a historical fallback, see mergePageConfig).
      */
@@ -101,12 +101,12 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
     login_background_url: '/home/mock-sso-bg-original.png',
     page_title: 'HugAgentOS',
     hero_title: '你好，我是 HugAgentOS',
-    hero_subtitle: '今天想从哪里开始？',
+    hero_subtitle: '',
     disclaimer: '本平台生成内容由AI大模型生成，不构成任何建议；涉及业务决策请以权威信息为准。',
   },
   homepage: {
-    show_logo: true,
-    logo_url: '/icon.png',
+    show_logo: false,
+    logo_url: '',
     show_suggestions: true,
     suggested_questions: [
       '分析新能源汽车产业链的关键环节与代表企业',
@@ -176,7 +176,6 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
     dialog_logout_confirm_title: '确认退出登录？',
     dialog_logout_confirm_content: '退出登录不会丢失任何数据，重新登录后可继续使用。',
     dialog_logout_confirm_ok: '退出登录',
-    recommend_banner_text: '',
   },
   auth: {
     allow_register: true,
@@ -313,4 +312,13 @@ function normalizeLayoutKeys(value: unknown, fallback: string[]): string[] {
     out.push(k);
   }
   return out;
+}
+
+/** The robot mark older releases saved as the home logo; the redesigned home page leaves it out. */
+const RETIRED_LOGO = '/icon.png';
+
+/** What the home page shows above the composer: the optional logo and the title set in 界面内容 → 页面 → 首页. */
+export function homeHero({ branding, homepage }: Pick<PageConfig, 'branding' | 'homepage'>) {
+  const logo = homepage.show_logo && homepage.logo_url !== RETIRED_LOGO ? homepage.logo_url : '';
+  return { logo, title: branding.hero_title || '' };
 }

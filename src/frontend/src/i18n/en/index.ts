@@ -28,7 +28,26 @@ import { COMPONENTS_MISC_DICT } from './componentsMisc';
 import { COMPONENTS_REFACTOR_DICT } from './componentsRefactor';
 import { FORM_LAYOUT_DICT } from './formLayout';
 
+import { UI_COMMON_DICT } from './uiCommon';
+import { UI_FRAME_DICT } from './uiFrame';
+import { UI_CHAT_DICT } from './uiChat';
+import { UI_CANVAS_DICT } from './uiCanvas';
+import { UI_PERSONAL_DICT } from './uiPersonal';
+import { UI_WORK_DICT } from './uiWork';
+import { UI_SPACE_DICT } from './uiSpace';
+import { UI_ABILITY_DICT } from './uiAbility';
+import { UI_SETTINGS_DICT } from './uiSettings';
+
 export const EN_DICT: Record<string, string> = {
+  ...UI_COMMON_DICT,
+  ...UI_FRAME_DICT,
+  ...UI_CHAT_DICT,
+  ...UI_CANVAS_DICT,
+  ...UI_PERSONAL_DICT,
+  ...UI_WORK_DICT,
+  ...UI_SPACE_DICT,
+  ...UI_ABILITY_DICT,
+  ...UI_SETTINGS_DICT,
   ...PERSONAL_AGENT_DICT,
   ...WORKBENCH_DICT,
   ...WORKBENCH_AUTH_DICT,

@@ -2,7 +2,8 @@ import type { ChatItem, PanelKey } from '../../types';
 export interface SidebarProps {
   onNewChat: () => void;
   onNewProjectChat: (projectId: string, projectName: string) => void;
-  onDeleteChat: (id: string) => void;
+  /** Rejects when the conversation could not be deleted; the row offers a retry. */
+  onDeleteChat: (id: string) => Promise<void>;
   onTogglePinned: (id: string) => void;
   onToggleFavorite: (id: string) => void;
   onStartRename: (item: ChatItem) => void;

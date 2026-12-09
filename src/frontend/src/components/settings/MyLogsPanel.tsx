@@ -1,514 +1,134 @@
-import { formatDateTime } from '../../utils/date';
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Button,
-  Card,
-  Descriptions,
-  Drawer,
-  Segmented,
-  Space,
-  Table,
-  Tabs,
-  Tag,
-  Timeline,
-  Typography,
-  message,
-} from 'antd';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Segmented, Select, Table, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
-  getMySkillLog,
-  getMySkillLogs,
-  getMySubagentLog,
-  getMySubagentLogs,
-  getMyToolLog,
-  getMyToolLogs,
-  getMyUsage,
-  getMyUsageSummary,
-  type MyLogPage,
-  type MySkillLogItem,
-  type MySubagentLogDetail,
-  type MySubagentLogItem,
-  type MyToolLogItem,
-  type MyUsageItem,
-  type MyUsageSummaryItem,
+  getMySkillLog, getMySkillLogs, getMySubagentLog, getMySubagentLogs, getMyToolLog, getMyToolLogs, getMyUsage, getMyUsageSummary,
+  type MyLogPage, type MySkillLogItem, type MySubagentLogItem, type MyToolLogItem, type MyUsageItem, type MyUsageSummaryItem,
 } from '../../api';
 import { t } from '../../i18n';
-
-const { Paragraph, Text } = Typography;
+import { formatListTime } from '../../utils/listTime';
+import { Blank, BrandLogo, Page, modelBrand } from '../ui';
+import { LogDetail, type LogDetailData } from './LogDetail';
+import { durationText, invocationText, isFailure, sourceText, statusText } from './logText';
 
 type LogKind = 'tools' | 'skills' | 'subagents' | 'usage';
-type DetailKind = Exclude<LogKind, 'usage'>;
-type LogRow = MyToolLogItem | MySkillLogItem | MySubagentLogItem | MyUsageItem;
-type LogDetail =
-  | { kind: 'tools'; data: MyToolLogItem }
-  | { kind: 'skills'; data: MySkillLogItem }
-  | { kind: 'subagents'; data: MySubagentLogDetail };
+type CallLog = MyToolLogItem | MySkillLogItem | MySubagentLogItem;
+type LogRow = CallLog | MyUsageItem;
 
 const PAGE_SIZE = 20;
-const STATUS_COLORS: Record<string, string> = {
-  running: 'processing',
-  success: 'success',
-  failed: 'error',
-  timeout: 'warning',
-  cancelled: 'default',
+const LISTS: Record<LogKind, (query: Parameters<typeof getMyToolLogs>[0]) => Promise<MyLogPage<LogRow>>> = {
+  tools: getMyToolLogs, skills: getMySkillLogs, subagents: getMySubagentLogs, usage: getMyUsage,
 };
-const SOURCE_COLORS: Record<string, string> = {
-  main_agent: 'blue',
-  subagent: 'purple',
-  skill: 'cyan',
-  automation: 'gold',
-};
-const INVOCATION_COLORS: Record<string, string> = {
-  view: 'blue',
-  run_script: 'green',
-  auto_load: 'geekblue',
-};
+const place = (row: LogRow) => row.origin === 'local' ? t('本机') : t('云端');
+const isCall = (row: LogRow): row is CallLog => 'id' in row;
+const numeric = { align: 'right' as const };
+const tokens = (value: number) => value.toLocaleString();
 
-function fmtTime(value?: string | null): string {
-  if (!value) return '—';
-  return formatDateTime(value, value);
+function callColumns(kind: Exclude<LogKind, 'usage'>): ColumnsType<LogRow> {
+  const call = (render: (row: CallLog) => ReactNode) => (_: unknown, row: LogRow) => isCall(row) ? render(row) : null;
+  const name = (row: CallLog) => 'tool_name' in row ? row.tool_display_name || row.tool_name : 'skill_id' in row ? row.skill_name || row.skill_id : row.subagent_name;
+  const extra: Record<typeof kind, ColumnsType<LogRow>> = {
+    tools: [{ title: t('来源'), width: 140, render: call(row => [sourceText('source' in row ? row.source : ''), place(row)].filter(Boolean).join(t('，'))) }],
+    skills: [{ title: t('方式'), width: 110, render: call(row => 'invocation_type' in row && invocationText(row.invocation_type)) },
+      { title: t('运行端'), width: 80, render: call(place) }],
+    subagents: [{ title: t('运行端'), width: 80, render: call(place) }],
+  };
+  return [
+    { title: { tools: t('工具'), skills: t('技能'), subagents: t('智能体') }[kind], width: 150, ellipsis: true, render: call(name) },
+    { title: t('对话'), dataIndex: 'session_title', ellipsis: true },
+    ...extra[kind],
+    { title: t('状态'), width: 72, render: call(row => row.status === 'success' ? null : <span className={isFailure(row.status) ? 'jx-setError' : ''}>{statusText(row.status)}</span>) },
+    { title: t('用时'), width: 92, ...numeric, render: call(row => durationText(row.duration_ms)) },
+    { title: t('时间'), width: 80, ...numeric, render: call(row => formatListTime(row.created_at)) },
+  ];
 }
 
-function statusTag(status: string) {
-  return <Tag color={STATUS_COLORS[status] || 'default'}>{status}</Tag>;
+const usageColumns: ColumnsType<LogRow> = [
+  { title: t('对话'), dataIndex: 'session_title', ellipsis: true },
+  { title: t('模型'), dataIndex: 'model', width: 150, ellipsis: true },
+  { title: t('输入'), dataIndex: 'prompt_tokens', width: 88, ...numeric, render: tokens },
+  { title: t('输出'), dataIndex: 'completion_tokens', width: 88, ...numeric, render: tokens },
+  { title: t('合计 Token'), dataIndex: 'total_tokens', width: 110, ...numeric, render: tokens },
+  { title: t('时间'), dataIndex: 'created_at', width: 80, ...numeric, render: (value: string) => formatListTime(value) },
+];
+
+function UsageBars({ items }: { items: MyUsageSummaryItem[] }) {
+  const max = Math.max(1, ...items.map(item => item.total_tokens));
+  return <ul className="jx-usageBars">{items.map(item => <li key={`${item.origin}-${item.group_key}`}>
+    <BrandLogo name={modelBrand(item.group_key)} />
+    <span title={item.group_key}>{item.group_key}{item.origin === 'local' && `${t('，')}${t('本机')}`}</span>
+    <i><b style={{ width: `${item.total_tokens / max * 100}%` }} /></i>
+    <span>{tokens(item.total_tokens)}</span><small>{t('{n} 次', { n: tokens(item.total_requests) })}</small>
+  </li>)}</ul>;
 }
 
-function duration(value?: number | null): string {
-  return value != null ? `${value} ms` : '—';
-}
-
-function jsonText(value: unknown): string {
-  if (value == null) return '—';
-  try {
-    return JSON.stringify(value, null, 2) ?? '—';
-  } catch {
-    return String(value);
-  }
-}
-
-function DetailCard({ title, value, maxHeight = 300 }: {
-  title: string;
-  value: unknown;
-  maxHeight?: number;
-}) {
-  return (
-    <Card size="small" title={title}>
-      <pre style={{ maxHeight, overflow: 'auto', margin: 0, whiteSpace: 'pre-wrap' }}>
-        {typeof value === 'string' ? value || '—' : jsonText(value)}
-      </pre>
-    </Card>
-  );
-}
-
-/** Current-user-only log browser. Detail endpoints repeat the backend ownership check. */
+/** 社区版的「我的日志」：只有自己的调用记录，点一行在右侧看详情。 */
 export function MyLogsPanel() {
   const [kind, setKind] = useState<LogKind>('tools');
-  const [rows, setRows] = useState<LogRow[]>([]);
-  const [summary, setSummary] = useState<MyUsageSummaryItem[]>([]);
   const [page, setPage] = useState(1);
+  const [failedOnly, setFailedOnly] = useState(false);
+  const [days, setDays] = useState(7);
+  const [rows, setRows] = useState<LogRow[]>([]);
   const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState<MyUsageSummaryItem[]>([]);
   const [loading, setLoading] = useState(false);
-  const [detailKind, setDetailKind] = useState<DetailKind | null>(null);
-  const [detail, setDetail] = useState<LogDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [openId, setOpenId] = useState('');
+  const [detail, setDetail] = useState<LogDetailData | null>(null);
 
-  const reload = useCallback(async (targetKind: LogKind, targetPage: number) => {
+  const load = useCallback(async () => {
     setLoading(true);
+    const usage = kind === 'usage';
+    const dateFrom = usage && days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
     try {
-      let response: MyLogPage<LogRow>;
-      if (targetKind === 'tools') {
-        response = await getMyToolLogs({ page: targetPage, pageSize: PAGE_SIZE });
-      } else if (targetKind === 'skills') {
-        response = await getMySkillLogs({ page: targetPage, pageSize: PAGE_SIZE });
-      } else if (targetKind === 'subagents') {
-        response = await getMySubagentLogs({ page: targetPage, pageSize: PAGE_SIZE });
-      } else {
-        const [usage, usageSummary] = await Promise.all([
-          getMyUsage({ page: targetPage, pageSize: PAGE_SIZE }),
-          getMyUsageSummary('model'),
-        ]);
-        setSummary(usageSummary);
-        response = usage;
-      }
+      const [response, nextSummary] = await Promise.all([
+        LISTS[kind]({ page, pageSize: PAGE_SIZE, dateFrom, status: failedOnly && !usage ? 'failed' : undefined }),
+        usage ? getMyUsageSummary('model', dateFrom) : [],
+      ]);
       setRows(response.items);
       setTotal(response.pagination.total_items);
-    } catch (error) {
-      message.error(t('加载日志失败：{msg}', { msg: (error as Error).message }));
+      setSummary(nextSummary);
+      setFailed(false);
+    } catch {
+      setFailed(true);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [days, failedOnly, kind, page]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => { void reload(kind, page); }, [kind, page, reload]);
-
-  const openDetail = async (targetKind: DetailKind, logId: string, origin?: 'cloud' | 'local') => {
-    setDetailKind(targetKind);
+  const close = () => { setOpenId(''); setDetail(null); };
+  const open = async (row: LogRow) => {
+    if (!isCall(row) || kind === 'usage') return;
+    setOpenId(row.id);
     setDetail(null);
-    setDetailLoading(true);
     try {
-      if (targetKind === 'tools') {
-        setDetail({ kind: targetKind, data: await getMyToolLog(logId, origin) });
-      } else if (targetKind === 'skills') {
-        setDetail({ kind: targetKind, data: await getMySkillLog(logId, origin) });
-      } else {
-        setDetail({ kind: targetKind, data: await getMySubagentLog(logId, origin) });
-      }
+      if (kind === 'tools') setDetail({ kind, data: await getMyToolLog(row.id, row.origin) });
+      else if (kind === 'skills') setDetail({ kind, data: await getMySkillLog(row.id, row.origin) });
+      else setDetail({ kind, data: await getMySubagentLog(row.id, row.origin) });
     } catch (error) {
       message.error(t('加载日志详情失败：{msg}', { msg: (error as Error).message }));
-      setDetailKind(null);
-    } finally {
-      setDetailLoading(false);
+      close();
     }
   };
 
-  const commonColumns: ColumnsType<LogRow> = [
-    {
-      title: t('时间'), dataIndex: 'created_at', width: 165,
-      render: (value: string | null) => <Text style={{ fontSize: 12 }}>{fmtTime(value)}</Text>,
-    },
-    {
-      // 混合架构：该条记录产生于云端还是本机执行面（桌面双模式合并视图）
-      title: t('运行端'), dataIndex: 'origin', width: 78,
-      render: (value: string | undefined) =>
-        value === 'local' ? <Tag color="green">{t('本机')}</Tag> : <Tag color="blue">{t('云端')}</Tag>,
-    },
-    {
-      title: t('会话'), dataIndex: 'session_title', ellipsis: true,
-      render: (value: string | null) => value || '—',
-    },
-  ];
-
-  const detailAction = (targetKind: DetailKind) => ({
-    title: t('操作'),
-    key: 'action',
-    width: 72,
-    fixed: 'right' as const,
-    render: (_value: unknown, record: LogRow) => (
-      'id' in record && (
-        <Button
-          type="link"
-          size="small"
-          onClick={() => void openDetail(targetKind, record.id, (record as { origin?: 'cloud' | 'local' }).origin)}
-        >
-          {t('详情')}
-        </Button>
-      )
-    ),
-  });
-
-  const columnsByKind: Record<LogKind, ColumnsType<LogRow>> = {
-    tools: [
-      ...commonColumns,
-      {
-        title: t('工具'), dataIndex: 'tool_name',
-        render: (value: string, record: LogRow) => (
-          'tool_display_name' in record ? record.tool_display_name || value : value
-        ),
-      },
-      { title: t('来源'), dataIndex: 'source', width: 100 },
-      { title: t('耗时'), dataIndex: 'duration_ms', width: 90, render: duration },
-      { title: t('状态'), dataIndex: 'status', width: 90, render: statusTag },
-      detailAction('tools'),
-    ],
-    skills: [
-      ...commonColumns,
-      {
-        title: t('技能'), dataIndex: 'skill_name',
-        render: (value: string | null, record: LogRow) => (
-          value || ('skill_id' in record ? record.skill_id : '—')
-        ),
-      },
-      {
-        title: t('调用类型'), dataIndex: 'invocation_type', width: 110,
-        render: (value: string | null) => value || '—',
-      },
-      { title: t('耗时'), dataIndex: 'duration_ms', width: 90, render: duration },
-      { title: t('状态'), dataIndex: 'status', width: 90, render: statusTag },
-      detailAction('skills'),
-    ],
-    subagents: [
-      ...commonColumns,
-      { title: t('智能体'), dataIndex: 'subagent_name' },
-      { title: t('耗时'), dataIndex: 'duration_ms', width: 90, render: duration },
-      { title: t('状态'), dataIndex: 'status', width: 90, render: statusTag },
-      detailAction('subagents'),
-    ],
-    usage: [
-      ...commonColumns,
-      { title: t('模型'), dataIndex: 'model', render: (value: string | null) => value || '—' },
-      { title: t('输入 Token'), dataIndex: 'prompt_tokens', width: 110 },
-      { title: t('输出 Token'), dataIndex: 'completion_tokens', width: 110 },
-      { title: t('合计'), dataIndex: 'total_tokens', width: 90 },
-    ],
-  };
-
-  const renderToolDetail = (item: MyToolLogItem) => (
-    <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-      <Descriptions size="small" column={2} bordered>
-        <Descriptions.Item label={t('工具名')}>{item.tool_name}</Descriptions.Item>
-        <Descriptions.Item label="MCP Server">{item.mcp_server || '—'}</Descriptions.Item>
-        <Descriptions.Item label={t('状态')}>{statusTag(item.status)}</Descriptions.Item>
-        <Descriptions.Item label={t('耗时')}>{duration(item.duration_ms)}</Descriptions.Item>
-        <Descriptions.Item label={t('来源')}>
-          <Tag color={SOURCE_COLORS[item.source] || 'default'}>{item.source}</Tag>
-        </Descriptions.Item>
-        <Descriptions.Item label={t('调用时间')}>{fmtTime(item.created_at)}</Descriptions.Item>
-        <Descriptions.Item label={t('会话')}>{item.session_title || '—'}</Descriptions.Item>
-        <Descriptions.Item label="Sandbox">{item.sandbox_id || '—'}</Descriptions.Item>
-        <Descriptions.Item label="trace_id" span={2}>
-          <Text code copyable>{item.trace_id || '—'}</Text>
-        </Descriptions.Item>
-        {item.error_message && (
-          <Descriptions.Item label={t('错误信息')} span={2}>
-            <Text type="danger">{item.error_message}</Text>
-          </Descriptions.Item>
-        )}
-      </Descriptions>
-      <DetailCard title={t('入参')} value={item.tool_args} />
-      <DetailCard
-        title={`${t('输出')}${item.result_truncated ? ` (${t('已截断')})` : ''}`}
-        value={item.tool_result}
-        maxHeight={400}
-      />
-    </Space>
-  );
-
-  const renderSkillDetail = (item: MySkillLogItem) => (
-    <Tabs items={[
-      {
-        key: 'overview',
-        label: t('概览'),
-        children: (
-          <Descriptions size="small" column={2} bordered>
-            <Descriptions.Item label={t('技能 ID')}>{item.skill_id}</Descriptions.Item>
-            <Descriptions.Item label={t('技能名')}>{item.skill_name || '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('版本')}>{item.skill_version || '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('来源')}>{item.skill_source || '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('调用方式')}>
-              <Tag color={INVOCATION_COLORS[item.invocation_type || ''] || 'default'}>
-                {item.invocation_type || '—'}
-              </Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label={t('状态')}>{statusTag(item.status)}</Descriptions.Item>
-            <Descriptions.Item label={t('脚本')}>{item.script_name || '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('语言')}>{item.script_language || '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('耗时')}>{duration(item.duration_ms)}</Descriptions.Item>
-            <Descriptions.Item label={t('退出码')}>{item.exit_code ?? '—'}</Descriptions.Item>
-            <Descriptions.Item label={t('会话')}>{item.session_title || '—'}</Descriptions.Item>
-            <Descriptions.Item label="trace_id">
-              <Text code copyable>{item.trace_id || '—'}</Text>
-            </Descriptions.Item>
-            {item.error_message && (
-              <Descriptions.Item label={t('错误')} span={2}>
-                <Text type="danger">{item.error_message}</Text>
-              </Descriptions.Item>
-            )}
-          </Descriptions>
-        ),
-      },
-      {
-        key: 'io',
-        label: t('入参 / 输出'),
-        children: (
-          <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-            <DetailCard title="script_args" value={item.script_args} maxHeight={200} />
-            {item.script_stdin && <DetailCard title="stdin" value={item.script_stdin} />}
-            <DetailCard
-              title={`stdout${item.output_truncated ? ` (${t('已截断')})` : ''}`}
-              value={item.script_stdout}
-            />
-            <DetailCard title="stderr" value={item.script_stderr} maxHeight={200} />
-          </Space>
-        ),
-      },
-    ]} />
-  );
-
-  const renderSubagentDetail = (item: MySubagentLogDetail) => (
-    <Tabs items={[
-      {
-        key: 'overview',
-        label: t('概览'),
-        children: (
-          <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-            <Descriptions size="small" column={2} bordered>
-              <Descriptions.Item label={t('名称')}>{item.subagent_name}</Descriptions.Item>
-              <Descriptions.Item label={t('类型')}>{item.subagent_type || '—'}</Descriptions.Item>
-              <Descriptions.Item label={t('状态')}>{statusTag(item.status)}</Descriptions.Item>
-              <Descriptions.Item label={t('耗时')}>{duration(item.duration_ms)}</Descriptions.Item>
-              <Descriptions.Item label={t('模型')}>{item.model || '—'}</Descriptions.Item>
-              <Descriptions.Item label="plan_id">{item.plan_id || '—'}</Descriptions.Item>
-              <Descriptions.Item label={t('工具调用数')}>{item.tool_calls_count ?? 0}</Descriptions.Item>
-              <Descriptions.Item label={t('技能调用数')}>{item.skill_calls_count ?? 0}</Descriptions.Item>
-              <Descriptions.Item label={t('会话')}>{item.session_title || '—'}</Descriptions.Item>
-              <Descriptions.Item label="trace_id">
-                <Text code copyable>{item.trace_id || '—'}</Text>
-              </Descriptions.Item>
-              {item.token_usage && (
-                <Descriptions.Item label="Token" span={2}>
-                  prompt: {item.token_usage.prompt_tokens || 0}; completion:{' '}
-                  {item.token_usage.completion_tokens || 0}; total:{' '}
-                  {item.token_usage.total_tokens || 0}; LLM calls:{' '}
-                  {item.token_usage.llm_call_count || 0}
-                </Descriptions.Item>
-              )}
-              {item.error_message && (
-                <Descriptions.Item label={t('错误')} span={2}>
-                  <Text type="danger">{item.error_message}</Text>
-                </Descriptions.Item>
-              )}
-            </Descriptions>
-            <DetailCard title={t('输入')} value={item.input_messages} maxHeight={200} />
-            <DetailCard title={t('输出')} value={item.output_content} maxHeight={400} />
-          </Space>
-        ),
-      },
-      {
-        key: 'steps',
-        label: t('子步骤 ({n})', { n: item.child_steps.length }),
-        children: item.child_steps.length === 0 ? <Text type="secondary">—</Text> : (
-          <Timeline items={item.child_steps.map((stepItem) => ({
-            color: stepItem.status === 'success' ? 'green' : stepItem.status === 'failed' ? 'red' : 'blue',
-            children: (
-              <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-                <Text strong>
-                  {stepItem.step_index != null ? t('步骤 {n}：', { n: stepItem.step_index }) : ''}
-                  {stepItem.step_title || stepItem.subagent_name}
-                </Text>
-                <Space size={8} wrap>
-                  {statusTag(stepItem.status)}
-                  <Tag>{duration(stepItem.duration_ms)}</Tag>
-                  <Tag color="blue">{stepItem.tool_calls_count ?? 0} {t('工具')}</Tag>
-                </Space>
-                {stepItem.output_content && (
-                  <Paragraph style={{ margin: 0, whiteSpace: 'pre-wrap', color: 'var(--color-text-secondary)' }}>
-                    {stepItem.output_content.slice(0, 400)}
-                    {stepItem.output_content.length > 400 ? '…' : ''}
-                  </Paragraph>
-                )}
-              </Space>
-            ),
-          }))} />
-        ),
-      },
-      {
-        key: 'tools',
-        label: t('内部工具调用 ({n})', { n: item.tool_calls.length }),
-        children: item.tool_calls.length === 0 ? <Text type="secondary">—</Text> : (
-          <Table<MyToolLogItem>
-            size="small"
-            dataSource={item.tool_calls}
-            rowKey="id"
-            pagination={false}
-            columns={[
-              { title: t('时间'), dataIndex: 'created_at', width: 170, render: fmtTime },
-              { title: t('工具'), dataIndex: 'tool_name' },
-              { title: t('状态'), dataIndex: 'status', width: 80, render: statusTag },
-              { title: t('耗时'), dataIndex: 'duration_ms', width: 90, render: duration },
-            ]}
-            expandable={{
-              expandedRowRender: (tool) => (
-                <pre style={{ maxHeight: 220, overflow: 'auto', margin: 0, fontSize: 12 }}>
-                  {jsonText({ args: tool.tool_args, result: tool.tool_result })}
-                </pre>
-              ),
-            }}
-          />
-        ),
-      },
-      {
-        key: 'skills',
-        label: t('内部技能调用 ({n})', { n: item.skill_calls.length }),
-        children: item.skill_calls.length === 0 ? <Text type="secondary">—</Text> : (
-          <Table<MySkillLogItem>
-            size="small"
-            dataSource={item.skill_calls}
-            rowKey="id"
-            pagination={false}
-            columns={[
-              { title: t('时间'), dataIndex: 'created_at', width: 170, render: fmtTime },
-              { title: t('技能'), dataIndex: 'skill_name' },
-              { title: t('脚本'), dataIndex: 'script_name' },
-              { title: t('方式'), dataIndex: 'invocation_type', width: 100 },
-              { title: t('状态'), dataIndex: 'status', width: 80, render: statusTag },
-            ]}
-          />
-        ),
-      },
-    ]} />
-  );
-
-  const drawerTitle = detail
-    ? detail.kind === 'tools'
-      ? `${detail.data.tool_display_name || detail.data.tool_name} · ${t('调用详情')}`
-      : detail.kind === 'skills'
-        ? `${detail.data.skill_name || detail.data.skill_id} · ${t('调用详情')}`
-        : t('{name} · 详情', { name: detail.data.subagent_name })
-    : t('调用详情');
-
-  return (
-    <div className="jx-sysPanel">
-      <div className="jx-sysPanel-toolbar">
-        <Segmented
-          value={kind}
-          onChange={(value) => {
-            setKind(value as LogKind);
-            setPage(1);
-            setDetailKind(null);
-            setDetail(null);
-          }}
-          options={[
-            { value: 'tools', label: t('工具调用') },
-            { value: 'skills', label: t('技能调用') },
-            { value: 'subagents', label: t('智能体') },
-            { value: 'usage', label: t('模型用量') },
-          ]}
-        />
-      </div>
-      {kind === 'usage' && summary.length > 0 && (
-        <div className="jx-sysPanel-usageSummary">
-          {summary.map((item) => (
-            <Tag key={`${item.origin ?? 'cloud'}-${item.group_key}`} color={item.origin === 'local' ? 'green' : undefined}>
-              {item.group_key}
-              {item.origin === 'local' ? `（${t('本机')}）` : ''}: {item.total_tokens.toLocaleString()} tokens /{' '}
-              {item.total_requests} {t('次')}
-            </Tag>
-          ))}
-        </div>
-      )}
-      <Table<LogRow>
-        size="small"
-        rowKey={(record) => ('id' in record ? record.id : record.message_id)}
-        loading={loading}
-        dataSource={rows}
-        columns={columnsByKind[kind]}
-        scroll={{ x: kind === 'usage' ? 850 : 980 }}
-        pagination={{
-          current: page,
-          pageSize: PAGE_SIZE,
-          total,
-          showSizeChanger: false,
-          showTotal: (count) => t('共 {n} 条', { n: count }),
-          onChange: setPage,
-        }}
-      />
-
-      <Drawer
-        title={drawerTitle}
-        width={detailKind === 'subagents'
-          ? 'min(900px, calc(100vw - 24px))'
-          : 'min(820px, calc(100vw - 24px))'}
-        open={detailKind !== null}
-        loading={detailLoading}
-        onClose={() => {
-          setDetailKind(null);
-          setDetail(null);
-        }}
-      >
-        {detail?.kind === 'tools' && renderToolDetail(detail.data)}
-        {detail?.kind === 'skills' && renderSkillDetail(detail.data)}
-        {detail?.kind === 'subagents' && renderSubagentDetail(detail.data)}
-      </Drawer>
-    </div>
-  );
+  const tabs = <Segmented<LogKind> value={kind} onChange={value => { setKind(value); setPage(1); setRows([]); close(); }} options={[
+    { value: 'tools', label: t('工具') }, { value: 'skills', label: t('技能') }, { value: 'subagents', label: t('智能体') }, { value: 'usage', label: t('模型用量') }]} />;
+  const filter = kind === 'usage'
+    ? <Select value={days} aria-label={t('时间范围')} onChange={value => { setDays(value); setPage(1); }}
+      options={[{ value: 7, label: t('近 7 天') }, { value: 30, label: t('近 30 天') }, { value: 0, label: t('全部时间') }]} />
+    : <Segmented value={failedOnly} onChange={value => { setFailedOnly(value); setPage(1); close(); }}
+      options={[{ value: false, label: t('全部') }, { value: true, label: t('只看出错的') }]} />;
+  return <div className={`jx-logs${openId ? ' has-detail' : ''}`}>
+    <Page title={t('我的日志')} width={kind === 'usage' ? 'page' : 'full'} tabs={tabs} actions={filter}>
+      {failed && <Blank error inline title={t('日志加载失败')} onRetry={() => void load()} />}
+      {kind === 'usage' && summary.length > 0 && <UsageBars items={summary} />}
+      {!failed && <Table<LogRow> rowKey={row => isCall(row) ? row.id : row.message_id} loading={loading} dataSource={rows}
+        columns={kind === 'usage' ? usageColumns : callColumns(kind)} scroll={{ x: 620 }} locale={{ emptyText: t('暂无记录') }}
+        rowClassName={row => isCall(row) ? `jx-logRow${row.id === openId ? ' is-on' : ''}` : ''}
+        onRow={row => isCall(row) ? { tabIndex: 0, onClick: () => void open(row), onKeyDown: event => { if (event.key === 'Enter') void open(row); } } : {}}
+        pagination={{ current: page, pageSize: PAGE_SIZE, total, simple: true, hideOnSinglePage: true, showSizeChanger: false, onChange: setPage }} />}
+    </Page>
+    {openId && <LogDetail detail={detail} onClose={close} />}
+  </div>;
 }

@@ -42,9 +42,13 @@ export function AppThemeProvider({ children, forceLight = false }: AppThemeProvi
     applyThemeToDom(isDark);
   }, [isDark]);
 
-  return (
-    <ConfigProvider theme={getAppTheme(isDark, reducedMotion)} locale={getLang() === 'en' ? enUS : zhCN}>
-      {children}
+  const provide = (content: ReactNode) => (
+    <ConfigProvider theme={getAppTheme(isDark, reducedMotion)} button={{ autoInsertSpace: false }} locale={getLang() === 'en' ? enUS : zhCN}>
+      {content}
     </ConfigProvider>
   );
+  // Modal.confirm 和 message 渲染在组件树外面，主题要单独交给它们。
+  useEffect(() => ConfigProvider.config({ holderRender: provide }));
+
+  return provide(children);
 }

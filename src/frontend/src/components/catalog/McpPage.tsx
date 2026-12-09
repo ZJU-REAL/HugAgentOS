@@ -1,446 +1,122 @@
-import { AppstoreOutlined,CloudUploadOutlined,DeleteOutlined,DownOutlined,LeftOutlined,PlusOutlined,QuestionCircleOutlined,SearchOutlined } from '@ant-design/icons';
-import { Button,Dropdown,Form,Input,message,Modal,Pagination,Popconfirm,Select,Switch,Tag,Tooltip,Typography } from 'antd';
-import { motion } from 'motion/react';
-import { useCallback,useEffect,useMemo,useState } from 'react';
-import {
-deleteMyMcpServer,
-getMyMcpMarketSubmissions,
-submitMcpToMarketplace,
-withdrawMcpMarketSubmission,
-} from '../../api';
+import { useState } from 'react';
+import { Button, Dropdown, Segmented, message, type MenuProps } from 'antd';
+import { CloudUpload, Link, Plus, Power, Store, Trash2 } from 'lucide-react';
+import { deleteMyMcpServer, getMyMcpMarketSubmissions, submitMcpToMarketplace, withdrawMcpMarketSubmission } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
-import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
-import { ContinuousLoadSentinel } from '../common';
-import { useAuthStore,useCatalogStore } from '../../stores';
-import type { McpMarketSubmission } from '../../types';
+import { useAuthStore, useCatalogStore } from '../../stores';
+import type { MCPItem, McpMarketSubmission } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
-import { staggerStyle } from '../../utils/motionTokens';
-import { DRILL_IN_BACK,DRILL_IN_DETAIL } from '../../utils/motionVariants';
-import { CardTail } from '../common/CardTail';
-import { FormGrid } from '../common/FormLayout';
-import { COMPACT_MODAL_PROPS } from '../common/modalLayout';
+import { stripMarkdown } from '../../utils/markdown';
+import { confirmDanger } from '../ui';
 import { ABILITY_TAB_TITLE } from './abilityTabs';
-import { DeviceCapabilityBadge } from './DeviceCapabilityBadge';
+import { CapabilityChanges } from './CapabilityChanges';
+import { CapabilityComposer } from './CapabilityComposer';
+import { CapabilityLibrary, LibraryDetail, LibraryFacts, LibraryProse, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
+import { LibraryEmpty } from './LibraryEmpty';
+import { ListingCard } from './ListingCard';
+import { McpEditor } from './McpEditor';
 import { McpIcon } from './McpIcon';
-import { McpMarketplaceModal } from './McpMarketplaceModal';
-import { AddPrivateMcpModal } from './AddPrivateMcpModal';
-import { MarkdownHtml } from '../common/MarkdownHtml';
+import { useDeviceCapability } from './useDeviceCapability';
+import { useLibraryPage, type LibraryTab } from './useLibraryPage';
+import { useListings } from './useListings';
+import { searchGroups } from './library/selection';
+import { useMcpMarket } from './useMcpMarket';
 
-// Icons all come from the backend catalog API (admin DB custom value → DEFAULT_MCP_ICONS fallback,
-// see src/backend/api/routes/v1/admin_mcp_servers.py). Here we only show a first-letter placeholder
-// when the API provides no value.
-// Number of cards per page in the grid (2-column layout, 6 rows)
-const MCP_PAGE_SIZE = 12;
-const MCP_MARKET_CATEGORIES = ['信息检索', '数据分析', '内容创作', '办公协作', '研发工具', '业务系统', '自动化', '通用工具'];
+const NEW = '__new__';
+const MARKET_CATEGORIES = ['信息检索', '数据分析', '内容创作', '办公协作', '研发工具', '业务系统', '自动化', '通用工具'];
+const listingTarget = (listing: McpMarketSubmission) => listing.source_server_id;
 
 export function McpPage() {
-  const {
-    catalog,
-    panelEntryNonce,
-    manageQuery, setManageQuery,
-    toggleItem,
-  } = useCatalogStore();
-  const { title: mcpTitle, subtitle: mcpSubtitle } = usePanelHeader('mcp', {
-    title: t(ABILITY_TAB_TITLE.mcp),
-    subtitle: t('管理连接器服务，并查看其作用范围与可靠性影响。'),
+  const { catalog, catalogLoading, fetchCatalog, toggleItem } = useCatalogStore();
+  const { title } = usePanelHeader('mcp', { title: t(ABILITY_TAB_TITLE.mcp) });
+  const canAdd = useAuthStore(state => state.authUser?.can_add_mcp === true);
+  const canInstall = useAuthStore(state => state.authUser?.can_install_market_mcp === true);
+  const device = useDeviceCapability('mcp');
+  const { tab, setTab, query, setQuery } = useLibraryPage();
+  // 正在做的事：添加、申请上架、提交本机修改。换一项就结束
+  const [task, setTask] = useState<{ id: string; kind: 'add' | 'apply' | 'changes' } | null>(null);
+  const listings = useListings({ enabled: canAdd, load: getMyMcpMarketSubmissions, withdraw: withdrawMcpMarketSubmission, targetOf: listingTarget });
+
+  const begin = (id: string, kind: NonNullable<typeof task>['kind']) => { selection.select(id); setTask({ id, kind }); };
+  const remove = (item: MCPItem) => confirmDanger({
+    title: t('删除“{name}”？', { name: item.name }), content: t('用它的智能体就连不上了。'),
+    onOk: async () => {
+      try { await deleteMyMcpServer(item.id); selection.close(); await fetchCatalog(); }
+      catch (error) { message.error((error as Error).message || t('删除失败')); }
+    },
   });
-
-  const fetchCatalog = useCatalogStore((s) => s.fetchCatalog);
-  const canAddMcp = useAuthStore((s) => s.authUser?.can_add_mcp === true);
-  const canInstallMarketMcp = useAuthStore((s) => s.authUser?.can_install_market_mcp === true);
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [searchVisible, setSearchVisible] = useState(false);
-  const [page, setPage] = useState(1);
-  // Distinguish "user-clicked navigation" from "panel reset": only the former plays the list↔detail transition
-  const [navDir, setNavDir] = useState<'detail' | 'list' | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
-  const [marketOpen, setMarketOpen] = useState(false);
-  const [submissions, setSubmissions] = useState<McpMarketSubmission[]>([]);
-  const [applyServerId, setApplyServerId] = useState<string | null>(null);
-  const [applying, setApplying] = useState(false);
-  const [applyForm] = Form.useForm();
-
-  const reloadSubmissions = useCallback(async () => {
-    try {
-      setSubmissions(await getMyMcpMarketSubmissions());
-    } catch {
-      setSubmissions([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (canAddMcp) void reloadSubmissions();
-  }, [canAddMcp, reloadSubmissions]);
-
-  const submissionByServer = useMemo(() => {
-    const result = new Map<string, McpMarketSubmission>();
-    submissions.forEach((submission) => {
-      if (!result.has(submission.source_server_id)) result.set(submission.source_server_id, submission);
-    });
-    return result;
-  }, [submissions]);
-
-  const openApply = useCallback((serverId: string) => {
-    applyForm.resetFields();
-    applyForm.setFieldsValue({ version: '1.0.0' });
-    setApplyServerId(serverId);
-  }, [applyForm]);
-
-  const submitApply = useCallback(async () => {
-    if (!applyServerId) return;
-    const values = await applyForm.validateFields();
-    setApplying(true);
-    try {
-      await submitMcpToMarketplace({
-        source_server_id: applyServerId,
-        category: values.category,
-        version: values.version,
-        summary: values.summary || '',
-        note: values.note || '',
-        tags: values.tags || [],
-      });
-      message.success(t('MCP 上架申请已提交，等待管理员审核'));
-      setApplyServerId(null);
-      await reloadSubmissions();
-    } catch (error) {
-      message.error((error as Error).message || t('提交失败'));
-    } finally {
-      setApplying(false);
-    }
-  }, [applyForm, applyServerId, reloadSubmissions]);
-
-  const withdrawApply = useCallback(async (submissionId: string) => {
-    try {
-      await withdrawMcpMarketSubmission(submissionId);
-      message.success(t('申请已撤回'));
-      await reloadSubmissions();
-    } catch (error) {
-      message.error((error as Error).message || t('撤回失败'));
-    }
-  }, [reloadSubmissions]);
-
-  const handleDeleteMcp = useCallback(async (id: string) => {
-    try {
-      await deleteMyMcpServer(id);
-      message.success(t('已删除'));
-      await fetchCatalog();
-    } catch (e) {
-      message.error((e as Error).message || t('删除失败'));
-    }
-  }, [fetchCatalog]);
-
-  const query = manageQuery.trim().toLowerCase();
-
-  const filteredItems = useMemo(() => {
-    const arr = sortCapabilitiesByCreation(catalog.mcp);
-    return query ? arr.filter((x) => `${x.id} ${x.name} ${x.desc} ${(x.tags || []).join(' ')}`.toLowerCase().includes(query)) : arr;
-  }, [catalog.mcp, query]);
-  const totalMcpCount = catalog.mcp.length;
-
-  // 手机上没有页码条：列表从头连续增长，滚到底部再追加（见 ContinuousLoadSentinel）。
-  const isMobile = useIsMobileViewport();
-  const pagedItems = useMemo(
-    () => filteredItems.slice(isMobile ? 0 : (page - 1) * MCP_PAGE_SIZE, page * MCP_PAGE_SIZE),
-    [filteredItems, page, isMobile],
-  );
-
-  // Return to the first page when the keyword changes
-  useEffect(() => { setPage(1); }, [query]);
-
-  // Pull back to the first page when data changes push the page number out of bounds
-  useEffect(() => {
-    const maxPage = Math.max(1, Math.ceil(filteredItems.length / MCP_PAGE_SIZE));
-    if (page > maxPage) setPage(1);
-  }, [filteredItems.length, page]);
-
-  const selectedItem = useMemo(() => {
-    if (!selectedId) return null;
-    return catalog.mcp.find((x) => x.id === selectedId) || null;
-  }, [selectedId, catalog.mcp]);
-
-  const toggleEnabled = (id: string, enabled: boolean) => {
-    void toggleItem('mcp', id, enabled);
+  const toggle = (item: MCPItem) => void toggleItem('mcp', item.id, !item.enabled).catch((error: Error) => message.error(error.message || t('操作失败')));
+  const menuOf = (item: MCPItem): MenuProps['items'] => {
+    const mine = item.owner === 'self';
+    return [
+      device(item.id).installId && { key: 'changes', icon: <CloudUpload />, label: t('提交到云端'), onClick: () => begin(item.id, 'changes') },
+      mine && !item.marketplace_installed && listings.menuItem(item.id, item.name, () => begin(item.id, 'apply')),
+      { key: 'power', icon: <Power />, label: item.enabled ? t('停用') : t('启用'), onClick: () => toggle(item) },
+      ...(mine ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => remove(item) }] : []),
+    ].filter(Boolean) as MenuProps['items'];
+  };
+  const rowOf = (item: MCPItem): LibraryRow => {
+    const { note, installId } = device(item.id);
+    return {
+      id: item.id, name: item.name, icon: <McpIcon id={item.id} icon={item.icon} name={item.name} />, menu: menuOf(item), note: item.superseded_by_system ? t('系统已提供') : note, ...listings.rowState(item.id),
+      action: installId ? <Button size="small" onClick={() => begin(item.id, 'changes')}>{t('提交')}</Button> : undefined,
+    };
   };
 
-  const openDetail = useCallback((id: string) => {
-    setNavDir('detail');
-    setSelectedId(id);
-  }, []);
+  const items = sortCapabilitiesByCreation(catalog.mcp);
+  const needle = query.trim().toLowerCase();
+  const matched = items.filter(item => !needle || `${item.id} ${item.name} ${item.desc} ${(item.tags || []).join(' ')}`.toLowerCase().includes(needle));
+  const rejected = (item: MCPItem) => listings.of(item.id)?.status === 'rejected';
+  const on = matched.filter(item => item.enabled && !rejected(item));
+  const groups: LibraryGroup[] = [
+    { key: 'todo', title: t('待处理'), rows: matched.filter(rejected).map(rowOf) },
+    { key: 'mine', title: t('我的'), rows: [...(task?.id === NEW ? [{ id: NEW, name: t('新连接器'), icon: <McpIcon id={NEW} />, note: t('保存失败') }] : []), ...on.filter(item => item.owner === 'self').map(rowOf)] },
+    { key: 'company', title: t('公司'), rows: on.filter(item => item.owner !== 'self').map(rowOf) },
+    { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(item => !item.enabled && !rejected(item)).map(rowOf) },
+  ];
 
-  const closeDetail = useCallback(() => {
-    setNavDir('list');
-    setSelectedId(null);
-  }, []);
+  const market = useMcpMarket({
+    active: canInstall && (tab === 'market' || !!needle), canInstall, onInstalled: () => void fetchCatalog(),
+    open: entry => {
+      const installed = items.find(item => item.name === entry.display_name);
+      return installed && (() => { setTab('installed'); setQuery(''); selection.select(installed.id); });
+    },
+  });
+  const { groups: marketGroups, filter } = useMarketGroups(market, query);
+  const inMarket = tab === 'market';
+  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
+  const selection = useLibrarySelection(shown);
+  if (task && task.id !== selection.id) setTask(null);
+  const selected = items.find(item => item.id === selection.id);
+  const doing = task && task.id === selection.id ? task.kind : undefined;
+  const listing = selected && listings.of(selected.id);
 
+  const add = () => { setTab('installed'); setQuery(''); begin(NEW, 'add'); };
+  const addMenu: MenuProps['items'] = [
+    ...(canAdd ? [{ key: 'url', icon: <Link />, label: t('通过地址添加'), onClick: add }] : []),
+    ...(canInstall ? [{ key: 'market', icon: <Store />, label: t('从市场安装'), onClick: () => setTab('market') }] : []),
+  ];
 
-  // ── Detail View ──────────────────────────────────────────────
-  if (selectedItem) {
-    const version = selectedItem.version || '';
-    // ``detail`` is the user-facing user_intro markdown (managed via admin DB
-    // + configs/user_intros.py defaults). No frontmatter; render as-is.
-    const markdownBody = selectedItem.detail || '';
-
-    return (
-      <motion.div
-        key="detail"
-        className="jx-mcp-detailPage"
-        {...(navDir === 'detail' ? DRILL_IN_DETAIL : { initial: false })}
-      >
-        {/* Sticky header: back + icon + name + tag + toggle */}
-        <div className="jx-mcp-stickyHeader">
-          <button className="jx-mcp-backBtn jx-mcp-backBtn--inline" onClick={closeDetail}>
-            <LeftOutlined style={{ fontSize: 14 }} />
-          </button>
-          <McpIcon id={selectedItem.id} icon={selectedItem.icon} />
-          <span className="jx-mcp-detailName">{selectedItem.name}</span>
-          {version && <span className="jx-mcp-version" style={{ marginLeft: 4 }}>v{version}</span>}
-          <div style={{ flex: 1 }} />
-          <span className="jx-mcp-enableLabel">{t('启用')}</span>
-          <Switch
-            checked={!!selectedItem.enabled}
-            onChange={(v) => toggleEnabled(selectedItem.id, v)}
-          />
-        </div>
-
-        {/* Scrollable body */}
-        <div className="jx-mcp-stickyBody">
-          {/* User intro body — single source of truth, managed via admin */}
-          <div className="jx-mcp-detailBody">
-            {markdownBody ? (
-              <MarkdownHtml className="jx-md jx-mcp-detailMarkdown" markdown={markdownBody} />
-            ) : (
-              <Typography.Text type="secondary">{t('暂无介绍')}</Typography.Text>
-            )}
-          </div>
-        </div>
-      </motion.div>
-    );
-  }
-
-  // ── List View ────────────────────────────────────────────────
-  return (
-    <motion.div
-      key="list"
-      className="jx-mcp-page"
-      {...(navDir === 'list' ? DRILL_IN_BACK : { initial: false })}
-    >
-      {/* Header */}
-      <div className="jx-mcp-header">
-        <div>
-          <h2 className="jx-mcp-title">
-            {mcpTitle}
-            <span className="jx-sectionTitleCount">{t('（共 {n} 项）', { n: totalMcpCount })}</span>
-          </h2>
-          {mcpSubtitle ? <p className="jx-mcp-subtitle">{mcpSubtitle}</p> : null}
-        </div>
-        <div className="jx-mcp-headerRight">
-          {searchVisible ? (
-            <Input
-              allowClear
-              placeholder={t('搜索工具关键词')}
-              className="jx-mcp-searchInput"
-              value={manageQuery}
-              onChange={(e) => setManageQuery(e.target.value)}
-              prefix={<SearchOutlined style={{ color: '#B3B3B3' }} />}
-              autoFocus
-              onBlur={() => { if (!manageQuery) setSearchVisible(false); }}
-            />
-          ) : (
-            <div className="jx-mcp-searchBox" onClick={() => setSearchVisible(true)}>
-              <SearchOutlined style={{ color: '#B3B3B3', fontSize: 14 }} />
-              <span className="jx-mcp-searchPlaceholder">{t('搜索工具关键词')}</span>
-            </div>
-          )}
-          {(canAddMcp || canInstallMarketMcp) && (
-            <Dropdown
-              menu={{
-                items: [
-                  canInstallMarketMcp ? { key: 'market', icon: <AppstoreOutlined />, label: t('MCP 市场'), onClick: () => setMarketOpen(true) } : null,
-                  canAddMcp ? { key: 'private', icon: <PlusOutlined />, label: t('连接私有 MCP'), onClick: () => setAddOpen(true) } : null,
-                ],
-              }}
-            >
-              <Button type="primary" icon={<PlusOutlined />} style={{ marginLeft: 8 }}>
-                {t('添加连接器')} <DownOutlined />
-              </Button>
-            </Dropdown>
-          )}
-        </div>
-      </div>
-
-      {/* Card grid — 2 columns (container key controls stagger replay: replay on entering the panel / paging, no replay on optimistic toggle updates) */}
-      <div
-        className="jx-mcp-grid jx-anim-stagger"
-        style={{ '--stagger-step': '30ms' } as React.CSSProperties}
-        key={`mcp-${panelEntryNonce}-${isMobile ? 0 : page}`}
-      >
-        {pagedItems.map((item, idx) => (
-          <div
-            key={item.id}
-            className="jx-mcp-card jx-card-lift"
-            style={staggerStyle(idx)}
-            onClick={() => openDetail(item.id)}
-          >
-            <div className="jx-mcp-cardTop">
-              <McpIcon id={item.id} icon={item.icon} />
-              <div className="jx-mcp-cardNameGroup">
-                <span className="jx-mcp-cardName">{item.name}</span>
-                <DeviceCapabilityBadge kind="mcp" runtimeName={item.id} />
-                {item.owner === 'self' && (
-                  <Tag style={{ background: 'var(--color-primary-light)', color: 'var(--color-primary)', border: 'none' }}>{t('我的')}</Tag>
-                )}
-                {item.superseded_by_system && (
-                  <Tooltip title={t('系统已统一安装该 MCP，对话中使用系统版本；可删除这个个人安装')}>
-                    <Tag>{t('已由系统提供')}</Tag>
-                  </Tooltip>
-                )}
-                {item.owner === 'self' && (() => {
-                  const submission = submissionByServer.get(item.id);
-                  if (!submission) return null;
-                  if (submission.status === 'pending') return <Tag color="gold">{t('上架审核中')}</Tag>;
-                  if (submission.status === 'approved') return <Tag color="green">{t('已上架市场')}</Tag>;
-                  return (
-                    <Tooltip title={submission.review_note || t('申请被驳回，可修改后重新申请')}>
-                      <Tag color="red">{t('上架被驳回')}</Tag>
-                    </Tooltip>
-                  );
-                })()}
-              </div>
-              <CardTail
-                checked={!!item.enabled}
-                onChange={(v) => toggleEnabled(item.id, v)}
-                actions={item.owner === 'self' && (
-                  <>
-                    {(() => {
-                      if (item.marketplace_installed) return null;
-                      const submission = submissionByServer.get(item.id);
-                      if (submission?.status === 'pending') {
-                        return (
-                          <Popconfirm
-                            title={t('撤回 MCP 上架申请？')}
-                            onConfirm={() => void withdrawApply(submission.submission_id)}
-                            okText={t('撤回')}
-                            cancelText={t('取消')}
-                          >
-                            <Button type="text" size="small" icon={<CloudUploadOutlined />} />
-                          </Popconfirm>
-                        );
-                      }
-                      if (submission?.status === 'approved') {
-                        return <Button type="text" size="small" disabled icon={<CloudUploadOutlined />} />;
-                      }
-                      return (
-                        <Button
-                          type="text"
-                          size="small"
-                          title={t('申请上架 MCP 市场')}
-                          icon={<CloudUploadOutlined />}
-                          onClick={() => openApply(item.id)}
-                        />
-                      );
-                    })()}
-                    <Popconfirm
-                      title={t('删除这个私有 MCP？')}
-                      okText={t('删除')}
-                      cancelText={t('取消')}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => handleDeleteMcp(item.id)}
-                    >
-                      <Button
-                        type="text"
-                        size="small"
-                        danger
-                        icon={<DeleteOutlined />}
-                      />
-                    </Popconfirm>
-                  </>
-                )}
-              />
-            </div>
-            <div className="jx-mcp-cardDesc">{item.desc}</div>
-          </div>
-        ))}
-      </div>
-
-      {filteredItems.length === 0 && (
-        <div className="jx-anim-fadeIn" style={{ padding: '40px 0', textAlign: 'center' }}>
-          <Typography.Text type="secondary">{t('没有匹配的工具')}</Typography.Text>
-        </div>
-      )}
-
-      {isMobile ? (
-        <ContinuousLoadSentinel hasMore={page * MCP_PAGE_SIZE < filteredItems.length} count={pagedItems.length} onMore={() => setPage((current) => current + 1)} />
-      ) : filteredItems.length > MCP_PAGE_SIZE && (
-        <div className="jx-mcp-pagination">
-          <Pagination
-            current={page}
-            pageSize={MCP_PAGE_SIZE}
-            total={filteredItems.length}
-            onChange={setPage}
-            showSizeChanger={false}
-            size="small"
-          />
-        </div>
-      )}
-
-      <McpMarketplaceModal
-        open={marketOpen}
-        canInstall={canInstallMarketMcp}
-        onClose={() => setMarketOpen(false)}
-        onInstalled={() => { void fetchCatalog(); }}
-      />
-
-      <Modal
-        title={t('申请上架 MCP 市场')}
-        open={!!applyServerId}
-        onCancel={() => setApplyServerId(null)}
-        onOk={() => void submitApply()}
-        okText={t('提交申请')}
-        cancelText={t('取消')}
-        confirmLoading={applying}
-        width={640}
-        destroyOnHidden
-        {...COMPACT_MODAL_PROPS}
-      >
-        <Typography.Paragraph type="secondary" className="jx-addMcp-intro">
-          {t('上架快照不含你的凭据，审核通过后其他用户须各自填写凭据或完成授权。')}
-          <Tooltip title={t('系统会重新连接服务并保存不含凭据的工具快照，你的令牌和 OAuth 授权不会进入市场。管理员审核通过后，其他用户安装时须填写自己的凭据或各自完成 OAuth 授权；远程工具发生变化会暂停安装并触发复审。')}>
-            <QuestionCircleOutlined className="jx-addMcp-introHelp" aria-label={t('说明')} />
-          </Tooltip>
-        </Typography.Paragraph>
-        {applyServerId && submissionByServer.get(applyServerId)?.status === 'rejected' && (
-          <Typography.Paragraph type="danger" style={{ fontSize: 12 }}>
-            {t('上次申请被驳回：{reason}', { reason: submissionByServer.get(applyServerId)?.review_note || t('未填写原因') })}
-          </Typography.Paragraph>
-        )}
-        <Form form={applyForm} layout="vertical" initialValues={{ version: '1.0.0' }}>
-          <FormGrid>
-            <Form.Item name="category" label={t('上架分类')} rules={[{ required: true, message: t('请选择上架分类') }]}>
-              <Select options={MCP_MARKET_CATEGORIES.map((value) => ({ value, label: t(value) }))} />
-            </Form.Item>
-            <Form.Item name="version" label={t('版本号')} rules={[{ required: true, message: t('请输入版本号') }]}>
-              <Input placeholder="1.0.0" maxLength={50} />
-            </Form.Item>
-            <Form.Item name="summary" label={t('市场展示摘要（可选）')} className="jx-formGrid-full">
-              <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={2000} />
-            </Form.Item>
-            <Form.Item name="tags" label={t('标签（可选）')} className="jx-formGrid-full">
-              <Select mode="tags" tokenSeparators={[',', '，']} maxCount={20} />
-            </Form.Item>
-            <Form.Item name="note" label={t('给管理员的备注（可选）')} className="jx-formGrid-full">
-              <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} maxLength={2000} />
-            </Form.Item>
-          </FormGrid>
-        </Form>
-      </Modal>
-
-      <AddPrivateMcpModal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onAdded={() => fetchCatalog()}
-      />
-    </motion.div>
-  );
+  return <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : catalogLoading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
+    search={{ value: query, onChange: setQuery }}
+    tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
+    filter={inMarket && filter}
+    actions={addMenu.length > 0 && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />}>{t('添加')}</Button></Dropdown>}
+    empty={<LibraryEmpty query={query} title={t('暂无连接器')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canAdd ? add : undefined} createText={t('通过地址添加')} />}>
+    {selection.id === NEW ? <McpEditor onClose={() => { setTask(null); selection.close(); }} onAdded={id => { setTask(null); void fetchCatalog().then(() => { if (id) selection.select(id); else selection.close(); }); }} />
+      : inMarket || !selected ? selection.id && market.detail(selection.id.replace(/^market:/, ''))
+        : doing === 'changes' ? <CapabilityChanges key={selected.id} name={selected.name} installId={device(selected.id).installId ?? ''} onClose={() => setTask(null)} />
+          : <LibraryDetail key={selected.id} icon={<McpIcon id={selected.id} icon={selected.icon} name={selected.name} size={24} />} title={selected.name} menu={menuOf(selected)}
+            footer={selected.enabled && <CapabilityComposer key={selected.id} placeholder={t('输入问题，使用“{name}”', { name: selected.name })} use={{ activeConnector: { id: selected.id, name: selected.name } }} />}>
+            {doing === 'apply' ? <ListingCard versioned title={t('上架后全公司都能装，不带你的密钥')} categories={MARKET_CATEGORIES} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={() => setTask(null)}
+              onSubmit={async values => { await submitMcpToMarketplace({ source_server_id: selected.id, ...values }); await listings.reload(); }} />
+              : listings.rejection(selected.id, undefined, () => begin(selected.id, 'apply'))}
+            {selected.superseded_by_system && <div>{t('系统已经提供了它，对话里用的是系统的。你自己装的这份可以删掉。')}</div>}
+            {selected.detail ? <LibraryProse markdown={selected.detail} /> : <div>{stripMarkdown(selected.desc)}</div>}
+            <LibraryFacts items={[
+              { label: t('标签'), value: selected.tags?.join(t('、')) }, { label: t('来源'), value: device(selected.id).source }, { label: t('版本'), value: selected.version && `v${selected.version.replace(/^v/i, '')}` },
+            ]} />
+          </LibraryDetail>}
+  </CapabilityLibrary>;
 }

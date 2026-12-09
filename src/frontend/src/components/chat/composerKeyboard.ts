@@ -16,7 +16,7 @@ export function createComposerKeyHandler(
   } = state;
   const {
     slashVisible, slashEntries, sIdx, slashKeyDown, mentionVisible, mentionCandidates,
-    mIdx, mentionScreen, backToMentionRoot, setMentionVisible, mentionKeyDown,
+    mIdx, setMentionVisible, mentionKeyDown,
   } = suggestions;
   const {
     composingRef, onSlashEntrySelect, onMentionCandidateSelect, editorRef, syncText, sendFromComposer,
@@ -52,11 +52,9 @@ export function createComposerKeyHandler(
       if (selected) onMentionCandidateSelect(selected);
       return;
     }
-    // In the agent second level, Escape goes back once; at the root it closes the launcher.
     if (mentionVisible && e.key === 'Escape') {
       e.preventDefault();
-      if (mentionScreen === 'agents') backToMentionRoot();
-      else setMentionVisible(false);
+      setMentionVisible(false);
       return;
     }
     // @ launcher: ArrowUp/Down

@@ -84,7 +84,7 @@ try {
  });
  await page.goto(origin + '/');
  const local = page.locator('#local');
- await local.getByRole('button',{name:'使用 Editor 打开',exact:true}).waitFor();
+ await local.getByRole('button',{name:'打开文件',exact:true}).waitFor(); // the default app is only looked up with the menu
  assert.equal(await local.getByRole('link').count(),0);
  assert.equal((await page.locator('#cloud').getByRole('link',{name:'下载 云端周报.pdf'}).innerText()).trim(),'下载');
  const colors = async () => local.locator('.hg-delivery-file').evaluate(element => ({

@@ -1,4 +1,5 @@
 import { StreamDisconnectedError } from './chatStream/transport';
+import { recordTurnFailure } from './turnFailure';
 import { chatDraftKey, readComposer } from '../stores/composerStore';
 import { prepareChatAttachments, type ChatAttachment } from '../utils/chatAttachments';
 import { message } from 'antd';
@@ -41,7 +42,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
   }
 
 
-  async function send({ chatId, directMessage, invocationOverride }: SendTarget) {
+  async function send({ chatId, directMessage, retryOf, invocationOverride = retryOf?.unsent?.invocation }: SendTarget) {
     const state = useChatStore.getState();
     const { addSendingChatId, removeSendingChatId, updateStore, addBackendSessionId, addLoadedMsgId } = state;
     const targetChat = state.store.chats[chatId];
@@ -59,7 +60,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
     // A queued replay owns its captured message, not the next turn currently being edited.
     const usesDraft = invocationOverride === undefined;
     const quotedFollowUp = usesDraft ? draft.quotedFollowUp : invocationOverride?.quote ?? null;
-    const referencedChats = usesDraft ? draft.referencedChats : [];
+    const referencedChats = usesDraft ? draft.referencedChats : retryOf?.referencedChats ?? [];
     const uploadedFiles = usesDraft ? draft.uploadedFiles : [];
     const importedSpaceFiles = usesDraft ? draft.importedSpaceFiles : [];
     const { catalog } = useCatalogStore.getState();
@@ -102,7 +103,7 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
     const effectiveProjectId = useChatStore.getState().store.chats[chatId]?.projectId;
     let attachments: ChatAttachment[];
     try {
-      attachments = await prepareChatAttachments(
+      attachments = retryOf?.unsent?.attachments ?? await prepareChatAttachments(
         uploadedFiles, draft.uploads, importedSpaceFiles, ctx.effectiveApiUrl, chatId, effectiveProjectId,
       );
     } catch (error) {
@@ -114,10 +115,8 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       { ...draft, activeCommand: directMessage ? null : draft.activeCommand },
       directMessage ? ['invocation', 'attachments', 'references'] : undefined,
     );
-    // After sending a message, auto-collapse the "prompt hub" sidebar
-    if (isCurrent && useUIStore.getState().promptHubOpen) {
-      useUIStore.getState().setPromptHubOpen(false);
-    }
+
+    if (retryOf) useChatStore.getState().truncateMessagesFrom(chatId, retryOf);
 
     const userMsg: ChatMessage = {
       role: 'user',
@@ -351,12 +350,10 @@ export function createStreamSend(ctx: Pick<StreamingContext, 'abortControllersRe
       }
       if (e instanceof StreamDisconnectedError) {
         message.info(t('连接已中断，任务状态尚未同步'));
-      } else if (!(e instanceof Error && e.name === 'AbortError')) {
-        // Failed to fetch / TypeError usually means the backend is down / the SSE stream broke —
-        // give one more hint than the generic error so the user knows it was an interruption, not a real failure.
-        const raw = e instanceof Error ? e.message : String(e);
-        const isNetworkError = /Failed to fetch|NetworkError|ERR_CONNECTION/i.test(raw);
-        message.error(isNetworkError ? t('与服务端连接中断，请重新发送') : t('发送失败：{msg}', { msg: raw }));
+      } else {
+        recordTurnFailure(streamChatId, e, {
+          attachments, invocation: { ...currentInvocation, ...(quotedFollowUp ? { quote: quotedFollowUp } : {}) },
+        });
       }
     } finally {
       ctx.abortControllersRef.current.delete(streamChatId);

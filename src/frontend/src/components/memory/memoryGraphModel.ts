@@ -1,68 +1,39 @@
 import type { MemoryGraphRelation, WikiGraphData } from '../../types';
-import { roleOf, type MemoryEntityRole } from './memoryGraphTheme';
 
 /**
- * 把 L3 的关系三元组摊成一张图：实体去重成点，关系原样成边。
- *
- * 单独成文件而不是写在组件的 useMemo 里，是为了能脱离浏览器直接验——见
- * scripts/test-memory-graph.ts。
+ * 把关系三元组摊成一张图：实体去重成点，关系原样成边。
+ * 单独成文件是为了能脱离浏览器直接验，见 scripts/test-memory-graph.ts。
  */
+
+/** 实体在关系里担任的角色，由关系本身算出来：既发出又承接的是枢纽，只发出的是主体，只承接的是关联对象。 */
+export type MemoryEntityRole = 'hub' | 'subject' | 'object';
 
 interface MemoryEntityStat {
   name: string;
   role: MemoryEntityRole;
-  /** 相异邻居数：决定节点大小，也决定图上画不画「还有邻居没显示」的虚线环。
-   *  用相异邻居而不是关系条数——同两个实体之间有多条关系时，按条数会让节点凭空
-   *  多出一圈「还有邻居」的暗示。 */
+  /** 相异邻居数，决定点的大小；同两个实体之间有多条关系只算一个邻居。 */
   neighbours: number;
 }
 
-export function buildEntityStats(
-  relations: MemoryGraphRelation[],
-): Map<string, MemoryEntityStat> {
-  const outgoing = new Map<string, number>();
-  const incoming = new Map<string, number>();
+export function buildEntityStats(relations: MemoryGraphRelation[]): Map<string, MemoryEntityStat> {
+  const outgoing = new Set(relations.map(r => r.source));
+  const incoming = new Set(relations.map(r => r.target));
   const neighbours = new Map<string, Set<string>>();
-  const link = (a: string, b: string) => {
-    if (!neighbours.has(a)) neighbours.set(a, new Set());
-    neighbours.get(a)!.add(b);
-  };
-  for (const r of relations) {
-    outgoing.set(r.source, (outgoing.get(r.source) || 0) + 1);
-    incoming.set(r.target, (incoming.get(r.target) || 0) + 1);
-    link(r.source, r.target);
-    link(r.target, r.source);
-  }
-  const stats = new Map<string, MemoryEntityStat>();
-  for (const [name, linked] of neighbours) {
-    stats.set(name, {
-      name,
-      role: roleOf(outgoing.get(name) || 0, incoming.get(name) || 0),
-      neighbours: linked.size,
-    });
-  }
-  return stats;
+  const link = (a: string, b: string) => neighbours.set(a, (neighbours.get(a) || new Set()).add(b));
+  for (const r of relations) { link(r.source, r.target); link(r.target, r.source); }
+  return new Map([...neighbours].map(([name, linked]) => [name, {
+    name,
+    role: outgoing.has(name) && incoming.has(name) ? 'hub' : outgoing.has(name) ? 'subject' : 'object',
+    neighbours: linked.size,
+  }]));
 }
 
-/** 按图例隐藏的角色过滤后成图；两端有一端被隐藏的关系整条不画 */
-export function buildGraphData(
-  stats: Map<string, MemoryEntityStat>,
-  relations: MemoryGraphRelation[],
-  hiddenRoles: Set<string>,
-): WikiGraphData {
-  const nodes = Array.from(stats.values())
-    .filter((e) => !hiddenRoles.has(e.role))
-    .map((e) => ({
-      slug: e.name,
-      title: e.name,
-      page_type: e.role,
-      link_count: e.neighbours,
-    }));
-  const keep = new Set(nodes.map((n) => n.slug));
+/** 成图。给了角色就只留下和这类实体有关的关系，两端都画出来。 */
+export function buildGraphData(stats: Map<string, MemoryEntityStat>, relations: MemoryGraphRelation[], role?: MemoryEntityRole): WikiGraphData {
+  const kept = role ? relations.filter(r => stats.get(r.source)?.role === role || stats.get(r.target)?.role === role) : relations;
+  const names = new Set(kept.flatMap(r => [r.source, r.target]));
   return {
-    nodes,
-    edges: relations
-      .filter((r) => keep.has(r.source) && keep.has(r.target))
-      .map((r) => ({ source: r.source, target: r.target, label: r.relationship })),
+    nodes: [...names].map(name => ({ slug: name, title: name, page_type: stats.get(name)?.role || 'object', link_count: stats.get(name)?.neighbours || 0 })),
+    edges: kept.map(r => ({ source: r.source, target: r.target, label: r.relationship })),
   };
 }

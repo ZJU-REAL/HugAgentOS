@@ -13,6 +13,10 @@ from features.marketplace import mcp_state
 from features.marketplace import mcp_validation
 from features.marketplace import mcp_versions
 
+# Dropped from ``list_market_items(summary=True)``; ``summary`` duplicates ``description``.
+_DETAIL_ONLY_FIELDS = ("tools", "summary", "tool_hash", "url_origin", "supports_admin_credentials", "curated", "deletable", "created_at")
+
+
 def installed_slug_set(db: Session, owner_user_id: Optional[str]) -> set[str]:
     query = db.query(McpMarketInstallation.slug).filter(
         McpMarketInstallation.status.in_(["active", "suspended"])
@@ -95,23 +99,42 @@ def list_market_items(
     owner_user_id: Optional[str],
     viewer_user_id: Optional[str],
     include_disabled: bool = False,
+    summary: bool = False,
 ) -> Dict[str, Any]:
+    """List market items. ``summary`` drops the fields only the detail view shows
+    (tool schemas and the long introduction) to keep the list payload small."""
     query = db.query(McpMarketItem).filter(McpMarketItem.deleted_at.is_(None))
     if not include_disabled:
         query = query.filter(McpMarketItem.status == "active")
     rows = query.order_by(McpMarketItem.updated_at.desc(), McpMarketItem.slug).all()
     installed = installed_slug_set(db, owner_user_id)
     system_provided = mcp_copies.system_server_ids(db)
+    # One query for every latest version instead of one per item
+    version_ids = [row.latest_version_id for row in rows if row.latest_version_id]
+    versions = {
+        v.version_id: v
+        for v in (
+            db.query(McpMarketVersion).filter(McpMarketVersion.version_id.in_(version_ids)).all()
+            if version_ids
+            else []
+        )
+    }
     items = [
         item_dict(
             db,
             row,
-            mcp_versions.version_for_item(db, row),
+            versions.get(row.latest_version_id) or mcp_versions.version_for_item(db, row),
             installed=row.slug in installed,
             system_provided=row.slug in system_provided,
         )
         for row in rows
     ]
+    if summary:
+        for item in items:
+            # The detail endpoint returns these; the list and install flow do not read them.
+            for key in _DETAIL_ONLY_FIELDS:
+                item.pop(key, None)
+            item["user_intro"] = ""
     items = ml.annotate_and_filter(
         db,
         ml.KIND_MCP,

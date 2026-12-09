@@ -1,55 +1,46 @@
-import {getLang} from '../i18n';
-import {useEffect,useState} from 'react';
-import {Alert,Button,Checkbox,Space,Spin} from 'antd';
-import {readPluginUpgrade,decidePluginUpgrade,type PluginUpgrade} from './pluginUpgradeApi';
-const messages = {"Upgrade status could not be loaded.": "无法读取升级状态。", "Upgrade decision failed. Reload the status and try again.": "升级操作失败。请刷新状态后重试。", "Loading upgrade status": "正在读取升级状态", "Retry": "重试", "Upgrade declined; the previous version remains installed.": "已拒绝升级；继续保留旧版本。", "Plugin upgrade approval": "插件升级审批", "Plugin upgrade needs approval": "插件升级需要审批", "The previous version and its enablement choices remain active until you approve.": "批准前继续使用旧版本，并保留原有启停选择。", "Start with fresh state in the new version.": "新版本使用全新状态。", "Approve upgrade": "批准升级", "Keep previous version": "保留旧版本"};
-const label=(value:keyof typeof messages)=>getLang()==='en'?value:messages[value];
-export function PluginUpgradeCard({installId,token,onChanged}:{
- installId:string;token?:string;onChanged?:()=>void|Promise<void>;
-}) {
- const [value,setValue]=useState<PluginUpgrade|null>(null);
- const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
- const [error,setError]=useState(''),[reset,setReset]=useState(false),[reload,setReload]=useState(0);
- useEffect(()=>{
-  const controller=new AbortController();
-  setLoading(true);setError('');setReset(false);setValue(null);
-  readPluginUpgrade(installId,token,controller.signal).then(data=>{
-   if(!controller.signal.aborted)setValue(data);
-  }).catch(()=>{
-   if(!controller.signal.aborted)setError(label('Upgrade status could not be loaded.'));
-  }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-  return ()=>controller.abort();
- },[installId,token,reload]);
- async function decide(decision:'approve'|'reject') {
-  if(!value||busy)return;
-  setBusy(true);setError('');
-  try {
-   await decidePluginUpgrade(value,decision,reset,token);
-   await onChanged?.();
-   setReload(v=>v+1);
-  } catch {setError(label('Upgrade decision failed. Reload the status and try again.'));}
-  finally {setBusy(false);}
- }
- if(loading)return <Spin aria-label={label('Loading upgrade status')} size="small"/>;
- if(error)return <Alert type="error" showIcon message={error}
-  action={<Button onClick={()=>setReload(v=>v+1)} disabled={busy}>{label('Retry')}</Button>}/>;
- if(!value||value.status==='current')return null;
- if(value.status==='rejected')return <Alert type="info" message={label('Upgrade declined; the previous version remains installed.')}/>;
- return <section aria-label={label('Plugin upgrade approval')} style={{margin:'12px 0'}}>
-  <Alert type="warning" showIcon message={label('Plugin upgrade needs approval')}
-   description={label('The previous version and its enablement choices remain active until you approve.')}/>
-  {value.addedPermissions.length>0&&<ul>{value.addedPermissions.map(p=><li key={p}>{p}</li>)}</ul>}
-  {value.stateSchemaChanges.length>0&&<div>
-   <ul>{value.stateSchemaChanges.map(s=><li key={s.applicationId}>
-    {s.applicationId}: {s.previous} &rarr; {s.next}</li>)}</ul>
-   <Checkbox checked={reset} onChange={e=>setReset(e.target.checked)}>
-    {label('Start with fresh state in the new version.')}
-   </Checkbox>
-  </div>}
-  <Space style={{marginTop:8}}>
-   <Button type="primary" loading={busy}
-    disabled={value.stateSchemaChanges.length>0&&!reset} onClick={()=>void decide('approve')}>{label('Approve upgrade')}</Button>
-   <Button disabled={busy} onClick={()=>void decide('reject')}>{label('Keep previous version')}</Button>
-  </Space>
- </section>;
+import { useEffect, useState } from 'react';
+import { Button, Checkbox } from 'antd';
+import { AskCard } from '../components/ui';
+import { t } from '../i18n';
+import { decidePluginUpgrade, readPluginUpgrade, type PluginUpgrade } from './pluginUpgradeApi';
+
+interface PluginUpgradeCardProps { installId: string; token?: string; onChanged?: () => void | Promise<void> }
+
+/** 插件有新版本、而且要更多权限或改了数据格式时，由用户决定升不升。批准前一直用旧版本。
+ *  读不到升级状态时什么都不显示：没有待决定的新版本，就不打扰用户。 */
+export function PluginUpgradeCard({ installId, token, onChanged }: PluginUpgradeCardProps) {
+  const [value, setValue] = useState<PluginUpgrade | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [reset, setReset] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    setReset(false);
+    setValue(null);
+    readPluginUpgrade(installId, token, controller.signal)
+      .then(next => { if (!controller.signal.aborted) setValue(next); })
+      .catch(() => { /* 读不到就当没有新版本 */ })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [installId, token, attempt]);
+  const decide = async (decision: 'approve' | 'reject') => {
+    if (!value || busy) return;
+    setBusy(true);
+    setError('');
+    try { await decidePluginUpgrade(value, decision, reset, token); await onChanged?.(); setAttempt(count => count + 1); }
+    catch { setError(decision === 'approve' ? t('升级失败') : t('保存失败')); }
+    finally { setBusy(false); }
+  };
+  if (loading) return <span hidden aria-label={t('正在读取升级状态')} />;
+  if (!value || value.status === 'current') return null;
+  if (value.status === 'rejected') return <div>{t('已保留旧版本')}</div>;
+  const changed = value.stateSchemaChanges.map(item => `${item.applicationId} ${item.previous} → ${item.next}`).join(t('、'));
+  return <AskCard title={value.addedPermissions.length ? t('新版本需新增 {n} 项权限：{names}', { n: value.addedPermissions.length, names: value.addedPermissions.join(t('、')) }) : t('有新版本')} actions={<>
+    <Button type="primary" size="small" loading={busy} disabled={!!changed && !reset} onClick={() => void decide('approve')}>{t('升级')}</Button>
+    <Button size="small" disabled={busy} onClick={() => void decide('reject')}>{t('保留旧版本')}</Button>
+  </>}>{error && <div className="jx-libError">{error}</div>}{changed && <Checkbox checked={reset} onChange={event => setReset(event.target.checked)}>{t('清空现有数据（{change}）', { change: changed })}</Checkbox>}</AskCard>;
 }

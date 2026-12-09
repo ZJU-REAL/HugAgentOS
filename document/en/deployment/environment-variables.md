@@ -52,8 +52,6 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 | `MODEL_URL` | `http://your-model-host:3001/v1` | OpenAI-compatible primary model endpoint (**required**) | CE |
 | `API_KEY` | `your-api-key` | Primary model API key (**required**) | CE |
 | `BASE_MODEL_NAME` | `deepseek-chat` | Primary chat model name (**required**) | CE |
-| `QWEN_MODEL_NAME` | `qwen3_80b` | Auxiliary model (some tools / classification) | CE |
-| `SUMMARIZE_MODEL_NAME` | `qwen3_80b` | Conversation-title summarization model | CE |
 | `ENABLE_SUMMARY` | `true` | When off, titles fall back to message truncation | CE |
 | `SUMMARY_MAX_ROUNDS` | `3` | Titles stop updating after this many rounds | CE |
 | `OPENAI_API_KEY` / `OPENAI_API_BASE` | (empty) / `https://api.openai.com/v1` | Alternate direct OpenAI configuration (passed through by compose) | CE |
@@ -70,8 +68,11 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 | `LOCAL_AUTH_ENABLED` | `true` (code default) | Local account system (sign-up / sign-in) | CE |
 | `PASSWORD_MIN_LENGTH` | `8` (code default) | Minimum local-account password length | CE |
 | `INVITE_CODE_DEFAULT_TTL_HOURS` | `168` (code default) | Default invite-code validity (hours) | EE |
-| `ADMIN_TOKEN` | (**required**) | Token for the `/admin` console and `/v1/content/*` write APIs | CE |
-| `CONFIG_TOKEN` | (**required**) | Token for the `/config` console and `/v1/config/*`, `/v1/models/*`, etc. | CE |
+| `CONFIG_TOKEN` | (**required**) | Token for the `/config` console, covering content management (`/v1/content/*` write APIs, `/v1/admin/*`) and system configuration (`/v1/config/*`, `/v1/models/*`, etc.); signed-in users with the `can_system_config` capability can also access it | CE |
+| `EMAIL_SECRET_KEY` | (empty) | Encryption key for stored credentials such as email authorization codes; required in production and must stay unchanged across upgrades; without it only a development fallback key is used | CE |
+| `PLUGIN_RESOURCE_SECRET_KEY` | (empty) | Encryption key for plugin resource credentials (such as browser sign-in state); falls back to `EMAIL_SECRET_KEY` when unset | CE |
+
+> **Upgrade note (`ADMIN_TOKEN` removed)**: `ADMIN_TOKEN` has been removed and the `/admin` console merged into `/config`. Earlier versions encrypted email authorization codes and plugin resource credentials with `ADMIN_TOKEN` when `EMAIL_SECRET_KEY` was unset. If your deployment never set `EMAIL_SECRET_KEY`, set `EMAIL_SECRET_KEY` to your former `ADMIN_TOKEN` value **before upgrading**; otherwise previously stored email connection authorization codes cannot be decrypted and users must bind them again.
 
 ### SSO single sign-on (Enterprise Edition)
 
@@ -102,7 +103,7 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 
 ### User feedback and GitHub Issues (Enterprise Edition)
 
-These variables are deployment-level fallbacks for the GitHub binding under `/admin` → Problem Review. Values saved by the console in `system_configs` take precedence. The token is only used server-side, and read APIs return a masked hint.
+These variables are deployment-level fallbacks for the GitHub binding under `/config` → Problem Review. Values saved by the console in `system_configs` take precedence. The token is only used server-side, and read APIs return a masked hint.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -133,7 +134,6 @@ These variables are deployment-level fallbacks for the GitHub binding under `/ad
 | `STORAGE_PATH` | `./storage` (fixed at `/app/storage` in containers) | Local storage root | CE |
 | `S3_BUCKET` / `S3_REGION` / `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | (empty) / `us-east-1` / … | S3 or compatible service | EE |
 | `S3_CDN_DOMAIN` | (empty) | CDN-accelerated domain | EE |
-| `S3_PRESIGNED_URL_EXPIRY` | `900` | Presigned URL lifetime (s) | EE |
 | `OSS_ENDPOINT` / `OSS_BUCKET` / `OSS_ACCESS_KEY_ID` / `OSS_ACCESS_KEY_SECRET` / `OSS_KEY_PREFIX` | (empty) | Alibaba Cloud OSS | EE |
 | `OSS_PRESIGNED_URL_EXPIRY` | `900` | OSS presigned URL lifetime (s) | EE |
 | `PROJECT_FILE_CAPACITY_BYTES` | `209715200` (200 MB) | Total upload-type file cap per project | CE |
@@ -208,7 +208,6 @@ the database has no value.
 | `SANDBOX_FILE_TRANSFER_TIMEOUT_S` | `120` | File transfer request timeout (seconds); does not limit command runtime | CE |
 | `SANDBOX_IDLE_TTL_S` | `3600` | The one sandbox lifetime parameter (s, minimum 60, shared by every provider): server-side TTL, the idle reclaim threshold and the keepalive interval are all derived from it. A session idle beyond it is snapshotted, then released, and restored from the snapshot on the next turn | CE |
 | `SANDBOX_ARTIFACT_MAX_BYTES` | `104857600` | Single switch for sandbox file size (100 MiB): fetch, auto-collected artifacts, push-in, and `/myspace` write-back share it | CE |
-| `SANDBOX_TOOLS_MAX_MEMORY` | `256` | script_runner memory cap (MB) | CE |
 | `MYSPACE_WRITE_CONFIRM` | `true` (code default) | Sandbox writes to `/myspace` require out-of-band user confirmation | CE |
 
 ### OpenSandbox (shared by CE / EE)
@@ -324,10 +323,6 @@ See the [License mechanism](../editions/license.md) for details.
 | Variable | Default | Description | Edition |
 |---|---|---|---|
 | `CORS_ORIGINS` | compose default `http://localhost:3000,http://localhost:5173` | Allowed cross-origin sources | CE |
-| `ENABLE_SECURITY_HEADERS` | (commented; recommended `true` in production) | Security response headers | CE |
-| `AUDIT_LOG_RETENTION_DAYS` / `AUDIT_LOG_EXPORT_ENABLED` | `90` / `true` (commented samples) | Audit-log retention / export | EE |
-| `ENABLE_LOG_MASKING` | (commented; recommended `true`) | Sensitive-data masking in logs | CE |
-| `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` / `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | (commented) | Alert email | CE |
 | `PROMPT_PROVIDER` / `PROMPT_DIR` / `PROMPT_INLINE_TEMPLATE` / `JX_PROMPT_CONFIG` | `filesystem` / (empty) | Prompt-source overrides (default: DB first, filesystem fallback) | CE |
 | `HOME_SUGGESTIONS_ENABLED` / `HOME_SUGGESTIONS_CRON` / `HOME_SUGGESTIONS_TZ` | `true` / `45 4 * * *` / `Asia/Shanghai` | Switch and schedule of the nightly job that generates personal homepage questions; the job does nothing while the admin switch under Homepage content is off | CE |
 | `HOME_SUGGESTIONS_MAX_USERS` | `500` | Users processed per night by that job, most recently active first | CE |

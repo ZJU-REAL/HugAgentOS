@@ -6,39 +6,15 @@
 
 .jx-hostButton { max-width: 100%; }
 
-/* ── Notice: one line of state, colour + shape ── */
-.jx-hostNotice {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
-  color: var(--color-text-secondary); font-size: .8125rem; line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.jx-hostNotice-body { min-width: 0; flex: 1 1 240px; }
+/* ── Notice: one line of text; only a failure is red ── */
+.jx-hostNotice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--color-text-secondary); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.jx-hostNotice-body { min-width: 0; }
 .jx-hostNotice-body > p { margin: 0; }
-.jx-hostNotice-body > p + p { margin-top: 4px; }
-.jx-hostNotice--inline { padding: 8px 12px; border-radius: var(--radius-xs); background: var(--color-bg-layout); }
-.jx-hostNotice--inline.jx-hostNotice--loading { padding: 0; background: none; color: var(--color-text-tertiary); }
-.jx-hostNotice--inline.jx-hostNotice--success { background: var(--color-success-light); color: var(--color-success-text); }
-.jx-hostNotice--inline.jx-hostNotice--warning { background: var(--color-warning-light); color: var(--color-warning-text); }
-.jx-hostNotice--inline.jx-hostNotice--error { background: var(--color-error-light); color: var(--color-error-text); }
-.jx-hostNotice--inline::before {
-  content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--color-fill-deep);
-}
-.jx-hostNotice--loading::before { display: none; }
-.jx-hostNotice--success::before { background: var(--color-success); }
-.jx-hostNotice--warning::before { background: var(--color-warning); }
-.jx-hostNotice--error::before { border-radius: 1px; background: var(--color-error); }
+.jx-hostNotice-body > p + p { margin-top: 4px; color: var(--color-text-tertiary); }
+.jx-hostNotice--error { color: var(--color-error-text); }
+.jx-hostNotice--page { max-width: 832px; margin: 0 auto; padding: 40px 24px; }
 
-/* page: the surface itself is the state. Centred, readable width, no card. */
-.jx-hostNotice--page {
-  flex-direction: column; justify-content: center; gap: 16px;
-  box-sizing: border-box; min-height: 240px; padding: 48px 24px;
-  text-align: center; font-size: .875rem;
-}
-.jx-hostNotice--page .jx-hostNotice-body { flex: none; max-width: 480px; }
-.jx-hostNotice--page.jx-hostNotice--error .jx-hostNotice-body > p:first-child { color: var(--color-text); font-weight: 500; }
-.jx-hostNotice--page.jx-hostNotice--loading { color: var(--color-text-tertiary); }
-.jx-hostNotice--page .jx-hostToolbar { justify-content: center; }
+.jx-hostToolbar { justify-content: center; }
 .jx-hostNotice code {
   padding: 1px 6px; border-radius: var(--radius-xs); background: var(--color-fill-hover);
   color: var(--color-text); font-family: var(--font-family-mono); font-size: .75rem;
@@ -50,7 +26,7 @@
 .jx-hostSection { display: grid; gap: 16px; min-width: 0; }
 .jx-hostSection + .jx-hostSection { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--color-border); }
 .jx-hostSection-header { display: grid; gap: 4px; }
-.jx-hostSection-title { margin: 0; color: var(--color-text); font-size: .9375rem; font-weight: 600; line-height: 1.4; }
+.jx-hostSection-title { margin: 0; color: var(--color-text); font-size: .9375rem; font-weight: 500; line-height: 1.4; }
 .jx-hostSection-description { margin: 0; color: var(--color-text-secondary); font-size: .8125rem; line-height: 1.6; }
 
 .jx-hostFieldset {
@@ -100,13 +76,8 @@
 .jx-hostStats dt { color: var(--color-text-tertiary); font-size: .75rem; }
 .jx-hostStats dd {
   margin: 4px 0 0; color: var(--color-text); font-family: var(--font-family-number);
-  font-size: 1.125rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  font-size: 1.125rem; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-
-/* ── Dialog actions (modal bodies rendered by the host) ── */
-.jx-hostDialog { display: grid; gap: 16px; }
-.jx-hostDialog > p { margin: 0; color: var(--color-text-secondary); overflow-wrap: anywhere; }
-.jx-hostDialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .jx-hostSections { display: grid; min-width: 0; }
 .jx-hostFieldGroup { display: grid; gap: 8px; min-width: 0; }

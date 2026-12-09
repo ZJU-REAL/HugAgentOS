@@ -87,3 +87,13 @@
   background:transparent;
   color:var(--color-text-tertiary);
 }
+
+/* 带输入框的浮层：说说怎么改，加几个常用动作 */
+.jx-selectionPopover{position:fixed;z-index:1100;transform:translate(-50%,-100%);}
+.jx-selectionPopover--below{transform:translate(-50%,0);}
+.jx-selectionCard{box-sizing:border-box;width:340px;max-width:calc(100vw - 32px);padding:5px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-elevated);box-shadow:var(--shadow-floating);font-size:14px;}
+.jx-selectionCard-input{box-sizing:border-box;width:100%;height:36px;padding:6px 10px 8px;border:0;outline:none;background:none;color:var(--color-text);font:inherit;}
+.jx-selectionCard-input::placeholder{color:var(--color-text-tertiary);}
+.jx-selectionCard>div{display:flex;flex-wrap:wrap;align-items:center;}
+.jx-selectionCard .ant-btn-primary{margin-left:auto;}
+::highlight(jx-selection){background-color:color-mix(in srgb,var(--color-text) 12%,transparent);}

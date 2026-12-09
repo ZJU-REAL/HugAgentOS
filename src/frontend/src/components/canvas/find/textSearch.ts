@@ -61,7 +61,7 @@ function locate(starts: number[], offset: number): number {
  * Ranges for each occurrence of `query` in the rendered text under `root`.
  * Matches may cross element boundaries (highlighted code tokens, pdf runs).
  */
-export function findTextRanges(root: Node, query: string, limit = MAX_FIND_HITS): Range[] {
+export function findTextMatches(root: Node, query: string, limit = MAX_FIND_HITS): Array<{ range: Range; text: string }> {
   if (!query) return [];
   const { nodes, starts, text } = collectText(root);
   return findOffsets(text, query, limit).map((offset) => {
@@ -71,6 +71,13 @@ export function findTextRanges(root: Node, query: string, limit = MAX_FIND_HITS)
     const range = document.createRange();
     range.setStart(nodes[first], offset - starts[first]);
     range.setEnd(nodes[last], end - starts[last]);
-    return range;
+    return { range, text: lineAt(text, offset) };
   });
+}
+
+/** The line around `offset`, starting close enough to the match that it stays in view. */
+export function lineAt(text: string, offset: number): string {
+  const start = Math.max(text.lastIndexOf('\n', offset - 1) + 1, offset - 16);
+  const end = text.indexOf('\n', offset);
+  return text.slice(start, Math.min(end < 0 ? text.length : end, start + 60)).trim();
 }

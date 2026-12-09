@@ -35,7 +35,7 @@ const RELATIONS: MemoryGraphRelation[] = [
 // ── 成图：每条关系都带上关系名 ──
 {
   const stats = buildEntityStats(RELATIONS);
-  const graph = buildGraphData(stats, RELATIONS, new Set());
+  const graph = buildGraphData(stats, RELATIONS);
   assert.equal(graph.nodes.length, 4);
   assert.equal(graph.edges.length, RELATIONS.length, '关系一条都不能丢');
   assert.ok(
@@ -51,24 +51,26 @@ const RELATIONS: MemoryGraphRelation[] = [
   assert.equal(graph.nodes.find((n) => n.slug === '张三')!.link_count, 2);
 }
 
-// ── 图例隐藏某一类：该类节点连同它的边一起消失 ──
+// ── 只看某一类：留下和它有关的关系，两端都在，没有悬空的边 ──
 {
   const stats = buildEntityStats(RELATIONS);
-  const graph = buildGraphData(stats, RELATIONS, new Set(['object']));
+  const graph = buildGraphData(stats, RELATIONS, 'hub');
+  const names = new Set(graph.nodes.map((n) => n.slug));
+  assert.deepEqual(names, new Set(['张三', '政务云迁移', '信息中心', '李四']));
   assert.ok(
-    graph.nodes.every((n) => n.slug !== '信息中心'),
-    '被隐藏角色的节点不该出现',
+    graph.edges.every((e) => e.source === '政务云迁移' || e.target === '政务云迁移'),
+    '和枢纽无关的关系不该留下',
   );
   assert.ok(
-    graph.edges.every((e) => e.source !== '信息中心' && e.target !== '信息中心'),
-    '悬空的边要一起去掉，否则力仿真会找不到端点',
+    graph.edges.every((e) => names.has(e.source) && names.has(e.target)),
+    '每条边的两端都要在图上，否则力仿真会找不到端点',
   );
-  assert.equal(graph.edges.length, 2);
+  assert.equal(graph.edges.length, 3);
 }
 
 // ── 空关系 ──
 {
-  const graph = buildGraphData(buildEntityStats([]), [], new Set());
+  const graph = buildGraphData(buildEntityStats([]), []);
   assert.equal(graph.nodes.length, 0);
   assert.equal(graph.edges.length, 0);
 }

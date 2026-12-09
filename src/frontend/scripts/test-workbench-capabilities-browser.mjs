@@ -76,8 +76,8 @@ try{
  await run('data.query',{source:'other'});assert.equal(await result(),'data_source_denied');
  await run('file.pick',{});
  await page.getByRole('dialog',{name:'选择供插件使用的文件'}).waitFor();
- assert.equal(await page.locator('option').filter({hasText:'other-private-file.txt'}).count(),0);
- await page.locator('select').selectOption(setup.fileId);await allow();
+ assert.equal(await page.getByRole('listbox').getByRole('button').filter({hasText:'other-private-file.txt'}).count(),0);
+ await page.getByRole('listbox').getByRole('button').filter({hasText:'wb09-real-file.txt'}).click();await allow();
  const picked=JSON.parse(await result());assert.equal(picked.fileId,setup.fileId);assert.equal(picked.name,'wb09-real-file.txt');
  assert.deepEqual(Object.keys(picked).sort(),['fileId','mimeType','name','size']);
  await run('file.save',{fileId:picked.fileId});

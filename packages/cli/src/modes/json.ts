@@ -1,6 +1,6 @@
 /**
  * `--output json`: every SSE event as one JSON line on stdout, unchanged, then
- * {"type":"cli_result","status":"completed|failed|cancelled","chat_id","run_id"} (DESIGN.md §8.4).
+ * {"type":"cli_result","status":"completed|failed|cancelled","chat_id","run_id"}.
  * Policy notes go to stderr so stdout stays machine-readable.
  */
 import { errorMessage } from '../engine/errors.js';

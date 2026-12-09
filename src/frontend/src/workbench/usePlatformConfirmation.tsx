@@ -29,9 +29,8 @@ export function usePlatformConfirmation(){
   // Call before awaiting so Web user activation is still available.
   try{void item.perform().then(item.resolve,item.reject);}catch(error){item.reject(error instanceof Error?error:new Error('bridge_error'));}
  };
- return {approve,dialog:pending?<Modal open title={t(pending.method==='file.pick'?'选择设备文件并上传':pending.method==='file.save'?'保存文件':'打开外部链接')} footer={null} onCancel={cancel}>
-  <div className="jx-hostDialog"><p>{pending.detail}</p><div className="jx-hostDialog-actions">
-   <HostButton onClick={cancel}>{t('取消')}</HostButton>
-   <HostButton tone="primary" onClick={allow}>{t('继续')}</HostButton>
-  </div></div></Modal>:null};
+ return {approve,dialog:pending?<Modal open title={t(pending.method==='file.pick'?'选择设备文件并上传':pending.method==='file.save'?'保存文件':'打开外部链接')} centered width={400} onCancel={cancel} footer={<>
+  <HostButton tone="text" onClick={cancel}>{t('取消')}</HostButton>
+  <HostButton tone="primary" onClick={allow}>{t('继续')}</HostButton>
+ </>}><p>{pending.detail}</p></Modal>:null};
 }

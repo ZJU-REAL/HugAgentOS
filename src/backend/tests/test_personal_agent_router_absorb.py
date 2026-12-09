@@ -1,5 +1,5 @@
 """Mid-turn absorption: input that arrives while a turn runs joins it, and the reply continues in a new segment
-after that input (ROUTER_DESIGN §4.2, §5, §10)."""
+after that input."""
 from types import SimpleNamespace
 
 import pytest

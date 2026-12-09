@@ -2,9 +2,6 @@
 export const PLUGIN_UI_DICT: Record<string, string> = {
   // ── 面板 / 容器 ──
   '插件视图': 'Plugin view',
-  '正在获取数据，完成后将在这里自动展开': 'Fetching data. The result will appear here automatically.',
-  '该插件视图已不可用（插件可能已停用或卸载）':
-    'This plugin view is no longer available (the plugin may be disabled or uninstalled)',
   '该插件声明的展示类型不受支持：{view}': 'Unsupported view type declared by the plugin: {view}',
   '在画布中查看': 'Open in canvas',
 
@@ -32,24 +29,16 @@ export const PLUGIN_UI_DICT: Record<string, string> = {
   '暂无趋势数据': 'No trend data',
   '单位：{unit}': 'Unit: {unit}',
 
-  // ── 容器 / 交互型 view ──
-  // （展开/收起下级环节、正在加载…、重新加载 等词条已在 panels.ts 中，避免重复登记；
-  //   下面三条原本只登记在 EE 字典里，但消费它们的 plugin-ui 视图是 CE/EE 共享代码，
   //   CE 派生会排除 edition-ee/ 字典 → 必须登记在共享字典中）
-  '共 {n} 条记录': '{n} records',
   '查看原文': 'View Source',
   '{n} 项': '{n} items',
-  '{title} · {n} 个节点': '{title} · {n} nodes',
   '关键指标': 'Key metrics',
-  '{name}层级结构': '{name} hierarchy',
-  '正在查询…': 'Looking up…',
   '在新窗口查看{name}详情': 'Open {name} details in a new window',
   '暂无条目': 'No entries',
   '暂无链接': 'No link',
   '暂无记录': 'No records',
   '暂无调用链': 'No trace',
   '未命名调用': 'Unnamed span',
-  '未返回可展示的层级结构': 'No displayable hierarchy was returned',
 
   // ── 文档型 view ──
   '暂无指标': 'No metrics',

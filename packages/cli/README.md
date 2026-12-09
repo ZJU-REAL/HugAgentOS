@@ -2,7 +2,7 @@
 
 HugAgentOS in your terminal. The agent, tools, sandbox, compaction, skills and memory all run in the
 HugAgentOS backend; this package is the client: a pi-style TUI, a one-shot `-p` mode, a JSONL event
-stream and a JSON-lines embedding protocol. Design: [DESIGN.md](DESIGN.md) (§8 is the contract).
+stream and a JSON-lines embedding protocol.
 
 ## Install
 

@@ -1,38 +1,42 @@
-/* Geometry adapted from DeepSeek Harness dockkit (MIT); see deepseek-sidebar-controls.txt. */
-.jx-canvasTabs.jx-canvasTabs--strip { box-sizing: border-box; height: 38px; min-height: 38px; padding: 10px 6px 0 10px; gap: 4px; align-items: center; border: 0; border-radius: 0; overflow: visible; background: var(--color-bg-container); }
-.jx-canvasTabs--strip .jx-canvasTabs-list { flex: 0 1 auto; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-.jx-canvasTabs--strip .jx-canvasTab { position: relative; display: flex; flex: 0 1 auto; width: auto; min-width: 80px; max-width: 170px; height: 28px; margin: 0; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; box-shadow: none; color: var(--color-text-secondary); font-size: 13px; cursor: pointer; user-select: none; }
-.jx-canvasTabs--strip .jx-canvasTab:hover { background: var(--color-bg-gray); }
-.jx-canvasTabs--strip .jx-canvasTab.is-active { background: transparent; color: var(--color-text); }
-/* Active pill: one shared element per pane that slides between tabs (CanvasTabBar ink). */
-.jx-canvasTabs--strip .jx-canvasTab-ink { position: absolute; inset: 0; border-radius: inherit; background: var(--color-bg-gray); pointer-events: none; }
-.jx-canvasTabs--strip .jx-canvasTab-content { position: relative; }
-.jx-canvasTabs--strip .jx-canvasTab-content { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; }
-.jx-canvasTabs--strip .jx-canvasTab-title { flex: 1 1 auto; overflow: hidden; padding-right: 0; font-weight: 400; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; mask-image: none; }
-.jx-canvasTabs--strip .jx-canvasTab-icon { display: inline-flex; flex: none; width: 16px; height: 16px; margin: 0; }
-.jx-canvasTabs--strip .jx-canvasTab-icon img { width: 16px; height: 16px; }
-.jx-canvasTabs--strip .jx-canvasTab-close { position: static; flex: 0 0 20px; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--color-text-tertiary); opacity: 0; pointer-events: none; font-size: 10px; cursor: pointer; }
-.jx-canvasTabs--strip .jx-canvasTab:hover .jx-canvasTab-close, .jx-canvasTabs--strip .jx-canvasTab:focus-within .jx-canvasTab-close, .jx-canvasTabs--strip .jx-canvasTab.is-active .jx-canvasTab-close { opacity: 1; pointer-events: auto; }
-.jx-canvasTabs--strip .jx-canvasTab-close:hover { color: var(--color-text); background: var(--color-bg-gray); }
-.jx-canvasTabs--strip .jx-canvasTab-dot { position: static; flex: 0 0 6px; }
-.jx-canvasTabs--strip .jx-canvasTabs-spacer { flex: 1 1 0; min-width: 0; }
-.jx-canvasTabs-add { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
-.jx-canvasTabs-add:hover { background: var(--color-bg-gray); }
-.jx-canvasTabs-add:focus-visible, .jx-canvasTab:focus-visible, .jx-canvasTab-close:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-.jx-canvasTabs--strip .jx-canvasTabs-actions { gap: 4px; }
-.jx-canvasTabs--strip .jx-canvasTabs-action { border-radius: 6px; }
-.jx-rightSidebar--moduleHeader { position: relative; }
-.jx-rightSidebar--moduleHeader > .jx-canvasTabs--controls { position: absolute; top: 4px; right: 0; z-index: 3; width: auto; min-height: 0; background: transparent; border: 0; }
+/* 标签在卡片外的顶条上，和对话标题同一行 */
+.jx-canvasTabs{display:flex;flex:none;align-items:center;gap:4px;box-sizing:border-box;height:40px;min-width:0;padding:0 4px;}
+.jx-canvasTabs-list{display:flex;flex:0 1 auto;align-items:center;gap:4px;min-width:0;overflow:hidden;}
+.jx-canvasTab{position:relative;display:flex;flex:none;align-items:center;gap:8px;box-sizing:border-box;max-width:180px;height:26px;padding:0 10px;border-radius:13px;font-size:13px;line-height:20px;color:var(--color-text-secondary);cursor:pointer;user-select:none;}
+.jx-canvasTab.is-hidden{display:none;}
+.jx-canvasTabs-list.is-measuring>.is-hidden{display:flex;}
+.jx-canvasTab:hover{background:var(--color-fill-hover);}
+.jx-canvasTab.is-active{color:var(--color-text);}
+.jx-canvasTab-ink{position:absolute;inset:0;border-radius:inherit;background:var(--color-fill);}
+.jx-canvasTab>:not(.jx-canvasTab-ink){position:relative;}
+.jx-canvasTab-icon{display:inline-flex;flex:none;}
+.jx-canvasTab-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-canvasTab-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--color-text-tertiary);}
+.jx-canvasTab-close{display:none;flex:none;align-items:center;justify-content:center;width:18px;height:18px;margin-right:-6px;padding:0;border:0;border-radius:9px;background:none;color:inherit;cursor:pointer;}
+.jx-canvasTab-close svg.lucide{width:14px;height:14px;}
+.jx-canvasTab-close:hover{background:var(--state-press);}
+.jx-canvasTab.is-active>.jx-canvasTab-close{display:inline-flex;}
+/* 其他标签悬停时才出现关闭，盖在文字末尾，不改变标签宽度 */
+.jx-canvasTab:not(.is-active):is(:hover,:focus-within)>.jx-canvasTab-close{position:absolute;right:10px;display:inline-flex;background:var(--color-fill-hover);}
+.jx-canvasTab:focus-visible,.jx-canvasTab-close:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-canvasTabs-more.ant-btn{flex:none;height:26px;border-radius:13px;font-size:13px;}
+.jx-canvasTabs-more svg.lucide{width:14px;height:14px;}
+.jx-canvasTabs-actions{/* layout-ok: icon-only buttons */display:flex;flex:none;align-items:center;gap:4px;margin-left:auto;}
+.jx-canvasTabs--controls{position:absolute;top:0;right:0;z-index:3;}
 
-/* Phones: the canvas is a full-screen layer over the chat. Split view and a new
-   tab strip have no room there; the remaining controls get touch-size hit areas.
-   A split opened on a wider window keeps its button so it can still be merged
-   (through the unsaved-changes guard) after the window narrows. */
-@media (max-width: 960px) {
-  .jx-canvasTabs-split:not([aria-pressed='true']),
-  .jx-canvasTabs-add { display: none; }
-  .jx-canvasTabs--strip .jx-canvasTabs-action,
-  .jx-canvasTabs--controls .jx-canvasTabs-action { width: 40px; height: 40px; min-width: 40px; }
-  .jx-canvasTabs--strip .jx-canvasTab-close { flex-basis: 32px; width: 32px; height: 32px; font-size: 12px; }
-  .jx-canvas-fileHeader .jx-canvas-actionBtn { width: 40px; height: 40px; min-width: 40px; }
+.jx-canvasTabMenu .ant-dropdown-menu{width:260px;max-height:min(420px,60vh);overflow-y:auto;}
+.jx-canvasTabMenu .ant-dropdown-menu-item-disabled{padding:0 !important;cursor:text !important;}
+.jx-canvasTabMenu-row{display:flex;align-items:center;gap:8px;min-width:0;}
+.jx-canvasTabMenu-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-canvasTabMenu-row>small{font-size:13px;color:var(--color-text-tertiary);}
+.jx-canvasTabMenu-close{display:none;padding:2px;border:0;background:none;color:var(--color-text-secondary);cursor:pointer;}
+.ant-dropdown-menu-item:hover .jx-canvasTabMenu-row>small{display:none;}
+.ant-dropdown-menu-item:hover .jx-canvasTabMenu-close{display:inline-flex;}
+
+/* 手机：画布盖住对话，顶条是当前标签名和关闭 */
+@media (max-width:960px){
+  .jx-canvasTabs{height:52px;padding:0 8px 0 4px;}
+  .jx-canvasTabs-title.ant-btn{flex:0 1 auto;min-width:0;height:40px;font-weight:500;color:var(--color-text);}
+  .jx-canvasTabs-title>span:not(.ant-btn-icon){min-width:0;overflow:hidden;text-overflow:ellipsis;}
+  .jx-canvasTabs-actions .jx-iconBtn.ant-btn{width:40px;min-width:40px;height:40px;}
+  .jx-canvasTabMenu-close{display:inline-flex;}
 }

@@ -1,19 +1,19 @@
-import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useState } from 'react';
-import { message } from 'antd';
+import { Button, Input, message } from 'antd';
+import { Check, CircleAlert, Repeat, X } from 'lucide-react';
+import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { t } from '../../i18n';
 import { steerLoop } from '../../api';
 import { useLoopStore } from '../../stores/loopStore';
-import './loop.css';
+import { IconButton } from '../ui';
+import { ComposerStrip, Spinner, StepList } from '../chat/ComposerStrip';
 
-const STATUS_LABEL: Record<string, string> = {
-  running: t('进行中'),
-  completed: t('已达成'),
-  budget_exhausted: t('部分完成'),
+const STOPPED_LABEL: Record<string, string> = {
+  budget_exhausted: t('已达最大轮数'),
   cancelled: t('已取消'),
-  awaiting_human: t('待人工'),
+  awaiting_human: t('待处理'),
   interrupted: t('已中断'),
-  failed: t('失败'),
+  failed: t('执行失败'),
 };
 
 interface LoopPlanBarProps {
@@ -21,111 +21,58 @@ interface LoopPlanBarProps {
   onContinue?: (chatId: string) => void;
 }
 
-/**
- * The "plan bar" for the in-chat autonomous loop -- shown above the input box: current goal +
- * requirement checklist + which step it's on (✓ done / ▶ in progress / ○ to-do). Replaces the old "round N" table.
- */
+/** 自主循环的进度，占输入框上层一行，展开看每条要求做到没有，运行中可以追加要求。 */
 export default function LoopPlanBar({ onContinue }: LoopPlanBarProps) {
   const currentChatId = useConversationChatId();
   const livePlan = useLoopStore((s) => s.livePlan);
   const clearLivePlan = useLoopStore((s) => s.clearLivePlan);
-  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState(true);
   const [steerText, setSteerText] = useState('');
-  const [steerSending, setSteerSending] = useState(false);
-
-  const sendSteer = async (loopId: string) => {
-    const msg = steerText.trim();
-    if (!msg || steerSending || !livePlan) return;
-    setSteerSending(true);
-    try {
-      await steerLoop(loopId, msg, livePlan.chatId);
-      setSteerText('');
-      message.success(t('指令已排队，下一轮开工时生效'));
-    } catch (e) {
-      message.error(t('追加指令失败：{msg}', { msg: e instanceof Error ? e.message : String(e) }));
-    } finally {
-      setSteerSending(false);
-    }
-  };
-
+  const [sending, setSending] = useState(false);
   if (!livePlan || livePlan.chatId !== currentChatId) return null;
 
   const { objective, requirements, currentId, progress, status, loopId, reviewing } = livePlan;
   const running = status === 'running' || !status;
-  const statusLabel = STATUS_LABEL[status || 'running'] || status;
   const done = requirements.filter((r) => r.passes).length;
   const total = requirements.length;
-  const pct = total > 0 ? Math.round((done / total) * 100) : (running ? 8 : 100);
-  // Stopped/disconnected and unfinished (not running, not completed, not all requirements passed) -> can resume from breakpoint.
-  const canContinue = !running && status !== 'completed' && !!loopId && !!onContinue
-    && !(total > 0 && done >= total);
+  const finished = status === 'completed' || (total > 0 && done >= total);
+  // 停了、没做完的可以从断点接着跑。
+  const canContinue = !running && !finished && !!loopId && !!onContinue;
 
-  return (
-    <div className={`loop-planbar${running ? ' loop-planbar-running' : ''}`}>
-      <div className="loop-planbar-head" onClick={() => setCollapsed((v) => !v)}>
-        <span className="loop-planbar-icon">🔁</span>
-        <span className="loop-planbar-title" title={objective}>{objective}</span>
-        <span className={`loop-planbar-status loop-status-${status || 'running'}`}>
-          {statusLabel}{progress ? ` · ${progress}` : ''}
-        </span>
-        <span className="loop-planbar-caret">{collapsed ? '▸' : '▾'}</span>
-        {canContinue && (
-          <button
-            className="loop-planbar-continue"
-            title={t('从断点继续这个循环')}
-            onClick={(e) => { e.stopPropagation(); onContinue?.(currentChatId); }}
-          >▶ {t('继续')}</button>
-        )}
-        {!running && (
-          <button
-            className="loop-planbar-close"
-            title={t('关闭')}
-            onClick={(e) => { e.stopPropagation(); clearLivePlan(currentChatId ?? undefined); }}
-          >×</button>
-        )}
-      </div>
-      <div className="loop-planbar-progress">
-        <div className="loop-planbar-progress-fill" style={{ width: `${pct}%` }} />
-      </div>
-      {!collapsed && total > 0 && (
-        <ul className="loop-planbar-list">
-          {requirements.map((r) => {
-            const state = r.passes ? 'done' : (r.id === currentId ? 'active' : 'todo');
-            const mark = state === 'done' ? '✓' : (state === 'active' ? '▶' : '○');
-            return (
-              <li key={r.id} className={`loop-planbar-item loop-item-${state}`}>
-                <span className="loop-planbar-mark">{mark}</span>
-                <span className="loop-planbar-desc">{r.description}</span>
-                {state === 'active' && reviewing && running && (
-                  <span className="loop-planbar-reviewing" title={t('只读评审智能体正在核验真实产出')}>
-                    🔍 {t('评审中')}
-                  </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {!collapsed && total === 0 && running && (
-        <div className="loop-planbar-hint">{t('正在拆解目标为需求清单…')}</div>
-      )}
-      {!collapsed && running && !!loopId && (
-        <div className="loop-planbar-steer">
-          <input
-            className="loop-planbar-steer-input"
-            value={steerText}
-            placeholder={t('运行中追加指令（下一轮开工前生效，无需取消重来）')}
-            onChange={(e) => setSteerText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void sendSteer(loopId); }}
-            onClick={(e) => e.stopPropagation()}
-          />
-          <button
-            className="loop-planbar-steer-send"
-            disabled={!steerText.trim() || steerSending}
-            onClick={(e) => { e.stopPropagation(); void sendSteer(loopId); }}
-          >{steerSending ? '…' : t('追加')}</button>
-        </div>
-      )}
-    </div>
-  );
+  const steer = async () => {
+    const text = steerText.trim();
+    if (!text || sending || !loopId) return;
+    setSending(true);
+    try {
+      await steerLoop(loopId, text, livePlan.chatId);
+      setSteerText('');
+      message.success(t('将在下一轮生效'));
+    } catch (error) {
+      message.error(t('追加指令失败：{msg}', { msg: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return <ComposerStrip
+    icon={running ? (total ? <Repeat /> : <Spinner />) : finished ? <Check /> : <CircleAlert />}
+    title={<span title={objective}>{objective}</span>}
+    error={!running && !finished ? STOPPED_LABEL[status] ?? status : undefined}
+    detail={running && !total ? t('正在拆解步骤') : progress || (total ? `${done}/${total}` : undefined)}
+    open={open} onToggle={running && total ? () => setOpen((value) => !value) : undefined}
+    actions={!running && <>
+      {canContinue && <Button size="small" onClick={() => onContinue?.(currentChatId)}>{t('继续')}</Button>}
+      <IconButton label={t('关闭')} icon={<X />} onClick={() => clearLivePlan(currentChatId ?? undefined)} />
+    </>}>
+    {running && open && total > 0 && <>
+      <StepList label={objective} steps={requirements.map((r) => ({
+        title: r.description,
+        status: r.passes ? 'done' : r.id === currentId ? 'running' : 'pending',
+        detail: r.id === currentId && reviewing ? t('正在评审') : undefined,
+      }))} />
+      {loopId && <Input className="jx-strip-input" size="small" variant="borderless" value={steerText} disabled={sending}
+        placeholder={t('追加要求（下一轮生效）')} aria-label={t('追加要求')}
+        onChange={(event) => setSteerText(event.target.value)} onPressEnter={() => { void steer(); }} />}
+    </>}
+  </ComposerStrip>;
 }

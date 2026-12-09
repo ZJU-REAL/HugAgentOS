@@ -65,7 +65,7 @@ data: [DONE]          # 流终止
 | `subagent_event` | `subType`: tool_call / tool_call_delta / tool_result / thinking / content / error | 渲染为父工具的 `subSteps` |
 | `vision_progress` | `status`, `count` | 视觉桥在模型开口前读图，写 `chatStore.setVisionReading` |
 
-> **UI 规范（v2）**：工具调用默认是**一行安静的文字**（做了什么 · 结果多少 · 用了多久），点击展开；运行中用文字微光，
+> **UI 规范**：工具调用默认是**一行安静的文字**（做了什么 · 结果多少 · 用了多久），点击展开；运行中用文字微光，
 > 完成用 `statusIn` 落定图标。只有文件、表格、网页等产物做成卡片。见 `ui-design-spec.md` §7.3 / §8.6。
 
 ## 需要用户介入（流不结束，带外批复后原地续跑）
@@ -77,7 +77,7 @@ data: [DONE]          # 流终止
 | `user_question`（`request_id`, `questions[]`） | `ask_user_question` 挂起 run，常驻输入区被问答面板替换；`enqueuePendingUserQuestion`，按 `request_id` 去重 |
 | `user_question_resolved`（`request_id`, `outcome`） | **后端拥有终态**：在这里摘除；`outcome === 'timeout'` 时提示采用默认方案 |
 
-> v2：这些"等你确认"项是**唯一允许扩散涟漪**的状态。
+> 这些"等你确认"项是**唯一允许扩散涟漪**的状态。
 
 ## 上下文与压缩
 

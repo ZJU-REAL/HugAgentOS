@@ -1,4 +1,4 @@
-"""Workers on the core chat runtime: slots, launch, delivery and settlement (SUPERAGENT_DESIGN §6).
+"""Workers on the core chat runtime: slots, launch, delivery and settlement.
 
 A queued task is claimed into an Assignment and launched as a core ChatRun on its
 Worker session (``activation``). While the Assignment runs, every step:

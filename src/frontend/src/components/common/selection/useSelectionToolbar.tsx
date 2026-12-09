@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { t } from '../../../i18n';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { Button } from 'antd';
+import { SelectionCard } from './SelectionCard';
 import './SelectionToolbar.css';
 
 /** The selection an action runs on: trimmed text, the DOM range, and the container it was made in. */
@@ -22,6 +24,13 @@ export interface SelectionAction {
   hint?: string;
 }
 
+/** A request typed about the selection; its card takes the place of the plain toolbar. */
+export interface SelectionCompose {
+  placeholder?: string;
+  submitLabel?: string;
+  onSubmit: (selection: SelectionSnapshot, request: string) => void;
+}
+
 interface ToolbarPosition {
   x: number;
   y: number;
@@ -31,6 +40,10 @@ interface ToolbarPosition {
 /** Room the toolbar needs above the selection before it flips below it. */
 const TOOLBAR_CLEARANCE = 56;
 const VIEWPORT_MARGIN = 16;
+const CARD_WIDTH = 340;
+const CARD_CLEARANCE = 100;
+/** Keeps the passage marked while the card's input has the focus and the browser selection is gone. */
+const MARK = 'jx-selection';
 
 /** Selections inside editable fields belong to the editor, not to this toolbar. */
 function rangeInside(element: HTMLElement | null, range: Range) {
@@ -46,7 +59,7 @@ function rangeInside(element: HTMLElement | null, range: Range) {
  * re-renders and toolbar clicks, following scroll, and hiding when the selection
  * collapses or leaves the container.
  */
-export function useSelectionToolbar({ actions, enabled = true }: { actions: SelectionAction[]; enabled?: boolean }) {
+export function useSelectionToolbar({ actions, compose, enabled = true }: { actions: SelectionAction[]; compose?: SelectionCompose; enabled?: boolean }) {
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const containerRef = useRef<HTMLElement | null>(null);
   const rangeRef = useRef<Range | null>(null);
@@ -55,6 +68,9 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
   // the mousedown; ignore it for a moment instead of tearing the toolbar down.
   const guardUntilRef = useRef(0);
   const shownRef = useRef(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef('');
+  const composing = !!compose;
   const copiedTimerRef = useRef<number | null>(null);
   const [position, setPosition] = useState<ToolbarPosition | null>(null);
   const [copied, setCopied] = useState(false);
@@ -94,12 +110,14 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
       return;
     }
     rangeRef.current = range;
-    const below = rect.top < TOOLBAR_CLEARANCE;
-    const x = Math.min(Math.max(rect.left + rect.width / 2, VIEWPORT_MARGIN), window.innerWidth - VIEWPORT_MARGIN);
+    if (live) textRef.current = selection?.toString() ?? '';
+    const below = rect.top < (composing ? CARD_CLEARANCE : TOOLBAR_CLEARANCE);
+    const margin = VIEWPORT_MARGIN + (composing ? CARD_WIDTH / 2 : 0);
+    const x = Math.min(Math.max(rect.left + rect.width / 2, margin), window.innerWidth - margin);
     shownRef.current = true;
     guard();
     setPosition({ x, y: below ? rect.bottom + 12 : rect.top - 12, below });
-  }, [hide]);
+  }, [composing, hide]);
 
   // A React re-render (the toolbar appearing) can drop the browser selection; put it back.
   useLayoutEffect(() => {
@@ -146,24 +164,39 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
   useEffect(() => {
     const onSelectionChange = () => {
       const selection = window.getSelection();
+      if (cardRef.current?.contains(document.activeElement)) return;
       if ((!selection || selection.isCollapsed) && shownRef.current && Date.now() >= guardUntilRef.current) hide();
     };
     const follow = () => { if (shownRef.current && rangeRef.current) show(rangeRef.current); };
+    const onPointerDown = (event: PointerEvent) => {
+      if (shownRef.current && cardRef.current?.contains(document.activeElement) && !cardRef.current.contains(event.target as Node)) hide();
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape' && shownRef.current) hide(); };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
     document.addEventListener('selectionchange', onSelectionChange);
     window.addEventListener('scroll', follow, true);
     window.addEventListener('resize', follow);
     return () => {
       if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('selectionchange', onSelectionChange);
       window.removeEventListener('scroll', follow, true);
       window.removeEventListener('resize', follow);
     };
   }, [hide, show]);
 
+  useEffect(() => {
+    if (!composing || !position || !rangeRef.current || typeof Highlight === 'undefined') return undefined;
+    CSS.highlights.set(MARK, new Highlight(rangeRef.current));
+    return () => { CSS.highlights.delete(MARK); };
+  }, [composing, position]);
+
   const snapshot = (): SelectionSnapshot | null => {
     const range = rangeRef.current;
     const container = containerRef.current;
-    const text = (window.getSelection()?.toString() || range?.toString() || '').trim();
+    const text = (window.getSelection()?.toString() || textRef.current || range?.toString() || '').trim();
     return range && container && text ? { text, range, container } : null;
   };
 
@@ -189,7 +222,30 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
     if (selection) run(selection);
   };
 
-  const toolbar = enabled && position ? createPortal(
+  const runAction = (action: SelectionAction) => (selection: SelectionSnapshot) => {
+    action.run(selection);
+    // The action has taken the selection elsewhere (a composer, a side chat): drop it
+    // here too. Left selected, the mouseup that ends this click lands on the text the
+    // toolbar was covering and would show the toolbar again over a finished action.
+    hide();
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const card = enabled && position && compose ? createPortal(
+    <div ref={cardRef} className={`jx-selectionPopover${position.below ? ' jx-selectionPopover--below' : ''}`} style={{ left: position.x, top: position.y }}
+      role="toolbar" aria-label={t('选中内容操作')}>
+      <SelectionCard placeholder={compose.placeholder} submitLabel={compose.submitLabel} onSubmit={(request) => {
+        const range = rangeRef.current;
+        const container = containerRef.current;
+        if (range && container) runAction({ key: 'compose', label: '', icon: null, run: (selection) => compose.onSubmit(selection, request) })({ text: textRef.current.trim(), range, container });
+      }}>
+        {actions.map((action) => <Button key={action.key} type="text" size="small" disabled={action.disabled} title={action.hint} data-action={action.key}
+          onMouseDown={(event) => trigger(event, runAction(action))}>{action.label}</Button>)}
+        <Button type="text" size="small" onMouseDown={(event) => trigger(event, (selection) => { void copy(selection); })}>{copied ? t('已复制') : t('复制')}</Button>
+      </SelectionCard>
+    </div>, document.body) : null;
+
+  const toolbar = enabled && position && !compose ? createPortal(
     <div
       className={`jx-selectionToolbar${position.below ? ' jx-selectionToolbar--below' : ''}`}
       style={{ left: position.x, top: position.y }}
@@ -214,14 +270,7 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
           disabled={action.disabled}
           aria-disabled={action.disabled || undefined}
           data-action={action.key}
-          onMouseDown={(event) => action.disabled ? event.preventDefault() : trigger(event, (selection) => {
-            action.run(selection);
-            // The action has taken the selection elsewhere (a composer, a side chat): drop it
-            // here too. Left selected, the mouseup that ends this click lands on the text the
-            // toolbar was covering and would show the toolbar again over a finished action.
-            hide();
-            window.getSelection()?.removeAllRanges();
-          })}
+          onMouseDown={(event) => action.disabled ? event.preventDefault() : trigger(event, runAction(action))}
         >
           <span className="jx-selectionToolbarIcon">{action.icon}</span>
           <span className="jx-selectionToolbarLabel">{action.label}</span>
@@ -231,5 +280,5 @@ export function useSelectionToolbar({ actions, enabled = true }: { actions: Sele
     document.body,
   ) : null;
 
-  return { ref, toolbar };
+  return { ref, toolbar: card ?? toolbar };
 }

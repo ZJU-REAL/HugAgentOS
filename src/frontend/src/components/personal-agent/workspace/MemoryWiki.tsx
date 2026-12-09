@@ -1,148 +1,91 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Input, Tag } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
-import { personalApi, errorText, type MemoryLint, type MemoryPage, type MemoryPages } from '../api';
-import { LoadError, SkeletonLines } from '../../common/LoadState';
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Input } from 'antd';
+import { LoaderCircle, Search } from 'lucide-react';
+import { Row, Section, Split } from '../../ui';
+import { useIsMobileViewport } from '../../../hooks/useIsMobileViewport';
+import { personalApi, type MemoryLint, type MemoryPage, type MemoryPages, type MemoryVersion } from '../api';
+import { when } from '../shared/when';
 import { t } from '../../../i18n';
-import { FindingList, MemoryPageView, PageBody } from './MemoryPageView';
-import { PAGE_TYPES } from './memoryLabels';
+import type { ChangeFilter } from './MemoryChanges';
+import { MemoryPageView } from './MemoryPageView';
+import { PAGE_TYPES, changeText, fileLabel, pageTitle } from './memoryLabels';
+import { blocks, inline } from './memoryText';
 
 interface MemoryWikiProps {
-  /** The page to show, as /workspace/memory/<slug>.md; null shows the overview. */
+  data: MemoryPages;
+  /** The page to show, as /workspace/memory/<slug>.md; null shows where to start. */
   selected: string | null;
-  onSelect: (path: string | null) => void;
-  onHistory: (path: string) => void;
-  onSource: (id: string) => void;
+  agentName: string;
+  lint?: MemoryLint;
+  /** Some entries wait for the workspace and will be written later. */
+  delayed: boolean;
+  onOpen: (path: string | null) => void;
+  onChanges: (filter: ChangeFilter) => void;
+  onDirty: (dirty: boolean) => void;
+  leaving: boolean;
+  onLeave: (go: boolean) => void;
+  onSaved: () => void;
 }
 
-function PageItem({ page, active, onClick }: { page: MemoryPage; active: boolean; onClick: () => void }) {
-  const archived = page.status === 'archived';
-  return <li>
-    <button type="button" className={'pa-mem-item' + (active ? ' is-active' : '') + (archived ? ' is-archived' : '')}
-      aria-current={active ? 'page' : undefined} onClick={onClick}>
-      <span className="pa-mem-itemName">
-        <span>{page.name}</span>
-        {page.pending && <Tag variant="filled" color="processing" className="pa-mem-itemTag">{t('待整理')}</Tag>}
-        {archived && <Tag variant="filled" className="pa-mem-itemTag">{t('已归档')}</Tag>}
-        {page.moved_to && <Tag variant="filled" className="pa-mem-itemTag">{t('已合并')}</Tag>}
-      </span>
-      {page.description && <span className="pa-mem-itemDesc">{page.description}</span>}
-      <span className="pa-mem-itemMeta">{t('{n} 个来源', { n: page.sources })}{page.updated ? ' · ' + page.updated : ''}</span>
-    </button>
-  </li>;
-}
+const stateOf = (page: MemoryPage) => page.pending ? t('待整理') : page.moved_to ? t('已合并') : page.status === 'archived' ? t('已归档') : '';
 
-/** The wiki: Where to start, pages grouped by type, and the page viewer. */
-export function MemoryWiki({ selected, onSelect, onHistory, onSource }: MemoryWikiProps) {
-  const [data, setData] = useState<MemoryPages | null>(null);
-  const [error, setError] = useState('');
+/** The pages grouped by what they are about, and the one being read. */
+export function MemoryWiki({ data, selected, agentName, lint, delayed, onOpen, onChanges, onDirty, leaving, onLeave, onSaved }: MemoryWikiProps) {
   const [query, setQuery] = useState('');
-  const [dirty, setDirty] = useState(false);
-  const [leaving, setLeaving] = useState<string | null | undefined>(undefined);
-  const [lint, setLint] = useState<MemoryLint | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [lintError, setLintError] = useState('');
+  const mobile = useIsMobileViewport();
+  const pages = useMemo(() => data.pages || [], [data]);
+  const groups = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    const found = text ? pages.filter(page => [page.name, page.description, ...page.aliases].some(value => value.toLowerCase().includes(text))) : pages;
+    const keys = PAGE_TYPES.map(type => type.key);
+    // Pages in use first, archived and merged ones last within a group.
+    const order = (page: MemoryPage) => Number(page.status === 'archived' || !!page.moved_to);
+    return [...PAGE_TYPES, { key: 'other', label: '其他' }].map(type => ({ ...type,
+      pages: found.filter(page => type.key === 'other' ? !keys.includes(page.type) : page.type === type.key).sort((a, b) => order(a) - order(b) || pageTitle(a).localeCompare(pageTitle(b))),
+    })).filter(group => group.pages.length);
+  }, [pages, query]);
+  const current = pages.find(page => page.path === selected);
 
-  const check = async () => {
-    setChecking(true); setLintError('');
-    try { setLint(await personalApi.memoryLint()); }
-    catch (exc) { setLintError(errorText(exc)); }
-    finally { setChecking(false); }
-  };
+  return <Split width={264} list={<nav className="pa-mem-nav" aria-label={t('记忆页面')}>
+    <Input allowClear className="pa-find" prefix={<Search />} aria-label={t('搜索记忆')} placeholder={t('搜索记忆')} value={query} onChange={event => setQuery(event.target.value)} />
+    {groups.map(group => <Section key={group.key} title={t(group.label)}>{group.pages.map(page => {
+      const state = stateOf(page);
+      return <Row key={page.path} title={<span title={page.description || undefined}>{pageTitle(page)}</span>} muted={!!state} end={state || undefined} selected={page.path === selected} onClick={() => onOpen(page.path)} />;
+    })}</Section>)}
+    {!groups.length && <p className="pa-muted">{t('未找到记忆')}</p>}
+  </nav>}>
+    {selected ? <MemoryPageView key={selected} path={selected} page={current} pages={pages} busy={data.busy} agentName={agentName}
+      onOpen={onOpen} onChanges={onChanges} onDirty={onDirty} leaving={leaving} onLeave={onLeave} onSaved={onSaved} />
+      : !mobile && <Overview data={data} pages={pages} agentName={agentName} lint={lint} delayed={delayed} onOpen={onOpen} />}
+  </Split>;
+}
 
-  // Bumped to read the pages again (refresh, after a save).
-  const [revision, setRevision] = useState(0);
-  const load = useCallback(() => setRevision((n) => n + 1), []);
-
+/** Before a page is picked: what was just written, and what the agent reads first every time. */
+function Overview({ data, pages, agentName, lint, delayed, onOpen }: { data: MemoryPages; pages: MemoryPage[]; agentName: string; lint?: MemoryLint; delayed: boolean; onOpen: (path: string) => void }) {
+  const [recent, setRecent] = useState<MemoryVersion[]>([]);
   useEffect(() => {
     const controller = new AbortController();
-    personalApi.memoryPages(controller.signal)
-      .then((next) => { setData(next); setError(''); })
-      .catch((exc: unknown) => { if (!controller.signal.aborted) setError(errorText(exc)); });
+    personalApi.memoryVersions({ page: 1, page_size: 12 }, controller.signal).then(result => setRecent(result.items)).catch(() => undefined);
     return () => controller.abort();
-  }, [revision]);
-
-  const pages = useMemo(() => data?.pages ?? [], [data]);
-  const known = useMemo(() => new Set(pages.map((p) => p.name)), [pages]);
-  const filtered = useMemo(() => {
-    const text = query.trim().toLowerCase();
-    if (!text) return pages;
-    return pages.filter((p) => [p.name, p.description, ...p.aliases].some((value) => value.toLowerCase().includes(text)));
-  }, [pages, query]);
-  const groups = useMemo(() => {
-    const keys = PAGE_TYPES.map((type) => type.key);
-    const out = PAGE_TYPES.map((type) => ({ ...type, pages: filtered.filter((p) => p.type === type.key) }));
-    const other = filtered.filter((p) => !keys.includes(p.type));
-    if (other.length) out.push({ key: 'other', label: '其他', pages: other });
-    // Active pages first, archived pages last within a group.
-    for (const group of out) group.pages.sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived') || a.name.localeCompare(b.name));
-    return out.filter((group) => group.pages.length > 0);
-  }, [filtered]);
-  const pendingCount = pages.filter((p) => p.pending).length;
-
-  const go = useCallback((path: string | null) => {
-    if (path === selected) return;
-    if (dirty) { setLeaving(path); return; }
-    onSelect(path);
-  }, [dirty, onSelect, selected]);
-  const openSlug = useCallback((slug: string) => go('/workspace/memory/' + slug + '.md'), [go]);
-  const handleDirty = useCallback((value: boolean) => setDirty(value), []);
-
-  if (error) return <LoadError title={t('记忆加载失败')} reason={error} onRetry={() => load()} />;
-  if (!data) return <SkeletonLines rows={8} />;
-  if (!data.available) return <Empty description={t('当前部署未配置个人智能体工作区，请联系管理员设置 PERSONAL_AGENT_VOLUME_ROOT。')} />;
-
-  const current = pages.find((p) => p.path === selected);
-  const startHandlers = { known, onOpen: openSlug, onSource };
-
-  return <div className="pa-mem-wiki">
-    <aside className="pa-mem-nav" aria-label={t('记忆页面')}>
-      <div className="pa-mem-navHead">
-        <Input.Search allowClear size="small" aria-label={t('筛选页面')} placeholder={t('例如：张三、预算')}
-          value={query} onChange={(event) => setQuery(event.target.value)} />
-        <Button size="small" type="text" icon={<ReloadOutlined />} aria-label={t('刷新')} onClick={() => load()} />
-      </div>
-      <button type="button" className={'pa-mem-item pa-mem-item--overview' + (selected === null ? ' is-active' : '')}
-        aria-current={selected === null ? 'page' : undefined} onClick={() => go(null)}>
-        <span className="pa-mem-itemName">{t('从这里开始')}</span>
-        <span className="pa-mem-itemMeta">{t('共 {n} 页', { n: pages.length })}{pendingCount ? ' · ' + t('{n} 页待整理', { n: pendingCount }) : ''}</span>
-      </button>
-      {groups.map((group) => <section key={group.key} className="pa-mem-group">
-        <h3 className="pa-mem-groupTitle">{t(group.label)} <span>{group.pages.length}</span></h3>
-        <ul className="pa-mem-list">{group.pages.map((page) => <PageItem key={page.path} page={page}
-          active={page.path === selected} onClick={() => go(page.path)} />)}</ul>
-      </section>)}
-      {pages.length > 0 && filtered.length === 0 && <p className="pa-mem-hint pa-mem-pad">{t('没有匹配的页面')}</p>}
-    </aside>
-
-    <section className="pa-mem-main">
-      {data.busy && <Alert className="pa-mem-banner" type="info" showIcon title={t('Dreaming 正在整理记忆，结束前不能保存修改。')} />}
-      {leaving !== undefined && <Alert className="pa-mem-banner" type="warning" showIcon title={t('这个页面有未保存的修改。')}
-        action={<span className="pa-mem-confirmActions">
-          <Button size="small" type="text" onClick={() => setLeaving(undefined)}>{t('继续编辑')}</Button>
-          <Button size="small" danger onClick={() => { const next = leaving; setLeaving(undefined); setDirty(false); onSelect(next); }}>{t('放弃修改')}</Button>
-        </span>} />}
-      {selected ? <MemoryPageView key={selected} path={selected} known={known} pending={current?.pending} busy={data.busy}
-        onOpen={openSlug} onSource={onSource} onHistory={onHistory} onDirty={handleDirty} onSaved={() => load()} />
-        : <div className="pa-mem-overview">
-          <h2>{t('从这里开始')}</h2>
-          {data.where_to_start ? <PageBody text={data.where_to_start} handlers={startHandlers} />
-            : <p className="pa-mem-hint">{pages.length
-              ? t('Dreaming 第一次整理后，这里会列出最该先读的几页。')
-              : t('还没有记忆页面。智能体在对话和任务里遇到值得记住的人、项目和做法时会写下来；每晚 Dreaming 会补漏并整理成目录。')}</p>}
-          {pages.length === 0 && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('记忆还是空的')} />}
-          {pendingCount > 0 && <Alert type="info" showIcon title={t('{n} 个新页面等待整理', { n: pendingCount })}
-            description={t('白天新建的页面先列在“待整理”，下次 Dreaming 会把它们放进合适的分组。')} />}
-          {pages.length > 0 && <section className="pa-mem-check" aria-label={t('检查记忆')}>
-            <div className="pa-mem-cardHead">
-              <p className="pa-mem-hint">{t('检查页面格式、来源标注、目录和断开的链接。')}</p>
-              <Button size="small" loading={checking} onClick={() => void check()}>{t('检查一遍')}</Button>
-            </div>
-            {lintError && <Alert type="error" showIcon title={lintError} />}
-            {lint && (lint.findings?.length ? <FindingList findings={lint.findings} />
-              : <Alert type="success" showIcon title={t('没有发现问题')} />)}
-          </section>}
-        </div>}
-    </section>
-  </div>;
+  }, [data]);
+  const latest = recent.filter((item, index) => !item.deleted && !item.reverted_by && pages.some(page => page.path === item.file) && recent.findIndex(other => other.file === item.file) === index).slice(0, 4);
+  const start = blocks(data.where_to_start || '').map(block => {
+    const parts = 'text' in block ? inline(block.text) : [];
+    const link = parts.find(part => part.kind === 'link');
+    const page = link?.kind === 'link' ? pages.find(item => item.name === link.slug) : undefined;
+    const note = parts.flatMap(part => 'text' in part ? [part.text] : []).join('').replace(/^[\s:：—–-]+/, '').trim();
+    return { page, note };
+  }).filter(item => item.page || item.note);
+  return <div className="pa-scroll"><div className="pa-doc">
+    {data.busy && <p className="pa-note" role="status"><LoaderCircle className="pa-spin" />{t('正在整理，结束后才能保存')}</p>}
+    {delayed && <p className="pa-note" role="status">{t('部分记忆等待写入，恢复后自动补写')}</p>}
+    {!!lint?.findings?.length && <section><h2>{t('检查出来的')}</h2>{lint.findings.map((finding, index) => <div className="pa-mem-line" key={index}><span>{finding.detail}</span>
+      <Button size="small" type={finding.level === 'block' ? 'default' : 'text'} onClick={() => onOpen(finding.path.startsWith('/') ? finding.path : '/workspace/' + finding.path)}>{finding.level === 'block' ? t('修改') : t('打开')}</Button></div>)}</section>}
+    {latest.length > 0 && <section><h2>{t('最近记录')}</h2>{latest.map(item => <button type="button" className="pa-mem-line" key={item.id} onClick={() => onOpen(item.file)}>
+      <b>{fileLabel(item.file, pages)}</b><span>{changeText(item, agentName)}</span><small>{when(item.created_at)}</small></button>)}</section>}
+    {start.length > 0 && <section><h2>{t('{name} 优先读取的页面', { name: agentName })}</h2>{start.map(({ page, note }, index) => page
+      ? <button type="button" className="pa-mem-line" key={index} onClick={() => onOpen(page.path)}><b>{pageTitle(page)}</b><span>{note || page.description}</span></button>
+      : <p key={index}>{note}</p>)}</section>}
+    {!latest.length && !start.length && <p className="pa-muted">{t('请从左侧选择页面')}</p>}
+  </div></div>;
 }

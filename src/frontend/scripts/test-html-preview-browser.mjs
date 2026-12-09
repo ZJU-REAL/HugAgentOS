@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = resolve('node_modules/.tmp/html-preview-browser');
 await mkdir(output, { recursive: true });
-await build({ stdin: { contents: `
+await build({plugins:[browserFixturePlugin], stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { CanvasPanel } from './src/components/canvas/CanvasPanel';
@@ -34,12 +35,12 @@ try {
   return route.fulfill({contentType:'text/html',body:'<html><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'});
  });
  await page.goto('https://preview.test/');
- await page.locator('.jx-canvas-error').waitFor({timeout:5000});
- assert.match(await page.locator('.jx-canvas-error').innerText(),/登录|身份/);
+ await page.locator('.jx-viewerState').waitFor({timeout:5000});
+ assert.match(await page.locator('.jx-viewerState').innerText(),/登录|身份/);
  assert.equal(await page.locator('iframe').count(),0,'API errors must not be embedded as HTML');
  for(status of [403,404]){
   await page.getByRole('button',{name:'Reopen'}).click();
-  await page.waitForFunction(expected=>document.querySelector('.jx-canvas-error')?.textContent?.includes(expected),status===403?'权限':'删除');
+  await page.waitForFunction(expected=>document.querySelector('.jx-viewerState')?.textContent?.includes(expected),status===403?'无权':'删除');
  }
  status=200;contentType='text/html';
  for(version of [1,2]){

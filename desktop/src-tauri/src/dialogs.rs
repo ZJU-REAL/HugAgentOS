@@ -18,7 +18,8 @@ pub(crate) fn open_close_confirm(app: &tauri::AppHandle, target_label: &str) {
     let target_label = target_label.to_string();
     let _ = WebviewWindowBuilder::new(app, "close-confirm", WebviewUrl::External(parsed))
         .title(brand::NAME)
-        .inner_size(460.0, 250.0)
+        // 内容高度：标题 + 一行说明 + 勾选框 + 按钮行，按 desk-39 的弹窗留白。
+        .inner_size(460.0, 196.0)
         .resizable(false)
         .minimizable(false)
         .maximizable(false)

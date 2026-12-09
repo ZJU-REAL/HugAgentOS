@@ -133,12 +133,18 @@ def create_automation(
 def list_automations(
     status: Optional[str] = None,
     sidebar_activated: Optional[bool] = None,
-    limit: int = 50,
-    offset: int = 0,
+    project_id: Optional[str] = Query(None, max_length=64),
+    include: Optional[str] = Query(None, pattern=r"^latest_run$"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """列出当前用户的全部自动化任务，可按状态、侧边栏激活状态过滤并分页。"""
+    """列出当前用户的自动化任务，可按状态、侧边栏激活状态、项目过滤并分页。
+
+    ``include=latest_run`` 时每个任务附带 ``latest_run``（最近一次执行）和 ``latest_chat_run``
+    （最近一次执行没有对话时，最近一次有对话的执行），列表页不必再逐个任务查运行记录。
+    """
     svc = AutomationService(db)
     tasks = svc.list_tasks(
         user.user_id,
@@ -146,8 +152,28 @@ def list_automations(
         sidebar_activated=sidebar_activated,
         limit=limit,
         offset=offset,
+        project_id=project_id,
     )
-    return success_response(data=[AutomationService.task_to_dict(t) for t in tasks])
+    items = [AutomationService.task_to_dict(t) for t in tasks]
+    if include == "latest_run":
+        latest = svc.latest_runs([item["task_id"] for item in items])
+        for item in items:
+            item.update(latest[item["task_id"]])
+    return success_response(data=items)
+
+
+@router.get("/recent-runs", summary="最近执行记录（全部任务）")
+def list_recent_runs(
+    per_task: int = Query(10, ge=1, le=50),
+    limit: int = Query(200, ge=1, le=500),
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """当前用户所有任务的最近执行记录，按开始时间倒序；每个任务最多 ``per_task`` 条。"""
+    runs = AutomationService(db).user_recent_runs(user.user_id, per_task=per_task, limit=limit)
+    return success_response(
+        data=[AutomationService.run_to_dict(r, summary_limit=SUMMARY_LIMIT_LIST) for r in runs]
+    )
 
 
 @router.get("/{task_id}", summary="自动化任务详情")

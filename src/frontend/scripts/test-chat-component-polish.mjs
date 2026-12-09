@@ -11,7 +11,6 @@ import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MessageBubble } from './src/components/chat/MessageBubble';
 import { ComposerAttachments } from './src/components/chat/ComposerAttachments';
-import { AssetTypeSwitch } from './src/components/myspace/AssetTypeSwitch';
 import { ThinkingStepRow } from './src/components/tool/ThinkingStepRow';
 import { useComposerFiles } from './src/hooks/useComposerFiles';
 import { useComposerStore } from './src/stores/composerStore';
@@ -29,7 +28,6 @@ useChatStore.setState({currentChatId:'a',currentUserId:'component-test',store:{o
 useComposerStore.getState().resetForUser('component-test');
 useComposerStore.getState().activate('chat:a');
 function Fixture() {
- const [filter,setFilter]=useState('document');
  const [done,setDone]=useState(false);
  const [show,setShow]=useState(true);
  const key=useComposerStore(s=>s.activeKey);
@@ -54,8 +52,6 @@ function Fixture() {
   <button onClick={()=>{useComposerStore.getState().resetForUser('other-test-account');useComposerStore.getState().activate('chat:a')}}>切换账号</button>
   <p>{done?'流式结束':'等待回复'}</p>
   <section>{show && messages.map((m,i)=><MessageBubble key={m.uid} m={m} messageIndex={i} currentChatId='a' send={()=>{}} exportChatRecord={async()=>{}} />)}</section>
-  <h2>文件类型</h2><AssetTypeSwitch value={filter} onChange={setFilter} />
-  <p>{filter==='document'?'显示文档':'显示图片'}</p>
   <h2>附件</h2><input aria-label='选择文件' type='file' multiple onChange={e=>files.handleFileSelect(e,{current:e.target},key)} />
   <ComposerAttachments draftKey={key} currentChatId={key.slice(5)} removeFile={i=>files.removeFile(i,key)} />
   <h2>工具步骤中的思考</h2><ThinkingStepRow content='工具执行前的独立推理内容' active={false}/>
@@ -63,10 +59,10 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `;
-const bundle=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,
- format:'esm',jsx:'automatic',outfile:'fixture.js',define:{'import.meta.env':'{}'},
+const bundle=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,splitting:true,write:false,
+ format:'esm',jsx:'automatic',outdir:'fixture',entryNames:'fixture',define:{'import.meta.env':'{}'},
  loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-const js=bundle.outputFiles.find(f=>f.path.endsWith('.js')).text;
+const scripts=new Map(bundle.outputFiles.filter(f=>f.path.endsWith('.js')).map(f=>['/'+f.path.split('/').pop(),f.text]));
 const css=(bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text||'')+' html,body{height:auto;overflow:auto;}';
 const uploads=new Map();
 const server=createServer(async(req,res)=>{
@@ -90,7 +86,7 @@ const server=createServer(async(req,res)=>{
   };
   setTimeout(reply,filename.includes('slow')?1000:200);return;
  }
- if(url.pathname==='/fixture.js'){res.setHeader('Content-Type','text/javascript');res.end(js);return;}
+ if(scripts.has(url.pathname)){res.setHeader('Content-Type','text/javascript');res.end(scripts.get(url.pathname));return;}
  if(url.pathname==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css);return;}
  if(url.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:20000,data:[]}));return;}
  if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>');return;}
@@ -105,14 +101,6 @@ try {
  const page=await browser.newPage({viewport:{width:1100,height:1000}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://127.0.0.1:'+server.address().port);
- const group=page.getByRole('radiogroup',{name:'类型筛选'});
- await group.getByRole('radio',{name:'文档'}).focus();
- await page.keyboard.press('ArrowRight');
- assert.equal(await group.getByRole('radio',{name:'图片'}).getAttribute('aria-checked'),'true');
- assert.equal(await page.getByText('显示图片',{exact:true}).isVisible(),true);
- await page.keyboard.press('Home');
- assert.equal(await group.getByRole('radio',{name:'文档'}).getAttribute('aria-checked'),'true');
- check('分段筛选方向键、Home、焦点和选中状态');
  await page.getByRole('button',{name:'开始流式回复',exact:true}).click();
  const thinking=page.locator('.jx-msg.assistant .jx-trs').first();
  const summary=thinking.locator('.jx-trs-head');
@@ -143,26 +131,24 @@ try {
  await page.getByRole('button',{name:/重试上传/}).click();
  await page.getByRole('button',{name:/预览 retry-/}).waitFor();
  assert.equal(uploads.get('retry-很长的附件文件名.txt'),2);
- const card=page.locator('.jx-fileCard').first();
- assert.equal(await card.locator('.jx-fileCard-extension').innerText(),'.txt');
- assert.equal(await card.locator('.jx-fileCard-type').count(),0);
- assert.equal(await card.getByRole('link',{name:/下载/}).count(),1);
+ const card=page.locator('.jx-attachChip').first();
+ assert.equal(await card.locator('.jx-attachChip-name').innerText(),'retry-很长的附件文件名.txt');
  await card.getByRole('button',{name:/移除文件/}).click();
  await card.waitFor({state:'hidden'});
  check('附件失败持久提示、卡片内重试、扩展名、预览下载和移除');
  await pick.setInputFiles({name:'slow-draft.txt',mimeType:'text/plain',buffer:Buffer.from('slow upload')});
  await page.getByRole('button',{name:'草稿 B',exact:true}).click();
- assert.equal(await page.locator('.jx-fileCard').count(),0);
+ assert.equal(await page.locator('.jx-attachChip').count(),0);
  await page.getByRole('button',{name:'草稿 A',exact:true}).click();
  await page.getByRole('button',{name:'预览 slow-draft.txt',exact:true}).waitFor();
  await page.getByRole('button',{name:'移除文件 slow-draft.txt',exact:true}).click();
- await page.locator('.jx-fileCard').waitFor({state:'hidden'});
+ await page.locator('.jx-attachChip').waitFor({state:'hidden'});
  check('上传期间切换草稿，不污染目标草稿');
  await pick.setInputFiles({name:'slow-remove.txt',mimeType:'text/plain',buffer:Buffer.from('remove during upload')});
  await page.getByRole('button',{name:'移除文件 slow-remove.txt',exact:true}).click();
- await page.locator('.jx-fileCard').waitFor({state:'hidden'});
+ await page.locator('.jx-attachChip').waitFor({state:'hidden'});
  await page.waitForTimeout(1200);
- assert.equal(await page.locator('.jx-fileCard').count(),0);
+ assert.equal(await page.locator('.jx-attachChip').count(),0);
  check('移除后的异步上传完成不复活卡片');
  await page.getByRole('button',{name:'加载历史',exact:true}).click();
  assert.equal(await page.locator('.jx-msg--fresh').count(),0);
@@ -177,7 +163,7 @@ try {
  await pick.setInputFiles({name:'slow-account.txt',mimeType:'text/plain',buffer:Buffer.from('account boundary')});
  await page.getByRole('button',{name:'切换账号',exact:true}).click();
  await page.waitForTimeout(1200);
- assert.equal(await page.locator('.jx-fileCard').count(),0);
+ assert.equal(await page.locator('.jx-attachChip').count(),0);
  check('账号切换隔离上传完成');
  await page.emulateMedia({reducedMotion:'reduce'});
  await page.getByRole('button',{name:'切换主题',exact:true}).click();

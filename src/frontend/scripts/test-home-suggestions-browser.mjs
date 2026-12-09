@@ -76,7 +76,7 @@ async function open({ search = '', lang = 'zh-CN', colorScheme = 'light', viewpo
   page.setDefaultTimeout(8000);
   const server = {
     delay: 0, status: 200, ai: true, calls: [], saved: null, errors: [],
-    questions: ['专属一', '专属二', '专属三', '换一批'],
+    questions: ['专属一', '专属二', '专属三', '专属四', '换一批'],
   };
   const data = (questions) => ({ ai_enabled: server.ai, questions: server.ai ? questions : [], generated_at: null });
   page.on('pageerror', (error) => server.errors.push(error.message));
@@ -114,8 +114,8 @@ async function open({ search = '', lang = 'zh-CN', colorScheme = 'light', viewpo
   return { page, server, start, shown, expectShown, shoot, close, context };
 }
 
-const configured = ['配置一', '配置二', '配置三'];
-const personal = ['专属一', '专属二', '专属三'];
+const configured = ['配置一', '配置二', '配置三', '配置四'];
+const personal = ['专属一', '专属二', '专属三', '专属四'];
 try {
   { // personal list, paging, cloud routing, nothing persisted; switching accounts
     const t = await open();
@@ -206,15 +206,13 @@ try {
   if (hasAdmin) { // administrator switch: off for a saved config without the key, kept by saving
     const t = await open({ search: '?view=admin&ai=0' });
     await t.start();
-    await t.page.getByText('首页内容', { exact: true }).click();
-    const toggle = t.page.getByRole('switch', { name: '由 AI 自主生成建议问题' });
+    const toggle = t.page.getByRole('switch', { name: '按用户对话生成' });
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute('aria-checked'), 'false');
     await toggle.click();
-    await t.page.getByText('每晚根据每位用户最近的对话生成', { exact: false }).scrollIntoViewIfNeeded();
     await t.shoot('admin');
     await t.page.getByRole('button', { name: /发布/ }).click();
-    await t.page.getByText('页面配置已发布', { exact: false }).waitFor();
+    await t.page.getByText('已发布', { exact: true }).waitFor();
     assert.equal(t.server.saved.homepage.ai_suggestions, true);
     assert.deepEqual(t.server.saved.homepage.suggested_questions, ['旧配置']);
     await t.close();
@@ -224,14 +222,12 @@ try {
     const long = '结合上周整理的新能源汽车产业链材料，对比三家电池企业近两年的产能扩张节奏和主要风险';
     t.server.questions = [long, '专属二', '专属三', '专属四'];
     await t.start();
-    await t.expectShown([long, '专属二', '专属三']);
+    await t.expectShown([long, '专属二', '专属三', '专属四']);
     assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal scroll');
     await t.shoot(`home-${colorScheme}-${width}`);
     if (hasAdmin) {
       await t.page.evaluate(() => window.fixture.setView('admin'));
-      await t.page.getByText('首页内容', { exact: true }).click();
-      await sleep(500); // expand animation
-      await t.page.getByRole('switch', { name: '由 AI 自主生成建议问题' }).scrollIntoViewIfNeeded();
+      await t.page.getByRole('switch', { name: '按用户对话生成' }).scrollIntoViewIfNeeded();
       await t.shoot(`admin-${colorScheme}-${width}`);
     }
     await t.close();

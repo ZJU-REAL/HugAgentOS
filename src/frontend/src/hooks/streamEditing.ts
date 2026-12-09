@@ -8,6 +8,7 @@ import { useChatStore, useAuthStore } from '../stores';
 import { isThinkingMode } from '../stores/chatStore';
 import { markRunCancelledByUser } from './chatStream';
 import { isSideChat } from '../utils/sideChat';
+import { recordTurnFailure } from './turnFailure';
 import { sendPlanMode } from './planSend';
 import { sendLoopMode, continueLoop as continueLoopImpl } from './useLoopMode';
 import { useLoopStore } from '../stores/loopStore';
@@ -43,9 +44,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
         signal: abortController.signal,
       });
     } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) {
-        message.error(t('重新生成失败：{msg}', { msg: e instanceof Error ? e.message : String(e) }));
-      }
+      recordTurnFailure(streamChatId, e);
     } finally {
       ctx.abortControllersRef.current.delete(streamChatId);
       removeSendingChatId(streamChatId);
@@ -133,9 +132,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
         signal: abortController.signal,
       });
     } catch (e) {
-      if (!(e instanceof Error && e.name === 'AbortError')) {
-        message.error(t('编辑重发失败：{msg}', { msg: e instanceof Error ? e.message : String(e) }));
-      }
+      recordTurnFailure(streamChatId, e);
     } finally {
       ctx.abortControllersRef.current.delete(streamChatId);
       removeSendingChatId(streamChatId);
@@ -160,7 +157,7 @@ export function createStreamEditing(ctx: Pick<StreamingContext, 'abortController
       ctx.queueDuringRun(target);
       return;
     }
-    if (compactCommand) {
+    if (compactCommand || target.retryOf) {
       return ctx.send(target);
     }
     if (isCurrent && state.planMode) {

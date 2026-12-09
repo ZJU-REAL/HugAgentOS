@@ -1,8 +1,11 @@
-import { useState } from 'react';
-import { Spin } from 'antd';
-import { CustomerServiceOutlined, ExclamationCircleOutlined } from '@ant-design/icons';
+import { useRef, useState } from 'react';
+import { Button, Slider } from 'antd';
+import { Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import { t } from '../../i18n';
 import { usePublicMediaUrl } from '../../hooks/usePublicMediaUrl';
+import { formatClock } from '../../utils/elapsed';
+import { IconButton } from '../ui';
+import { ViewerLoading, ViewerMessage } from './viewer';
 import './MediaPlayer.css';
 
 interface MediaPlayerProps {
@@ -20,47 +23,50 @@ export function MediaPlayer({ kind, src, name }: MediaPlayerProps) {
   const media = usePublicMediaUrl(src);
   const [failedUrl, setFailedUrl] = useState('');
 
-  if (media.error) {
-    return (
-      <div className="jx-mediaPlayer jx-mediaPlayer--status" role="alert">
-        <ExclamationCircleOutlined className="jx-mediaPlayer-statusIcon" />
-        <p className="jx-mediaPlayer-statusText">{media.error}</p>
-      </div>
-    );
-  }
-  if (media.url && failedUrl === media.url) {
-    return (
-      <div className="jx-mediaPlayer jx-mediaPlayer--status" role="alert">
-        <ExclamationCircleOutlined className="jx-mediaPlayer-statusIcon" />
-        <p className="jx-mediaPlayer-statusText">{t('浏览器无法播放此文件')}</p>
-        <p className="jx-mediaPlayer-statusHint">{t('文件可能已损坏，或编码格式不受浏览器支持。请下载后用本机播放器打开')}</p>
-      </div>
-    );
-  }
-  if (!media.url) {
-    return (
-      <div className="jx-mediaPlayer jx-mediaPlayer--status">
-        <Spin />
-        <p className="jx-mediaPlayer-statusText">{t('正在加载预览…')}</p>
-      </div>
-    );
-  }
+  if (media.error) return <ViewerMessage text={media.error} reload />;
+  if (media.url && failedUrl === media.url) return <ViewerMessage text={kind === 'audio' ? t('不支持播放此音频格式') : t('不支持播放此视频格式')} />;
+  if (!media.url) return <ViewerLoading />;
 
   const onError = () => setFailedUrl(media.url);
-  if (kind === 'video') {
-    return (
-      <div className="jx-mediaPlayer jx-mediaPlayer--video">
-        <video className="jx-mediaPlayer-video" src={media.url} aria-label={name}
-          controls playsInline preload="metadata" onError={onError} />
-      </div>
-    );
-  }
-  return (
-    <div className="jx-mediaPlayer jx-mediaPlayer--audio">
-      <div className="jx-mediaPlayer-cover" aria-hidden="true"><CustomerServiceOutlined /></div>
-      <p className="jx-mediaPlayer-name" title={name}>{name}</p>
-      <audio className="jx-mediaPlayer-audio" src={media.url} aria-label={name}
-        controls preload="metadata" onError={onError} />
+  return <div className={`jx-mediaPlayer is-${kind}`}>
+    {kind === 'video'
+      ? <video src={media.url} aria-label={name} controls playsInline preload="metadata" onError={onError} />
+      : <AudioPlayer src={media.url} name={name} onError={onError} />}
+  </div>;
+}
+
+const SPEEDS = [1, 1.25, 1.5, 2, 0.75];
+
+function AudioPlayer({ src, name, onError }: { src: string; name: string; onError: () => void }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [speed, setSpeed] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const toggle = () => {
+    const audio = ref.current;
+    if (!audio) return;
+    if (audio.paused) void audio.play().catch(onError); else audio.pause();
+  };
+  return <>
+    <h2 title={name}>{name.replace(/\.[^.]+$/, '')}</h2>
+    <div className="jx-audio">
+      <audio ref={ref} src={src} aria-label={name} muted={muted} preload="metadata" onError={onError}
+        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+        onTimeUpdate={event => setTime(event.currentTarget.currentTime)}
+        onLoadedMetadata={event => setDuration(event.currentTarget.duration)} />
+      <IconButton label={playing ? t('暂停') : t('播放')} icon={playing ? <Pause /> : <Play />} className="jx-audio-play" onClick={toggle} />
+      <span>{formatClock(Math.floor(time))}</span>
+      <Slider min={0} max={duration || 1} step={0.1} value={time} tooltip={{ open: false }} ariaLabelForHandle={t('播放位置')}
+        onChange={value => { if (ref.current) ref.current.currentTime = value; setTime(value); }} />
+      <span className="is-total">{Number.isFinite(duration) ? formatClock(Math.floor(duration)) : ''}</span>
+      <Button type="text" size="small" aria-label={t('播放速度')} onClick={() => {
+        const next = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+        setSpeed(next);
+        if (ref.current) ref.current.playbackRate = next;
+      }}>{speed}x</Button>
+      <IconButton label={muted ? t('取消静音') : t('静音')} icon={muted ? <VolumeX /> : <Volume2 />} onClick={() => setMuted(value => !value)} />
     </div>
-  );
+  </>;
 }

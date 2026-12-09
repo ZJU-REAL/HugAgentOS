@@ -1,0 +1,79 @@
+/* 记忆管理：列表、关于你、图谱 */
+.jx-memColumns{display:flex;align-items:flex-start;gap:56px;}
+.jx-memColumns>:first-child{flex:1;min-width:0;}
+.jx-memFacts{display:flex;flex-direction:column;gap:12px;margin:0 -12px;}
+.jx-memFacts .jx-section{gap:0;}
+.jx-memFacts ul{margin:0;padding:0;list-style:none;}
+.jx-memRow{position:relative;display:flex;flex-wrap:wrap;align-items:center;min-height:34px;padding:0 12px;border-radius:10px;}
+.jx-memRow:is(:hover,:focus-within,.is-open){background:var(--color-fill-hover);}
+.jx-memRow.is-editing{padding:6px 12px;background:none;}
+.jx-memText{flex:1 1 0;min-width:0;padding:7px 0;border:0;background:none;color:var(--color-text);font:inherit;line-height:20px;text-align:left;overflow-wrap:anywhere;cursor:pointer;}
+.jx-memText:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px;border-radius:var(--radius-xs);}
+.jx-memText .jx-memLock{width:14px;height:14px;margin-left:8px;vertical-align:-2px;color:var(--color-text-tertiary);}
+.jx-memRow>small{flex-basis:100%;display:none;padding-bottom:8px;margin-top:-4px;font-size:13px;line-height:20px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-memRow.is-open>small{display:block;}
+.jx-memRowActions{/* layout-ok: two icon buttons inside one row */display:inline-flex;flex:none;}
+.jx-memEdit{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;}
+.jx-memEditActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;}
+.jx-memUndo{display:inline-flex;align-items:center;gap:4px;}
+.jx-memUndo .ant-btn{color:inherit;text-decoration:underline;}
+.jx-memNote{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-bottom:12px;}
+.jx-memOption{display:flex;align-items:center;justify-content:space-between;gap:24px;min-width:200px;cursor:pointer;}
+.jx-memCount{color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
+
+.jx-memAbout{flex:none;width:280px;}
+.jx-memAbout>header{display:flex;align-items:center;min-height:32px;}
+.jx-memAbout h2,.jx-memGraphSide h2{flex:1;min-width:0;margin:0;font-size:14px;line-height:20px;font-weight:500;overflow-wrap:anywhere;}
+.jx-memAbout .ant-btn svg{display:none;}
+.jx-memAbout dl,.jx-memProfile,.jx-memGraphSide dl{display:flex;flex-direction:column;gap:14px;margin:0;}
+.jx-memAbout dl{padding-top:8px;}
+.jx-memAbout dt{font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
+.jx-memAbout dd{display:-webkit-box;margin:0;line-height:22px;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:3;-webkit-box-orient:vertical;}
+
+.jx-memProfile{gap:6px;margin:0 -12px;}
+.jx-memField{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:10px;}
+.jx-memField:is(:hover,:focus-within){background:var(--color-fill-hover);}
+.jx-memField>dt{flex:none;width:88px;line-height:26px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-memField>dd{flex:1;min-width:0;margin:0;line-height:26px;overflow-wrap:anywhere;}
+
+/* 等你决定的建议、学习设置 */
+.jx-memColumns .jx-ask{margin-bottom:16px;}
+.jx-suggestions .jx-askBody>div{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-height:36px;}
+.jx-suggestions .jx-askBody span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text);}
+:is(.jx-suggestions,.jx-suggestion) small{font-size:14px;color:var(--color-text-tertiary);}
+.jx-suggestions small{flex:1 1 140px;}
+.jx-suggestion p{margin:0;line-height:24px;color:var(--color-text);overflow-wrap:anywhere;}
+.jx-suggestion pre{margin:8px 0;max-height:240px;overflow:auto;font-size:13px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-learn{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:32px 48px;align-items:start;}
+.jx-learn h2{margin:0;font-size:14px;line-height:32px;font-weight:500;}
+.jx-learnLine,.jx-learnAsk{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:40px;}
+.jx-learnMore{padding-left:36px;}
+.jx-learnMore>.ant-checkbox-wrapper{min-height:40px;align-items:center;}
+.jx-learnAsk>span{color:var(--color-text-secondary);}
+.jx-learnProblem{color:var(--color-error-text);}
+
+/* 图谱铺满内容区，看某一件事时右侧多一栏 */
+.jx-memGraph{width:100%;min-height:420px;}
+.jx-memGraph>.jx-page{flex:1;min-width:0;min-height:0;}
+.jx-memGraphStage{position:relative;flex:1;min-height:0;margin:0 -16px;overflow:hidden;color:var(--color-text);}
+.jx-memGraphSide{box-sizing:border-box;flex:none;width:280px;padding:28px 20px;border-left:1px solid var(--color-border);overflow:auto;}
+.jx-memGraphSide>header{display:flex;align-items:center;gap:8px;}
+.jx-memGraphSide>p{margin:0 0 16px;color:var(--color-text-tertiary);}
+.jx-memGraphSide dl{gap:4px;}
+.jx-memGraphSide dl>div{display:flex;align-items:center;gap:12px;}
+.jx-memGraphSide dt{flex:none;width:64px;color:var(--color-text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-memGraphSide dd{flex:1;min-width:0;margin:0;}
+.jx-memGraphSide dd .ant-btn{max-width:100%;height:auto;padding:4px 0;white-space:normal;text-align:left;}
+
+@container page (max-width:720px){
+  .jx-learn{grid-template-columns:minmax(0,1fr);}
+  .jx-memColumns{flex-direction:column;align-items:stretch;gap:12px;}
+  .jx-memAbout{order:-1;width:auto;}
+  .jx-memAbout>dl,.jx-memAbout .ant-btn span{display:none;}
+  .jx-memAbout .ant-btn svg{display:block;}
+}
+@media (max-width:768px){
+  .jx-memGraph{position:relative;}
+  .jx-memGraphSide{position:absolute;inset:auto 0 0;z-index:2;width:auto;max-height:50%;border:1px solid var(--color-border);border-radius:16px 16px 0 0;background:var(--color-bg-container);}
+}
+@media (hover:none){.jx-memRow{min-height:44px;}}

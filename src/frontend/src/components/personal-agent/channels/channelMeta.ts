@@ -1,10 +1,17 @@
 import type { ChannelType } from '../api';
+import { t } from '../../../i18n';
 
-/** IM platforms that Personal Agent can answer in. Marks are neutral monograms, not brand logos. */
-export const CHANNELS: { type: ChannelType; label: string; mark: string; tint: string }[] = [
-  { type: 'dingtalk', label: '钉钉', mark: '钉', tint: 'blue' },
-  { type: 'lark', label: '飞书', mark: '飞', tint: 'cyan' },
-  { type: 'weixin', label: '微信', mark: '微', tint: 'green' },
-  { type: 'wecom', label: '企业微信', mark: '企', tint: 'teal' },
-  { type: 'slack', label: 'Slack', mark: 'S', tint: 'purple' },
+/** IM platforms the agent can answer in; logo names are those of BrandLogo. */
+export const CHANNELS: { type: ChannelType; label: string; logo: string }[] = [
+  { type: 'lark', label: '飞书', logo: 'feishu' },
+  { type: 'dingtalk', label: '钉钉', logo: 'dingtalk' },
+  { type: 'weixin', label: '微信', logo: 'wechat' },
+  { type: 'wecom', label: '企业微信', logo: 'wecom' },
+  { type: 'slack', label: 'Slack', logo: 'slack' },
 ];
+
+/** A platform's name inside a Chinese sentence: Latin names are set off by a space. */
+export function channelInText(meta: (typeof CHANNELS)[number]): string {
+  const label = t(meta.label);
+  return /^[A-Za-z]/.test(label) ? ' ' + label : label;
+}

@@ -226,7 +226,6 @@ def test_legacy_normalizable_payloads_do_not_become_server_errors(client, payloa
     "endpoint", ["/v1/content/app_config", "/v1/content/docs/app_config", "/v1/content/docs/import"]
 )
 def test_all_legacy_writes_reject_normalized_duplicate_ids(client, monkeypatch, endpoint):
-    monkeypatch.setenv("ADMIN_TOKEN", "wb-test-admin")
     assert create(client).status_code == 200
     payload = {
         "apps": [{"id": " wb_reports ", "name": "Legacy", "url": "https://legacy.example.org"}]
@@ -237,8 +236,7 @@ def test_all_legacy_writes_reject_normalized_duplicate_ids(client, monkeypatch, 
     else:
         body = {"payload": payload}
         method = client.put
-    headers = {"Authorization": "Bearer wb-test-admin"} if "/docs/" in endpoint else AUTH
-    response = method(endpoint, headers=headers, json=body)
+    response = method(endpoint, headers=AUTH, json=body)
     assert response.status_code == 409, response.text
 
 

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseOutlined, RightOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { ChevronRight, List, LoaderCircle } from 'lucide-react';
 import { t } from '../../../i18n';
+import { IconButton } from '../../ui';
 import { useCanvasPane } from '../useCanvasPane';
 import { contentScroller, useCanvasDocument, usePaneSurface, type OutlineNode } from '../canvasDocument';
 import { domOutline } from './domOutline';
@@ -25,17 +26,12 @@ function OutlineItem({ node, depth, activeId, onPick }: {
   const active = node.id === activeId || (!expanded && contains(node, activeId));
   return (
     <li role="treeitem" aria-expanded={hasChildren ? expanded : undefined} aria-current={active ? 'location' : undefined}>
-      <div className={`jx-canvasOutline-row${active ? ' is-active' : ''}${depth === 0 ? ' is-top' : ''}`}
-        style={{ paddingLeft: depth * 12 }}>
-        {hasChildren
-          ? <button type="button" tabIndex={-1} className={`jx-canvasOutline-toggle${expanded ? ' is-open' : ''}`}
-              aria-label={expanded ? t('收起') : t('展开')} onClick={() => setExpanded((value) => !value)}>
-              <RightOutlined />
-            </button>
-          : <span className="jx-canvasOutline-toggle" aria-hidden="true" />}
+      <div className={`jx-canvasOutline-row${active ? ' is-active' : ''}`} style={{ paddingLeft: depth * 14 }}>
         <button type="button" className="jx-canvasOutline-link" title={node.title} onClick={() => onPick(node)}>
           {node.title || t('（无标题）')}
         </button>
+        {hasChildren && <button type="button" tabIndex={-1} className={`jx-canvasOutline-toggle${expanded ? ' is-open' : ''}`}
+          aria-label={expanded ? t('收起') : t('展开')} onClick={() => setExpanded((value) => !value)}><ChevronRight /></button>}
       </div>
       {hasChildren && expanded && (
         <ul role="group">
@@ -73,8 +69,8 @@ function readingEntry(nodes: OutlineNode[], body: HTMLElement): string | null {
 }
 
 /**
- * Header button + a full-height floating outline sidebar inset in the pane's
- * left edge. It floats on the content (never reflows it), selects what was
+ * Dock button + a list floating in the card's top right corner. It never
+ * reflows the content, selects what was
  * clicked, then follows the section being read, and goes away on Escape, the
  * toggle, or a click anywhere else.
  */
@@ -188,32 +184,14 @@ export function CanvasOutline() {
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="jx-canvas-actionBtn"
-        aria-label={t('目录')}
-        title={t('目录')}
-        aria-pressed={open}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <UnorderedListOutlined />
-      </button>
+      <IconButton ref={buttonRef} label={t('目录')} icon={<List />} active={open} aria-expanded={open}
+        onClick={() => setOpen((value) => !value)} />
       {open && surface && createPortal(
-        <nav ref={navRef} className="jx-canvasOutline" aria-label={t('目录')} data-find-skip
-          style={{ ['--jx-outline-top' as string]: `${surface.top}px` }} onKeyDown={onKeyDown}>
-          <div className="jx-canvasOutline-header">
-            <span className="jx-canvasOutline-title">{t('目录')}</span>
-            <button type="button" className="jx-canvasOutline-close" aria-label={t('关闭目录')} title={t('关闭目录')}
-              onClick={() => close(true)}>
-              <CloseOutlined />
-            </button>
-          </div>
+        <nav ref={navRef} className="jx-canvasPopover jx-canvasOutline" aria-label={t('目录')} data-find-skip onKeyDown={onKeyDown}>
           {nodes === null
-            ? <div className="jx-canvasOutline-empty">{t('正在读取目录…')}</div>
+            ? <div className="jx-canvasOutline-empty">{t('目录')}<LoaderCircle className="jx-viewerState-spin" /></div>
             : nodes.length === 0
-              ? <div className="jx-canvasOutline-empty">{t('这个文件没有标题或书签')}</div>
+              ? <div className="jx-canvasOutline-empty">{t('暂无目录')}</div>
               : <ul ref={treeRef} className="jx-canvasOutline-tree" role="tree">
                   {nodes.map((node) => <OutlineItem key={node.id} node={node} depth={0} activeId={activeId} onPick={pick} />)}
                 </ul>}

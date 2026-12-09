@@ -126,30 +126,68 @@ function trimForPersistence(store: ChatStore): ChatStore {
   let storeMutated = false;
   const nextChats: ChatStore['chats'] = {};
   for (const [chatId, chat] of Object.entries(store.chats || {})) {
-    let chatMutated = false;
-    const sourceMessages: ChatMessage[] = chat?.messages || [];
-    const messages: ChatMessage[] = sourceMessages.map((m) => {
-      if (!Array.isArray(m.toolCalls) || m.toolCalls.length === 0) return m;
-      let toolMutated = false;
-      const toolCalls = m.toolCalls.map((tc) => {
-        if (tc?.output === undefined) return tc;
-        toolMutated = true;
-        // Setting to undefined causes JSON.stringify to omit the key entirely,
-        // matching the shape the loader expects (output as optional `any`).
-        return { ...tc, output: undefined };
-      });
-      if (!toolMutated) return m;
-      chatMutated = true;
-      return { ...m, toolCalls };
-    });
-    if (chatMutated) {
-      storeMutated = true;
-      nextChats[chatId] = { ...chat, messages };
-    } else {
-      nextChats[chatId] = chat;
-    }
+    const trimmed = trimChatForPersistence(chat);
+    if (trimmed !== chat) storeMutated = true;
+    nextChats[chatId] = trimmed;
   }
   return storeMutated ? { ...store, chats: nextChats } : store;
+}
+
+type PersistedChat = ChatStore['chats'][string];
+
+/** Chat records are immutable: a chat object that did not change since the last
+ *  save reuses its trimmed copy and its serialized JSON instead of redoing both. */
+const trimmedChatCache = new WeakMap<PersistedChat, PersistedChat>();
+const chatJsonCache = new WeakMap<PersistedChat, string | null>();
+
+function trimChatForPersistence(chat: PersistedChat): PersistedChat {
+  if (!chat || typeof chat !== 'object') return chat;
+  const cached = trimmedChatCache.get(chat);
+  if (cached) return cached;
+  let chatMutated = false;
+  const sourceMessages: ChatMessage[] = chat.messages || [];
+  const messages: ChatMessage[] = sourceMessages.map((m) => {
+    if (!Array.isArray(m.toolCalls) || m.toolCalls.length === 0) return m;
+    let toolMutated = false;
+    const toolCalls = m.toolCalls.map((tc) => {
+      if (tc?.output === undefined) return tc;
+      toolMutated = true;
+      // Setting to undefined causes JSON.stringify to omit the key entirely,
+      // matching the shape the loader expects (output as optional `any`).
+      return { ...tc, output: undefined };
+    });
+    if (!toolMutated) return m;
+    chatMutated = true;
+    return { ...m, toolCalls };
+  });
+  const trimmed = chatMutated ? { ...chat, messages } : chat;
+  trimmedChatCache.set(chat, trimmed);
+  // The trimmed copy is what gets serialized; let it share the cache entry.
+  if (trimmed !== chat) trimmedChatCache.set(trimmed, trimmed);
+  return trimmed;
+}
+
+/** Serialized chat (already trimmed), cached per chat object; null = not serializable. */
+function chatJson(chat: PersistedChat): string | null {
+  const cached = chatJsonCache.get(chat);
+  if (cached !== undefined) return cached;
+  let json: string | null;
+  try { json = JSON.stringify(chat) ?? null; } catch { json = null; }
+  chatJsonCache.set(chat, json);
+  return json;
+}
+
+/** Same on-disk shape as `JSON.stringify({ chats, order })`, assembled from the
+ *  per-chat cache so only chats that changed are stringified again. */
+function serializeChatStore(store: ChatStore): string {
+  const parts: string[] = [];
+  for (const [id, chat] of Object.entries(store.chats || {})) {
+    if (chat === undefined) continue;
+    const json = chatJson(chat);
+    if (json === null) continue;
+    parts.push(`${JSON.stringify(id)}:${json}`);
+  }
+  return `{"chats":{${parts.join(',')}},"order":${JSON.stringify(store.order || [])}}`;
 }
 
 /** 本标签页本会话里删除过的 chat id：合并写盘时不许它们从磁盘"复活"。 */
@@ -281,11 +319,7 @@ const PERSIST_BUDGET_BYTES = 3_500_000;
 function capToBudget(store: ChatStore, budget: number, protectedIds: Set<string>): ChatStore {
   const entries = Object.values(store.chats || {});
   // 每个会话单独量一次尺寸，避免"删一个重新 stringify 一次"的平方级开销。
-  const sized = entries.map((chat) => {
-    let bytes = 0;
-    try { bytes = JSON.stringify(chat).length; } catch { bytes = 0; }
-    return { chat, bytes };
-  });
+  const sized = entries.map((chat) => ({ chat, bytes: chatJson(chat)?.length ?? 0 }));
   let total = sized.reduce((n, item) => n + item.bytes, 0);
   if (total <= budget) return store;
 
@@ -311,13 +345,23 @@ function capToBudget(store: ChatStore, budget: number, protectedIds: Set<string>
   return { chats, order: (store.order || []).filter((id) => !dropped.has(id)) };
 }
 
+/**
+ * What this tab last wrote, per account. While no other tab has written the key
+ * since (no `storage` event), the disk holds exactly this tree, so the merge can
+ * use it directly instead of reading back and `JSON.parse`-ing megabytes.
+ */
+let lastPersisted: { userId: string; source: ChatStore; merged: ChatStore } | null = null;
+
 function performSave(userId: string, store: ChatStore) {
   const key = userScopedKey(STORAGE_KEY, userId);
   if (!key) return;
+  const known = lastPersisted?.userId === userId ? lastPersisted : null;
+  // Nothing changed since the last write and no other tab wrote: skip it.
+  if (known && known.source === store) return;
   try {
     // 合并写：先读磁盘上（可能来自其他标签页的）最新快照，按会话粒度合并后再写，
     // 本内存快照没动过的会话不会覆盖掉其他标签页刚写入的新内容。
-    const disk = loadChatStore(userId);
+    const disk = known ? known.merged : loadChatStore(userId);
     const merged = mergeChatStores(store, disk, {
       preferAllIds: streamingIdsProvider ? streamingIdsProvider() : undefined,
     });
@@ -327,30 +371,47 @@ function performSave(userId: string, store: ChatStore) {
     // 绝不能把上一份接近撑满的旧值原样留在那儿继续挡着别人写。
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        localStorage.setItem(key, JSON.stringify(payload));
+        localStorage.setItem(key, serializeChatStore(payload));
+        lastPersisted = { userId, source: store, merged: payload };
         return;
       } catch {
         payload = capToBudget(payload, PERSIST_BUDGET_BYTES >> (attempt + 2), protectedIds);
       }
     }
+    lastPersisted = null;
   } catch {
     // localStorage 整体不可用（隐私模式等）——放弃本地缓存，不影响使用
+    lastPersisted = null;
   }
 }
 
+type IdleWindow = Window & {
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+};
+
 /** Coalesce high-frequency writes into one localStorage.setItem per debounce
- *  window. The latest payload always wins — older snapshots are dropped. */
+ *  window, run when the main thread is idle. The latest payload always wins —
+ *  older snapshots are dropped. */
 export function saveChatStoreDebounced(userId: string | null | undefined, store: ChatStore) {
   if (!userId) return;
   pendingSavePayload = { userId, store };
   if (pendingSaveTimer != null) return;
   const streaming = !!streamingIdsProvider && streamingIdsProvider().size > 0;
-  pendingSaveTimer = window.setTimeout(() => {
-    pendingSaveTimer = null;
-    const payload = pendingSavePayload;
-    pendingSavePayload = null;
-    if (payload) performSave(payload.userId, payload.store);
+  const timer: number = window.setTimeout(() => {
+    const run = () => {
+      // A flush in between already saved (and possibly a newer timer took over).
+      if (pendingSaveTimer !== timer) return;
+      pendingSaveTimer = null;
+      const payload = pendingSavePayload;
+      pendingSavePayload = null;
+      if (payload) performSave(payload.userId, payload.store);
+    };
+    const idle = (window as IdleWindow).requestIdleCallback;
+    // Keep pendingSaveTimer set until the idle run so flushChatStore still flushes.
+    if (idle) idle.call(window, run, { timeout: 2000 });
+    else run();
   }, streaming ? SAVE_DEBOUNCE_STREAMING_MS : SAVE_DEBOUNCE_MS);
+  pendingSaveTimer = timer;
 }
 
 /** Force any queued debounced write to flush synchronously. Call before
@@ -389,6 +450,10 @@ export function subscribeChatStoreChanges(
 }
 
 if (typeof window !== 'undefined') {
+  // Another tab wrote the chat tree: the next save must merge with the real disk copy.
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith(`${STORAGE_KEY}:`)) lastPersisted = null;
+  });
   // pagehide fires reliably on tab close / navigation in all browsers.
   window.addEventListener('pagehide', () => flushChatStore());
   // visibilitychange→hidden covers tab background / mobile app switch where

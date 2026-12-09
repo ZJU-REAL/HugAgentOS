@@ -17,8 +17,8 @@ export function typeLabel(def?: SchemaDefinition): string {
     const inner = def.items?.type || (def.items?.$ref ? def.items.$ref.split('/').pop() : '?');
     return `array<${inner}>`;
   }
-  if (Array.isArray(def.anyOf)) return 'anyOf';
-  if (Array.isArray(def.oneOf)) return 'oneOf';
+  const choices = def.anyOf ?? def.oneOf;
+  if (choices) return choices.filter(choice => choice.type !== 'null').map(typeLabel).join(' | ');
   if (Array.isArray(def.allOf)) return 'allOf';
   return def.type || (def.format ? def.format : '?');
 }

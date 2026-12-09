@@ -118,7 +118,8 @@ export function useChatRecovery(currentChatId: string, resumeRunIfAny: (id: stri
     };
 
     void reconcile();
-    const timer = window.setInterval(() => { void reconcile(); }, 15_000);
+    // A hidden tab skips the check; the next visible tick catches up.
+    const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') void reconcile(); }, 15_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

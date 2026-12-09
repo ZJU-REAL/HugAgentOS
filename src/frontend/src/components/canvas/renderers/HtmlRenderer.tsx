@@ -3,6 +3,7 @@ import { t } from '../../../i18n';
 import { authFetch } from '../../../api';
 import { withUrlParams } from '../../../utils/artifactAccess';
 import { PreviewFileTooLargeError, readLimitedText } from '../../../utils/filePreviewSafety';
+import { ViewerLoading, ViewerMessage } from '../../file/viewer';
 import { htmlPreviewDocument } from '../htmlPreviewDocument';
 import { previewErrorMessage } from './previewError';
 
@@ -29,7 +30,7 @@ function FetchedHtmlRenderer({ url, version, maxBytes }: { url: string; version:
         const response = await authFetch(inlineUrl, { signal: controller.signal });
         if (!response.ok) {
           const message = response.status === 401 ? t('请先登录后重试预览')
-            : response.status === 403 ? t('没有权限预览此文件')
+            : response.status === 403 ? t('无权预览此文件')
             : response.status === 404 ? t('文件已移动或删除')
             : `${t('预览加载失败')} (HTTP ${response.status})`;
           throw new Error(message);
@@ -51,8 +52,8 @@ function FetchedHtmlRenderer({ url, version, maxBytes }: { url: string; version:
     })();
     return () => controller.abort();
   }, [inlineUrl, maxBytes]);
-  if (result?.url !== inlineUrl) return <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{t('正在加载…')}</span></div>;
-  if (result.error) return <div className="jx-canvas-error" role="alert">{result.error}</div>;
+  if (result?.url !== inlineUrl) return <ViewerLoading />;
+  if (result.error) return <ViewerMessage text={result.error} reload />;
   return (
     <div className="jx-canvas-html">
       <iframe key={inlineUrl} srcDoc={result.html} title="HTML Preview"

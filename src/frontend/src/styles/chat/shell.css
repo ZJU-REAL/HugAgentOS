@@ -1,52 +1,27 @@
 @import '../workspace-layout.css';
 
-.jx-topbar{
-  position:sticky;top:0;z-index:5;
-  background:color-mix(in srgb, var(--color-bg-container) 55%, transparent);
-  backdrop-filter: blur(12px);
-  box-shadow:
-    0 1px 2px rgba(17,24,39,.04),
-    0 6px 20px rgba(17,24,39,.05);
-}
+/* 外框：侧栏和顶条在同一块浅灰底上，内容是一张白卡。顶条放标题、标签和右侧工具。 */
+.jx-appShell.ant-layout{background:var(--color-bg-layout);}
+.jx-frameTop{display:flex;align-items:center;flex:none;height:40px;padding:0 16px;}
 
-.jx-topbar .ant-btn-text{
-  border-radius:10px;
-  transition: all 0.2s ease;
-}
-
-.jx-topbar .ant-btn-text:hover{
-  background:rgba(18,109,255,.10);
-  color:var(--color-primary);
-}
-
-.jx-topbar .ant-btn-text:focus,
-.jx-topbar .ant-btn-text:focus-visible,
-.jx-topbar .ant-btn-text:active{
-  outline: none !important;
-  box-shadow: none !important;
-  border: none !important;
-}
-
-/* ── Chat-only minimal topbar ── */
-
-.jx-chatTopbar{
-  display:flex;
-  align-items:center;
-  gap:10px;
-  padding:8px 58px 8px 16px;
-  flex-shrink:0;
-  border-bottom:1px solid color-mix(in srgb, var(--color-text) 6%, transparent);
-  /* 顶栏不铺自己的底色：它压在 .jx-primaryPane 上，铺 --color-bg-container 会比
-     聊天面板的 --color-bg-chat 亮一档，顶部横出一条异色带。transparent 直接吃下方
-     面板底色，聊天页/其他页、深浅档都自动同色。 */
-  background:transparent;
-}
+.jx-frameTop>.jx-chatTopbarTitle{font-size:14px;line-height:20px;}
+.jx-chatTopbar{display:flex;align-items:center;gap:8px;flex:none;height:40px;padding:0 4px 0 16px;font-size:14px;line-height:20px;color:var(--color-text);}
+.jx-chatTopbarTitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-chatTopbarProject{flex:0 1 auto;max-width:40%;padding:0;border:0;background:none;font:inherit;color:var(--color-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;}
+.jx-chatTopbarProject:hover{color:var(--color-text);}
+.jx-chatTopbarSep{color:var(--color-text-tertiary);}
+.jx-chatTopbarTools{/* layout-ok: icon-only buttons */display:flex;align-items:center;gap:4px;flex:none;margin-left:auto;}
+/* The run monitor drops out below a 1120px conversation column (RunMonitorRail.css), so its toggle only shows where the rail can. */
+.jx-runMonitorToggle.jx-iconBtn.ant-btn{display:none;}
+@container conversation-pane (min-width: 1120px){.jx-runMonitorToggle.jx-iconBtn.ant-btn{display:inline-flex;}}
 
 .jx-appMainLayout{
   container:chat-workspace / inline-size;
   position:relative;
   flex-direction:row;
   min-width:0;
+  overflow:hidden;
+  padding:0 8px 8px 0;
 }
 
 .jx-primaryPane{
@@ -58,19 +33,18 @@
   height:100%;
   flex-direction:column;
   overflow:hidden;
-  /* 推荐横幅位于 .jx-content 外；两层共用容器底色，避免横幅周围形成整条异色背景。 */
-  background:var(--color-bg-container);
   transition:flex-basis var(--motion-duration-slow) var(--motion-ease-brand-out),
     opacity var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.jx-primaryPane.is-chatSurface,
-.jx-content.jx-content--chatSurface{
-  background:var(--color-bg-chat);
+/* 内容卡。打开画布时两块共用一张卡，中间只留一条分隔线。 */
+.jx-primaryPane > .jx-mainRow{
+  border:1px solid var(--color-border);
+  border-radius:12px;
+  background:var(--color-bg-container);
 }
-
-.jx-primaryPane.is-canvasOpen .jx-chatTopbar{
-  padding-right:16px;
+.jx-primaryPane.is-canvasOpen > .jx-mainRow{
+  border-radius:12px 0 0 12px;
 }
 
 .jx-appMainLayout.is-canvasFullscreen .jx-primaryPane{
@@ -78,87 +52,6 @@
   flex:0 0 0;
   opacity:0;
   pointer-events:none;
-}
-
-.jx-rightSidebarToggle.ant-btn{
-  position:absolute;
-  top:7px;
-  right:12px;
-  z-index:12;
-  display:grid;
-  width:32px;
-  height:32px;
-  padding:0;
-  place-items:center;
-  border:1px solid transparent;
-  border-radius:9px;
-  color:var(--color-text-tertiary);
-  font-size:16px;
-  box-shadow:none;
-}
-
-.jx-rightSidebarToggle.ant-btn:hover,
-.jx-rightSidebarToggle.ant-btn.is-open{
-  border-color:var(--color-border);
-  background:var(--color-bg-gray);
-  color:var(--color-text);
-}
-
-/* Run monitor rail toggle: sits left of the canvas toggle (or in its place while the canvas is open).
-   The rail itself drops out below a 1120px conversation column (RunMonitorRail.css), so the toggle
-   only shows where the rail can. */
-.jx-runMonitorToggle.ant-btn{
-  display:none;
-  right:48px;
-}
-.jx-primaryPane.is-canvasOpen .jx-runMonitorToggle.ant-btn{
-  right:12px;
-}
-@container conversation-pane (min-width: 1120px){
-  .jx-runMonitorToggle.ant-btn{ display:grid; }
-  .jx-primaryPane.has-runMonitorToggle .jx-chatTopbar{ padding-right:94px; }
-  .jx-primaryPane.is-canvasOpen.has-runMonitorToggle .jx-chatTopbar{ padding-right:58px; }
-}
-
-.jx-rightSidebarToggle.ant-btn:focus-visible{
-  outline:2px solid var(--color-primary-disabled);
-  outline-offset:2px;
-}
-
-.jx-chatTopbarTitle{
-  flex:1;
-  min-width:0;
-  font-size:14px;
-  font-weight:700;
-  color:var(--color-text);
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-}
-
-/* 会话头部「项目名 / 标题」面包屑 —— 项目名段（弱化为灰阶，hover 加深，去掉蓝色强调） */
-
-.jx-chatTopbarProject{
-  display:inline-flex;
-  align-items:center;
-  gap:6px;
-  max-width:40%;
-  flex-shrink:0;
-  font-size:14px;
-  font-weight:600;
-  color:color-mix(in srgb, var(--color-text) 50%, transparent);
-  cursor:pointer;
-  overflow:hidden;
-  text-overflow:ellipsis;
-  white-space:nowrap;
-  transition:color .15s ease;
-}
-
-.jx-chatTopbarProject:hover{ color:var(--color-text); }
-
-.jx-chatTopbarProjectSep{
-  color:var(--color-text-placeholder);
-  font-weight:600;
 }
 
 /* ── ChatGPT/DeepSeek 风格：居中对话列，无头像，AI 无气泡 ── */
@@ -179,7 +72,7 @@
 
 /* The content column excludes tool results, prompts and project rails.
    It is the sizing boundary for the full-bleed history viewport. */
-.jx-content--messageSurface{
+.jx-content.jx-content--messageSurface{
   container:chat-content / inline-size;
   overflow:hidden;
   scrollbar-gutter:auto;
@@ -222,79 +115,4 @@
   .jx-content--messageSurface > .jx-panel{scrollbar-gutter:auto;}
 }
 
-.jx-chatList{min-height:100%; width:100%; max-width:760px; margin:0 auto; padding:4px 0 calc(6px + var(--jx-chat-footer-h, 0px));}
-
-.jx-shareSelectionBar{
-  position:sticky;
-  top:8px;
-  z-index:4;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
-  padding:14px 16px;
-  border:1px solid rgba(18,109,255,.14);
-  background:rgba(237,244,255,.94);
-  border-radius:16px;
-  box-shadow:0 8px 24px rgba(15,23,42,.06);
-}
-
-.jx-shareSelectionInfo{
-  display:flex;
-  flex-direction:column;
-  gap:2px;
-}
-
-.jx-shareSelectionTitle{
-  font-size:15px;
-  font-weight:600;
-  color:var(--color-text);
-}
-
-.jx-shareSelectionCount{
-  font-size:13px;
-  color:color-mix(in srgb, var(--color-text) 55%, transparent);
-}
-
-.jx-shareSelectionActions{
-  display:flex;
-  align-items:center;
-  gap:10px;
-}
-
-.jx-shareSelectionPrimaryBtn,
-.jx-shareSelectionSecondaryBtn{
-  appearance:none;
-  border:none;
-  border-radius:12px;
-  height:40px;
-  padding:0 16px;
-  font-size:14px;
-  cursor:pointer;
-  transition:all .18s ease;
-}
-
-.jx-shareSelectionPrimaryBtn{
-  background:var(--color-primary);
-  color:var(--color-text-white);
-  font-weight:600;
-}
-
-.jx-shareSelectionPrimaryBtn:hover:not(:disabled){
-  background:var(--color-primary-active);
-}
-
-.jx-shareSelectionPrimaryBtn:disabled{
-  opacity:.45;
-  cursor:not-allowed;
-}
-
-.jx-shareSelectionSecondaryBtn{
-  background:var(--color-bg-container);
-  color:var(--color-text);
-  border:1px solid color-mix(in srgb, var(--color-text) 9%, transparent);
-}
-
-.jx-shareSelectionSecondaryBtn:hover{
-  background:var(--color-bg-layout);
-}
+.jx-chatList{min-height:100%; width:100%; max-width:736px; margin:0 auto; padding:4px 0 calc(6px + var(--jx-chat-footer-h, 0px));}

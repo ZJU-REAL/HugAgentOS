@@ -1,6 +1,4 @@
 """`hugagent-server engine` and the lightweight session client's entry/transport.
-
-The engine contract is packages/cli/DESIGN.md §8.1.
 """
 
 import asyncio

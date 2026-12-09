@@ -11,12 +11,11 @@
 | 入口 | 触发条件 | 职责 |
 |---|---|---|
 | `App.tsx` | 默认 | 主对话应用：侧边栏、聊天区、能力中心、我的空间、项目、实验室等 |
-| `AdminApp.tsx`（商业版 EE） | 路径 `/admin` | 内容管理台：技能、提示词、知识库、智能体、MCP、计费等 |
-| `ConfigApp.tsx`（商业版 EE） | 路径 `/config` | 系统管理台：用户、团队、注册码、安全审计、license |
+| `ConfigApp.tsx`（商业版 EE） | 路径 `/config` | 唯一后台管理台：技能、提示词、知识库、智能体、MCP、计费等内容管理，以及用户、团队、注册码、安全审计、license |
 | `ApiDocApp.tsx` | 路径 `/api-docs` | 对外 API 文档页 |
 | `SharePreviewApp.tsx` | 查询参数 `?share` | 会话分享只读预览页 |
 
-CE 派生树物理移除 `AdminApp.tsx` / `ConfigApp.tsx` 及 `components/admin/`、`components/config/`（由 `ce/manifest.yaml` 声明），并用 overlay 提供精简版 `main.tsx`。
+CE 派生树物理移除 `ConfigApp.tsx` 及 `components/admin/`、`components/config/`（由 `ce/manifest.yaml` 声明），并用 overlay 提供精简版 `main.tsx`。
 
 ## 模块导航与职责拆分
 

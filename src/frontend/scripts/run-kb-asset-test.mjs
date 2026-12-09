@@ -25,6 +25,8 @@ await build({
   format: 'esm',
   jsx: 'automatic',
   packages: 'external',
+  alias: { 'dayjs/plugin/utc': 'dayjs/plugin/utc.js', 'dayjs/plugin/timezone': 'dayjs/plugin/timezone.js' },
+  loader: { '.css': 'empty' },
   outfile,
   define: {
     'import.meta.env': JSON.stringify({ VITE_DEFAULT_LANGUAGE: 'zh-CN', VITE_API_BASE_URL: '' }),

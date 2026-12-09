@@ -9,8 +9,8 @@ const chromium = playwright.chromium ?? playwright.default?.chromium;
 const output = resolve('node_modules/.tmp/chat-fork-browser');
 await mkdir(output, { recursive: true });
 await build({
-  stdin: { contents: "\nimport React, { useRef } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport { InputArea } from './src/components/chat/InputArea';\nimport { MessageBubble } from './src/components/chat/MessageBubble';\nimport { ChatForkBanner } from './src/components/chat/ChatForkBanner';\nimport { useChatStore } from './src/stores/chatStore';\nimport { useCatalogStore } from './src/stores/catalogStore';\nimport './src/styles/variables.css';\nimport './src/styles/chat.css';\n\nconst reply = { uid: 'reply-1', messageId: 'a1', role: 'assistant', content: 'Violet remembered.', ts: 1, isMarkdown: false };\nfunction reset() {\n  history.replaceState(null, '', '/c/source');\n  useChatStore.setState({ currentUserId: 'owner', currentChatId: 'source', input: '',\n    backendSessionIds: new Set(['source']), loadedMsgIds: new Set(['source']),\n    activeRuns: {}, sendingChatIds: new Set(), sending: false,\n    store: { order: ['source'], chats: { source: { id: 'source', title: 'Original',\n      createdAt: 1, updatedAt: 1, messages: [reply], runTarget: 'cloud' } } },\n  });\n  useCatalogStore.getState().setPanel('chat');\n}\nwindow.__forkSmoke = { reset, state: () => useChatStore.getState(), sends: 0 };\nreset();\nfunction Fixture() {\n  const inputRef = useRef(null), fileRef = useRef(null);\n  const id = useChatStore(s => s.currentChatId);\n  const messages = useChatStore(s => s.store.chats[id]?.messages ?? []);\n  return <main style={{padding: 32, maxWidth: 900}}>\n    <ChatForkBanner chatId={id} />\n    {messages.filter(m => m.role === 'assistant').map((m, index) =>\n      <MessageBubble key={m.uid} m={m} messageIndex={index} currentChatId={id}\n        send={() => window.__forkSmoke.sends++} exportChatRecord={async () => {}} />)}\n    <InputArea inputRef={inputRef} fileInputRef={fileRef}\n      send={() => window.__forkSmoke.sends++} handleFileSelect={() => {}} removeFile={() => {}} />\n  </main>;\n}\ncreateRoot(document.getElementById('root')).render(<Fixture />);\n", resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
+  stdin: { contents: "\nimport React, { useRef } from 'react';\nimport { createRoot } from 'react-dom/client';\nimport { InputArea } from './src/components/chat/InputArea';\nimport { MessageBubble } from './src/components/chat/MessageBubble';\nimport { ChatForkBanner } from './src/components/chat/ChatForkBanner';\nimport { useChatStore } from './src/stores/chatStore';\nimport { chatDraftKey, readComposer } from './src/stores/composerStore';\nimport { useCatalogStore } from './src/stores/catalogStore';\nimport './src/styles/variables.css';\nimport './src/styles/chat.css';\n\nconst reply = { uid: 'reply-1', messageId: 'a1', role: 'assistant', content: 'Violet remembered.', ts: 1, isMarkdown: false };\nfunction reset() {\n  history.replaceState(null, '', '/c/source');\n  useChatStore.setState({ currentUserId: 'owner', currentChatId: 'source', input: '',\n    backendSessionIds: new Set(['source']), loadedMsgIds: new Set(['source']),\n    activeRuns: {}, sendingChatIds: new Set(), sending: false,\n    store: { order: ['source'], chats: { source: { id: 'source', title: 'Original',\n      createdAt: 1, updatedAt: 1, messages: [reply], runTarget: 'cloud' } } },\n  });\n  useCatalogStore.getState().setPanel('chat');\n}\nwindow.__forkSmoke = { reset, draft: id => readComposer(chatDraftKey(id)).input, state: () => useChatStore.getState(), sends: 0 };\nreset();\nfunction Fixture() {\n  const inputRef = useRef(null), fileRef = useRef(null);\n  const id = useChatStore(s => s.currentChatId);\n  const messages = useChatStore(s => s.store.chats[id]?.messages ?? []);\n  return <main style={{padding: 32, maxWidth: 900}}>\n    <ChatForkBanner chatId={id} />\n    {messages.filter(m => m.role === 'assistant').map((m, index) =>\n      <MessageBubble key={m.uid} m={m} messageIndex={index} currentChatId={id}\n        send={() => window.__forkSmoke.sends++} exportChatRecord={async () => {}} />)}\n    <InputArea inputRef={inputRef} fileInputRef={fileRef}\n      send={() => window.__forkSmoke.sends++} handleFileSelect={() => {}} removeFile={() => {}} />\n  </main>;\n}\ncreateRoot(document.getElementById('root')).render(<Fixture />);\n", resolveDir: process.cwd(), loader: 'tsx' },
+  outdir:output,entryNames:'fixture', bundle:true,splitting:true, format: 'esm', jsx: 'automatic',
   define: { 'import.meta.env': '{}' },
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'empty', '.svg': 'dataurl' },
 });
@@ -27,7 +27,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   await page.route(origin + '/**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/fixture.js') return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, 'fixture.js')) });
+    if (/^\/[\w-]+\.js$/.test(url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: await readFile(resolve(output, url.pathname.slice(1))) });
     if (url.pathname.endsWith('/fork')) {
       const body = route.request().postDataJSON();
       calls.push(body);
@@ -67,11 +67,11 @@ try {
     await page.getByRole('button', { name: 'Original', exact: true }).waitFor();
   };
 
-  // The visible slash menu carries both the requested label and description.
+  // The slash menu names the action and shows the command beside it.
   await editor.fill('/fork');
-  const option = page.getByRole('option').filter({ hasText: '创建聊天分支' });
+  const option = page.getByRole('option').filter({ hasText: '创建分支' });
   await option.waitFor();
-  assert.match(await option.innerText(), /为此聊天创建分支/);
+  assert.match(await option.innerText(), /\/fork/);
   await option.click();
   await branched(1);
   assert.equal(calls[0].through_message_id, undefined);
@@ -89,16 +89,17 @@ try {
   await editor.press('Enter');
   await branched(3);
 
-  // The button is mounted in the actual MessageBubble action toolbar.
+  // The same action sits in the reply's own ⋯ menu.
   await reset();
   await editor.fill('keep this draft');
-  await page.getByRole('button', { name: '创建聊天分支', exact: true }).click();
+  await page.locator('.jx-msg.assistant').getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '创建分支' }).click();
   await branched(4);
   assert.equal(calls[3].through_message_id, 'a1');
-  assert.equal(await page.evaluate(() => window.__forkSmoke.state().input), 'keep this draft');
+  assert.equal(await page.evaluate(() => window.__forkSmoke.draft('source')), 'keep this draft');
 
   assert.deepEqual(errors, []);
-  console.log('PASS: browser slash menu/click, keyboard selection, hidden-menu Enter, real message toolbar icon, source banner and draft preservation');
+  console.log('PASS: browser slash menu/click, keyboard selection, hidden-menu Enter, real message menu, source banner and draft preservation');
 } finally {
   await browser.close();
 }

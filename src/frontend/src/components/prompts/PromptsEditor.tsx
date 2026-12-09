@@ -1,578 +1,187 @@
-import { useState, useEffect, useCallback } from 'react';
-import {
-  Button, Drawer, Form, Input, Modal, Popconfirm,
-  Space, Switch, Table, Tabs, Tag, Upload, Select, message,
-} from 'antd';
-import {
-  PlusOutlined, EyeOutlined, EditOutlined, DeleteOutlined,
-  ArrowUpOutlined, ArrowDownOutlined,
-  ExportOutlined, ImportOutlined,
-} from '@ant-design/icons';
-import { promptFetch as adminFetch } from './promptApi';
-import { formatDateKey } from '../../utils/date';
-import { PromptVersionsEditor } from './PromptVersionsEditor';
-import { useFlashKey } from '../../hooks/useFlash';
-import { useResizableColumns } from '../common/ResizableColumns';
-import { t, tCtx } from '../../i18n';
-import { FormGrid } from '../common/FormLayout';
-import { COMPACT_MODAL_PROPS } from '../common/modalLayout';
-import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, Segmented, Select, message, type MenuProps } from 'antd';
+import { Check, Cloud, Copy, Download, Laptop, Layers, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { LOCAL_TARGET_HEADER, type RequestTarget } from '../../api';
+import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
+import { formatDateKey, formatDateTime } from '../../utils/date';
 import { saveBlob } from '../../utils/download';
+import { t } from '../../i18n';
+import { CapabilityLibrary, DetailError, LibraryDetail, useLibrarySelection, type LibraryGroup } from '../catalog/library';
+import { AskCard, Blank, List, MoreMenu, Row, confirmDanger, confirmAction } from '../ui';
+import { promptFetch } from './promptApi';
+import { PromptDialogs, type PromptDialog } from './PromptDialogs';
+import { PromptParts } from './PromptParts';
+import { PromptPreview } from './PromptPreview';
+import type { AssembledPreview, PromptKind, PromptPart, PromptVersion, PromptVersionDetail } from './promptTypes';
+import './prompts.css';
 
-interface PromptPart {
-  part_id: string;
-  content: string;
-  display_name: string;
-  sort_order: number;
-  is_enabled: boolean;
-  source: string;
-  updated_at?: string;
-  created_by?: string;
-}
+const API = '/v1/admin/prompts';
+const MAIN_KINDS = ['system', 'turbo', 'desktop'];
+interface PromptsEditorProps { token: string; fetchFn?: typeof promptFetch; /** 清单标题下的分段切换 */ tabs?: ReactNode }
 
-function PromptEditorContent({ token, fetchFn = adminFetch }: { token: string; fetchFn?: typeof adminFetch }) {
-  const [topTab, setTopTab] = useState<'parts' | 'versions'>('parts');
-  const [parts, setParts] = useState<PromptPart[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [editOpen, setEditOpen] = useState(false);
-  const [editingPart, setEditingPart] = useState<PromptPart | null>(null);
-  const [fsContent, setFsContent] = useState<string | null>(null);
-  const [form] = Form.useForm();
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createForm] = Form.useForm();
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewContent, setPreviewContent] = useState('');
-  const [previewLoading, setPreviewLoading] = useState(false);
-
-  const [activeInfo, setActiveInfo] = useState<{ id: string; name: string; parts_count: number } | null>(null);
-
-  // Action-landing feedback: after moving a row up/down, highlight the moved row (rowKey=part_id)
-  const { flashKey: movedKey, flash: flashMoved } = useFlashKey();
-
-  const reload = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [partsRes, activeRes] = await Promise.all([
-        fetchFn(token, '/v1/admin/prompts/parts'),
-        fetchFn(token, '/v1/admin/prompts/active').catch(() => ({ data: {} })),
-      ]);
-      setParts(partsRes.data || []);
-      const sysActive = (activeRes.data || {}).system;
-      if (sysActive) setActiveInfo(sysActive);
-    } catch (e) {
-      message.error(t('加载失败：{msg}', { msg: (e as Error).message }));
-    } finally {
-      setLoading(false);
-    }
-  }, [fetchFn, token]);
-
-  useEffect(() => {
-    if (topTab === 'parts') reload();
-  }, [topTab, reload]);
-
-  // ── Edit ────────────────────────────────────────────────────────
-
-  const openEdit = async (record: PromptPart) => {
-    setEditingPart(record);
-    setEditOpen(true);
-    setFsContent(null);
-    try {
-      const res = await fetchFn(token, `/v1/admin/prompts/parts/${record.part_id}`);
-      const d = res.data;
-      form.setFieldsValue({
-        content: d.current.content,
-        display_name: d.current.display_name,
-        sort_order: d.current.sort_order,
-        is_enabled: d.current.is_enabled,
-      });
-      setFsContent(d.filesystem_content);
-    } catch (e) {
-      message.error(t('加载详情失败：{msg}', { msg: (e as Error).message }));
-    }
-  };
-
-  const handleSave = async () => {
-    if (!editingPart) return;
-    try {
-      const values = await form.validateFields();
-      await fetchFn(token, `/v1/admin/prompts/parts/${editingPart.part_id}`, {
-        method: 'PUT',
-        body: JSON.stringify(values),
-      });
-      message.success(t('保存成功'));
-      setEditOpen(false);
-      setEditingPart(null);
-      form.resetFields();
-      reload();
-    } catch (e) {
-      if (e && typeof e === 'object' && 'message' in e) {
-        message.error(t('保存失败：{msg}', { msg: (e as Error).message }));
-      }
-    }
-  };
-
-  // ── Create ────────────────────────────────────────────────────────
-
-  const handleCreate = async () => {
-    try {
-      const values = await createForm.validateFields();
-      const partId = values.part_id;
-      await fetchFn(token, `/v1/admin/prompts/parts/${partId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          content: values.content,
-          display_name: values.display_name,
-          sort_order: values.sort_order ?? 99,
-          is_enabled: true,
-        }),
-      });
-      message.success(t('模块创建成功'));
-      setCreateOpen(false);
-      createForm.resetFields();
-      reload();
-    } catch (e) {
-      if (e && typeof e === 'object' && 'message' in e) {
-        message.error(t('创建失败：{msg}', { msg: (e as Error).message }));
-      }
-    }
-  };
-
-  // ── Delete (restore filesystem) ──────────────────────────────────
-
-  const handleDelete = async (partId: string) => {
-    try {
-      await fetchFn(token, `/v1/admin/prompts/parts/${partId}`, { method: 'DELETE' });
-      message.success(t('已恢复为文件系统版本'));
-      reload();
-    } catch (e) {
-      message.error(t('删除失败：{msg}', { msg: (e as Error).message }));
-    }
-  };
-
-  // ── Toggle enabled ────────────────────────────────────────────────
-
-  const handleToggle = async (record: PromptPart, enabled: boolean) => {
-    try {
-      await fetchFn(token, `/v1/admin/prompts/parts/${record.part_id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          content: record.content,
-          display_name: record.display_name,
-          sort_order: record.sort_order,
-          is_enabled: enabled,
-        }),
-      });
-      message.success(enabled ? t('已启用') : t('已禁用'));
-      reload();
-    } catch (e) {
-      message.error(t('操作失败：{msg}', { msg: (e as Error).message }));
-    }
-  };
-
-  // ── Move (reorder) ────────────────────────────────────────────────
-
-  const handleMove = async (index: number, direction: 'up' | 'down') => {
-    const swapIndex = direction === 'up' ? index - 1 : index + 1;
-    if (swapIndex < 0 || swapIndex >= parts.length) return;
-
-    const newParts = [...parts];
-    const a = newParts[index];
-    const b = newParts[swapIndex];
-
-    // Swap sort_order values
-    const tempOrder = a.sort_order;
-    a.sort_order = b.sort_order;
-    b.sort_order = tempOrder;
-
-    // Save both to DB
-    try {
-      await fetchFn(token, '/v1/admin/prompts/order', {
-        method: 'PUT',
-        body: JSON.stringify({
-          order: [
-            { part_id: a.part_id, sort_order: a.sort_order },
-            { part_id: b.part_id, sort_order: b.sort_order },
-          ],
-        }),
-      });
-      // Only DB-sourced parts can be reordered via the order API,
-      // but we also need to ensure both are saved to DB first.
-      // For file-only parts, we need to save them first.
-      if (a.source === 'file') {
-        await fetchFn(token, `/v1/admin/prompts/parts/${a.part_id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            content: a.content,
-            display_name: a.display_name,
-            sort_order: a.sort_order,
-            is_enabled: a.is_enabled,
-          }),
-        });
-      }
-      if (b.source === 'file') {
-        await fetchFn(token, `/v1/admin/prompts/parts/${b.part_id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
-            content: b.content,
-            display_name: b.display_name,
-            sort_order: b.sort_order,
-            is_enabled: b.is_enabled,
-          }),
-        });
-      }
-      await reload();
-      flashMoved(a.part_id);
-    } catch (e) {
-      message.error(t('排序失败：{msg}', { msg: (e as Error).message }));
-    }
-  };
-
-  // ── Export / Import ─────────────────────────────────────────────
-
-  const handleExport = async () => {
-    try {
-      const res = await fetchFn(token, '/v1/admin/prompts/export');
-      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
-      saveBlob(blob, `prompts-${formatDateKey(new Date())}.json`);
-      message.success(t('提示词配置已导出'));
-    } catch (e) {
-      message.error(t('导出失败：{msg}', { msg: (e as Error).message }));
-    }
-  };
-
-  const handleImportJson = async (file: File) => {
-    try {
-      const text = await file.text();
-      const data = JSON.parse(text);
-      if (!Array.isArray(data)) { message.error(t('JSON 格式错误：需要数组')); return false; }
-      await fetchFn(token, '/v1/admin/prompts/import', {
-        method: 'POST',
-        body: JSON.stringify({ parts: data, overwrite: true }),
-      });
-      message.success(t('提示词配置已导入'));
-      reload();
-    } catch (e) {
-      message.error(t('导入失败：{msg}', { msg: (e as Error).message }));
-    }
-    return false;
-  };
-
-  // ── Preview ────────────────────────────────────────────────────────
-
-  const handlePreview = async () => {
-    setPreviewOpen(true);
-    setPreviewLoading(true);
-    try {
-      const res = await fetchFn(token, '/v1/admin/prompts/preview', {
-        method: 'POST',
-      });
-      setPreviewContent(res.data.prompt || '');
-    } catch (e) {
-      message.error(t('预览失败：{msg}', { msg: (e as Error).message }));
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
-  // ── Table columns ──────────────────────────────────────────────────
-
-  const columns = [
-    {
-      title: t('排序'),
-      dataIndex: 'sort_order',
-      key: 'sort_order',
-      width: 70,
-    },
-    {
-      title: 'Part ID',
-      dataIndex: 'part_id',
-      key: 'part_id',
-      width: 200,
-      ellipsis: true,
-    },
-    {
-      title: t('名称'),
-      dataIndex: 'display_name',
-      key: 'display_name',
-      width: 150,
-    },
-    {
-      title: t('来源'),
-      dataIndex: 'source',
-      key: 'source',
-      width: 90,
-      render: (source: string) => (
-        <Tag color={source === 'database' ? 'orange' : 'blue'}>
-          {source === 'database' ? t('数据库') : t('文件')}
-        </Tag>
-      ),
-    },
-    {
-      title: t('启用'),
-      key: 'is_enabled',
-      width: 80,
-      render: (_: unknown, record: PromptPart) => (
-        <Switch
-          size="small"
-          checked={record.is_enabled}
-          onChange={(checked) => handleToggle(record, checked)}
-        />
-      ),
-    },
-    {
-      title: t('操作'),
-      key: 'action',
-      width: 240,
-      render: (_: unknown, record: PromptPart, index: number) => (
-        <Space size="small">
-          <Button
-            type="link"
-            size="small"
-            icon={<ArrowUpOutlined />}
-            disabled={index === 0}
-            onClick={() => handleMove(index, 'up')}
-          />
-          <Button
-            type="link"
-            size="small"
-            icon={<ArrowDownOutlined />}
-            disabled={index === parts.length - 1}
-            onClick={() => handleMove(index, 'down')}
-          />
-          <Button
-            type="link"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={() => openEdit(record)}
-          >
-            {t('编辑')}
-          </Button>
-          {record.source === 'database' && (
-            <Popconfirm
-              title={t('删除数据库覆盖，恢复为文件系统版本？')}
-              onConfirm={() => handleDelete(record.part_id)}
-            >
-              <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-                {tCtx('restore', '恢复')}
-              </Button>
-            </Popconfirm>
-          )}
-        </Space>
-      ),
-    },
-  ];
-
-  const { columns: resizableColumns, components: resizableComponents, tableProps } =
-    useResizableColumns(columns, { storageKey: 'admin-prompts' });
-
-  return (
-    <>
-      <Tabs
-        activeKey={topTab}
-        onChange={(k) => setTopTab(k as 'parts' | 'versions')}
-        items={[
-          { key: 'parts', label: t('当前版本片段编辑') },
-          { key: 'versions', label: t('版本管理') },
-        ]}
-        style={{ marginBottom: 8 }}
-      />
-      {topTab === 'versions' ? (
-        <PromptVersionsEditor token={token} fetchFn={fetchFn} />
-      ) : (
-        <>
-      {activeInfo && (
-        <div style={{
-          background: 'var(--color-bg-gray)', border: '1px solid var(--color-border)', borderRadius: 4,
-          padding: '8px 12px', marginBottom: 12, fontSize: 13,
-        }}>
-          {t('正在编辑系统提示词版本：')}
-          <Tag color="green" style={{ marginLeft: 8 }}>{activeInfo.id}</Tag>
-          <span style={{ color: 'var(--color-text-tertiary)' }}>
-            {activeInfo.name} · {t('{n} 个片段', { n: activeInfo.parts_count })}
-          </span>
-          <span style={{ color: 'var(--color-text-tertiary)', marginLeft: 12 }}>
-            {t('要切换版本，请打开「版本管理」Tab')}
-          </span>
-        </div>
-      )}
-      <Space style={{ marginBottom: 16 }}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreateOpen(true)}>
-          {t('新增模块')}
-        </Button>
-        <Button icon={<EyeOutlined />} onClick={handlePreview}>
-          {t('预览完整提示词')}
-        </Button>
-        <Button icon={<ExportOutlined />} onClick={handleExport}>{t('导出')}</Button>
-        <Upload accept=".json" showUploadList={false} beforeUpload={handleImportJson}>
-          <Button icon={<ImportOutlined />}>{t('导入')}</Button>
-        </Upload>
-      </Space>
-
-      <Table
-        rowKey="part_id"
-        rowClassName={(record) => (record.part_id === movedKey ? 'row-just-moved' : '')}
-        columns={resizableColumns}
-        components={resizableComponents}
-        {...tableProps}
-        dataSource={parts}
-        loading={loading}
-        pagination={false}
-        size="middle"
-      />
-
-      {/* Edit Drawer — with Tabs for editing + version history */}
-      <Drawer
-        title={t('编辑提示词模块: {id}', { id: editingPart?.part_id || '' })}
-        open={editOpen}
-        onClose={() => {
-          setEditOpen(false);
-          setEditingPart(null);
-          form.resetFields();
-        }}
-        width={750}
-        extra={
-          <Button type="primary" onClick={handleSave}>{t('保存')}</Button>
-        }
-      >
-        <Tabs
-          defaultActiveKey="edit"
-          items={[
-            {
-              key: 'edit',
-              label: t('编辑内容'),
-              children: (
-                <Form form={form} layout="vertical">
-                  <FormGrid cols={3}>
-                    <Form.Item
-                      name="display_name"
-                      label={t('显示名称')}
-                      rules={[{ required: true, message: t('请输入显示名称') }]}
-                    >
-                      <Input placeholder={t('角色定义')} />
-                    </Form.Item>
-                    <Form.Item name="sort_order" label={t('排序')}>
-                      <Input type="number" placeholder="0" />
-                    </Form.Item>
-                    <Form.Item name="is_enabled" label={t('启用')} valuePropName="checked">
-                      <Switch />
-                    </Form.Item>
-                  </FormGrid>
-                  <Form.Item
-                    name="content"
-                    label={t('内容 (Markdown)')}
-                    rules={[{ required: true, message: t('请输入内容') }]}
-                  >
-                    <Input.TextArea
-                      className="jx-promptsEditor-content"
-                      placeholder={t('# 系统提示词模块内容...')}
-                    />
-                  </Form.Item>
-                </Form>
-              ),
-            },
-            ...(fsContent !== null ? [{
-              key: 'original',
-              label: t('文件系统原版内容（只读参考）'),
-              children: <pre className="jx-promptsEditor-original">{fsContent}</pre>,
-            }] : []),
-          ]}
-        />
-      </Drawer>
-
-      {/* Create Modal */}
-      <Modal
-        title={t('新增提示词模块')}
-        open={createOpen}
-        onCancel={() => { setCreateOpen(false); createForm.resetFields(); }}
-        onOk={handleCreate}
-        okText={t('创建')}
-        cancelText={t('取消')}
-        width={720}
-        {...COMPACT_MODAL_PROPS}
-      >
-        <Form form={createForm} layout="vertical">
-          <FormGrid cols={3}>
-            <Form.Item
-              name="part_id"
-              label="Part ID"
-              rules={[{ required: true, message: t('请输入 Part ID (如 system/99_custom)') }]}
-            >
-              <Input placeholder="system/99_custom" />
-            </Form.Item>
-            <Form.Item
-              name="display_name"
-              label={t('显示名称')}
-              rules={[{ required: true, message: t('请输入显示名称') }]}
-            >
-              <Input placeholder={t('自定义模块')} />
-            </Form.Item>
-            <Form.Item name="sort_order" label={t('排序')} initialValue={99}>
-              <Input type="number" />
-            </Form.Item>
-          </FormGrid>
-          <Form.Item
-            name="content"
-            label={t('内容 (Markdown)')}
-            rules={[{ required: true, message: t('请输入内容') }]}
-          >
-            <Input.TextArea
-              rows={10}
-              style={{ fontFamily: 'monospace', fontSize: 13 }}
-              placeholder={t('# 模块标题\n\n内容...')}
-            />
-          </Form.Item>
-        </Form>
-      </Modal>
-
-      {/* Full Prompt Preview Modal */}
-      <Modal
-        title={t('完整系统提示词预览')}
-        open={previewOpen}
-        onCancel={() => setPreviewOpen(false)}
-        footer={null}
-        width={800}
-      >
-        {previewLoading ? (
-          <div style={{ textAlign: 'center', padding: 40 }}>{t('加载中...')}</div>
-        ) : (
-          <pre style={{
-            background: 'var(--color-bg-gray)',
-            padding: 16,
-            borderRadius: 4,
-            whiteSpace: 'pre-wrap',
-            fontSize: 13,
-            maxHeight: '70vh',
-            overflow: 'auto',
-          }}>
-            {previewContent}
-          </pre>
-        )}
-      </Modal>
-
-        </>
-      )}
-    </>
-  );
-}
-
-
-/** Keep the whole editor on one backend, including drafts, activation and snapshots. */
-export function PromptsEditor({ token, fetchFn = adminFetch }: { token: string; fetchFn?: typeof adminFetch }) {
+/** 整个编辑器连着一个后端：草稿、启用和导入导出都在同一处。桌面端可以在云端和本机之间切换。 */
+export function PromptsEditor({ token, fetchFn = promptFetch, tabs }: PromptsEditorProps) {
   const dual = useDeploymentModeStore(state => state.provisionMode === 'dual');
   const activeLocal = useDeploymentModeStore(state => state.activeLocal);
   const [target, setTarget] = useState<RequestTarget>(() => activeLocal ? 'local' : 'cloud');
-  const targetedFetch = useCallback<typeof adminFetch>((token, path, options = {}) => {
+  const targetedFetch = useCallback<typeof promptFetch>((auth, path, options = {}) => {
     const headers = new Headers(options.headers);
     if (dual) headers.set(LOCAL_TARGET_HEADER, target);
-    return fetchFn(token, path, { ...options, headers: Object.fromEntries(headers.entries()) });
+    return fetchFn(auth, path, { ...options, headers: Object.fromEntries(headers.entries()) });
   }, [fetchFn, dual, target]);
-  return <>
-    {dual && <Space style={{ marginBottom: 16 }} wrap>
-      <span>{t('配置目标')}</span>
-      <Select value={target} style={{ minWidth: 160 }} options={[{ value: 'cloud', label: t('云端') }, { value: 'local', label: t('本机') }]}
-        onChange={value => Modal.confirm({ title: t('切换配置目标？'), content: t('切换会关闭当前编辑和预览，请先保存修改。'), onOk: () => setTarget(value) })} />
-    </Space>}
-    <PromptEditorContent key={target} token={token} fetchFn={targetedFetch} />
-  </>;
+  const next = target === 'cloud' ? 'local' : 'cloud';
+  const switchItem = dual ? { key: 'target', icon: next === 'local' ? <Laptop /> : <Cloud />, label: next === 'local' ? t('切换到本机') : t('切换到云端'), onClick: () => {
+    confirmAction({ title: next === 'local' ? t('切换到本机？') : t('切换到云端？'), content: t('没保存的修改会丢失'), okText: t('切换'), onOk: () => setTarget(next) });
+  } } : undefined;
+  return <PromptLibrary key={target} token={token} fetchFn={targetedFetch} tabs={tabs} switchItem={switchItem} />;
+}
+
+function PromptLibrary({ token, fetchFn, tabs, switchItem }: Required<Pick<PromptsEditorProps, 'token' | 'fetchFn'>> & Pick<PromptsEditorProps, 'tabs'> & { switchItem?: NonNullable<MenuProps['items']>[number] }) {
+  const [kinds, setKinds] = useState<PromptKind[]>([]);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [query, setQuery] = useState('');
+  const [creating, setCreating] = useState(false);
+  const loadKinds = useCallback(() => fetchFn(token, `${API}/kinds`).then(({ data }) => { setKinds(data?.kinds ?? []); setState('ready'); })
+    .catch(() => setState(current => current === 'ready' ? current : 'failed')), [fetchFn, token]);
+  useEffect(() => { void loadKinds(); }, [loadKinds]);
+
+  const name = (kind: PromptKind) => kind.builtin ? t(kind.label) : kind.label;
+  const removeKind = (kind: PromptKind) => confirmDanger({ title: t('删除分类“{name}”？', { name: name(kind) }), content: t('所有版本一起删除，用它的模式改用默认提示词。'), onOk: async () => {
+    try { await fetchFn(token, `${API}/kinds/${encodeURIComponent(kind.key)}`, { method: 'DELETE' }); await loadKinds(); } catch (reason) { message.error((reason as Error).message); }
+  } });
+  const visible = kinds.filter(kind => kind.visible !== false && name(kind).toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = (items: PromptKind[]) => items.map(kind => ({ id: kind.key, name: name(kind), menu: kind.builtin ? undefined : [{ key: 'delete', icon: <Trash2 />, label: t('删除分类'), onClick: () => removeKind(kind) }] }));
+  const groups: LibraryGroup[] = [
+    { key: 'main', rows: rows(MAIN_KINDS.flatMap(key => visible.find(kind => kind.key === key) ?? [])) },
+    { key: 'scene', title: t('场景'), rows: rows(visible.filter(kind => kind.builtin && !MAIN_KINDS.includes(kind.key))) },
+    { key: 'own', title: t('自建'), rows: rows(visible.filter(kind => !kind.builtin)) },
+  ];
+  const selection = useLibrarySelection(groups);
+  const kind = kinds.find(item => item.key === selection.id);
+
+  return <><CapabilityLibrary title={t('提示词')} tabs={tabs} search={{ value: query, onChange: setQuery, placeholder: t('搜索提示词') }} actions={<Button size="small" icon={<Plus />} onClick={() => setCreating(true)}>{t('新建')}</Button>}
+    groups={groups} selection={selection} loading={state === 'loading'} error={state === 'failed' ? t('提示词加载失败') : null} onRetry={() => void loadKinds()} empty={<Blank title={t('未找到“{name}”', { name: query })} />}>
+    {kind && <PromptDetail key={kind.key} token={token} fetchFn={fetchFn} kind={kind} title={name(kind)} switchItem={switchItem} />}
+  </CapabilityLibrary>
+  {creating && <PromptDialogs open="kind" versions={[]} onClose={() => setCreating(false)} onSubmit={async values => {
+    await fetchFn(token, `${API}/kinds`, { method: 'POST', body: JSON.stringify({ key: values.key.trim(), label: values.label.trim() }) });
+    setCreating(false); await loadKinds(); selection.select(values.key.trim());
+  }} />}</>;
+}
+
+interface PromptDetailProps { token: string; fetchFn: typeof promptFetch; kind: PromptKind; title: string; switchItem?: NonNullable<MenuProps['items']>[number] }
+
+/** 一个分类：选版本，原地改片段，保存或启用。 */
+function PromptDetail({ token, fetchFn, kind, title, switchItem }: PromptDetailProps) {
+  const [versions, setVersions] = useState<PromptVersion[]>([]);
+  const [saved, setSaved] = useState<PromptVersionDetail | null>(null);
+  const [draft, setDraft] = useState<PromptVersionDetail | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<'save' | 'preview' | null>(null);
+  const [preview, setPreview] = useState<{ assembled?: AssembledPreview; parts: PromptPart[]; name: string; dirty: boolean } | null>(null);
+  const [dialog, setDialog] = useState<{ type: PromptDialog; version?: PromptVersion } | null>(null);
+  const [tab, setTab] = useState<'content' | 'versions'>('content');
+  const [badFile, setBadFile] = useState('');
+  const file = useRef<HTMLInputElement>(null);
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
+  const path = (id: string) => `${API}/versions/${kind.key}/${encodeURIComponent(id)}`;
+
+  const load = useCallback(async (id?: string) => {
+    setError('');
+    try {
+      const list: PromptVersion[] = (await fetchFn(token, `${API}/versions?kind=${kind.key}`)).data?.versions ?? [];
+      setVersions(list);
+      const chosen = list.find(item => item.id === id) ?? list.find(item => item.is_active) ?? list[0];
+      const detail = chosen ? (await fetchFn(token, `${API}/versions/${kind.key}/${encodeURIComponent(chosen.id)}`)).data as PromptVersionDetail : null;
+      if (detail) {
+        detail.is_active = chosen!.is_active;
+        // 自建分类的片段可能没有存顺序和启停。
+        detail.parts = detail.parts.map((part, index) => ({ ...part, sort_order: part.sort_order ?? index * 10, is_enabled: part.is_enabled !== false }));
+      }
+      setSaved(detail); setDraft(detail);
+    } catch (reason) { setError((reason as Error).message); }
+  }, [fetchFn, token, kind.key]);
+  useEffect(() => { void load(); }, [load]);
+
+  const call = async (url: string, init: RequestInit, then?: string) => { try { const res = await fetchFn(token, url, init); await load(then ?? draft?.id); return res; } catch (reason) { message.error((reason as Error).message); return null; } };
+  const write = (version: PromptVersionDetail) => fetchFn(token, path(version.id), { method: 'PUT', body: JSON.stringify({ id: version.id, kind: version.kind, name: version.name, description: version.description, parts: version.parts }) });
+  const save = async () => { setBusy('save'); try { await write(draft!); await load(draft!.id); } catch (reason) { message.error((reason as Error).message); } finally { setBusy(null); } };
+  const open = (id: string) => {
+    if (!dirty) { void load(id); return; }
+    confirmDanger({ title: t('换版本？'), content: t('未保存的修改将丢失。'), okText: t('换版本'), onOk: () => load(id) });
+  };
+  /** 预览任一版本；正在编辑的版本用编辑中的内容。 */
+  const showPreview = async (target: PromptVersion = draft!) => {
+    const editing = target.id === draft?.id;
+    setBusy('preview');
+    try {
+      const parts = editing ? draft!.parts : ((await fetchFn(token, path(target.id))).data as PromptVersionDetail).parts;
+      const assembled = kind.preview ? (await fetchFn(token, `${API}/${kind.preview}`, { method: 'POST', body: JSON.stringify({ version_id: target.id, ...(editing ? { parts } : {}) }) })).data : undefined;
+      setPreview({ assembled, parts, name: target.name || target.id, dirty: editing && dirty });
+    } catch (reason) { message.error((reason as Error).message); } finally { setBusy(null); }
+  };
+  const activate = (target: PromptVersion = draft!) => confirmAction({ title: t('启用版本“{name}”？', { name: target.name || target.id }), content: t('启用后新对话立即使用该版本。'), okText: t('启用'), onOk: () => call(`${path(target.id)}/activate`, { method: 'POST' }, draft?.id) });
+  const remove = (target: PromptVersion) => confirmDanger({ title: t('删除版本“{name}”？', { name: target.name || target.id }), content: t('删除后无法恢复。'), onOk: async () => { await call(path(target.id), { method: 'DELETE' }, target.id === draft?.id ? '' : draft?.id); } });
+  const seed = () => confirmAction({ title: t('补齐默认版本？'), content: t('只加缺少的，不改现有内容。'), okText: t('补齐'), onOk: () => call(`${API}/versions/seed`, { method: 'POST' }) });
+  const exportAll = async () => {
+    try { saveBlob(new Blob([JSON.stringify((await fetchFn(token, `${API}/snapshot`)).data, null, 2)], { type: 'application/json' }), `prompt-snapshot-${formatDateKey(new Date())}.json`); } catch (reason) { message.error((reason as Error).message); }
+  };
+  const importFile = async (source: File) => {
+    let data: unknown;
+    try { data = JSON.parse(await source.text()); } catch { data = null; }
+    // 早先只导出当前系统提示词的片段，是一个数组；现在导出的是全部版本。
+    const parts = Array.isArray(data);
+    if (!parts && !(data && typeof data === 'object' && 'blocks' in data)) { setBadFile(source.name); return; }
+    setBadFile('');
+    const dialogRef = confirmAction({ title: t('导入会覆盖现有提示词'), content: parts ? t('同名片段会换掉。') : t('现有版本和提示词中心都会换掉，不能撤销。'), okText: t('导入'), okButtonProps: { danger: true }, footer: (_, { OkBtn, CancelBtn }) => <><CancelBtn /><Button onClick={() => void exportAll()}>{t('导出备份')}</Button><OkBtn /></>,
+      onOk: async () => { const res = await call(parts ? `${API}/import` : `${API}/snapshot`, { method: 'POST', body: JSON.stringify(parts ? { parts: data, overwrite: true } : data) }); if (res) message.success(t('已导入')); dialogRef.destroy(); } });
+  };
+  const submitDialog = async (values: Record<string, string>) => {
+    const source = dialog?.version ?? draft!;
+    if (dialog?.type === 'rename') { await write({ ...draft!, name: values.name, description: values.description ?? '' }); setDialog(null); await load(draft!.id); return; }
+    const copying = dialog?.type === 'copy', from = copying ? source.id : values.from_id, id = values.id.trim();
+    await fetchFn(token, `${API}/versions`, { method: 'POST', body: JSON.stringify({ id, kind: kind.key, name: copying ? t('{name} 副本', { name: source.name || source.id }) : values.name, description: copying ? source.description : values.description ?? '', ...(from ? { from_id: from } : { parts: [] }) }) });
+    setTab('content');
+    setDialog(null); await load(id);
+  };
+
+  if (preview) return <PromptPreview title={kind.preview ? t('{kind}：{name}', { kind: title, name: preview.name }) : preview.name} dirty={preview.dirty} parts={[...preview.parts].filter(part => part.is_enabled !== false).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))} assembled={preview.assembled} onBack={() => setPreview(null)} />;
+  const menu: MenuProps['items'] = [
+    ...(draft && !draft.is_active ? [{ key: 'use', icon: <Check />, label: t('启用此版本'), disabled: dirty, onClick: () => activate() }] : []),
+    { key: 'copy', icon: <Copy />, label: t('复制版本'), disabled: !draft, onClick: () => setDialog({ type: 'copy' }) }, { key: 'rename', icon: <Pencil />, label: t('编辑名称和说明'), disabled: !draft, onClick: () => setDialog({ type: 'rename' }) },
+    ...(draft && !draft.is_active ? [{ key: 'delete', icon: <Trash2 />, label: t('删除版本'), onClick: () => remove(draft) }] : []), { type: 'divider' },
+    { key: 'export', icon: <Download />, label: t('导出全部'), onClick: () => void exportAll() }, { key: 'import', icon: <Upload />, label: t('导入'), onClick: () => file.current?.click() },
+    { key: 'seed', icon: <Layers />, label: t('补齐默认版本'), onClick: seed }, { key: 'reload', icon: <RefreshCw />, label: t('刷新'), disabled: dirty, onClick: () => void load(draft?.id) }, ...(switchItem ? [switchItem] : []),
+  ];
+  const versionList = <div className="jx-promptVersions">
+    <div className="jx-promptBar"><Button size="small" icon={<Plus />} onClick={() => setDialog({ type: 'version' })}>{t('新建版本')}</Button><span className="jx-promptNote">{t('共 {n} 个版本', { n: versions.length })}</span></div>
+    <List>{versions.map(item => <Row key={item.id} title={item.name || item.id} selected={item.id === draft?.id}
+      detail={[item.id, t('{n} 个片段', { n: item.parts_count }), item.description].filter(Boolean).join(t('，'))}
+      end={item.is_active ? <span className="jx-promptActive">{t('使用中')}</span> : item.updated_at && formatDateTime(item.updated_at)}
+      actions={<><Button size="small" loading={busy === 'preview'} onClick={() => void showPreview(item)}>{t('预览')}</Button>
+        <Button size="small" onClick={() => { open(item.id); setTab('content'); }}>{t('编辑')}</Button>
+        {!item.is_active && <Button size="small" onClick={() => activate(item)}>{t('启用')}</Button>}
+        <MoreMenu items={[{ key: 'copy', icon: <Copy />, label: t('复制版本'), onClick: () => setDialog({ type: 'copy', version: item }) },
+          ...(item.is_active ? [] : [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除版本'), onClick: () => remove(item) }])]} /></>} />)}</List>
+  </div>;
+  return <LibraryDetail title={title} menu={menu} actions={<>
+    {draft && tab === 'content' && <Select size="small" aria-label={t('版本')} popupMatchSelectWidth={false} value={draft.id} onChange={open} options={versions.map(item => ({ value: item.id, label: item.is_active ? t('{name}（使用中）', { name: item.name || item.id }) : item.name || item.id }))}
+      popupRender={list => <>{list}<Button type="text" size="small" icon={<Plus />} onClick={() => setDialog({ type: 'version' })}>{t('新建版本')}</Button></>} />}
+    {dirty && <Button type="primary" size="small" loading={busy === 'save'} onClick={() => void save()}>{t('保存')}</Button>}
+    {draft && tab === 'content' && <Button size="small" loading={busy === 'preview'} onClick={() => void showPreview()}>{t('预览')}</Button>}
+  </>}>
+    <Segmented className="jx-promptTabs" value={tab} onChange={setTab} options={[{ value: 'content', label: draft ? t('内容：{name}', { name: draft.name || draft.id }) : t('内容') }, { value: 'versions', label: t('版本 {n}', { n: versions.length }) }]} />
+    <input ref={file} type="file" accept=".json" hidden onChange={event => { const picked = event.target.files?.[0]; event.target.value = ''; if (picked) void importFile(picked); }} />
+    {badFile && <AskCard title={t('{name} 中没有提示词', { name: badFile })} actions={<><Button type="primary" size="small" onClick={() => file.current?.click()}>{t('重新选择')}</Button><Button type="text" size="small" onClick={() => setBadFile('')}>{t('取消')}</Button></>} />}
+    <DetailError reason={error} onRetry={() => void load(draft?.id)} />
+    {tab === 'versions' && versionList}
+    {tab === 'content' && draft?.is_active === false && <AskCard title={t('该版本未启用，修改保存后不影响新对话')} actions={<Button size="small" disabled={dirty} onClick={() => activate()}>{t('启用此版本')}</Button>} />}
+    {draft && tab === 'content' && <PromptParts key={draft.id} parts={draft.parts} onChange={parts => setDraft({ ...draft, parts })}
+      loadDefault={kind.key === 'system' && draft.is_active ? async partId => {
+        const content = (await fetchFn(token, `${API}/parts/${partId}`)).data?.filesystem_content ?? null;
+        if (content === null) message.info(t('该片段没有默认内容'));
+        return content;
+      } : undefined} />}
+    {dialog && <PromptDialogs open={dialog.type} version={dialog.version ?? draft ?? undefined} versions={versions} onClose={() => setDialog(null)} onSubmit={submitDialog} />}
+  </LibraryDetail>;
 }

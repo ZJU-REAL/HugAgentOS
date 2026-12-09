@@ -1,139 +1,130 @@
-import { ApplicationLifecycleControls } from './ApplicationLifecycleControls';
 import { useRef, useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Select, Space, Table, Tabs, Tag, Spin, message } from 'antd';
+import { Button, Dropdown, Modal, Table, message, type MenuProps } from 'antd';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Columns3, Download, History, Plug, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../api';
 import { t } from '../../i18n';
-import { MCPManagementPanel } from './MCPManagementPanel';
-import { applicationRequest, type Target, type RecordRow } from './applicationApi';
-import { useApplicationData } from './useApplicationData';
 import { saveBlob } from '../../utils/download';
+import { formatListTime } from '../../utils/listTime';
+import { LoadError, SkeletonLines } from '../common/LoadState';
+import { IconButton, MoreMenu, confirmDanger } from '../ui';
+import { applicationRequest, type RecordRow, type Target } from './applicationApi';
+import { ImportRecordsModal, NewTableModal } from './DataTableModals';
+import { MCPManagementPanel } from './MCPManagementPanel';
+import { RestoreHistoryModal } from './RestoreHistoryModal';
+import { useApplicationData } from './useApplicationData';
+import { FIELD_TYPES } from './applicationFormatting';
 
-function errorMessage(error: unknown) {
-  message.error(error instanceof Error ? error.message : t('操作失败'));
-}
+const PAGE_SIZE = 20;
+const cell = (value: unknown) => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+const report = (error: unknown) => { message.error(error instanceof Error ? error.message : t('操作失败')); };
+type Dialog = 'fields' | 'create' | 'import' | 'restore' | 'mcp';
 
-export function ApplicationDataPanel({ siteId, applicationId, target = 'cloud', initialTab = 'data',
-  editOnOpen = false, onChanged, onBusyChange }: {
-  siteId?: string; applicationId?: string; target?: Target; initialTab?: 'data' | 'mcp';
-  editOnOpen?: boolean; onChanged?: () => void; onBusyChange?: (busy: boolean) => void;
+/** Records of one table at a time. Everything done to the table or its application is in the menu beside its name. */
+export function ApplicationDataPanel({ siteId, applicationId, target = 'cloud', onEdit, onChanged }: {
+  siteId?: string; applicationId?: string; target?: Target;
+  /** Asks the conversation that built the site to add a database. */
+  onEdit?: () => void; onChanged?: () => void;
 }) {
   const { available, apps, appId, setAppId, tableName, setTableName, selected, table,
     records, total, page, setPage, loading, error, reload } = useApplicationData(siteId, target, applicationId);
   const [busy, setBusy] = useState(false);
-  const [mcpBusy, setMcpBusy] = useState(false);
-  const [editor, setEditor] = useState<'table' | 'import' | null>(null);
-  const [json, setJson] = useState('');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
   const selection = useRef('');
   selection.current = `${target}:${appId}`;
+  const root = `/v1/applications/${appId}`;
+  const tableRoot = `${root}/tables/${tableName}`;
 
-  const openEditor = (kind: 'table' | 'import') => {
-    setEditor(kind);
-    setJson(JSON.stringify(kind === 'table' ? {
-      name: 'entries', public_insert: true,
-      columns: [{ name: 'name', type: 'text', required: true }, { name: 'email', type: 'text', required: true }],
-    } : { rows: [] }, null, 2));
-  };
-
-  const save = async (confirmed = false) => {
-    if (!confirmed && editor === 'table') {
-      try {
-        const definition = JSON.parse(json);
-        if (definition.public_replace === true) {
-          Modal.confirm({ title: t('允许访客替换整张表'),
-            content: t('匿名访客可以清空或替换全部记录。历史仅保留最近20个版本，限流不能防止首次清空。'),
-            onOk: () => save(true) });
-          return;
-        }
-      } catch (error) { errorMessage(error); return; }
-    }
-    if (!selected || !editor) return;
-    const mutationSelection = selection.current;
+  /** Runs one change and refreshes, unless another application was opened meanwhile. */
+  const change = async (path: string, options: RequestInit) => {
+    const started = selection.current;
     setBusy(true);
     try {
-      const payload: unknown = JSON.parse(json);
-      const path = editor === 'table' ? 'tables' : `tables/${tableName}/records`;
-      await applicationRequest(`/v1/applications/${appId}/${path}`,
-        { method: 'POST', body: JSON.stringify(payload) }, target);
-      if (selection.current !== mutationSelection) return;
-      setEditor(null);
-      await reload();
+      await applicationRequest(path, options, target);
+      if (selection.current === started) { setDialog(null); await reload(); }
       onChanged?.();
-      message.success(t('已保存'));
-    } catch (error) { if (selection.current === mutationSelection) errorMessage(error); }
-    finally { setBusy(false); }
+    } catch (failure) {
+      if (selection.current === started) report(failure);
+      throw failure;
+    } finally { setBusy(false); }
   };
-
-  const deleteRecord = (row: RecordRow) => Modal.confirm({
-    title: t('删除记录'), content: t('此操作永久删除数据及恢复历史，无法撤销。'),
-    okButtonProps: { danger: true },
-    onOk: async () => {
-      setBusy(true);
-      try {
-        await applicationRequest('/v1/applications/' + appId + '/tables/' + tableName + '/records/' + row.id + '?version=' + row.version,
-          { method: 'DELETE' }, target);
-        await reload(); onChanged?.();
-      } catch (error) { errorMessage(error); }
-      finally { setBusy(false); }
-    },
-  });
-
-  const exportCSV = async () => {
+  const post = (path: string, payload: unknown) => change(path, { method: 'POST', body: JSON.stringify(payload) });
+  const remove = (title: string, path: string, content?: string) => confirmDanger({ title, content, onOk: () => change(path, { method: 'DELETE' }) });
+  const exportCsv = async () => {
     try {
-      const response = await authFetch(`${getApiUrl()}/v1/applications/${appId}/tables/${tableName}/export`,
-        { headers: target === 'local' ? { [LOCAL_TARGET_HEADER]: 'local' } : {} });
+      const response = await authFetch(`${getApiUrl()}${tableRoot}/export`, { headers: target === 'local' ? { [LOCAL_TARGET_HEADER]: 'local' } : {} });
       if (!response.ok) throw new Error(t('导出失败'));
       saveBlob(await response.blob(), `${tableName}.csv`);
-    } catch (error) { errorMessage(error); }
+    } catch (failure) { report(failure); }
   };
 
-  if (error && !apps.length) return <Alert type="error" title={error}
-    action={<Button onClick={() => void reload()}>{t('重试')}</Button>} />;
-  if (loading && !apps.length) return <Spin aria-label={t('加载中')} />;
-  if (!available) return <Alert type="info" title={t('数据库与 MCP 托管尚未启用')} />;
-  if (!apps.length) {
-    return <Empty description={siteId ? t('该站点没有数据库；静态网页无需创建数据库') : t('暂无应用数据库或 MCP 服务')} />;
-  }
+  if (error && !apps.length) return <LoadError title={t('数据加载失败')} reason={error} onRetry={() => void reload()} />;
+  if (loading && !apps.length) return <SkeletonLines rows={5} />;
+  if (!available) return <p className="jx-sites-note">{t('数据库与 MCP 托管未启用，请联系管理员')}</p>;
+  if (!selected) return <p className="jx-sites-note">{t('该站点暂无数据库')}{onEdit && <Button size="small" onClick={onEdit}>{t('在对话中添加')}</Button>}</p>;
 
-  return <Space orientation="vertical" style={{ width: '100%' }}>
-    {error && <Alert type="error" title={error} />}
-    {!applicationId && <Select aria-label={t('选择应用')} value={appId} disabled={busy || mcpBusy} onChange={setAppId} style={{ width: '100%' }}
-      options={apps.map((app) => ({ value: app.id, label: app.title }))} />}
-    <Tabs defaultActiveKey={initialTab} items={[
-      { key: 'data', label: t('数据'), children: <Space orientation="vertical" style={{ width: '100%' }}>
-        <ApplicationLifecycleControls key={selection.current + tableName} appId={appId} tableName={tableName} target={target}
-          disabled={busy || mcpBusy} onBusyChange={setBusy} changed={async () => { await reload(); onChanged?.(); }} />
-        <Space wrap>
-          <Select aria-label={t('选择数据表')} value={tableName || undefined} disabled={busy || mcpBusy} onChange={(name) => { setTableName(name); setPage(1); }}
-            style={{ minWidth: 180 }} options={Object.keys(selected?.tables || {}).map((name) => ({ value: name, label: name }))} />
-          <Button onClick={() => openEditor('table')}>{t('定义数据表')}</Button>
-          <Button disabled={!table} onClick={() => openEditor('import')}>{t('导入 JSON')}</Button>
-          <Button disabled={!table} onClick={() => void exportCSV()}>{t('导出完整 CSV')}</Button>
-          <Button onClick={() => void reload().catch(errorMessage)}>{t('刷新')}</Button>
-        </Space>
-        {table && <>
-          {table.public_replace && <Alert type="warning" title={t('匿名访客可以清空或替换全部记录。历史仅保留最近20个版本，限流不能防止首次清空。')} />}
-          <Tag color={table.public_insert ? 'blue' : 'default'}>{table.public_insert ? t('访客可提交，管理员可查看') : t('仅管理员访问')}</Tag>
-          <Table size="small" rowKey="name" pagination={false} dataSource={table.columns}
-            columns={[
-              { title: t('字段'), dataIndex: 'name' }, { title: t('类型'), dataIndex: 'type' },
-              { title: t('必填'), dataIndex: 'required', render: (value: boolean) => value ? t('是') : t('否') },
-              { title: t('唯一'), dataIndex: 'unique', render: (value: boolean) => value ? t('是') : t('否') },
-            ]} />
-          <Table size="small" rowKey="id" loading={busy || loading} dataSource={records} scroll={{ x: true }}
-            columns={[...['id', ...table.columns.map((field) => field.name), 'version', 'created_at'].map((field) => ({
-              title: field, dataIndex: field, render: (value: unknown) => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value),
-            })), { title: t('操作'), key: 'delete', render: (_: unknown, row: RecordRow) =>
-              <Button size="small" danger disabled={busy || mcpBusy} onClick={() => deleteRecord(row)}>{t('删除记录')}</Button> }]}
-            pagination={{ current: page, pageSize: 20, total, onChange: setPage }} />
-        </>}
-      </Space> },
-      { key: 'mcp', label: t('MCP 服务'), children: selected && <MCPManagementPanel
-        key={`${target}:${selected.id}`} app={selected} target={target} editOnOpen={editOnOpen}
-        onBusyChange={(value) => { setMcpBusy(value); onBusyChange?.(value); }} onChanged={async () => { await reload(); onChanged?.(); }} /> },
-    ]} />
-    <Modal title={editor === 'table' ? t('定义数据表') : t('导入记录')}
-      open={!!editor} closable={!busy} mask={{ closable: !busy }} cancelButtonProps={{ disabled: busy }} onCancel={() => setEditor(null)} onOk={() => void save()} confirmLoading={busy} width={680}>
-      <Input.TextArea aria-label={t('JSON 定义')} value={json} onChange={(event) => setJson(event.target.value)} rows={16} />
+  const gone = t('数据及恢复历史将一并删除，不可恢复。');
+  const tables: MenuProps['items'] = [
+    ...apps.map(app => ({ key: app.id, type: 'group' as const, label: app.title, children: Object.keys(app.tables).map(name => ({
+      key: `${app.id}/${name}`, label: name, extra: app.id === appId && name === tableName ? <Check /> : undefined,
+      onClick: () => { setAppId(app.id); setTableName(name); },
+    })) })),
+    { type: 'divider' },
+    { key: 'create', icon: <Plus />, label: t('新建数据表'), onClick: () => setDialog('create') },
+  ];
+  const actions: MenuProps['items'] = [
+    ...(table ? [
+      { key: 'fields', icon: <Columns3 />, label: t('查看字段'), onClick: () => setDialog('fields') },
+      { key: 'import', icon: <Upload />, label: t('导入数据'), onClick: () => setDialog('import') },
+      { key: 'export', icon: <Download />, label: t('导出 CSV'), onClick: () => void exportCsv() },
+    ] : []),
+    { key: 'refresh', icon: <RefreshCw />, label: t('刷新'), onClick: () => void reload() },
+    ...(table ? [{ key: 'restore', icon: <History />, label: t('恢复历史版本'), onClick: () => setDialog('restore') }] : []),
+    ...(siteId && table ? [{ key: 'mcp', icon: <Plug />, label: t('发布 MCP 服务'), onClick: () => setDialog('mcp') }] : []),
+    { type: 'divider' as const },
+    ...(table ? [{ key: 'drop', icon: <Trash2 />, label: t('删除数据表'), onClick: () => remove(t('删除数据表 {name}？', { name: tableName }), tableRoot, gone) }] : []),
+    { key: 'delete', icon: <Trash2 />, label: t('删除应用'), onClick: () => remove(t('删除应用“{name}”？', { name: selected.title }), root, gone) },
+  ];
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  return <div className="jx-sites-data">
+    <div className="jx-sites-inline">
+      <Dropdown trigger={['click']} menu={{ items: tables }} disabled={busy}>
+        <Button aria-label={t('选择数据表')}>{table ? t('{name}，{n} 条', { name: tableName, n: total }) : t('暂无数据表')}<ChevronDown /></Button>
+      </Dropdown>
+      <MoreMenu label={t('数据表操作')} items={actions} />
+      {pages > 1 && <span className="jx-sites-pager">
+        <IconButton label={t('上一页')} icon={<ChevronLeft />} disabled={page <= 1} onClick={() => setPage(page - 1)} />
+        {page} / {pages}
+        <IconButton label={t('下一页')} icon={<ChevronRight />} disabled={page >= pages} onClick={() => setPage(page + 1)} />
+      </span>}
+    </div>
+    {error && <p className="jx-sites-note is-error" role="alert">{error}</p>}
+    {table?.public_replace && <p className="jx-sites-note"><CircleAlert />{t('访客可清空全部记录，仅保留最近 20 个版本')}</p>}
+    {table && <Table size="small" rowKey="id" loading={busy || loading} dataSource={records} scroll={{ x: 'max-content' }} pagination={false}
+      locale={{ emptyText: t('暂无记录') }}
+      columns={[
+        ...[...table.columns.map(field => field.name), 'created_at', 'id'].map(field => ({
+          title: field === 'created_at' ? t('提交') : field === 'id' ? t('编号') : field, dataIndex: field, ellipsis: true,
+          render: field === 'created_at' ? (value: string) => formatListTime(value) : cell,
+        })),
+        { key: 'delete', width: 44, render: (_: unknown, row: RecordRow) => <IconButton className="jx-reveal" label={t('删除记录')} icon={<Trash2 />} disabled={busy}
+          onClick={() => remove(t('删除这条记录？'), `${tableRoot}/records/${row.id}?version=${row.version}`)} /> },
+      ]} />}
+
+    {table && <Modal open={dialog === 'fields'} title={tableName} footer={null} width={480} centered onCancel={() => setDialog(null)}>
+      <Table size="small" rowKey="name" pagination={false} dataSource={table.columns} columns={[
+        { title: t('字段'), dataIndex: 'name' },
+        { title: t('类型'), dataIndex: 'type', render: (type: string) => FIELD_TYPES[type] ?? type },
+        { title: t('必填'), dataIndex: 'required', render: (value: boolean) => value ? t('是') : '' },
+        { title: t('唯一'), dataIndex: 'unique', render: (value: boolean) => value ? t('是') : '' },
+      ]} />
+      <p className="jx-sites-note">{table.public_insert ? t('访客可提交，仅管理员可查看') : t('仅管理员可访问')}</p>
+    </Modal>}
+    <Modal open={dialog === 'mcp'} title={t('发布 MCP 服务')} footer={null} width={640} centered destroyOnHidden onCancel={() => setDialog(null)}>
+      <MCPManagementPanel app={selected} target={target} onChanged={async () => { await reload(); onChanged?.(); }} />
     </Modal>
-  </Space>;
+    {dialog === 'create' && <NewTableModal busy={busy} onCancel={() => setDialog(null)} onCreate={definition => post(`${root}/tables`, definition)} />}
+    {dialog === 'import' && <ImportRecordsModal table={tableName} busy={busy} onCancel={() => setDialog(null)} onImport={rows => post(`${tableRoot}/records`, { rows })} />}
+    {dialog === 'restore' && <RestoreHistoryModal root={tableRoot} target={target} total={total} busy={busy} onCancel={() => setDialog(null)}
+      onRestore={(id, revision) => post(`${tableRoot}/history/${id}/restore`, { revision })} />}
+  </div>;
 }

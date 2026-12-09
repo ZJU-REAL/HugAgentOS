@@ -3,8 +3,6 @@ import { getChatDetail, isLocalChat, registerLocalChat } from '../../api';
 import type { ChatForkOrigin } from '../../api/chatForks';
 import { useChatStore } from '../../stores/chatStore';
 import { t } from '../../i18n';
-import { ForkChatIcon } from './ForkChatIcon';
-import '../../styles/chat-fork.css';
 
 /** Source metadata is a historical label; access to the original is checked separately. */
 export function ChatForkBanner({ chatId }: { chatId: string }) {
@@ -33,17 +31,11 @@ export function ChatForkBanner({ chatId }: { chatId: string }) {
     return () => { cancelled = true; };
   }, [chatId, actor, known]);
   if (!state || state.chatId !== chatId || state.actor !== actor) return null;
-  return (
-    <div className="jx-chatForkBanner" role="status">
-      <ForkChatIcon />
-      <span>{t('分支自：')}</span>
-      {state.accessible ? (
-        <button type="button" title={t('打开原聊天')}
-          onClick={() => useChatStore.getState().setCurrentChatId(state.origin.source_chat_id)}>
-          {state.origin.source_title || t('原聊天')}
-        </button>
-      ) : <span>{state.origin.source_title || t('原聊天')}</span>}
-      <span className="jx-chatForkBanner-note">{t('历史消息独立保存，附件保留原文件引用')}</span>
-    </div>
-  );
+  const title = state.origin.source_title || t('原聊天');
+  return <div className="jx-chatForkBanner" role="status">
+    <span>{t('以上内容来自')}</span>
+    {state.accessible ? <button type="button" title={t('打开原聊天')}
+      onClick={() => useChatStore.getState().setCurrentChatId(state.origin.source_chat_id)}>{title}</button> : <span>{title}</span>}
+    <span>{t('，此处为分支起点')}</span>
+  </div>;
 }

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ExportOutlined, LinkOutlined } from '@ant-design/icons';
-import { Alert, Button, Input, Switch, Typography, message } from 'antd';
+import { Button, Switch, message } from 'antd';
 import { apiRequest, unwrapData } from '../../api';
 import { pathForStandalone, type StandaloneTarget } from '../../routing/standalone';
+import { Blank } from '../ui';
 import { CopyButton } from './CopyButton';
 import { t } from '../../i18n';
-import '../../styles/standalone-chat.css';
+import '../../styles/api-access.css';
 
 interface LinkInfo { token: string; enabled: boolean }
 export function StandaloneLinkCard({ kind, resourceId, canManage = true }: StandaloneTarget & { canManage?: boolean }) {
@@ -32,17 +32,17 @@ export function StandaloneLinkCard({ kind, resourceId, canManage = true }: Stand
     catch { void message.error(t('更新链接失败，请重试')); }
     finally { setBusy(false); }
   };
-  return <section className="jx-standaloneLink" aria-label={t('独立对话链接')}>
-    <div className="jx-standaloneLink-heading"><LinkOutlined /><strong>{t('独立对话链接')}</strong>
-      {link && <Switch checked={link.enabled} loading={busy} onChange={enabled => void update(enabled)} aria-label={t('启用免登录对话')} />}
-    </div>
-    <Typography.Text type="secondary">{t('任何获得链接的人均可对话，消耗由发布者承担。访客之间的记录相互隔离。')}</Typography.Text>
-    {error ? <Alert type="warning" title={t('加载链接失败')} action={<Button onClick={() => setAttempt(value => value + 1)}>{t('重试')}</Button>} />
-      : !link ? <Button type="primary" loading={loading || busy} onClick={() => void update()}>{t('启用免登录对话')}</Button>
-      : <div className="jx-standaloneLink-actions">
-        <Input readOnly value={url} aria-label={t('独立对话链接')} onFocus={event => event.target.select()} />
-        <CopyButton text={url} disabled={!link.enabled}>{t('复制链接')}</CopyButton>
-        <Button href={link.enabled ? url : undefined} disabled={!link.enabled} target="_blank" rel="noopener noreferrer" icon={<ExportOutlined />}>{t('打开')}</Button>
-      </div>}
+  return <section className="jx-apiAccess" aria-label={t('独立对话链接')}>
+    <header><h3>{t('对话链接')}</h3>
+      {!error && <Switch size="small" checked={!!link?.enabled} loading={loading || busy} aria-label={t('启用免登录对话')} onChange={enabled => void update(enabled)} />}
+    </header>
+    {error && <Blank error title={t('链接加载失败')} onRetry={() => setAttempt(value => value + 1)} />}
+    {link && <>
+      <div className="jx-apiAccess-link"><span title={url}>{url.replace(/^https?:\/\//, '')}</span>
+        {link.enabled && <><CopyButton size="small" text={url}>{t('复制')}</CopyButton>
+          <Button type="text" size="small" href={url} target="_blank" rel="noopener noreferrer">{t('打开')}</Button></>}
+      </div>
+      <small>{t('获得链接的用户无需登录即可对话，费用由你承担')}</small>
+    </>}
   </section>;
 }

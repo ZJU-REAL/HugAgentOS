@@ -158,7 +158,9 @@ try {
     await page.setViewportSize({ width, height: 1000 });
     await page.waitForFunction(() => {
       const sidebar = document.querySelector('.jx-sider');
-      const expected = window.innerWidth <= 960 ? 0 : parseFloat(sidebar.style.width);
+      // On a phone the closed drawer waits outside the screen.
+      if (window.innerWidth <= 960) return sidebar.getBoundingClientRect().right <= 0;
+      const expected = parseFloat(sidebar.style.width);
       return Math.abs(sidebar.getBoundingClientRect().width - expected) < 0.1;
     });
     await check('viewport ' + width);

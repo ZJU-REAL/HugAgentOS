@@ -22,8 +22,7 @@ window.fixture={show({installId,mode='dual',ready=true,admin=false}){
    enabled:true,files:[]}],mcp:[]};
  root.render(<div key={installId+mode+ready+admin}>{admin
   ? <PluginUpgradeCard installId={installId} token="fixture-admin"/>
-  : <PluginDetailView pluginDetail={detail} navDir={null} backToList={()=>{}}
-     isCE={false} handleToggle={async()=>{}} handleUninstall={async()=>{}}
+  : <PluginDetailView pluginDetail={detail} mcpAuth={{items:[],errors:{}}}
      openComponent={()=>{}} onUpgradeChanged={async()=>{}}/>}</div>);
 }};
 `,resolveDir:process.cwd(),loader:'tsx'},outfile:resolve(output,'fixture.js'),
@@ -91,8 +90,8 @@ try{
   assert.equal(request.headers['x-workbench-origin'],undefined,'install IDs do not supply application origin');
   assert.equal(request.headers.authorization,scenario.admin?'Bearer fixture-admin':undefined);
   assert.equal(request.path.includes('/admin/plugin-upgrades/'),!!scenario.admin);
-  assert.equal(await page.getByText('无法读取升级状态。',{exact:true}).count(),0);
-  if(!scenario.admin)assert.equal(await page.locator('.jx-mcp-card').getByRole('switch',{checked:true}).count(),1);
+  assert.equal(await page.getByText('升级状态加载失败',{exact:true}).count(),0);
+  if(!scenario.admin)assert.equal(await page.getByRole('button',{name:'visualize',exact:true}).count(),1,'an enabled skill is listed without a disabled note');
  }
  // Both local and cloud approval POSTs must use the same installation namespace.
  for(const scenario of [
@@ -103,9 +102,9 @@ try{
   const {installId,admin}=scenario;
   status='pending';
   await show(scenario);
-  await page.getByRole('button',{name:'批准升级',exact:true}).waitFor();
-  await page.getByRole('button',{name:'批准升级',exact:true}).click();
-  await page.waitForFunction(()=>!document.body.textContent.includes('插件升级需要审批'));
+  await page.getByText(/^新版本需新增 1 项权限/).waitFor();
+  await page.getByRole('button',{name:/^升\s*级$/}).click();
+  await page.getByText(/^新版本需新增/).waitFor({state:'detached'});
   await loaded();
   const post=upgradeRequests().find(r=>r.method==='POST');
   assert.ok(post,'approval must reach the endpoint');
@@ -114,25 +113,25 @@ try{
   assert.deepEqual(post.body,{expectedRevision:'old-revision',candidateRevision:'b'.repeat(64),
    decision:'approve',resetState:false});
  }
- // Genuine server failures remain visible; retry must perform a new status read.
+ // A failed status read shows nothing: no error card, no retry, the rest of the detail stays.
  fail=true;
  await show({installId:'plugin:local:retry'});
- await page.getByText('无法读取升级状态。',{exact:true}).waitFor();
- assert.equal(upgradeRequests().length,1);
- fail=false;status='current';
- await page.getByRole('button',{name:/重\s*试/}).click();
- await page.getByText('无法读取升级状态。',{exact:true}).waitFor({state:'hidden'});
  await loaded();
- assert.equal(upgradeRequests().length,2);
- // Not-ready local requests cannot fall back to cloud.
+ assert.equal(upgradeRequests().length,1);
+ assert.equal(await page.getByText('升级状态加载失败',{exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:/重\s*试/}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'visualize',exact:true}).count(),1);
+ fail=false;status='current';
+ // Not-ready local requests cannot fall back to cloud, and say nothing either.
  await show({installId:'plugin:local:not-ready',ready:false});
- await page.getByText('无法读取升级状态。',{exact:true}).waitFor();
+ await loaded();
  assert.equal(upgradeRequests().length,0);
+ assert.equal(await page.getByText('升级状态加载失败',{exact:true}).count(),0);
  const response=page.waitForResponse(response=>response.url().includes('/plugin-upgrades/'));
  await show({installId:'plugin:local:visualize'});
  await response;
  await loaded();
  await page.screenshot({path:resolve(output,'plugin-detail-current.png'),fullPage:true});
  assert.deepEqual(errors,[]);
- console.log('PluginDetailView: local/cloud desktop status, admin, approval, failure/retry and readiness passed (Chromium; simulated API transport, not a native installer).');
+ console.log('PluginDetailView: local/cloud desktop status, admin, approval, silent failure and readiness passed (Chromium; simulated API transport, not a native installer).');
 }finally{await browser.close();}

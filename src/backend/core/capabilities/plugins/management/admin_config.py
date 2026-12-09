@@ -111,6 +111,15 @@ def _admin_config_view(
     }
 
 
+def admin_config_configured(slug: str) -> Optional[bool]:
+    """Whether a plugin's admin config is filled in; None when the plugin declares none.
+
+    Lets the admin plugin list flag plugins that still need credentials without one
+    ``/config`` request per plugin."""
+    view = _admin_config_view(_admin_config_for_slug(slug), with_values=False)
+    return None if view is None else bool(view["configured"])
+
+
 def get_plugin_admin_config(slug: str) -> Dict[str, Any]:
     """Admin side: get a plugin's admin config (schema + current values, secrets masked)."""
     ac = _admin_config_for_slug(slug)

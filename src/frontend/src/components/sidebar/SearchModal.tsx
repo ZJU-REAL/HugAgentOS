@@ -1,15 +1,11 @@
-import {
-CloseOutlined,EditOutlined,
-SearchOutlined,
-} from '@ant-design/icons';
-import type { InputRef } from 'antd';
-import { Input,message,Modal,Select,Tooltip } from 'antd';
-import { useMemo,useRef,useState } from 'react';
+import { isImeKey } from '../../utils/ime';
+import { Button, Dropdown, Input, message, Modal, type InputRef } from 'antd';
+import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SearchResultItem } from '../../api';
 import { getAutomationRuns } from '../../api';
 import { t } from '../../i18n';
 import { navigateTo,pathForAutomationChat } from '../../routing/navigation';
-import { usePanel } from '../../routing/usePanel';
 import { useAutomationChatStore,useChatStore,useUIStore } from '../../stores';
 import { useAutomationStore } from '../../stores/automationStore';
 import type { HistoryTimeFilter } from '../../stores/uiStore';
@@ -20,6 +16,8 @@ buildSearchChatItems,
 getHistoryGroupKey,isAutomationHistoryChat,
 matchesTimeFilter,
 } from '../../utils/history';
+import { SearchPreview } from './SearchPreview';
+import { formatListTime } from '../../utils/listTime';
 
 interface SearchModalProps {
   onNewChat: () => void;
@@ -38,7 +36,7 @@ const TYPE_OPTIONS = [
   { value: 'all', label: t('全部') },
   { value: 'normal', label: t('普通对话') },
   { value: '_mode:agent', label: t('智能体') },
-  { value: '_mode:plan', label: t('计划模式') },
+  { value: '_mode:plan', label: t('计划') },
   { value: '_mode:automation', label: t('定时任务') },
 ];
 
@@ -60,30 +58,8 @@ function matchesTypeFilter(item: ChatItem, type: string): boolean {
   return true;
 }
 
-function ItemTypeIcon({ item }: { item: ChatItem }) {
-  if (item.automationRun) {
-    return (
-      <Tooltip title={t('定时任务')}>
-        <span className="jx-searchItemTypeIcon" style={{ color: '#F8AB42', fontSize: 13 }}>&#9889;</span>
-      </Tooltip>
-    );
-  }
-  if (item.agentName) {
-    return (
-      <Tooltip title={item.agentName}>
-        <img src="/home/new-icons/agent.svg" alt="" className="jx-searchItemTypeIcon" />
-      </Tooltip>
-    );
-  }
-  if (item.planChat) {
-    return (
-      <Tooltip title={t('计划模式')}>
-        <img src="/home/new-icons/plan.svg" alt="" className="jx-searchItemTypeIcon" />
-      </Tooltip>
-    );
-  }
-  return <span className="jx-searchItemTypeIcon jx-searchItemTypeIcon--dot" aria-hidden="true" />;
-}
+/** Where a conversation came from, when it is not an ordinary one. */
+const sourceLabel = (item: ChatItem) => item.automationRun ? t('定时任务') : item.agentName || (item.planChat ? t('计划') : '');
 
 const NO_CHATS: ChatStore['chats'] = {};
 
@@ -108,11 +84,8 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
   const [shown, setShown] = useState(false);
   if (searchModalOpen && !shown) setShown(true);
   const storeChats = useChatStore((s) => (shown ? s.store.chats : NO_CHATS));
-  const currentChatId = useChatStore((s) => s.currentChatId);
-  const panel = usePanel();
   const tasks = useAutomationStore((s) => s.tasks);
   const sidebarPrefs = useAutomationChatStore((s) => s.sidebarPrefs);
-  const activeAutoTaskId = useAutomationChatStore((s) => s.activeGroup?.taskId);
   const enterAutomationChat = useAutomationChatStore((s) => s.enterAutomationChat);
 
   const inputRef = useRef<InputRef>(null);
@@ -126,8 +99,6 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
   const hasKeyword = !!searchKeyword.trim();
   const timeFilterActive = historyTimeFilter !== 'all';
   const typeFilterActive = historyTopicFilter !== 'all';
-  // Flat mode: when there's a keyword or a time filter is applied; otherwise grouped by time.
-  const flatMode = hasKeyword || timeFilterActive;
 
   // Browse list (no keyword): run filters over the local allItems
   const filteredBrowseItems = useMemo(() => {
@@ -195,189 +166,69 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
     onNewChat();
   };
 
-  // Show the new-chat entry: only when the user isn't searching (no keyword, no filter)
-  const showNewChatRow = !hasKeyword && !timeFilterActive && !typeFilterActive;
-
-  const renderItemRow = (
-    item: ChatItem,
-    opts?: {
-      snippet?: { match_type?: string; matched_snippet?: string };
-      onClick?: () => void;
-    },
-  ) => {
-    // The "active state" of an automation virtual item is based on activeGroup.taskId, consistent with Sidebar
-    const isActive = (panel === 'chat' || panel === 'automation') && (
-      item.automationRun
-        ? !!item.automationTaskId && activeAutoTaskId === item.automationTaskId
-        : item.id === currentChatId
-    );
-    return (
-      <div
-        key={item.id}
-        className={`jx-searchItem${isActive ? ' active' : ''}`}
-        onClick={opts?.onClick ?? (() => void handlePickItem(item))}
-      >
-        {/* 置顶图标不在搜索结果中展示（测试反馈问题10）；置顶状态在侧栏已有标识 */}
-        <ItemTypeIcon item={item} />
-        <div className="jx-searchItemMain">
-          <span className="jx-searchItemTitle">
-            {hasKeyword ? highlightKeyword(item.title || t('对话'), searchKeyword) : (item.title || t('对话'))}
-          </span>
-          {opts?.snippet?.match_type === 'content' && opts.snippet.matched_snippet && (
-            <span className="jx-searchItemSnippet">
-              {highlightKeyword(opts.snippet.matched_snippet, searchKeyword)}
-            </span>
-          )}
-        </div>
-      </div>
-    );
+  const groups: Array<{ key: string; label?: string; items: ChatItem[] }> = hasKeyword ? [{ key: 'results', items: filteredSearchResults }]
+    : timeFilterActive ? [{ key: 'recent', items: filteredBrowseItems }] : groupedItems;
+  const items = groups.flatMap(group => group.items);
+  const [selectedId, setSelectedId] = useState('');
+  const selected = items.find(item => item.id === selectedId) ?? items[0];
+  const open = (item: ChatItem) => hasKeyword ? handlePickSearchResult(item as SearchResultItem) : void handlePickItem(item);
+  const navigate = (event: KeyboardEvent) => {
+    if (!selected || isImeKey(event)) return;
+    if (event.key === 'Enter') { event.preventDefault(); open(selected); }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const next = items[items.indexOf(selected) + (event.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    setSelectedId(next.id);
+    document.getElementById('search-' + next.id)?.scrollIntoView({ block: 'nearest' });
   };
 
-  // Render body
-  // Each state's container carries a key: force a remount when switching between skeleton/results/empty states, so the CSS mount fade-in replays
-  // (all branches are <div>, and without a key React reuses the node, preventing the animation from triggering).
-  let body: React.ReactNode;
-  if (hasKeyword && searchLoading) {
-    body = (
-      <div key="skeleton" className="jx-searchSkeletonList" aria-hidden="true" aria-busy="true">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="jx-searchSkeletonItem">
-            <div className="jx-skeletonBlock jx-searchSkTitle" />
-            <div className="jx-skeletonBlock jx-searchSkSnippet" />
-          </div>
-        ))}
-      </div>
-    );
-  } else if (hasKeyword) {
-    body = filteredSearchResults.length === 0 ? (
-      <SearchEmptyState />
-    ) : (
-      <div key="flat-search" className="jx-searchFlatList">
-        {filteredSearchResults.map((r) =>
-          renderItemRow(r as ChatItem, {
-            snippet: { match_type: r.match_type, matched_snippet: r.matched_snippet },
-            // Search hits go through handleSelectSearchResult: it materializes the hit into the local store when necessary
-            onClick: () => handlePickSearchResult(r),
-          }),
-        )}
-      </div>
-    );
-  } else if (flatMode) {
-    // No keyword + time filter active → flat
-    body = filteredBrowseItems.length === 0 ? (
-      <SearchEmptyState />
-    ) : (
-      <div key="flat-browse" className="jx-searchFlatList">
-        {filteredBrowseItems.map((it) => renderItemRow(it))}
-      </div>
-    );
-  } else {
-    // No keyword + (no filter or type filter only) → grouped
-    body = groupedItems.length === 0 ? (
-      <SearchEmptyState />
-    ) : (
-      <div key="grouped" className="jx-searchGroupList">
-        {groupedItems.map((g) => (
-          <div key={g.key} className="jx-searchGroup">
-            <div className="jx-searchGroupTitle">{g.label}</div>
-            <div className="jx-searchGroupItems">
-              {g.items.map((it) => renderItemRow(it))}
-            </div>
-          </div>
-        ))}
-      </div>
-    );
-  }
+  const renderRow = (item: ChatItem): ReactNode => {
+    const snippet = hasKeyword && (item as SearchResultItem).match_type === 'content' ? (item as SearchResultItem).matched_snippet : undefined;
+    return <button type="button" key={item.id} id={'search-' + item.id} className={`jx-searchItem${item === selected ? ' active' : ''}`}
+      onMouseMove={() => setSelectedId(item.id)} onFocus={() => setSelectedId(item.id)} onClick={() => open(item)}>
+      <span className="jx-searchItemText">
+        <span>{highlightKeyword(item.title || t('对话'), searchKeyword)}</span>
+        {snippet && <small>{highlightKeyword(snippet, searchKeyword)}</small>}
+      </span>
+      <span className="jx-searchItemEnd">{sourceLabel(item) || (hasKeyword && formatListTime(item.updatedAt || item.createdAt))}</span>
+    </button>;
+  };
 
+  const loading = hasKeyword && searchLoading;
+  const timeLabel = TIME_OPTIONS.find(option => option.value === historyTimeFilter)?.label;
+  const filtered = timeFilterActive || typeFilterActive;
   return (
-    <Modal
-      open={searchModalOpen}
-      onCancel={closeSearchModal}
-      footer={null}
-      closable={false}
-      width={640}
-      mask={{ closable: true }}
-      destroyOnHidden
-      className="jx-searchModal"
-      // Focus only after the enter transition finishes (replacing the original 80ms setTimeout magic number), to avoid focus stealing the transition
-      afterOpenChange={(open) => { if (open) inputRef.current?.focus(); else setShown(false); }}
-      aria-label={t('搜索对话')}
-      // Center the Modal slightly above middle (more like a command palette)
-      style={{ top: 96 }}
-    >
-      <div className="jx-searchModalHeader">
-        <SearchOutlined className="jx-searchModalIcon" />
-        <Input
-          ref={inputRef}
-          variant="borderless"
-          placeholder={t('搜索对话标题或内容…')}
-          value={searchKeyword}
-          onChange={(e) => setSearchKeyword(e.target.value)}
-          className="jx-searchModalInput"
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && showNewChatRow) {
-              e.preventDefault();
-              handleNewChat();
-            }
-          }}
-        />
-        <span className="jx-searchModalKbd" aria-label={t('快捷键')}>⌘K</span>
-        <button
-          type="button"
-          className="jx-searchModalClose"
-          onClick={closeSearchModal}
-          aria-label={t('关闭')}
-        >
-          <CloseOutlined />
-        </button>
+    <Modal open={searchModalOpen} onCancel={closeSearchModal} footer={null} closable={false} width={920} destroyOnHidden
+      className="jx-searchModal" style={{ top: 120 }} aria-label={t('搜索对话')}
+      // Focus only after the enter transition finishes, to avoid focus stealing the transition
+      afterOpenChange={isOpen => { if (isOpen) inputRef.current?.focus(); else setShown(false); }}>
+      <Input ref={inputRef} variant="borderless" className="jx-searchInput" prefix={<Search />} placeholder={t('搜索对话')}
+        aria-label={t('搜索对话')} value={searchKeyword} onChange={event => setSearchKeyword(event.target.value)} onKeyDown={navigate} />
+      <div className="jx-searchFilters">
+        {TYPE_OPTIONS.map(({ value, label }) => <Button key={value} type="text" size="small" aria-pressed={historyTopicFilter === value}
+          className={historyTopicFilter === value ? 'is-on' : undefined} onClick={() => setHistoryTopicFilter(value)}>{label}</Button>)}
+        <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: TIME_OPTIONS.map(({ value, label }) => ({
+          key: value, label, extra: value === historyTimeFilter ? <Check /> : undefined, onClick: () => setHistoryTimeFilter(value as HistoryTimeFilter),
+        })) }}>
+          <Button type="text" size="small" className="jx-searchTime">{timeLabel}<ChevronDown /></Button>
+        </Dropdown>
       </div>
-
-      <div className="jx-searchModalFilters">
-        <span className="jx-searchModalFilterLabel">{t('时间')}</span>
-        <Select
-          variant="borderless"
-          size="small"
-          value={historyTimeFilter}
-          onChange={(v) => setHistoryTimeFilter(v as HistoryTimeFilter)}
-          options={TIME_OPTIONS}
-          classNames={{ popup: { root: "jx-searchModalFilterPopup" } }}
-          className="jx-searchModalFilterSelect"
-          popupMatchSelectWidth={false}
-        />
-        <span className="jx-searchModalFilterDivider" aria-hidden="true" />
-        <span className="jx-searchModalFilterLabel">{t('类型')}</span>
-        <Select
-          variant="borderless"
-          size="small"
-          value={historyTopicFilter}
-          onChange={(v) => setHistoryTopicFilter(v)}
-          options={TYPE_OPTIONS}
-          classNames={{ popup: { root: "jx-searchModalFilterPopup" } }}
-          className="jx-searchModalFilterSelect"
-          popupMatchSelectWidth={false}
-        />
-      </div>
-
-      <div className="jx-searchModalBody">
-        {showNewChatRow && (
-          <button type="button" className="jx-searchNewChatRow" onClick={handleNewChat}>
-            <EditOutlined className="jx-searchNewChatIcon" />
-            <span className="jx-searchNewChatText">{t('新建对话')}</span>
-            <span className="jx-searchNewChatHint">↵</span>
-          </button>
-        )}
-        {body}
+      <div className="jx-searchBody">
+        <div className="jx-searchList">
+          {!hasKeyword && !filtered && <button type="button" className="jx-searchItem" onClick={handleNewChat}><Plus aria-hidden="true" />{t('新建对话')}</button>}
+          {loading ? <div className="jx-searchSkeleton" aria-busy="true">{[0, 1, 2, 3, 4, 5].map(i => <div key={i} className="jx-skeletonBlock" />)}</div>
+            : items.length ? groups.map(group => <div key={group.key}>{group.label && <h3>{group.label}</h3>}{group.items.map(renderRow)}</div>)
+            : <div className="jx-searchNone" role="status">
+              <span>{timeFilterActive ? t('{time}内无匹配结果', { time: timeLabel ?? '' }) : t('无匹配结果')}</span>
+              <div>
+                {filtered && <Button type="primary" size="small" onClick={() => { setHistoryTimeFilter('all'); setHistoryTopicFilter('all'); }}>{t('清除筛选')}</Button>}
+                <Button size="small" onClick={handleNewChat}>{t('新建对话')}</Button>
+              </div>
+            </div>}
+        </div>
+        {selected && !loading && <SearchPreview item={selected} keyword={searchKeyword} onOpen={() => open(selected)} />}
       </div>
     </Modal>
-  );
-}
-
-function SearchEmptyState() {
-  return (
-    <div className="jx-searchEmptyState">
-      <SearchOutlined className="jx-searchEmptyIcon" />
-      <div className="jx-searchEmptyTitle">{t('无匹配结果')}</div>
-      <div className="jx-searchEmptyHint">{t('试试调整关键词或筛选条件')}</div>
-    </div>
   );
 }

@@ -28,7 +28,7 @@ RUN_TERMINAL = {"completed", "failed", "cancelled", "needs_attention"}
 MAX_WAIT = 600
 POLL_SEC = 5
 OUTPUT_CHARS = 20000
-# A proactive task reads several chats in one run, and every result stays in its context (PROACTIVE_DESIGN §4.2).
+# A proactive task reads several chats in one run, and every result stays in its context.
 PROACTIVE_OUTPUT_CHARS = 6000
 
 COMMON = """The user's own HugAgentOS: their projects, chats and the runs working in those chats.

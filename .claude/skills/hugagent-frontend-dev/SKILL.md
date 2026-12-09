@@ -23,10 +23,10 @@ description:
 ### 参考文档 (`references/`)
 | 文件 | 内容 |
 |------|------|
-| `ui-design-spec.md` | **UI 设计规范**（颜色系统、字体排版、图标、圆角、间距、组件规范、Ant Design 主题映射） |
-| `icon-assets.md` | **图标资产清单**（全部 SVG 图标索引、使用方式、分类说明） |
+| `ui-design-spec.md` | **界面设计规范**：颜色、结构、智能体交互、控件、文案 |
+| `icon-assets.md` | 图标与标志的用法 |
 | `component-tree.md` | 完整组件树 |
-| `css-variables.md` | CSS 变量、命名规则、常用尺寸、样式模式（与 UI 设计规范对齐） |
+| `css-variables.md` | 样式命名与布局 |
 | `api-patterns.md` | API 调用模式（authFetch、SSE） |
 | `sse-events.md` | SSE 事件类型详解（run_started/content/thinking/tool_call/tool_result/tool_pending/batch_confirm/file_confirm/meta/error + [DONE]） |
 
@@ -405,74 +405,7 @@ export interface CatalogItemBase {
 
 ## 7. CSS 样式规范
 
-> **完整设计规范**: 参见 `references/ui-design-spec.md`，包含颜色系统、字体排版、图标、圆角、间距等全部视觉标准。
-
-### 7.1 命名规则
-
-```css
-/* 所有类名以 .jx- 为前缀 */
-.jx-chatArea { }
-.jx-chatArea-header { }       /* Element: 连字符 */
-.jx-chatArea-content { }
-.jx-chatArea--empty { }       /* Modifier: 双连字符 */
-```
-
-### 7.2 核心颜色（摘要）
-
-```css
-:root {
-  /* 主色 — 蓝色系 */
-  --color-primary: #126DFF;
-  --color-primary-hover: #3C87FF;
-  --color-primary-active: #0862F3;
-  --color-primary-bg: #DBE9FF;
-  --color-primary-light: #EBF2FF;
-
-  /* 文字 */
-  --color-text: #262626;           /* 标题/强调 */
-  --color-text-secondary: #4D4D4D; /* 正文内容 */
-  --color-text-tertiary: #808080;  /* 次要信息 */
-  --color-text-placeholder: #B3B3B3; /* 置灰/说明 */
-
-  /* 边框与填充 */
-  --color-border: #E3E6EA;
-  --color-fill: #D8DBE2;
-  --color-bg-gray: #F5F6F7;
-
-  /* 语义色 */
-  --color-success: #02B589;
-  --color-warning: #F8AB42;
-  --color-error: #FC5D5D;
-
-  /* 圆角 */
-  --radius-xs: 4px;   /* 标签 */
-  --radius-sm: 8px;   /* 按钮、输入框 */
-  --radius-md: 12px;  /* 卡片 */
-  --radius-lg: 20px;  /* 弹窗 */
-
-  /* 间距 (4px 基准) */
-  --space-xs: 4px;  --space-sm: 8px;
-  --space-md: 16px; --space-lg: 20px; --space-xl: 40px;
-
-  /* 字体 */
-  --font-family: "PingFang SC", "Microsoft YaHei", "微软雅黑", sans-serif;
-  --font-family-number: "DingTalk Sans", "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-```
-
-### 7.3 样式规则
-
-- **前缀**: 所有自定义类使用 `.jx-` 前缀
-- **BEM**: 子元素用 `-`，修饰符用 `--`
-- **颜色**: 必须使用 CSS 变量，禁止硬编码色值
-- **间距**: 以 4px 为基准，常用 4/8/16/20/40px
-- **圆角**: 按组件类型使用对应层级（4/8/12/20px）
-- **字号**: 12/14/16/18/22/44px，默认正文 14px
-- **字体**: 中文 PingFang SC / 微软雅黑，特殊数字用 DingTalk Sans
-- **Icon**: 推荐 IconPark 图标库，蓝色系为主
-- **布局**: Flexbox 为主
-- **文件**: 按功能放在 `styles/` 对应文件中
-- **Ant Design**: 通过 ConfigProvider token 定制主题色，不覆写组件内部样式（详见 `ui-design-spec.md` 第 13 节）
+视觉与交互以 `references/ui-design-spec.md` 为准：黑白灰加一个蓝，先用 `components/ui` 的公共组件，图标用 `lucide-react`。命名与布局见 `references/css-variables.md`。悬停才出现的操作用 `ui.css` 的 `jx-revealHost` + `jx-reveal` / `jx-revealSwap` / `jx-revealHide`；表格式列表用 `<List cols>` / `<List stack>` 加 `--row-title`；版心只改 `--page-pad` `--page-gap` `--page-max`，占满高度用 `fill`，嵌入用 `bare`。
 
 ---
 
@@ -640,7 +573,6 @@ cd src/frontend && npm run lint
 - [ ] API 调用通过 `authFetch()`
 - [ ] CSS 类名使用 `.jx-` 前缀
 - [ ] 颜色使用 CSS 变量（`--color-primary` 等），禁止硬编码色值
-- [ ] 圆角使用分层变量（`--radius-xs/sm/md/lg`）
 - [ ] 间距以 4px 为基准（`--space-xs/sm/md/lg/xl`）
 - [ ] 字号使用规范层级（12/14/16/18/22/44px）
 - [ ] 中文字体 PingFang SC / 微软雅黑，特殊数字用 DingTalk Sans
@@ -649,5 +581,4 @@ cd src/frontend && npm run lint
 - [ ] 类型定义完整（无 `any`）
 - [ ] useMemo/useCallback 用于性能优化
 - [ ] 使用 Ant Design 组件库 + ConfigProvider 主题配置
-- [ ] Icon 优先使用 IconPark 图标库，蓝色系为主色调
 - [ ] `npm run lint` 通过

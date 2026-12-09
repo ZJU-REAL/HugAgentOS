@@ -13,11 +13,9 @@ use axum::response::Html;
 /// 等待态。启动与退出登录都落到这张卡片，避免直接跳外链或白屏。
 pub(super) async fn login_page() -> Html<String> {
     // 品牌名 / logo 走编译期可配（brand.rs）——默认，构建时环境变量可覆盖。
-    let html = LOGIN_HTML
-        .replace("HugAgentOS", brand::NAME)
-        .replace("/icon.png", brand::LOGIN_LOGO_URL);
+    let html = LOGIN_HTML.replace("HugAgentOS", brand::NAME);
     Html(inject_after_body(
-        &with_theme_boot(&html),
+        &shell_page(&html),
         &platform_titlebar_block(false),
     ))
 }
@@ -25,7 +23,7 @@ pub(super) async fn login_page() -> Html<String> {
 /// 关闭主窗口时的自定义确认页（带「记住我的选择」勾选框）。按钮整页导航到
 /// `/__desktop/close-decide?action=..&remember=..`，由确认窗的 Rust 导航守卫执行。
 pub(super) async fn close_confirm_page() -> Html<String> {
-    Html(with_theme_boot(
+    Html(shell_page(
         &CLOSE_CONFIRM_HTML.replace("HugAgentOS", brand::NAME),
     ))
 }
@@ -58,7 +56,7 @@ pub(super) async fn server_config_page(State(state): State<ProxyState>) -> Html<
         .replace("__CURRENT_BASE__", &html_escape(&state.server_base))
         .replace("HugAgentOS", brand::NAME);
     Html(inject_after_body(
-        &with_theme_boot(&html),
+        &shell_page(&html),
         &platform_titlebar_block(false),
     ))
 }
@@ -80,6 +78,10 @@ pub(super) async fn setup_page(State(state): State<ProxyState>) -> Html<String> 
             },
         )
         .replace(
+            "__HYBRID_ONLY__",
+            if brand::HYBRID_ONLY { "true" } else { "false" },
+        )
+        .replace(
             "__LOCAL_SUPPORTED__",
             if crate::local_payload::current_target() != "unsupported" {
                 "true"
@@ -99,7 +101,7 @@ pub(super) async fn setup_page(State(state): State<ProxyState>) -> Html<String> 
         )
         .replace("HugAgentOS", brand::NAME);
     Html(inject_after_body(
-        &with_theme_boot(&html),
+        &shell_page(&html),
         &platform_titlebar_block(false),
     ))
 }
@@ -153,7 +155,7 @@ pub(super) async fn init_page(State(state): State<ProxyState>) -> Html<String> {
         )
         .replace("HugAgentOS", brand::NAME);
     Html(inject_after_body(
-        &with_theme_boot(&html),
+        &shell_page(&html),
         &platform_titlebar_block(false),
     ))
 }
@@ -183,9 +185,36 @@ pub(super) fn fixed_init_page() -> Html<String> {
         .replace("__TAGLINE__", brand::TAGLINE)
         .replace("HugAgentOS", brand::NAME);
     Html(inject_after_body(
-        &with_theme_boot(&html),
+        &shell_page(&html),
         &platform_titlebar_block(false),
     ))
+}
+
+/// 壳页面共用的样式（浅深两套令牌 + 按钮 / 输入框 / 进度条），每张页面的 `__SHELL_CSS__` 处展开。
+pub(super) const SHELL_CSS: &str = include_str!("../../../shared/pages/shell-css.html");
+
+/// 默认品牌的标志：蓝底方块 + 白色标记，与前端产品标志一致。
+const DEFAULT_BRAND_MARK: &str = r##"<span class="logo" aria-hidden="true"><svg viewBox="0 0 38 38"><path d="M38 34.2C38 36.3 36.3 38 34.2 38H3.8C1.7 38 0 36.3 0 34.2V3.8C0 1.7 1.7 0 3.8 0H34.2C36.3 0 38 1.7 38 3.8V34.2Z" fill="#126DFF"/><path fill-rule="evenodd" clip-rule="evenodd" d="M14.5888 7.77765C16.2401 7.14973 18.1314 7.84717 18.8512 9.33629L18.8813 9.40059L23.3166 19.1746L27.4553 17.3081C28.7126 16.7409 30.2298 17.1971 30.8786 18.3257L30.9103 18.3827C31.204 18.9283 31.256 19.5557 31.0576 20.1341L31.0315 20.2062L28.3231 27.2981C27.8528 28.5294 26.381 29.1787 25.0358 28.7482C24.3677 28.5344 23.826 28.0792 23.5357 27.4906L23.5045 27.4247L21.6269 23.288L8.74766 29.098C7.98987 29.4398 7.11299 29.4778 6.32588 29.2067L6.2419 29.1765L6.20584 29.1625L6.10859 29.1229C4.60563 28.4799 3.94394 26.8582 4.60616 25.4749L4.63717 25.4122L12.8735 9.28094C13.208 8.62579 13.7888 8.10382 14.5083 7.80942L14.5888 7.77765ZM16.1618 10.3778L8.30761 26.1502L20.6214 20.4547L16.1618 10.3778ZM27.6579 20.4883L25.0192 21.7538L26.2052 24.5325L27.6579 20.4883Z" fill="white"/><path opacity="0.2" d="M20.5686 20.3856L23.5069 19.054L24.7636 21.836L21.8251 23.1674L20.5686 20.3856Z" fill="#0062FF"/><circle cx="32.02" cy="14.12" r="1.92" fill="#19D3A7"/></svg></span>"##;
+
+/// 标志：默认品牌用内置矢量标志；换了品牌名或 logo 地址的构建用它自己的图片。
+pub(super) fn brand_mark() -> String {
+    if brand::NAME == "HugAgentOS" && brand::LOGIN_LOGO_URL == "/icon.png" {
+        return DEFAULT_BRAND_MARK.to_string();
+    }
+    format!(
+        "<img class=\"logo\" src=\"{}\" alt=\"{}\" onerror=\"this.style.visibility='hidden'\" />",
+        html_escape(brand::LOGIN_LOGO_URL),
+        html_escape(brand::NAME)
+    )
+}
+
+/// 展开共用样式与标志，再把主题引导插到 `<head>` 最前面。
+pub(super) fn shell_page(html: &str) -> String {
+    with_theme_boot(
+        &html
+            .replace("__SHELL_CSS__", SHELL_CSS)
+            .replace("__BRAND_MARK__", &brand_mark()),
+    )
 }
 
 /// 极简 HTML 属性/文本转义，防止后端地址里的引号破坏 value。
@@ -254,8 +283,8 @@ pub(super) const LOGIN_HTML: &str = include_str!("../../../shared/pages/login-ht
 
 pub(super) const INIT_HTML: &str = include_str!("../../../shared/pages/init-html.html");
 
-/// 仅交付混合模式的构建用的初始化页。与安装进度页共用同一套动画视觉（光晕 + 轨道 +
-/// 浮动核心），确认后两页之间只是内容切换，观感上是同一个初始化流程。
+/// 仅交付混合模式的构建用的初始化页。与安装进度页共用同一个居中版式（标志 + 标题 + 主按钮），
+/// 确认后两页之间只是内容切换，观感上是同一个初始化流程。
 pub(super) const INIT_FIXED_HTML: &str = include_str!("../../../shared/pages/init-fixed-html.html");
 
 pub(super) const SETUP_HTML: &str = include_str!("../../../shared/pages/setup-html.html");

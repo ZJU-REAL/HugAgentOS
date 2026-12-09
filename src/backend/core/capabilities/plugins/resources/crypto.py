@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 def cipher():
     secret = next((os.getenv(name, "").strip() for name in (
-        "PLUGIN_RESOURCE_SECRET_KEY", "EMAIL_SECRET_KEY", "ADMIN_TOKEN"
+        "PLUGIN_RESOURCE_SECRET_KEY", "EMAIL_SECRET_KEY"
     ) if os.getenv(name, "").strip()), "")
     if not secret:
         from core.config.local_mode import local_mode_enabled

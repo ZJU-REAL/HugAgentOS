@@ -1,3 +1,3 @@
-export function SpacePermissions(_props: {open: boolean; teamId: string; onClose: () => void}) {
+export function SpacePermissions(_props: { teamId: string }) {
   return null;
 }

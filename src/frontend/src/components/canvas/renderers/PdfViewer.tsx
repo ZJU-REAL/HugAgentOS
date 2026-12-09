@@ -3,17 +3,18 @@ import type { TextContent } from 'pdfjs-dist/types/src/display/api';
 import { t } from '../../../i18n';
 import { useCanvasZoomTarget } from '../canvasZoom';
 import {
-  scrollIntoPane, useRegisterCanvasDocument,
+  scrollIntoPane, useRegisterCanvasDocument, useReportCanvasPages,
   type CanvasDocument, type FindHit, type OutlineNode,
 } from '../canvasDocument';
-import { findOffsets, findTextRanges, MAX_FIND_HITS } from '../find/textSearch';
+import { PdfThumbnails } from './PdfThumbnails';
+import { findOffsets, findTextMatches, lineAt, MAX_FIND_HITS } from '../find/textSearch';
 import { openPdfDocument, type PdfDocument, type PdfJsModule } from './pdfjs';
+import { ViewerLoading } from '../../file/viewer';
+import { useCanvasPane } from '../useCanvasPane';
 import { previewErrorMessage } from './previewError';
 import './PdfViewer.css';
 
 const CSS_UNITS = 96 / 72;
-const PAGE_GAP = 12;
-const PAD = 16;
 // Keep one page's backing store well below browser canvas limits.
 const MAX_CANVAS_PIXELS = 16_777_216;
 
@@ -60,7 +61,7 @@ class PdfSession {
     let entry = this.strings.get(index);
     if (!entry) {
       entry = this.textContent(index)
-        .then((content) => content.items.map((item) => ('str' in item ? item.str : '')).join(''))
+        .then((content) => content.items.map((item) => ('str' in item ? item.str + (item.hasEOL ? '\n' : '') : '')).join(''))
         .catch(() => { this.strings.delete(index); return ''; });
       this.strings.set(index, entry);
     }
@@ -83,7 +84,7 @@ class PdfSession {
     const key = `${index}\u0000${query}`;
     let ranges = this.rangeCache.get(key);
     if (!ranges) {
-      ranges = findTextRanges(layer, query);
+      ranges = findTextMatches(layer, query).map((match) => match.range);
       this.rangeCache.set(key, ranges);
     }
     return ranges;
@@ -104,9 +105,10 @@ class PdfSession {
       const texts = await Promise.all(pages.map((index) => this.pageText(index)));
       const hits: FindHit[] = [];
       for (const index of pages) {
-        const count = findOffsets(texts[index], query, MAX_FIND_HITS - hits.length).length;
-        for (let k = 0; k < count; k += 1) {
+        findOffsets(texts[index], query, MAX_FIND_HITS - hits.length).forEach((offset, k) => {
           hits.push({
+            text: lineAt(texts[index], offset),
+            page: index + 1,
             range: () => this.layerRanges(index, query)[k] ?? null,
             reveal: async () => {
               if (!this.layers.has(index)) this.scrollToPage(index);
@@ -115,7 +117,7 @@ class PdfSession {
               if (range) scrollIntoPane(range);
             },
           });
-        }
+        });
         if (hits.length >= MAX_FIND_HITS) break;
       }
       return hits;
@@ -244,12 +246,16 @@ function PdfPageView({ session, index, size, scale, active }: {
 
 export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (message: string) => void }) {
   const { tabId, zoom, reportFitScale } = useCanvasZoomTarget();
+  const fullscreen = useCanvasPane((state) => state.isFullscreen) && !!tabId;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [session, setSession] = useState<PdfSession | null>(null);
   const [sizes, setSizes] = useState<PageSize[]>([]);
   const [avail, setAvail] = useState(0);
   const [visible, setVisible] = useState<ReadonlySet<number>>(new Set());
   const [current, setCurrent] = useState(1);
+  // Slides and other landscape pages read as a deck: in fullscreen the pages list beside them.
+  const deck = fullscreen && sizes.length > 1 && sizes[0].width > sizes[0].height;
+  const pad = deck ? 24 : 0;
   const anchor = useRef({ page: 0, ratio: 0 });
   const scrollToPage = useRef<(index: number, offsetY?: number) => void>(() => {});
   const locate = useRef<(index: number, offsetY: number) => number | null>(() => null);
@@ -268,7 +274,7 @@ export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (messa
         (index, offsetY) => scrollToPage.current(index, offsetY),
         (index, offsetY) => locate.current(index, offsetY)));
     }).catch((error: unknown) => {
-      if (!cancelled) onError(previewErrorMessage(error, t('PDF 预览失败')));
+      if (!cancelled) onError(previewErrorMessage(error, t('PDF 文件已损坏，无法显示')));
     });
     return () => {
       cancelled = true;
@@ -279,10 +285,10 @@ export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (messa
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const observer = new ResizeObserver(() => setAvail(scroller.clientWidth - PAD * 2));
+    const observer = new ResizeObserver(() => setAvail(scroller.clientWidth - pad * 2));
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, []);
+  }, [pad]);
 
   const ready = avail > 0;
   // The header shows 'fit' as a real percentage; 100% is CSS_UNITS per PDF point.
@@ -343,10 +349,10 @@ export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (messa
   const onScroll = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const top = pageAt(scroller.scrollTop + PAD);
+    const top = pageAt(scroller.scrollTop + pad);
     anchor.current = { page: top.index, ratio: top.ratio };
     setCurrent(pageAt(scroller.scrollTop + scroller.clientHeight / 3).index + 1);
-  }, [pageAt]);
+  }, [pad, pageAt]);
 
   // Keep the reading position when zoom or pane width rescales the pages.
   const scaleKey = sizes.map(scaleOf).join(',');
@@ -354,8 +360,8 @@ export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (messa
     const scroller = scrollerRef.current;
     const page = scroller?.querySelectorAll<HTMLElement>('.jx-pdfPage')[anchor.current.page];
     if (!scroller || !page) return;
-    scroller.scrollTop = page.offsetTop - PAD + anchor.current.ratio * page.offsetHeight;
-  }, [scaleKey]);
+    scroller.scrollTop = page.offsetTop - pad + anchor.current.ratio * page.offsetHeight;
+  }, [pad, scaleKey]);
 
   useEffect(() => {
     scrollToPage.current = (index, offsetY = 0) => {
@@ -363,33 +369,38 @@ export function PdfViewer({ data, onError }: { data: Uint8Array; onError: (messa
       const page = scroller?.querySelectorAll<HTMLElement>('.jx-pdfPage')[index];
       if (!scroller || !page) return;
       const size = sizes[index];
-      scroller.scrollTop = page.offsetTop - PAD + (size ? offsetY * scaleOf(size) : 0);
+      scroller.scrollTop = page.offsetTop - pad + (size ? offsetY * scaleOf(size) : 0);
     };
     locate.current = (index, offsetY) => {
       const page = scrollerRef.current?.querySelectorAll<HTMLElement>('.jx-pdfPage')[index];
       const size = sizes[index];
       return page && size ? page.getBoundingClientRect().top + offsetY * scaleOf(size) : null;
     };
-  }, [scaleOf, sizes]);
+  }, [pad, scaleOf, sizes]);
 
   const canvasDoc = useMemo<CanvasDocument | null>(() => (session
     ? { find: session.find, outline: () => session.outline() }
     : null), [session]);
   useRegisterCanvasDocument(tabId, canvasDoc);
 
+  const goToPage = useCallback((page: number) => scrollToPage.current(page - 1), []);
+  useReportCanvasPages(tabId, current, sizes.length, goToPage);
+
   return (
-    <div className="jx-pdfViewer">
+    <div className={`jx-pdfViewer${deck ? ' is-deck' : ''}`}>
+      {deck && session && <PdfThumbnails doc={session.doc} size={sizes[0]} current={current} total={sizes.length} onOpen={goToPage} />}
       <div ref={scrollerRef} className="jx-pdfViewer-scroll" data-canvas-scroller onScroll={onScroll}>
-        {!session && <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{t('正在加载 PDF…')}</span></div>}
+        {!session && <ViewerLoading />}
         {session && ready && (
-          <div className="jx-pdfViewer-pages jx-canvas-fadeIn" style={{ gap: PAGE_GAP, padding: PAD }}>
+          <div className="jx-pdfViewer-pages jx-canvas-fadeIn" style={{ gap: deck ? 20 : 1, padding: pad }}>
             {sizes.map((size, index) => (
               <PdfPageView key={index} session={session} index={index} size={size} scale={scaleOf(size)} active={visible.has(index)} />
             ))}
           </div>
         )}
       </div>
-      {session && sizes.length > 0 && (
+      {/* Outside the canvas there is no dock to show the page in. */}
+      {!tabId && sizes.length > 0 && (
         <div className="jx-pdfViewer-pageIndicator" aria-label={t('第 {page} 页，共 {total} 页', { page: current, total: sizes.length })}>
           {current} / {sizes.length}
         </div>

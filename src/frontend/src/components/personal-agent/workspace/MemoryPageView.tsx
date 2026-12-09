@@ -1,48 +1,43 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Alert, Button, Input, Popover, Tag, message } from 'antd';
-import { EditOutlined, HistoryOutlined, ReloadOutlined } from '@ant-design/icons';
-import { personalApi, errorText, type MemoryLintFinding, type WorkspaceFile } from '../api';
-import { LoadError, SkeletonLines } from '../../common/LoadState';
+import { Button, Dropdown, Tooltip, message } from 'antd';
+import { ArrowLeft, ChevronDown, ChevronUp, History, LoaderCircle, RotateCw } from 'lucide-react';
+import { SkeletonLines } from '../../common/LoadState';
+import { AskCard, Blank, IconButton } from '../../ui';
+import { personalApi, errorText, type MemoryLintFinding, type MemoryPage, type WorkspaceFile } from '../api';
+import { when } from '../shared/when';
 import { t } from '../../../i18n';
+import { LineEditor } from './LineEditor';
+import type { ChangeFilter } from './MemoryChanges';
 import { blocks, inline, isConflict, lintFindings, parsePage, type Block, type Inline } from './memoryText';
-import { typeLabel } from './memoryLabels';
+import { pageTitle, typeLabel } from './memoryLabels';
 
 const SOURCE_KINDS: Record<string, string> = { conv: '对话', chan: '渠道会话', task: '后台任务' };
 
-interface InlineHandlers {
-  known: Set<string>;
-  onOpen: (slug: string) => void;
-  onSource?: (id: string) => void;
+interface Handlers { pages: MemoryPage[]; agentName: string; onOpen: (path: string) => void; onSource: (id: string) => void }
+type Source = Extract<Inline, { kind: 'source' }>;
+
+/** Where a fact came from: grey at the end of its line, with what can be looked up behind it. */
+function SourceLink({ source, onSource }: { source: Source; onSource: (id: string) => void }) {
+  const kind = source.sourceKind ? t(SOURCE_KINDS[source.sourceKind]) : source.id;
+  return <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: [
+    { key: 'id', type: 'group', label: t('{id}，截至 {date}', { id: source.id, date: source.asOf }) },
+    { key: 'changes', icon: <History />, label: t('该来源的修改'), onClick: () => onSource(source.id) }] }}>
+    <button type="button" className="pa-mem-source" aria-label={t('来源 {id}', { id: source.id })}>{kind} {source.asOf.slice(5)}</button>
+  </Dropdown>;
 }
 
-function SourceChip({ id, kind, asOf, onSource }: { id: string; kind: string | null; asOf: string; onSource?: (id: string) => void }) {
-  const content = <div className="pa-mem-source">
-    <dl>
-      <dt>{t('来源')}</dt><dd><code>{id}</code></dd>
-      <dt>{t('类型')}</dt><dd>{kind ? t(SOURCE_KINDS[kind]) + ' · ' + kind : t('未知')}</dd>
-      <dt>{t('截至')}</dt><dd>{asOf}</dd>
-    </dl>
-    {onSource && <Button size="small" type="link" icon={<HistoryOutlined />} onClick={() => onSource(id)}>{t('查看这个来源写入的修改')}</Button>}
-  </div>;
-  return <Popover trigger="click" content={content}>
-    <button type="button" className={'pa-mem-chip pa-mem-chip--' + (kind || 'other')} aria-label={t('来源 {id}', { id })}>
-      {kind ? t(SOURCE_KINDS[kind]) : id} · {asOf}
-    </button>
-  </Popover>;
-}
-
-/** One line of page text with its marks: source chips, links, superseded values, observations. */
-function InlineText({ text, handlers }: { text: string; handlers: InlineHandlers }) {
-  return <>{inline(text).map((part: Inline, index) => {
+/** One line of page text: links, superseded values and the agent's own judgements. Sources are shown apart. */
+function InlineText({ text, handlers }: { text: string; handlers: Handlers }) {
+  return <>{inline(text).map((part, index) => {
     switch (part.kind) {
-      case 'source': return <SourceChip key={index} id={part.id} kind={part.sourceKind} asOf={part.asOf} onSource={handlers.onSource} />;
-      case 'link': return handlers.known.has(part.slug)
-        ? <button key={index} type="button" className="pa-mem-link" onClick={() => handlers.onOpen(part.slug)}>{part.slug}</button>
-        : <span key={index} className="pa-mem-link pa-mem-link--missing" title={t('还没有这个页面')}>{part.slug}</span>;
-      case 'superseded': return <span key={index} className="pa-mem-superseded" title={t('{date} 之前是这个值', { date: part.until })}>
-        <span className="pa-mem-supersededLabel">{t('曾经是')}</span> <s>{part.value}</s> <span className="pa-mem-supersededLabel">{t('至 {date}', { date: part.until })}</span>
-      </span>;
-      case 'observation': return <Tag key={index} variant="filled" className="pa-mem-observation">{t('agent 观察')}</Tag>;
+      case 'source': return null;
+      case 'link': {
+        const page = handlers.pages.find(item => item.name === part.slug);
+        return page ? <Tooltip key={index} title={page.description || undefined}><button type="button" className="pa-mem-link" onClick={() => handlers.onOpen(page.path)}>{pageTitle(page)}</button></Tooltip>
+          : <Tooltip key={index} title={t('页面不存在')}><span className="pa-mem-missing" tabIndex={0}>{part.slug}</span></Tooltip>;
+      }
+      case 'superseded': return <Tooltip key={index} title={t('{date} 之前是这个值', { date: part.until })}><s>{part.value}</s></Tooltip>;
+      case 'observation': return <span key={index}>{t('（{name} 的判断）', { name: handlers.agentName })}</span>;
       case 'strong': return <strong key={index}>{part.text}</strong>;
       case 'code': return <code key={index}>{part.text}</code>;
       default: return <span key={index}>{part.text}</span>;
@@ -50,129 +45,104 @@ function InlineText({ text, handlers }: { text: string; handlers: InlineHandlers
   })}</>;
 }
 
-function BlockView({ block, handlers }: { block: Block; handlers: InlineHandlers }): ReactNode {
-  if (block.kind === 'heading') {
-    return block.level <= 2 ? <h3 className="pa-mem-h">{block.text}</h3> : <h4 className="pa-mem-h pa-mem-h--minor">{block.text}</h4>;
-  }
-  if (block.kind === 'stub') {
-    return <Alert type="info" showIcon title={<span>{t('这个页面已合并到')} <InlineText text={'[[' + block.target + ']]'} handlers={handlers} /></span>} />;
-  }
-  if (block.kind === 'fact') {
-    const body = block.conflict ? block.text.slice('CONFLICT:'.length).trim() : block.text;
-    return <li className={'pa-mem-fact' + (block.conflict ? ' pa-mem-fact--conflict' : '') + (block.depth ? ' pa-mem-fact--d' + block.depth : '')}>
-      {block.conflict && <Tag variant="filled" color="warning" className="pa-mem-conflictTag">{t('冲突')}</Tag>}
-      <InlineText text={body} handlers={handlers} />
-    </li>;
-  }
-  return <p className="pa-mem-p"><InlineText text={block.text} handlers={handlers} /></p>;
-}
-
-/** Page body: consecutive facts share one list. */
-export function PageBody({ text, handlers }: { text: string; handlers: InlineHandlers }) {
-  const items = blocks(text);
-  const groups: (Block | Block[])[] = [];
-  for (const block of items) {
-    const last = groups[groups.length - 1];
-    if (block.kind === 'fact' && Array.isArray(last)) last.push(block);
-    else groups.push(block.kind === 'fact' ? [block] : block);
-  }
-  return <div className="pa-mem-body">{groups.map((group, index) => Array.isArray(group)
-    ? <ul key={index} className="pa-mem-facts">{group.map((block, i) => <BlockView key={i} block={block} handlers={handlers} />)}</ul>
-    : <BlockView key={index} block={group} handlers={handlers} />)}</div>;
-}
-
-export function FindingList({ findings }: { findings: MemoryLintFinding[] }) {
-  return <ul className="pa-mem-findings">{findings.map((f, index) => <li key={index}>
-    <Tag variant="filled" color={f.level === 'block' ? 'error' : 'warning'}>{f.level === 'block' ? t('必须修改') : t('提醒')}</Tag>
-    <span>{f.detail}</span>
-  </li>)}</ul>;
+function BlockView({ block, handlers, onEdit }: { block: Block; handlers: Handlers; onEdit?: () => void }): ReactNode {
+  if (block.kind === 'heading') return <h2>{block.text}</h2>;
+  if (block.kind === 'stub') return <p className="pa-note">{t('已合并到')}<InlineText text={'[[' + block.target + ']]'} handlers={handlers} /></p>;
+  const sources = inline(block.text).filter((part): part is Source => part.kind === 'source');
+  const from = sources.length > 0 && <span className="pa-mem-sources">{sources.map((source, index) => <SourceLink key={index} source={source} onSource={handlers.onSource} />)}</span>;
+  if (block.kind === 'fact' && block.conflict) return <AskCard title={<InlineText text={block.text.slice('CONFLICT:'.length).trim()} handlers={handlers} />}
+    actions={<>{onEdit && <Button onClick={onEdit}>{t('修改')}</Button>}{from}</>} />;
+  return <div className={'pa-mem-fact' + (block.kind === 'fact' && block.depth ? ' is-nested' : '')}><span><InlineText text={block.text} handlers={handlers} /></span>{from}</div>;
 }
 
 interface MemoryPageViewProps {
   path: string;
-  known: Set<string>;
-  pending?: boolean;
+  page?: MemoryPage;
+  pages: MemoryPage[];
   busy?: boolean;
-  onOpen: (slug: string) => void;
-  onSource: (id: string) => void;
-  onHistory: (path: string) => void;
+  agentName: string;
+  onOpen: (path: string | null) => void;
+  onChanges: (filter: ChangeFilter) => void;
   onDirty: (dirty: boolean) => void;
+  leaving: boolean;
+  onLeave: (go: boolean) => void;
   onSaved: () => void;
 }
 
-/** A wiki page rendered for reading, with a raw editor that saves through the workspace file API. */
-export function MemoryPageView({ path, known, pending, busy, onOpen, onSource, onHistory, onDirty, onSaved }: MemoryPageViewProps) {
-  const [file, setFile] = useState<WorkspaceFile | null>(null);
+/** A memory page, read as prose and edited as its source text. */
+export function MemoryPageView({ path, page, pages, busy, agentName, onOpen, onChanges, onDirty, leaving, onLeave, onSaved }: MemoryPageViewProps) {
+  const [file, setFile] = useState<WorkspaceFile>();
   const [error, setError] = useState('');
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<{ text: string; findings: MemoryLintFinding[]; conflict: boolean } | null>(null);
+  const [problems, setProblems] = useState<MemoryLintFinding[]>([]);
+  const [at, setAt] = useState(0);
+  const [conflict, setConflict] = useState(false);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try { const next = await personalApi.workspaceFile(path, signal); if (!signal?.aborted) { setFile(next); setError(''); } }
     catch (exc) { if (!signal?.aborted) setError(errorText(exc)); }
   }, [path]);
+  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
+  useEffect(() => { onDirty(draft !== undefined && draft !== (file?.content ?? '')); }, [draft, file, onDirty]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  useEffect(() => { onDirty(draft !== null && draft !== (file?.content ?? '')); }, [draft, file, onDirty]);
-
-  const save = async () => {
-    if (!file || draft === null) return;
-    setSaving(true); setSaveError(null);
+  async function save(etag = file?.etag) {
+    if (!file || draft === undefined) return false;
+    setSaving(true); setProblems([]); setConflict(false);
     try {
-      setFile(await personalApi.saveWorkspaceFile(file.path, draft, file.etag));
-      setDraft(null);
-      message.success(t('已保存，修改记录里可以撤销'));
-      onSaved();
+      setFile(await personalApi.saveWorkspaceFile(file.path, draft, etag));
+      setDraft(undefined); onDirty(false); onSaved();
+      message.success(t('已保存，可在修改记录中撤销'));
+      return true;
     } catch (exc) {
-      setSaveError({ text: errorText(exc), findings: lintFindings(exc), conflict: isConflict(exc) });
+      const findings = lintFindings(exc);
+      setAt(0);
+      setProblems(findings.length ? findings : [{ level: 'block', rule: '', path, detail: errorText(exc) }]);
+      setConflict(isConflict(exc) && !busy);
+      return false;
     } finally { setSaving(false); }
-  };
+  }
+  /** Keep the owner's text: it goes over the version that came in between. */
+  async function overwrite() {
+    try { const latest = await personalApi.workspaceFile(path); setFile(latest); await save(latest.etag); } catch (exc) { message.error(errorText(exc)); }
+  }
+  const stop = () => { setDraft(undefined); setProblems([]); setConflict(false); };
 
-  if (error) return <LoadError title={t('页面加载失败')} reason={error} onRetry={() => void load()} />;
-  if (!file) return <SkeletonLines rows={8} />;
-  const parsed = parsePage(file.content ?? '');
-  const handlers = { known, onOpen, onSource };
-  const meta = parsed.meta;
+  if (error) return <Blank error title={error} action={<Button size="small" onClick={() => void load()}>{t('重新加载')}</Button>} />;
+  if (!file) return <div className="pa-doc"><SkeletonLines rows={8} /></div>;
+  const { meta, body } = parsePage(file.content ?? '');
+  const title = page ? pageTitle(page) : meta.aliases[0] || meta.name || path.split('/').pop()!;
+  const names = meta.aliases.filter(alias => alias !== title);
+  const edit = file.editable ? () => { setDraft(file.content ?? ''); setProblems([]); } : undefined;
+  const handlers: Handlers = { pages, agentName, onOpen, onSource: id => onChanges({ source_id: id }) };
+  const about = [names.length ? t('别名：{names}', { names: names.map(alias => '“' + alias + '”').join('、') }) : '', meta.type && typeLabel(meta.type), meta.status === 'archived' ? t('已归档') : ''].filter(Boolean).join(t('，'));
 
-  return <article className="pa-mem-page" aria-label={meta.name || path}>
-    <header className="pa-mem-pageHead">
-      <div className="pa-mem-pageTitle">
-        <h2>{meta.name || path.split('/').pop()}</h2>
-        <span className="pa-mem-pageTags">
-          {meta.type && <Tag variant="filled">{typeLabel(meta.type)}</Tag>}
-          {meta.status === 'archived' && <Tag variant="filled">{t('已归档')}</Tag>}
-          {pending && <Tag variant="filled" color="processing">{t('待整理')}</Tag>}
-        </span>
-      </div>
-      <span className="pa-mem-pageActions">
-        <Button size="small" type="text" icon={<HistoryOutlined />} onClick={() => onHistory(file.path)}>{t('修改记录')}</Button>
-        <Button size="small" type="text" icon={<ReloadOutlined />} aria-label={t('刷新')} onClick={() => void load()} />
-        {file.editable && draft === null && <Button size="small" icon={<EditOutlined />} onClick={() => { setDraft(file.content ?? ''); setSaveError(null); }}>{t('编辑原文')}</Button>}
-      </span>
-    </header>
-    {meta.description && <p className="pa-mem-desc">{meta.description}</p>}
-    {(meta.aliases.length > 0 || meta.updated) && <p className="pa-mem-meta">
-      {meta.aliases.length > 0 && <span>{t('别名：{names}', { names: meta.aliases.join('、') })}</span>}
-      {meta.updated && <span>{t('更新于 {date}', { date: meta.updated })}</span>}
-    </p>}
-
-    {draft !== null ? <div className="pa-mem-editor">
-      {busy && <Alert type="warning" showIcon title={t('Dreaming 正在整理记忆，现在保存会被拒绝；可以先改着，等它结束再保存。')} />}
-      {saveError && <Alert type={saveError.conflict ? 'warning' : 'error'} showIcon title={saveError.text}
-        description={saveError.findings.length ? <FindingList findings={saveError.findings} /> : undefined} />}
-      <Input.TextArea className="pa-mem-textarea" aria-label={t('页面原文')} value={draft} spellCheck={false}
-        autoSize={{ minRows: 14, maxRows: 32 }} onChange={(event) => setDraft(event.target.value)} />
-      <div className="pa-mem-editorActions">
-        <span className="pa-mem-hint">{t('每条事实写在 ## 小节下的 “- ” 行里，并带 [src: … | as-of: YYYY-MM-DD]。')}</span>
-        <Button size="small" type="text" onClick={() => { setDraft(null); setSaveError(null); }}>{t('取消')}</Button>
+  return <article className="pa-view" aria-label={title}>
+    <div className="pa-scroll">
+      {draft !== undefined ? <LineEditor autoFocus label={t('页面原文')} value={draft} onChange={setDraft} />
+        : <div className="pa-doc">
+          <header><IconButton className="pa-back" label={t('返回')} icon={<ArrowLeft />} onClick={() => onOpen(null)} /><h1>{title}</h1>{about && <small>{about}</small>}</header>
+          {blocks(body).map((block, index) => <BlockView key={index} block={block} handlers={handlers} onEdit={edit} />)}
+        </div>}
+    </div>
+    {leaving ? <AskCard className="pa-view-ask" title={t('保存“{name}”的修改？', { name: title })} actions={<>
+      <Button type="primary" loading={saving} onClick={() => void save().then(ok => { if (ok) onLeave(true); else onLeave(false); })}>{t('保存')}</Button>
+      <Button disabled={saving} onClick={() => onLeave(true)}>{t('不保存')}</Button><Button type="text" disabled={saving} onClick={() => onLeave(false)}>{t('继续编辑')}</Button></>} />
+      : conflict ? <AskCard className="pa-view-ask" title={t('{name} 刚刚修改了此页面', { name: agentName })} actions={<>
+        <Button type="primary" onClick={() => { stop(); void load(); }}>{t('查看新版本')}</Button><Button loading={saving} onClick={() => void overwrite()}>{t('保留我的修改')}</Button></>} />
+      : <div className="pa-bar" role="status">{draft === undefined ? <>
+        {(meta.updated || file.modified) && <span>{t('{time} 更新', { time: when(file.modified, true) })}</span>}
+        <Button type="text" size="small" onClick={() => onChanges({ path: file.path })}>{t('修改记录')}</Button>
+        <IconButton label={t('刷新')} icon={<RotateCw />} onClick={() => void load()} />
+        {edit && <Button size="small" onClick={edit}>{t('编辑')}</Button>}
+      </> : <>
+        {problems.length > 0 ? <><span className="pa-error" role="alert">{problems[at].detail}</span>
+          {problems.length > 1 && <><IconButton label={t('上一条')} icon={<ChevronUp />} disabled={at === 0} onClick={() => setAt(at - 1)} /><span>{t('{current} / {total}', { current: at + 1, total: problems.length })}</span>
+            <IconButton label={t('下一条')} icon={<ChevronDown />} disabled={at === problems.length - 1} onClick={() => setAt(at + 1)} /></>}</>
+          : busy ? <span><LoaderCircle className="pa-spin" />{t('整理结束后才能保存')}</span>
+          : <Tooltip title={t('每条事实写在 ## 小节下的 “- ” 行里，并带 [src: … | as-of: YYYY-MM-DD]。')}><span tabIndex={0}>{t('格式说明')}</span></Tooltip>}
+        <Button type="text" size="small" disabled={saving} onClick={stop}>{t('取消')}</Button>
         <Button size="small" type="primary" loading={saving} onClick={() => void save()}>{t('保存')}</Button>
-      </div>
-    </div> : <PageBody text={parsed.body} handlers={handlers} />}
+      </>}</div>}
   </article>;
 }

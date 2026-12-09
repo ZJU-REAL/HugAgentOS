@@ -1,7 +1,6 @@
 import { invalidateWorkbenchDirectory } from '../workbench/invalidation';
 import { create } from 'zustand';
 import type {ValidationIssue} from '@hugagent/workbench-protocol';
-import {validatePluginContributions} from '../workbench/pluginContributions';
 
 import { listPluginUiContributions, pluginWebAssetUrl } from '../api';
 import type {
@@ -121,7 +120,10 @@ export const usePluginUiStore = create<PluginUiState>((set, get) => ({
     set({ loading: true });
     try {
       const diagnostics: ValidationIssue[] = [];
-      const items = (await listPluginUiContributions()).flatMap((raw, index) => {
+      // The protocol validator bundles its JSON-schema engine (about 140 KB): load it with the contributions, not at boot.
+      const [raws, { validatePluginContributions }] = await Promise.all([
+        listPluginUiContributions(), import('../workbench/pluginContributions')]);
+      const items = raws.flatMap((raw, index) => {
         const {item, errors} = validatePluginContributions(raw);
         diagnostics.push(...errors.map(error => ({...error, path: "/items/" + index + error.path})));
         return item ? [resolveIcons(item)] : [];

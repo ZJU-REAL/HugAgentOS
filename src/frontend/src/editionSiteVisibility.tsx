@@ -33,8 +33,8 @@ export function editionSiteUpdateFields(
 
 export function getSiteVisibilityOptions(): Array<{ value: SiteVisibility; label: string }> {
   return [
-    { value: 'public', label: t('公开 — 任何人凭链接访问') },
-    { value: 'private', label: t('私密 — 仅自己登录后可见') },
+    { value: 'public', label: t('任何人') },
+    { value: 'private', label: t('仅自己') },
   ];
 }
 
@@ -42,12 +42,6 @@ export function getSiteVisibilityTag(visibility: SiteVisibility): { color?: stri
   return visibility === 'public'
     ? { color: 'blue', label: t('公开') }
     : { label: t('私密') };
-}
-
-export function EditionSiteVisibilityTag(
-  _props: { visibility: SiteVisibility },
-): ReactElement | null {
-  return null;
 }
 
 export function EditionSiteVisibilityFields(

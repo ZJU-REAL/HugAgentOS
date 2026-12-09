@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import {apiRequest} from '../api';
 import {t} from '../i18n';
-import {externalErrorMessage} from './externalApi';
+import {applicationText, externalErrorMessage} from './externalApi';
 import {reloadDirectory, useApplicationDirectory} from './catalog';
 import {ExternalEmbedFrame} from './ExternalEmbedFrame';
 import {validateEmbedLaunch, type ExternalEmbedLaunch} from './externalEmbed';
@@ -15,8 +15,8 @@ function Loading({children}: {children:string}) {
   return <HostNotice tone="loading" placement="page">{children}</HostNotice>;
 }
 
-function EmbedLaunchLoader({applicationKey, onRetry}: {
-  applicationKey:string; onRetry:() => void;
+function EmbedLaunchLoader({applicationKey, title, onRetry}: {
+  applicationKey:string; title:string; onRetry:() => void;
 }) {
   const [launch, setLaunch] = useState<ExternalEmbedLaunch | null>(null);
   const [error, setError] = useState('');
@@ -35,7 +35,7 @@ function EmbedLaunchLoader({applicationKey, onRetry}: {
   }, [applicationKey]);
   if (error) return <Failure message={t(error)} onRetry={onRetry}/>;
   if (!launch) return <Loading>{t('正在加载外部页面…')}</Loading>;
-  return <ExternalEmbedFrame launch={launch} onRetry={onRetry}/>;
+  return <ExternalEmbedFrame launch={launch} title={title} onRetry={onRetry}/>;
 }
 
 /** Optional standalone host; the generic route may pass its own validated launch
@@ -50,5 +50,5 @@ export function EmbeddedExternalApplication({applicationKey}: {applicationKey:st
   if (catalog.loading && !item) return <Loading>{t('正在加载应用目录…')}</Loading>;
   if (!item?.availability.available) return <Failure message={t('应用不存在或你没有访问权限')}/>;
   return <EmbedLaunchLoader key={JSON.stringify([catalog.userId, applicationKey, item.revision, retry])}
-    applicationKey={applicationKey} onRetry={again}/>;
+    applicationKey={applicationKey} title={applicationText(item.declaration.title)} onRetry={again}/>;
 }

@@ -1,0 +1,10 @@
+/* 改动对照：删掉的划线灰字，新的灰底 */
+.jx-textChanges{box-sizing:border-box;min-height:100%;}
+.jx-textChanges.is-code{padding:16px 24px;font-family:var(--font-family-mono);font-size:13px;line-height:22px;}
+.jx-textChanges pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;}
+.jx-textChange{position:relative;margin:6px 0;}
+.jx-textChange-before{color:var(--color-text-tertiary);text-decoration:line-through;}
+.jx-textChange-before *{color:inherit !important;}
+.jx-textChange-after{margin:0 -8px;padding:2px 8px;border-radius:6px;background:var(--color-fill-hover);}
+.jx-textChange.is-current .jx-textChange-after{background:var(--color-fill);}
+.jx-textChange>.ant-btn{position:absolute;right:0;bottom:2px;}

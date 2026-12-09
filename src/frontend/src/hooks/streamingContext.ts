@@ -16,6 +16,8 @@ export interface SendTarget {
   directMessage?: string;
   /** Replay a captured invocation (queued turn) instead of the draft's chips. */
   invocationOverride?: ChatInvocationContext;
+  /** Send a question that never left again, with what it carried; the draft stays untouched. */
+  retryOf?: ChatMessage;
 }
 
 export interface StreamingContext {

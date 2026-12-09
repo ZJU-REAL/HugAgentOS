@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = resolve('node_modules/.tmp/canvas-split-browser');
 await mkdir(output, { recursive: true });
-await build({ plugins:[{name:'asset-url',setup(build){build.onResolve({filter:new RegExp('[?]url$')},args=>({path:args.path,namespace:'asset-url'}));build.onLoad({filter:/.*/,namespace:'asset-url'},()=>({contents:'export default "/mock-worklet.js"',loader:'js'}));}}], stdin: { contents: `
+await build({ plugins:[browserFixturePlugin], stdin: { contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { InputArea } from './src/components/chat/InputArea';
@@ -63,7 +64,7 @@ try {
  });
  await page.goto('https://layout.test/');
  await page.evaluate(()=>window.canvasStore.getState().openSidebar());
- await page.getByRole('heading',{name:'工具',exact:true}).waitFor();
+ await page.getByRole('button',{name:'上传文件',exact:true}).waitFor();
  await page.getByRole('tab',{name:/新标签页/}).waitFor();
  await page.getByRole('button',{name:'全屏',exact:true}).click();
  await page.waitForFunction(()=>{
@@ -89,13 +90,13 @@ try {
  await page.waitForFunction(()=>!window.canvasStore.getState().tabs.find(t=>t.artifact?.file_id==='c').dirty);
  assert.deepEqual(saves,['c']);
  assert.equal(await editor(right).inputValue(),'right unsaved','saving the left pane must preserve right draft');
- await left.getByRole('tab',{name:/b.txt/}).click();
+ await left.getByRole('tab',{name:/^b/}).click();
  await editor(left).waitFor();
  assert.equal(await editor(left).inputValue(),'Content b');
  assert.equal(await editor(right).inputValue(),'right unsaved','switching left must not remount right');
  await right.getByRole('button',{name:'合并分屏',exact:true}).click();
  await page.getByRole('dialog').waitFor();
- await page.getByRole('button',{name:/取.*消/}).click();
+ await page.getByRole('button',{name:'取消',exact:true}).click();
  await page.getByRole('dialog').waitFor({state:'hidden'});
  assert.equal(await editor(right).inputValue(),'right unsaved');
  // The keyboard separator changes actual geometry, not just a CSS marker.
@@ -114,7 +115,7 @@ try {
  await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'全屏',exact:true}).waitFor();
  await right.getByRole('button',{name:'新建标签页',exact:true}).click();
- await right.getByRole('heading',{name:'工具',exact:true}).waitFor();
+ await right.getByRole('button',{name:'上传文件',exact:true}).waitFor();
  assert.equal(await editor(left).inputValue(),'Content b');
  await page.keyboard.press('Escape');
  assert.equal(await editor(right).inputValue(),'right unsaved');
@@ -123,15 +124,15 @@ try {
  await page.screenshot({path:resolve(output,'split-dark.png'),animations:'disabled'});
  // Narrow screens retain reachable controls without page overflow.
  await page.setViewportSize({width:760,height:820});
- const controls=right.getByRole('button',{name:'收起右侧面板',exact:true});
+ const controls=right.getByRole('button',{name:'返回对话',exact:true}).last();
  await controls.click();
  await page.getByRole('dialog').waitFor();
- await page.getByRole('button',{name:/取.*消/}).click();
+ await page.getByRole('button',{name:'取消',exact:true}).click();
  await page.getByRole('dialog').waitFor({state:'hidden'});
  assert.equal(await editor(right).inputValue(),'right unsaved');
  await page.setViewportSize({width:1660,height:950});
  await right.getByRole('button',{name:'合并分屏',exact:true}).click();
- await page.getByRole('button',{name:'放弃修改',exact:true}).click();
+ await page.getByRole('button',{name:'不保存',exact:true}).click();
  await page.waitForFunction(()=>!window.canvasStore.getState().isSplit);
  assert.equal(await page.locator('.jx-canvasSplit-pane').count(),1);
  assert.ok((await page.locator('.jx-canvasSplit-pane').boundingBox()).width>600);

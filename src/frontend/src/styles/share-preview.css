@@ -1,27 +1,19 @@
-/* 分享预览页（访客门面）入场编排 —— 复用 motion.css 的 jx-kf-fadeInUp 原语，
-   位移量用 --fadeInUp-distance 调（卡片 14px、头部/消息 10px） */
-
-/* 卡片整体上浮入场 */
-.jx-shareCard {
-  --fadeInUp-distance: 14px;
-  animation: jx-kf-fadeInUp .35s cubic-bezier(.22, .8, .36, 1) both;
-}
-
-/* 头部三档入场：eyebrow → 标题 → meta（0/40/80ms） */
-.jx-shareEyebrow,
-.jx-shareTitle,
-.jx-shareMeta {
-  --fadeInUp-distance: 10px;
-  animation: jx-kf-fadeInUp .3s ease-out both;
-}
-.jx-shareTitle { animation-delay: 40ms; }
-.jx-shareMeta { animation-delay: 80ms; }
-
-/* 消息瀑布：JSX 写入 --stagger-i（staggerStyle 封顶 8），60ms 步长 */
-.jx-shareMessage {
-  --fadeInUp-distance: 10px;
-  animation: jx-kf-fadeInUp .3s ease-out both;
-  animation-delay: calc(var(--stagger-i, 0) * 60ms);
+/* 公开分享页：一条顶栏，下面就是对话。锁定浅色。 */
+.jx-sharedChat{box-sizing:border-box;height:100vh;overflow:auto;background:var(--color-bg-base);color:var(--color-text);}
+.jx-sharedChat>header{/* layout-ok: wraps as a whole */position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;height:56px;padding:0 20px;background:var(--color-bg-base);}
+.jx-sharedChat>header>img,.jx-sharedChat.is-expired img{width:26px;height:26px;object-fit:contain;}
+.jx-sharedChat>header>h1{min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:500;}
+.jx-sharedChat>header>span{flex:1;color:var(--color-text-tertiary);white-space:nowrap;}
+.jx-sharedChat>main{box-sizing:border-box;width:100%;max-width:784px;margin:0 auto;padding:12px 24px 40px;}
+.jx-sharedChat>footer{padding:8px 24px 20px;text-align:center;font-size:12px;color:var(--color-text-tertiary);}
+.jx-sharedChat.is-expired>main{display:flex;flex-direction:column;gap:12px;padding-top:18vh;}
+.jx-sharedChat.is-expired h1{margin:0;font-size:24px;line-height:32px;font-weight:500;}
+.jx-sharedChat.is-expired p{margin:0;color:var(--color-text-secondary);}
+@media (max-width:640px){
+  .jx-sharedChat>header{padding:0 12px;}
+  .jx-sharedChat>header>h1{flex:1;}
+  .jx-sharedChat>header>span{display:none;}
+  .jx-sharedChat>main{padding:8px 16px 32px;}
 }
 
 /* 工具调用记录：每次调用一行文字，展开看完整输入与输出（只有产物——文件——才做卡片） */
@@ -155,41 +147,10 @@
 }
 .jx-shareFileLinks a { color: var(--color-primary); }
 
-/* 骨架屏即时呈现，不参与入场编排（避免 骨架→内容 两次重播上浮） */
-.jx-shareCardSkeleton,
-.jx-shareCardSkeleton .jx-shareMeta,
-.jx-shareMessageSkeleton {
-  animation: none;
-}
-
-/* 打印：fill-mode both + delay 的元素在打印帧可能停在 opacity:0 → 印出空白，必须全部禁用 */
-@media print {
-  .jx-shareCard,
-  .jx-shareMessage,
-  .jx-shareEyebrow,
-  .jx-shareTitle,
-  .jx-shareMeta {
-    animation: none !important;
-  }
-
-  /* 分享页自身是 height:100vh + overflow-y:auto 的内部滚动容器，全局又锁了
-     html/body overflow —— 打印时浏览器按视口高度裁剪，只能印出第一页。
-     打印帧全部放开成文档流，让内容自然分页（问题5）。 */
-  html, body, #root {
-    height: auto !important;
-    overflow: visible !important;
-  }
-  .jx-sharePage {
-    height: auto !important;
-    overflow: visible !important;
-  }
-  .jx-sharePrintBtn {
-    display: none !important;
-  }
-  .jx-shareMessage {
-    break-inside: avoid;
-  }
-  .jx-shareFileLinks {
-    display: none !important;
-  }
+/* 打印时放开内部滚动，让内容自然分页 */
+@media print{
+  html,body,#root,.jx-sharedChat{height:auto!important;overflow:visible!important;}
+  .jx-sharedChat>header{position:static;}
+  .jx-sharedChat>header .ant-btn,.jx-shareFileLinks{display:none!important;}
+  .jx-sharedChat .jx-msg{break-inside:avoid;animation:none!important;}
 }

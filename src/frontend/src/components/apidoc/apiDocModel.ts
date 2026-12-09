@@ -54,12 +54,6 @@ export interface Endpoint {
   groupOrder: number;
 }
 
-export interface GroupBucket {
-  name: string;
-  order: number;
-  endpoints: Endpoint[];
-}
-
 // ===== Category rules: path prefix → group =====
 
 // Order-sensitive: the first matching rule wins, so more specific prefixes (e.g. /v1/catalog/kb)
@@ -107,13 +101,6 @@ const GROUP_ORDER: Map<string, number> = (() => {
 
 export const METHOD_OPTIONS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
-export const METHOD_COLORS: Record<HttpMethod, string> = {
-  GET: '#1890ff',
-  POST: '#52c41a',
-  PUT: '#fa8c16',
-  PATCH: '#13c2c2',
-  DELETE: '#f5222d',
-};
 
 // ===== Helpers =====
 

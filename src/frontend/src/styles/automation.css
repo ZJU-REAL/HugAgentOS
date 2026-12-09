@@ -1,4 +1,49 @@
-@import './automation/cards.css';
-@import './automation/detail.css';
-@import './automation/creation.css';
-@import './automation/overview.css';
+/* ── 定时任务：列表与执行记录 ── */
+.jx-taskPage.jx-page{gap:14px;}
+.jx-taskGroups{display:flex;flex-direction:column;gap:12px;margin:0 -12px;}
+.jx-taskPage>.jx-taskList{margin:0 -12px;}
+.jx-taskList .jx-row{gap:16px;min-height:42px;}
+.jx-taskList--runs .jx-row{gap:14px;min-height:38px;}
+.jx-taskList--runs{--row-title:136px;}
+.jx-taskList--runs .jx-rowIcon{width:44px;color:var(--color-text-tertiary);}
+.jx-taskList-unread{color:var(--color-text);}
+.jx-taskList-unread::before{display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:var(--color-primary);vertical-align:middle;content:'';}
+.jx-taskGroups-ended.ant-btn{margin-left:2px;color:var(--color-text-tertiary);}
+.jx-taskGroups-ended svg.lucide{width:14px;height:14px;}
+.jx-taskGroups-ended.is-open svg{transform:rotate(90deg);}
+@container page (max-width:620px){
+  .jx-list--stack.jx-taskList--runs .jx-row{grid-template-columns:44px minmax(0,1fr) auto;}
+  .jx-list--stack.jx-taskList--runs .jx-rowDetail{grid-column:2;}
+}
+
+/* ── 新建任务 ── */
+.jx-taskCreate.jx-page{--page-max:728px;min-height:100%;}
+.jx-taskCreate .jx-rowIcon{width:92px;color:var(--color-text-tertiary);}
+.jx-schedule{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.jx-taskMore{display:flex;flex-direction:column;width:min(300px,calc(100vw - 56px));}
+.jx-taskMore>div{display:flex;align-items:center;gap:12px;min-height:36px;}
+.jx-taskMore>div>span:first-child{flex:none;width:72px;color:var(--color-text-secondary);}
+.jx-taskMore>div>:last-child:not(:first-child){min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jx-taskMore .ant-input{width:170px;}
+
+/* ── 任务结果旁边的栏，结构沿用项目资料栏 ── */
+.jx-taskRail.jx-projectRail{flex-basis:340px;}
+.jx-taskRail .jx-ask{margin:8px;}
+.jx-taskTop{/* layout-ok: short topbar actions */display:flex;align-items:center;order:-1;gap:2px;min-width:0;}
+.jx-taskTop-schedule{flex:1;min-width:0;margin:0 8px;overflow:hidden;color:var(--color-text-tertiary);text-overflow:ellipsis;white-space:nowrap;}
+.jx-taskRail-head{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 0 16px;}
+.jx-taskSettings-delete.ant-btn{align-self:flex-start;margin:8px 0 0 -8px;}
+@media (max-width:960px){.jx-taskTop{order:0;}.jx-taskTop-schedule,.jx-taskTop .ant-btn:not(.jx-iconBtn){display:none;}}
+.jx-taskHistory .jx-rowIcon{width:40px;color:var(--color-text-tertiary);}
+.jx-taskHistory .is-error{color:var(--color-error-text);}
+.jx-taskDetail{display:flex;height:100%;min-height:0;}
+.jx-taskDetail-empty{flex:1;display:grid;place-items:center;min-width:0;}
+.jx-content--moduleSurface:has(.jx-taskDetail){overflow:hidden;scrollbar-gutter:auto;}
+.jx-content--moduleSurface:has(.jx-taskDetail)>.jx-panel{height:100%;min-height:0;overflow:hidden;}
+.jx-taskSettings{display:flex;flex-direction:column;padding:8px;}
+.jx-taskSettings textarea{margin-bottom:8px;line-height:22px;}
+.jx-taskSettings-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-bottom:8px;}
+.jx-taskSettings-row{display:flex;align-items:center;gap:8px;min-height:38px;}
+.jx-taskSettings-row>span{flex:none;width:72px;color:var(--color-text-secondary);}
+.jx-taskSettings-row>div{flex:1;min-width:0;overflow-wrap:anywhere;}
+.jx-taskSettings-row .ant-input{padding-inline:0;}

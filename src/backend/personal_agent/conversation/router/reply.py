@@ -1,4 +1,4 @@
-"""The agent's reply in the conversation, written while it streams, in segments (ROUTER_DESIGN §5).
+"""The agent's reply in the conversation, written while it streams, in segments.
 
 A turn that absorbs new input (see steering.py) keeps what it wrote so far where it was and
 continues in a new row after that input, so the conversation reads A → reply → B → reply.

@@ -159,7 +159,7 @@ async def test_task_run_records_telemetry_and_watch_view(db_factory, monkeypatch
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from api.deps import require_admin
+    from api.deps import require_config
     from core.harness.hooks import HookStage, Invocation
     from personal_agent.api import watch
     from personal_agent.context import AgentContext
@@ -194,7 +194,7 @@ async def test_task_run_records_telemetry_and_watch_view(db_factory, monkeypatch
     app.include_router(watch.router, prefix="/internal/personal/watch")
     client = TestClient(app)
     assert client.get("/internal/personal/watch/health").status_code in (401, 503)
-    app.dependency_overrides[require_admin] = lambda: None
+    app.dependency_overrides[require_config] = lambda: None
     data = client.get("/internal/personal/watch/health").json()["data"]
     assert [e["name"] for e in data["health"]] == ["loop.channel"]
     assert data["failures"][0]["detail"] == "TimeoutError: im" and data["failures"][0]["count"] == 1

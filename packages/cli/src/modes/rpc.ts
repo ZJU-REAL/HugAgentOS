@@ -1,5 +1,5 @@
 /**
- * `--output rpc`: embed hugagent in another program (DESIGN.md §8.4).
+ * `--output rpc`: embed hugagent in another program.
  *   stdin  {"id","method","params"}            one command per line; methods mirror Engine
  *   stdout {"id","result"} | {"id","error"}    one reply per command
  *          {"event":{…},"request":"<id>"}      events of a running send/resume, before its reply

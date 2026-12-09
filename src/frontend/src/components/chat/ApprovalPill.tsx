@@ -1,36 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Dropdown, message } from 'antd';
-import { SafetyOutlined, ThunderboltOutlined, UnlockOutlined } from '@ant-design/icons';
+import { Button, Dropdown } from 'antd';
+import { Check, ChevronDown, Eye, FolderCog, Shield, ShieldCheck, Zap } from 'lucide-react';
 import { getToolApprovalMode, setToolApprovalMode, type ToolApprovalMode } from '../../api';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
-import { ChipChevron } from '../common/ChipChevron';
 import LocalPermissionsModal from './LocalPermissionsModal';
 
-// 图标与工具行其他入口保持同一套 antd 线性风格（单色、随文字色），不用彩色 emoji。
 const APPROVAL_META: Record<ToolApprovalMode, { icon: ReactNode; label: string; desc: string }> = {
-  ask: {
-    icon: <SafetyOutlined />,
-    label: t('逐项确认'),
-    desc: t('写文件、动本机、跑命令前都先问你一句'),
-  },
-  auto: {
-    icon: <ThunderboltOutlined />,
-    label: t('替我批准'),
-    desc: t('写入类操作直接放行，删除等危险操作仍会问你'),
-  },
-  full: {
-    icon: <UnlockOutlined />,
-    label: t('完全放开'),
-    desc: t('所有工具调用一律不再询问'),
-  },
+  ask: { icon: <Eye />, label: t('逐项确认'), desc: t('写入文件、操作本机或执行命令前均需确认') },
+  auto: { icon: <ShieldCheck />, label: t('仅确认重要操作'), desc: t('写入操作自动放行，删除等高风险操作仍需确认') },
+  full: { icon: <Zap />, label: t('全部允许'), desc: t('所有工具调用一律不再询问') },
 };
 const APPROVAL_ORDER: ToolApprovalMode[] = ['ask', 'auto', 'full'];
 
 /**
- * 工具执行权限档胶囊：紧挨工具栏「项目」选择框展示，下拉切换逐项确认 / 替我批准 / 完全放开。
- * 网页端与桌面端共用这一档（桌面端的本机策略由后端按它翻译），桌面本机模式下额外
- * 在底部提供授权目录 / 细粒度策略入口。
+ * 工具执行权限档。网页端与桌面端共用（桌面端的本机策略由后端按它翻译），
+ * 桌面本机模式下菜单底部多一个授权目录入口。
  */
 export default function ApprovalPill() {
   const isDesktop = useDeploymentModeStore((s) => s.isDesktop);
@@ -45,6 +30,8 @@ export default function ApprovalPill() {
 
   const [saving, setSaving] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  /** 没保存上的那一档，点重试再存一次 */
+  const [failed, setFailed] = useState<ToolApprovalMode | null>(null);
   const requestVersion = useRef(0);
   const saveInFlight = useRef(false);
 
@@ -73,20 +60,19 @@ export default function ApprovalPill() {
     saveInFlight.current = true;
     const version = ++requestVersion.current;
     setSaving(true);
+    setFailed(null);
     try {
       await setToolApprovalMode(mode);
       if (version !== requestVersion.current) return;
       setApproval(mode);
       setLoadFailed(false);
-    } catch (error) {
+    } catch {
       if (version !== requestVersion.current) return;
       // Either backend may have saved already. Never show the old preset as if
       // it described both backends; the user can retry any choice from the menu.
       setApproval(null);
       setLoadFailed(true);
-      message.error(t('权限设置未完成同步，请重新选择后重试：{msg}', {
-        msg: error instanceof Error ? error.message : String(error),
-      }));
+      setFailed(mode);
     } finally {
       saveInFlight.current = false;
       setSaving(false);
@@ -95,65 +81,32 @@ export default function ApprovalPill() {
 
   const label = saving ? t('正在保存权限…')
     : approval ? APPROVAL_META[approval].label
-      : loadFailed ? t('权限未同步') : t('正在读取权限…');
+      : failed ? t('权限设置失败') : loadFailed ? t('权限未同步') : t('正在读取权限…');
 
   const items = [
-    {
-      key: 'approval-group',
-      type: 'group' as const,
-      label: t('工具执行权限'),
-      children: APPROVAL_ORDER.map((m) => ({
-        key: m,
-        label: (
-          <div className="jx-modeOption">
-            <div className="jx-modeOptionHead">
-              <span className="jx-modeOptionTitle">
-                {APPROVAL_META[m].icon} {APPROVAL_META[m].label}
-              </span>
-              {approval === m && <img src="/home/check.svg" alt="" className="jx-modeCheckIcon" />}
-            </div>
-            <div className="jx-modeOptionDesc">{APPROVAL_META[m].desc}</div>
-          </div>
-        ),
-        onClick: () => applyApproval(m),
-      })),
-    },
-    ...(localCapable
-      ? [
-          { type: 'divider' as const },
-          {
-            key: 'perm-detail',
-            label: <span className="jx-approvalDetailEntry">{t('授权目录与细粒度策略…')}</span>,
-            onClick: () => setPermOpen(true),
-          },
-        ]
-      : []),
+    ...APPROVAL_ORDER.map((mode) => ({
+      key: mode,
+      icon: APPROVAL_META[mode].icon,
+      label: <span title={APPROVAL_META[mode].desc}>{APPROVAL_META[mode].label}</span>,
+      extra: approval === mode ? <Check /> : undefined,
+      onClick: () => applyApproval(mode),
+    })),
+    ...(localCapable ? [
+      { type: 'divider' as const },
+      { key: 'local', icon: <FolderCog />, label: t('本机权限设置'), onClick: () => setPermOpen(true) },
+    ] : []),
   ];
 
-  return (
-    <>
-      <Dropdown
-        disabled={saving}
-        trigger={['click']}
-        placement="topLeft"
-        classNames={{ root: "jx-modeMenu jx-approvalMenu" }}
-        onOpenChange={setApprovalOpen}
-        menu={{ items }}
-      >
-        <button
-          type="button"
-          disabled={saving}
-          aria-busy={saving}
-          className={`jx-composerChip jx-projectDropBtn jx-approvalPillBtn${approvalOpen ? ' open' : ''}`}
-          title={t('工具执行权限档（工具调用要不要先问你一句）')}
-          aria-label={t('工具执行权限：{label}，点击切换', { label })}
-        >
-          <span className="jx-approvalPillIcon">{approval ? APPROVAL_META[approval].icon : <SafetyOutlined />}</span>
-          <span className="jx-projectDropName jx-composerChip-label">{label}</span>
-          <ChipChevron />
-        </button>
-      </Dropdown>
-      {localCapable && <LocalPermissionsModal open={permOpen} onClose={() => setPermOpen(false)} />}
-    </>
-  );
+  return <>
+    {failed && !saving && <Button size="small" onClick={() => void applyApproval(failed)}>{t('重试')}</Button>}
+    <Dropdown disabled={saving} trigger={['click']} placement="topLeft" onOpenChange={setApprovalOpen} menu={{ items }}>
+      <button type="button" disabled={saving} aria-busy={saving}
+        className={`jx-composerChip jx-approvalPillBtn${approvalOpen ? ' open' : ''}${failed ? ' is-error' : ''}`}
+        title={approval ? APPROVAL_META[approval].desc : label}
+        aria-label={t('工具执行权限：{label}，点击切换', { label })}>
+        <Shield /><span className="jx-composerChip-label">{label}</span><ChevronDown className="jx-chevron" />
+      </button>
+    </Dropdown>
+    {localCapable && <LocalPermissionsModal open={permOpen} onClose={() => setPermOpen(false)} />}
+  </>;
 }

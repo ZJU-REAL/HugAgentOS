@@ -259,7 +259,7 @@ pub fn provision(
         }
         ProvisionMode::Dual => {
             // 云端为主（混合架构）：默认登录**云端身份**——我的空间、云端会话都在云端。
-            // 本机后端作为「本地项目的执行面」常驻/按需接入（见 HYBRID_MODE_DESIGN.md），
+            // 本机后端作为「本地项目的执行面」常驻/按需接入，
             // 不再默认把本机当作用户体系。云端地址已记住。
             let _ = local_base; // 本机基址在混合路由里单独使用，不作为默认目标
             cfg.deployment_mode = DeploymentMode::Remote;

@@ -1,6 +1,5 @@
 /** 英文字典（core 域）：key 为中文原文，value 为英文译文。 */
 export const CORE_DICT: Record<string, string> = {
-  '选择会话': 'Select Chats',
   '连接': 'Connection',
   '离线': 'Offline',
   '邮箱': 'Email',
