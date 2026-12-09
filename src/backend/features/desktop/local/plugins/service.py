@@ -184,15 +184,33 @@ def _prepare_children(user_id, np, comp, skill_ids, server_ids):
     return children
 
 
+def _component_conflict(existing, user_id, key, legacy_source):
+    """Whether an existing skill row blocks this plugin from owning the component id.
+
+    A removed row holds no live content (for example a hybrid DB projection pruned by
+    ``skill_publication.prune_local``), so the plugin may take it over when it belongs
+    to the same owner or is an unowned DB placeholder. Live rows and another user's
+    removed rows keep the strict owner check. This applies to every publish, not only
+    legacy migration: a user's own removed standalone skill may be taken over by a
+    plugin that declares the same component id, as ``registry.upsert`` already revives
+    removed rows.
+    """
+    if not existing:
+        return False
+    owner = existing.payload.get("owner_user_id")
+    if existing.state == "removed" and (
+        owner == user_id or (owner is None and existing.payload.get("from_db"))
+    ):
+        return False
+    return existing.source_plugin not in (key, legacy_source) or owner != user_id
+
+
 def _publish(user_id, prepared, db, *, legacy_source=None):
     np, key, definition, digest, comp, children = prepared
     # Validate every component owner before materializing any approved child.
     for child_key in definition["component_identity_map"]["skills"].values():
         previous_child = registry.get(registry.install_id("skill", LOCAL_PROFILE, child_key), db=db)
-        if previous_child and (
-            previous_child.source_plugin not in (key, legacy_source)
-            or previous_child.payload.get("owner_user_id") != user_id
-        ):
+        if _component_conflict(previous_child, user_id, key, legacy_source):
             raise ValueError("component ownership conflict")
     if np.skills and not children:
         ids = definition["component_identity_map"]
@@ -203,10 +221,7 @@ def _publish(user_id, prepared, db, *, legacy_source=None):
     for child_key, meta, child_hash, child_comp, original in children:
         cid = registry.install_id("skill", LOCAL_PROFILE, child_key)
         previous = registry.get(cid, db=db)
-        if previous and (
-            previous.source_plugin not in (key, legacy_source)
-            or previous.payload.get("owner_user_id") != user_id
-        ):
+        if _component_conflict(previous, user_id, key, legacy_source):
             raise ValueError("component ownership conflict")
         registry.upsert(
             profile_id=LOCAL_PROFILE,

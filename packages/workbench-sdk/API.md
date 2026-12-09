@@ -1,4 +1,4 @@
-# SDK API 1.0.0
+# SDK API 1.1.0
 
 ## Connection
 

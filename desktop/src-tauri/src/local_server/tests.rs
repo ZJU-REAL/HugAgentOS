@@ -389,3 +389,28 @@ fn exited_leader_still_takes_live_descendants_down() {
     );
     manager.stop_server().unwrap();
 }
+
+#[tokio::test]
+async fn ready_generation_moves_only_on_a_not_ready_to_ready_edge() {
+    let manager = manager("ready-generation");
+    assert_eq!(manager.ready_generation(), 0);
+    manager.update("starting", 92, "starting").await;
+    assert_eq!(manager.ready_generation(), 0);
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 1);
+    // Re-reporting ready (start_server on an already running child) and log
+    // lines are not restarts.
+    manager.update("ready", 100, "ready").await;
+    manager.append_log("some log line").await;
+    manager.notify_changed();
+    assert_eq!(manager.ready_generation(), 1);
+    // Upgrade → rollback → old version back up: one new generation.
+    manager.update("installing", 3, "backing up").await;
+    manager.update("starting", 92, "restarting").await;
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 2);
+    // Health monitor sees a crash, then the restarted backend.
+    manager.update("error", 0, "lost").await;
+    manager.update("ready", 100, "ready").await;
+    assert_eq!(manager.ready_generation(), 3);
+}

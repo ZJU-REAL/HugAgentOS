@@ -1,7 +1,7 @@
 /** Browser-only SDK. Protocol is bundled into each plugin's own web assets. */
 export { workspaceNavigation } from './navigation.js';
 import type { WorkspaceRoute } from './navigation.js';
-export const SDK_VERSION = '1.0.0';
+export const SDK_VERSION = '1.1.0';
 import host from '@hugagent/workbench-protocol/schemas/host.json';
 export const PROTOCOL_VERSION: string = host.protocolVersion;
 export interface HostContext {

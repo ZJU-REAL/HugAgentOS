@@ -52,11 +52,12 @@ pub(crate) fn adaptive_window_dimensions(
     let logical_height = physical_height as f64 / scale;
     let available_width = (logical_width - 32.0).max(760.0);
     let available_height = (logical_height - 48.0).max(520.0);
-    let width = (logical_width * 0.86)
-        .clamp(960.0, 1280.0)
+    // 默认铺满大半块屏幕（接近 Antigravity / VS Code 首次打开的大小）。
+    let width = (logical_width * 0.92)
+        .clamp(960.0, 1680.0)
         .min(available_width);
-    let height = (logical_height * 0.86)
-        .clamp(640.0, 860.0)
+    let height = (logical_height * 0.9)
+        .clamp(640.0, 1080.0)
         .min(available_height);
     (width, height, width.min(960.0), height.min(640.0))
 }
@@ -69,7 +70,7 @@ pub(crate) fn main_window_dimensions(app: &tauri::AppHandle) -> (f64, f64, f64, 
             let size = monitor.size();
             adaptive_window_dimensions(size.width, size.height, monitor.scale_factor())
         })
-        .unwrap_or((1280.0, 860.0, 960.0, 640.0))
+        .unwrap_or((1440.0, 900.0, 960.0, 640.0))
 }
 
 /// 当前生效的缩放档位。真值是 prefs.json，`Shared` 里存一份运行时副本：
@@ -178,7 +179,15 @@ mod display_tests {
         );
         assert_eq!(
             adaptive_window_dimensions(3840, 2160, 2.0),
-            (1280.0, 860.0, 960.0, 640.0)
+            (1680.0, 972.0, 960.0, 640.0)
         );
+    }
+
+    #[test]
+    fn laptop_window_fills_most_of_the_screen() {
+        // MacBook Air 13" Retina: 1440×932 logical.
+        let (width, height, _, _) = adaptive_window_dimensions(2880, 1864, 2.0);
+        assert!((width - 1324.8).abs() < 0.01, "{width}");
+        assert!((height - 838.8).abs() < 0.01, "{height}");
     }
 }

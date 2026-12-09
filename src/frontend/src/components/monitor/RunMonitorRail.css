@@ -51,7 +51,7 @@
 .jx-runMonitor > * { pointer-events: auto; }
 .jx-runMonitor::-webkit-scrollbar { display: none; }
 
-@container conversation-column (min-width: 1120px) {
+@container conversation-column (min-width: 960px) {
   /* The container query cannot style the column itself, so the shift sits on
      its scroller and inherits down to the panel, viewport and composer. */
   /* Closing: give the room back a little faster than it opened. */
@@ -79,10 +79,19 @@
   .jx-conversationColumn > .jx-content { transition: none; }
 }
 
-/* The 760px message column keeps its width first; below that the rail drops
-   out instead of stacking under the chat. Opening the canvas or a side panel
-   narrows the column, so the same rule applies there. */
+/* 13–14" laptop windows: a narrower rail still leaves the messages about
+   600px. The reserve is restated here so it picks up the narrower width. */
 @container conversation-column (max-width: 1119px) {
+  .jx-conversationColumn > .jx-content,
+  .jx-runMonitor {
+    --jx-runMonitor-width: 264px;
+    --jx-runMonitor-reserve: calc(var(--jx-runMonitor-width) + var(--jx-runMonitor-edge) + 16px - 44px);
+  }
+}
+
+/* Below that the rail drops out instead of stacking under the chat. Opening
+   the canvas or a side panel narrows the column, so the same rule applies there. */
+@container conversation-column (max-width: 959px) {
   .jx-runMonitor { display: none; }
 }
 

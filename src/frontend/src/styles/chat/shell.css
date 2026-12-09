@@ -11,9 +11,9 @@
 .jx-chatTopbarProject:hover{color:var(--color-text);}
 .jx-chatTopbarSep{color:var(--color-text-tertiary);}
 .jx-chatTopbarTools{/* layout-ok: icon-only buttons */display:flex;align-items:center;gap:4px;flex:none;margin-left:auto;}
-/* The run monitor drops out below a 1120px conversation column (RunMonitorRail.css), so its toggle only shows where the rail can. */
+/* The run monitor drops out below a 960px conversation column (RunMonitorRail.css), so its toggle only shows where the rail can. */
 .jx-runMonitorToggle.jx-iconBtn.ant-btn{display:none;}
-@container conversation-pane (min-width: 1120px){.jx-runMonitorToggle.jx-iconBtn.ant-btn{display:inline-flex;}}
+@container conversation-pane (min-width: 960px){.jx-runMonitorToggle.jx-iconBtn.ant-btn{display:inline-flex;}}
 
 .jx-appMainLayout{
   container:chat-workspace / inline-size;

@@ -425,7 +425,8 @@ def _remember_mail(state, found):
     """Keep the highest uid of the untold mail these leads show. A check has now been asked about
     that mail; only mail after it starts an idle check (proactive_probe.probe)."""
     uids = ((found or {}).get("untold") or {}).get("uids") or []
-    if uids: state["mail_seen"] = max([state.get("mail_seen") or 0, *uids])
+    # Concatenation, not a starred display: Cython 3.0.12 (commercial build) rejects `[a, *b]` here.
+    if uids: state["mail_seen"] = max([state.get("mail_seen") or 0] + list(uids))
 
 def _remember_leads(state, found, now):
     """Keep the refs the probe named for a week: the weekly audit counts what was in neither them nor told."""

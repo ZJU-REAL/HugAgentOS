@@ -117,26 +117,18 @@ pub(crate) fn on_cloud_login(context: BridgeContext, expected: u64) {
         // 都可能远超任何固定预算。一旦超时就放弃，本轮登录之后再也不会同步能力：
         // 本机服务后来起来了也没人接手，客户端只能卡在能力同步页直到重启。就绪由
         // LocalServerManager 的状态版本推送唤醒，等待期间不轮询。
-        let mut readiness = local_server.subscribe();
-        loop {
-            if !session.is_current(expected, &token).await {
-                return;
-            }
-            if local_server.is_ready().await {
-                break;
-            }
-            if readiness.changed().await.is_err() {
-                return;
-            }
-        }
+        let mut status_changes = local_server.subscribe();
         // Renewal cadence follows the token lifetime; the model topology is only
         // re-imported when the cloud says it changed (ETag), so a renewal never
         // touches the local model configuration.
         let mut model_revision: Option<String> = None;
         loop {
-            if !session.is_current(expected, &token).await {
+            if !wait_local_ready(&context, &token, expected, &mut status_changes).await {
                 return;
             }
+            // Read before the push: a restart that lands during the push still
+            // shows up as a newer generation afterwards and triggers another one.
+            let seen_generation = local_server.ready_generation();
             let result =
                 sync_desktop_runtime_once(&context, &token, expected, &mut model_revision).await;
             if !session.is_current(expected, &token).await {
@@ -161,9 +153,11 @@ pub(crate) fn on_cloud_login(context: BridgeContext, expected: u64) {
             // even when the user leaves the failure card open for several minutes.
             // 只在「还没就绪」时轮询：首次同步完成后停下来睡到下一次令牌续期，
             // 之后的能力变动由变更号驱动，不需要有人一直敲门。
+            // 本机后端的桥接凭据只在内存里：它一重启（升级回滚、崩溃重启、手动重启）
+            // 本机请求就全是 401，所以每段等待都盯着就绪代数，一变立刻重推，不等续期。
             let next_renewal = tokio::time::Instant::now() + std::time::Duration::from_secs(delay);
             let mut attempts = 0u32;
-            while tokio::time::Instant::now() < next_renewal {
+            let wake = loop {
                 if !session.is_current(expected, &token).await {
                     return;
                 }
@@ -171,11 +165,7 @@ pub(crate) fn on_cloud_login(context: BridgeContext, expected: u64) {
                     let sync = session.snapshot().await.bridge;
                     (sync.models_ready, sync.capabilities_ready)
                 };
-                if capabilities_ready {
-                    tokio::time::sleep_until(next_renewal).await;
-                    break;
-                }
-                if models_ready {
+                if !capabilities_ready && models_ready {
                     let readiness = read_capability_readiness(&http, &bridge_secret).await;
                     if !session.is_current(expected, &token).await {
                         return;
@@ -198,13 +188,102 @@ pub(crate) fn on_cloud_login(context: BridgeContext, expected: u64) {
                         attempts = attempts.saturating_add(1);
                     }
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(readiness_poll_delay_ms(
-                    attempts,
-                )))
-                .await;
+                // Once ready, sleep straight to the renewal; until then, to the next poll.
+                let deadline = if capabilities_ready {
+                    next_renewal
+                } else {
+                    (tokio::time::Instant::now()
+                        + std::time::Duration::from_millis(readiness_poll_delay_ms(attempts)))
+                    .min(next_renewal)
+                };
+                match wait_renewal_or_restart(
+                    deadline,
+                    &mut status_changes,
+                    seen_generation,
+                    || local_server.ready_generation(),
+                )
+                .await
+                {
+                    RenewalWake::Deadline if deadline < next_renewal => continue,
+                    wake => break wake,
+                }
+            };
+            match wake {
+                RenewalWake::Deadline => {}
+                RenewalWake::Restarted => {
+                    eprintln!("[hybrid] 本机服务已重启，立即重新下发桥接身份与模型");
+                    // A rollback restores the pre-upgrade data directory, so the local
+                    // model table may no longer match what the ETag says was imported.
+                    model_revision = None;
+                }
+                RenewalWake::Closed => return,
             }
         }
     });
+}
+
+/// Wait until the local backend answers its health check. Status bumps wake the
+/// wait at once; the periodic re-probe only guards against a missed bump and is a
+/// cheap local `/health` call, never a cloud round trip or a bridge push.
+async fn wait_local_ready(
+    context: &BridgeContext,
+    token: &str,
+    expected: u64,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+) -> bool {
+    loop {
+        if !context.session.is_current(expected, token).await {
+            return false;
+        }
+        if context.local_server.is_ready().await {
+            return true;
+        }
+        tokio::select! {
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return false;
+                }
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_secs(LOCAL_READY_REPROBE_SECS)) => {}
+        }
+    }
+}
+
+const LOCAL_READY_REPROBE_SECS: u64 = 30;
+
+/// What ended a wait between two bridge pushes.
+#[derive(Debug, PartialEq, Eq)]
+enum RenewalWake {
+    /// The deadline passed (token renewal or the next readiness poll).
+    Deadline,
+    /// The local backend went not-ready → ready since the last push.
+    Restarted,
+    /// The status channel closed: the local server manager is gone.
+    Closed,
+}
+
+/// Sleep until `deadline`, returning early only when the local backend restarted.
+/// Only the ready generation counts as a restart: the status channel also moves
+/// for log lines and bridge UI state, and those bumps just re-check and keep waiting.
+async fn wait_renewal_or_restart(
+    deadline: tokio::time::Instant,
+    changes: &mut tokio::sync::watch::Receiver<u64>,
+    seen_generation: u64,
+    generation: impl Fn() -> u64,
+) -> RenewalWake {
+    loop {
+        if generation() != seen_generation {
+            return RenewalWake::Restarted;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return RenewalWake::Deadline,
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    return RenewalWake::Closed;
+                }
+            }
+        }
+    }
 }
 
 async fn read_capability_readiness(

@@ -259,3 +259,70 @@ async fn stalled_control_response_releases_session_write_budget() {
     );
     assert!(request.await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn renewal_wait_ignores_unrelated_status_bumps() {
+    let (sender, mut changes) = tokio::sync::watch::channel(0u64);
+    let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let bumps = tokio::spawn(async move {
+        // Log lines and bridge-status UI updates move the status channel only.
+        for _ in 0..5 {
+            sender.send_modify(|version| *version += 1);
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        sender
+    });
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(80);
+    let seen = generation.clone();
+    let wake = wait_renewal_or_restart(deadline, &mut changes, 1, move || {
+        seen.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(wake, RenewalWake::Deadline);
+    assert!(tokio::time::Instant::now() >= deadline);
+    drop(bumps.await.unwrap());
+}
+
+#[tokio::test]
+async fn renewal_wait_wakes_at_once_on_restart() {
+    let (sender, mut changes) = tokio::sync::watch::channel(0u64);
+    let generation = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+    let restart = generation.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        // LocalServerManager::update bumps the generation, then notifies.
+        restart.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        sender.send_modify(|version| *version += 1);
+        // Keep the channel open so only the restart can end the wait.
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    });
+    // Stands in for the ~540 s token-renewal sleep.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let started = tokio::time::Instant::now();
+    let seen = generation.clone();
+    let wake = wait_renewal_or_restart(deadline, &mut changes, 1, move || {
+        seen.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
+    assert_eq!(wake, RenewalWake::Restarted);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn renewal_wait_catches_a_restart_during_the_push() {
+    // The generation moved after it was read but before the wait began, and its
+    // status bump was already consumed: the wait must not miss it.
+    let (_sender, mut changes) = tokio::sync::watch::channel(0u64);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let wake = wait_renewal_or_restart(deadline, &mut changes, 1, || 2).await;
+    assert_eq!(wake, RenewalWake::Restarted);
+}
+
+#[tokio::test]
+async fn renewal_wait_stops_when_the_manager_is_gone() {
+    let (sender, mut changes) = tokio::sync::watch::channel(0u64);
+    drop(sender);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let wake = wait_renewal_or_restart(deadline, &mut changes, 1, || 1).await;
+    assert_eq!(wake, RenewalWake::Closed);
+}

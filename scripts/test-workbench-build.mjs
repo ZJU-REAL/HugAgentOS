@@ -66,7 +66,8 @@ test('relocated source builds and emits offline version diagnostics; stale input
   assert.equal(result.status, 0, result.stderr);
   const diagnostic = JSON.parse(readFileSync(join(output, 'workbench-build.json'), 'utf8'));
   assert.equal(diagnostic.protocolVersion, '1.0.0');
-  assert.equal(diagnostic.sdkVersion, '1.0.0');
+  // The SDK package can release (1.1.0) while the wire protocol stays 1.0.0.
+  assert.equal(diagnostic.sdkVersion, JSON.parse(readFileSync(join(repo, 'packages/workbench-sdk/package.json'), 'utf8')).version);
   assert.deepEqual(diagnostic.pluginUiVersions, [1, 2, 3]);
   assert.equal(run(root, '--verify-dist', output).status, 0);
   // The archive seam uses actual compiled outputs, not a mocked package builder.
