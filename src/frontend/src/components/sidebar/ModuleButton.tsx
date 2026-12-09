@@ -1,12 +1,14 @@
 import { Badge, Tooltip } from 'antd';
 import type { ModuleEntry } from './moduleNavigation';
 import type { SidebarProps } from './sidebarTypes';
+import { useModuleBadges } from './useModuleBadges';
 
-export function ModuleButton({ entry, active, onSelect, expanded = false, count = 0, className }: {
+export function ModuleButton({ entry, active, onSelect, expanded = false, className }: {
   entry: ModuleEntry; active: boolean; onSelect: SidebarProps['onSetPanel'];
-  expanded?: boolean; count?: number; className: string;
+  expanded?: boolean; className: string;
 }) {
   const { meta } = entry;
+  const count = useModuleBadges()[entry.id] ?? 0;
   return <Tooltip title={expanded ? undefined : meta.label} placement="right">
     <button type="button" className={className + (active ? ' active' : '')}
       aria-label={meta.label} aria-current={active ? 'page' : undefined}

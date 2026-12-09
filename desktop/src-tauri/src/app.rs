@@ -30,8 +30,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        // A1 原生通知 / A3 自动更新。
-        .plugin(tauri_plugin_notification::init())
+        // A3 自动更新。
         .plugin(tauri_plugin_updater::Builder::new().build())
         // A2 全局快捷键：唯一注册的热键（Ctrl/Cmd+Shift+Space）按下即切换悬浮快速问答窗。
         .plugin(

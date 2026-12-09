@@ -264,7 +264,6 @@ Developer ID 模式还验证公证票据及 Gatekeeper 状态。CI 全部检查�
 | `src-tauri/src/local_server.rs` | 本机服务安装、版本检测、进程托管、健康检查、进度与日志状态 |
 | `src-tauri/src/local_payload.rs` | 三平台离线归档校验、安全解压、内容寻址、原子激活与自动回滚 |
 | `src-tauri/src/menu.rs` | 平台菜单构建 + 事件分发；macOS 使用系统菜单栏，Windows/Linux 使用窗口内菜单 |
-| `src-tauri/src/notify.rs` | **A1** 后台通知轮询 → 原生系统通知（接后端 `automations/notifications/list`） |
 | `src-tauri/src/update.rs` | **A3** 一键自动更新：拉后端 manifest → 验签 → 安装 → 重启 |
 | `src-tauri/tauri.conf.json` | 窗口/打包/deep-link scheme/资源/**updater 配置（pubkey + endpoints）** |
 | `src-tauri/installer-hooks.nsh` | Windows 首装模式选择；卸载时停止服务、保留或删除数据，并异步清理运行环境 |
@@ -278,13 +277,10 @@ Developer ID 模式还验证公证票据及 Gatekeeper 状态。CI 全部检查�
 | `scripts/generate-platform-requirements-locks.mjs` | 重新生成并标记所有平台锁文件 |
 | `scripts/ce-payload.mjs` | 在派生 CE 仓校验版本标识并只暂存 tracked tree，源代码仓仍走生成器 |
 | `scripts/validate-release-version.mjs` | CI 三平台矩阵启动前校验桌面版本文件与 release tag |
-| `src-tauri/capabilities/default.json` | 插件权限（opener / deep-link / notification / global-shortcut / updater） |
+| `src-tauri/capabilities/default.json` | 插件权限（opener / deep-link / global-shortcut / updater） |
 
 ## 本次新增能力（Tier A + 菜单栏 + 一键更新）
 
-- **A1 原生通知**（`notify.rs`）：登录后每 25s 轮询后端**已有的**通知列表
-  （`/v1/automations/notifications/list`，由 `automation_scheduler` 写 Redis），对**客户端启动后
-  新增**的通知发系统原生通知——托盘常驻的后台自动化任务跑完终于会主动提醒。零后端改动。
 - **A2 悬浮快速问答**（`lib.rs::toggle_quickask` + 前端 `?quickask=1`）：全局快捷键
   **Ctrl+Shift+Space** 唤起/收起一个置顶小窗，加载主前端的紧凑模式（隐藏侧栏/顶栏，复用
   `chatStream.ts` 全部对话能力，零重复实现）。未登录时退化为唤起主窗。

@@ -6,7 +6,6 @@ import { AgentWorkspaceView, usePersonalAgentName } from '../../personalAgentEdi
 import { AgentWorkspaceSkeleton } from '../personal-agent/workspace/AgentWorkspaceSkeleton';
 import { CatalogPanel } from '../catalog';
 import { ShareRecordsPage } from '../share';
-import { NotificationList } from './NotificationList';
 import { SpaceFavorites } from './SpaceFavorites';
 import { SpaceFileBrowser } from './SpaceFileBrowser';
 import { motion } from 'motion/react';
@@ -29,7 +28,7 @@ export function MySpacePanel() {
   const tabs = TABS.filter(item => (item.scope !== 'team' || teams) && (item.kb !== 'public' || edition !== 'ce')
     && (!item.requiresPersonalAgent || !!agentName));
   const active = tabs.find(item => item.tab === tab && (!item.scope || item.scope === kind) && (!item.kb || item.kb === kb));
-  // 窄屏的 Tab 是横向滚动的胶囊条：切到靠后的 Tab（如从别处跳到「消息通知」）时把它滚进可视区。
+  // 窄屏的 Tab 是横向滚动的胶囊条：切到靠后的 Tab 时把它滚进可视区。
   const tabsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const strip = tabsRef.current;
@@ -61,7 +60,6 @@ export function MySpacePanel() {
         : tab === 'favorites' ? <SpaceFavorites />
         : tab === 'kb' ? <CatalogPanel />
         : tab === 'shares' ? <ShareRecordsPage embedded hideEmbeddedDesc />
-        : tab === 'notifications' ? <NotificationList />
         : <Suspense fallback={<AgentWorkspaceSkeleton />}><AgentWorkspaceView /></Suspense>}
     </div>
   </div>

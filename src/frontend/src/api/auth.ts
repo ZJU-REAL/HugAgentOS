@@ -72,7 +72,9 @@ export interface AuthUser extends EditionAuthUserFields {
   can_use_evaluation?: boolean;
   /** Whether the user may configure and use ontology validation (default false) */
   can_use_ontology_validation?: boolean;
-  /** 进化控制台: long-term memory, evolution prefs and personal approvals (default true; false hides and disables them) */
+  /** 记忆管理: long-term memory, read and write (default true; false hides and disables it) */
+  can_use_memory?: boolean;
+  /** 进化控制台: evolution prefs and personal approvals (default true; false hides and disables them) */
   can_use_evolution?: boolean;
   /** Per-file My Space upload cap in MB (null/undefined = no cap) */
   my_space_upload_limit_mb?: number | null;

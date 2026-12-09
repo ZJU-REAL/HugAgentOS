@@ -4,8 +4,8 @@ use crate::session::{handle_deep_link, spawn_local_session_restore, spawn_startu
 use crate::tray::build_tray;
 use crate::windows::build_window;
 use crate::{
-    actions, auth, brand, config, device_login, hybrid, local_payload, local_server, notify, prefs,
-    proxy, update_monitor, Shared,
+    actions, auth, brand, config, device_login, hybrid, local_payload, local_server, prefs, proxy,
+    update_monitor, Shared,
 };
 use std::sync::Arc;
 use tauri::Manager;
@@ -264,15 +264,6 @@ pub(crate) fn initialize(app: &mut tauri::App) -> Result<(), Box<dyn std::error:
     // 系统托盘：关闭窗口时「最小化到托盘」后，从这里恢复主窗口。
     build_tray(app)?;
     update_monitor::start(handle.clone(), cfg.update_base(), http.clone());
-
-    // A1：后台通知轮询——自动化/后台任务跑完发原生系统通知。
-    notify::start(
-        handle.clone(),
-        port,
-        session.clone(),
-        http.clone(),
-        hybrid_local,
-    );
 
     // A2：注册全局快捷键 Ctrl/Cmd+Shift+Space（唤起悬浮快速问答窗）。
     let qa = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space);

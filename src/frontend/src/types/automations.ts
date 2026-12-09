@@ -2,7 +2,7 @@ import type { EditionResourceFields } from '../editionModelTypes';
 
 // ── My Space types ─────────────────────────────────────────────────────────
 
-export type MySpaceTab = 'assets' | 'kb' | 'favorites' | 'shares' | 'notifications' | 'agent';
+export type MySpaceTab = 'assets' | 'kb' | 'favorites' | 'shares' | 'agent';
 
 /** 知识库分档：公共库 / 私有库 */
 export type KbTabKey = 'public' | 'private';
@@ -68,17 +68,6 @@ export interface AutomationRun {
   completed_at?: string;
   duration_ms?: number;
   usage?: Record<string, unknown>;
-}
-
-export interface AutomationNotification {
-  id: string;
-  task_id: string;
-  task_name: string;
-  status: 'success' | 'failed';
-  summary: string;
-  chat_id?: string;
-  timestamp: number;
-  read: boolean;
 }
 
 export interface ResourceItem extends EditionResourceFields {

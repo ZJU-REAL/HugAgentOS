@@ -3,7 +3,16 @@
    我的定时任务·执行记录 Tab / 空态 / 聚合执行记录列表
    ══════════════════════════════════════════════════════════════ */
 
-/* 右侧只剩两个新建按钮，不参与压缩；副标题因此留在标题列里，不会伸到按钮下方。 */
+/* 页头只有标题一行：两个新建按钮与标题垂直居中对齐。 */
+.jx-automationPage > .jx-agentPage-header {
+  align-items: center;
+}
+
+.jx-automationPage > .jx-agentPage-header > .jx-agentPage-title {
+  margin: 0;
+}
+
+/* 右侧两个新建按钮，不参与压缩。 */
 .jx-automation-headerRight {
   display: flex;
   align-items: center;

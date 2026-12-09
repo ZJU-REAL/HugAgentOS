@@ -19,6 +19,5 @@ export const TABS: NarrowTab[] = [
   { key: 'kb-private', label: t('私有知识库'), tab: 'kb', kb: 'private' },
   { key: 'favorites', label: t('会话收藏'), tab: 'favorites' },
   { key: 'shares', label: t('分享记录'), tab: 'shares' },
-  { key: 'notifications', label: t('消息通知'), tab: 'notifications' },
   { key: 'agent', label: t('个人智能体'), tab: 'agent', requiresPersonalAgent: true },
 ];

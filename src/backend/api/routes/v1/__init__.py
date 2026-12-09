@@ -24,6 +24,7 @@ CE_ROUTERS: tuple[tuple[str, str], ...] = (
     ("audio", "router"),
     ("prompt_management", "router"),
     ("chat_shares", "router"),
+    ("chat_share_files", "router"),
     ("agent_responses", "router"),
     ("agent_api_keys", "router"),
     ("project_api_keys", "router"),

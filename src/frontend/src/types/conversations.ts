@@ -224,3 +224,5 @@ export interface ChatStore {
   chats: Record<string, ChatItem>;
   order: string[];
 }
+
+export type ShareExpiryOption = '3d' | '15d' | '3m' | 'permanent';

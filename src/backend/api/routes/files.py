@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from core.files.artifacts.store import get_artifact
+from core.files.artifacts.lookup import find_artifact_item
 from core.auth.backend import UserContext, require_auth
 from core.files.content.office import find_libreoffice_binary
 from core.files.content.office_preview_cache import cached_office_pdf
@@ -18,7 +18,7 @@ from core.db.engine import get_db
 from core.db.repository import AuditLogRepository
 from core.infra.exceptions import StorageError
 from core.infra.proc import no_window_kwargs
-from core.files.edition import artifact_access_metadata, can_access_artifact_metadata
+from core.files.edition import can_access_artifact_metadata
 from core.files.storage import get_storage
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -46,30 +46,7 @@ OFFICE_PREVIEW_MIME_MARKERS = (
 
 
 def _load_artifact_item(file_id: str, db: Session) -> dict[str, Any]:
-    """Resolve an artifact from DB first, then local store.
-
-    DB is authoritative because edition-specific moves can rewrite
-    ``storage_key``. The local index is only used as a fallback for
-    tool-generated artifacts that never hit the DB.
-    """
-    from core.db.models import Artifact as ArtifactModel
-
-    artifact_obj = db.query(ArtifactModel).filter(ArtifactModel.artifact_id == file_id).first()
-    if artifact_obj is not None:
-        return {
-            "path": None,
-            "name": artifact_obj.filename or file_id,
-            "mime_type": artifact_obj.mime_type or "application/octet-stream",
-            "size": artifact_obj.size_bytes or 0,
-            "storage_key": artifact_obj.storage_key,
-            "metadata": {
-                "from_database": True,
-                "deleted": artifact_obj.deleted_at is not None,
-                **artifact_access_metadata(artifact_obj),
-            },
-        }
-
-    item = get_artifact(file_id)
+    item = find_artifact_item(file_id, db)
     if item is None:
         raise HTTPException(status_code=404, detail=f"File not found: {file_id}")
     return item

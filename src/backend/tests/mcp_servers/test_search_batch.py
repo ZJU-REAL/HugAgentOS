@@ -533,7 +533,7 @@ def test_search_transport_allows_structured_deadline_result():
     assert _http_transport_timeout("internet_search", {"transport_timeout": 12}, 120) == 12.0
 
 
-def _priority_settings(monkeypatch, sites="kjj.ningbo.gov.cn"):
+def _priority_settings(monkeypatch, sites="science.example.org"):
     settings = {
         "INTERNET_SEARCH_ENGINE": "langsearch",
         "LANGSEARCH_API_KEY": "test",
@@ -555,8 +555,8 @@ def test_priority_sites_are_normalized_and_bounded():
     )
 
     assert parse_priority_sites(
-        "https://kjj.ningbo.gov.cn/col/a.html， www.ruankao.org.cn;KJJ.ningbo.gov.cn not_a_host\n"
-    ) == ("kjj.ningbo.gov.cn", "www.ruankao.org.cn")
+        "https://science.example.org/col/a.html， exams.example.com;SCIENCE.example.org not_a_host\n"
+    ) == ("science.example.org", "exams.example.com")
     assert parse_priority_sites("") == ()
     many = ",".join(f"s{i}.example.org" for i in range(MAX_PRIORITY_SITES + 5))
     assert len(parse_priority_sites(many)) == MAX_PRIORITY_SITES
@@ -615,12 +615,12 @@ def test_priority_site_results_come_first(monkeypatch):
             payloads.append(payload)
             if payload.get("includeDomains"):
                 return _langsearch_ok(
-                    [{"name": "公示", "url": "https://kjj.ningbo.gov.cn/a", "summary": "s"}]
+                    [{"name": "公示", "url": "https://science.example.org/a", "summary": "s"}]
                 )
             return _langsearch_ok(
                 [
                     {"name": "x", "url": "https://news.example.org/x", "summary": "s"},
-                    {"name": "dup", "url": "https://kjj.ningbo.gov.cn/a", "summary": "s"},
+                    {"name": "dup", "url": "https://science.example.org/a", "summary": "s"},
                 ]
             )
 
@@ -630,12 +630,12 @@ def test_priority_site_results_come_first(monkeypatch):
         assert sorted(bool(p.get("includeDomains")) for p in payloads) == [False, True]
         assert result["status"] == "complete"
         assert [r["url"] for r in result["results"]] == [
-            "https://kjj.ningbo.gov.cn/a",
+            "https://science.example.org/a",
             "https://news.example.org/x",
         ]
         assert result["results"][0]["priority_site"] is True
         assert "priority_site" not in result["results"][1]
-        assert result["priority_sites"]["sites"] == ["kjj.ningbo.gov.cn"]
+        assert result["priority_sites"]["sites"] == ["science.example.org"]
         assert result["priority_sites"]["query_statuses"][0]["returned_count"] == 1
 
     asyncio.run(run())
@@ -665,12 +665,12 @@ def test_http_and_https_forms_are_one_source():
     from extensions.mcp_servers.internet_search_mcp.merge import merge_sources
 
     rows = [
-        {"title": "a", "url": "https://kjj.ningbo.gov.cn/a", "content": "x"},
-        {"title": "a", "url": "http://kjj.ningbo.gov.cn/a", "content": "x"},
-        {"title": "b", "url": "http://kjj.ningbo.gov.cn:8080/a", "content": "x"},
+        {"title": "a", "url": "https://science.example.org/a", "content": "x"},
+        {"title": "a", "url": "http://science.example.org/a", "content": "x"},
+        {"title": "b", "url": "http://science.example.org:8080/a", "content": "x"},
     ]
     result = merge_sources([{"results": rows}], 8)
     assert [r["url"] for r in result["results"]] == [
-        "https://kjj.ningbo.gov.cn/a",
-        "http://kjj.ningbo.gov.cn:8080/a",
+        "https://science.example.org/a",
+        "http://science.example.org:8080/a",
     ]

@@ -221,10 +221,8 @@ async def execute_task(task_id: str, user_id: str, *, run_id: str, lease_token: 
         logger.info("[scheduler] task %s completed in %dms", task_id, duration_ms)
         if still_exists:
             await deliver_result(
-                user_id,
                 task_id,
                 task_name,
-                "success",
                 result_text or "执行完成",
                 chat_id,
                 task_metadata,
@@ -259,13 +257,5 @@ async def execute_task(task_id: str, user_id: str, *, run_id: str, lease_token: 
             failures=task_consecutive_failures + 1,
             max_failures=task_max_failures,
         )
-        if still_exists is None:
-            return
-
-        if still_exists:
-            await deliver_result(user_id, task_id, task_name, "failed", error_msg[:200])
-        else:
-            logger.info(
-                "[scheduler] task %s was deleted while running — skip failure notification",
-                task_id,
-            )
+        if still_exists is False:
+            logger.info("[scheduler] task %s was deleted while running", task_id)

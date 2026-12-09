@@ -13,7 +13,7 @@ import { t } from '../../i18n';
 import { isConversationPath } from '../../routing/navigation';
 import { abilitySlug, useAbilityTab } from '../../routing/subPages';
 import { usePanel } from '../../routing/usePanel';
-import { useChatStore, useMySpaceStore, useUIStore } from '../../stores';
+import { useChatStore, useUIStore } from '../../stores';
 import { isAutomationHistoryChat } from '../../utils/history';
 import { AutomationSidebar } from '../automation/AutomationSidebar';
 import { ABILITY_TABS } from '../catalog/abilityTabs';
@@ -31,7 +31,6 @@ function ModernSidebar(actions: SidebarProps) {
   const collapsed = useUIStore(s => s.siderCollapsed);
   const setCollapsed = useUIStore(s => s.setSiderCollapsed);
   const openSearch = useUIStore(s => s.openSearchModal);
-  const count = useMySpaceStore(s => s.notifUnreadCount);
   const brandName = usePageConfig('branding.product_name', 'HugAgentOS');
   const logo = usePageConfig('branding.logo_url', '/home/logo.svg');
   const config = usePageConfigAll();
@@ -58,7 +57,7 @@ function ModernSidebar(actions: SidebarProps) {
     <nav onKeyDown={navigationKeyboard} className="jx-moduleRail" aria-label={t('导航')}>
       <Tooltip title={t('对话')} placement="right"><button className={`jx-moduleButton${chatModule ? ' active' : ''}`} aria-label={t('对话')} aria-pressed={chatModule} onClick={() => select('chat')}><img className="jx-moduleLogo" src={logo} alt="" /><span className="jx-moduleButtonLabel" aria-hidden="true">{t('对话')}</span></button></Tooltip>
       {primary.map(entry => <ModuleButton key={entry.id} entry={entry} active={panel === entry.meta.targetPanel}
-        className="jx-moduleButton" onSelect={select} count={entry.id === 'my_space' ? count : 0} />)}
+        className="jx-moduleButton" onSelect={select} />)}
       <MoreModules entries={more} panel={panel} onSelect={select} />
       <SidebarUtilities onSetPanel={select} />
     </nav>

@@ -8,12 +8,11 @@ import { abilitySlug, useAbilityTab } from '../../routing/subPages';
 import { ModuleButton } from './ModuleButton';
 import { MoreModules } from './MoreModules';
 
-export function ClassicNavigation({ primary, more, panel, expanded, count, onSelect }: {
+export function ClassicNavigation({ primary, more, panel, expanded, onSelect }: {
   primary: ModuleEntry[];
   more: ModuleEntry[];
   panel: PanelKey;
   expanded: boolean;
-  count: number;
   onSelect: SidebarProps['onSetPanel'];
 }) {
   const [groups, setGroups] = useState<Record<string, boolean>>({});
@@ -24,7 +23,7 @@ export function ClassicNavigation({ primary, more, panel, expanded, count, onSel
       const key = entry.id;
       const children = entry.meta.children;
       if (!expanded || !children?.length) return <ModuleButton key={key} entry={entry} onSelect={onSelect}
-        active={panel === entry.meta.targetPanel} expanded={expanded} count={key === 'my_space' ? count : 0}
+        active={panel === entry.meta.targetPanel} expanded={expanded}
         className={expanded ? 'jx-navItem' : 'jx-miniRailBtn'} />;
       const collapsed = !!groups[key];
       const active = panel === entry.meta.targetPanel;

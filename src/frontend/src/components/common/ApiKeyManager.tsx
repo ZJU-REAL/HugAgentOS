@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Alert, Button, Empty, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, Typography, message } from 'antd';
 import { CopyOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { ApiKeyItem } from '../../api';
 import { copyToClipboard } from '../../utils/clipboard';
 import { formatDateTime } from '../../utils/date';
 import { CopyButton } from '../common/CopyButton';
 import { useApiKeys } from './useApiKeys';
+import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from './apiKeyExpiry';
 import { t } from '../../i18n';
 
 interface ApiKeyActions {
@@ -18,14 +19,20 @@ interface ApiKeyActions {
 
 export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: ApiKeyActions }) {
   const { keys, loading, error, pending, reload, perform } = useApiKeys(resourceId, api.list);
+  const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState('');
-  const [expiry, setExpiry] = useState<number | 'never'>(30);
+  const [expiry, setExpiry] = useState<ApiKeyExpiry>(DEFAULT_API_KEY_EXPIRY);
   const [plaintext, setPlaintext] = useState('');
-  const create = () => void perform('create', (signal) => api.create(
-    resourceId, name.trim() || 'API Key', expiry === 'never' ? null : expiry, signal,
-  ), async (key) => {
-    setPlaintext(key.api_key || '');
+  const openCreate = () => {
     setName('');
+    setExpiry(DEFAULT_API_KEY_EXPIRY);
+    setCreateOpen(true);
+  };
+  const create = () => void perform('create', (signal) => api.create(
+    resourceId, name.trim() || 'API Key', expiryToDays(expiry), signal,
+  ), async (key) => {
+    setCreateOpen(false);
+    setPlaintext(key.api_key || '');
     message.success(t('API-Key 已创建'));
     await reload();
   });
@@ -53,25 +60,6 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
     });
   return (
     <div className="jx-agentApi-section">
-      <form className="jx-agentApi-create" onSubmit={event => { event.preventDefault(); create(); }}>
-        <label className="jx-agentApi-field">
-          <span>{t('名称')}</span>
-          <Input aria-label={t('密钥名称')} value={name} maxLength={128}
-            placeholder={t('便于识别，如「我的自动化脚本」')} onChange={event => setName(event.target.value)} />
-        </label>
-        <label className="jx-agentApi-field">
-          <span>{t('过期时间')}</span>
-          <Select aria-label={t('过期时间')} value={expiry} onChange={setExpiry}
-            options={[
-              { value: 7, label: t('7 天') }, { value: 30, label: t('30 天') },
-              { value: 90, label: t('90 天') }, { value: 180, label: t('180 天') },
-              { value: 365, label: t('365 天') }, { value: 'never', label: t('永不过期') },
-            ]} />
-        </label>
-        <Button type="primary" htmlType="submit" icon={<PlusOutlined />} loading={pending.has('create')} >
-          {t('新建 Key')}
-        </Button>
-      </form>
       {plaintext && <Alert type="success" showIcon
         title={t('请立即复制并妥善保存')}
         description={<div className="jx-agentApi-secret">
@@ -81,7 +69,10 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
         </div>} />}
       <div className="jx-agentApi-toolbar">
         <Typography.Text strong>API-Key</Typography.Text>
-        <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>{t('刷新')}</Button>
+        <Space>
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void reload()}>{t('刷新')}</Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>{t('新建 Key')}</Button>
+        </Space>
       </div>
       {error ? <Alert type="error" showIcon title={t('加载 API-Key 失败：{msg}', { msg: error })}
         action={<Button onClick={() => void reload()}>{t('重试')}</Button>} /> :
@@ -106,6 +97,21 @@ export function ApiKeyManager({ resourceId, api }: { resourceId: string; api: Ap
               <Button size="small" danger disabled={pending.has(key.id)}>{t('撤销')}</Button>
             </Popconfirm> },
           ]} />}
+      <Modal title={t('新建 API-Key')} open={createOpen} onCancel={() => setCreateOpen(false)}
+        onOk={create} okText={t('创建')} cancelText={t('取消')}
+        confirmLoading={pending.has('create')} destroyOnHidden>
+        <form className="jx-agentApi-create" onSubmit={event => { event.preventDefault(); create(); }}>
+          <label className="jx-agentApi-field">
+            <span>{t('名称')}</span>
+            <Input aria-label={t('密钥名称')} value={name} maxLength={128} autoFocus
+              placeholder={t('便于识别，如「我的自动化脚本」')} onChange={event => setName(event.target.value)} />
+          </label>
+          <label className="jx-agentApi-field">
+            <span>{t('过期时间')}</span>
+            <Select aria-label={t('过期时间')} value={expiry} onChange={setExpiry} options={apiKeyExpiryOptions()} />
+          </label>
+        </form>
+      </Modal>
     </div>
   );
 }

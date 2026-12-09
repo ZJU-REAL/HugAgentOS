@@ -46,7 +46,7 @@ async def test_scheduled_outcome_follows_the_main_executor_handoff(live_env, mon
     async def noop(*args):
         return None
 
-    monkeypatch.setattr("orchestration.automations.automation_delivery.notify_inapp", noop)
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -123,9 +123,6 @@ async def test_shutdown_does_not_cancel_executor_or_successor(live_env, monkeypa
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
     monkeypatch.setattr(runtime, "cancel_run", completion_wins_cancel)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
 
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:

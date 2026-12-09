@@ -1,4 +1,4 @@
-"""Automation API routes — CRUD for scheduled tasks + notifications."""
+"""Automation API routes — CRUD for scheduled tasks and their runs."""
 
 from typing import List, Optional
 
@@ -11,12 +11,7 @@ from core.auth.backend import get_current_user, UserContext
 from core.db.engine import get_db
 from core.infra.exceptions import AccessDeniedError, AppException, BadRequestError
 from core.infra.responses import success_response, created_response
-from features.automation import notifications as notifications
 from features.automation.service import AutomationService, SUMMARY_LIMIT_LIST
-from core.infra.logging import get_logger, quiet_access_log
-
-logger = get_logger(__name__)
-
 
 
 def _not_found(message: str) -> AppException:
@@ -64,10 +59,6 @@ class UpdateAutomationRequest(BaseModel):
     # Use model_fields_set to distinguish "not passed (untouched)" from "passed null (cleared)".
     channel_id: Optional[str] = None
     conversation_id: Optional[str] = None
-
-
-class NotificationIdsRequest(BaseModel):
-    ids: List[str]
 
 
 # ── Endpoints ──────────────────────────────────────────────────
@@ -305,46 +296,3 @@ def get_automation_runs(
     return success_response(
         data=[AutomationService.run_to_dict(r, summary_limit=SUMMARY_LIMIT_LIST) for r in runs]
     )
-
-
-# ── Notifications ─────────────────────────────────────────────
-
-
-@router.get("/notifications/list", summary="获取自动化通知列表")
-@quiet_access_log
-async def get_notifications(
-    user: UserContext = Depends(get_current_user),
-):
-    """获取当前用户的自动化任务通知列表（最多返回最近 50 条）。"""
-    return success_response(data=await notifications.list_recent(user.user_id))
-
-
-@router.post("/notifications/read", summary="标记通知为已读")
-async def mark_notifications_read(
-    req: NotificationIdsRequest,
-    user: UserContext = Depends(get_current_user),
-):
-    """按 ID 列表将指定的自动化通知标记为已读。"""
-    try:
-        def _mark_read(item):
-            item["read"] = True
-            return item
-        await notifications.modify(user.user_id, set(req.ids), _mark_read)
-        return success_response(message="ok")
-    except Exception as exc:
-        logger.warning("Failed to mark notifications read: %s", exc)
-        return success_response(message="ok")
-
-
-@router.post("/notifications/delete", summary="删除通知")
-async def delete_notifications(
-    req: NotificationIdsRequest,
-    user: UserContext = Depends(get_current_user),
-):
-    """按 ID 列表删除指定的自动化通知。"""
-    try:
-        await notifications.modify(user.user_id, set(req.ids), lambda _: None)
-        return success_response(message="ok")
-    except Exception as exc:
-        logger.warning("Failed to delete notifications: %s", exc)
-        return success_response(message="ok")

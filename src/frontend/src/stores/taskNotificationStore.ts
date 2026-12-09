@@ -110,6 +110,15 @@ export function taskIndicator(notices: TaskNotice[], running = false, waiting = 
   if (notices.some(n => n.status === 'completed')) return {status:'completed',seen:true};
   return {status:'idle',seen:true};
 }
+/** A scheduled task groups many runs: only the latest day's verdicts stay unread,
+ *  so reading today's runs clears the reminder without opening every older one. */
+export function latestDayUnread(notices: TaskNotice[]): TaskNotice[] {
+  if (!notices.length) return notices;
+  const latestDay = new Date(Math.max(...notices.map(n => n.updatedAt))).toDateString();
+  return notices.map(n => n.seen || new Date(n.updatedAt).toDateString() === latestDay ? n : { ...n, seen: true });
+}
+/** A finished result nobody has read yet. */
+export const unreadResult = (n: TaskNotice) => terminal(n.status) && !n.seen;
 export const useTaskNotificationStore = create<TaskNotifications>((set, get) => ({
   ...empty(), scope:'', personalUnread:0, personalReplying:false,
   hydrate: (scope, cutoff = Date.now()) => {
