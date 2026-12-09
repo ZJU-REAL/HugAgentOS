@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Modal, Segmented, message } from 'antd';
-import { Folder, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, FolderOpen, HardDrive, Search, Users } from 'lucide-react';
 import { useComposerDraft } from '../../stores/composerStore';
 import { useDelayedFlag } from '../../hooks';
 import { t } from '../../i18n';
 import type { ResourceItem } from '../../types';
 import { formatListTime } from '../../utils/listTime';
-import { Blank, List, ListSkeleton, Row } from '../ui';
+import { Blank, FileGlyph, List, ListSkeleton, Row } from '../ui';
 import { FilePreviewPane } from './FilePreviewPane';
 import {
   listSpaceRoots, listSpaceEntries, referenceSpaceFile, spaceQuery,
@@ -156,13 +156,23 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
   };
 
   /** A folder, then its subfolders while it is open. */
-  const source = (space: string, path: string, name: string, depth: number) => {
+  const source = (space: string, path: string, name: string, depth: number, kind?: SpaceRoot['kind']) => {
     const key = scopeKey(space, path);
     const current = scope.space === space && scope.path === path;
     const open = depth === 0 || (scope.space === space && (scope.path === path || scope.path.startsWith(path + '/')));
+    const children = dirs[key];
+    // 子目录还没加载时也留出箭头位，加载后没有子目录才去掉，避免名称跳动
+    const expandable = children === undefined || children.length > 0;
+    const Chevron = open ? ChevronDown : ChevronRight;
+    const Icon = depth === 0 ? (kind === 'team' ? Users : HardDrive) : open && children?.length ? FolderOpen : Folder;
     return <div key={key}>
-      <button type="button" className="jx-spaceImport-source" title={name} aria-current={current || undefined} style={{ paddingLeft: 12 + depth * 16 }} onClick={() => openFolder(space, path)}>{name}</button>
-      {open && dirs[key]?.map(entry => source(space, entry.path, entry.name, depth + 1))}
+      <button type="button" className="jx-spaceImport-source" title={name} aria-current={current || undefined} aria-expanded={expandable ? open : undefined}
+        style={{ paddingLeft: 4 + depth * 16 }} onClick={() => openFolder(space, path)}>
+        <span className="jx-spaceImport-chevron">{expandable && <Chevron aria-hidden="true" />}</span>
+        <Icon className="jx-spaceImport-sourceIcon" aria-hidden="true" />
+        <span className="jx-spaceImport-sourceName">{name}</span>
+      </button>
+      {open && children?.map(entry => source(space, entry.path, entry.name, depth + 1))}
     </div>;
   };
 
@@ -171,7 +181,7 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
   const visibleItems = activeTab === 'all' ? items : items.filter(item => item.type === activeTab);
   const showSkeleton = useDelayedFlag(loading);
 
-  return <Modal open={open} onCancel={onClose} width={960} centered title={title || t('从我的空间导入')} className="jx-spaceImport" destroyOnHidden
+  return <Modal open={open} onCancel={onClose} width="min(1240px, 94vw)" centered title={title || t('从我的空间导入')} className="jx-spaceImport" destroyOnHidden
     footer={<>
       <span className="jx-spaceImport-count">{selected.size > 0 && t('已选 {n} 个', { n: selected.size })}</span>
       <Button type="text" onClick={onClose} disabled={submitting}>{t('取消')}</Button>
@@ -187,7 +197,7 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
     </div>
     <div className={`jx-spaceImport-body${previewItem ? ' has-preview' : ''}`}>
       <nav className="jx-spaceImport-sources" aria-label={t('选择来源')}>
-        {roots.map(root => source(root.space_id, '', root.kind === 'personal' ? t('我的空间') : root.name, 0))}
+        {roots.map(root => source(root.space_id, '', root.kind === 'personal' ? t('我的空间') : root.name, 0, root.kind))}
       </nav>
       <div className="jx-spaceImport-files" onScroll={event => {
         const element = event.currentTarget;
@@ -198,7 +208,10 @@ export function MySpaceImportModal({ draftKey, open, onClose, title }: Props) {
             : visibleItems.length + folders.length === 0 ? <Blank title={debouncedKeyword ? t('未找到“{name}”', { name: debouncedKeyword }) : t('暂无文件')} /> : <List>
               {folders.map(entry => <Row key={entry.path} icon={<Folder />} title={entry.name} onClick={() => openFolder(scope.space, entry.path)} />)}
               {visibleItems.map(item => <Row key={item.id} title={item.name} selected={previewItem?.id === item.id} end={formatListTime(item.created_at)}
-                icon={<Checkbox checked={selected.has(item.id)} aria-label={item.name} onChange={() => toggleItem(item.id)} onClick={event => event.stopPropagation()} />}
+                icon={<span className="jx-spaceImport-fileLead">
+                  <Checkbox checked={selected.has(item.id)} aria-label={item.name} onChange={() => toggleItem(item.id)} onClick={event => event.stopPropagation()} />
+                  <FileGlyph name={item.name} />
+                </span>}
                 onClick={() => setPreviewItem(item)} />)}
             </List>}
         {items.length > 0 && cursor && <Button type="text" size="small" loading={loadingMore} onClick={loadMore}>{t('加载更多')}</Button>}

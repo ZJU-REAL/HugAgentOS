@@ -1,6 +1,6 @@
 import { isImeKey } from '../../utils/ime';
 import { Button, Dropdown, Input, message, Modal, type InputRef } from 'antd';
-import { Check, ChevronDown, Plus, Search } from 'lucide-react';
+import { Bot, Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { SearchResultItem } from '../../api';
 import { getAutomationRuns } from '../../api';
@@ -58,8 +58,8 @@ function matchesTypeFilter(item: ChatItem, type: string): boolean {
   return true;
 }
 
-/** Where a conversation came from, when it is not an ordinary one. */
-const sourceLabel = (item: ChatItem) => item.automationRun ? t('定时任务') : item.agentName || (item.planChat ? t('计划') : '');
+/** Where a conversation came from, when it is not an ordinary one. Agent chats get an icon before the title instead. */
+const sourceLabel = (item: ChatItem) => item.automationRun ? t('定时任务') : !item.agentName && item.planChat ? t('计划') : '';
 
 const NO_CHATS: ChatStore['chats'] = {};
 
@@ -187,6 +187,7 @@ export function SearchModal({ onNewChat, onSelectChat, onSelectSearchResult }: S
     const snippet = hasKeyword && (item as SearchResultItem).match_type === 'content' ? (item as SearchResultItem).matched_snippet : undefined;
     return <button type="button" key={item.id} id={'search-' + item.id} className={`jx-searchItem${item === selected ? ' active' : ''}`}
       onMouseMove={() => setSelectedId(item.id)} onFocus={() => setSelectedId(item.id)} onClick={() => open(item)}>
+      {item.agentName && <span className="jx-searchItemAgent" role="img" aria-label={item.agentName} title={item.agentName}><Bot /></span>}
       <span className="jx-searchItemText">
         <span>{highlightKeyword(item.title || t('对话'), searchKeyword)}</span>
         {snippet && <small>{highlightKeyword(snippet, searchKeyword)}</small>}

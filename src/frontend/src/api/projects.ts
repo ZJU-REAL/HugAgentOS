@@ -207,21 +207,70 @@ export async function updateProjectInstructions(projectId: string, instructions:
   return unwrapData<ProjectDetail>(wrapped);
 }
 
-export async function listProjectFiles(projectId: string): Promise<{
+export interface ProjectFileFolder { path: string; name: string; file_count: number }
+/** One page of a project's files: a folder's direct files (and, on its first page, its
+ *  direct subfolders), or with `q` the matching files from every folder. */
+export interface ProjectFilePage {
   items: ProjectFileItem[];
+  /** Files in this listing (the folder's direct files, or every match). */
   total: number;
+  folders: ProjectFileFolder[];
+  next_offset: number | null;
+  /** Files in the whole project. */
+  file_count: number;
   capacity_used: number;
   capacity_limit: number;
-}> {
+}
+export const PROJECT_FILE_PAGE = 100;
+
+/** The same paging as the backend's ``page_project_files``, over a full file list. */
+function pageFiles(all: ProjectFileItem[], folder: string, q: string, offset: number, limit: number) {
+  let matches: ProjectFileItem[];
+  const folders: ProjectFileFolder[] = [];
+  if (q) {
+    const needle = q.toLowerCase();
+    matches = all.filter(item => item.name.toLowerCase().includes(needle));
+  } else {
+    matches = all.filter(item => (item.folder_path || '') === folder);
+    if (offset === 0) {
+      const prefix = folder ? folder + '/' : '';
+      const counts = new Map<string, number>();
+      for (const item of all) {
+        const parent = item.folder_path || '';
+        if (parent === folder || !parent.startsWith(prefix)) continue;
+        const child = parent.slice(prefix.length).split('/')[0];
+        counts.set(child, (counts.get(child) || 0) + 1);
+      }
+      for (const [name, count] of [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+        folders.push({ path: prefix + name, name, file_count: count });
+      }
+    }
+  }
+  const end = offset + limit;
+  return { items: matches.slice(offset, end), total: matches.length, folders,
+    next_offset: end < matches.length ? end : null, file_count: all.length };
+}
+
+export async function listProjectFilePage(projectId: string, { folder = '', q = '', offset = 0, limit = PROJECT_FILE_PAGE }: {
+  folder?: string; q?: string; offset?: number; limit?: number;
+} = {}): Promise<ProjectFilePage> {
+  const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  if (q) query.set('q', q); else if (folder) query.set('folder', folder);
   const wrapped = await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}/files`,
+    `/v1/projects/${encodeURIComponent(projectId)}/files?${query}`,
     undefined,
     isLocalProject(projectId) ? 'local' : undefined,
   );
-  const data = unwrapData<{ items: ProjectFileItem[]; total: number; capacity_used: number; capacity_limit: number }>(wrapped);
+  const data = unwrapData<Partial<ProjectFilePage>>(wrapped);
+  // A backend from before paging ignores the parameters and sends every file: page it here.
+  if (data && !data.folders) return { ...pageFiles(data.items || [], folder, q, offset, limit),
+    capacity_used: data.capacity_used || 0, capacity_limit: data.capacity_limit || 0 };
   return {
     items: data?.items || [],
     total: data?.total || 0,
+    folders: data?.folders || [],
+    next_offset: data?.next_offset ?? null,
+    file_count: data?.file_count || 0,
     capacity_used: data?.capacity_used || 0,
     capacity_limit: data?.capacity_limit || 0,
   };

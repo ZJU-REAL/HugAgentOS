@@ -3,7 +3,7 @@
 .jx-apiAccess>header{display:flex;align-items:center;gap:4px;min-height:28px;}
 .jx-apiAccess h3{flex:1;margin:0;font-size:14px;line-height:20px;font-weight:500;color:var(--color-text);}
 .jx-apiAccess small{font-size:13px;line-height:20px;color:var(--color-text-tertiary);}
-.jx-apiAccess .jx-list{margin:0 -8px;}
+.jx-apiAccess .jx-list:not(.jx-list--boxed){margin:0 -8px;}
 .jx-apiAccess .jx-row{padding:4px 8px;}
 .jx-apiAccess .is-error{color:var(--color-error-text);}
 .jx-apiAccess pre{margin:0;padding:12px;overflow:auto;border-radius:12px;background:var(--color-bg-gray);font-size:12px;line-height:20px;}

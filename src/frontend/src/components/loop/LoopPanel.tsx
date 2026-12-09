@@ -32,7 +32,7 @@ function eventText(event: LoopEvent): string {
 }
 
 /** Goals handed over so far. */
-export function LoopList({ selectedId, runningId, onSelect }: { selectedId?: string; runningId?: string | null; onSelect: (id: string) => void }) {
+function LoopList({ selectedId, runningId, onSelect }: { selectedId?: string; runningId?: string | null; onSelect: (id: string) => void }) {
   const { loops, loading, fetchLoops } = useLoopStore();
   useEffect(() => { void fetchLoops(); }, [fetchLoops]);
   if (!loops.length) return loading ? <SkeletonLines /> : <Blank title={t('暂无任务')} />;

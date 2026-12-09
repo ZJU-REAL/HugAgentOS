@@ -23,6 +23,8 @@ export interface PageConfig {
     show_logo: boolean;
     /** Transparent homepage mark; independent from the square sidebar logo. */
     logo_url: string;
+    /** Where the mark sits relative to the greeting: above it or on its left. */
+    logo_position: HomeLogoPosition;
     /** Whether the configurable suggestion list is shown below the main composer. */
     show_suggestions: boolean;
     /** Questions are displayed three at a time and can be rotated with “换一批”. */
@@ -107,6 +109,7 @@ export const DEFAULT_PAGE_CONFIG: PageConfig = {
   homepage: {
     show_logo: false,
     logo_url: '',
+    logo_position: 'top',
     show_suggestions: true,
     suggested_questions: [
       '分析新能源汽车产业链的关键环节与代表企业',
@@ -191,6 +194,8 @@ export function resolveLoginLogoUrl(branding: Pick<PageConfig['branding'], 'logi
   return branding.login_logo_url.trim() || branding.logo_url.trim() || DEFAULT_PAGE_CONFIG.branding.logo_url;
 }
 
+export type HomeLogoPosition = 'top' | 'left';
+
 export function mergePageConfig(remote: Partial<PageConfig> | null | undefined): PageConfig {
   if (!remote || typeof remote !== 'object') return DEFAULT_PAGE_CONFIG;
   return {
@@ -203,6 +208,7 @@ export function mergePageConfig(remote: Partial<PageConfig> | null | undefined):
         DEFAULT_PAGE_CONFIG.homepage.suggested_questions,
       ),
       ai_suggestions: remote.homepage?.ai_suggestions === true,
+      logo_position: remote.homepage?.logo_position === 'left' ? 'left' : 'top',
     },
     navigation: {
       panel_titles: {
@@ -320,5 +326,5 @@ const RETIRED_LOGO = '/icon.png';
 /** What the home page shows above the composer: the optional logo and the title set in 界面内容 → 页面 → 首页. */
 export function homeHero({ branding, homepage }: Pick<PageConfig, 'branding' | 'homepage'>) {
   const logo = homepage.show_logo && homepage.logo_url !== RETIRED_LOGO ? homepage.logo_url : '';
-  return { logo, title: branding.hero_title || '' };
+  return { logo, title: branding.hero_title || '', logoPosition: homepage.logo_position === 'left' ? 'left' as const : 'top' as const };
 }

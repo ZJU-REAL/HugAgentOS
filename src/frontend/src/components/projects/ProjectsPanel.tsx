@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Dropdown, message } from 'antd';
-import { ArrowUpDown, Check, FolderPlus, Laptop } from 'lucide-react';
+import { ArrowUpDown, Check, FolderPlus, Laptop, User, Users } from 'lucide-react';
 import { createLocalProject } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
+import { projectSource } from '../../projectEdition';
 import { projectCreationTargets, useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useProjectStore, type SortKey } from '../../stores/projectStore';
 import type { ProjectItem } from '../../types';
@@ -16,6 +17,22 @@ import { t } from '../../i18n';
 
 const SORTS: Array<[SortKey, string]> = [['activity', t('最近活动')], ['name', t('名称')], ['created', t('创建时间')]];
 const pickLocalFolder = () => { window.location.href = '/__desktop/pick-local-folder'; };
+/** 一组超过这么多个时先收起，免得个人项目把团队项目挤到页面最下面。 */
+const FOLDED = 8;
+const KIND_ORDER: Record<string, number> = { personal: 0, local: 1 };
+
+/** 按归属分组：个人、本机在前，各团队按出现顺序在后；组内保持当前排序。 */
+function groupBySource(items: ProjectItem[]) {
+  const groups = new Map<string, { title: string; kind: string; rows: ProjectItem[] }>();
+  for (const item of items) {
+    const title = projectSource(item);
+    const key = `${item.kind}:${title}`;
+    const group = groups.get(key);
+    if (group) group.rows.push(item); else groups.set(key, { title, kind: item.kind, rows: [item] });
+  }
+  return [...groups].map(([key, group]) => ({ key, ...group }))
+    .sort((a, b) => (KIND_ORDER[a.kind] ?? 2) - (KIND_ORDER[b.kind] ?? 2));
+}
 
 export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (projectId: string) => void }) {
   const { list, listLoaded, listError, searchKeyword: search, setSearchKeyword: setSearch, sort, setSort, fetchProjects } = useProjectStore(useShallow(s => ({
@@ -30,6 +47,8 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
   // 新建弹窗；字符串是带进去的名称，null 表示关着
   const [draft, setDraft] = useState<string | null>(null);
   const [localError, setLocalError] = useState('');
+  // 展开了全部项目的分组
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
 
   // 首次和改排序立即加载，只有打字才延迟。
   const lastSearch = useRef<string | null>(null);
@@ -61,8 +80,17 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
   const created = (id: string) => { message.success(t('项目已创建')); onOpenProject(id); };
   const favorites = list.filter(item => item.favorite);
   const others = list.filter(item => !item.favorite);
-  const rows = (items: ProjectItem[]) => <List stack className="jx-projectList">{items.map(item =>
-    <ProjectRow key={item.project_id} project={item} activity={activity.get(item.project_id)} onOpen={() => onOpenProject(item.project_id)} />)}</List>;
+  const groups = groupBySource(others);
+  const rows = (key: string, items: ProjectItem[], showSource = false) => {
+    const foldable = !search.trim() && items.length > FOLDED + 2;
+    const folded = foldable && !unfolded.has(key);
+    const toggle = () => setUnfolded(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+    return <List stack boxed className="jx-projectList">{(folded ? items.slice(0, FOLDED) : items).map(item =>
+      <ProjectRow key={item.project_id} project={item} showSource={showSource} activity={activity.get(item.project_id)} onOpen={() => onOpenProject(item.project_id)} />)}
+      {foldable && <Button type="text" className="jx-projectList-more" onClick={toggle}>
+        {folded ? t('显示全部 {n} 个', { n: items.length }) : t('收起')}</Button>}
+    </List>;
+  };
 
   let create: ReactNode = null;
   if (isDesktop && cloud && local) create = <Dropdown trigger={['click']} menu={{ items: [
@@ -88,8 +116,8 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
       {cloud && <Button onClick={() => { setDraft(keyword); setSearch(''); }}>{t('新建“{name}”', { name: keyword })}</Button>}
       <Button type="text" onClick={() => setSearch('')}>{t('清除搜索')}</Button>
     </>} /> : <div className="jx-projectGroups">
-      {favorites.length > 0 && <Section title={t('收藏')}>{rows(favorites)}</Section>}
-      {others.length > 0 && <Section title={favorites.length ? t('其他') : undefined}>{rows(others)}</Section>}
+      {favorites.length > 0 && <Section title={t('收藏')}>{rows('favorites', favorites, groupBySource(favorites).length > 1)}</Section>}
+      {groups.map(group => <Section key={group.key} title={<>{group.kind === 'personal' ? <User /> : group.kind === 'local' ? <Laptop /> : <Users />}{group.title}<span className="jx-projectGroupCount">{group.rows.length}</span></>}>{rows(group.key, group.rows)}</Section>)}
     </div>}
     {empty && !keyword && !listError && <Blank title={t('暂无项目')} action={cloud && <Button onClick={() => setDraft('')}>{t('新建项目')}</Button>} />}
     {cloud && <CreateProjectModal open={draft !== null} initialName={draft || ''}

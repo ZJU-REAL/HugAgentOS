@@ -37,7 +37,6 @@ export const UI_SPACE_DICT: Record<string, string> = {
   '搜索文件、知识库、收藏和分享': 'Search files, knowledge bases, favorites and shares',
   '搜索文档': 'Search documents',
   '改名和简介': 'Name and description',
-  '昨天和更早': 'Yesterday and earlier',
   '智能体密钥': 'Agent key',
   '有密码': 'password set',
   '没有匹配的接口': 'No matching endpoints',

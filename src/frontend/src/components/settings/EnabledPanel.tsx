@@ -5,6 +5,10 @@ import { setPluginEnabled } from '../../api';
 import { t } from '../../i18n';
 import { EditionBusinessRules } from '../../settingsEdition';
 import { useCatalogStore, usePluginStore } from '../../stores';
+import { useAgentStore } from '../../stores/agentStore';
+import { AgentIcon } from '../agent/AgentIcon';
+import { McpIcon } from '../catalog/McpIcon';
+import { SkillAvatar } from '../catalog/skillIcons';
 import { PluginAvatar } from '../catalog/PluginIconPicker';
 import { Blank, IconButton, Page, SearchAction } from '../ui';
 
@@ -18,11 +22,32 @@ export function EnabledPanel() {
   const fetchCatalog = useCatalogStore(state => state.fetchCatalog);
   const installed = usePluginStore(state => state.installed);
   const fetchInstalled = usePluginStore(state => state.fetchInstalled);
+  const agentList = useAgentStore(state => state.agents);
+  const fetchAgents = useAgentStore(state => state.fetchAgents);
+  const updateAgent = useAgentStore(state => state.updateAgent);
+  const toggleBuiltinAgent = useAgentStore(state => state.toggleBuiltinAgent);
   const [query, setQuery] = useState('');
-  useEffect(() => { void fetchInstalled(); }, [fetchInstalled]);
+  useEffect(() => {
+    void fetchInstalled();
+    // 这次会话里已经拉过（例如打开过智能体页）就不再请求；本地启停会直接更新这份列表
+    if (!useAgentStore.getState().agents.length) void fetchAgents();
+  }, [fetchInstalled, fetchAgents]);
 
-  const fromCatalog = (kind: 'agents' | 'skills' | 'mcp'): EnabledItem[] => catalog[kind].filter(item => item.enabled)
-    .map(item => ({ id: item.id, name: item.name, disable: () => toggleItem(kind, item.id, false) }));
+  // 智能体的启停在智能体自己的接口上，和智能体页的停用规则一致：团队智能体不在这里停用
+  const agents: EnabledItem[] = agentList.filter(agent => agent.is_enabled).map(agent => ({
+    id: agent.agent_id, name: agent.name, icon: <AgentIcon agent={agent} size={18} />,
+    disable: agent.owner_type === 'user'
+      ? async () => { await updateAgent(agent.agent_id, { is_enabled: false }); }
+      : agent.owner_type === 'builtin' || agent.owner_type === 'admin'
+        ? async () => { await toggleBuiltinAgent(agent.agent_id, false); }
+        : undefined,
+  }));
+  const skills: EnabledItem[] = catalog.skills.filter(item => item.enabled).map(item => ({
+    id: item.id, name: item.name, icon: <SkillAvatar icon={item.icon} name={item.name} size={18} />, disable: () => toggleItem('skills', item.id, false),
+  }));
+  const connectors: EnabledItem[] = catalog.mcp.filter(item => item.enabled).map(item => ({
+    id: item.id, name: item.name, icon: <McpIcon id={item.id} icon={item.icon} size={18} />, disable: () => toggleItem('mcp', item.id, false),
+  }));
   const plugins: EnabledItem[] = installed.filter(plugin => plugin.enabled !== false).map(plugin => ({
     id: plugin.install_id, name: plugin.name, icon: <PluginAvatar icon={plugin.icon} size={18} />,
     // 管理员统一安装的插件不能由个人停用
@@ -33,9 +58,9 @@ export function EnabledPanel() {
   }));
   const keyword = query.trim().toLowerCase();
   const groups = [
-    { label: t('智能体'), items: fromCatalog('agents') },
-    { label: t('技能'), items: fromCatalog('skills') },
-    { label: t('连接器'), items: fromCatalog('mcp') },
+    { label: t('智能体'), items: agents },
+    { label: t('技能'), items: skills },
+    { label: t('连接器'), items: connectors },
     { label: t('插件'), items: plugins },
   ].map(group => ({ ...group, items: group.items.filter(item => item.name.toLowerCase().includes(keyword)) }))
     .filter(group => group.items.length > 0);

@@ -1,7 +1,8 @@
 import { useEffect, type ReactNode } from 'react';
 import { EditionSettingsContent } from '../../settingsEdition';
-import { navigateTo, pathForPanel } from '../../routing/navigation';
+import { navigateTo } from '../../routing/navigation';
 import { useSettingsSection } from '../../routing/subPages';
+import { useSettingsDialogStore } from '../../stores/settingsDialogStore';
 import { MemoryPage } from '../memory/MemoryPage';
 import { ApiKeyPanel } from './ApiKeyPanel';
 import { ChannelBotsPanel } from './ChannelBotsPanel';
@@ -11,10 +12,7 @@ import { MyLogsPanel } from './MyLogsPanel';
 import { ProfilePanel } from './ProfilePanel';
 import { SystemModelPanel } from './SystemModelPanel';
 import { SystemServicePanel } from './SystemServicePanel';
-import { useSettingsAccess } from './sections';
-
-// 合并前的地址：收藏和旧链接仍然能打开对应的内容
-const MERGED: Record<string, string> = { session: 'profile', password: 'profile', evolution: 'memory', ontology: 'enabled' };
+import { canonicalSettingsSection } from './sections';
 
 const PAGES: Record<string, () => ReactNode> = {
   profile: () => <ProfilePanel />,
@@ -28,16 +26,17 @@ const PAGES: Record<string, () => ReactNode> = {
   mylogs: () => <MyLogsPanel />,
 };
 
-/** 设置：二级导航在侧栏，这里只显示当前这一页。 */
+/** 设置卡片右侧的一页。 */
+export function SettingsSectionContent({ section }: { section: string }) {
+  return <>{PAGES[section]?.() ?? <EditionSettingsContent activeSection={section} />}</>;
+}
+
+/** 直接打开 `/settings/<页>`（收藏、旧链接、新标签页）：回到首页，在上面打开设置卡片。 */
 export default function SettingsPage() {
-  const { sections, ready } = useSettingsAccess();
-  const requested = useSettingsSection('profile');
-  const active = MERGED[requested] ?? requested;
-  const known = sections.some(section => section.id === active);
+  const requested = useSettingsSection('');
   useEffect(() => {
-    const target = known || !ready ? active : 'profile';
-    if (target !== requested) navigateTo(pathForPanel('settings', target), { replace: true });
-  }, [active, known, ready, requested]);
-  if (!known) return null;
-  return PAGES[active]?.() ?? <EditionSettingsContent activeSection={active} />;
+    useSettingsDialogStore.getState().show(requested ? canonicalSettingsSection(requested) : null);
+    navigateTo('/', { replace: true });
+  }, [requested]);
+  return null;
 }

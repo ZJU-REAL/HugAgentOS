@@ -86,6 +86,7 @@ export const SETTINGS_DICT: Record<string, string> = {
   '365 天': '365 days',
   '永不过期': 'Never expires',
   '创建失败：{msg}': 'Create failed: {msg}',
+  '创建密钥': 'Create key',
   '撤销失败：{msg}': 'Failed to revoke: {msg}',
   '已撤销': 'Revoked',
   '已复制到剪贴板': 'Copied to clipboard',

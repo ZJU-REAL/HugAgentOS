@@ -2,7 +2,7 @@ import { t } from '../../i18n';
 import { SkeletonLines } from '../common/LoadState';
 
 export function ProjectListSkeleton() {
-  return <div className="jx-projectList is-loading" role="status" aria-label={t('加载中…')} aria-busy="true">
+  return <div className="jx-list jx-list--boxed jx-projectList is-loading" role="status" aria-label={t('加载中…')} aria-busy="true">
     {Array.from({ length: 6 }, (_, index) => <div className="jx-row" key={index} aria-hidden="true">
       <span className="jx-skeletonBlock" /><span className="jx-skeletonBlock" /><span className="jx-skeletonBlock" />
     </div>)}

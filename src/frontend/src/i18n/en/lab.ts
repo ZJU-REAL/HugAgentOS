@@ -132,6 +132,9 @@ export const LAB_DICT: Record<string, string> = {
 
   // ── 定时任务页（原「自动化」，已拆为侧边栏一级入口） ──
   '新建定时任务': 'New Scheduled Task',
+  '每次执行的内容': 'What to do each run',
+  '到点后智能体按这段内容执行一次，时间已在上面设置，不用再写“每天”“定时”。\n例如：汇总前一天的客户投诉，按问题类型分类，列出需要跟进的事项': 'At each scheduled time the agent runs this once. The timing is set above, so leave out words like "every day".\ne.g. Summarize yesterday\'s customer complaints by issue type and list the items that need follow-up',
+  '例如：客户投诉汇总': 'e.g. Complaint summary',
   '通过对话创建': 'Create through Chat',
   '首次通过对话创建定时任务需要安装插件，请先在能力中心 → 插件里安装后再创建':
     'To create a scheduled task through chat, first install the plugin from Capability Center → Plugins.',
@@ -142,18 +145,20 @@ export const LAB_DICT: Record<string, string> = {
 
   // ── 推荐任务轮播 ──
   '推荐任务': 'Recommended Tasks',
-  '每日行业简报': 'Daily Industry Briefing',
+  '上一组': 'Previous',
+  '下一组': 'Next',
+  '行业简报': 'Industry Briefing',
   '检索过去 24 小时内本行业的重要新闻、政策与竞品动态，按「事实 / 影响 / 建议关注」三段式整理成一份不超过 800 字的简报，并标注信息来源链接。': 'Search the past 24 hours for major industry news, policy changes and competitor moves, then write a briefing of at most 800 words structured as Facts / Impact / What to watch, with source links.',
-  '工作日报汇总': 'Daily Work Report',
+  '工作日报': 'Work Report',
   '汇总我今天的工作内容，按「已完成事项（含量化结果）/ 进行中事项（含阻塞点）/ 明日计划」三部分输出，语气简洁、条目化，可直接粘贴到日报系统。': 'Summarise what I did today in three sections — Completed (with metrics) / In progress (with blockers) / Plan for tomorrow — concise and bulleted, ready to paste into a reporting tool.',
-  '每周工作周报': 'Weekly Report',
+  '工作周报': 'Weekly Report',
   '回顾本周的会话记录与产出文件，生成一份周报：本周关键进展、遇到的问题与解决方式、下周重点计划。每部分不超过 5 条。': 'Review this week\'s conversations and output files, then produce a weekly report: key progress, problems and how they were solved, and next week\'s priorities. At most 5 bullets per section.',
-  '竞品动态监测': 'Competitor Watch',
+  '竞品动态': 'Competitor Watch',
   '搜索我关注的竞品在最近一周的产品发布、融资、人事与公开演讲信息，逐条给出时间、来源与一句话要点，并在末尾总结值得警惕的两个趋势。': 'Search the past week for product launches, funding, personnel changes and public talks from the competitors I follow. List each with date, source and a one-line takeaway, then close with the two trends worth watching.',
   '知识库新增速览': 'Knowledge Base Digest',
   '检查我的知识库在过去一天新增或更新的文档，逐份给出 3 句话摘要与关键结论，最后列出需要我进一步确认的问题。': 'Check which documents in my knowledge base were added or updated in the last day. Give a three-sentence summary and key conclusion for each, then list the open questions that need my confirmation.',
-  '周会材料准备': 'Weekly Meeting Prep',
-  '提前梳理本周周会需要的材料：本周关键数据变化、上周遗留事项的进展、需要在会上拍板的决策点，输出成一页会议提纲。': 'Prepare the material for this week\'s meeting: key metric movements, progress on last week\'s open items, and the decisions that need to be made — as a one-page agenda.',
+  '周会提纲': 'Meeting Agenda',
+  '梳理本周周会需要的材料：本周关键数据变化、上周遗留事项的进展、需要在会上拍板的决策点，输出成一页会议提纲。': 'Prepare the material for this week\'s meeting: key metric movements, progress on last week\'s open items, and the decisions that need to be made — as a one-page agenda.',
 
   // ── #51/#52/#53/#56 定时任务表单校验与展示格式 ──
   '请输入任务名称': 'Enter a task name',
@@ -175,4 +180,6 @@ export const LAB_DICT: Record<string, string> = {
   '项目与执行位置不匹配，本机目录必须在本机执行': 'The project does not match the execution location. Local directories require local execution.',
   '云端任务不能直接访问本机目录，请选择本机执行并绑定项目': 'Cloud tasks cannot access local directories. Choose local execution and link a project.',
   '读取本机目录的定时任务必须绑定本机项目': 'Tasks that read local directories must be linked to a local project.',
+  '从选定的对话里提炼做法，生成可复用的技能': 'Distill how selected conversations got things done into a reusable skill',
+  '设定目标和达标标准，智能体反复执行直到达标': 'Set a goal and success criteria; the agent repeats until they are met',
 };

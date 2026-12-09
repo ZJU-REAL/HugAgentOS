@@ -16,6 +16,8 @@
 .jx-searchItem.active{background:var(--color-fill);}
 .jx-searchItem:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
 .jx-searchItem>svg{color:var(--color-text-secondary);}
+.jx-searchItemAgent{display:inline-flex;flex:none;margin-right:-2px;color:var(--color-text-tertiary);}
+.jx-searchItemAgent>svg.lucide{width:14px;height:14px;}
 .jx-searchItemText{flex:1;min-width:0;}
 .jx-searchItemText>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .jx-searchItemText small{font-size:13px;color:var(--color-text-tertiary);}

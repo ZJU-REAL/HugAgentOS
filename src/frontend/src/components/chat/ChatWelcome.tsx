@@ -39,7 +39,7 @@ export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerPro
   return <div className={`jx-emptyPage${overviewProjectId ? '' : ' jx-emptyPage--main'}`}>
     {isSiteChat && <Button type="text" className="jx-siteLink" onClick={() => useCatalogStore.getState().setPanel('sites')}>{t('我的站点')}</Button>}
     <div className="jx-emptyCenter">
-      {isHome && (hero.logo || hero.title) && <header className="jx-homeHero">
+      {isHome && (hero.logo || hero.title) && <header className={`jx-homeHero${hero.logo && hero.title && hero.logoPosition === 'left' ? ' jx-homeHero--left' : ''}`}>
         {hero.logo && <img src={hero.logo} alt="" />}
         {hero.title && <h1>{t(hero.title)}</h1>}
       </header>}

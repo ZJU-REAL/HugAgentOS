@@ -80,17 +80,17 @@ export default function ShareRecordsPage() {
       : !shown.length && !shownSites.length ? (keyword
         ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
         : <Blank inline title={t('暂无分享记录')} />) : null}
-    {valid.length > 0 && <Section title={t('对话')}><List>{valid.map(share => <Row key={share.share_id} title={share.title || t('未命名分享')}
+    {valid.length > 0 && <Section title={t('对话')}><List boxed>{valid.map(share => <Row key={share.share_id} title={share.title || t('未命名分享')}
       detail={expiry(share)} end={t('{n} 次', { n: (share.view_count ?? 0).toLocaleString() })} onClick={() => openTab(share.preview_url)}
       actions={<>{copyButton(share.preview_url)}<MoreMenu items={menu(share)} /></>} />)}</List></Section>}
-    {shownSites.length > 0 && <Section title={t('站点')}><List>{shownSites.map(site => <Row key={site.site_id} title={site.title}
+    {shownSites.length > 0 && <Section title={t('站点')}><List boxed>{shownSites.map(site => <Row key={site.site_id} title={site.title}
       detail={[getSiteVisibilityTag(site.visibility).label, site.has_password && t('有密码')].filter(Boolean).join(t('，'))}
       end={t('{n} 次', { n: site.view_count.toLocaleString() })} onClick={() => openTab(site.url)}
       actions={<>{copyButton(site.url)}<MoreMenu items={[
         { key: 'open', icon: <Globe />, label: t('打开站点'), onClick: () => openTab(site.url) },
         { key: 'manage', icon: <Settings2 />, label: t('管理站点'), onClick: () => useCatalogStore.getState().setPanel('sites') },
       ]} /></>} />)}</List></Section>}
-    {ended.length > 0 && <Section title={t('已失效')}><List>{ended.map(share => <Row key={share.share_id} muted title={share.title || t('未命名分享')}
+    {ended.length > 0 && <Section title={t('已失效')}><List boxed>{ended.map(share => <Row key={share.share_id} muted title={share.title || t('未命名分享')}
       end={share.revoked && inTime(share) ? t('已终止') : t('已过期')} actions={<MoreMenu items={menu(share)} />} />)}</List></Section>}
   </Page></div>;
 }

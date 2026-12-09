@@ -49,7 +49,9 @@ const sessions = [
   {chat_id:'task-chat',title:'Task saved chat',created_at:'2026-10-03T10:00:00Z',metadata:{automation_task_id:'task-one',automation_run:true},messages:[]},
 ];
 const project = {project_id:'project-one',name:'Research project',description:'Fixture project',kind:'personal',favorite:false,owner_type:'user',created_at:'2026-10-01T10:00:00Z'};
-const projects = Array.from({length: 36}, (_, n) => ({...project, project_id: 'project-' + n, name: 'Project ' + n, description: 'A page scrolling regression project'}));
+// 个人加三个团队各 9 个：每组都不折叠，整页仍然长到要滚动。
+const projects = Array.from({length: 36}, (_, n) => ({...project, project_id: 'project-' + n, name: 'Project ' + n, description: 'A page scrolling regression project',
+  ...(n % 4 ? {kind: 'team', team_id: 'team-' + (n % 4), team_name: 'Team ' + (n % 4)} : {})}));
 const files = Array.from({length: 60}, (_, n) => ({name:'Document '+n+'.txt',path:'Document '+n+'.txt',is_directory:false,size:100,modified_at:'2026-10-01T10:00:00Z'}));
 const space = {space_id:'personal',name:'Personal files',kind:'personal',permission:'admin',mount_path:'/personal'};
 const apps = Array.from({length: 30}, (_, n) => ({applicationKey:'external:app_'+n,revision:1,enabled:true,declaration:{schemaVersion:'1.0.0',id:'app_'+n,title:'Scenario '+n,description:'Scenario application '+n,target:{kind:'external',mode:'browser',url:'https://example.test/app/'+n}},availability:{available:true,reason:null},navigation:{defaultPinned:false,forced:false}}));
@@ -171,7 +173,7 @@ try {
    await page.evaluate(layout => window.__workbench.layout(layout), layout);
    for (const width of [1920, 1280, 390]) {
     await page.setViewportSize({width, height:720});
-    for (const [path, ready] of [['/projects','.jx-projectList .jx-rowTitle'],['/my-space/assets','.jx-row'],['/sites','.jx-sites-list .jx-row'],['/app-center','.jx-appCenter button'],['/ability-center/skills','.jx-libRows .jx-rowTitle'],['/automation','.jx-taskList .jx-rowTitle'],['/settings/profile','.jx-choiceThumb'],['/help','.jx-updates h2'],['/lab','.jx-lab h2']]) {
+    for (const [path, ready] of [['/projects','.jx-projectList .jx-rowTitle'],['/my-space/assets','.jx-row'],['/sites','.jx-sites-list .jx-row'],['/app-center','.jx-appCenter button'],['/ability-center/skills','.jx-libRows .jx-rowTitle'],['/automation','.jx-taskList .jx-rowTitle'],['/help','.jx-updates h2'],['/lab','.jx-lab .jx-tile']]) {
      await page.evaluate(path => window.__workbench.open(path), path);
      const panel = path === '/help' ? 'docs' : path.split('/')[1].replaceAll('-', '_');
      await page.locator('.jx-panel[data-panel="'+panel+'"] '+ready).first().waitFor();
@@ -190,7 +192,7 @@ try {
      assert.equal(metrics.pageOverflow,false,path+' has no horizontal page overflow');
      // A list and its detail scroll separately inside the card.
      if (path.startsWith('/ability-center') || path === '/sites') continue;
-     if (['/lab','/settings/profile'].includes(path) && !metrics.owners.length) continue;
+     if (path === '/lab' && !metrics.owners.length) continue;
      assert.equal(metrics.owners.length,1,path+' has one page scroll owner: '+JSON.stringify(metrics));
      assert.ok(Math.abs(metrics.owners[0].right-metrics.right)<2,path+' scrollbar belongs at page edge: '+JSON.stringify(metrics));
      const reading = ['/projects','/automation'].includes(path) ? ['.jx-page',880] : path.startsWith('/my-space') ? ['.jx-spacePage',880] : path === '/app-center' ? ['.jx-page',880] : null;
@@ -209,10 +211,23 @@ try {
      await page.waitForFunction(before=>document.querySelector('.jx-content').scrollTop>before,before);
      if (width===1920 && layout==='modern') await page.screenshot({path:resolve(output,path.split('/')[1]+'.png'),animations:'disabled'});
     }
+    // Settings is a card over the current page: the address and the page behind it stay put.
+    const behind = page.url();
+    await page.evaluate(() => window.__workbench.open('/settings/profile'));
+    await page.locator('.jx-settingsDialog .jx-choiceThumb').first().waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.jx-settingsDialog')).opacity === '1');
+    assert.equal(page.url(), behind, 'opening settings keeps the current address');
+    const body = await page.locator('.jx-settingsBody').evaluate(node => ({overflowY:getComputedStyle(node).overflowY, pageOverflow:document.documentElement.scrollWidth>innerWidth+1}));
+    assert.equal(body.overflowY, 'auto', 'settings content scrolls inside the card');
+    assert.equal(body.pageOverflow, false, 'settings card has no horizontal page overflow at '+width);
+    if (width===1920 && layout==='modern') await page.screenshot({path:resolve(output,'settings.png'),animations:'disabled'});
+    if (width===390 && layout==='modern') await page.screenshot({path:resolve(output,'settings-phone.png'),animations:'disabled'});
+    await page.keyboard.press('Escape');
+    await page.locator('.jx-settingsDialog').waitFor({state:'hidden'});
    }
   }
   assert.deepEqual(errors,[]);
-  console.log('module pages: app-only cards and plan keyboard launch; one full-width scroll viewport, wheel interaction and no overflow for nine modules, two layouts, three widths passed');
+  console.log('module pages: app-only cards and plan keyboard launch; one full-width scroll viewport, wheel interaction and no overflow for eight modules plus the settings card, two layouts, three widths passed');
 } catch(error) {
  await page.screenshot({path:resolve(output,'failure.png'),animations:'disabled'});
  console.error('URL',page.url(),'ERRORS',errors,'UI',(await page.locator('body').innerText()).slice(-2000));

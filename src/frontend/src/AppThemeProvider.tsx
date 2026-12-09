@@ -43,7 +43,9 @@ export function AppThemeProvider({ children, forceLight = false }: AppThemeProvi
   }, [isDark]);
 
   const provide = (content: ReactNode) => (
-    <ConfigProvider theme={getAppTheme(isDark, reducedMotion)} button={{ autoInsertSpace: false }} locale={getLang() === 'en' ? enUS : zhCN}>
+    <ConfigProvider theme={getAppTheme(isDark, reducedMotion)} button={{ autoInsertSpace: false }}
+      // 下拉菜单至少和选择框一样宽，选项更长时跟着变宽，不截成省略号
+      popupMatchSelectWidth={false} locale={getLang() === 'en' ? enUS : zhCN}>
       {content}
     </ConfigProvider>
   );

@@ -6,6 +6,8 @@ import {
 import { MySpaceImportModal } from '../file';
 import { PluginAvatar } from '../catalog/PluginIconPicker';
 import { McpIcon } from '../catalog/McpIcon';
+import { SkillAvatar } from '../catalog/skillIcons';
+import { AgentIcon } from '../agent/AgentIcon';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { usePageConfigStore } from '../../stores/pageConfigStore';
 import { useCatalogStore } from '../../stores/catalogStore';
@@ -15,7 +17,7 @@ import type { InputAreaProps, ComposerOptions } from './composerTypes';
 import type { ComposerState } from './useComposerState';
 import type { ComposerEditor } from './useComposerEditor';
 
-interface Entry { key: string; name: string; kind: string; icon?: ReactNode; off?: boolean; pick: () => void }
+interface Entry { key: string; name: string; kind: string; icon?: ReactNode; pick: () => void }
 interface Category { key: string; label: string; icon: ReactNode; entries: Entry[]; emptyAction?: { label: string; run: () => void } }
 
 /** 输入框左下的 +：文件、能力、处理方式都从这里加，也可以直接搜。 */
@@ -36,20 +38,21 @@ export function ComposerAddMenu({ state, editor, options, fileInputRef }: {
   const categories: Category[] = [
     ...(!options.disableMention ? [{
       key: 'agents', label: t('智能体'), icon: <Bot />,
-      entries: state.agents.map((a) => ({ key: a.agent_id, name: a.name, kind: t('智能体'), off: !a.is_enabled, pick: () => editor.onPickAgentFromMenu(a) })),
+      // 只列已启用的：未启用的选了也用不了
+      entries: state.agents.filter((a) => a.is_enabled).map((a) => ({ key: a.agent_id, name: a.name, kind: t('智能体'), icon: <AgentIcon agent={a} size={16} />, pick: () => editor.onPickAgentFromMenu(a) })),
     }] : []),
     {
       key: 'skills', label: t('技能'), icon: <Zap />,
-      entries: state.skills.map((s) => ({ key: s.id, name: s.name, kind: t('技能'), off: !s.enabled, pick: () => editor.onPickSkillFromMenu(s.id, s.name) })),
+      entries: state.skills.filter((s) => s.enabled).map((s) => ({ key: s.id, name: s.name, kind: t('技能'), icon: <SkillAvatar icon={s.icon} name={s.name} size={16} />, pick: () => editor.onPickSkillFromMenu(s.id, s.name) })),
     },
     {
       key: 'connectors', label: t('连接器'), icon: <Plug />,
-      entries: state.connectors.map((c) => ({ key: c.id, name: c.name, kind: t('连接器'), icon: <McpIcon id={c.id} icon={c.icon} size={16} />, pick: () => editor.onPickConnectorFromMenu(c.id, c.name) })),
+      entries: state.connectors.filter((c) => c.enabled).map((c) => ({ key: c.id, name: c.name, kind: t('连接器'), icon: <McpIcon id={c.id} icon={c.icon} size={16} />, pick: () => editor.onPickConnectorFromMenu(c.id, c.name) })),
     },
     {
       key: 'plugins', label: t('插件'), icon: <Puzzle />, emptyAction: { label: t('前往插件市场'), run: () => useCatalogStore.getState().setPanel('ability_center', 'plugins') },
-      entries: state.installedPlugins.filter((p) => p.callable !== false).map((p) => ({
-        key: p.install_id, name: p.name, kind: t('插件'), off: p.enabled === false, icon: <PluginAvatar icon={p.icon} size={16} />, pick: () => editor.onPickPluginFromMenu(p),
+      entries: state.installedPlugins.filter((p) => p.callable !== false && p.enabled !== false).map((p) => ({
+        key: p.install_id, name: p.name, kind: t('插件'), icon: <PluginAvatar icon={p.icon} size={16} />, pick: () => editor.onPickPluginFromMenu(p),
       })),
     },
     // 提示词：社区版没有；商业版按「应用可见范围」放行。
@@ -64,8 +67,8 @@ export function ComposerAddMenu({ state, editor, options, fileInputRef }: {
     return needle ? entries.filter((entry) => entry.name.toLowerCase().includes(needle)) : entries;
   };
   const rows = (entries: Entry[], showKind: boolean) => entries.map((entry) => (
-    <MenuItem key={`${entry.kind}-${entry.key}`} label={entry.name} icon={showKind ? undefined : entry.icon} title={entry.name}
-      extra={entry.off ? t('未启用') : showKind ? entry.kind : undefined} onClick={run(entry.pick)} />
+    <MenuItem key={`${entry.kind}-${entry.key}`} label={entry.name} icon={entry.icon} title={entry.name}
+      extra={showKind ? entry.kind : undefined} onClick={run(entry.pick)} />
   ));
 
   const sub = categories.find((item) => item.key === category);

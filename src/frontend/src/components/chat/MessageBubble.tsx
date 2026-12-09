@@ -120,8 +120,9 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
         {!publicChat && <MessageActions m={m} messageIndex={messageIndex} currentChatId={currentChatId}
           exportChatRecord={exportChatRecord} regenerate={regenerate} editAndResend={editAndResend} />}
 
-        {/* Follow-up questions */}
-        {m.role === 'assistant' && m.followUpQuestions && m.followUpQuestions.length > 0 && (
+        {/* Follow-up questions: the workspace composer offers the top one as ghost text
+            (useComposerState.suggestedFollowUp); only the public chat still lists them here. */}
+        {publicChat && m.role === 'assistant' && m.followUpQuestions && m.followUpQuestions.length > 0 && (
           <FollowUpQuestions questions={m.followUpQuestions} chatId={currentChatId} send={send} />
         )}
 

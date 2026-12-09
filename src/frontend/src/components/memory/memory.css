@@ -1,16 +1,16 @@
 /* 记忆管理：列表、关于你、图谱 */
 .jx-memColumns{display:flex;align-items:flex-start;gap:56px;}
 .jx-memColumns>:first-child{flex:1;min-width:0;}
-.jx-memFacts{display:flex;flex-direction:column;gap:12px;margin:0 -12px;}
-.jx-memFacts .jx-section{gap:0;}
+.jx-memFacts{display:flex;flex-direction:column;gap:24px;}
+.jx-memFacts .jx-section{gap:8px;}
 .jx-memFacts ul{margin:0;padding:0;list-style:none;}
-.jx-memRow{position:relative;display:flex;flex-wrap:wrap;align-items:center;min-height:34px;padding:0 12px;border-radius:10px;}
+.jx-memRow{position:relative;display:flex;flex-wrap:wrap;align-items:center;min-height:48px;padding:4px 12px 4px 16px;}
 .jx-memRow:is(:hover,:focus-within,.is-open){background:var(--color-fill-hover);}
-.jx-memRow.is-editing{padding:6px 12px;background:none;}
+.jx-memRow.is-editing{padding:10px 16px;background:none;}
 .jx-memText{flex:1 1 0;min-width:0;padding:7px 0;border:0;background:none;color:var(--color-text);font:inherit;line-height:20px;text-align:left;overflow-wrap:anywhere;cursor:pointer;}
 .jx-memText:focus-visible{outline:2px solid var(--color-primary);outline-offset:1px;border-radius:var(--radius-xs);}
 .jx-memText .jx-memLock{width:14px;height:14px;margin-left:8px;vertical-align:-2px;color:var(--color-text-tertiary);}
-.jx-memRow>small{flex-basis:100%;display:none;padding-bottom:8px;margin-top:-4px;font-size:13px;line-height:20px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-memRow>small{flex-basis:100%;display:none;padding-bottom:10px;margin-top:-4px;font-size:13px;line-height:20px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
 .jx-memRow.is-open>small{display:block;}
 .jx-memRowActions{/* layout-ok: two icon buttons inside one row */display:inline-flex;flex:none;}
 .jx-memEdit{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;}
@@ -19,6 +19,7 @@
 .jx-memUndo .ant-btn{color:inherit;text-decoration:underline;}
 .jx-memNote{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-bottom:12px;}
 .jx-memOption{display:flex;align-items:center;justify-content:space-between;gap:24px;min-width:200px;cursor:pointer;}
+.jx-memPager{padding:8px 0 0;}
 .jx-memCount{color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
 
 .jx-memAbout{flex:none;width:280px;}
@@ -76,4 +77,4 @@
   .jx-memGraph{position:relative;}
   .jx-memGraphSide{position:absolute;inset:auto 0 0;z-index:2;width:auto;max-height:50%;border:1px solid var(--color-border);border-radius:16px 16px 0 0;background:var(--color-bg-container);}
 }
-@media (hover:none){.jx-memRow{min-height:44px;}}
+@media (hover:none){.jx-memRow{min-height:48px;}}

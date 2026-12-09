@@ -1,13 +1,4 @@
-/* 应用中心：图标和名称，能用的在前 */
-.jx-appCenter{display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:12px;}
-.jx-appCenter>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-width:0;height:112px;padding:0 8px;border:1px solid var(--color-border);border-radius:14px;background:var(--color-bg-container);color:var(--color-text);font:inherit;font-size:14px;line-height:20px;cursor:pointer;}
-.jx-appCenter>button:hover{border-color:var(--color-control);background:var(--color-fill-hover);}
-.jx-appCenter>button:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
-.jx-appCenter-name,.jx-appCenter small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.jx-appCenter small{margin:-8px 0 -6px;font-size:12px;color:var(--color-text-tertiary);}
-.jx-appCenter-icon{position:relative;display:inline-flex;}
-.jx-appCenter-icon .jx-applicationIcon{width:28px;height:28px;}
-.jx-appCenter-icon>b{position:absolute;top:-8px;left:20px;min-width:18px;box-sizing:border-box;padding:0 5px;border-radius:9px;background:var(--color-primary);color:var(--color-text-white);font-size:12px;line-height:18px;font-weight:400;}
+/* 应用中心：入口卡片见 components/ui/tile.css；用不了的列在下面 */
 .jx-appCenter-off .jx-applicationIcon{width:16px;height:16px;}
 .jx-appCenter-off>.jx-rowTitle{flex:0 0 auto;min-width:88px;}
 .jx-appCenter-feedback{margin:0;color:var(--color-error-text);}

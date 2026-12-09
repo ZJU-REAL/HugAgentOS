@@ -13,6 +13,7 @@ import { ComposerContext } from './ComposerContext';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { extractClipboardImageFiles } from '../../utils/clipboardFiles';
 import { hasChatInvocation } from '../../utils/chatInvocation';
+import { isImeKey } from '../../utils/ime';
 import { t } from '../../i18n';
 import { richEditor } from './composerRichText';
 import { pastePlainText, insertClipboardContent } from './composerClipboard';
@@ -79,7 +80,7 @@ function MainInputArea({
     input, activeMention, activeSkill, activePlugin, activeConnector, activeCommand,
     referencedChats, uploadedFiles, importedSpaceFiles, queuedMessage,
     currentChatId, activeRunId, sending, updateQueuedMessage, quotedFollowUp,
-    imageInputRef,
+    imageInputRef, suggestedFollowUp,
   } = state;
   const {
     slashVisible, slashEntries, sIdx, mentionVisible, mentionCandidates,
@@ -93,7 +94,6 @@ function MainInputArea({
   // 本机文件夹对话在本机服务起来之前不能发：框禁用，上面的项目位仍可换到云端。
   const localPlane = useChatLocalPlane(currentChatId);
   const localBlocked = localPlaneBlocked(localPlane);
-  const shownPlaceholder = localBlocked ? t('本机服务就绪后可以继续') : placeholder;
   const voiceEpoch = useComposerStore(s => s.epoch);
   const voice = useVoiceInput(`${state.draftKey}:${voiceEpoch}`, editor.editorRef);
   const onKeyDown = createComposerKeyHandler(state, suggestions, editor);
@@ -121,6 +121,32 @@ function MainInputArea({
   const composerHasContent = !!input.trim() || !!activeCommand;
 
   const hasAttachments = uploadedFiles.length > 0 || importedSpaceFiles.length > 0;
+
+  // 上一条回答的首选追问以灰色占位文字出现在空输入框里：Enter 直接发送，Tab 填进框里再改。
+  // 框里一有内容（文字、chip、附件）它就让位，不会和用户自己的输入抢 Enter。
+  const followUpHint = showPlaceholder && !hasAttachments && !localBlocked && !sending && !voice.busy
+    ? suggestedFollowUp : null;
+  const shownPlaceholder = localBlocked ? t('本机服务就绪后可以继续') : followUpHint || placeholder;
+  const acceptFollowUpHint = (e: React.KeyboardEvent<HTMLDivElement>): boolean => {
+    if (!followUpHint || composingRef.current || isImeKey(e)) return false;
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      send(followUpHint);
+      return true;
+    }
+    if (e.key === 'Tab') {
+      const rich = editorRef.current && richEditor(editorRef.current);
+      if (!rich) return false;
+      e.preventDefault();
+      e.stopPropagation();
+      rich.chain().focus('end').insertContent({ type: 'text', text: followUpHint }).run();
+      syncText();
+      return true;
+    }
+    return false;
+  };
   const canSteerQueued = !!activeRunId
     && !hasAttachments
     && !hasChatInvocation(queuedMessage?.invocation);
@@ -240,6 +266,7 @@ function MainInputArea({
               if (voice.busy && e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault(); e.stopPropagation(); if (voice.phase === 'recording') voice.finish(); return;
               }
+              if (acceptFollowUpHint(e)) return;
               onKeyDown(e);
               if (e.key.toLowerCase() === 'v' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
                 editorHostRef.current?.setAttribute('data-plain-paste', 'true');
@@ -275,7 +302,7 @@ function MainInputArea({
             <div
               className="jx-composerPlaceholder"
               data-placeholder={shownPlaceholder}
-              data-mobile-placeholder={localBlocked ? shownPlaceholder : mobilePlaceholder || placeholder}
+              data-mobile-placeholder={localBlocked || followUpHint ? shownPlaceholder : mobilePlaceholder || placeholder}
               aria-hidden="true"
             />
           )}

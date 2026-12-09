@@ -37,6 +37,7 @@
 .jx-projectFiles-row:is(:hover,:focus-within){background:var(--color-fill-hover);}
 .jx-projectFiles-row svg{flex:none;color:var(--color-text-secondary);}
 .jx-projectFiles-row svg.is-open{transform:rotate(90deg);}
+.jx-projectFiles-more,.jx-projectFiles-more:is(:hover,:focus-within){background:none;color:var(--color-text-secondary);font-size:13px;}
 .jx-projectFiles-open{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;}
 .jx-projectFiles-open:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
 .jx-projectFiles-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

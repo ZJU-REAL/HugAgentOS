@@ -1,9 +1,9 @@
 import { createEnvironmentProject, type ProjectEnvironment } from "../api/projectEnvironment";
 import { create } from 'zustand';
 import type { UploadProgress } from '../utils/uploadProgress';
+import type { ProjectFilePage } from '../api/projects';
 import type {
   ProjectDetail,
-  ProjectFileItem,
   ProjectItem,
   ProjectKind,
 } from '../types';
@@ -11,7 +11,7 @@ import {
   deleteProject as apiDeleteProject,
   getProject as apiGetProject,
   listProjects,
-  listProjectFiles,
+  listProjectFilePage,
   removeProjectFile,
   toggleProjectFavorite,
   updateProject as apiUpdateProject,
@@ -53,7 +53,8 @@ interface ProjectStoreState {
   currentProject: ProjectDetail | null;
   /** Why the current project failed to load; while null and currentProject is not loaded yet, it is loading. */
   detailError: string | null;
-  projectFiles: ProjectFileItem[];
+  /** First page of the project's root folder; the files pane loads further pages and folders itself. */
+  fileRoot: ProjectFilePage | null;
   filesLoading: boolean;
   filesError: string | null;
   capacityUsed: number;
@@ -116,7 +117,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   currentProjectId: null,
   currentProject: null,
   detailError: null,
-  projectFiles: [],
+  fileRoot: null,
   filesLoading: false,
   filesError: null,
   capacityUsed: 0,
@@ -193,7 +194,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       currentProjectId: projectId, detailError: null,
       ...(switched ? {
-        currentProject: null, projectFiles: [],
+        currentProject: null, fileRoot: null,
         capacityUsed: 0, capacityLimit: 0, filesLoading: false, filesError: null,
       } : {}),
     });
@@ -226,7 +227,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       currentProjectId: null,
       currentProject: null,
       detailError: null,
-      projectFiles: [],
+      fileRoot: null,
       filesLoading: false,
       filesError: null,
       capacityUsed: 0,
@@ -385,12 +386,12 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     const generation = projectGeneration;
     set({ filesLoading: true, filesError: null });
     try {
-      const { items, capacity_used, capacity_limit } = await listProjectFiles(currentProjectId);
+      const page = await listProjectFilePage(currentProjectId);
       if (generation !== projectGeneration || get().currentProjectId !== currentProjectId) return;
       set({
-        projectFiles: items,
-        capacityUsed: capacity_used ?? 0,
-        capacityLimit: capacity_limit ?? 0,
+        fileRoot: page,
+        capacityUsed: page.capacity_used,
+        capacityLimit: page.capacity_limit,
       });
     } catch (err) {
       if (generation === projectGeneration && get().currentProjectId === currentProjectId) {

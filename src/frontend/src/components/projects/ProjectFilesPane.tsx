@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Button, Dropdown, Tooltip, message } from 'antd';
 import { FileUp, FolderUp, LoaderCircle, Plus } from 'lucide-react';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
+import { useResetOnChange } from '../../hooks/useResetOnChange';
 import { useProjectStore } from '../../stores/projectStore';
 import type { ProjectDetail, ProjectFileItem, ResourceItem } from '../../types';
 import { SkeletonLines } from '../common/LoadState';
@@ -15,8 +16,8 @@ import { t } from '../../i18n';
 
 /** 项目文件夹里的文件。本机项目直接读电脑上的真实文件，增删在文件管理器里做。 */
 export default function ProjectFilesPane({ project }: { project: ProjectDetail }) {
-  const { projectFiles: files, filesLoading, filesError, refreshFiles, capacityUsed, capacityLimit, uploadFiles, removeFile, uploadProgress } = useProjectStore(useShallow(s => ({
-    projectFiles: s.projectFiles, filesLoading: s.filesLoading, filesError: s.filesError, refreshFiles: s.refreshFiles,
+  const { fileRoot, filesLoading, filesError, refreshFiles, capacityUsed, capacityLimit, uploadFiles, removeFile, uploadProgress } = useProjectStore(useShallow(s => ({
+    fileRoot: s.fileRoot, filesLoading: s.filesLoading, filesError: s.filesError, refreshFiles: s.refreshFiles,
     capacityUsed: s.capacityUsed, capacityLimit: s.capacityLimit, uploadFiles: s.uploadFiles, removeFile: s.removeFile,
     uploadProgress: s.uploadProgress
   })));
@@ -25,7 +26,13 @@ export default function ProjectFilesPane({ project }: { project: ProjectDetail }
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<ProjectFileItem | null>(null);
+  // Search runs on the server across every folder, once typing pauses (SearchAction debounces).
   const [keyword, setKeyword] = useState('');
+  const query = keyword.trim();
+  const [searchOpen, setSearchOpen] = useState<React.Key[]>([]);
+  useResetOnChange([query], () => setSearchOpen([]));
+  // Open folders survive a refresh (after an upload or a delete); search keeps its own.
+  const [browseOpen, setBrowseOpen] = useState<React.Key[]>([]);
 
   const upload = useCallback(async (picked: File[]) => {
     if (!picked.length) return;
@@ -67,15 +74,17 @@ export default function ProjectFilesPane({ project }: { project: ProjectDetail }
     mime_type: preview.mime_type, size: preview.size_bytes, download_url: preview.download_url,
     type: preview.mime_type?.startsWith('image/') ? 'image' : 'document', created_at: preview.created_at || '',
   };
-  const word = keyword.trim().toLowerCase();
-  const shown = word ? files.filter(file => file.name.toLowerCase().includes(word)) : files;
+  const fileCount = fileRoot?.file_count || 0;
+  // Each new root page (a refresh) or query starts the list over.
+  const [rootVersion, setRootVersion] = useState(0);
+  useResetOnChange([fileRoot], () => setRootVersion(version => version + 1));
   const usage = t('{folder}：已用 {used}，共 {limit}', { folder: project.folder_name || project.name, used: fmtBytes(capacityUsed), limit: fmtBytes(capacityLimit || 0) });
-  const empty = !files.length && !filesError && !uploadProgress;
+  const empty = !fileCount && !filesError && !uploadProgress;
   return <div className={`jx-projectFiles${dragActive ? ' is-dropping' : ''}`} {...dropZoneProps}>
     {!(empty && canUpload && !filesLoading) && <div className="jx-projectRail-tools">
       {isLocal ? <span title={project.local_path || ''}>{project.local_path}</span>
-        : <Tooltip title={usage}><span>{t('{n} 个文件', { n: files.length })}</span></Tooltip>}
-      {files.length > 0 && <SearchAction value={keyword} onChange={setKeyword} placeholder={t('搜索文件')} />}
+        : <Tooltip title={usage}><span>{t('{n} 个文件', { n: fileCount })}</span></Tooltip>}
+      {fileCount > 0 && <SearchAction debounce={250} value={keyword} onChange={setKeyword} placeholder={t('搜索文件')} />}
       {isLocal && project.local_path && <Button type="text" size="small"
         onClick={() => { window.location.href = '/__desktop/open-path?path=' + encodeURIComponent(project.local_path!); }}>{t('打开文件夹')}</Button>}
       {canUpload && <Dropdown trigger={['click']} menu={{ items: [
@@ -86,8 +95,9 @@ export default function ProjectFilesPane({ project }: { project: ProjectDetail }
     {uploadProgress && <div className="jx-projectFiles-upload" role="status"><LoaderCircle className="jx-spin" aria-hidden="true" />
       {t('正在上传 {done} / {total}', { done: uploadProgress.done, total: uploadProgress.total })}</div>}
     {filesError && <Blank error title={t('项目文件加载失败')} detail={filesError} onRetry={() => void refreshFiles().catch(() => {})} />}
-    {filesLoading && !files.length ? <SkeletonLines rows={4} /> : files.length > 0
-      ? <ProjectFileList key={project.project_id + (word ? ':search' : '')} files={shown} canEdit={canUpload} expandAll={!!word}
+    {filesLoading && !fileRoot ? <SkeletonLines rows={4} /> : fileRoot && fileCount > 0
+      ? <ProjectFileList key={`${project.project_id}:${rootVersion}:${query}`} projectId={project.project_id} root={fileRoot} query={query}
+        canEdit={canUpload} expandedKeys={query ? searchOpen : browseOpen} onExpandedKeysChange={query ? setSearchOpen : setBrowseOpen}
         onPreview={setPreview} onDelete={deleteFile} onDeleteFolder={path => void deleteFolder(path)} />
       : empty && (canUpload ? <div className="jx-projectFiles-empty"><span>{t('拖拽文件到此处上传')}</span>
         <Button onClick={() => fileInput.current?.click()}>{t('上传')}</Button></div> : <Blank title={t('暂无文件')} />)}

@@ -11,7 +11,9 @@ import '../../styles/automation.css';
 import type { AutomationRun, AutomationTask } from '../../types';
 import { SkeletonLines } from '../common/LoadState';
 import { Blank, IconButton, List, Page, SearchAction, Section } from '../ui';
-import { AutomationCreatePage } from './AutomationCreatePage';
+import { AutomationCreateModal } from './AutomationCreateModal';
+import { AutomationPresetCarousel } from './AutomationPresetCarousel';
+import type { AutomationPreset } from './automationPresets';
 import { AutomationRunList } from './AutomationRunList';
 import { AutomationTaskPage } from './AutomationTaskPage';
 import { AutomationTaskRow } from './AutomationTaskRow';
@@ -41,15 +43,14 @@ function AutomationHome() {
   const notices = useTaskNotificationStore(s => s.notices);
   const [view, setView] = useState<'tasks' | 'runs'>('tasks');
   const { latestOf, chatRunOf, runs, loading: runsLoading, reload } = useAutomationRuns(tasks, { history: view === 'runs', onSettled: fetchTasks });
-  const [creating, setCreating] = useState(false);
+  // false 关闭；null 空白新建；带示例时预填
+  const [creating, setCreating] = useState<AutomationPreset | null | false>(false);
   const [keyword, setKeyword] = useState('');
   const [sort, setSort] = useState<SortKey>('attention');
   const [showEnded, setShowEnded] = useState(false);
   useEffect(() => { void fetchTasks(); }, [fetchTasks]);
 
-  if (creating) return <AutomationCreatePage onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void fetchTasks(); }} />;
-
-  const isUnread = (run?: AutomationRun) => { const notice = run?.chat_id && notices['chat:' + run.chat_id]; return !!notice && unreadResult(notice); };
+  const isUnread = (run?: AutomationRun) => !!run?.chat_id && unreadResult(notices['chat:' + run.chat_id]);
   const word = keyword.trim().toLowerCase();
   const shown = tasks.filter(task => !word || [task.name, task.description, task.prompt].some(text => text?.toLowerCase().includes(word))).sort(compare[sort]);
   const refresh = () => { void fetchTasks(); void reload(); };
@@ -58,7 +59,7 @@ function AutomationHome() {
     useTaskRailStore.getState().show(latest ? 'history' : 'settings');
     if (latest) openTaskRun(task, latest); else navigateTo(pathForPanel('automation', task.task_id));
   };
-  const rows = (items: AutomationTask[]) => <List stack className="jx-taskList">{items.map(task => {
+  const rows = (items: AutomationTask[]) => <List stack boxed className="jx-taskList">{items.map(task => {
     const latest = latestOf(task);
     return <AutomationTaskRow key={task.task_id} task={task} latest={latest} unread={isUnread(latest)} onOpen={() => open(task)} onChanged={refresh}
       onSettings={() => { useTaskRailStore.getState().show('settings'); if (latest?.chat_id) openTaskRun(task, latest); else navigateTo(pathForPanel('automation', task.task_id)); }} />;
@@ -92,12 +93,14 @@ function AutomationHome() {
       <IconButton label={t('排序')} icon={<ArrowUpDown />} />
     </Dropdown> : <IconButton label={t('刷新')} icon={<RefreshCw />} loading={runsLoading} onClick={refresh} />}
     <Segmented aria-label={t('定时任务视图')} value={view} onChange={setView} options={[{ value: 'tasks', label: t('任务') }, { value: 'runs', label: t('记录') }]} />
-    <Button type="primary" onClick={() => setCreating(true)}>{t('新建任务')}</Button>
+    <Button type="primary" onClick={() => setCreating(null)}>{t('新建任务')}</Button>
   </>}>
+    {view === 'tasks' && !word && <AutomationPresetCarousel onPick={setCreating} />}
     {availabilityWarning && <Blank error title={t(availabilityWarning)} action={<Button onClick={refresh}>{t('重新连接')}</Button>} />}
     {loading && !tasks.length ? <SkeletonLines rows={5} />
       : !shown.length ? word ? <Blank title={t('未找到“{name}”', { name: keyword.trim() })} action={<Button onClick={() => setKeyword('')}>{t('清除搜索')}</Button>} />
-        : !availabilityWarning && <Blank title={t('暂无定时任务')} action={<Button onClick={() => setCreating(true)}>{t('新建任务')}</Button>} />
+        : !availabilityWarning && <Blank title={t('暂无定时任务')} action={<Button onClick={() => setCreating(null)}>{t('新建任务')}</Button>} />
       : view === 'tasks' ? list : <AutomationRunList tasks={shown} runs={runs} isUnread={isUnread} onOpen={openTaskRun} onOpenTask={open} />}
+    <AutomationCreateModal open={creating !== false} preset={creating || null} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void fetchTasks(); }} />
   </Page>;
 }

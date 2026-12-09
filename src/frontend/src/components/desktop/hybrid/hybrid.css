@@ -15,7 +15,3 @@
 .jx-localTag>svg.lucide{flex:none;width:13px;height:13px;}
 .jx-locNote{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;min-height:22px;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
 .jx-locNote>svg.lucide{flex:none;}
-/* 定时任务「更多」面板的行布局会把首个 span 当标签列，这里让补充行贴着开关右对齐 */
-.jx-taskMore>div.jx-locNote{justify-content:flex-end;gap:4px 8px;min-height:22px;padding-bottom:6px;text-align:right;}
-.jx-taskMore>div.jx-locNote>span:first-child{width:auto;color:var(--color-text-secondary);}
-.jx-taskMore>div.jx-locNote>:last-child:not(:first-child){margin-left:0;white-space:normal;}

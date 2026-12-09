@@ -53,6 +53,8 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
         # The home page starts with the composer; a mark and title appear only when set.
         "show_logo": False,
         "logo_url": "",
+        # "top" puts the mark above the title, "left" puts it beside the title.
+        "logo_position": "top",
         "show_suggestions": True,
         # Nightly personal questions (core.chat.home_suggestions). They are stored per user,
         # never in this publicly readable block.

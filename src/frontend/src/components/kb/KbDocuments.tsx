@@ -64,7 +64,7 @@ export function KbDocuments({ item, listing, query, setQuery, onOpen, onReindex,
     return <Row key={doc.id} title={name} detail={about(doc)} end={formatListTime(doc.created_at)} onClick={() => onOpen(doc)} actions={<><Button size="small" onClick={() => onOpen(doc)}>{t('打开')}</Button>{menu(doc)}</>} />;
   };
   const section = (key: Filter, title: string | null, rows: KBDocument[]) => rows.length > 0 && (filter === 'all' || filter === key)
-    && <Section key={key} title={title}><List cols className="jx-kbDocs">{rows.map(row)}</List></Section>;
+    && <Section key={key} title={title}><List cols boxed className="jx-kbDocs">{rows.map(row)}</List></Section>;
   const shown = { all: documents, indexed: ready, processing, failed }[filter];
   const label = filters.find(({ key }) => key === filter)?.label;
 
@@ -82,7 +82,7 @@ export function KbDocuments({ item, listing, query, setQuery, onOpen, onReindex,
       {notice}
       {files.length > 0 && <KbUpload item={item} files={files} setFiles={setFiles} onProgress={done => { void reload(); if (done) onChanged(); }} />}
       {error ? <Blank inline error title={t('文档加载失败：{reason}', { reason: error })} onRetry={() => void reload()} />
-        : loading ? <ListSkeleton />
+        : loading ? <ListSkeleton boxed />
         : shown.length ? null
         : query.trim() ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
         : documents.length ? <Blank inline title={t('当前页没有“{name}”的文档', { name: label ?? '' })} action={<Button size="small" onClick={() => setFilter('all')}>{t('查看全部')}</Button>} />
