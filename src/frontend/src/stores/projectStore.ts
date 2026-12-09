@@ -66,6 +66,8 @@ interface ProjectStoreState {
   createModalOpen: boolean;
   referenceModalOpen: boolean;
   instructionsEditOpen: boolean;
+  /** The sidebar's "Project settings" asks this project's header to open its name/goal form; openProject clears it. */
+  infoEditProjectId: string | null;
 
 
   // ── Actions ──
@@ -103,6 +105,7 @@ interface ProjectStoreState {
   setCreateModalOpen: (v: boolean) => void;
   setReferenceModalOpen: (v: boolean) => void;
   setInstructionsEditOpen: (v: boolean) => void;
+  setInfoEditProjectId: (projectId: string | null) => void;
 }
 
 export const useProjectStore = create<ProjectStoreState>((set, get) => ({
@@ -127,6 +130,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   createModalOpen: false,
   referenceModalOpen: false,
   instructionsEditOpen: false,
+  infoEditProjectId: null,
 
 
   setSearchKeyword: (q) => set({ searchKeyword: q }),
@@ -155,6 +159,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   },
 
   openProject: async (projectId) => {
+    // 普通打开不带编辑请求；侧栏「项目设置」在调用后再挂上。
+    set({ infoEditProjectId: null });
     const selection = ++projectSelectionGeneration;
     const chat = useChatStore.getState();
     const userId = chat.currentUserId;
@@ -442,6 +448,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   setCreateModalOpen: (v) => set({ createModalOpen: v }),
   setReferenceModalOpen: (v) => set({ referenceModalOpen: v }),
   setInstructionsEditOpen: (v) => set({ instructionsEditOpen: v }),
+  setInfoEditProjectId: (projectId) => set({ infoEditProjectId: projectId }),
 }));
 
 export type { SortKey, ProjectKind };

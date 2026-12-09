@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useAuthStore } from '../stores/authStore';
-import { useDeploymentModeStore } from '../stores/deploymentModeStore';
+import { connectionLimited, useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ExternalApplication } from './externalApi';
 import {setHostedWorkbenchOrigin} from './sourceRequest';
 import {sourceDirectory, projectedSource, type SourceDirectory} from './sourceCatalog';
@@ -120,14 +120,26 @@ function scheduleFallback(){
   clearTimeout(timer);timer=undefined;
   if(consumers && !events && pageVisible())timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));
 }
+/** Where connections are limited, revisions are checked with wait=0 at this interval instead of
+ *  holding a 25 s long-poll per source (see connectionLimited). */
+const LIMITED_REVISION_CHECK_MS = 30000;
+function pause(ms:number,signal:AbortSignal){
+  return new Promise<void>(resolve=>{
+    const done=()=>{clearTimeout(wait);signal.removeEventListener('abort',done);resolve();};
+    const wait=setTimeout(done,ms);
+    signal.addEventListener('abort',done,{once:true});
+  });
+}
 function watchRevisions(id:string,sources:WorkbenchSource[]){
   const watcher=new AbortController();events=watcher;
+  const limited=connectionLimited();
   void Promise.allSettled(sources.map(async source=>{
     while(!watcher.signal.aborted && context().id===id){
       const revision=snapshots[source]?.revision;if(!revision)return;
-      const result=await workbenchRequest<{data:{revision:string}}>('/v1/workbench/catalog/events?revision='+encodeURIComponent(revision),
+      const result=await workbenchRequest<{data:{revision:string}}>('/v1/workbench/catalog/events?revision='+encodeURIComponent(revision)+(limited?'&wait=0':''),
         {signal:watcher.signal,background:true},source);
       if(result?.data?.revision && result.data.revision!==revision)await reloadSources({only:[source]});
+      else if(limited)await pause(LIMITED_REVISION_CHECK_MS,watcher.signal);
     }
   })).finally(()=>{
     if(events!==watcher)return;

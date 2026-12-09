@@ -92,7 +92,7 @@ pub fn dispatch_for_window(app: &AppHandle, id: &str, label: &str) {
         "zoom_reset" => crate::display::adjust_user_zoom(app, 0),
         "check_update" => {
             let update_base = app.state::<Shared>().update_base.clone();
-            crate::update::check_and_install(app.clone(), update_base, false);
+            crate::update::check_and_install(app.clone(), update_base);
         }
         "website" => {
             let shared = app.state::<Shared>();

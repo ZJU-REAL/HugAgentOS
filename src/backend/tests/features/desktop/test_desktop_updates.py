@@ -251,3 +251,30 @@ def test_slim_update_requires_its_runtime_and_reuses_published_bytes(tmp_path):
     assert "HUGAGENT_RUNTIME_SOURCE" in result.stderr
     index = json.loads((directory / "release-index.json").read_text())
     assert index["latest"]["windows-x86_64"]["version"] == "1.0.6"
+
+
+def test_download_is_resumable_and_handed_to_nginx_only_when_it_asks(tmp_path, monkeypatch):
+    directory = tmp_path / "release"
+    directory.mkdir()
+    (directory / "HugAgentOS_2.0.0_x64-setup.exe").write_bytes(b"installer")
+    monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
+    app = FastAPI()
+    app.include_router(router)
+    url = "/v1/desktop/download/HugAgentOS_2.0.0_x64-setup.exe"
+    with TestClient(app) as client:
+        # Direct access (desktop local mode, no nginx): the backend sends bytes and honours Range.
+        assert client.get(url).content == b"installer"
+        resumed = client.get(url, headers={"Range": "bytes=4-"})
+        assert resumed.status_code == 206
+        assert resumed.content == b"aller"
+        # The bundled nginx sets the header; nginx then sends the file from its own mount.
+        handed = client.get(url, headers={"X-Desktop-Release-Accel": "1"})
+        assert handed.status_code == 200
+        assert handed.content == b""
+        assert handed.headers["x-accel-redirect"] == "/_desktop_release/HugAgentOS_2.0.0_x64-setup.exe"
+        assert handed.headers["content-type"] == "application/octet-stream"
+        # Validation still runs before any hand-off.
+        assert client.get("/v1/desktop/download/missing.exe",
+                          headers={"X-Desktop-Release-Accel": "1"}).status_code == 404
+        assert client.get("/v1/desktop/download/..%2Fx",
+                          headers={"X-Desktop-Release-Accel": "1"}).status_code == 404

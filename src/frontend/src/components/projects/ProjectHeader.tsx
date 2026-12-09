@@ -53,7 +53,12 @@ export default function ProjectHeader({ projectId }: { projectId: string }) {
   const toggleRail = useProjectRailStore(s => s.toggle);
   const mobile = useIsMobileViewport();
   const team = useProjectTeamMenu(project);
-  const [editing, setEditing] = useState(false);
+  const [editingLocal, setEditing] = useState(false);
+  // 侧栏「项目设置」带着请求进来：详情加载好、且有编辑权限时直接展开名称和目标的编辑表单。
+  const editRequested = useProjectStore(s => s.infoEditProjectId === projectId);
+  const permission = project?.permission;
+  const editing = editingLocal || (editRequested && (permission === 'admin' || permission === 'edit'));
+  const closeEditing = () => { setEditing(false); useProjectStore.getState().setInfoEditProjectId(null); };
   const back = mobile && <IconButton label={t('所有项目')} icon={<ArrowLeft />} onClick={backToList} />;
   if (!project) return failed ? <section className="jx-projectHeader"><div className="jx-projectHeader-error" role="alert">
     {back}<span>{t('项目已删除或无访问权限')}</span>
@@ -70,7 +75,7 @@ export default function ProjectHeader({ projectId }: { projectId: string }) {
     ...(project.is_owner ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => confirmDeleteProject(project, backToList) }] : []),
   ];
   return <section className="jx-projectHeader">
-    {editing ? <ProjectInfoForm project={project} onClose={() => setEditing(false)} /> : <>
+    {editing ? <ProjectInfoForm project={project} onClose={closeEditing} /> : <>
       <div className="jx-projectHeader-heading">
         {back}
         <Tooltip title={projectSource(project)}><h1>{project.name}</h1></Tooltip>

@@ -2,6 +2,7 @@ use super::transport::is_same_origin;
 use super::ProxyState;
 use crate::config::ProvisionMode;
 use crate::local_server::LocalServerStatus;
+use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -12,7 +13,7 @@ use axum::response::sse::Sse;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::Json;
-use futures_util::Stream;
+use futures_util::{SinkExt, Stream, StreamExt};
 use std::convert::Infallible;
 #[derive(serde::Serialize)]
 pub(super) struct SetupStatus {
@@ -69,9 +70,52 @@ pub(super) async fn desktop_events(
     Query(query): Query<EventsQuery>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let with_logs = query.logs.as_deref() == Some("1");
+    let stream = status_frames(state, with_logs)
+        .map(|data| Ok::<_, Infallible>(Event::default().data(data)));
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+/// The same frames over a WebSocket, for the SPA: the window's HTTP/1.1 origin allows
+/// six connections, and a WebSocket does not take one of them the way SSE does.
+pub(super) async fn desktop_events_socket(
+    State(state): State<ProxyState>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    // Pages of any site may open a WebSocket here: only this window's own page may listen.
+    if !is_same_origin(
+        &headers,
+        state.bound_port.load(std::sync::atomic::Ordering::Relaxed),
+    ) {
+        return (StatusCode::FORBIDDEN, "Cross-origin request rejected").into_response();
+    }
+    ws.on_upgrade(move |socket| async move {
+        let (mut send, mut receive) = socket.split();
+        let mut frames = std::pin::pin!(status_frames(state, false));
+        let every = std::time::Duration::from_secs(15);
+        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        loop {
+            tokio::select! {
+                frame = frames.next() => match frame {
+                    Some(data) => if send.send(Message::Text(data)).await.is_err() { break },
+                    None => break,
+                },
+                message = receive.next() => match message {
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    _ => {}
+                },
+                // Finds a page that went away without closing, like the SSE keep-alive.
+                _ = ping.tick() => if send.send(Message::Ping(Vec::new())).await.is_err() { break },
+            }
+        }
+    })
+}
+
+/// Serialized full status, one per change; a frame equal to the previous one is skipped.
+fn status_frames(state: ProxyState, with_logs: bool) -> impl Stream<Item = String> {
     let receiver = state.local_server.subscribe();
     let updates = crate::update::subscribe();
-    let stream = futures_util::stream::unfold(
+    futures_util::stream::unfold(
         (
             state,
             receiver,
@@ -104,15 +148,10 @@ pub(super) async fn desktop_events(
                 if last.as_deref() == Some(data.as_str()) {
                     continue;
                 }
-                let event = Event::default().data(data.clone());
-                return Some((
-                    Ok::<_, Infallible>(event),
-                    (state, receiver, updates, cached, Some(data)),
-                ));
+                return Some((data.clone(), (state, receiver, updates, cached, Some(data))));
             }
         },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    )
 }
 
 pub(super) async fn start_local_install(

@@ -1,4 +1,4 @@
-//! Release notices trigger ordinary signed updater checks, never installation.
+//! Release notices trigger signed updater checks and background prefetch, never installation.
 use crate::update;
 use futures_util::StreamExt;
 use std::sync::Arc;
@@ -15,10 +15,8 @@ fn retry_delay(failures: u32, unsupported: bool) -> u64 {
     }
 }
 
-fn jitter_ms() -> u64 {
-    let mut bytes = [0u8; 2];
-    let _ = getrandom::getrandom(&mut bytes);
-    u16::from_le_bytes(bytes) as u64 % 1500
+fn jitter() -> Duration {
+    update::jitter(Duration::from_millis(1500))
 }
 
 /// Each process has one cloud subscription and one serialized, coalescing check worker.
@@ -30,19 +28,9 @@ pub fn start(app: tauri::AppHandle, base: String, client: reqwest::Client) {
         loop {
             worker_demand.notified().await;
             // Spread a publication burst across clients without recurring frontend timers.
-            tokio::time::sleep(Duration::from_millis(jitter_ms())).await;
-            let mut status = update::subscribe();
-            while update::status().busy {
-                if status.changed().await.is_err() {
-                    return;
-                }
-            }
-            update::check_and_install(app.clone(), worker_base.clone(), true);
-            while update::status().busy {
-                if status.changed().await.is_err() {
-                    return;
-                }
-            }
+            tokio::time::sleep(jitter()).await;
+            // Checks immediately; any package download is spread and throttled by prefetch.
+            update::prefetch(app.clone(), worker_base.clone()).await;
         }
     });
     tauri::async_runtime::spawn(async move {
@@ -66,7 +54,7 @@ pub fn start(app: tauri::AppHandle, base: String, client: reqwest::Client) {
             }
             let seconds = retry_delay(failures, unsupported);
             failures = failures.saturating_add(1);
-            tokio::time::sleep(Duration::from_millis(seconds * 1000 + jitter_ms())).await;
+            tokio::time::sleep(Duration::from_secs(seconds) + jitter()).await;
         }
     });
 }

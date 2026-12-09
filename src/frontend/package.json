@@ -94,6 +94,7 @@
     "test:desktop-menu-browser": "node scripts/test-desktop-menu-browser.mjs",
     "test:composer-project-menu-browser": "node scripts/test-composer-project-menu-browser.mjs",
     "test:desktop-proxy-browser": "node scripts/test-desktop-proxy-browser.mjs",
+    "test:desktop-connection-budget-browser": "node scripts/test-desktop-connection-budget-browser.mjs",
     "test:desktop-chrome": "node scripts/test-desktop-chrome-browser.mjs",
     "test:markdown-composer-browser": "node scripts/test-markdown-composer-browser.mjs",
     "test:project-file-preview-browser": "node scripts/test-project-file-preview-browser.mjs",

@@ -320,6 +320,18 @@ pubkey 验签 → 安装 → 重启`。远程模式默认让更新源跟随当�
 `JX_DESKTOP_UPDATE_BASE`（未设时回退 `JX_DEFAULT_SERVER_BASE`），避免向本机 CE 服务查询并不存在的
 桌面安装包。后端接口见 `src/backend/features/desktop/api/desktop.py`。
 
+**后台预下载**（`src-tauri/src/update/staging.rs`）：客户端收到发版通知（或 30 分钟兜底检查）后立即查清单，
+侧边栏随即出现「更新到 x.y.z」；安装包则在 30 分钟内的随机时刻开始、以 4 MB/s 限速下载到应用缓存目录
+`updates/`，支持断点续传，下载完验签。用户点「更新」时包已就绪就直接安装重启；没下完则停掉后台下载、
+从已下载的位置全速续传。安装前会把包复制到匿名临时文件再验一次签。发布源返回 429/503 时，后台下载
+5–15 分钟后重试。后台请求带 `X-Desktop-Update-Mode: background` 头，手动更新不带。
+
+**分发**：Docker 部署下，后端只校验文件名，安装包由前端 nginx 从只读挂载的发布目录直接发送
+（`X-Accel-Redirect`，见 `src/frontend/default.conf.template` 的 `/api/v1/desktop/download/`）。
+带后台头的下载全站最多 10 个并发、每个 1 MB/s，超出返回 503；手动更新不受这个限制。挂载来自
+`docker-compose.yml` 的 `${HOST_STORAGE_PATH}/desktop_release`；自定义了 `DESKTOP_RELEASE_DIR`
+时 nginx 找不到文件，会回退到后端发送。安装包 URL 写成对象存储 / CDN 的绝对地址时，下载完全不经过本服务。
+
 ### 一次性前置：生成签名密钥（不做则构建/更新都不可用）
 
 `bundle.createUpdaterArtifacts` 已开启，**构建时必须提供签名私钥**，否则 `npm run build` 失败。

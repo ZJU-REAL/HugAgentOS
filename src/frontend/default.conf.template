@@ -1,3 +1,15 @@
+# 桌面客户端后台预下载（X-Desktop-Update-Mode: background）的全站并发与单连接限速；
+# 手动更新不带该头，不受限。说明见下方 /api/v1/desktop/download/。
+map $http_x_desktop_update_mode $desktop_update_background {
+    background  "bg";
+    default     "";
+}
+map $http_x_desktop_update_mode $desktop_update_rate {
+    background  1m;
+    default     0;
+}
+limit_conn_zone $desktop_update_background zone=desktop_update_bg:1m;
+
 server {
     listen 80;
     server_name _;
@@ -6,6 +18,9 @@ server {
 
     resolver 127.0.0.11 valid=10s ipv6=off;
     set $backend backend;
+    # 只有带 X-Desktop-Update-Mode: background 的请求被限速（其余为 0 即不限）；放在 server 级，
+    # 桌面安装包下载经过的每个 location（含 X-Accel 内部跳转后）都继承它。
+    limit_rate $desktop_update_rate;
 
     location = /index.html {
         try_files $uri =404;
@@ -60,6 +75,47 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 300s;
         proxy_send_timeout 300s;
+    }
+
+    # 桌面安装包下载：后端只校验文件名，文件由 nginx 从只读挂载的发布目录直接发送
+    # （X-Accel-Redirect + sendfile，支持 Range 续传）。后台预下载最多 10 个并发、每个 1 MB/s，
+    # 超出返回 503，客户端稍后重试。
+    location ^~ /api/v1/desktop/download/ {
+        limit_conn desktop_update_bg 10;
+        limit_conn_status 503;
+        # 标记本请求经过了校验；内部跳转保留它，下面的回退 location 据此拒绝外部直访。
+        set $desktop_release_checked 1;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Desktop-Release-Accel 1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+    }
+
+    # 只能由上面的 X-Accel-Redirect 进入；挂载里找不到文件时回到后端直接发送。
+    location ^~ /_desktop_release/ {
+        internal;
+        alias /srv/desktop_release/;
+        error_page 404 = @desktop_release_backend;
+    }
+
+    location @desktop_release_backend {
+        if ($desktop_release_checked != 1) {
+            return 404;
+        }
+        rewrite ^/_desktop_release/(.*)$ /v1/desktop/download/$1 break;
+        proxy_pass http://$backend:${BACKEND_PORT};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_read_timeout 300s;
     }
 
     location /api/ {

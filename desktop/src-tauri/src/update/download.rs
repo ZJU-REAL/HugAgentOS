@@ -1,16 +1,12 @@
 //! Disk-backed update transport; the plugin remains responsible for native installation.
 use base64::Engine;
-use futures_util::StreamExt;
+use std::path::PathBuf;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
 
-pub(super) async fn download_and_install(
-    app: &tauri::AppHandle,
-    update: tauri_plugin_updater::Update,
-    mut progress: impl FnMut(usize, Option<u64>),
-    finished: impl FnOnce() + Send + 'static,
-) -> Result<(), String> {
-    let config: tauri_plugin_updater::Config = serde_json::from_value(
+pub(super) const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+pub(super) fn config(app: &tauri::AppHandle) -> Result<tauri_plugin_updater::Config, String> {
+    serde_json::from_value(
         app.config()
             .plugins
             .0
@@ -18,71 +14,66 @@ pub(super) async fn download_and_install(
             .cloned()
             .ok_or("缺少更新器配置")?,
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())
+}
+
+/// Background transfers are resumable, so only a foreground download keeps an overall deadline.
+pub(super) fn client(
+    update: &tauri_plugin_updater::Update,
+    config: &tauri_plugin_updater::Config,
+    background: bool,
+) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent("tauri-plugin-updater")
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(45))
-        .timeout(update.timeout.unwrap_or(Duration::from_secs(1800)))
         .danger_accept_invalid_certs(config.dangerous_accept_invalid_certs)
         .danger_accept_invalid_hostnames(config.dangerous_accept_invalid_hostnames);
+    if !background {
+        builder = builder.timeout(update.timeout.unwrap_or(Duration::from_secs(1800)));
+    }
     if update.no_proxy {
         builder = builder.no_proxy();
     } else if let Some(proxy) = &update.proxy {
         builder = builder.proxy(reqwest::Proxy::all(proxy.as_str()).map_err(|e| e.to_string())?);
     }
-    let mut headers = update.headers.clone();
-    headers
-        .entry(reqwest::header::ACCEPT)
-        .or_insert(reqwest::header::HeaderValue::from_static(
-            "application/octet-stream",
-        ));
-    let response = builder
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(update.download_url.clone())
-        .headers(headers)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?;
-    const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-    let total = response.content_length();
-    if total.is_some_and(|n| n > MAX_BYTES) {
-        return Err("更新包超过 8 GiB 上限".into());
-    }
-    // Anonymous, private temporary file: no path can replace the verified data.
-    let file = tempfile::tempfile().map_err(|e| e.to_string())?;
-    let mut writer = tokio::fs::File::from_std(file);
-    let mut stream = response.bytes_stream();
-    let mut received = 0u64;
-    while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| e.to_string())?;
-        received += chunk.len() as u64;
-        if received > MAX_BYTES {
+    builder.build().map_err(|e| e.to_string())
+}
+
+/// Installs a staged package from a private copy, so the verified bytes cannot change
+/// between the signature check and installation.
+pub(super) async fn install(
+    update: tauri_plugin_updater::Update,
+    staged: PathBuf,
+    public_key: String,
+    finished: impl FnOnce() + Send + 'static,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let source = std::fs::File::open(&staged).map_err(|e| e.to_string())?;
+        // Anonymous, private temporary file: no path can replace the verified data.
+        let mut private = tempfile::tempfile().map_err(|e| e.to_string())?;
+        let copied = std::io::copy(&mut source.take(MAX_BYTES + 1), &mut private)
+            .map_err(|e| e.to_string())?;
+        if copied > MAX_BYTES {
+            let _ = std::fs::remove_file(&staged);
             return Err("更新包超过 8 GiB 上限".into());
         }
-        writer.write_all(&chunk).await.map_err(|e| e.to_string())?;
-        progress(chunk.len(), total);
-    }
-    writer.flush().await.map_err(|e| e.to_string())?;
-    let file = writer.into_std().await;
-    let public_key = config.pubkey;
-    tauri::async_runtime::spawn_blocking(move || {
         // SAFETY: this private file has no concurrent writers and outlives the mapping.
         // A mapping preserves the plugin's slice API without an installer-sized heap Vec.
-        let mapped = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| e.to_string())?;
-        verify(&mapped, &update.signature, &public_key)?;
+        let mapped = unsafe { memmap2::Mmap::map(&private) }.map_err(|e| e.to_string())?;
+        if let Err(error) = verify(&mapped, &update.signature, &public_key) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(format!("更新包签名校验失败：{error}"));
+        }
         finished();
         update.install(&mapped[..]).map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    Ok(())
+    .map_err(|e| e.to_string())?
 }
 
-fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
+pub(super) fn verify(bytes: &[u8], signature: &str, key: &str) -> Result<(), String> {
     fn decode(value: &str) -> Result<String, String> {
         String::from_utf8(
             base64::engine::general_purpose::STANDARD
