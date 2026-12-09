@@ -1,33 +1,26 @@
 import { useState } from 'react';
 import { Popover, Button, Upload, message } from 'antd';
 import type { UploadProps } from 'antd';
-import { AppstoreOutlined, UploadOutlined, UndoOutlined } from '@ant-design/icons';
+import { UploadOutlined, UndoOutlined } from '@ant-design/icons';
 import { t } from '../../i18n';
-import { APP_ICON_LIBRARY, PLUGIN_ICON_LIBRARY } from '../../utils/iconLibrary';
+import { APP_ICON_LIBRARY, DEFAULT_PLUGIN_ICON, PLUGIN_ICON_LIBRARY } from '../../utils/iconLibrary';
 
 const MAX_UPLOAD_BYTES = 80 * 1024; // raw image cap; ~107KB after base64, < the backend's 200KB cap
 
-/** Plugin avatar: built-in library path / data-URI / URL; falls back to the generic plugin glyph.
+/** Plugin avatar: built-in library path / data-URI / URL; falls back to the default plugin icon.
  *  `round` matches the circular avatars the skill / connector / agent cards use. */
 export function PluginAvatar({ icon, size = 36, round = false }: { icon?: string | null; size?: number; round?: boolean }) {
-  const value = String(icon || '').trim();
-  if (value) {
-    return (
-      <img src={value} alt="" width={size} height={size}
-        style={{
-          borderRadius: round ? '50%' : 8,
-          objectFit: 'contain',
-          display: 'block',
-          background: 'var(--color-bg-container)',
-          border: round ? '1px solid var(--color-border)' : undefined,
-          flexShrink: 0,
-        }} />
-    );
-  }
+  const value = String(icon || '').trim() || DEFAULT_PLUGIN_ICON;
   return (
-    <div className="jx-mcp-iconWrap jx-mcp-iconFallback" style={{ width: size, height: size }}>
-      <AppstoreOutlined style={{ color: 'var(--color-tint-purple)' }} />
-    </div>
+    <img src={value} alt="" width={size} height={size}
+      style={{
+        borderRadius: round ? '50%' : 8,
+        objectFit: 'contain',
+        display: 'block',
+        background: 'var(--color-bg-container)',
+        border: round ? '1px solid var(--color-border)' : undefined,
+        flexShrink: 0,
+      }} />
   );
 }
 

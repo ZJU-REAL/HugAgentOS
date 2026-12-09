@@ -268,6 +268,8 @@ def get_installed_detail(
                     "url": m.url,
                     "enabled": mc_enabled,
                     "needs_runtime": m.transport == "stdio",
+                    # No personal switch can start it: the runtime is missing.
+                    "locked": m.transport == "stdio",
                     "tools": tools,
                 }
             )

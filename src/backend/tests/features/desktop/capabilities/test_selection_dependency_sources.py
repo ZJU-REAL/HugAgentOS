@@ -6,7 +6,6 @@ from features.desktop.capabilities import skill_paths
 from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skills
 
-from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -43,27 +42,28 @@ def test_offline_non_none_catalog_defaults_filter_with_actual_user(client, monke
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: None)
     monkeypatch.setattr(skill_account, 'current_local_user_id', lambda: "a-different-user")
     catalog_resolver.invalidate_capability_cache()
+    monkeypatch.setattr(
+        catalog_resolver,
+        "get_runtime_catalog",
+        lambda *args, **kw: {
+            "skills": [
+                {"id": name, "enabled": True} for name in ["good-default", "bad-default"]
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        services,
+        "CatalogService",
+        lambda db: SimpleNamespace(get_user_overrides=lambda user: {}),
+    )
+    monkeypatch.setattr(catalog_resolver, "_owned_enabled_ids", lambda *args: ([], []))
     if cached:
-        catalog_resolver.process_state().capability_cache[USER] = (
-            monotonic() + 60,
-            (["good-default", "bad-default"], [], []),
-        )
-    else:
-        monkeypatch.setattr(
-            catalog_resolver,
-            "get_runtime_catalog",
-            lambda *args, **kw: {
-                "skills": [
-                    {"id": name, "enabled": True} for name in ["good-default", "bad-default"]
-                ]
-            },
-        )
-        monkeypatch.setattr(
-            services,
-            "CatalogService",
-            lambda db: SimpleNamespace(get_user_overrides=lambda user: {}),
-        )
-        monkeypatch.setattr(catalog_resolver, "_owned_enabled_ids", lambda *args: ([], []))
+        catalog_resolver.resolve_all_runtime_enabled(object(), USER)
+
+        def must_not_rebuild(*args, **kw):
+            raise AssertionError("expected a cache hit")
+
+        monkeypatch.setattr(catalog_resolver, "get_runtime_catalog", must_not_rebuild)
     try:
         enabled, agents, mcps = catalog_resolver.resolve_all_runtime_enabled(object(), USER)
         assert enabled == ["good-default"]

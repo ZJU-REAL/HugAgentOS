@@ -121,6 +121,7 @@
     "test:chat-customization": "node scripts/test-chat-customization.mjs",
     "test:sidebar-navigation": "npm run test:module-navigation-model && node scripts/test-sidebar-navigation-browser.mjs && npm run test:module-navigation && npm run test:workbench-browser",
     "test:module-navigation-model": "esbuild scripts/test-module-navigation-model.ts --bundle --platform=node --format=esm --define:import.meta.env={} --outfile=node_modules/.tmp/test-module-navigation-model.mjs && node node_modules/.tmp/test-module-navigation-model.mjs",
+    "test:home-suggestions-browser": "node scripts/test-home-suggestions-browser.mjs",
     "test:module-pages": "node scripts/test-module-pages-browser.mjs && npm run test:chat-width-browser"
   },
   "dependencies": {

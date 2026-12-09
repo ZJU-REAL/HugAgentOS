@@ -58,6 +58,7 @@ SKIP_TOOLS = frozenset(
         "list_scheduled_tasks",
         "list_channel_conversations",
         "get_scheduled_task",
+        "list_task_history",
         # 技能管理
         "search_marketplace",
         "list_my_skills",

@@ -1,8 +1,10 @@
 import { usePublicChat } from '../../public-chat/PublicChatContext';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useEditionStore, usePluginUiStore } from '../../stores';
 import { resolveText } from '../../plugin-ui';
 import { useAgentStore } from '../../stores/agentStore';
+import { useAuthStore } from '../../stores/authStore';
+import { useHomeSuggestionsStore } from '../../stores/homeSuggestionsStore';
 import { usePageConfig } from '../../hooks/usePageConfig';
 import { projectOverviewId } from '../../stores/chatStore';
 import { t } from '../../i18n';
@@ -47,15 +49,30 @@ export function useChatWelcome(chat: ChatItem | undefined) {
   const homepageLogoUrl = usePageConfig('homepage.logo_url', '/icon.png');
   const showHomepageSuggestions = usePageConfig('homepage.show_suggestions', true);
   const configuredHomepageSuggestions = usePageConfig<string[]>('homepage.suggested_questions', []);
-  const suggestionPage = page.questions === configuredHomepageSuggestions && page.show === showHomepageSuggestions ? page.index : 0;
+  const aiSuggestions = usePageConfig('homepage.ai_suggestions', false);
+
+  // ── Personal questions: the signed-in user's own, else the configured list ──
+  const userId = useAuthStore((s) => s.authUser?.user_id);
+  const personalFor = !publicChat && showHomepageSuggestions && aiSuggestions ? userId : undefined;
+  const ownSuggestions = useHomeSuggestionsStore((s) => (s.userId === personalFor ? s.questions : undefined));
+  const suggestionsPending = useHomeSuggestionsStore((s) => !!personalFor && !(s.userId === personalFor && s.settled));
+  const isHomepage = !chat?.agentId && !chat?.siteChat && !chat?.messages.length;
+  const chatId = chat?.id;
+  useEffect(() => {
+    if (personalFor && isHomepage) useHomeSuggestionsStore.getState().visit(personalFor);
+  }, [personalFor, isHomepage, chatId]);
+  const personalSuggestions = !!personalFor && !!ownSuggestions?.length;
+  const sourceSuggestions = personalSuggestions && ownSuggestions ? ownSuggestions : configuredHomepageSuggestions;
+
+  const suggestionPage = page.questions === sourceSuggestions && page.show === showHomepageSuggestions ? page.index : 0;
   const setSuggestionPage = (update: (value: number) => number) => setPage({
-    questions: configuredHomepageSuggestions, show: showHomepageSuggestions, index: update(suggestionPage),
+    questions: sourceSuggestions, show: showHomepageSuggestions, index: update(suggestionPage),
   });
   const homepageSuggestions = useMemo(
     () => showHomepageSuggestions
-      ? configuredHomepageSuggestions.filter((prompt) => typeof prompt === 'string' && prompt.trim())
+      ? sourceSuggestions.filter((prompt) => typeof prompt === 'string' && prompt.trim())
       : [],
-    [configuredHomepageSuggestions, showHomepageSuggestions],
+    [sourceSuggestions, showHomepageSuggestions],
   );
   const suggestionPageCount = Math.max(
     1,
@@ -92,8 +109,8 @@ export function useChatWelcome(chat: ChatItem | undefined) {
     showHomepageLogo: false, homepageLogoUrl, cfgProductName: publicChat.name,
     heroTitle: publicChat.name, heroSubtitle: publicChat.description || t('有什么可以帮你？'),
     inputPlaceholder: t('向{name}提问...', { name: publicChat.name }),
-    suggestedQuestions: publicChat.suggested_questions, visibleHomepageSuggestions: [],
+    suggestedQuestions: publicChat.suggested_questions, visibleHomepageSuggestions: [], personalSuggestions, suggestionsPending,
     suggestionPageCount: 1, setSuggestionPage, pluginShortcuts: [], cfgDisclaimer: '',
   };
-  return { overviewProjectId: projectOverviewId(chat), isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer };
+  return { overviewProjectId: projectOverviewId(chat), isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer };
 }

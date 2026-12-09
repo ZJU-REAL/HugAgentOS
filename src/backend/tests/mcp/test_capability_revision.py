@@ -77,3 +77,31 @@ def test_second_worker_sees_a_change_without_waiting_for_the_ttl(factory):
     worker_a.invalidate_cache()
     assert "rev_c" not in worker_a.get_all_servers()
     assert "rev_c" not in worker_b.get_all_servers()
+
+
+def test_toggle_saved_by_another_worker_applies_at_once(factory):
+    from core.capabilities.catalog import resolver
+    from core.capabilities.catalog.overrides import CatalogService
+    from core.db.models import AdminSkill
+    from core.db.models.identity import UserShadow
+
+    with factory() as db:
+        db.add(UserShadow(user_id="rev-user", user_center_id="rev-user", username="rev-user"))
+        db.add(AdminSkill(skill_id="rev-toggle", skill_content="---\nname: x\n---\n", display_name="x",
+                          description="x", owner_user_id="rev-user", is_enabled=True))
+        db.commit()
+
+    def enabled():
+        with factory() as db:
+            return "rev-toggle" in resolver.resolve_all_runtime_enabled(db, "rev-user")[0]
+
+    resolver.invalidate_capability_cache()
+    try:
+        assert enabled()
+        # Writing straight to the database leaves this process's cache in place, as another worker would.
+        for value in (False, True, False):
+            with factory() as db:
+                CatalogService(db).update_override("rev-user", "skill", "rev-toggle", value)
+            assert enabled() is value
+    finally:
+        resolver.invalidate_capability_cache()

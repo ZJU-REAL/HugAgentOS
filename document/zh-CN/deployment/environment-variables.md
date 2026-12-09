@@ -323,6 +323,8 @@ License 细节见 [License 机制](../editions/license.md)。
 | `ENABLE_LOG_MASKING` | （注释，建议 `true`） | 日志敏感信息脱敏 | CE |
 | `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` / `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | （注释） | 告警邮件 | CE |
 | `PROMPT_PROVIDER` / `PROMPT_DIR` / `PROMPT_INLINE_TEMPLATE` / `JX_PROMPT_CONFIG` | `filesystem` /（空） | 提示词来源覆盖（默认 DB 优先、文件系统兜底） | CE |
+| `HOME_SUGGESTIONS_ENABLED` / `HOME_SUGGESTIONS_CRON` / `HOME_SUGGESTIONS_TZ` | `true` / `45 4 * * *` / `Asia/Shanghai` | 每晚生成首页个性化建议问题的任务开关与时间；后台「首页内容」开关关闭时任务不做任何事 | CE |
+| `HOME_SUGGESTIONS_MAX_USERS` | `500` | 上述任务每晚最多处理的用户数（按最近活跃优先） | CE |
 
 ## 相关源码
 

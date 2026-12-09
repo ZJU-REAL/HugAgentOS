@@ -67,6 +67,9 @@ async def create_agent_executor(
     project_ctx: Optional[Dict[str, Any]] = None,
     channel_origin: Optional[Dict[str, Any]] = None,
     automation_run: bool = False,
+    # scheduled_task_turn: 主智能体正在执行定时任务的这一次触发。automation_run 会传给
+    # 子智能体、计划步骤和循环迭代，这一项只由主智能体入口显式打开。
+    scheduled_task_turn: bool = False,
     # read_only: read-only agent (for reviewers/auditors) — registers no
     # file-mutating tools (edit/write/delete/move/mkdir/myspace writes/
     # put_artifact), keeping only read/glob/grep/view/get_artifact. Callers may
@@ -165,6 +168,7 @@ async def create_agent_executor(
         project_ctx=project_ctx,
         channel_origin=channel_origin,
         automation_run=automation_run,
+        scheduled_task_turn=scheduled_task_turn,
         read_only=read_only,
         allow_bash=allow_bash,
         approval_mode=approval_mode,

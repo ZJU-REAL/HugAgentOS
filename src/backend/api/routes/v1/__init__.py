@@ -12,6 +12,7 @@ CE_ROUTERS: tuple[tuple[str, str], ...] = (
     ("auth", "router"),
     ("users", "router"),
     ("user_preferences", "router"),
+    ("home_suggestions", "router"),
     ("catalog", "router"),
     ("features.knowledge.api.kb", "router"),
     ("summary", "router"),

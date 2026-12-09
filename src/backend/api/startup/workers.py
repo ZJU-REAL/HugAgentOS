@@ -329,6 +329,15 @@ async def _startup_distillation_scheduler():
     except Exception as exc:
         logger.warning("[startup] Distillation cron scheduler failed to start: %s", exc)
 
+async def _startup_home_suggestions_scheduler():
+    """Start the nightly generation of personal homepage questions."""
+    try:
+        from orchestration.workers.home_suggestions_scheduler import HomeSuggestionsScheduler
+
+        await HomeSuggestionsScheduler().start()
+    except Exception as exc:
+        logger.warning("[startup] home suggestions scheduler failed to start: %s", exc)
+
 async def _shutdown_pools():
     """Close chat MCP sessions and application services on shutdown."""
     from core.llm.mcp.chat_sessions import close_chat

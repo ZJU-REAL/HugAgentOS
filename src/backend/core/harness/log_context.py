@@ -120,7 +120,7 @@ def effective_status(declared: Optional[str], result: Any) -> str:
         return status
     from core.chat.tool_log import _payload_carries_error
 
-    return "error" if _payload_carries_error(result) else "success"
+    return "failed" if _payload_carries_error(result) else "success"
 
 
 def sanitize_tool_args(value: Any) -> Any:

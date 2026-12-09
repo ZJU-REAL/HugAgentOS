@@ -22,9 +22,23 @@ export const MCP_ICON_LIBRARY: string[] = [
   '/home/mcp/off.svg',
 ];
 
-// Curated plugin icon library: brand-blue two-tone SVGs suitable as plugin
+/** Shown for plugins that carry no icon of their own. */
+export const DEFAULT_PLUGIN_ICON = '/home/plugins/default.svg';
+
+// Curated plugin icon library: full-color plugin marks, then brand-blue two-tone SVGs suitable as plugin
 // avatars (nav glyphs in /home root are gray stroke icons — deliberately excluded).
 export const PLUGIN_ICON_LIBRARY: string[] = [
+  '/home/plugins/browser-automation.svg',
+  '/home/plugins/automation.svg',
+  '/home/plugins/email.svg',
+  '/home/plugins/agent-manager.svg',
+  '/home/plugins/skill-manager.svg',
+  '/home/plugins/plugin-manager.svg',
+  '/home/plugins/sites.svg',
+  '/home/plugins/visualize.svg',
+  '/home/plugins/security-manager.svg',
+  '/home/plugins/industry-knowledge-center.svg',
+  '/home/plugins/sample-translator.svg',
   '/home/new-icons/automation.svg',
   '/home/new-icons/agent.svg',
   '/home/new-icons/code-exec.svg',

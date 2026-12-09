@@ -13,6 +13,12 @@ def setup():
     return True
 
 
+def register_tools():
+    from core.harness.registry.task_history import register_task_history
+    from features.automation.task_history import list_task_history
+    register_task_history(list_task_history)
+
+
 def register_gateway_contributions():
     from core.harness.registry.tool_operations import ToolOperations, register_tool_operations
     from features.automation import remote_effect, tool_routing

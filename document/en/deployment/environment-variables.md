@@ -329,6 +329,8 @@ See the [License mechanism](../editions/license.md) for details.
 | `ENABLE_LOG_MASKING` | (commented; recommended `true`) | Sensitive-data masking in logs | CE |
 | `ALERT_EMAIL_TO` / `ALERT_EMAIL_FROM` / `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | (commented) | Alert email | CE |
 | `PROMPT_PROVIDER` / `PROMPT_DIR` / `PROMPT_INLINE_TEMPLATE` / `JX_PROMPT_CONFIG` | `filesystem` / (empty) | Prompt-source overrides (default: DB first, filesystem fallback) | CE |
+| `HOME_SUGGESTIONS_ENABLED` / `HOME_SUGGESTIONS_CRON` / `HOME_SUGGESTIONS_TZ` | `true` / `45 4 * * *` / `Asia/Shanghai` | Switch and schedule of the nightly job that generates personal homepage questions; the job does nothing while the admin switch under Homepage content is off | CE |
+| `HOME_SUGGESTIONS_MAX_USERS` | `500` | Users processed per night by that job, most recently active first | CE |
 
 ## Related source
 

@@ -22,7 +22,7 @@ export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerPro
 }) {
   const publicChat = usePublicChat();
   const project = useProjectStore(s => s.currentProject);
-  const { overviewProjectId, isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer } = view;
+  const { overviewProjectId, isAgentChat, isSiteChat, isProjectChat, showHomepageLogo, homepageLogoUrl, cfgProductName, heroTitle, heroSubtitle, inputPlaceholder, suggestedQuestions, visibleHomepageSuggestions, personalSuggestions, suggestionsPending, suggestionPageCount, setSuggestionPage, pluginShortcuts, cfgDisclaimer } = view;
   const isProjectOverview = !!overviewProjectId;
   const { send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, handleFileSelect, removeFile, inputRef, fileInputRef } = composer;
   const applyQuickScenario = (prompt: string) => {
@@ -100,7 +100,7 @@ export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerPro
         )}
 
         {!isProjectOverview && !isAgentChat && !isSiteChat && visibleHomepageSuggestions.length > 0 && (
-          <div className="jx-homeSuggestions" style={staggerStyle(2)}>
+          <div className={`jx-homeSuggestions${suggestionsPending ? ' jx-homeSuggestions--pending' : ''}`} style={staggerStyle(2)}>
             <div className="jx-homeSuggestionList">
               {visibleHomepageSuggestions.map((prompt, idx) => {
                 const SuggestionIcon = HOME_SUGGESTION_ICONS[idx % HOME_SUGGESTION_ICONS.length];
@@ -112,7 +112,7 @@ export function ChatWelcome({ view, shareAccessLevel, ...composer }: ComposerPro
                     onClick={() => applyQuickScenario(prompt)}
                   >
                     <SuggestionIcon className="jx-homeSuggestionIcon" aria-hidden="true" />
-                    <span>{t(prompt)}</span>
+                    <span>{personalSuggestions ? prompt : t(prompt)}</span>
                   </button>
                 );
               })}

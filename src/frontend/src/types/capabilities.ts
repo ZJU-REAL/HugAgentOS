@@ -201,6 +201,8 @@ export interface PluginMcpComponent {
   url?: string | null;
   enabled: boolean;
   needs_runtime: boolean;
+  /** Cannot be switched on by the user (missing runtime, or off in the package). */
+  locked?: boolean;
   note?: string;
   tools: Array<{ name: string; description: string }>;
 }

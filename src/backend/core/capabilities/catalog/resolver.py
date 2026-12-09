@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # ── Per-user capability cache ────────────────────────────────────────────
 _CAPABILITY_CACHE_TTL = 30.0  # seconds
 
-# user_id -> (expires_at, (skills, agents, mcps))
+# user_id -> (expires_at, (capability revision, user overrides), (skills, agents, mcps))
 
 
 # ── Context helpers (extract typed lists from a runtime context dict) ────────
@@ -272,8 +272,9 @@ def resolve_all_runtime_enabled(
 ) -> Tuple[Optional[List[str]], Optional[List[str]], Optional[List[str]]]:
     """Resolve user-effective enabled skills, agents, and MCPs in one pass.
 
-    Results are cached per user_id for 30 seconds to avoid repeated DB
-    queries when the same user sends multiple messages in quick succession.
+    The merge is cached per user_id for 30 seconds. Each worker has its own
+    cache, so a hit also requires the user's overrides and the shared capability
+    revision to be unchanged: a toggle saved by another worker applies at once.
 
     Loads static catalog + public DB capabilities and ``CatalogService`` once,
     then merges base defaults with per-user overrides.
@@ -282,24 +283,22 @@ def resolve_all_runtime_enabled(
     On error, returns ``(None, None, None)`` so callers fall back to
     static catalog defaults.
     """
-    # Check cache first
     now = monotonic()
-    with process_state().capability_cache_lock:
-        cached = process_state().capability_cache.get(user_id)
-        if cached is not None:
-            expires_at, result = cached
-            if now < expires_at:
-                return _apply_desktop_cloud_bridge(result, user_id=user_id)
-            else:
-                process_state().capability_cache.pop(user_id, None)
-
     try:
         # Lazy import to avoid circular dependency at module level
         from core.capabilities.catalog.overrides import CatalogService
+        from core.db.capability_revision import current_revision
+
+        overrides = CatalogService(db).get_user_overrides(user_id)
+        stamp = (current_revision(), overrides)
+        with process_state().capability_cache_lock:
+            cached = process_state().capability_cache.get(user_id)
+        if cached is not None:
+            expires_at, cached_stamp, result = cached
+            if now < expires_at and cached_stamp == stamp:
+                return _apply_desktop_cloud_bridge(result, user_id=user_id)
 
         base_catalog = get_runtime_catalog(db, include_runtime_details=False)
-        svc = CatalogService(db)
-        overrides = svc.get_user_overrides(user_id)
 
         skills = _merge_kind(
             base_catalog.get("skills") or [],
@@ -339,7 +338,7 @@ def resolve_all_runtime_enabled(
 
         # Store in cache
         with process_state().capability_cache_lock:
-            process_state().capability_cache[user_id] = (now + _CAPABILITY_CACHE_TTL, result)
+            process_state().capability_cache[user_id] = (now + _CAPABILITY_CACHE_TTL, stamp, result)
 
         return _apply_desktop_cloud_bridge(result, user_id=user_id)
     except Exception as exc:
@@ -359,7 +358,7 @@ def invalidate_capability_cache(user_id: Optional[str] = None) -> None:
 @dataclass
 class ResolverState:
     capability_cache_lock: object = field(default_factory=lambda: Lock())
-    capability_cache: Dict[str, Tuple[float, Tuple[Optional[List[str]], Optional[List[str]], Optional[List[str]]]]] = field(default_factory=lambda: {})
+    capability_cache: Dict[str, Tuple[float, tuple, Tuple[Optional[List[str]], Optional[List[str]], Optional[List[str]]]]] = field(default_factory=lambda: {})
 
 
 _STATE = ResolverState()

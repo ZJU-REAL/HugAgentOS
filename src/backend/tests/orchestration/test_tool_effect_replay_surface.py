@@ -15,6 +15,7 @@ async def test_replay_uses_enabled_surface_not_turn_invocations(monkeypatch):
         "enabled_kbs": ["kb-1"],
         # This turn explicitly invoked one connector; it is already part of enabled_mcps.
         "mcp_ids": ["web_search"],
+        "automation_run": True,
     }
 
     class Db:
@@ -53,3 +54,4 @@ async def test_replay_uses_enabled_surface_not_turn_invocations(monkeypatch):
     assert made[0]["enabled_mcp_ids"] == ["web_search", "automation_task"]
     assert made[0]["enabled_skill_ids"] == ["report-skill"]
     assert made[0]["enabled_kb_ids"] == ["kb-1"]
+    assert made[0]["scheduled_task_turn"] is True

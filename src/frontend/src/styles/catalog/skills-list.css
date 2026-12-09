@@ -88,16 +88,6 @@
 
 /* ── List section ───────────────────────────────────────────────── */
 
-.jx-sk-tag.ant-tag {
-  margin: 0;
-  font-size: 12px;
-  border-radius: 4px;
-  padding: 0 8px;
-  line-height: 22px;
-  font-weight: 500;
-  transition: var(--motion-transition-hover);
-}
-
 /* ── Card grid (块展示，风格对齐 MCP 工具库) ───────────────────── */
 
 .jx-sk-grid {

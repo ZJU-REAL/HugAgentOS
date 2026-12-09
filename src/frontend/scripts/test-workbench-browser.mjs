@@ -34,7 +34,7 @@ createRoot(document.getElementById('root')).render(<AppThemeProvider><RouterProv
   loader: { '.css': 'css', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
   });
 const origin = 'http://127.0.0.1:5207';
-const user = {user_id:'wb-user', username:'tester', lab_enabled:true, allowed_apps:null};
+const user = {user_id:'wb-user', username:'tester', lab_enabled:true, sites_enabled:true, allowed_apps:null};
 const sessions = [
   {chat_id:'ordinary',title:'Ordinary saved chat',created_at:'2026-10-01T10:00:00Z',metadata:{},messages:[]},
   {chat_id:'project-chat',title:'Project saved chat',created_at:'2026-10-02T10:00:00Z',project_id:'project-one',metadata:{},messages:[]},
@@ -130,7 +130,7 @@ try {
   await page.getByText('Saved message task-chat',{exact:true}).waitFor();
   await page.evaluate(()=>window.__workbench.availability(false,true));
   await page.getByRole('button',{name:'更多',exact:true}).click();
-  assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(),['项目','应用中心']);
+  assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(),['项目','站点','应用中心']);
   assert.equal(await page.locator('.jx-classicNav').getByRole('button',{name:'我的空间',exact:true}).count(),0);
   await page.keyboard.press('Escape');
   await page.evaluate(()=>window.__workbench.layout('modern'));

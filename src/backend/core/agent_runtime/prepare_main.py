@@ -19,6 +19,7 @@ import core.capabilities.catalog.resolver as catalog_resolver
 import core.llm.factory as factory
 from core.agent_runtime.main_state import MainTurn
 from core.db.threads import run_db, run_in_session
+from core.llm.factory.prompts.scheduled_task import is_scheduled_task_turn
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,7 @@ async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: boo
         project_ctx=targets._extract_project_ctx(turn.context),
         channel_origin=turn.context.get("channel_origin"),
         automation_run=bool(turn.context.get("automation_run")),
+        scheduled_task_turn=is_scheduled_task_turn(turn.context),
         ontology_runtime=turn.context.get("ontology_runtime"),
         # The single positive source of truth for update_plan: enabled
         # only for "interactive main chats that can host plan mode" — has

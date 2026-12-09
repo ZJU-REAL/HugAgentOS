@@ -16,7 +16,7 @@ from core.db.models.identity import LocalUser, UserApiKey, UserFolder, UserShado
 from core.db.models.project import Project, ProjectFavorite
 
 globals().update(EDITION_MODEL_EXPORTS)
-from core.db.models.admin import AdminMcpServer, AdminPromptPart, AdminSkill, InstalledPlugin, SkillDependencyRequest
+from core.db.models.admin import AdminMcpServer, AdminPromptPart, AdminSkill, InstalledPlugin, McpUserGrant, SkillDependencyRequest
 from core.db.models.agent import AgentLoop, LoopIteration, Plan, PlanStep, UserAgent
 from core.db.models.agent_api import AgentApiCallLog
 from core.db.models.artifact import Artifact, ContentBlock
@@ -117,6 +117,7 @@ __all__ = [
     'SkillDependencyRequest',
     'AdminPromptPart',
     'AdminMcpServer',
+    'McpUserGrant',
     'InstalledPlugin',
     'UserAgent',
     'Plan',
