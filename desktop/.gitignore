@@ -1,10 +1,14 @@
 node_modules/
 generated/
-src-tauri/target/
-src-tauri/gen/
-# 运行时生成的本地配置/凭据（绝不入库）
-src-tauri/server.json
 *.log
-# 更新签名密钥（正式私钥在 ~/.tauri/hugagent-updater.key，本就在仓库外；此规则防手滑拷进来）
+# 更新签名密钥（正式私钥在仓库外；此规则防手滑拷进来）
 *.key
 *.key.pub
+# Electron shell: esbuild output, electron-builder output, native module build.
+dist/
+release/
+release-update/
+native/target/
+native/dist/
+# Packaging resources are source (the repository root ignores build/).
+!build/

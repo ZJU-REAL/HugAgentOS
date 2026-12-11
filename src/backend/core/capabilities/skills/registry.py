@@ -13,7 +13,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Tuple
 
 _ID_RE = re.compile(r"^[a-z0-9_-]{1,63}$")
 
@@ -386,26 +386,3 @@ def parse_scripts_json(raw: str) -> List[Dict[str, Any]]:
             }
         )
     return scripts
-
-
-def render_skills_prompt(skills: Sequence[AgentSkillSpec]) -> str:
-    """Render skill instructions as prompt appendix."""
-    if not skills:
-        return ""
-
-    lines: List[str] = []
-    for skill in skills:
-        lines.append(f"### Skill: {skill.id} (v{skill.version})")
-        lines.append(f"- 描述: {skill.description}")
-        if skill.inputs:
-            lines.append(f"- 输入: {skill.inputs}")
-        if skill.outputs:
-            lines.append(f"- 输出: {skill.outputs}")
-        lines.append("- 执行规范:")
-        for idx, item in enumerate(skill.instructions, start=1):
-            lines.append(f"  {idx}. {item}")
-        if skill.tags:
-            lines.append(f"- 标签: {', '.join(skill.tags)}")
-        lines.append("")
-
-    return "\n".join(lines).strip()

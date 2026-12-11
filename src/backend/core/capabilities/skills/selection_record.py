@@ -14,11 +14,8 @@ nothing in the system captures them today.
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
-
-logger = logging.getLogger(__name__)
 
 # Why a candidate did not make the cut.
 REASON_NOT_RELEVANT = "not_relevant"
@@ -116,58 +113,3 @@ def build_selection(
         degraded=degraded,
         degrade_reason=degrade_reason,
     )
-
-
-def select_with_record(
-    *,
-    user_query: str,
-    available_skill_ids: List[str],
-    enabled_skill_ids: List[str],
-    model: Any = None,
-    max_skills: int = 5,
-) -> SkillSelection:
-    """Run selection and capture the evidence.
-
-    On any failure the caller gets every candidate back — degrading to the old
-    "register everything" behaviour. Losing the token saving is annoying;
-    failing the user's turn because a *routing optimisation* broke would be
-    inexcusable.
-    """
-    candidate_ids = sorted(set(available_skill_ids) & set(enabled_skill_ids))
-    if not candidate_ids:
-        return build_selection(all_candidate_ids=[], selected_ids=[], strategy="empty")
-
-    if not user_query or model is None:
-        # No query or no model to rank with: keep everything rather than guess.
-        return build_selection(
-            all_candidate_ids=candidate_ids,
-            selected_ids=candidate_ids,
-            strategy="passthrough",
-            degraded=True,
-            degrade_reason="no_query_or_model",
-        )
-
-    try:
-        from core.harness.registry.model_services import rank_skills
-
-        selected = rank_skills(
-            user_query=user_query,
-            available_skill_ids=available_skill_ids,
-            enabled_skill_ids=enabled_skill_ids,
-            model=model,
-            max_skills=max_skills,
-        )
-        return build_selection(
-            all_candidate_ids=candidate_ids,
-            selected_ids=[s for s in (selected or []) if s in set(candidate_ids)],
-            strategy="llm",
-        )
-    except Exception as exc:
-        logger.warning("[skill-select] selection failed, registering all: %s", exc)
-        return build_selection(
-            all_candidate_ids=candidate_ids,
-            selected_ids=candidate_ids,
-            strategy="fallback",
-            degraded=True,
-            degrade_reason=str(exc)[:200],
-        )

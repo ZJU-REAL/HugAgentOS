@@ -17,7 +17,6 @@ import mimetypes
 import posixpath
 import re
 import uuid
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from features.sites.models import Site

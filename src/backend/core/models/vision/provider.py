@@ -1,6 +1,6 @@
 """视觉引擎 provider —— 把一张图 + 一段指令发给多模态模型，拿回原始文本。
 
-三条协议，按 ``core/llm/providers/registry.py`` 的 provider 归属分派：
+三条协议，按 ``core/models/providers/registry.py`` 的 provider 归属分派：
 
 - **OpenAI 兼容**（绝大多数厂商，含 DashScope 兼容模式、Ollama 的 ``/v1``）：
   ``chat/completions`` + ``image_url`` 内联 data URI。

@@ -109,9 +109,9 @@ def build_summary(file_bytes: bytes, filename: str, mime_type: str = "") -> str:
         elif ext == ".pptx":
             out = _summary_pptx(file_bytes, filename)
         elif ext == ".md":
-            out = _summary_markdown(file_bytes, filename)
+            out = _summary_head_lines(file_bytes)
         elif ext in _CODE_EXTS:
-            out = _summary_code(file_bytes, filename)
+            out = _summary_head_lines(file_bytes)
         elif ext in {".pdf", ".docx", ".doc", ".wps", ".txt"}:
             out = _summary_text_document(file_bytes, filename)
         else:
@@ -143,8 +143,8 @@ def _summary_text_document(file_bytes: bytes, filename: str) -> str:
 
 # ── Markdown ──────────────────────────────────────────────────────────────────
 
-def _summary_markdown(file_bytes: bytes, filename: str) -> str:
-    """First 30 lines of markdown, preserving heading structure."""
+def _summary_head_lines(file_bytes: bytes) -> str:
+    """First 30 lines of a text file (markdown or code) plus the total line count."""
     text = _decode_bytes(file_bytes)
     lines = text.splitlines()
     head = "\n".join(lines[:30])
@@ -159,15 +159,6 @@ _CODE_EXTS = {
     ".h", ".hpp", ".cs", ".rb", ".php", ".sh", ".sql", ".yaml", ".yml",
     ".json", ".xml", ".html", ".css", ".vue",
 }
-
-
-def _summary_code(file_bytes: bytes, filename: str) -> str:
-    """First 30 lines of code."""
-    text = _decode_bytes(file_bytes)
-    lines = text.splitlines()
-    head = "\n".join(lines[:30])
-    total_lines = len(lines)
-    return f"{head}\n（共 {total_lines} 行）"
 
 
 # ── XLSX / XLS (use openpyxl directly — faster than parse_file for summary) ──

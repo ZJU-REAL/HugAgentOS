@@ -1,16 +1,3 @@
 export { ChatShareScope } from './ChatShareScope';
 export { ChatTopbarMenu } from './ChatTopbarMenu';
 export { ChatArea } from './ChatArea';
-export { MessageBubble } from './MessageBubble';
-export { InputArea } from './InputArea';
-export { QueuedMessageCard } from './QueuedMessageCard';
-export { ContextGauge } from './ContextGauge';
-export { FileConfirmBar } from './FileConfirmBar';
-export { DesignPickerCard } from './DesignPickerCard';
-export { AskUserQuestionComposer } from './AskUserQuestionComposer';
-export { PlanCard } from './PlanCard';
-export { JobProgressStrip } from './JobProgressStrip';
-export { EvolutionCard } from './EvolutionCard';
-export { ConversationNavigation } from './ConversationNavigation';
-export { EvaluationCard } from './EvaluationCard';
-export { EvaluationReminder } from './EvaluationReminder';

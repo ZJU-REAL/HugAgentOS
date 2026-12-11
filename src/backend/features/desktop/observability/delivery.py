@@ -8,7 +8,6 @@ import time
 
 import httpx
 from core.infra.responses import generate_trace_id
-from features.desktop.bridge import client as bridge
 
 logger = logging.getLogger(__name__)
 

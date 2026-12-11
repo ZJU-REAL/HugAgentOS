@@ -1,12 +1,6 @@
-"""Data access layer — catalog repositories.
-
-Split out of the former monolithic ``core/db/repository.py``. The package
-``__init__`` re-exports every repository class, so ``from core.db.repository
-import XxxRepository`` keeps working unchanged.
-"""
+"""Data access layer — catalog repositories."""
 from core.infra.time import utc_now
 
-from datetime import datetime
 from typing import Dict, List, Optional
 
 from core.db.models import CatalogOverride

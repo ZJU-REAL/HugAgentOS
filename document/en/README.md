@@ -125,7 +125,7 @@ Start with the [Deployment Guide (choosing a method)](deployment/README.md), the
 | [Application Resources](development/workbench-resources.md) | In-package resource runtime |
 | [UI State and Bounded Keep-alive](development/workbench-state.md) | State schema versions, save and restore |
 | [Badges, Notifications and Background Work](development/workbench-activity.md) | badge, notification and background capabilities |
-| [Platform Adapters](development/workbench-platform-adapters.md) | Web, Tauri and Electron adapter interfaces |
+| [Platform Adapters](development/workbench-platform-adapters.md) | Web and desktop (Electron) adapter interfaces |
 | [Origins and Offline Installation](development/workbench-origins.md) | Entries for same-name local and cloud plugins |
 | [Plugin Upgrades and Permission Approval](development/workbench-plugin-upgrades.md) | Upgrades, reinstalls and inherited grants |
 | [Catalog and Layout Policies](development/workbench-access-policies.md) | Catalog API, availability and default entries |

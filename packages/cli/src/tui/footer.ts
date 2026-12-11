@@ -6,7 +6,7 @@ import { theme } from './theme.js';
 
 export const PERMISSION_LABELS: Record<PermissionMode, string> = { ask: '审批:按需', auto: '审批:自动', full: '审批:完全放开' };
 
-export interface FooterState {
+interface FooterState {
   info: EngineInfo;
   model?: string;
   permission?: PermissionMode;

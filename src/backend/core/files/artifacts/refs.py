@@ -1,9 +1,7 @@
 """Artifact reference helpers — pure data utilities over tool-result payloads.
 
-Relocated out of ``api/routes/v1/artifacts.py`` so that lower layers
-(``core.llm.tools``, ``core.files.artifacts.service``, ``routing.*``) can use
-them without importing an API route module (which previously forced a
-``core/routing → api`` upward dependency). The API route now re-exports these.
+Kept in core so tools and artifact services can use them without importing an
+API route module.
 """
 
 import json
@@ -132,9 +130,3 @@ def extract_file_refs(result: Any) -> List[Dict[str, Any]]:
             _append(ref)
 
     return refs
-
-
-def extract_file_ref(result: Any) -> Optional[Dict[str, Any]]:
-    """Backward-compatible single-file helper."""
-    refs = extract_file_refs(result)
-    return refs[0] if refs else None

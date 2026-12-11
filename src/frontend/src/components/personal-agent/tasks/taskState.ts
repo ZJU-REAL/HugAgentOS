@@ -1,5 +1,4 @@
-import { type PersonalAttention, type PersonalTask } from '../api';
-import { t } from '../../../i18n';
+import { type PersonalTask } from '../api';
 
 const TERMINAL = new Set(['failed', 'cancelled', 'completed']);
 const DAY = 24 * 3600 * 1000;
@@ -31,19 +30,4 @@ export function taskTitle(task: PersonalTask) {
 export function attentionTasks(tasks: PersonalTask[], now: number) {
   const waiting = tasks.filter(task => !task.pending_approval && needsUser(task) && (task.status !== 'failed' || now - Date.parse(task.updated_at || '') < DAY));
   return [...waiting.filter(task => task.question), ...waiting.filter(task => !task.question)];
-}
-
-/** Everything that waits for the user: the bar's items plus pending approvals. */
-export function attentionCount(tasks: PersonalTask[], attention: PersonalAttention | undefined, now: number) {
-  return tasks.filter(task => task.pending_approval).length + attentionTasks(tasks, now).length
-    + (attention?.turns.length || 0) + (attention?.deliveries.length || 0);
-}
-
-/** One line about what the agent is working on, for the header. Empty when idle. */
-export function workSummary(tasks: PersonalTask[], attention: PersonalAttention | undefined, now: number) {
-  const running = tasks.filter(task => task.status === 'running' || task.status === 'queued');
-  if (running.length === 1) return t('正在处理：{title}', { title: taskTitle(running[0]) });
-  if (running.length > 1) return t('正在处理 {count} 件事', { count: running.length });
-  const count = attentionCount(tasks, attention, now);
-  return count ? t('{count} 件事项待处理', { count }) : '';
 }

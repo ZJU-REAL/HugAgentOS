@@ -269,6 +269,7 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
         "reranker_enabled": False,
         "approval_available": False,
         "ontology_runtime": {},
+        "allowed_skill_dirs": [],
     }
     plugin_activation.register_load_plugin(collector, res.deferred_by_slug(), runtime)
     tool = next(t for t in collector if t.name == "load_plugin")
@@ -283,6 +284,8 @@ async def test_load_plugin_tool_activates_in_place(ppl_env, tmp_path, monkeypatc
     assert {r for r in permission_context.allow_rules} == {"crawl_url", "crawl_site"}
     assert permission_registry.names == frozenset()
     assert len(basic.skills_or_loaders) == 1
+    # The activated skill's SKILL.md must be readable through view_text_file.
+    assert runtime["allowed_skill_dirs"] == [str(skill_dir)]
     assert "crawler" in runtime["activated_slugs"]
     assert plugin_loader.load_activated_plugin_slugs(CHAT) == ["crawler@global"]
 

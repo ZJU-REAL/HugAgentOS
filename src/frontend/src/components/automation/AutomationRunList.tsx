@@ -5,6 +5,7 @@ import { t } from '../../i18n';
 import type { AutomationRun, AutomationTask } from '../../types';
 import { formatDateKey, formatHourMinute } from '../../utils/date';
 import { formatDayLabel } from '../../utils/listTime';
+import { stripMarkdown } from '../../utils/markdown';
 import { Blank, List, Row, Section } from '../ui';
 import { formatRunClock, isRunActive } from './automationUtils';
 import { taskName } from './taskActions';
@@ -36,7 +37,7 @@ export function AutomationRunList({ tasks, runs, isUnread, onOpen, onOpenTask }:
       <List stack boxed className="jx-taskList jx-taskList--runs">{entries.map(({ task, run }) => {
         const running = isRunActive(run);
         const failed = run.status === 'failed';
-        const text = running ? t('执行中') : failed ? run.error_message || t('执行失败') : run.result_summary || t('已执行');
+        const text = running ? t('执行中') : failed ? run.error_message || t('执行失败') : stripMarkdown(run.result_summary) || t('已执行');
         return <Row key={run.run_id} icon={formatHourMinute(run.started_at)} title={taskName(task)} error={failed}
           detail={isUnread(run) && !failed ? <span className="jx-taskList-unread">{text}</span> : text} onClick={() => onOpen(task, run)}
           end={running ? <LoaderCircle className="jx-spin" aria-label={t('执行中')} /> : formatRunClock(run.duration_ms)}

@@ -194,49 +194,6 @@ def set_plugin_enabled_for_user(
     return {"install_id": install_id, "enabled": enabled}
 
 
-def set_plugin_component_enabled_for_user(
-    db: Session,
-    install_id: str,
-    *,
-    kind: str,
-    component_id: str,
-    enabled: bool,
-    user_id: str,
-) -> Dict[str, Any]:
-    """A frontend user enables/disables **one component** of a plugin for themself.
-
-    Per-component counterpart of ``set_plugin_enabled_for_user``: writes a
-    per-user catalog override instead of flipping the component's global
-    ``is_enabled``, so it composes with the whole-plugin user toggle and stays
-    invisible to other users. ``component_id`` must belong to this plugin's
-    ``component_ids`` (prevents escalating into other plugins' components),
-    matching the admin-side ``set_plugin_component_enabled`` guard.
-    """
-    if kind not in ("skill", "mcp"):
-        raise BadRequestError(message=f"不支持的组件类型：{kind}")
-    row = db.query(InstalledPlugin).filter(InstalledPlugin.install_id == install_id).first()
-    if row is None:
-        raise ResourceNotFoundError("installed_plugin", install_id)
-    if row.owner_user_id is not None and row.owner_user_id != user_id:
-        raise BadRequestError(message="无权操作该插件")
-
-    cids = row.component_ids or {}
-    pool = plugin_sources.component_keys(cids, "skills" if kind == "skill" else "mcp")
-    if component_id not in (pool or []):
-        raise BadRequestError(message="该组件不属于此插件")
-
-    from core.capabilities.catalog.overrides import CatalogService
-
-    CatalogService(db).update_override(user_id, kind, component_id, enabled)
-    plugin_projection.refresh_after_change(user_id)
-    return {
-        "install_id": install_id,
-        "kind": kind,
-        "component_id": component_id,
-        "enabled": enabled,
-    }
-
-
 def set_installed_plugin_meta(
     db: Session,
     install_id: str,

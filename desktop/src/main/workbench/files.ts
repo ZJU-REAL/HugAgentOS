@@ -1,0 +1,66 @@
+// File access for workbench platform ops: snapshot reads that refuse links and special files,
+// and atomic writes next to the chosen destination.
+import { randomBytes } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { atomicWriteAsync } from '../util/fs.ts';
+
+export const MAX_BYTES = 8 * 1024 * 1024;
+
+export class WorkbenchError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
+export function randomKey(): string {
+  return randomBytes(32).toString('hex');
+}
+
+/** Snapshot read: O_NOFOLLOW | O_NONBLOCK, regular files only, at most MAX_BYTES. */
+export async function readSnapshot(file: string): Promise<Buffer> {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  let handle;
+  try {
+    handle = await open(file, flags);
+  } catch {
+    throw new WorkbenchError('permission_denied');
+  }
+  try {
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      throw new WorkbenchError('permission_denied');
+    }
+    if (!info.isFile()) throw new WorkbenchError('permission_denied');
+    if (info.size > MAX_BYTES) throw new WorkbenchError('file_too_large');
+    const buffer = Buffer.alloc(MAX_BYTES + 1);
+    let total = 0;
+    try {
+      for (;;) {
+        const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > MAX_BYTES) break;
+      }
+    } catch {
+      throw new WorkbenchError('bridge_error');
+    }
+    if (total > MAX_BYTES) throw new WorkbenchError('file_too_large');
+    return Buffer.from(buffer.subarray(0, total));
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Temp file in the destination's directory, fsync, then rename, with a fence before the rename. */
+export async function writeAtomically(destination: string, bytes: Buffer, beforePersist: () => void): Promise<void> {
+  try {
+    await atomicWriteAsync(destination, bytes, { mode: 0o600, beforeRename: beforePersist });
+  } catch (error) {
+    throw error instanceof WorkbenchError ? error : new WorkbenchError('bridge_error');
+  }
+}

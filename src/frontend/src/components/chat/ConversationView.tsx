@@ -35,7 +35,7 @@ const SCROLL_BTN_EXIT = { opacity: 0, y: 6, transition: { duration: 0.12, ease: 
 const SCROLL_BTN_TRANSITION = { duration: 0.2, ease: EASE.brandOut };
 
 /** Stream actions already bound to one conversation. */
-export interface ConversationActions {
+interface ConversationActions {
   send: (text?: string) => void;
   abort?: () => void;
   activateQueuedMessage?: (chatId: string) => Promise<void>;
@@ -48,7 +48,7 @@ export interface ConversationActions {
   removeFile: (index: number, draftKey?: string) => void;
 }
 
-export interface ConversationViewProps extends ConversationActions {
+interface ConversationViewProps extends ConversationActions {
   chatId: string;
   /** `main`: the conversation pane. `compact`: a side chat in the right sidebar. */
   variant: ConversationVariant;
@@ -143,7 +143,7 @@ export function ConversationView({
   const stableEditAndResend = useStableCallback(editAndResend);
 
   // ── 更早的消息：滚到顶自动续拉 ──────────────────────────────────────
-  // 打开会话只铺最近一屏（见 useChatInit 的 MESSAGE_PAGE_SIZE）。这里在列表最上方
+  // 打开会话只铺最近一屏（见 utils/chatMemoryEviction 的 MESSAGE_PAGE_SIZE）。这里在列表最上方
   // 放一个哨兵，滚进视野就续拉一页拼到前面。拼完必须把滚动位置补回去，否则新插入
   // 的内容会把用户正在看的那一段整个顶走。
   const olderSentinelRef = useRef<HTMLDivElement>(null);

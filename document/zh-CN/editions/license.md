@@ -79,7 +79,7 @@ EE 路由与能力位的对应关系在注册表 `src/backend/api/routes/v1/__in
 | EE 路由模块 | 能力位 |
 |---|---|
 | `audit`、`admin_chat_history`、`admin_logs` | `audit` |
-| `admin_skills`、`admin_kb`、`admin_prompts`、`admin_mcp_servers`、`admin_agents`、`admin_skill_drafts`、`admin_sandbox`、`admin_marketplace` | `content_admin` |
+| `admin_skills`、`admin_kb`、`admin_mcp_servers`、`admin_agents`、`admin_skill_drafts`、`admin_sandbox`、`admin_marketplace` | `content_admin` |
 | `admin_usage_logs`、`admin_billing` | `billing` |
 | `config_users`、`config_teams`、`config_invites`、`team_files` | `multi_tenancy` |
 | `config_security`、`service_configs` | `system_config` |
@@ -132,7 +132,7 @@ EE 路由与能力位的对应关系在注册表 `src/backend/api/routes/v1/__in
 const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenancy : true));
 ```
 
-用法示例见 `components/settings/SettingsModal.tsx`（隐藏团队分区）、`components/myspace/MySpacePanel.tsx`（隐藏团队文件夹页签）。前端隐藏只是体验优化，后端 402 守卫始终兜底。
+用法示例见 `components/settings/sections.tsx`（隐藏团队分区）、`components/myspace/MySpacePanel.tsx`（隐藏团队文件夹页签）。前端隐藏只是体验优化，后端 402 守卫始终兜底。
 
 ## 签发流程（厂商侧）
 

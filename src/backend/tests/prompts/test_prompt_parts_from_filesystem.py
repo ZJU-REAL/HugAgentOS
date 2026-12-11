@@ -58,31 +58,29 @@ def test_plan_tool_is_a_builtin_kind_with_a_label(db_session, monkeypatch):
     assert any(k["key"] == "plan_tool" and k["builtin"] for k in prompt_kinds_module.all_kinds())
 
 
-def test_new_filesystem_part_is_backfilled_into_an_existing_default_version(monkeypatch):
-    """已建库的部署新增一个 md 文件后，要能补进现有的 default 版本。"""
-    saved: dict = {}
-    payload = {
-        "active": {"system": "default"},
-        "versions": [
-            {
-                "id": "default",
-                "kind": "system",
-                "name": "default",
-                "parts": [{"part_id": "system/00_role", "content": "role", "sort_order": 0}],
-            }
-        ],
-    }
-    monkeypatch.setattr(prompt_storage_module, 'load_payload', lambda db=None: payload)
-    monkeypatch.setattr(
-        prompt_storage_module, 'save_payload', lambda p, db=None, updated_by="": saved.update({"payload": p})
+def test_new_filesystem_part_is_backfilled_into_an_existing_default_version(db_session):
+    """已建库的部署新增一个 md 文件后，要能补进现有的 default 版本，已改过的正文不动。"""
+    prompt_storage_module.insert_version(
+        {
+            "id": "default",
+            "kind": "system",
+            "name": "default",
+            "parts": [{"part_id": "system/00_role", "content": "role", "sort_order": 0}],
+        },
+        db=db_session,
     )
 
-    result = prompt_versions_module.seed_from_filesystem()
+    result = prompt_versions_module.seed_from_filesystem(db=db_session)
 
-    parts = {p["part_id"] for p in saved["payload"]["versions"][0]["parts"]}
+    parts = {
+        p["part_id"]: p["content"]
+        for p in prompt_storage_module.get_version("system", "default", db=db_session)["parts"]
+    }
+    assert parts["system/00_role"] == "role"
     assert "system/10_constraints" in parts
     assert "system/40_format" in parts
     assert any("system/default:system/10_constraints" in a for a in result["added"])
+    assert prompt_storage_module.active_map(db_session)["system"] == "default"
 
 
 def test_no_prompt_body_is_hardcoded_in_python():

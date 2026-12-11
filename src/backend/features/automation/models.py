@@ -5,12 +5,20 @@ from core.infra.time import utc_now
 from datetime import datetime, timezone
 
 from core.db.models import Base, UserShadow
-from sqlalchemy import JSON, Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, text
-from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
+from core.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
 
-JSONType = JSON().with_variant(JSONB(), "postgresql")
-INETType = String(45).with_variant(INET(), "postgresql")
 
 
 class ScheduledTask(Base):

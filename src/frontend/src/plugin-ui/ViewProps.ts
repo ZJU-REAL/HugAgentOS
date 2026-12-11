@@ -2,7 +2,7 @@
  * The single prop contract every view in the material library implements.
  *
  * Adding a new view kind means: write a component taking `ViewProps`, register
- * it in `registry.tsx`, and add its name to the backend's `VIEW_KINDS`. Nothing
+ * it in `registry.ts`, and add its name to the backend's `VIEW_KINDS`. Nothing
  * else in the host needs to change — that is the extensibility the library is
  * built for.
  */

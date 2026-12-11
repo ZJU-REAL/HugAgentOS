@@ -7,6 +7,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.db import engine as db_engine
+from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import AdminPromptPart, ContentBlock
 from core.llm import prompt_storage as pvs
 from prompts.prompt_config import PromptConfig, SystemPromptConfig
@@ -21,6 +22,7 @@ def isolated_prompt_database(monkeypatch):
     """An installed development pool must not override the inline test prompts."""
     engine = create_engine("sqlite://")
     ContentBlock.__table__.create(engine)
+    create_prompt_pool_tables(engine)
     AdminPromptPart.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(pvs, "SessionLocal", sessions)

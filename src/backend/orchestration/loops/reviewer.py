@@ -28,7 +28,6 @@ route on it directly.
 
 from __future__ import annotations
 from core.harness import log_context
-from core.harness import log_writer
 
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -45,9 +44,14 @@ EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 _VALID_VERDICTS = (DONE, CONTINUE, OFF_TRACK, NEED_HUMAN)
 
 
-def _reviewer_tool_result_limit() -> int:
-    """Per-tool-result context cap (tokens) for the reviewer agent — see
-    autonomous_loop._loop_tool_result_limit for the measurement that motivated it."""
+def loop_tool_result_limit() -> int:
+    """Per-tool-result context cap (tokens) for loop worker/reviewer agents.
+
+    Document-heavy loop workloads measured 650k–1M tokens per iteration under
+    the general 20k cap (every round re-sends all accumulated tool results).
+    6k keeps greps/summaries useful while cutting the quadratic growth ~3×;
+    full content remains readable on demand from /workspace/.offload.
+    """
     import os
 
     try:
@@ -249,7 +253,7 @@ async def review_requirement(
             isolated=True,  # independent MCP client, avoid cross-task cancel-scope
             # Same tight tool-result cap as the loop worker: the reviewer greps
             # the same huge draft files, and evidence only needs excerpts.
-            tool_result_limit=_reviewer_tool_result_limit(),
+            tool_result_limit=loop_tool_result_limit(),
             capability_scope=capability_scope,
         )
     except (

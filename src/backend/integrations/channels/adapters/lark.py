@@ -23,7 +23,6 @@ from integrations.channels.adapters.lark_messages import LarkMessages
 from integrations.channels.adapters.lark_delivery import LarkDelivery
 
 import asyncio
-import json
 import logging
 import threading
 import time
@@ -117,11 +116,6 @@ class LarkAdapter(LarkMessages, LarkDelivery):
     def _encrypt_key(conn: Any) -> str:
         cfg = conn.config if isinstance(conn.config, dict) else {}
         return decrypt_secret(cfg.get("encrypt_key_enc")) or ""
-
-    @staticmethod
-    def _verification_token(conn: Any) -> str:
-        cfg = conn.config if isinstance(conn.config, dict) else {}
-        return decrypt_secret(cfg.get("verification_token_enc")) or ""
 
     async def _tenant_token(self, app_id: str, app_secret: str) -> str:
         cached = self._token_cache.get(app_id)

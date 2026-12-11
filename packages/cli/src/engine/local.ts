@@ -13,7 +13,7 @@ import { CliError, EXIT, HugAgentOSHttpError, SetupRequiredError } from './error
 import { HugAgentOSHttp } from './http.js';
 import { resolveServerCommand } from './server-command.js';
 
-export interface ReadyFile {
+interface ReadyFile {
   version: number;
   url: string;
   token: string;
@@ -22,7 +22,7 @@ export interface ReadyFile {
   home?: string;
 }
 
-export interface LocalEngineOptions {
+interface LocalEngineOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   /** How long a fresh engine may take to write its ready file (default 120 s). */
@@ -31,11 +31,11 @@ export interface LocalEngineOptions {
   onStatus?: (message: string) => void;
 }
 
-export function readyFilePath(env: NodeJS.ProcessEnv = process.env): string {
+function readyFilePath(env: NodeJS.ProcessEnv = process.env): string {
   return join(hugagentHome(env), 'engine.json');
 }
 
-export function engineLogPath(env: NodeJS.ProcessEnv = process.env): string {
+function engineLogPath(env: NodeJS.ProcessEnv = process.env): string {
   return join(hugagentHome(env), 'logs', 'engine.log');
 }
 
@@ -60,7 +60,7 @@ export function readReadyFile(path: string): ReadyFile | null {
   return ready as ReadyFile;
 }
 
-export function pidAlive(pid: number): boolean {
+function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -138,7 +138,7 @@ export async function discoverEngine(options: Omit<LocalEngineOptions, 'cwd'> = 
   throw new CliError(`Local engine did not become ready within ${Math.round(timeoutMs / 1000)} s; see ${logPath}`);
 }
 
-export function tildify(path: string): string {
+function tildify(path: string): string {
   const home = homedir();
   return path === home ? '~' : path.startsWith(home + '/') ? '~' + path.slice(home.length) : path;
 }

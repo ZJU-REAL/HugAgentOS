@@ -70,7 +70,12 @@ Tables marked "(Enterprise Edition, EE)" belong to the `EE_ONLY_TABLES` set and 
 | `projects` | Projects (workspaces; personal / team kinds; team columns stay NULL in CE) |
 | `project_favorites` | Project stars (per user, not visible to others) |
 | `artifacts` | Artifact registry: uploaded files and AI-generated files (reports, charts) alike |
-| `content_blocks` | Editable content-block KV: release notes, capability-center copy, the **prompt version pool** (`id=prompt_versions`), the prompt hub (`id=prompt_hub`), etc. |
+| `content_blocks` | Editable content-block KV: release notes, capability-center copy, the prompt hub (`id=prompt_hub`), etc. |
+| `prompt_pool_versions` | Prompt version pool version rows: primary key `(kind, version_id)`, `parts` JSON, `revision` version counter, `seeded_part_ids` built-in parts already offered |
+| `prompt_pool_active` | The version each kind currently runs; foreign key `RESTRICT`, so an active version cannot be deleted |
+| `prompt_pool_kinds` | Administrator-created prompt kinds (tabs) |
+
+The prompt version pool used to live in the single `content_blocks` row `id=prompt_versions`; it is now split into the three tables above (converted once by migration `promptpool01` / CE `ce_0055` / the SQLite schema reconcile; see [Prompt System](../modules/prompts.md)).
 
 ### Knowledge base (models/knowledge.py)
 
@@ -140,7 +145,7 @@ Tables marked "(Enterprise Edition, EE)" belong to the `EE_ONLY_TABLES` set and 
 - **Startup fallback**: the lifespan hook `_startup_ensure_tables` in `api/app.py` calls `core/db/engine.py::init_db`, which idempotently fills in missing tables for the SQLite dev database;
 - **Independent CE chain**: the CE derived tree excludes the entire main chain; the overlay supplies a single baseline, `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py` — `create_all` directly from CE-only SQLAlchemy metadata, dialect-aware on SQLite and PostgreSQL. Subsequent CE schema evolution appends regular migrations on that chain.
 
-## The CE/EE Table Boundary (core/db/edition_tables.py)
+## The CE/EE Table Boundary (edition_ee/db/edition_tables.py)
 
 EE ORM classes are concentrated under `edition_ee/db/models/`, a package physically absent from the CE derived tree. Full-source validation uses `edition_ee/db/edition_tables.py::EE_ONLY_TABLES`, while the release gate independently forbids the same 21 tables:
 

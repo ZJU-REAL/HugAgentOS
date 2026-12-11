@@ -9,9 +9,8 @@ precisely because it is believed: everyone downstream reasons from a shape that
 never happened, and the error is nearly impossible to spot later.  So a period
 without data reports "collecting data" and draws nothing.
 
-The same computation feeds the console and the in-chat card. Two implementations
-would drift, and the first symptom would be a user seeing one number in the
-transcript and an administrator seeing another for the same period.
+The console reads this module directly; do not compute these series anywhere
+else, or two numbers for the same period will drift apart.
 """
 
 from __future__ import annotations
@@ -119,28 +118,3 @@ def recent_cycles(db, *, limit: int = 12, now: Optional[datetime] = None) -> Lis
         if cycle is not None:
             out.append(cycle)
     return list(reversed(out))
-
-
-def current_cycle_delta(db, *, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
-    """The "cycle N → N+1" line under the in-chat card.
-
-    Returns ``None`` unless two consecutive cycles both have data; a single
-    cycle cannot show a change, and inventing a previous value to compare
-    against would fabricate a trend.
-    """
-    current = compute_cycle(db, index=0, now=now)
-    previous = compute_cycle(db, index=1, now=now)
-    if current is None or previous is None:
-        return None
-    return {
-        "from": 1,
-        "to": 0,
-        "skill_reuse_rate": {
-            "before": previous.get("skill_reuse_rate"),
-            "after": current.get("skill_reuse_rate"),
-        },
-        "human_intervention_rate": {
-            "before": previous.get("human_intervention_rate"),
-            "after": current.get("human_intervention_rate"),
-        },
-    }

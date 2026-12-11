@@ -8,7 +8,7 @@ import type { MCPItem } from '../types/capabilities';
  * by the data-source feature lists it; for chat history whose connector is gone,
  * the suffixes only the database MCP uses still identify it.
  */
-export interface DatabaseToolLabels {
+interface DatabaseToolLabels {
   /** Step label in the tool row. */
   step: string;
   running: string;

@@ -13,7 +13,7 @@ import { isPrivateKb } from './kbModel';
 import { useIndexingConfig } from './useIndexingConfig';
 
 const MB = 1024 * 1024;
-export const KB_UPLOAD_TYPES = '.pdf,.docx,.doc,.txt,.md,.csv,.json,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.gif';
+export const KB_UPLOAD_TYPES = '.pdf,.docx,.doc,.wps,.txt,.md,.csv,.json,.xlsx,.xls,.et,.dps,.png,.jpg,.jpeg,.webp,.gif';
 
 type Indexing = ReturnType<typeof useIndexingConfig>;
 

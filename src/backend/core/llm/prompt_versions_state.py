@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from threading import Lock
-from typing import Any, Dict, Optional
+from typing import Dict
 
 DEFAULT_VERSION_ID = "default"
 
@@ -16,9 +16,6 @@ TURBO_LAST_RESORT = (
 
 @dataclass
 class PromptVersionsState:
-    payload_cache: Optional[Dict[str, Any]] = None
-    payload_cache_key: Optional[tuple] = None
-    payload_cache_lock: object = field(default_factory=lambda: Lock())
     fs_parts_cache: Dict[str, tuple] = field(default_factory=lambda: {})
     fs_parts_cache_lock: object = field(default_factory=lambda: Lock())
 

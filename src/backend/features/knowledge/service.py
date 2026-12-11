@@ -3,7 +3,6 @@ from core.infra.time import utc_now
 
 import logging
 import uuid
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from features.knowledge.models import KBDocument
@@ -11,7 +10,6 @@ from core.db.models import UserShadow
 from core.db.repository import ArtifactRepository, AuditLogRepository
 from features.knowledge.repository import KBRepository
 from core.files.edition import can_access_artifact
-from core.files.storage import get_storage
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)

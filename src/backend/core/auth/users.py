@@ -2,7 +2,6 @@
 from core.infra.time import utc_now
 
 import uuid
-from datetime import datetime
 from typing import Any, Dict, Optional, Set
 
 from core.auth.edition import AccountCapacityExceeded, account_capacity_block_reason

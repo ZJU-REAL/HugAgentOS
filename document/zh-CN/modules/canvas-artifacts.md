@@ -65,7 +65,7 @@ Web Worker 中执行，并按真实存在的单元格稀疏转换，不遍历工
 
 ### Univer 表格集成
 
-`components/canvas/UniverSpreadsheet.tsx` 负责 xlsx 的在线编辑：
+`components/canvas/sheet/UniverSpreadsheet.tsx` 负责 xlsx 的在线编辑：
 
 1. 在 Web Worker 中用 SheetJS（`xlsx` 包）解析文件，只遍历真实存在的单元格，再转换为
    Univer 的稀疏 `IWorkbookData` 格式（含多 Sheet、数字 / 布尔 / 公式单元格和合并区域）。

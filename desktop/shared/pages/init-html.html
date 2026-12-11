@@ -84,7 +84,7 @@ __SHELL_CSS__
       return;
     }
     document.getElementById('go').disabled = true;
-    // 整页导航到哨兵路径，由 Rust 导航守卫落盘并重启（不依赖 Tauri IPC）。
+    // 整页导航到哨兵路径，由壳层导航守卫落盘并重启（不依赖 IPC）。
     var url = '/__desktop/provision?mode=' + encodeURIComponent(m);
     if(needsCloud(m)) url += '&base=' + encodeURIComponent(base);
     window.location.href = url;

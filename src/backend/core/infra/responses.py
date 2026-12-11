@@ -3,7 +3,6 @@ from core.infra.time import utc_now
 
 from typing import Any, Optional, Dict
 import uuid
-from datetime import datetime
 from fastapi.responses import JSONResponse, StreamingResponse
 
 

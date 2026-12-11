@@ -124,10 +124,6 @@ class ChannelManager:
         worker.stop_flag.set()
         self._safe_disconnect(worker)
 
-    def restart_connection(self, channel_id: str, channel_type: str) -> None:
-        self.stop_connection(channel_id)
-        self.start_connection(channel_id, channel_type)
-
     # ── Thread body ─────────────────────────────────────────────────────
     def _run_worker(self, worker: _Worker, channel_type: str) -> None:
         from integrations.channels.registry import get_adapter

@@ -8,10 +8,7 @@
 import type { ReactNode } from 'react';
 
 import { t } from '../../../i18n';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+import { isRecord } from '../../pointer';
 
 export function RawValue({ value, expanded = false }: { value: unknown; expanded?: boolean }): ReactNode {
   if (value === null || value === undefined || value === '') {

@@ -1,7 +1,7 @@
 import { extractArtifactOutputs } from './fileParser';
 import type { ChatMessage } from '../types';
 
-export type MessageArtifact = Record<string, unknown> & { file_id: string };
+type MessageArtifact = Record<string, unknown> & { file_id: string };
 
 /**
  * The output files a reply shows as delivery cards: every file a successful

@@ -10,9 +10,10 @@ from core.llm import prompt_kinds as prompt_kinds_module, prompt_rendering as pr
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from api.deps import require_system_settings as require_config
+from core.auth.backend import UserContext, require_auth
 from core.db.engine import get_db
 from core.db.threads import run_in_session
 from core.infra.responses import success_response
@@ -28,6 +29,24 @@ logger = logging.getLogger(__name__)
 
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
+
+#: Recorded as the author of saves made with the static console token (no signed-in user).
+CONSOLE_TOKEN_EDITOR = "控制台令牌"
+
+
+async def prompt_editor(
+    granted: str = Depends(require_config),
+    user: Optional[UserContext] = Depends(require_auth(False)),
+) -> str:
+    """Authorize like ``require_config`` and name who is saving.
+
+    The name is stored as ``updated_by`` and shown to other editors when their save is
+    merged with this one, so it is the signed-in administrator's username.
+    """
+    if user is not None and granted == user.user_id:
+        return (user.username or user.user_id)[:64]
+    return CONSOLE_TOKEN_EDITOR
+
 
 
 def _invalidate_prompt_cache():
@@ -75,32 +94,58 @@ def _load_fs_parts() -> Dict[str, Dict[str, Any]]:
     return fs_parts
 
 
+def _active_system_version(db: Session) -> Optional[Dict[str, Any]]:
+    """The active 'system' version, read only (seeding happens at startup, not on reads)."""
+    return prompt_versions_module.get_active_version("system", db=db)
+
+
 def _require_active_system_version(db: Session) -> Dict[str, Any]:
-    """Return the active 'system' version, seeding defaults if the pool is empty."""
-    prompt_versions_module.seed_from_filesystem(db=db)
-    active = prompt_versions_module.get_active_version("system", db=db)
+    """The active 'system' version for a write; seeds defaults only if there is none yet."""
+    active = _active_system_version(db)
+    if not active:
+        prompt_versions_module.seed_from_filesystem(db=db)
+        active = _active_system_version(db)
     if not active:
         raise HTTPException(status_code=500, detail="no active system prompt version configured")
     return active
 
 
-def _persist_active_system(version: Dict[str, Any], db: Session) -> Dict[str, Any]:
-    """Save updated parts/metadata back into the active system version."""
-    saved = prompt_versions_module.upsert_version(
-        "system",
-        version["id"],
-        name=version.get("name"),
-        description=version.get("description"),
-        parts=version.get("parts") or [],
-        db=db,
-    )
-    try:
-        from prompts.prompt_runtime import invalidate_prompt_cache
+def _busy() -> HTTPException:
+    """Every retry lost to another save; practically only under a burst of writes."""
+    return HTTPException(status_code=503, detail="提示词正在被频繁修改，请稍后重试")
 
-        invalidate_prompt_cache()
-    except Exception:
-        pass
+
+def _edit_active_system_parts(
+    db: Session,
+    editor: str,
+    mutate: Callable[[List[Dict[str, Any]]], Optional[List[Dict[str, Any]]]]
+) -> Dict[str, Any]:
+    """Apply ``mutate`` to the latest parts of the active system version.
+
+    The storage layer re-reads and retries, so two admins editing different parts both keep
+    their edit. ``mutate`` may run more than once and must not keep state between runs.
+    """
+    active = _require_active_system_version(db)
+
+    def normalized(parts: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+        new_parts = mutate(parts)
+        return None if new_parts is None else prompt_versions_module.normalize_parts(new_parts)
+
+    try:
+        saved = prompt_versions_module.mutate_version_parts(
+            "system", active["id"], normalized, db=db, updated_by=editor
+        )
+    except prompt_storage_module.PromptVersionConflict as exc:
+        raise _busy() from exc
+    if saved is None:
+        # The version was deleted between reading the activation and editing it.
+        raise HTTPException(status_code=404, detail="active system prompt version was deleted")
+    _invalidate_prompt_cache()
     return saved
+
+
+def _part_id(part: Dict[str, Any]) -> str:
+    return (part.get("part_id") or "").strip()
 
 
 # ── Request schemas ─────────────────────────────────────────────────────────
@@ -260,10 +305,10 @@ async def _runtime_prompt_preview(*, approval_mode: Optional[str] = None) -> Opt
 def list_parts(db: Session = Depends(get_db)):
     """列出当前激活的 system 版本的所有提示词分段。
 
-    数据真源为 ContentBlock(id=prompt_versions)，不再读取 AdminPromptPart，
+    数据真源为版本池表 prompt_pool_versions / prompt_pool_active，
     每个分段都归属于激活的版本池版本。
     """
-    active = _require_active_system_version(db)
+    active = _active_system_version(db) or {}
     parts = active.get("parts") or []
     items: List[Dict[str, Any]] = []
     for p in sorted(parts, key=lambda x: x.get("sort_order") or 0):
@@ -285,9 +330,7 @@ def list_parts(db: Session = Depends(get_db)):
 @router.get("/active", dependencies=[Depends(require_config)], summary="激活版本概览")
 def get_active_info(db: Session = Depends(get_db)):
     """返回各 kind 当前激活提示词版本的概要（id、名称、分段数、更新时间）。"""
-    prompt_versions_module.seed_from_filesystem(db=db)
-    payload = prompt_storage_module.load_payload(db)  # noqa: SLF001
-    active = payload.get("active") or {}
+    active = prompt_storage_module.active_map(db)
     result = {}
     for kind, vid in active.items():
         v = prompt_versions_module.get_version(kind, vid, db=db) if vid else None
@@ -303,7 +346,7 @@ def get_active_info(db: Session = Depends(get_db)):
 @router.get("/export", dependencies=[Depends(require_config)], summary="导出提示词分段")
 def export_prompts(db: Session = Depends(get_db)):
     """将当前激活的 system 版本的提示词分段导出为 JSON 数组。"""
-    active = _require_active_system_version(db)
+    active = _active_system_version(db) or {}
     items = []
     for p in sorted(active.get("parts") or [], key=lambda x: x.get("sort_order") or 0):
         items.append(
@@ -319,42 +362,46 @@ def export_prompts(db: Session = Depends(get_db)):
 
 
 @router.post("/import", dependencies=[Depends(require_config)], summary="导入提示词分段")
-def import_prompts(req: PromptImportRequest, db: Session = Depends(get_db)):
+def import_prompts(
+    req: PromptImportRequest, db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     """将提示词分段导入到激活的 system 版本。
 
     overwrite=True（默认）时覆盖同 part_id 的分段并追加新分段；
     overwrite=False 时跳过已存在的 part_id。
     """
-    active = _require_active_system_version(db)
-    parts = list(active.get("parts") or [])
-    by_id = {(p.get("part_id") or "").strip(): idx for idx, p in enumerate(parts)}
-    created = 0
-    updated = 0
-    for item in req.parts:
-        pid = (item.get("part_id") or "").strip()
-        if not pid:
-            continue
-        new_part = {
-            "part_id": pid,
-            "content": item.get("content", ""),
-            "display_name": item.get("display_name", pid.split("/")[-1]),
-            "sort_order": int(item.get("sort_order") or 0),
-            "is_enabled": bool(item.get("is_enabled", True)),
-        }
-        if pid in by_id:
-            if not req.overwrite:
+    counts = {"created": 0, "updated": 0}
+
+    def apply(parts: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+        counts.update(created=0, updated=0)
+        by_id = {_part_id(p): idx for idx, p in enumerate(parts)}
+        for item in req.parts:
+            pid = (item.get("part_id") or "").strip()
+            if not pid:
                 continue
-            parts[by_id[pid]] = new_part
-            updated += 1
-        else:
-            parts.append(new_part)
-            by_id[pid] = len(parts) - 1
-            created += 1
-    active["parts"] = parts
-    _persist_active_system(active, db)
+            new_part = {
+                "part_id": pid,
+                "content": item.get("content", ""),
+                "display_name": item.get("display_name", pid.split("/")[-1]),
+                "sort_order": int(item.get("sort_order") or 0),
+                "is_enabled": bool(item.get("is_enabled", True)),
+            }
+            if pid in by_id:
+                if not req.overwrite:
+                    continue
+                parts[by_id[pid]] = new_part
+                counts["updated"] += 1
+            else:
+                parts.append(new_part)
+                by_id[pid] = len(parts) - 1
+                counts["created"] += 1
+        return parts if counts["created"] or counts["updated"] else None
+
+    saved = _edit_active_system_parts(db, editor, apply)
+    created, updated = counts["created"], counts["updated"]
     logger.info(
         "admin_prompts_imported (active=%s): created=%d updated=%d",
-        active.get("id"),
+        saved.get("id"),
         created,
         updated,
     )
@@ -371,7 +418,7 @@ def get_part(part_id: str, db: Session = Depends(get_db)):
 
     同时返回文件系统上的参考内容（v4 on-disk，若有），便于 UI 展示未改动的"原始参考版"。
     """
-    active = _require_active_system_version(db)
+    active = _active_system_version(db) or {}
     found = next(
         (p for p in (active.get("parts") or []) if (p.get("part_id") or "").strip() == part_id),
         None,
@@ -400,14 +447,13 @@ def get_part(part_id: str, db: Session = Depends(get_db)):
 @router.put(
     "/parts/{part_id:path}", dependencies=[Depends(require_config)], summary="保存提示词分段"
 )
-def upsert_part(part_id: str, req: PartUpsertRequest, db: Session = Depends(get_db)):
+def upsert_part(
+    part_id: str,
+    req: PartUpsertRequest,
+    db: Session = Depends(get_db),
+    editor: str = Depends(prompt_editor),
+):
     """在当前激活的 system 版本中新建或更新一个提示词分段。"""
-    active = _require_active_system_version(db)
-    parts = list(active.get("parts") or [])
-    found_idx = next(
-        (i for i, p in enumerate(parts) if (p.get("part_id") or "").strip() == part_id),
-        None,
-    )
     new_part = {
         "part_id": part_id,
         "content": req.content,
@@ -415,39 +461,48 @@ def upsert_part(part_id: str, req: PartUpsertRequest, db: Session = Depends(get_
         "sort_order": int(req.sort_order),
         "is_enabled": bool(req.is_enabled),
     }
-    if found_idx is None:
-        parts.append(new_part)
-    else:
-        parts[found_idx] = new_part
-    active["parts"] = parts
-    _persist_active_system(active, db)
-    logger.info("admin_prompt_part_upserted (active=%s): %s", active.get("id"), part_id)
+
+    def apply(parts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        found_idx = next((i for i, p in enumerate(parts) if _part_id(p) == part_id), None)
+        if found_idx is None:
+            parts.append(dict(new_part))
+        else:
+            parts[found_idx] = dict(new_part)
+        return parts
+
+    saved = _edit_active_system_parts(db, editor, apply)
+    logger.info("admin_prompt_part_upserted (active=%s): %s", saved.get("id"), part_id)
     return success_response(data={"part_id": part_id, "message": "Part saved"})
 
 
 @router.delete(
     "/parts/{part_id:path}", dependencies=[Depends(require_config)], summary="删除提示词分段"
 )
-def delete_part(part_id: str, db: Session = Depends(get_db)):
+def delete_part(
+    part_id: str, db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     """从激活的 system 版本中移除一个提示词分段。"""
-    active = _require_active_system_version(db)
-    parts = list(active.get("parts") or [])
-    new_parts = [p for p in parts if (p.get("part_id") or "").strip() != part_id]
-    if len(new_parts) == len(parts):
+    removed = {"found": False}
+
+    def apply(parts: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+        kept = [p for p in parts if _part_id(p) != part_id]
+        removed["found"] = len(kept) != len(parts)
+        return kept if removed["found"] else None
+
+    saved = _edit_active_system_parts(db, editor, apply)
+    if not removed["found"]:
         raise HTTPException(status_code=404, detail=f"Part not found in active version: {part_id}")
-    active["parts"] = new_parts
-    _persist_active_system(active, db)
-    logger.info("admin_prompt_part_deleted (active=%s): %s", active.get("id"), part_id)
+    logger.info("admin_prompt_part_deleted (active=%s): %s", saved.get("id"), part_id)
     return success_response(
         data={"part_id": part_id, "message": "Part removed from active version"}
     )
 
 
 @router.put("/order", dependencies=[Depends(require_config)], summary="提示词分段排序")
-def update_order(req: OrderUpdateRequest, db: Session = Depends(get_db)):
+def update_order(
+    req: OrderUpdateRequest, db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     """批量更新激活 system 版本中各提示词分段的 sort_order 排序。"""
-    active = _require_active_system_version(db)
-    parts = list(active.get("parts") or [])
     order_map: Dict[str, int] = {}
     for item in req.order:
         pid = item.get("part_id")
@@ -456,14 +511,19 @@ def update_order(req: OrderUpdateRequest, db: Session = Depends(get_db)):
             order_map[str(pid)] = int(order)
     if not order_map:
         return success_response(data={"message": "No order changes"})
-    for p in parts:
-        pid = (p.get("part_id") or "").strip()
-        if pid in order_map:
-            p["sort_order"] = order_map[pid]
-    active["parts"] = parts
-    _persist_active_system(active, db)
+
+    def apply(parts: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+        changed = False
+        for p in parts:
+            pid = _part_id(p)
+            if pid in order_map and p.get("sort_order") != order_map[pid]:
+                p["sort_order"] = order_map[pid]
+                changed = True
+        return parts if changed else None
+
+    saved = _edit_active_system_parts(db, editor, apply)
     logger.info(
-        "admin_prompt_order_updated (active=%s): %d items", active.get("id"), len(order_map)
+        "admin_prompt_order_updated (active=%s): %d items", saved.get("id"), len(order_map)
     )
     return success_response(data={"message": "Order updated"})
 
@@ -543,7 +603,7 @@ def _static_prompt_preview(db: Session) -> Dict[str, Any]:
     return _finalize("\n\n".join(chunks), len(chunks), {})
 
 
-# ── Version pool routes (ContentBlock-backed, multi-kind) ───────────────────
+# ── Version pool routes (row-backed, multi-kind) ───────────────────
 
 
 class PromptPartPayload(BaseModel):
@@ -564,6 +624,25 @@ class VersionUpsertRequest(BaseModel):
     description: Optional[str] = None
     parts: Optional[List[PromptPartPayload]] = None
     from_id: Optional[str] = Field(None, description="Clone source version id within the same kind")
+    revision: Optional[int] = Field(
+        None, description="Revision the editor loaded (update only); enables merging"
+    )
+    base: Optional["VersionBase"] = Field(
+        None,
+        description=(
+            "The version as the editor loaded it (update only). With revision, saves made "
+            "since are merged in instead of overwritten."
+        ),
+    )
+
+
+class VersionBase(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    parts: List[PromptPartPayload] = Field(default_factory=list)
+
+
+VersionUpsertRequest.model_rebuild()
 
 
 class KindCreateRequest(BaseModel):
@@ -576,15 +655,18 @@ class KindCreateRequest(BaseModel):
 @router.get("/kinds", dependencies=[Depends(require_config)], summary="提示词 kind（tab）清单")
 def list_prompt_kinds(db: Session = Depends(get_db)):
     """内置 + 管理员自建的 kind。「模式选择」页绑定提示词时也读这份清单。"""
-    prompt_versions_module.seed_from_filesystem(db=db)
     return success_response(data={"kinds": prompt_kinds_module.all_kinds(db)})
 
 
 @router.post("/kinds", dependencies=[Depends(require_config)], summary="新建提示词 tab")
-def create_prompt_kind(req: KindCreateRequest, db: Session = Depends(get_db)):
+def create_prompt_kind(
+    req: KindCreateRequest, db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     """新开一个 tab，并给它建好可直接编辑的空 default 版本。"""
     try:
-        created = prompt_kinds_module.create_custom_kind(req.key, req.label, db=db)
+        created = prompt_kinds_module.create_custom_kind(
+            req.key, req.label, db=db, updated_by=editor
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return success_response(data=created)
@@ -608,14 +690,11 @@ def delete_prompt_kind(key: str, db: Session = Depends(get_db)):
 @router.get("/versions", dependencies=[Depends(require_config)], summary="版本池列表")
 def list_pool_versions(kind: Optional[str] = None, db: Session = Depends(get_db)):
     """列出提示词版本池中的所有版本，可按 kind 过滤；并返回各 kind 的激活映射。"""
-    # Auto-seed defaults on first read so the pool is never empty after boot
-    prompt_versions_module.seed_from_filesystem(db=db)
     items = prompt_versions_module.list_versions(kind=kind, db=db)
-    payload = prompt_storage_module.load_payload(db)  # noqa: SLF001 — access for active map
     return success_response(
         data={
             "versions": items,
-            "active": payload.get("active") or {},
+            "active": prompt_storage_module.active_map(db),
         }
     )
 
@@ -634,7 +713,9 @@ def get_pool_version(kind: str, version_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/versions", dependencies=[Depends(require_config)], summary="创建版本池版本")
-def create_pool_version(req: VersionUpsertRequest, db: Session = Depends(get_db)):
+def create_pool_version(
+    req: VersionUpsertRequest, db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     """在版本池中新建一个版本（id 必填，可从 from_id 克隆）；版本已存在时返回 409。"""
     if not req.id:
         raise HTTPException(status_code=400, detail="id is required when creating a version")
@@ -651,7 +732,11 @@ def create_pool_version(req: VersionUpsertRequest, db: Session = Depends(get_db)
             parts=parts,
             from_id=req.from_id,
             db=db,
+            updated_by=editor,
         )
+    except prompt_storage_module.PromptVersionExists:
+        # Another admin created the same id after the check above.
+        raise HTTPException(status_code=409, detail=f"version already exists: {req.kind}/{req.id}")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return success_response(data=saved)
@@ -667,27 +752,52 @@ def update_pool_version(
     version_id: str,
     req: VersionUpsertRequest,
     db: Session = Depends(get_db),
+    editor: str = Depends(prompt_editor),
 ):
-    """更新版本池中指定版本的元数据与分段；路径中的 kind/version_id 为准，更新后失效提示词缓存。"""
+    """更新版本池中指定版本的元数据与分段；路径中的 kind/version_id 为准，更新后失效提示词缓存。
+
+    请求带 ``revision`` 与 ``base``（编辑器载入时的版本号与内容）时，期间他人的保存会按分段、
+    按行自动合并，不拒绝保存：同一行都改了以本次为准，对方内容另存为 ``<id>-conflict-<时间>``
+    版本；期间被删除则按本次内容重建。``data.merge`` 说明合并结果。
+    不带 ``revision`` 的旧客户端仍按原样整版保存；版本不存在时 404。
+    """
     # kind/version_id in path are authoritative; body fields override metadata
-    if prompt_versions_module.get_version(kind, version_id, db=db) is None:
+    if req.revision is None and prompt_versions_module.get_version(kind, version_id, db=db) is None:
         raise HTTPException(status_code=404, detail=f"version not found: {kind}/{version_id}")
     parts = [p.model_dump() for p in (req.parts or [])] if req.parts is not None else None
-    saved = prompt_versions_module.upsert_version(
-        kind,
-        version_id,
-        name=req.name,
-        description=req.description,
-        parts=parts,
-        db=db,
-    )
-    # Active version edits should bust the prompt cache
+    base = None
+    if req.base is not None:
+        base = {
+            "name": req.base.name,
+            "description": req.base.description,
+            "parts": [p.model_dump() for p in req.base.parts],
+        }
     try:
-        from prompts.prompt_runtime import invalidate_prompt_cache
-
-        invalidate_prompt_cache()
-    except Exception:
-        pass
+        report = prompt_versions_module.save_version(
+            kind,
+            version_id,
+            name=req.name,
+            description=req.description,
+            parts=parts,
+            base=base,
+            base_revision=req.revision,
+            db=db,
+            updated_by=editor,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"version not found: {kind}/{version_id}")
+    except prompt_storage_module.PromptVersionConflict as exc:
+        raise _busy() from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    saved = {
+        **report["version"],
+        "is_active": prompt_storage_module.active_map(db).get(kind) == version_id,
+        "merge": {
+            key: report[key]
+            for key in ("merged", "merged_with", "conflicts", "conflict_copy", "recreated")
+        },
+    }
     return success_response(data=saved)
 
 
@@ -712,10 +822,15 @@ def delete_pool_version(kind: str, version_id: str, db: Session = Depends(get_db
     dependencies=[Depends(require_config)],
     summary="激活版本池版本",
 )
-def activate_pool_version(kind: str, version_id: str, db: Session = Depends(get_db)):
+def activate_pool_version(
+    kind: str,
+    version_id: str,
+    db: Session = Depends(get_db),
+    editor: str = Depends(prompt_editor),
+):
     """将指定版本设为该 kind 的激活版本，并失效提示词缓存使其立即生效。"""
     try:
-        prompt_versions_module.activate_version(kind, version_id, db=db)
+        prompt_versions_module.activate_version(kind, version_id, db=db, updated_by=editor)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"version not found: {kind}/{version_id}")
     except ValueError as exc:
@@ -792,12 +907,13 @@ def export_snapshot(db: Session = Depends(get_db)):
 
 
 @router.post("/snapshot", dependencies=[Depends(require_config)])
-def import_snapshot(body: Dict[str, Any], db: Session = Depends(get_db)):
+def import_snapshot(
+    body: Dict[str, Any], db: Session = Depends(get_db), editor: str = Depends(prompt_editor)
+):
     from core.files.content.content_blocks import import_prompt_snapshot, ContentSnapshotError
     try:
-        result = import_prompt_snapshot(db, body, overwrite=True, default_updated_by="prompt_management")
+        result = import_prompt_snapshot(db, body, overwrite=True, default_updated_by=editor)
     except ContentSnapshotError as exc:
         raise HTTPException(400, str(exc)) from exc
-    prompt_storage_module.invalidate_cache()
     _invalidate_prompt_cache()
     return success_response(result)

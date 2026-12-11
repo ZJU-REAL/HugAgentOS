@@ -10,7 +10,7 @@
 core/config/catalog.json            系统级单一真源（admin 启停 + 展示顺序）
         │  load_catalog()：TTL 缓存 + 动态源同步（技能/MCP 自动发现、陈旧项清除）
         ▼
-core/config/catalog.py              公共 API：get_catalog / is_enabled / get_enabled_ids
+core/capabilities/catalog/api.py    公共 API：get_catalog / is_enabled / get_enabled_ids
         │                                      set_enabled / reorder_items
         ▼
 core/capabilities/catalog/resolver.py     合并层：catalog.json 默认 ∩ 用户 DB 覆盖

@@ -20,7 +20,7 @@ export interface EnvironmentPreview {
   dependencies: Array<{ kind: EnvironmentField; id: string; name: string; required_by: string }>;
   unavailable: Array<{ kind: EnvironmentField; id: string; required_by?: string }>;
 }
-export interface EnvironmentDetail extends EnvironmentPreview {
+interface EnvironmentDetail extends EnvironmentPreview {
   config: ProjectEnvironment;
   revision: string;
 }

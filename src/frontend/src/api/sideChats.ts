@@ -69,7 +69,7 @@ export function parseSideChat(raw: unknown): SideChat | null {
   };
 }
 
-export interface CreateSideChatInput {
+interface CreateSideChatInput {
   requestId: string;
   anchorMessageId?: string;
   /** Null when opened without a selection (the canvas new-tab page). */

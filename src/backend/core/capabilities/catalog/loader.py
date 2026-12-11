@@ -95,8 +95,8 @@ def _default_catalog() -> Dict[str, Any]:
 
     # Build MCP items from mcp_config.py with auto-extracted detail field
     try:
-        from core.config.mcp_config import MCP_SERVER_DESCRIPTIONS as _MCP_ZH_DESC
-        from core.config.mcp_config import MCP_SERVER_DISPLAY_NAMES as _MCP_ZH_NAMES
+        from core.config.display_names import MCP_SERVER_DESCRIPTIONS as _MCP_ZH_DESC
+        from core.config.display_names import MCP_SERVER_DISPLAY_NAMES as _MCP_ZH_NAMES
     except Exception:
         _MCP_ZH_NAMES = {}
         _MCP_ZH_DESC = {}

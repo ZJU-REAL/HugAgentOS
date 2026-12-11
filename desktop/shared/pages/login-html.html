@@ -34,9 +34,9 @@ __SHELL_CSS__
   </main>
   <script>
     function openBrowser(){
-      // 整页导航到哨兵路径，由 Rust 导航守卫开系统浏览器。不走 Tauri IPC——
-      // 远程源（本地反代 127.0.0.1:随机端口）下 window.__TAURI__ 不保证注入，
-      // invoke('open_login') 会静默失效（表现为「点了没反应、浏览器不弹」）。
+      // 整页导航到哨兵路径，由壳层导航守卫开系统浏览器。不走 IPC——
+      // 远程源（本地反代 127.0.0.1:随机端口）下页面拿不到壳层 API，
+      // 走 IPC 会静默失效（表现为「点了没反应、浏览器不弹」）。
       window.location.href = '/__desktop/open-login';
     }
     function toggle(waiting){

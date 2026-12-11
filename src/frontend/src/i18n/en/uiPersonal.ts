@@ -357,7 +357,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '{n} 项建议待确认': '{n} suggestions for you to decide',
   '学习设置': 'Learning settings',
   '等你决定': 'Waiting for you',
-  '{count} 件事项待处理': '{count} items need you',
   '内容无变化': 'No changes',
   '页面不存在': 'Page not found',
 };

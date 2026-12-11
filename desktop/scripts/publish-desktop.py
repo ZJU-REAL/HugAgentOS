@@ -66,7 +66,7 @@ def publish_name(version, platform, sha256, artifact_name):
 
 
 def validate_macos_archive(artifact, version):
-    """Tauri must see one application root, never AppleDouble sidecars."""
+    """The updater must see one application root, never AppleDouble sidecars."""
     with tarfile.open(artifact, "r:gz") as archive:
         roots = set()
         for member in archive.getmembers():
@@ -99,8 +99,9 @@ def select_artifact(bundle, target, version):
     elif target.startswith("darwin-"):
         pattern = "*.app.tar.gz"
     else:
-        # UOS ships a Debian package; other Linux desktops ship an AppImage.
-        pattern = "*.deb" if list(bundle.glob("*.deb")) else "*.AppImage"
+        # UOS (linux-aarch64) ships a Debian package; other Linux desktops update the
+        # AppImage. electron-builder writes both next to each other in release/.
+        pattern = "*.deb" if target == "linux-aarch64" else "*.AppImage"
     matches = sorted(bundle.glob(pattern))
     exact = [item for item in matches if version in item.name]
     choices = exact or matches
@@ -116,7 +117,7 @@ def select_installer(bundle, target, version):
     if bundle is None or not bundle.is_dir():
         raise ValueError("--installer-bundle must be an existing artifact directory")
     pattern = {"windows": "*-setup.exe", "darwin": "*.dmg"}.get(target.split("-")[0], "*.AppImage")
-    if target.startswith("linux-") and list(bundle.glob("*.deb")):
+    if target == "linux-aarch64":
         pattern = "*.deb"  # UOS: the full offline .deb next to the slim *-update.deb
     matches = sorted(item for item in bundle.glob(pattern) if not SLIM_PACKAGE.search(item.name))
     exact = [item for item in matches if version in item.name]
@@ -172,6 +173,14 @@ def runtime_metadata(runtime_dir, target):
     }, {"runtime_archive": archive, "runtime_manifest": manifest_path}
 
 
+def legacy_signatures(artifact):
+    legacy = Path(str(artifact) + ".legacy.sig")
+    if not legacy.is_file():
+        return {}
+    return {"signature": legacy.read_text().strip(),
+            "minisign_signature": Path(str(artifact) + ".sig").read_text().strip()}
+
+
 def apply_release(directory, artifact, metadata, extras=None):
     directory.mkdir(parents=True, exist_ok=True)
     platform, version = metadata["target"], metadata["version"]
@@ -206,7 +215,7 @@ def apply_release(directory, artifact, metadata, extras=None):
             raise ValueError("Refusing to downgrade the platform release")
         release = {
             "version": version, "notes": metadata["notes"], "pub_date": metadata["pub_date"],
-            # Tauri reads url/signature and ignores the rest; the UOS client additionally
+            # Clients read url/signature and ignore the rest; the UOS client additionally
             # verifies the hash it computed while downloading and shows the size.
             "platforms": {platform: {
                 "url": name, "signature": metadata["signature"],
@@ -214,6 +223,10 @@ def apply_release(directory, artifact, metadata, extras=None):
             }},
         }
         spec = release["platforms"][platform]
+        # UOS: `signature` stays the legacy Ed25519 line installed UOS clients verify; the
+        # Electron desktop reads the minisign signature from `minisign_signature` instead.
+        if metadata.get("minisign_signature"):
+            spec["minisign_signature"] = metadata["minisign_signature"]
         # A slim update package carries no runtime: clients fetch `runtime.archive`
         # when the fingerprint is new. `installer` stays the offline first install.
         if runtime:
@@ -294,7 +307,7 @@ def main():
         apply_release(Path(args.release_dir), args.artifact, read_json(args.apply), extras)
         return
     if not args.version:
-        args.version = read_json(Path(__file__).resolve().parents[1] / "src-tauri/tauri.conf.json")["version"]
+        args.version = read_json(Path(__file__).resolve().parents[1] / "package.json")["version"]
     version_key(args.version)
     if any(not TARGET.fullmatch(target) for target in [args.target, *args.required_target]):
         raise ValueError("Unsupported target")
@@ -313,6 +326,9 @@ def main():
         "version": args.version, "target": args.target, "notes": args.notes,
         "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "signature": Path(str(artifact) + ".sig").read_text().strip(),
+        # UOS .deb: `<deb>.legacy.sig` (Ed25519 over version, published name and hash) is
+        # published as `signature` for installed UOS clients; `<deb>.sig` is the minisign one.
+        **legacy_signatures(artifact),
         "sha256": digest(artifact), "required_targets": args.required_target,
     }
     # Slim update packages (named *-update*) carry an empty runtime placeholder,

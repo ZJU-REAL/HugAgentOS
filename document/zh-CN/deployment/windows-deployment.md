@@ -18,7 +18,6 @@ Windows x86_64 个人用户可以直接使用 NSIS 桌面安装包。安装包�
 | 项 | 要求 |
 |---|---|
 | 操作系统 | Windows 10 或 Windows 11，x86_64 |
-| WebView2 | Windows 11 已内置；Windows 10 缺失时由 Tauri 安装器处理 |
 | 网络 | 安装和本机服务首次启动均不需要访问 PyPI；只有配置在线模型或联网工具时才需要网络 |
 | Python | 无需安装；客户端使用随包私有 CPython 3.11，不修改 `PATH` 或系统 Python |
 | Node.js | 核心服务无需安装；依赖 Node 的可选高级工具未提供时会按能力降级 |

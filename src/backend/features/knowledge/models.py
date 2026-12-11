@@ -2,10 +2,19 @@
 from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from sqlalchemy import JSON, BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
+from core.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
-JSONType = JSON().with_variant(JSONB(), "postgresql")
 
 
 class KBSpace(Base):

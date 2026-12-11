@@ -84,17 +84,11 @@ export const LAB_DICT: Record<string, string> = {
   '每天 09:00': 'Every day at 09:00',
 
   // ── Scheduled-task run card ───────────────────────────────────
-  '返回定时任务详情': 'Back to scheduled task details',
   '成功率': 'Success Rate',
   '详情': 'Details',
-  '暂无运行记录': 'No run records',
   '{n} 次': '{n} runs',
-  '准备中，暂不可查看': 'Preparing — not viewable yet',
   '查看进度': 'View Progress',
   '生成中': 'Generating',
-  '任务正在执行，结果生成后会自动更新到对话区。': 'Task is running. Results will appear in the chat when complete.',
-  '执行失败，请进入详情查看错误信息。': 'Execution failed. Open details to view the error.',
-  '执行完成，可进入对话查看完整输出与附件结果。': 'Execution complete. Open the chat to view full output and attachments.',
 
   // ── AgentPanel ────────────────────────────────────────────────
   '选择与启用智能体，并查看其职责边界与路由提示': 'Select and enable agents, view their role boundaries and routing hints',
@@ -163,7 +157,6 @@ export const LAB_DICT: Record<string, string> = {
   // ── #51/#52/#53/#56 定时任务表单校验与展示格式 ──
   '请输入任务名称': 'Enter a task name',
   '执行时间已过，请重新选择一个未来的时间': 'That time has already passed — pick a future time',
-  '不到 1 秒': 'under 1s',
   '{s} 秒': '{s}s',
   '{m} 分 {s} 秒': '{m}m {s}s',
   '{m} 分': '{m}m',

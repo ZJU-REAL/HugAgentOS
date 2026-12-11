@@ -13,7 +13,6 @@ and remain exclusive to the EE system console.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Dict, List, Optional
 

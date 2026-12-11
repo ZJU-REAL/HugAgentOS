@@ -2,7 +2,7 @@
 import { SelectList, truncateToWidth, wrapTextWithAnsi, type Component, type SelectItem } from '@mariozechner/pi-tui';
 import { selectListTheme, theme } from '../theme.js';
 
-export interface TitledSelectOptions {
+interface TitledSelectOptions {
   title: string;
   /** Extra lines under the title (wrapped). */
   body?: string;

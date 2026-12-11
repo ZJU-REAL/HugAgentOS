@@ -182,6 +182,3 @@ class TraceSink:
             # Losing evidence is bad; failing the turn over it is worse.
             logger.warning("[trace] flush failed for run=%s: %s", self.run_id, exc)
             return 0
-
-
-_NULL_SINK = TraceSink()

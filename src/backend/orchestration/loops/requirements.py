@@ -1,13 +1,9 @@
-"""Autonomous-loop support — goal decomposition + acceptance-criteria extraction (verdicts have moved to loop_reviewer).
+"""Autonomous-loop support — goal decomposition + acceptance-criteria extraction.
 
-Historically this module also handled "per-round exit verdicts": preferring to run
-``verify_cmd`` in the sandbox for ground truth, and falling back to an LLM reading the
-evidence when no command was given. But both script verification and self-reported text
-verdicts proved unreliable (see trace 435be138: with no verify command it degraded to
-trusting the worker's self-report — judged 5/5 achieved even though the site was never
-actually changed). Now **verdicts are uniformly handled by the read-only review sub-agent
-in ``orchestration/subagents/loop_reviewer``, which personally verifies real output** —
-this module only keeps two pieces of pre-run preparation:
+Verdicts are not made here: script checks and the worker's own report proved unreliable
+(a run with no verify command was judged 5/5 achieved although the site never changed), so
+the read-only reviewer in ``orchestration/loops/reviewer.py`` opens the real output instead.
+This module keeps two pieces of pre-run preparation:
 
   1. :func:`decompose_requirements`: split a natural-language goal into a set of discrete,
      independently verifiable requirements (the driver's exclusive ledger).

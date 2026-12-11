@@ -1,5 +1,5 @@
 import type {ApplicationDeclaration} from '@hugagent/workbench-protocol';
-export type WorkspaceView = NonNullable<ApplicationDeclaration['views']>[number];
+type WorkspaceView = NonNullable<ApplicationDeclaration['views']>[number];
 /** One URL match drives both module selection and the host's secondary navigation. */
 export function selectedWorkspaceView<T extends Pick<WorkspaceView,'path'>>(views:readonly T[],path:string):T|undefined {
  const pathname=path.split(/[?#]/)[0];

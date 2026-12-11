@@ -11,7 +11,7 @@ import { useSidebarLayoutStore } from '../../stores/sidebarLayoutStore';
 import type { PanelKey } from '../../types';
 import { DesktopTitlebar } from '../desktop/titlebar/DesktopTitlebar';
 import { desktopPlatform, type DesktopPlatform } from '../desktop/titlebar/platform';
-import { isAutomationHistoryChat } from '../../utils/history';
+import { firstOrdinaryChatId, isAutomationHistoryChat } from '../../utils/history';
 import { ChatSidebar } from './ChatSidebar';
 import { LAYOUT_ITEMS } from './items';
 import { AbilityPages, ModulePages } from './ModulePages';
@@ -32,7 +32,7 @@ function openConversations(panel: PanelKey, actions: SidebarProps) {
   if (panel === 'chat') return actions.onNewChat();
   if (panel !== 'automation' && !isAutomationHistoryChat(chat.store.chats[chat.currentChatId])) return actions.onSetPanel('chat');
   const hiddenTaskChat = panel === 'automation' && isConversationPath() ? chat.currentChatId : undefined;
-  const ordinary = chat.store.order.find(id => id !== hiddenTaskChat && chat.store.chats[id] && !isAutomationHistoryChat(chat.store.chats[id]));
+  const ordinary = firstOrdinaryChatId(chat.store, hiddenTaskChat);
   if (ordinary) actions.onSelectChat(ordinary); else actions.onNewChat();
 }
 

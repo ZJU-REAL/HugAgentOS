@@ -10,9 +10,6 @@ from core.evolution.profiles import agent_profile as agent_profile_module
 from core.evolution.profiles import agent_profile_constants as agent_profile_state_module
 from core.evolution.profiles import profile_selection as profile_selection_module
 
-import pytest
-
-from core.evolution.profiles import agent_profile as AP
 from core.evolution.generators import memory_ops as MO
 from core.evolution.profiles import policies as PL
 
@@ -161,69 +158,6 @@ def test_a_profile_for_another_task_type_is_not_used():
     )
 
 
-# ── Memory operations (ticket 21) ────────────────────────────────────────────
-
-
-def test_preference_conflict_is_diagnosed_as_a_policy_gap_not_stale_content():
-    """The deck-vs-spreadsheet case.
-
-    Deleting a still-valid long-term preference to fix a one-turn override
-    trades a small problem for a larger one.
-    """
-    result = MO.diagnose_preference_conflict(
-        injected_preference="优先用演示稿汇报",
-        current_instruction="只给我 Excel，不要演示稿",
-        outcome_failed=True,
-        prompt_declares_priority=False,
-    )
-    assert result["verdict"] == "retrieval_policy"
-    assert result["policy_changes"]
-    assert result["policy_changes"][0]["rule"] == MO.SUPPRESSED_BY_CURRENT_REQUEST
-
-
-def test_conflict_with_priority_already_declared_points_at_the_content():
-    result = MO.diagnose_preference_conflict(
-        injected_preference="优先用演示稿",
-        current_instruction="只要 Excel",
-        outcome_failed=True,
-        prompt_declares_priority=True,
-    )
-    assert result["verdict"] == "memory_content"
-
-
-def test_the_preference_is_down_weighted_never_deleted():
-    result = MO.diagnose_preference_conflict(
-        injected_preference="优先用演示稿",
-        current_instruction="只要 Excel",
-        outcome_failed=True,
-        prompt_declares_priority=False,
-    )
-    operations = {op["operation"] for op in result["ops"]}
-    assert MO.OP_REWEIGHT in operations
-    # A later turn must still be able to surface the preference.
-    assert MO.OP_DELETE not in operations
-
-
-def test_no_conflict_produces_no_operations():
-    result = MO.diagnose_preference_conflict(
-        injected_preference="",
-        current_instruction="随便",
-        outcome_failed=False,
-        prompt_declares_priority=False,
-    )
-    assert result["verdict"] == "no_conflict" and result["ops"] == []
-
-
-def test_replay_plan_is_two_sided():
-    """A one-sided replay would approve a change that simply forgot the preference."""
-    plan = MO.build_replay_plan(
-        [MO.RetrievalPolicyChange(rule="r", description="d")]
-    )
-    names = {c["name"] for c in plan["cohorts"]}
-    assert names == {"honours_standing_preference", "respects_explicit_override"}
-    assert all(c["must_pass"] for c in plan["cohorts"])
-
-
 # ── Automation ceiling ───────────────────────────────────────────────────────
 
 
@@ -252,9 +186,3 @@ def test_operations_partition_by_approval_requirement():
         ]
     )
     assert len(auto) == 1 and len(manual) == 2
-
-
-def test_scope_cannot_widen_beyond_the_allowed_set():
-    ok, reason = MO.validate_scope("global")
-    assert ok is False and "global" in reason
-    assert MO.validate_scope(MO.SCOPE_WORKSPACE)[0] is True

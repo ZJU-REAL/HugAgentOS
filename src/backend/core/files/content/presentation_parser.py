@@ -1,6 +1,7 @@
 """Parse PPTX files into markdown."""
 from __future__ import annotations
 import io
+from core.files.content.office import convert_with_libreoffice
 
 def open_pptx(file_bytes: bytes):
     """Open a Presentation from bytes; raise RuntimeError with a Chinese
@@ -61,3 +62,8 @@ def parse_pptx_slide(file_bytes: bytes, slide_index: int) -> str:
             f"slide_index 越界: {slide_index}（共 {total} 页，可选 0..{total - 1}）"
         )
     return extract_slide_text(slides[slide_index]) or "(此页无文本)"
+
+
+def parse_dps(file_bytes: bytes) -> str:
+    """Parse a WPS Presentation (.dps) via LibreOffice → PPTX → markdown."""
+    return parse_pptx(convert_with_libreoffice(file_bytes, ".dps", "pptx", label="DPS"))

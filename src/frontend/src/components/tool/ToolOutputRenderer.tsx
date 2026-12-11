@@ -6,10 +6,9 @@ import { DataView } from './renderers/DataView';
 import { unwrapMcpResult } from './renderers/utils';
 import { t } from '../../i18n';
 import { databaseToolSuffix } from '../../utils/databaseTools';
-
 import { findGenericList, renderGenericList, renderFilePreview, renderLoadSkill } from './ToolOutputHelpers';
 import { MarkdownHtml } from '../common/MarkdownHtml';
-export { ToolOutputBody } from './PluginToolOutputBody';
+
 interface SqlTable {
   columns: string[];
   rows: unknown[][];

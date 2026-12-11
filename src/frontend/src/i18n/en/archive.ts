@@ -10,7 +10,6 @@ export const ARCHIVE_DICT: Record<string, string> = {
   '包内路径重复或冲突，不支持读取': 'Duplicate or conflicting member paths cannot be read.',
   '压缩包展开后超过浏览上限，请下载后解压': 'Expanded archive exceeds the browsing limit. Download and extract it.',
   '压缩包已损坏或格式不正确': 'The archive is damaged or its format is invalid.',
-  '压缩包根目录': 'Archive root',
   '压缩包目录': 'Archive folders',
   '压缩包超过 100 MB，请下载后解压': 'The archive exceeds 100 MB. Download and extract it.',
   '压缩包超过 5000 个条目，请下载后解压': 'The archive exceeds 5,000 entries. Download and extract it.',
@@ -20,7 +19,6 @@ export const ARCHIVE_DICT: Record<string, string> = {
   '暂不支持此压缩格式，请下载后解压。支持 ZIP、TAR、GZ、BZ2、XZ': 'This archive format is not supported. Download and extract it. Supported: ZIP, TAR, GZ, BZ2, XZ.',
   '此压缩算法暂不支持，请下载后解压': 'This compression method is not supported. Download and extract it.',
   '此文件无法在线浏览，请下载后解压': 'This file cannot be browsed online. Download and extract it.',
-  '此目录没有文件': 'This folder has no files.',
   '返回文件列表': 'Back to file list',
   '链接或特殊文件不支持读取': 'Links and special files cannot be read.',
 };

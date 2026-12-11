@@ -1,10 +1,9 @@
 """One-time ticket store for local-account and mock-SSO login.
 
 Holds the one-time ticket state used by the local-account and mock SSO flows.
-Relocated out of ``api/routes/v1/mock_sso.py`` so that edition authentication can
-validate tickets without importing an API route module (breaks the
-``core/auth → api`` upward dependency). The unified login route and mock SSO
-route both reuse this store.
+It lives in core so edition authentication can validate tickets without
+importing an API route module; the unified login route and mock SSO route both
+reuse this store.
 
 The ticket is issued by ``POST /login`` and redeemed by a *separate* request —
 the browser follows the redirect and the frontend posts the ticket back to

@@ -6,6 +6,7 @@ import { navigateTo, pathForAutomationChat, pathForPanel } from '../../routing/n
 import { prepareRunChat } from '../../stores/automationChatStore';
 import type { AutomationTask, ProjectDetail } from '../../types';
 import { formatMonthDayTime } from '../../utils/date';
+import { stripMarkdown } from '../../utils/markdown';
 import { isRunActive } from '../automation/automationUtils';
 import { SkeletonLines } from '../common/LoadState';
 import { Blank, IconButton, List, Row } from '../ui';
@@ -38,7 +39,7 @@ export default function ProjectAutomationList({ project, automations }: { projec
     <List cols boxed className="jx-projectTasks">{entries.map(({ task, latest, error: failure }) => {
       const running = !!latest && isRunActive(latest);
       const failed = !!failure || latest?.status === 'failed';
-      const text = failure || (running ? t('执行中') : latest ? latest.error_message || latest.result_summary || t('已执行')
+      const text = failure || (running ? t('执行中') : latest ? latest.error_message || stripMarkdown(latest.result_summary) || t('已执行')
         : task.next_run_at ? t('首次执行：{time}', { time: formatMonthDayTime(task.next_run_at).slice(0, -3).replace('/', '-') }) : t('暂无结果'));
       return <Row key={task.task_id} title={task.name || t('未命名任务')} detail={text} error={failed} onClick={() => void openLatest(task)}
         end={running ? <LoaderCircle className="jx-spin" aria-label={t('执行中')} /> : undefined}

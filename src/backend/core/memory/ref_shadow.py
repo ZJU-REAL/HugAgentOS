@@ -17,7 +17,6 @@ from core.infra.time import utc_now
 
 import hashlib
 import logging
-from datetime import datetime
 from typing import Iterable, List, Optional
 
 from core.db.engine import SessionLocal

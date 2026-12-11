@@ -27,7 +27,7 @@ type FilePreviewPayload = {
 };
 
 // ── 通用列表渲染器 ──────────────────────────────────────────────
-// 与后端 orchestration/citation_anchor.py 共用同一套字段别名约定：
+// 与后端 core/llm/citations/anchor_state.py 的 LIST_FIELD_ALIASES 共用同一套字段别名约定：
 // 没有专属渲染器的工具，只要结果里能认出"字典数组"列表（带 cite_id 或
 // 标题类字段），就渲染成标准卡片列表，而不是裸 JSON。
 const GENERIC_LIST_KEYS = ['items', 'results', 'events', 'pages', 'records', 'entries', 'data', 'list', 'rows', 'docs'];

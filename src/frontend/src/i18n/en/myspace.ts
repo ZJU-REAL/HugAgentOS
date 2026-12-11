@@ -103,7 +103,6 @@ export const MYSPACE_DICT: Record<string, string> = {
   '空文件': 'Empty file',
   '预览加载失败': 'Preview failed to load',
   '请先登录后重试预览': 'Please sign in, then retry the preview',
-  '没有权限预览此文件': 'You do not have permission to preview this file',
   '文件已移动或删除': 'The file was moved or deleted',
 
   // ── 团队文件夹目录 ──

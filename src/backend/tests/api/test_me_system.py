@@ -133,7 +133,7 @@ def fake_svc(monkeypatch):
     svc = _FakeSvc()
     monkeypatch.setattr(me_system, "_svc", lambda: svc)
     # A successful PUT schedules an MCP pool rebuild; the test has no event loop, so replace it with a no-op coroutine factory
-    monkeypatch.setattr(me_system.asyncio, "ensure_future", lambda coro: coro.close())
+    monkeypatch.setattr(asyncio, "ensure_future", lambda coro: coro.close())
     return svc
 
 

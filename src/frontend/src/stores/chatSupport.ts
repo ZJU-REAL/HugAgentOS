@@ -8,10 +8,10 @@ import type { ChatState, ChatMode, QueuedChatMessage, ThinkingEffort } from './c
 
 export const SITES_PLUGIN_SLUG = 'sites';
 
-export const VALID_CHAT_MODES: readonly ChatMode[] = ['turbo', 'fast', 'low', 'medium', 'high', 'xhigh', 'max'];
+const VALID_CHAT_MODES: readonly ChatMode[] = ['turbo', 'fast', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /** New chats start at the selected model's default thinking level (Config → models → default level). */
-export function modelDefaultChatMode(): ThinkingEffort {
+function modelDefaultChatMode(): ThinkingEffort {
   const { capabilities, selectedModelProviderId } = useModelCapabilitiesStore.getState();
   return defaultThinkingEffort(selectedReasoningPolicy(capabilities, selectedModelProviderId));
 }
@@ -25,11 +25,7 @@ export function isThinkingMode(mode: ChatMode): boolean {
   return mode !== 'fast' && mode !== 'turbo';
 }
 
-export function isTurboMode(mode: ChatMode): boolean {
-  return mode === 'turbo';
-}
-
-export const PENDING_SCROLL_MESSAGE_TS_KEY = 'hugagent_pending_scroll_message_ts';
+const PENDING_SCROLL_MESSAGE_TS_KEY = 'hugagent_pending_scroll_message_ts';
 
 export function isAutomationEntry(chatId: string): boolean {
   return chatId.startsWith('automation:');
@@ -56,7 +52,7 @@ export function savePendingScrollMessageTs(userId: string | null | undefined, ts
   writeLocal(key, String(ts));
 }
 
-export const QUEUED_MESSAGES_KEY = 'hugagent_queued_messages';
+const QUEUED_MESSAGES_KEY = 'hugagent_queued_messages';
 
 export function loadQueuedMessages(userId: string | null | undefined): Record<string, QueuedChatMessage> {
   if (typeof window === 'undefined') return {};

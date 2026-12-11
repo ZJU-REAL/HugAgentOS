@@ -124,7 +124,7 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness：你提出的问题�
 | [应用资源](development/workbench-resources.md) | 包内 resource runtime |
 | [界面状态与有限保活](development/workbench-state.md) | 状态格式版本与保存恢复 |
 | [角标、通知与后台运行](development/workbench-activity.md) | badge、notification、background 能力 |
-| [平台适配](development/workbench-platform-adapters.md) | Web、Tauri 与 Electron 适配接口 |
+| [平台适配](development/workbench-platform-adapters.md) | Web 与桌面端（Electron）适配接口 |
 | [来源与离线安装](development/workbench-origins.md) | 本机与云端同名插件的入口 |
 | [插件升级与权限审批](development/workbench-plugin-upgrades.md) | 升级、重装与授权继承 |
 | [应用目录与布局策略](development/workbench-access-policies.md) | 目录接口、可用性与默认入口 |

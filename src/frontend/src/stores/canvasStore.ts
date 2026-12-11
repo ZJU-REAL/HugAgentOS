@@ -101,7 +101,7 @@ export interface CanvasSideChatTab {
   target: SideChatPanelTarget;
 }
 
-export type RightSidebarView = 'file' | 'ontology' | 'plugin' | 'subagent' | 'custom' | 'sideChat' | 'empty';
+type RightSidebarView = 'file' | 'ontology' | 'plugin' | 'subagent' | 'custom' | 'sideChat' | 'empty';
 
 /** A view registered by a feature module (see components/canvas/customCanvasRegistry.ts). */
 export interface CustomPanelTarget {
@@ -150,7 +150,7 @@ const pluginTabId = (target: PluginPanelTarget) =>
     : `plugin:${target.slug}:${target.canvasId}:${target.chatId || 'global'}:${target.toolId || 'latest'}`;
 
 /** 活动页签投影出的视图字段：老调用方（App / chatStream / 各面板）继续读这些即可。 */
-export interface DerivedView {
+interface DerivedView {
   activeView: RightSidebarView;
   artifact: CanvasArtifact | null;
   ontologyTarget: OntologyPanelTarget | null;

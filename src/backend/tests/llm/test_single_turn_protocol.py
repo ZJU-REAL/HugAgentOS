@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.models.completions.single_turn import Endpoint, build_request, parse_response, stream_delta, turns
+from core.models.completions.single_turn import Endpoint, build_request, parse_response, turns
 
 RESPONSES = Endpoint(
     base_url="https://gw.example/api/v1/desktop/capability/gateway/models/p1",
@@ -92,9 +92,3 @@ def test_both_lines_yield_the_same_text_and_usage(endpoint, payload):
 
 def test_thinking_never_leaks_into_the_answer():
     assert parse_response(CHAT, {"choices": [{"message": {"content": "<think>推</think>答案"}}]}).text == "答案"
-
-
-def test_stream_deltas_are_read_per_protocol():
-    assert stream_delta(RESPONSES, {"type": "response.output_text.delta", "delta": "你"}) == "你"
-    assert stream_delta(RESPONSES, {"type": "response.reasoning_summary_text.delta", "delta": "想"}) == ""
-    assert stream_delta(CHAT, {"choices": [{"delta": {"content": "你"}}]}) == "你"

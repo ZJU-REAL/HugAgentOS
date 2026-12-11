@@ -15,7 +15,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.capabilities.catalog.api import get_enabled_ids
 from core.capabilities.catalog.runtime import get_runtime_catalog
 
 logger = logging.getLogger(__name__)
@@ -233,7 +232,7 @@ def resolve_explicit_runtime_capabilities(
     if has_run_capabilities():
         from core.harness.registry.run_capabilities import resolve_explicit_ids
         allowed_skill_ids, allowed_mcp_ids = resolve_explicit_ids(
-            user_id, allowed_skill_ids, allowed_mcp_ids
+            user_id, allowed_skill_ids, allowed_mcp_ids, requested_skills
         )
 
     allowed_skills = [sid for sid in requested_skills if sid in allowed_skill_ids]

@@ -98,6 +98,11 @@ def preflight(
         available_kb=set(available_kb),
         available_models=available_models,
         collect_hashes=False,
+        explicit_install_ids=frozenset(
+            binding["install_id"]
+            for binding in run.bindings.values()
+            if binding.get("explicit_selection")
+        ),
     )
     nodes = {}
     connector_parents = {}

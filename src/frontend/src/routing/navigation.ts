@@ -22,7 +22,7 @@ export function pathForProject(projectId: string): string {
 let projectOpener: (projectId: string) => Promise<void> = async () => undefined;
 export function setProjectOpener(open: typeof projectOpener) { projectOpener = open; }
 export function openProjectFromUrl(projectId: string): Promise<void> { return projectOpener(projectId); }
-export function projectIdFromPath(pathname: string = currentPath()): string | null {
+function projectIdFromPath(pathname: string = currentPath()): string | null {
   return matchPath(PROJECT_PATTERN, pathname)?.params.projectId ?? null;
 }
 let conversationOwner: (id: string) => string | undefined = () => undefined;

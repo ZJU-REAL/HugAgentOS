@@ -37,13 +37,13 @@ The eleven content operations panels (components in `src/frontend/src/components
 
 | Group | Panels | Backend routes |
 |---|---|---|
-| Basic configuration | System config / page config / app config / model management / connectors / database tools / prompt management | `service_configs.py`, `content.py`, `models.py`, `admin_mcp_servers.py`, `data_sources.py`, `db_metadata.py`, `admin_prompts.py` |
+| Basic configuration | System config / page config / app config / model management / connectors / database tools / prompt management | `service_configs.py`, `content.py`, `models.py`, `admin_mcp_servers.py`, `data_sources.py`, `db_metadata.py`, `prompt_management.py` |
 | Users & permissions | User management / team management / invite codes | `config_users.py`, `config_teams.py`, `config_invites.py` |
 | Data monitoring | User call logs / token billing / user chat history / tool, sub-agent & skill call logs | `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py`, `admin_logs.py` |
 | Security | Sandbox management / audit logs / system health | `config_security.py` |
 | Licensing | License | `config_license.py` |
 
-> A naming caveat: route files like `admin_prompts`, `admin_mcp_servers`, and `admin_billing` are named `admin_*` but, like every other management route, their auth dependency is `require_config`, and their panels render under `/config` — the file-name prefix is historical.
+> A naming caveat: route files like `admin_mcp_servers` and `admin_billing` are named `admin_*` but, like every other management route, their auth dependency is `require_config`, and their panels render under `/config` — the file-name prefix is historical.
 
 Page Configuration also owns the homepage's first-screen content. Administrators can edit both greeting lines, enable or disable the transparent brand mark and set its image URL, enable or disable suggested questions, and maintain the question pool one item per line (the homepage shows three at a time with a batch refresh control). The homepage defaults to a warm off-white canvas and a modern Chinese sans-serif stack. Administrator-managed homepage shortcut cards have been retired — suggested questions are now the single first-screen entry point, while plugins can still contribute homepage entries through `ui.contributes.shortcuts`, which appear and disappear with the plugin.
 
@@ -87,12 +87,12 @@ The "Problem Review" panel under `/config` uses `/v1/admin/feedbacks` for pagina
 
 The binding is normally maintained in this panel. `FEEDBACK_GITHUB_*` environment variables provide deployment fallbacks while the DB fields are empty; see [Environment Variables](../deployment/environment-variables.md).
 
-### Prompt management (admin_prompts) (Enterprise Edition: content_admin)
+### Prompt management (prompt_management, shared by CE and EE)
 
-`/v1/admin/prompts` (`api/routes/v1/admin_prompts.py`, `CONFIG_TOKEN`) operates on two layers:
+`/v1/admin/prompts` (`api/routes/v1/prompt_management.py`, `CONFIG_TOKEN`) operates on two layers:
 
 - **Parts**: the system prompt as ordered `.md` segments — list / detail / save / delete / reorder / runtime preview. DB records override filesystem fallback files; deleting a DB record restores the file version.
-- **Version pool**: multi-version management for the four prompt kinds (system / code_exec / distillation / plan_mode) — CRUD, activate, and seed from filesystem. Stored in `ContentBlock(id="prompt_versions")`.
+- **Version pool**: multi-version management for the four prompt kinds (system / code_exec / distillation / plan_mode) — CRUD, activate, and seed from filesystem. Stored row by row in the `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` tables; a save writes only its own version row, and a stale save is merged automatically by part and line, and where both changed the same lines the later save wins while the other text is kept as a conflict-copy version; only creating a version whose id already exists returns 409.
 
 Cross-environment snapshot endpoints `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import` (`content.py`) require `CONFIG_TOKEN`. See [Prompt System](prompts.md).
 
@@ -187,7 +187,7 @@ Aligned with chapter 4 of the productization plan and the route registry:
 | License features | `src/backend/edition_ee/licensing/features.py`, `src/backend/edition_ee/licensing/deps.py` |
 | Skills / drafts / marketplace | `src/backend/api/routes/v1/admin_skills.py`, `admin_skill_drafts.py`, `admin_marketplace.py` |
 | Feedback and GitHub publishing | `src/backend/edition_ee/routes/feedbacks.py`, `admin_feedbacks.py`, `edition_ee/services/feedback_service.py` |
-| Prompts / MCP / sub-agents | `src/backend/api/routes/v1/admin_prompts.py`, `admin_mcp_servers.py`, `admin_agents.py` |
+| Prompts / MCP / sub-agents | `src/backend/api/routes/v1/prompt_management.py`, `admin_mcp_servers.py`, `admin_agents.py` |
 | Knowledge base / sandbox | `src/backend/edition_ee/routes/admin_kb.py`, `src/backend/features/sandbox_ops/api/admin_sandbox.py` |
 | Billing / usage / logs / chat review | `src/backend/api/routes/v1/admin_billing.py`, `admin_usage_logs.py`, `admin_logs.py`, `admin_chat_history.py` |
 | Content management | `src/backend/api/routes/v1/content.py` |

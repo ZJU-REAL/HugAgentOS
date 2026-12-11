@@ -26,9 +26,9 @@ div.jx-ruleLine{gap:8px;cursor:default;}
 .jx-memory-edit{display:flex;flex-direction:column;gap:8px;max-width:460px;padding:6px 12px;}
 .jx-memory-edit>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
 .jx-memory-edit small{font-size:14px;color:var(--color-text-tertiary);}
-.jx-ruleList{list-style:none;margin:0;padding:0;}
-.jx-ruleList>li{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 0;color:var(--color-text);}
-.jx-ruleList small{font-size:14px;color:var(--color-text-tertiary);}
+.jx-reviewRuleList{list-style:none;margin:0;padding:0;}
+.jx-reviewRuleList>li{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 0;color:var(--color-text);}
+.jx-reviewRuleList small{font-size:14px;color:var(--color-text-tertiary);}
 .jx-chatForkBanner{display:flex;align-items:center;justify-content:center;gap:6px;margin:4px 0 20px;color:var(--color-text-tertiary);}
 .jx-chatForkBanner::before,.jx-chatForkBanner::after{content:'';flex:1;height:1px;background:var(--color-border);}
 .jx-chatForkBanner>button{padding:0;border:0;background:none;color:var(--color-primary-text);font:inherit;cursor:pointer;}

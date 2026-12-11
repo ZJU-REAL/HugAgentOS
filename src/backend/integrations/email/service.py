@@ -27,7 +27,6 @@ from core.infra.time import utc_now
 import base64
 import logging
 import os
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.threads import AsyncRepository

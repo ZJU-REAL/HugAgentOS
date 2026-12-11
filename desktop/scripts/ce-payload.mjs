@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
-export const CE_EDITION_MARKER = ".hugagent-edition";
+const CE_EDITION_MARKER = ".hugagent-edition";
 
 function git(repoRoot, args, options = {}) {
   const result = spawnSync("git", args, {
@@ -42,8 +42,8 @@ export function assertDerivedCeRepository(repoRoot) {
   }
 }
 
-export function assertCleanRepository(repoRoot) {
-  // Tauri may touch Cargo.toml while inspecting dependencies. On Windows with
+function assertCleanRepository(repoRoot) {
+  // Build tooling may touch tracked files while inspecting dependencies. On Windows with
   // CRLF conversion, `git status` can report a stat-only rewrite as modified
   // even when the normalized content is identical to HEAD. Compare tracked
   // content directly, then audit non-ignored untracked paths separately.

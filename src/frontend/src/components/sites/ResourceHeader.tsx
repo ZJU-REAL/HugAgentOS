@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { t } from '../../i18n';
 import { IconButton } from '../ui';
 
-export interface ResourceTab { key: string; label: string; children: ReactNode }
+interface ResourceTab { key: string; label: string; children: ReactNode }
 
 /** Title, one line of facts, actions and the tabs of the selected site or service. */
 export function ResourceHeader({ title, detail, actions, tabs, tab, onTab, onBack, children }: {

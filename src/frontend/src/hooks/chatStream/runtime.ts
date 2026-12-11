@@ -80,10 +80,10 @@ export async function refreshContextAfterCompaction(
     }
   }
 }
-export const CANCELLED_RUNS_KEY = 'hugagent_ui_cancelled_runs_v1';
-export const CANCELLED_RUNS_MAX = 100;
-export const _cancelledRuns = new Set<string>();
-export function loadCancelledRuns(): Set<string> {
+const CANCELLED_RUNS_KEY = 'hugagent_ui_cancelled_runs_v1';
+const CANCELLED_RUNS_MAX = 100;
+const _cancelledRuns = new Set<string>();
+function loadCancelledRuns(): Set<string> {
   if (typeof window === 'undefined') return _cancelledRuns;
   try {
     const raw = window.localStorage.getItem(CANCELLED_RUNS_KEY);

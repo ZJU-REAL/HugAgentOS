@@ -111,31 +111,12 @@ function isDesktopLogin(): boolean {
   }
 }
 
-/** Whether we are running inside the desktop client (Tauri webview) — the shell injects `window.__TAURI__`. */
-function inDesktopShell(): boolean {
-  try {
-    return typeof window !== 'undefined' && !!(window as unknown as {
-      __TAURI__?: { core?: { invoke?: unknown } };
-    }).__TAURI__?.core?.invoke;
-  } catch {
-    return false;
-  }
-}
-
-/** Desktop logout: have the shell clear the local token and switch the window back to the native login page.
- * Returns true on success (the caller must NOT `window.location`-redirect to external SSO — that blanks the screen). */
+/** Desktop logout: the shell clears the local token and switches the window back to the native login page
+ * (workbench `logout` op). Returns true on success (the caller must NOT `window.location`-redirect to external
+ * SSO — that blanks the screen); false outside the desktop shell or when the shell refused. */
 async function logoutViaDesktopShell(): Promise<boolean> {
   try {
-    const native=await logoutViaHostPlatform();
-    if(native!==null)return native;
-  } catch {return false;}
-  if (!inDesktopShell()) return false;
-  try {
-    const core = (window as unknown as {
-      __TAURI__: { core: { invoke: (cmd: string) => Promise<unknown> } };
-    }).__TAURI__.core;
-    await core.invoke('logout_desktop');
-    return true;
+    return (await logoutViaHostPlatform()) === true;
   } catch {
     return false;
   }

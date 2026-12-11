@@ -415,11 +415,6 @@ class SandboxPolicy:
     filesystem: FileSystemPolicy = field(default_factory=FileSystemPolicy)
     network: NetworkPolicy = NetworkPolicy.RESTRICTED
 
-    @property
-    def is_unconfined(self) -> bool:
-        """True when the policy asks for nothing a backend could enforce."""
-        return self.filesystem.kind is FileSystemKind.UNRESTRICTED and self.network.is_enabled
-
     def to_json(self) -> dict[str, Any]:
         return {"filesystem": self.filesystem.to_json(), "network": self.network.value}
 

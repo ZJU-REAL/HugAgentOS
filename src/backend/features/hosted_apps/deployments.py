@@ -85,16 +85,3 @@ class ApplicationDeploymentService:
                 )
             )
         return {"ok": True}
-
-    def rollback_mcp(self, app_id: str, owner: str, version: int) -> dict:
-        with self.engine.connect() as connection:
-            owned_application(connection, app_id, owner)
-            tools = connection.scalar(
-                select(mcp_deployments.c.tools).where(
-                    mcp_deployments.c.app_id == app_id,
-                    mcp_deployments.c.version == version,
-                )
-            )
-            if tools is None:
-                raise HTTPException(404, "MCP deployment not found")
-        return self.publish_mcp(app_id, owner, [ToolDefinition.model_validate(t) for t in tools])

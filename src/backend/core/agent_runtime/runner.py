@@ -118,14 +118,8 @@ async def _stream_turn(turn: MainTurn):
                 turn.context,
             )
 
-    # ── Inject explicit skill instructions ──
-    skill_msg = skills._build_skill_injection(turn.context)
-    if skill_msg:
-        turn.session_messages.insert(-1, skill_msg)
-        logger.info(
-            "[skill_inject] injected skill instructions for '%s'",
-            turn.context.get("skill_id"),
-        )
+    # Explicit skill instructions are injected after agent assembly (prepare_main),
+    # where the run's own skill loader can locate skills the catalog cannot list.
 
     # ── [memory] Session memory opened here, never awaited on the SSE path ──
     # First turn of a chat: retrieval starts as a background task so it overlaps

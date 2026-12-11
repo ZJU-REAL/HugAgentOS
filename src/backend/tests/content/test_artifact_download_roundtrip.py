@@ -10,7 +10,7 @@ from starlette.responses import FileResponse
 
 import core.files.artifacts.store as store
 from api.routes.files import download_file
-from core.files.artifacts.refs import extract_file_ref, resolve_artifact_storage_key
+from core.files.artifacts.refs import extract_file_refs, resolve_artifact_storage_key
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -37,7 +37,7 @@ def test_saved_artifact_is_retrievable(artifact):
 
 
 def test_file_ref_carries_the_storage_key(artifact):
-    ref = extract_file_ref(
+    [ref] = extract_file_refs(
         {
             "file_id": artifact["file_id"],
             "name": artifact["name"],
@@ -47,7 +47,6 @@ def test_file_ref_carries_the_storage_key(artifact):
         }
     )
 
-    assert ref is not None
     assert ref["storage_key"] == artifact["storage_key"]
 
 

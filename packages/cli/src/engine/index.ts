@@ -4,7 +4,7 @@ import type { Engine, EngineFactory, Mode } from './engine.js';
 import { LocalEngine } from './local.js';
 import { DeviceEngine, RemoteEngine } from './remote.js';
 
-export interface FactoryDefaults {
+interface FactoryDefaults {
   /** --server: the cloud server for cloud and device modes. */
   server?: string;
   env?: NodeJS.ProcessEnv;

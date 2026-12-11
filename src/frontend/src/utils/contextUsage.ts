@@ -82,9 +82,9 @@ const CONTEXT_WINDOWS: Array<{ test: RegExp; window: number }> = [
 ];
 
 /** Default context window when the model family is unknown. */
-export const DEFAULT_CONTEXT_WINDOW = 128_000;
+const DEFAULT_CONTEXT_WINDOW = 128_000;
 
-export interface ContextWindowModel {
+interface ContextWindowModel {
   model_name?: string;
   display_name?: string;
   provider?: string;
@@ -117,7 +117,7 @@ export function getContextWindow(model?: ContextWindowModel | null, fallbackWind
 // number, and the wording below keeps that visible: a window the upstream published is
 // not the same claim as one inferred from the model's name.
 
-export interface ContextProbeSummary {
+interface ContextProbeSummary {
   context_length: number;
   source_label?: string;
   confidence?: string;
@@ -168,14 +168,14 @@ export interface ContextBreakdown {
 // No fabricated system baseline. The old non-runtime 10k reserve and the old
 // 1.2k placeholder both made the first visible percentage look authoritative.
 // The backend supplies the real request total after the first model call.
-export const SYSTEM_BASE_TOKENS = 0;
+const SYSTEM_BASE_TOKENS = 0;
 // Per historical attachment: the parsed file content is not retained on the
 // client after send, so we estimate a nominal per-file contribution.
-export const ATTACHMENT_EST_TOKENS = 800;
+const ATTACHMENT_EST_TOKENS = 800;
 /** Fallback matching the backend's bounded first-turn attachment preview. */
-export const DEFAULT_ATTACHMENT_PREVIEW_CHARS = 5_000;
+const DEFAULT_ATTACHMENT_PREVIEW_CHARS = 5_000;
 
-export interface StagedFileEstimate {
+interface StagedFileEstimate {
   name?: string;
   type?: string;
   size?: number;
@@ -187,7 +187,7 @@ function isImageFile(file: StagedFileEstimate): boolean {
 }
 
 /** Estimate what the backend will inject, never the raw binary transfer size. */
-export function estimateStagedFileTokens(
+function estimateStagedFileTokens(
   file: StagedFileEstimate,
   previewChars = DEFAULT_ATTACHMENT_PREVIEW_CHARS,
 ): number {
@@ -251,7 +251,7 @@ function tokensForMessage(m: ChatMessage): MsgTokens {
   return result;
 }
 
-export interface BreakdownOptions {
+interface BreakdownOptions {
   /** Current unsent composer draft. */
   draft?: string;
   /** Files staged in the composer but not yet sent. */

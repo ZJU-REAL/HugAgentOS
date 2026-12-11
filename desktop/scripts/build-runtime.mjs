@@ -219,7 +219,7 @@ export function buildDesktopRuntime({ desktopDir, repoRoot, sourceRoot, python }
 // local backend. The wheel also ships the standalone `cua-driver` executable, with its own
 // telemetry, update checks and history, and a console script that starts it. The desktop
 // never runs either, so neither is shipped (or signed). True when the SDK is installed.
-export function pruneCuaDriver(pythonRoot) {
+function pruneCuaDriver(pythonRoot) {
   const sdk = join(pythonRoot, "lib", "python3.11", "site-packages", "cua_driver");
   if (!existsSync(sdk)) return false;
   rmSync(join(sdk, "bin"), { recursive: true, force: true });

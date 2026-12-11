@@ -102,7 +102,7 @@ POST /v1/automations
 | 计划 REST API | `src/backend/api/routes/v1/plans.py` |
 | 计划生成 / 执行编排 | `src/backend/orchestration/plans/`、`src/backend/core/chat/plans.py` |
 | 计划 / 步骤模型 | `src/backend/core/db/models/agent.py` |
-| 前端自动化 UI | `src/frontend/src/components/automation/AutomationPanel.tsx` 等、`src/frontend/src/components/monitor/ScheduledTaskCard.tsx` |
+| 前端自动化 UI | `src/frontend/src/components/automation/`（`AutomationPanel.tsx`、`AutomationTaskPage.tsx` 等） |
 | 前端状态 | `src/frontend/src/stores/automationStore.ts`、`automationChatStore.ts` |
 
 延伸阅读：[对话系统](chat.md) · [MCP 工具](mcp-tools.md) · [数据画布与产物](canvas-artifacts.md)

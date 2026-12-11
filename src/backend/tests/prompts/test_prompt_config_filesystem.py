@@ -9,6 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.db import engine as db_engine
+from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import AdminPromptPart, ContentBlock
 from core.llm import prompt_storage as pvs
 from prompts import prompt_runtime
@@ -26,6 +27,7 @@ def isolated_prompt_sources(monkeypatch):
     """No active prompt version and no DB parts, so the filesystem pack is used."""
     engine = create_engine("sqlite://")
     ContentBlock.__table__.create(engine)
+    create_prompt_pool_tables(engine)
     AdminPromptPart.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(pvs, "SessionLocal", sessions)

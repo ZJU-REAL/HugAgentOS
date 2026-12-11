@@ -10,7 +10,7 @@ The capability catalog is the **single source of truth** for hard availability a
 core/config/catalog.json            system-level single source of truth (admin toggles + display order)
         │  load_catalog(): TTL cache + dynamic-source sync (skill/MCP discovery, stale-item removal)
         ▼
-core/config/catalog.py              public API: get_catalog / is_enabled / get_enabled_ids
+core/capabilities/catalog/api.py    public API: get_catalog / is_enabled / get_enabled_ids
         │                                       set_enabled / reorder_items
         ▼
 core/capabilities/catalog/resolver.py     merge layer: catalog.json defaults ∩ per-user DB overrides

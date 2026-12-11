@@ -13,9 +13,9 @@ function isDragSurface(event){
   return !!surface&&(surface===target||!surface.matches(SIDER_TOP));
 }
 function drag(){window.location.href='/__desktop/win?action=drag';}
-// 拖动哨兵是一次「发起即取消」的导航。WebView2 会先跑页面的 beforeunload（未保存的编辑会弹确认）、还会把缩放复位，
+// 拖动哨兵是一次「发起即取消」的导航，会先跑页面的 beforeunload（未保存的编辑会弹确认），
 // 所以 Windows/Linux 按住移动超过几像素才发，点一下标题、标签之类的非按钮元素照常是点击。
-// macOS 的 WKWebView 没有这两个问题，而 AppKit 的窗口拖动要从按下那一刻开始，按下即发。
+// macOS 的窗口拖动要从按下那一刻开始，按下即发。
 var mac=document.documentElement.dataset.desktopPlatform==='macos',pressed=null;
 document.addEventListener('mousedown',function(event){
   if(!isDragSurface(event)){pressed=null;return;}

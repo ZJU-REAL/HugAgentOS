@@ -8,7 +8,6 @@ generators when there is a gap between consecutive chunks.
 
 import re
 import time
-from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse

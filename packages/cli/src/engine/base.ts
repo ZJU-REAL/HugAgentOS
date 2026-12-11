@@ -36,7 +36,7 @@ export function openOnce(open: () => Promise<void>): () => Promise<void> {
   }));
 }
 
-export function newestFirst(sessions: SessionSummary[]): SessionSummary[] {
+function newestFirst(sessions: SessionSummary[]): SessionSummary[] {
   return [...sessions].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
 }
 

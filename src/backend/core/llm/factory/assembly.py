@@ -324,6 +324,7 @@ async def assemble_agent(request: AgentRequest):
         _elapsed=_elapsed,
         _log=_log,
         _manifest_builder=_manifest_builder,
+        allowed_skill_dirs=allowed_skill_dirs,
         _ontology_hidden_tools=_ontology_hidden_tools,
         _ontology_runtime=_ontology_runtime,
         _plan_tool_enabled=_plan_tool_enabled,

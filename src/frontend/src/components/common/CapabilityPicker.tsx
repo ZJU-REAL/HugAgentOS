@@ -4,7 +4,7 @@ import { Plus, Search } from 'lucide-react';
 import { t } from '../../i18n';
 import { IconButton } from '../ui';
 
-export interface CapabilityChoice { value: string; label: string; description?: string }
+interface CapabilityChoice { value: string; label: string; description?: string }
 
 interface CapabilityPickerProps {
   /** 这一行是什么：技能、连接器…… */

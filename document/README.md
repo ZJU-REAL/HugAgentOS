@@ -27,12 +27,9 @@ document/
 │   ├── editions/            # 社区版 vs 商业版、License 机制、CE 构建管线
 │   └── development/         # 后端 / 前端开发、界面定制、工作台（Workbench）协议与 SDK
 └── internal/                # ⚠️ 内部文档（仅主仓，不随社区版分发）
-    ├── adr/                 # 架构决策记录
     ├── development-guide/   # 二次开发、插件 / 技能开发、商业版部署
     ├── workbench/           # 工作台规格、实现设计、回归矩阵
-    ├── core-restructure/    # 目录重构基线数据（scripts/refactor/ 读取）
-    ├── 操作手册/            # 品牌操作手册（docx，含客户信息）
-    └── automation-lease-stuck-runbook.md  # 定时任务锁卡死排查手册
+    └── 操作手册/            # 品牌操作手册（docx，含客户信息）
 ```
 
 ## 开源边界 / Open-source boundary

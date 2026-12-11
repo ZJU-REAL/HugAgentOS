@@ -221,26 +221,3 @@ def build_outcome(
         hard_failed=hard_failed,
         verdict=verdict,
     )
-
-
-def merge_late_signal(existing: Dict[str, Any], **late) -> Dict[str, Any]:
-    """Fold a signal that arrived after settlement back into a stored outcome.
-
-    Feedback often lands hours later and a filed report can take days. Ignoring
-    those would systematically bias the evidence toward turns nobody revisited.
-    The recomputation is recorded so an outcome that changed is visible as such.
-    """
-    prior = {
-        s["name"]: s for s in (existing or {}).get("signals", []) if isinstance(s, dict)
-    }
-    kwargs: Dict[str, Any] = {}
-    if SIG_FEEDBACK in prior:
-        kwargs["feedback_rating"] = prior[SIG_FEEDBACK].get("detail", {}).get("rating")
-    if SIG_ONTOLOGY in prior:
-        kwargs["ontology_denied"] = True
-    kwargs.update({k: v for k, v in late.items() if v is not None})
-
-    refreshed = build_outcome(**kwargs).to_dict()
-    refreshed["revised"] = True
-    refreshed["previous_verdict"] = (existing or {}).get("verdict")
-    return refreshed

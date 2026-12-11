@@ -2,8 +2,7 @@
 
 Pure presentation helpers that turn raw tool outputs into the compact
 ``file_preview`` / ``skill_detail`` payloads the frontend renders as tool cards.
-Extracted from ``routing/workflow.py`` to slim that orchestrator down — these
-have no orchestration logic, only formatting.
+They hold no orchestration logic, only formatting.
 """
 
 from __future__ import annotations

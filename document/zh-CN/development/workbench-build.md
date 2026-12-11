@@ -32,6 +32,6 @@ node scripts/pack-workbench.mjs ./artifacts/workbench
 
 ## 桌面
 
-现有 Tauri 和 UOS 构建入口继续使用标准桌面准备流程。完整包分别构建桌面网页及 CE 登录网页，校验两份清单，再删除构建期依赖。创建 `server-ce.zip` 前再次校验共享包、网页许可和前端锁哈希；缺失或内容变化立即失败。终端用户不运行 Node 或 npm 构建步骤。
+桌面端（Electron，含 UOS `--uos` 目标）的构建入口继续使用标准桌面准备流程。完整包分别构建桌面网页及 CE 登录网页，校验两份清单，再删除构建期依赖。创建 `server-ce.zip` 前再次校验共享包、网页许可和前端锁哈希；缺失或内容变化立即失败。终端用户不运行 Node 或 npm 构建步骤。
 
 原生构建、签名及安装验收按 [桌面说明](../../../desktop/README.md) 执行。网页构建或归档检查通过不能替代 Windows、macOS、UOS 的实际安装及离线验收。
