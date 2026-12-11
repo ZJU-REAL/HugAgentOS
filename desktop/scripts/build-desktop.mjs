@@ -6,6 +6,7 @@
 // full: offline runtime included. thin: no runtime (remote-only). update: the full build with an
 // empty runtime placeholder and `-update` artifact names; reuses generated/ of a full build.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -67,6 +68,17 @@ buildNative();
 const output = join(desktopDir, flavor === "update" ? "release-update" : "release");
 rmSync(output, { recursive: true, force: true });
 const platformFlag = { darwin: "--mac", win32: "--win", linux: "--linux" }[process.platform];
+if (process.platform === "win32" && !directoryOnly && !env.ELECTRON_BUILDER_NSIS_DIR) {
+  const require = createRequire(import.meta.url);
+  const { getMakeNsisPath } = require("app-builder-lib/out/toolsets/windows.js");
+  const { toolsets } = require("../electron-builder.config.cjs");
+  const compiler = await getMakeNsisPath(toolsets.nsis);
+  // The batch entry point strips quotes from NSIS -X arguments on Windows.
+  const nativeNsisDir = join(dirname(compiler.path), "windows");
+  if (existsSync(join(nativeNsisDir, "Bin", "makensis.exe"))) {
+    env.ELECTRON_BUILDER_NSIS_DIR = nativeNsisDir;
+  }
+}
 node("node_modules/electron-builder/cli.js", [
   "--config", "electron-builder.config.cjs", platformFlag, ...(directoryOnly ? ["--dir"] : []),
   `--${process.arch}`, "--publish", "never",
