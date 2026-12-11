@@ -14,6 +14,7 @@ async function signMac(app) {
   const build = path.join(__dirname, "..", "build", "macos");
   const { appId } = require("../electron-builder.config.cjs");
   const selfSigned = policy.mode === "self-signed";
+  const entitlementSuffix = selfSigned ? ".self-signed.plist" : ".plist";
   const { signAsync } = require("@electron/osx-sign");
   console.log(`[desktop] Signing ${path.basename(app)} (${policy.mode})`);
   await signAsync({
@@ -38,7 +39,7 @@ async function signMac(app) {
       ...(selfSigned && file === app ? {
         requirements: `=designated => identifier ${JSON.stringify(appId)} and certificate leaf = H"${policy.certificateSha1}"`,
       } : {}),
-      entitlements: path.join(build, file === app ? "entitlements.mac.plist" : "entitlements.mac.inherit.plist"),
+      entitlements: path.join(build, (file === app ? "entitlements.mac" : "entitlements.mac.inherit") + entitlementSuffix),
     }),
   });
   if (policy.mode !== "developer-id" || !policy.release) return;
