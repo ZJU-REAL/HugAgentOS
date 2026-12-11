@@ -218,7 +218,7 @@ function unboundProjectsKey(userId: string | null | undefined): string | null {
 }
 
 /** 载入该账号已登记的已删除项目（含其他窗口写入的）。 */
-export function loadUnboundProjectIds(userId: string | null | undefined): Set<string> {
+function loadUnboundProjectIds(userId: string | null | undefined): Set<string> {
   const owner = userId || null;
   if (owner !== unboundProjectOwner) {
     unboundProjectOwner = owner;
@@ -521,7 +521,7 @@ export function saveJsonPref(key: string, value: object) {
   } catch { /* localStorage unavailable (private mode / quota) */ }
 }
 
-export function nowId(prefix = 'chat') {
+function nowId(prefix = 'chat') {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const ts = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;

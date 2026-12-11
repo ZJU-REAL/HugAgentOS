@@ -1,0 +1,499 @@
+{
+  "comment": "Menu, tray and in-window menu structure of the desktop shell as released in 1.0.5 (test/parity/menus.test.ts).",
+  "macos": {
+    "conditions": {
+      "hybrid": "brand::HYBRID_ONLY || config.provision_mode() == crate::config::ProvisionMode::Dual",
+      "local_capable": "config.provision_mode() != crate::config::ProvisionMode::CloudOnly"
+    },
+    "menus": [
+      {
+        "label": "{brand}",
+        "items": [
+          {
+            "role": "about",
+            "aboutMetadata": {
+              "name": "{brand}",
+              "version": "{version}"
+            }
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "id": "server_config",
+            "label": "设置…",
+            "accelerator": null
+          },
+          {
+            "id": "check_update",
+            "label": "检查更新…",
+            "accelerator": null
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "services"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "hide"
+          },
+          {
+            "role": "hideOthers"
+          },
+          {
+            "role": "unhide"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "quit"
+          }
+        ]
+      },
+      {
+        "label": "文件",
+        "items": [
+          {
+            "id": "new_window",
+            "label": "新建窗口",
+            "accelerator": "CmdOrCtrl+Shift+N"
+          },
+          {
+            "id": "new_chat",
+            "label": "新建对话",
+            "accelerator": null
+          },
+          {
+            "id": "run_mode",
+            "label": "运行模式…",
+            "accelerator": null,
+            "when": "!hybrid"
+          },
+          {
+            "id": "open_folder",
+            "label": "打开文件夹…",
+            "accelerator": null,
+            "when": "local_capable"
+          },
+          {
+            "id": "local_server",
+            "label": "本机服务…",
+            "accelerator": null,
+            "when": "!hybrid"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "quit"
+          }
+        ]
+      },
+      {
+        "label": "编辑",
+        "items": [
+          {
+            "role": "undo"
+          },
+          {
+            "role": "redo"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "cut"
+          },
+          {
+            "role": "copy"
+          },
+          {
+            "role": "paste"
+          },
+          {
+            "role": "selectAll"
+          }
+        ]
+      },
+      {
+        "label": "显示",
+        "items": [
+          {
+            "id": "reload",
+            "label": "重新加载",
+            "accelerator": null
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "id": "zoom_in",
+            "label": "放大",
+            "accelerator": "CmdOrCtrl+Plus"
+          },
+          {
+            "id": "zoom_out",
+            "label": "缩小",
+            "accelerator": "CmdOrCtrl+-"
+          },
+          {
+            "id": "zoom_reset",
+            "label": "实际大小",
+            "accelerator": "CmdOrCtrl+0"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "role": "togglefullscreen"
+          }
+        ]
+      },
+      {
+        "label": "窗口",
+        "items": [
+          {
+            "role": "minimize"
+          },
+          {
+            "role": "zoom"
+          }
+        ]
+      },
+      {
+        "label": "帮助",
+        "items": [
+          {
+            "id": "website",
+            "label": "访问官网",
+            "accelerator": null
+          }
+        ]
+      }
+    ]
+  },
+  "tray": {
+    "tooltip": "{brand}",
+    "showMenuOnLeftClick": false,
+    "leftClick": "show-main-window",
+    "icon": "default-window-icon",
+    "items": [
+      {
+        "id": "show",
+        "label": "显示主窗口",
+        "action": "show_main_window(app)"
+      },
+      {
+        "id": "tray_new_chat",
+        "label": "新建对话",
+        "action": "actions::dispatch(app, \"new_chat\")"
+      },
+      {
+        "id": "tray_check_update",
+        "label": "检查更新…",
+        "action": "actions::dispatch(app, \"check_update\")"
+      },
+      {
+        "id": "ask_close",
+        "label": "关闭时重新询问",
+        "action": "prefs::clear_close_action"
+      },
+      {
+        "id": "quit",
+        "label": "退出",
+        "action": "app.exit(0)"
+      }
+    ]
+  },
+  "windows": {
+    "groups": [
+      {
+        "id": "file",
+        "i18n": "file",
+        "label": "文件",
+        "items": [
+          {
+            "kind": "act",
+            "action": "new_window",
+            "i18n": "new_window",
+            "label": "新建窗口",
+            "shortcut": "Ctrl+Shift+N"
+          },
+          {
+            "kind": "act",
+            "action": "new_chat",
+            "i18n": "new_chat",
+            "label": "新建对话",
+            "shortcut": "Ctrl+N"
+          },
+          {
+            "kind": "act",
+            "action": "open_folder",
+            "i18n": "open_folder",
+            "label": "打开文件夹…",
+            "shortcut": null
+          },
+          {
+            "kind": "act",
+            "action": "run_mode",
+            "i18n": "run_mode",
+            "label": "运行模式…",
+            "shortcut": null
+          },
+          {
+            "kind": "act",
+            "action": "server_config",
+            "i18n": "server_config",
+            "label": "设置服务器地址…",
+            "shortcut": null
+          },
+          {
+            "kind": "act",
+            "action": "local_server",
+            "i18n": "local_server",
+            "label": "本机服务…",
+            "shortcut": null
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "win",
+            "action": "quit",
+            "i18n": "quit",
+            "label": "退出",
+            "shortcut": null
+          }
+        ]
+      },
+      {
+        "id": "edit",
+        "i18n": "edit",
+        "label": "编辑",
+        "items": [
+          {
+            "kind": "edit",
+            "action": "undo",
+            "i18n": "undo",
+            "label": "撤销",
+            "shortcut": "Ctrl+Z"
+          },
+          {
+            "kind": "edit",
+            "action": "redo",
+            "i18n": "redo",
+            "label": "重做",
+            "shortcut": "Ctrl+Y"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "edit",
+            "action": "cut",
+            "i18n": "cut",
+            "label": "剪切",
+            "shortcut": "Ctrl+X"
+          },
+          {
+            "kind": "edit",
+            "action": "copy",
+            "i18n": "copy",
+            "label": "复制",
+            "shortcut": "Ctrl+C"
+          },
+          {
+            "kind": "edit",
+            "action": "paste",
+            "i18n": "paste",
+            "label": "粘贴",
+            "shortcut": "Ctrl+V"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "edit",
+            "action": "selectAll",
+            "i18n": "select_all",
+            "label": "全选",
+            "shortcut": "Ctrl+A"
+          }
+        ]
+      },
+      {
+        "id": "view",
+        "i18n": "view",
+        "label": "视图",
+        "items": [
+          {
+            "kind": "act",
+            "action": "reload",
+            "i18n": "reload",
+            "label": "重新加载",
+            "shortcut": "Ctrl+R"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "act",
+            "action": "zoom_in",
+            "i18n": "zoom_in",
+            "label": "放大",
+            "shortcut": "Ctrl++"
+          },
+          {
+            "kind": "act",
+            "action": "zoom_out",
+            "i18n": "zoom_out",
+            "label": "缩小",
+            "shortcut": "Ctrl+-"
+          },
+          {
+            "kind": "act",
+            "action": "zoom_reset",
+            "i18n": "zoom_reset",
+            "label": "实际大小",
+            "shortcut": "Ctrl+0"
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "win",
+            "action": "fullscreen",
+            "i18n": "fullscreen",
+            "label": "全屏",
+            "shortcut": "F11"
+          }
+        ]
+      },
+      {
+        "id": "help",
+        "i18n": "help",
+        "label": "帮助",
+        "items": [
+          {
+            "kind": "act",
+            "action": "check_update",
+            "i18n": "check_update",
+            "label": "检查更新…",
+            "shortcut": null
+          },
+          {
+            "kind": "act",
+            "action": "website",
+            "i18n": "website",
+            "label": "访问官网",
+            "shortcut": null
+          },
+          {
+            "type": "separator"
+          },
+          {
+            "kind": "act",
+            "action": "about",
+            "i18n": "about",
+            "label": "关于",
+            "shortcut": null
+          }
+        ]
+      }
+    ],
+    "hybridOnlyRemovedActions": [
+      "run_mode",
+      "server_config",
+      "local_server"
+    ],
+    "i18n": {
+      "zh-CN": {
+        "chrome": "桌面菜单栏",
+        "app_menu": "应用菜单",
+        "file": "文件",
+        "edit": "编辑",
+        "view": "视图",
+        "help": "帮助",
+        "new_chat": "新建对话",
+        "new_window": "新建窗口",
+        "run_mode": "运行模式…",
+        "open_folder": "打开文件夹…",
+        "server_config": "设置服务器地址…",
+        "local_server": "本机服务…",
+        "quit": "退出",
+        "undo": "撤销",
+        "redo": "重做",
+        "cut": "剪切",
+        "copy": "复制",
+        "paste": "粘贴",
+        "select_all": "全选",
+        "reload": "重新加载",
+        "fullscreen": "全屏",
+        "zoom_in": "放大",
+        "zoom_out": "缩小",
+        "zoom_reset": "实际大小",
+        "check_update": "检查更新…",
+        "website": "访问官网",
+        "about": "关于",
+        "minimize": "最小化",
+        "maximize_restore": "最大化 / 还原",
+        "close": "关闭"
+      },
+      "en": {
+        "chrome": "Desktop menu bar",
+        "app_menu": "Application menu",
+        "file": "File",
+        "edit": "Edit",
+        "view": "View",
+        "help": "Help",
+        "new_chat": "New Chat",
+        "new_window": "New Window",
+        "run_mode": "Run Mode…",
+        "open_folder": "Open Folder…",
+        "server_config": "Server Address…",
+        "local_server": "Local Service…",
+        "quit": "Exit",
+        "undo": "Undo",
+        "redo": "Redo",
+        "cut": "Cut",
+        "copy": "Copy",
+        "paste": "Paste",
+        "select_all": "Select All",
+        "reload": "Reload",
+        "fullscreen": "Full Screen",
+        "zoom_in": "Zoom In",
+        "zoom_out": "Zoom Out",
+        "zoom_reset": "Actual Size",
+        "check_update": "Check for Updates…",
+        "website": "Visit Website",
+        "about": "About",
+        "minimize": "Minimize",
+        "maximize_restore": "Maximize / Restore",
+        "close": "Close"
+      }
+    },
+    "keyboardKeys": [
+      " ",
+      "ArrowDown",
+      "ArrowLeft",
+      "ArrowRight",
+      "ArrowUp",
+      "End",
+      "Enter",
+      "Escape",
+      "F11",
+      "Home",
+      "Tab"
+    ],
+    "controls": [
+      "minimize",
+      "toggle-maximize",
+      "close"
+    ]
+  }
+}

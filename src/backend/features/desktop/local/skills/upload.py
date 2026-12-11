@@ -13,7 +13,6 @@ from features.desktop.local.skills.service import _owned
 
 @serialized
 def upload(user_id, install_id, expected_revision, expected_cloud_revision=None):
-    from features.desktop.capabilities import skills
     from features.desktop.capabilities.change_sync import cloud_request
     from features.desktop.bridge import client as bridge
     state = bridge_identity.get_state()

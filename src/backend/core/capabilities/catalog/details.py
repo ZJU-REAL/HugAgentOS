@@ -220,11 +220,8 @@ def _load_dynamic_mcp_specs() -> Dict[str, Dict[str, str]]:
       3. ``""``                              (frontend shows "暂无介绍")
     """
     try:
-        from core.config.mcp_config import (
-            MCP_SERVER_DESCRIPTIONS,
-            MCP_SERVER_DISPLAY_NAMES,
-            MCP_SERVERS,
-        )
+        from core.config.display_names import MCP_SERVER_DESCRIPTIONS, MCP_SERVER_DISPLAY_NAMES
+        from core.config.mcp_config import MCP_SERVERS
     except Exception as e:
         _LOGGER.warning(f"Failed to load MCP configs: {e}")
         return {}

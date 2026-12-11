@@ -7,7 +7,6 @@ from core.infra.responses import success_response
 from fastapi import Depends, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 from typing import Optional
 
 

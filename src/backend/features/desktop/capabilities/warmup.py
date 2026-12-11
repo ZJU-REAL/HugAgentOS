@@ -6,7 +6,6 @@ permission and fresh integrity gate; these caches only avoid first-use work.
 
 from __future__ import annotations
 from features.desktop.capabilities import skill_account
-from features.desktop.capabilities import skills
 
 import logging
 import os

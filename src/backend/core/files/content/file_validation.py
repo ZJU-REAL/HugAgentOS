@@ -19,6 +19,10 @@ EXTENSION_TO_MIME: dict[str, str] = {
     ".txt": "text/plain",
     ".md": "text/markdown",
     ".doc": "application/msword",
+    # Kingsoft WPS Office formats; parsed through LibreOffice like .doc/.xls/.ppt
+    ".wps": "application/wps-office.wps",
+    ".et": "application/wps-office.et",
+    ".dps": "application/wps-office.dps",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -31,15 +35,23 @@ EXTENSION_TO_MIME: dict[str, str] = {
     ".gif": "image/gif",
 }
 
+_ZIP = [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"]
+_OLE = [b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"]
+
 # Magic-bytes prefix for each extension; None means plain-text format, skip header check
 _MAGIC_SIGNATURES: dict[str, list[bytes] | None] = {
     ".pdf": [b"%PDF-"],
     # OOXML (docx/xlsx/pptx) is essentially a zip
-    ".docx": [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"],
-    ".xlsx": [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"],
+    ".docx": _ZIP,
+    ".xlsx": _ZIP,
     # Legacy OLE Compound Document
-    ".doc": [b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"],
-    ".xls": [b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"],
+    ".doc": _OLE,
+    # WPS Office writes .wps/.et/.dps as OLE compound files; accept a zip body
+    # too (an OOXML file renamed), LibreOffice detects the real format by content.
+    ".wps": _OLE + _ZIP,
+    ".et": _OLE + _ZIP,
+    ".dps": _OLE + _ZIP,
+    ".xls": _OLE,
     ".png": [b"\x89PNG\r\n\x1a\n"],
     ".jpg": [b"\xFF\xD8\xFF"],
     ".jpeg": [b"\xFF\xD8\xFF"],

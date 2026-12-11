@@ -3,7 +3,7 @@
 Why this exists
 ---------------
 ``extra_config.context_length`` is the single source of truth for the request-assembly budget and
-the auto-compaction trigger (see ``core/llm/context_manager.resolve_model_context_window``),
+the auto-compaction trigger (see ``core/models/context_window.resolve_model_context_window``),
 and it has **no runtime fallback** on purpose: a silent 128k default once made a real
 256k model compact at half its window. That correctness choice pushed the cost onto
 whoever onboards a model — leave the field empty and the model simply does not run.

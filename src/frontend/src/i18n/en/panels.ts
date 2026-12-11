@@ -8,7 +8,6 @@ export const PANELS_DICT: Record<string, string> = {
   '模型调用': "Model calls",
   '当前项目只读': "This project is read-only",
   '转换失败': "Transfer failed",
-  "浏览器后台仅展示当前服务器保存的调用记录。桌面本机任务请在桌面端的调用日志中查看；使用云端模型不代表任务在云端执行。": "The browser console only shows call records stored on the connected server. View desktop-local tasks in the desktop call logs; using a cloud model does not mean the task executes in the cloud.",
   '领域约束': 'domain constraints',
   '已替换': 'Replaced',
   '待确认': 'Ready to review',

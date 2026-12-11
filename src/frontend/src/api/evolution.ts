@@ -29,7 +29,7 @@ export interface EvolutionContributionItem {
   created_at?: string | null;
 }
 
-export interface EvolutionContributions {
+interface EvolutionContributions {
   episodes: number;
   contributed_episodes: number;
   private_episodes: number;

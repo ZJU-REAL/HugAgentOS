@@ -95,7 +95,7 @@ async function availableAutomationSides<T>(fetchSide: (local: boolean) => Promis
   return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
 }
 const LIST_PAGE = 200;
-export interface AutomationListOptions {
+interface AutomationListOptions {
   status?: string;
   projectId?: string;
   /** Mark the requests as a background poll (see `ApiRequestInit.background`). */

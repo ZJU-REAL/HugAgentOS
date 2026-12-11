@@ -17,7 +17,6 @@ from core.db.threads import run_in_session
 from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError
 from core.infra.responses import created_response, success_response
 
-from core.capabilities.mcp import oauth as mcp_oauth_service
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field

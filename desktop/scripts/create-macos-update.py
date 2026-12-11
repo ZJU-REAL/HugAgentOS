@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a Tauri macOS update archive without AppleDouble/xattr sidecars."""
+"""Create a macOS update archive without AppleDouble/xattr sidecars."""
 import argparse
 import importlib.util
 from pathlib import Path

@@ -8,9 +8,9 @@ import { quoteInto } from '../../../utils/quotedFollowUp';
 import { quoteIntoChat } from '../../canvas/selection/canvasChat';
 import type { SelectionAction, SelectionSnapshot } from '../../common/selection/useSelectionToolbar';
 
-export type SelectionSurface = 'main' | 'side';
+type SelectionSurface = 'main' | 'side';
 
-export interface SelectionActionInput {
+interface SelectionActionInput {
   chatId: string;
   message: Pick<ChatMessage, 'ts' | 'messageId' | 'isStreaming'>;
   surface: SelectionSurface;

@@ -153,6 +153,31 @@ def test_disabled_skill_disappears_without_blocking_other_skills(local_skill):
     assert not (run.view_dir / "disabled").exists()
 
 
+def test_explicitly_selected_switched_off_skill_is_frozen_and_readable(local_skill):
+    from features.desktop.capabilities import registry
+
+    local_skill("good")
+    local_skill("off")
+    registry.set_enabled("skill:local:off", False)
+    default = runtime.prepare("default-off", "owner", skill_ids=["good", "off"])
+    assert "off" not in default.bindings
+
+    run = runtime.prepare(
+        "explicit-off", "owner", skill_ids=["good", "off"], explicit_skill_ids=["off"]
+    )
+    assert run.bindings["off"]["explicit_selection"] is True
+    assert "explicit_selection" not in run.bindings["good"]
+    checked = runtime.preflight(run, available_models=set())
+    assert "off" not in checked.unavailable
+    runtime.view_for_execution(run.run_id, "owner")
+    assert (run.view_dir / "off" / "SKILL.md").is_file()
+
+    # Removal still revokes the selection.
+    registry.set_state("skill:local:off", "removed")
+    runtime.view_for_execution(run.run_id, "owner")
+    assert not (run.view_dir / "off").exists()
+
+
 def test_foreign_directory_is_preserved_and_the_run_stops(local_skill):
     """视图里冒出一个真实目录：既不能删掉用户的东西，也不能把它交给沙箱。
 

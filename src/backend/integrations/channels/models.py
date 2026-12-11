@@ -3,8 +3,7 @@ from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 from sqlalchemy import JSON, Boolean, CheckConstraint, Column, Float, ForeignKey, Index, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import JSONB
-JSONType = JSON().with_variant(JSONB(), "postgresql")
+from core.db.models.column_types import JSONType
 
 class ChannelConnection(Base):
     """Inbound channel bot (owner service-account model). One row = one user-created external IM bot.

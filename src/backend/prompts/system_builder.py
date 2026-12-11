@@ -2,12 +2,17 @@
 from __future__ import annotations
 from core.llm import prompt_versions as prompt_versions_module
 from prompts import prompt_runtime as runtime
+from core.harness.execution_manifest import PromptManifestBuilder
+from prompts.desktop_workspace import build_environment_context, build_local_mode_guidance, desktop_prompt_text
+from prompts.project_section import _build_project_section
+from prompts.prompt_config import PromptConfig
+from prompts.provider import InlinePromptProvider, hardcoded_minimal_system_prompt
 
 def build_system_prompt(
-    config: runtime.PromptConfig,
+    config: PromptConfig,
     ctx: runtime.Dict[str, runtime.Any] | None = None,
     *,
-    manifest_builder: runtime.Optional[runtime.PromptManifestBuilder] = None,
+    manifest_builder: runtime.Optional[PromptManifestBuilder] = None,
     desktop_preview: bool = False,
 ) -> str:
     """Build the system prompt from config + runtime context.
@@ -41,7 +46,7 @@ def build_system_prompt(
     if is_local:
         from prompts.desktop_templates import desktop_parts
         ctx["desktop_parts"] = desktop_parts()
-        ctx["desktop_environment"] = (ctx.get("preview_environment") if desktop_preview else None) or runtime.build_environment_context(
+        ctx["desktop_environment"] = (ctx.get("preview_environment") if desktop_preview else None) or build_environment_context(
             ctx, current_date=runtime._PROMPT_NOW_SENTINEL
         )
     for key in runtime._SESSION_ONLY_CTX_KEYS:
@@ -194,7 +199,7 @@ def build_system_prompt(
                 content = p.get("content") or ""
             txt = render_template(content, vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}, strict=False)
             if is_local:
-                txt = runtime.desktop_prompt_text(txt)
+                txt = desktop_prompt_text(txt)
             if txt.strip():
                 chunks.append(txt.strip())
                 _record_section(
@@ -220,7 +225,7 @@ def build_system_prompt(
                 db_row["content"], vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}, strict=False
             )
             if is_local:
-                txt = runtime.desktop_prompt_text(txt)
+                txt = desktop_prompt_text(txt)
             if txt.strip():
                 chunks.append(txt.strip())
                 _record_section(
@@ -285,7 +290,7 @@ def build_system_prompt(
                     )
 
                 if is_local:
-                    txt = runtime.desktop_prompt_text(txt)
+                    txt = desktop_prompt_text(txt)
                 if txt.strip():
                     chunks.append(txt.strip())
                     _record_section(
@@ -306,7 +311,7 @@ def build_system_prompt(
                 "system", "system", vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}
             )
             if is_local:
-                base = runtime.desktop_prompt_text(base)
+                base = desktop_prompt_text(base)
             _record_section(
                 "system",
                 base,
@@ -319,7 +324,7 @@ def build_system_prompt(
 
     # 2) Inline prompt.
     if (not base.strip()) and provider == "inline":
-        inline_provider = runtime.InlinePromptProvider(
+        inline_provider = InlinePromptProvider(
             template=(
                 getattr(config.system_prompt, "inline_template", "")
                 or runtime.os.getenv("PROMPT_INLINE_TEMPLATE", "")
@@ -330,7 +335,7 @@ def build_system_prompt(
             "system", "system", vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}
         )
         if is_local:
-            base = runtime.desktop_prompt_text(base)
+            base = desktop_prompt_text(base)
         _record_section(
             "system/inline",
             base,
@@ -343,7 +348,7 @@ def build_system_prompt(
 
     # 3) Absolute minimal fallback (guarantee non-empty).
     if not base.strip():
-        base = runtime.hardcoded_minimal_system_prompt().strip()
+        base = hardcoded_minimal_system_prompt().strip()
         _record_section(
             "system/fallback",
             base,
@@ -409,7 +414,7 @@ def build_system_prompt(
             )
         else:
             from core.files.edition import context_directory
-            proj_section = runtime._build_project_section(
+            proj_section = _build_project_section(
                 workspace_path=context_directory(ctx),
                 project_name=ctx.get("project_name") or "",
                 project_instructions=ctx.get("project_instructions") or "",
@@ -434,7 +439,7 @@ def build_system_prompt(
     # system prompt when the agent factory extracts runtime/project as a ContextItem.
     if is_local:
         environment = ctx["desktop_environment"]
-        guidance = runtime.build_local_mode_guidance()
+        guidance = build_local_mode_guidance()
         for section_id, content in (
             ("runtime/environment", environment),
             ("runtime/local_mode", guidance),

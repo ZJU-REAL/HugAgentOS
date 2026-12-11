@@ -1,18 +1,12 @@
-"""Data access layer — knowledge base repositories.
-
-Split out of the former monolithic ``core/db/repository.py``. The package
-``__init__`` re-exports every repository class, so ``from core.db.repository
-import XxxRepository`` keeps working unchanged.
-"""
+"""Data access layer — knowledge base repositories."""
 from core.infra.time import utc_now
 
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from features.knowledge.models import KBChunk, KBDocument, KBSpace
 from features.knowledge.document_status import classify_document_status, empty_document_status_counts
-from sqlalchemy import desc, func, or_
+from sqlalchemy import desc, func
 from sqlalchemy.orm import Session
 from core.db.paging import apply_page
 
@@ -37,29 +31,6 @@ class KBRepository:
             self.db.query(KBSpace)
             .filter(KBSpace.user_id == user_id, KBSpace.deleted_at.is_(None))
             .all()
-        )
-
-    def list_public_spaces(self) -> List[KBSpace]:
-        """List all public KB spaces (visibility == 'public'), regardless of owner.
-
-        Public spaces are admin-managed shared knowledge bases that every user can
-        see in the catalog and retrieve from. Ordered by creation time (oldest first).
-        """
-        return (
-            self.db.query(KBSpace)
-            .filter(KBSpace.visibility == "public", KBSpace.deleted_at.is_(None))
-            .order_by(KBSpace.created_at)
-            .all()
-        )
-
-    def get_public_space(self, kb_id: str) -> Optional[KBSpace]:
-        """Get a public KB space by ID (visibility == 'public', not deleted)."""
-        return (
-            self.db.query(KBSpace)
-            .filter(
-                KBSpace.kb_id == kb_id, KBSpace.visibility == "public", KBSpace.deleted_at.is_(None)
-            )
-            .first()
         )
 
     def list_shared_spaces(self) -> List[KBSpace]:

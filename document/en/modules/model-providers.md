@@ -114,13 +114,13 @@ Resolution order:
 
 Every model configuration write commits a database revision in the same transaction. Each worker checks that revision on its next lookup and reloads roles, providers, and failover candidates from one SQL snapshot. No TTL wait or restart is required. Model instances are isolated per event loop; running tasks retain their starting model.
 
-## JxOpenAIChatModel (core/llm/chat_models.py)
+## Model factory (core/models/chat_models.py)
 
-Runtime model instances are built by `make_chat_model()`, which returns `JxOpenAIChatModel` — a subclass of AgentScope 2.0's `OpenAIChatModel` that adds three things the stock class cannot do:
+Runtime model instances are built by `make_chat_model()`, which dispatches on the provider spec (`get_spec(provider)`): the `native` engine uses the native provider implementation, the `litellm` engine goes through LiteLLM, and everything else (azure_openai and all OpenAI-compatible presets) uses `OpenAICompatChatModel`, switching to the Responses protocol when required. It always returns an AgentScope 2.0 `ChatModelBase`.
 
-1. **Request and streaming read timeout**: OpenAI-compatible, native, and LiteLLM providers honor the configured timeout without a forced 600-second minimum. It bounds an individual request/read, not the entire multi-turn task. Configure a longer timeout explicitly for slow models; retries and failover may increase total waiting time.
+1. **Request and streaming read timeout**: `make_chat_model()` pins the timeout to 600 seconds so legacy provider/agent settings cannot restore shorter streaming timeouts. It bounds an individual request/read, not the whole multi-turn task; retries and failover may still add to the total wait.
 2. **Thinking-chain switch**: OpenAI-compatible endpoints like Qwen / MiniMax control thinking via `extra_body.chat_template_kwargs` (`enable_thinking` / `thinking` / `reasoning_effort`), injected on every call.
-3. **Structured-output fallback (L3)**: context compression goes through `generate_structured_output()`; some models return malformed JSON, which would crash the whole `reply()`. The subclass catches the exception and returns the `L3_SYNTHETIC_METADATA` placeholder summary so compression still lands and the conversation continues.
+3. **Context window**: when `context_size` is not passed, the real window is resolved by model name from the admin model configuration; an unconfigured model raises an error so the configuration gets completed.
 
 Retry policy: the model layer runs with `max_retries=0`; the agent layer's `ModelConfig(max_retries=3)` owns retries exclusively, avoiding multiplicative double-retrying.
 
@@ -170,7 +170,7 @@ Community Edition users can see their own token usage; organization-level billin
 
 | Topic | Path |
 |---|---|
-| Model factory / JxOpenAIChatModel | `src/backend/core/models/chat_models.py` |
+| Model factory | `src/backend/core/models/chat_models.py` |
 | Role resolution service (DB + cache) | `src/backend/core/models/config.py` |
 | Role definitions / provider repository | `src/backend/core/models/repository.py` |
 | Management API | `src/backend/api/routes/v1/models.py` |

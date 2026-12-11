@@ -1,26 +1,21 @@
 """Marketplace submissions, listings, versions and installations."""
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from datetime import datetime, timezone
 from core.db.engine import Base
 from core.db.edition import MarketplaceListingEditionFields
-from sqlalchemy import JSON, Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
-from sqlalchemy.dialects.postgresql import JSONB
-from core.db.edition import UserAgentEditionFields, user_agent_edition_table_args
 from sqlalchemy import (
-    JSON,
     Boolean,
     CheckConstraint,
     Column,
     ForeignKey,
     Index,
     Integer,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
-JSONType = JSON().with_variant(JSONB(), "postgresql")
+from core.db.models.column_types import JSONType
 
 class McpMarketItem(Base):
     """Installable MCP marketplace entry.

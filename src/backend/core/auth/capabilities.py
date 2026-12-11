@@ -38,7 +38,7 @@ Permission Configuration"):
    team turns it on; ``allowed_apps`` is the union of the teams' whitelists);
 3. Otherwise the system default.
 
-All read/authorization points (``api/routes/v1/auth.py`` serialization, the
+All read/authorization points (capability serialization for the current user, the
 various ``_require_*`` gates, ``config_users`` display) go through here
 uniformly, so bare metadata reads cannot bypass team defaults.
 

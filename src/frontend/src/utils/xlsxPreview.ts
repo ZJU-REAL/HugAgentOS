@@ -2,12 +2,12 @@ import type { CellObject, WorkBook, WorkSheet } from 'xlsx';
 
 type XlsxModule = typeof import('xlsx');
 
-export const MAX_XLSX_PREVIEW_CELLS = 100_000;
-export const MAX_XLSX_PREVIEW_ROWS = 100_000;
-export const MAX_XLSX_PREVIEW_COLUMNS = 512;
+const MAX_XLSX_PREVIEW_CELLS = 100_000;
+const MAX_XLSX_PREVIEW_ROWS = 100_000;
+const MAX_XLSX_PREVIEW_COLUMNS = 512;
 const MAX_XLSX_PREVIEW_MERGES = 10_000;
 
-export type XlsxPreviewLimitKind = 'cells' | 'range';
+type XlsxPreviewLimitKind = 'cells' | 'range';
 
 export class XlsxPreviewLimitError extends Error {
   readonly kind: XlsxPreviewLimitKind;

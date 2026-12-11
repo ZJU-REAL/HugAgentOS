@@ -47,7 +47,7 @@ export interface ViewEntry {
   fills?: boolean;
 }
 
-export const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
+const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
   // A — document-shaped
   badge: { component: BadgeView },
   kv: { component: KVView },
@@ -74,7 +74,7 @@ export const VIEW_REGISTRY: Record<ViewKind, ViewEntry> = {
   tabs: { component: TabsView },
 };
 
-export function isViewKind(value: unknown): value is ViewKind {
+function isViewKind(value: unknown): value is ViewKind {
   return typeof value === 'string' && value in VIEW_REGISTRY;
 }
 

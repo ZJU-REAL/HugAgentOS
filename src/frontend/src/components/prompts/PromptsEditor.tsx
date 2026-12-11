@@ -12,6 +12,7 @@ import { promptFetch } from './promptApi';
 import { PromptDialogs, type PromptDialog } from './PromptDialogs';
 import { PromptParts } from './PromptParts';
 import { PromptPreview } from './PromptPreview';
+import { mergeNotice, normalizeDetail, saveVersion } from './promptSave';
 import type { AssembledPreview, PromptKind, PromptPart, PromptVersion, PromptVersionDetail } from './promptTypes';
 import './prompts.css';
 
@@ -92,20 +93,23 @@ function PromptDetail({ token, fetchFn, kind, title, switchItem }: PromptDetailP
       const list: PromptVersion[] = (await fetchFn(token, `${API}/versions?kind=${kind.key}`)).data?.versions ?? [];
       setVersions(list);
       const chosen = list.find(item => item.id === id) ?? list.find(item => item.is_active) ?? list[0];
-      const detail = chosen ? (await fetchFn(token, `${API}/versions/${kind.key}/${encodeURIComponent(chosen.id)}`)).data as PromptVersionDetail : null;
-      if (detail) {
-        detail.is_active = chosen!.is_active;
-        // 自建分类的片段可能没有存顺序和启停。
-        detail.parts = detail.parts.map((part, index) => ({ ...part, sort_order: part.sort_order ?? index * 10, is_enabled: part.is_enabled !== false }));
-      }
+      const fetched = chosen ? (await fetchFn(token, `${API}/versions/${kind.key}/${encodeURIComponent(chosen.id)}`)).data as PromptVersionDetail : null;
+      const detail = fetched && normalizeDetail({ ...fetched, is_active: chosen!.is_active });
       setSaved(detail); setDraft(detail);
     } catch (reason) { setError((reason as Error).message); }
   }, [fetchFn, token, kind.key]);
   useEffect(() => { void load(); }, [load]);
 
   const call = async (url: string, init: RequestInit, then?: string) => { try { const res = await fetchFn(token, url, init); await load(then ?? draft?.id); return res; } catch (reason) { message.error((reason as Error).message); return null; } };
-  const write = (version: PromptVersionDetail) => fetchFn(token, path(version.id), { method: 'PUT', body: JSON.stringify({ id: version.id, kind: version.kind, name: version.name, description: version.description, parts: version.parts }) });
-  const save = async () => { setBusy('save'); try { await write(draft!); await load(draft!.id); } catch (reason) { message.error((reason as Error).message); } finally { setBusy(null); } };
+  const refreshList = async () => { try { setVersions((await fetchFn(token, `${API}/versions?kind=${kind.key}`)).data?.versions ?? []); } catch { /* 列表下次刷新再读 */ } };
+  /** 保存版本；别人同时存过时后端自动合并，编辑器换成合并后的结果，并提示合并情况。 */
+  const persist = async (version: PromptVersionDetail) => {
+    const { version: next, merge } = await saveVersion(saved!, version, { request: (url, init) => fetchFn(token, url, init), path: path(version.id) });
+    setSaved(next); setDraft(next); await refreshList();
+    const notice = mergeNotice(merge, version, next);
+    message[notice.level](notice.text);
+  };
+  const save = async () => { setBusy('save'); try { await persist(draft!); } catch (reason) { message.error((reason as Error).message); } finally { setBusy(null); } };
   const open = (id: string) => {
     if (!dirty) { void load(id); return; }
     confirmDanger({ title: t('换版本？'), content: t('未保存的修改将丢失。'), okText: t('换版本'), onOk: () => load(id) });
@@ -138,7 +142,7 @@ function PromptDetail({ token, fetchFn, kind, title, switchItem }: PromptDetailP
   };
   const submitDialog = async (values: Record<string, string>) => {
     const source = dialog?.version ?? draft!;
-    if (dialog?.type === 'rename') { await write({ ...draft!, name: values.name, description: values.description ?? '' }); setDialog(null); await load(draft!.id); return; }
+    if (dialog?.type === 'rename') { await persist({ ...draft!, name: values.name, description: values.description ?? '' }); setDialog(null); return; }
     const copying = dialog?.type === 'copy', from = copying ? source.id : values.from_id, id = values.id.trim();
     await fetchFn(token, `${API}/versions`, { method: 'POST', body: JSON.stringify({ id, kind: kind.key, name: copying ? t('{name} 副本', { name: source.name || source.id }) : values.name, description: copying ? source.description : values.description ?? '', ...(from ? { from_id: from } : { parts: [] }) }) });
     setTab('content');

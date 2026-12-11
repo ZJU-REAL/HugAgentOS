@@ -21,7 +21,6 @@ The local-service installer has the following requirements:
 | Item | Requirement |
 |---|---|
 | Operating system | Windows 10 or Windows 11 on x86_64 |
-| WebView2 | Included with Windows 11; the Tauri installer handles it when missing on Windows 10 |
 | Network | Required on first install to download Python wheels and optional Node tools; the server source and web build are already in the package |
 | Python | Reuses Python 3.11+ when present; otherwise, it first tries a per-user install through `winget` |
 | Node.js | When Node.js 20+ is absent, the installer tries to add it through `winget`; failure doesn't block the core service |
@@ -465,7 +464,7 @@ On Windows, the `bash` tool still uses bundled Git Bash and reports `shell=bash`
 
 ### macOS updater archive requirements
 
-Use desktop/scripts/create-macos-update.py when manually archiving a Mac application. The system tar may add ._* AppleDouble metadata that breaks Tauri update extraction.
+Use desktop/scripts/create-macos-update.py when manually archiving a Mac application. The system tar may add ._* AppleDouble metadata that breaks desktop update extraction.
 The publisher validates a single .app root, rejects metadata sidecars, and checks the application version. Sign and publish only the validated archive.
 
 

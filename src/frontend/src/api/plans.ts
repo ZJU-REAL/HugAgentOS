@@ -82,11 +82,6 @@ export async function cancelCommandApi(taskId: string, chatId?: string): Promise
   });
 }
 
-export async function listPlans(target?: 'local'): Promise<Plan[]> {
-  const res = await apiRequest<unknown>('/v1/plans', undefined, target);
-  return unwrapData<Plan[]>(res);
-}
-
 export async function getPlanApi(planId: string, chatId?: string, target?: 'local'): Promise<Plan> {
   const res = await apiRequest<unknown>(`/v1/plans/${planId}`, { headers: chatTargetHeaders(chatId) }, target);
   return unwrapData<Plan>(res);

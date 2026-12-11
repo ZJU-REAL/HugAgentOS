@@ -108,16 +108,19 @@ def register_sandboxed_view_text_file(
     loaded_skill_ids: set[str] | None = None,
     user_id: str | None = None,
 ) -> None:
-    """Register a sandboxed view_text_file tool."""
-    import os as _os
+    """Register a sandboxed view_text_file tool.
 
-    resolved_dirs = [_os.path.realpath(d) for d in allowed_dirs]
+    ``allowed_dirs`` is read on every call, not copied: skills a plugin
+    activates mid-run append their directories to the same list.
+    """
+    import os as _os
 
     async def view_text_file(
         file_path: str,
         ranges: list[int] | None = None,
     ) -> ToolChunk:
         """View file content within allowed skill directories."""
+        requested_path = file_path
         prepared = getattr(loader, "capability_run", None)
         if prepared is not None:
             from core.harness.registry.capability_runtime import validate
@@ -161,10 +164,18 @@ def register_sandboxed_view_text_file(
                 file_path = resolved
                 real = _os.path.realpath(resolved)
 
+        resolved_dirs = [_os.path.realpath(d) for d in list(allowed_dirs)]
         if not any(real.startswith(d + _os.sep) or real == d for d in resolved_dirs):
+            # Echo the model's own path: the mapped host path means nothing
+            # inside the sandbox and sends the model looking for other tools.
             return ToolChunk(content=[TextBlock(
                 type="text",
-                text=f"Error: Access denied. Only files inside skill directories can be read.\nRequested: {file_path}",
+                text=(
+                    "Error: Access denied. This file is not in a skill enabled for this turn.\n"
+                    f"Requested: {requested_path}\n"
+                    "Do not read it another way (for example with Bash); tell the user "
+                    "the skill is unavailable, or load its plugin first if one is listed."
+                ),
             )])
 
         # AgentScope 2.0: the private agentscope.tool._text_file subpackage has been removed. Inline an
@@ -216,7 +227,6 @@ def register_sandboxed_view_text_file(
 
                 # ── Observability: record skill auto-load via view_text_file ──
                 try:
-                    from core.harness import log_writer as _lw
                     spec = loader.load_skill_full(skill_id)
                     source = loader.get_skill_source(skill_id)
                     if prepared is not None and skill_id in prepared.bindings:

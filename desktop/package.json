@@ -2,10 +2,9 @@
   "name": "hugagent-desktop",
   "version": "1.0.5",
   "private": true,
-  "description": "HugAgentOS 桌面客户端（远程连接 + Windows/macOS/Linux 离线本机服务）",
+  "description": "HugAgentOS 桌面客户端（Electron：远程连接 + Windows/macOS/Linux 离线本机服务）",
   "scripts": {
-    "tauri": "tauri",
-    "dev": "tauri dev",
+    "dev": "npm run start:electron",
     "build": "node scripts/build-desktop.mjs full",
     "build:thin": "node scripts/build-desktop.mjs thin",
     "build:update": "node scripts/build-desktop.mjs update",
@@ -15,9 +14,33 @@
     "lock:windows": "node scripts/generate-platform-requirements-locks.mjs windows-x86_64",
     "lock:desktop": "node scripts/generate-platform-requirements-locks.mjs all",
     "runtime:build": "node scripts/build-offline-runtime.mjs",
-    "version:desktop": "node scripts/set-desktop-version.mjs"
+    "version:desktop": "node scripts/set-desktop-version.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "bundle": "node scripts/bundle-main.mjs",
+    "lint": "eslint . && node scripts/check-file-size.mjs",
+    "test:unit": "node --test \"test/unit/**/*.test.ts\"",
+    "start:electron": "npm run bundle && electron .",
+    "test:electron": "node test/electron/fixtures/build.mjs && node --test --test-concurrency=1 \"test/electron/*.test.ts\""
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2"
+    "@electron/notarize": "^3.1.2",
+    "@electron/osx-sign": "^1.3.3",
+    "@types/node": "^22.0.0",
+    "electron": "43.4.1",
+    "electron-builder": "26.15.3",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.66.0",
+    "eslint": "^9.39.5",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.75.0"
+  },
+  "type": "module",
+  "main": "dist/main/index.cjs",
+  "dependencies": {
+    "extract-zip": "2.0.1",
+    "tar": "7.5.22"
+  },
+  "engines": {
+    "node": ">=22.18.0"
   }
 }

@@ -43,7 +43,7 @@ Personal Agent；商业版补充团队协作、SSO、审计合规、行业数据
 | 站点与应用托管 | 对话建站并一键发布；应用独立数据库与 MCP 托管 | CE（项目转换后的站点协作为 EE） |
 | 数据画布与产物 | Univer 在线表格、图表、报告、Office 文件、网页等产物与产物中心 | CE 个人编辑；多人协同为 EE |
 | 项目空间 / 我的空间 | 个人项目、文件夹、收藏、会话分享；桌面端可绑定本地项目目录 | CE（团队文件夹与权限矩阵为 EE） |
-| 桌面客户端 | Tauri 2 客户端，自带私有运行时，支持仅本机、仅云端、本机 + 云端三种模式 | CE |
+| 桌面客户端 | Electron 客户端，自带私有运行时，支持仅本机、仅云端、本机 + 云端三种模式 | CE |
 
 ## 技术栈
 
@@ -52,7 +52,7 @@ Personal Agent；商业版补充团队协作、SSO、审计合规、行业数据
 | 智能体运行时 | AgentScope 2.0（ReActAgent）、Model Context Protocol |
 | 后端 | Python 3.11、FastAPI、SQLAlchemy 2、Alembic |
 | 前端 | React 19、TypeScript、Vite、Zustand、Ant Design |
-| 桌面端 | Tauri 2、私有 CPython 3.11 运行时 |
+| 桌面端 | Electron、私有 CPython 3.11 运行时 |
 | 数据与状态 | PostgreSQL 15 或 SQLite；Redis 7 或进程内状态 |
 | 存储 | S3 兼容存储（云端）、本地文件（桌面与一键安装） |
 | 沙箱 | OpenSandbox、本地子进程（CubeSandbox 为 EE） |
@@ -113,4 +113,4 @@ Personal Agent（`personal_agent/`）复用同一套 Run、租约与沙箱机制
 | 沙箱 | `src/backend/core/sandbox/` |
 | 内置 MCP、技能、插件与智能体 | `src/backend/extensions/` |
 | 前端入口 | `src/frontend/src/main.tsx`、`App.tsx` |
-| 桌面客户端 | `desktop/src-tauri/` |
+| 桌面客户端 | `desktop/` |

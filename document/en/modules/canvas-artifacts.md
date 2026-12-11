@@ -72,7 +72,7 @@ limits show a local-download prompt while the main page remains responsive.
 
 ### Univer spreadsheet integration
 
-`components/canvas/UniverSpreadsheet.tsx` handles online xlsx editing:
+`components/canvas/sheet/UniverSpreadsheet.tsx` handles online xlsx editing:
 
 1. A Web Worker parses the file with SheetJS (the `xlsx` package), walks only
    populated cells, and converts them into Univer's sparse `IWorkbookData`

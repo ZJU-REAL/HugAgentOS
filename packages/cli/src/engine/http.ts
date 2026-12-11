@@ -12,18 +12,18 @@ import { HugAgentOSHttpError } from './errors.js';
 
 const JSON_TIMEOUT_MS = 30_000;
 
-export interface HttpOptions {
+interface HttpOptions {
   /** API root, e.g. http://127.0.0.1:8123 or https://agent.example.com/api. */
   baseUrl: string;
   token: string;
   fetch?: typeof fetch;
 }
 
-export interface LocalProject { project_id: string; name: string; local_path: string; created: boolean }
-export interface CompactResult { compacted: boolean; tokens_before: number | null; tokens_after: number | null }
+interface LocalProject { project_id: string; name: string; local_path: string; created: boolean }
+interface CompactResult { compacted: boolean; tokens_before: number | null; tokens_after: number | null }
 export interface RunStatus { run_id: string; chat_id: string; message_id?: string; status: string }
-export interface ActiveRunInfo { run_id: string; message_id?: string; status?: string; last_event_offset?: number }
-export interface SelectableModel {
+interface ActiveRunInfo { run_id: string; message_id?: string; status?: string; last_event_offset?: number }
+interface SelectableModel {
   provider_id: string;
   display_name: string;
   model_name: string;
@@ -37,7 +37,7 @@ export interface ModelCapabilities {
 }
 export interface Page<T> { items: T[]; [key: string]: unknown }
 /** A session-manager operation receipt (personal_agent/sessions/session_queue.py `public`). */
-export interface OperationJob {
+interface OperationJob {
   id: string;
   target?: string;
   operation?: string;

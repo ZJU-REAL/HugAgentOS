@@ -1,6 +1,6 @@
 import type {Connection} from './index.js';
 export interface RuntimeCapabilities {
- platform:'web'|'tauri'|'electron'|'unsupported';
+ platform:'web'|'electron'|'unsupported';
  mode:'local'|'cloud'|'dual'|'unsupported';
  openExternal:boolean;pickFile:boolean;saveFile:boolean;local:boolean;cloud:boolean;reason?:string;
 }

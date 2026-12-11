@@ -1,8 +1,7 @@
 """Three-way comparison of object storage, the sandbox copy and the last sync.
 
 Pure functions only: every decision about which side wins lives here, so the
-table in internal design docs is tested
-without a sandbox or a bucket.
+sync rules can be tested without a sandbox or a bucket.
 """
 from __future__ import annotations
 

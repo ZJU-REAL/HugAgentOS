@@ -18,9 +18,9 @@
 type Json = unknown;
 
 const SCOPE_PREFIXES = ['$root', '$node', '$item'] as const;
-export type PointerScope = typeof SCOPE_PREFIXES[number];
+type PointerScope = typeof SCOPE_PREFIXES[number];
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -37,7 +37,7 @@ function ownProperty(source: Record<string, unknown>, key: string): unknown {
 }
 
 /** Parse a JSON string once; non-strings pass through untouched. */
-export function parseMaybeJson(value: unknown): unknown {
+function parseMaybeJson(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   const trimmed = value.trim();
   if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return value;
@@ -127,14 +127,14 @@ export function readPointer(value: unknown, pointer: string): unknown {
 }
 
 /** Read a pointer, or return the literal when the string is not a pointer. */
-export function readPointerOrLiteral(value: unknown, spec: unknown): unknown {
+function readPointerOrLiteral(value: unknown, spec: unknown): unknown {
   if (typeof spec !== 'string') return spec;
   if (!spec.startsWith('$')) return spec;
   return readPointer(value, spec);
 }
 
 /** Read the first pointer in `specs` that resolves to something. */
-export function readFirst(value: unknown, specs: unknown): unknown {
+function readFirst(value: unknown, specs: unknown): unknown {
   const list = Array.isArray(specs) ? specs : [specs];
   for (const spec of list) {
     const result = readPointerOrLiteral(value, spec);

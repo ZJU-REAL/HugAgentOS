@@ -205,7 +205,7 @@ svg.lucide.jx-modelEffortCompactIcon{display:none;}
 /* 输入框所在的底部区域 */
 .jx-chatFooter{position:absolute;left:0;right:0;bottom:0;z-index:10;max-width:736px;margin:0 auto;padding-bottom:16px;background:var(--color-bg-container);}
 .jx-chatFooter::before{content:'';position:absolute;inset:-24px 0 auto;height:24px;pointer-events:none;background:linear-gradient(to bottom,transparent,var(--color-bg-container));}
-.jx-scrollToBottomBtn{position:absolute;bottom:calc(12px + var(--jx-chat-footer-h,0px));left:calc(50% - 16px);z-index:11;display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--color-border);border-radius:16px;background:var(--color-bg-container);color:var(--color-text-secondary);cursor:pointer;}
+.jx-scrollToBottomBtn{position:absolute;bottom:calc(12px + var(--jx-chat-footer-h,0px));left:calc(50% - 16px + (var(--jx-chat-wrap-left,0px) - var(--jx-chat-wrap-right,0px)) / 2);z-index:11;display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid var(--color-border);border-radius:16px;background:var(--color-bg-container);color:var(--color-text-secondary);cursor:pointer;}
 .jx-scrollToBottomBtn:hover{color:var(--color-text);background:var(--color-fill-hover);}
 .jx-compactionNotice{display:flex;align-items:center;justify-content:center;gap:4px;padding:8px 0 0;color:var(--color-text-tertiary);}
 .jx-shareBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;padding:6px 8px 6px 16px;box-sizing:border-box;}

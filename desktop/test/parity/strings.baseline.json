@@ -1,0 +1,4280 @@
+{
+  "comment": "Every user-visible string of the desktop shell as released in 1.0.5 (Rust shell, desktop/shared, installer hooks, uninstall cleanup, Info.plist). The current shell must keep each one verbatim (test/parity/strings.test.ts).",
+  "brandPlaceholder": "HugAgentOS",
+  "count": 439,
+  "strings": [
+    {
+      "text": "{} 桌面客户端\n当前版本：{}",
+      "fragments": [
+        "桌面客户端\n当前版本："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "ui"
+    },
+    {
+      "text": "关于",
+      "fragments": [
+        "关于"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "HugAgentOS AI 智能助手",
+      "fragments": [
+        "HugAgentOS AI 智能助手"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "创建进程作业对象失败：{}",
+      "fragments": [
+        "创建进程作业对象失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "配置进程作业对象失败：{}",
+      "fragments": [
+        "配置进程作业对象失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "结束进程作业失败：{}",
+      "fragments": [
+        "结束进程作业失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务进程加入作业对象失败：{}",
+      "fragments": [
+        "本机服务进程加入作业对象失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "缺少自检输出管道",
+      "fragments": [
+        "缺少自检输出管道"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "自检已取消",
+      "fragments": [
+        "自检已取消"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "运行环境自检超时",
+      "fragments": [
+        "运行环境自检超时"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "离线 Python 自检失败：{}",
+      "fragments": [
+        "离线 Python 自检失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "序列化失败: {}",
+      "fragments": [
+        "序列化失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "写入 server.json 失败: {}",
+      "fragments": [
+        "写入 server.json 失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "清理安装器选择失败: {}",
+      "fragments": [
+        "清理安装器选择失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "无法生成登录凭据",
+      "fragments": [
+        "无法生成登录凭据"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录服务器地址无效",
+      "fragments": [
+        "登录服务器地址无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "网络暂时不可用，正在重试…",
+      "fragments": [
+        "网络暂时不可用，正在重试…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录请求已过期，请重新登录。",
+      "fragments": [
+        "登录请求已过期，请重新登录。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "服务器不支持此登录流程，或登录请求已失效",
+      "fragments": [
+        "服务器不支持此登录流程，或登录请求已失效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录请求过于频繁，请稍后重试",
+      "fragments": [
+        "登录请求过于频繁，请稍后重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录服务暂时不可用（HTTP {}）",
+      "fragments": [
+        "登录服务暂时不可用（HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "登录响应无效",
+      "fragments": [
+        "登录响应无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录响应缺少结果",
+      "fragments": [
+        "登录响应缺少结果"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录请求响应无效",
+      "fragments": [
+        "登录请求响应无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录请求参数无效",
+      "fragments": [
+        "登录请求参数无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "桥配置推送失败: {}",
+      "fragments": [
+        "桥配置推送失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "桥配置推送 HTTP {}",
+      "fragments": [
+        "桥配置推送 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "会话已变更",
+      "fragments": [
+        "会话已变更"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "device-id 文件无效，请恢复原设备身份",
+      "fragments": [
+        "device-id 文件无效，请恢复原设备身份"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "无法保存设备身份: {}",
+      "fragments": [
+        "无法保存设备身份:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "清除本机桥失败: {}",
+      "fragments": [
+        "清除本机桥失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "清除本机桥 HTTP {}",
+      "fragments": [
+        "清除本机桥 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "token 签发请求失败: {}",
+      "fragments": [
+        "token 签发请求失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "token 签发 HTTP {}",
+      "fragments": [
+        "token 签发 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "token 响应解析失败: {}",
+      "fragments": [
+        "token 响应解析失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "token 响应缺 token 字段",
+      "fragments": [
+        "token 响应缺 token 字段"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "token 响应有效期无效",
+      "fragments": [
+        "token 响应有效期无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "token 响应设备身份不匹配",
+      "fragments": [
+        "token 响应设备身份不匹配"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "token 响应缺授权版本",
+      "fragments": [
+        "token 响应缺授权版本"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "云端地址无效: {}",
+      "fragments": [
+        "云端地址无效:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "云端地址不能作为模型网关基址",
+      "fragments": [
+        "云端地址不能作为模型网关基址"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单缺少 providers",
+      "fragments": [
+        "模型能力清单缺少 providers"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单缺少 role_assignments",
+      "fragments": [
+        "模型能力清单缺少 role_assignments"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单包含非对象 provider",
+      "fragments": [
+        "模型能力清单包含非对象 provider"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单包含空 provider_id",
+      "fragments": [
+        "模型能力清单包含空 provider_id"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单请求失败: {}",
+      "fragments": [
+        "模型能力清单请求失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单 HTTP {}",
+      "fragments": [
+        "模型能力清单 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单解析失败: {}",
+      "fragments": [
+        "模型能力清单解析失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "模型能力清单缺少 revision",
+      "fragments": [
+        "模型能力清单缺少 revision"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "import 请求失败: {}",
+      "fragments": [
+        "import 请求失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "获取云端用户信息失败",
+      "fragments": [
+        "获取云端用户信息失败"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "读取本机能力同步进度失败",
+      "fragments": [
+        "读取本机能力同步进度失败"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "读取本机能力同步进度 HTTP {}",
+      "fragments": [
+        "读取本机能力同步进度 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "session"
+    },
+    {
+      "text": "本机能力同步进度格式无效",
+      "fragments": [
+        "本机能力同步进度格式无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "序列化本机版本状态失败：{}",
+      "fragments": [
+        "序列化本机版本状态失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机版本状态路径无父目录",
+      "fragments": [
+        "本机版本状态路径无父目录"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建版本状态目录失败：{}",
+      "fragments": [
+        "创建版本状态目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建版本状态失败：{}",
+      "fragments": [
+        "创建版本状态失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "写入版本状态失败：{}",
+      "fragments": [
+        "写入版本状态失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "激活本机版本失败：{}",
+      "fragments": [
+        "激活本机版本失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "提交本机资源失败：{}",
+      "fragments": [
+        "提交本机资源失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "打开服务归档失败：{}",
+      "fragments": [
+        "打开服务归档失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析服务归档失败：{}",
+      "fragments": [
+        "解析服务归档失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取服务归档条目失败：{}",
+      "fragments": [
+        "读取服务归档条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "服务归档包含不安全路径：{}",
+      "fragments": [
+        "服务归档包含不安全路径："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建服务目录失败：{}",
+      "fragments": [
+        "创建服务目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建服务文件失败：{}",
+      "fragments": [
+        "创建服务文件失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解压服务文件失败：{}",
+      "fragments": [
+        "解压服务文件失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "恢复服务文件权限失败：{}",
+      "fragments": [
+        "恢复服务文件权限失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "打开运行时归档失败：{}",
+      "fragments": [
+        "打开运行时归档失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析运行时归档失败：{}",
+      "fragments": [
+        "解析运行时归档失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时条目失败：{}",
+      "fragments": [
+        "读取运行时条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时路径失败：{}",
+      "fragments": [
+        "读取运行时路径失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时符号链接失败：{}",
+      "fragments": [
+        "读取运行时符号链接失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时符号链接缺少目标",
+      "fragments": [
+        "运行时符号链接缺少目标"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时包含不支持的归档条目：{}",
+      "fragments": [
+        "运行时包含不支持的归档条目："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解压运行时条目失败：{}",
+      "fragments": [
+        "解压运行时条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时条目试图越过安装目录：{}",
+      "fragments": [
+        "运行时条目试图越过安装目录："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "归档包含不安全路径：{}",
+      "fragments": [
+        "归档包含不安全路径："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时符号链接使用绝对路径：{}",
+      "fragments": [
+        "运行时符号链接使用绝对路径："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时符号链接越过安装目录：{}",
+      "fragments": [
+        "运行时符号链接越过安装目录："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{} 不是安全的相对路径",
+      "fragments": [
+        "不是安全的相对路径"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{} 不能为空",
+      "fragments": [
+        "不能为空"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{} 格式无效",
+      "fragments": [
+        "格式无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "离线 Python 运行时校验失败，请重新下载安装包",
+      "fragments": [
+        "离线 Python 运行时校验失败，请重新下载安装包"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时归档失败：{}",
+      "fragments": [
+        "读取运行时归档失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务资源清单版本不受支持",
+      "fragments": [
+        "本机服务资源清单版本不受支持"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "当前 CPU 架构没有对应的桌面运行时",
+      "fragments": [
+        "当前 CPU 架构没有对应的桌面运行时"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "安装包平台不匹配：需要 {}，服务={}，运行时={}",
+      "fragments": [
+        "安装包平台不匹配：需要",
+        "，服务=",
+        "，运行时="
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "服务资源与 Python 运行时的依赖指纹不一致",
+      "fragments": [
+        "服务资源与 Python 运行时的依赖指纹不一致"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时清单引用了未知的归档文件",
+      "fragments": [
+        "运行时清单引用了未知的归档文件"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "读取服务清单失败：{}",
+      "fragments": [
+        "读取服务清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析服务清单失败：{}",
+      "fragments": [
+        "解析服务清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时清单失败：{}",
+      "fragments": [
+        "读取运行时清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析运行时清单失败：{}",
+      "fragments": [
+        "解析运行时清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "检查本机磁盘空间失败：{}",
+      "fragments": [
+        "检查本机磁盘空间失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "磁盘空间不足：至少还需 {} GB，当前可用 {} GB",
+      "fragments": [
+        "磁盘空间不足：至少还需",
+        "GB，当前可用",
+        "GB"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务资源缺少 {}",
+      "fragments": [
+        "本机服务资源缺少"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取解压后的服务清单失败：{}",
+      "fragments": [
+        "读取解压后的服务清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解压后的服务清单与安装包不一致",
+      "fragments": [
+        "解压后的服务清单与安装包不一致"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "读取运行时布局失败：{}",
+      "fragments": [
+        "读取运行时布局失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析运行时布局失败：{}",
+      "fragments": [
+        "解析运行时布局失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解压后的 Python 运行时与外部清单不一致",
+      "fragments": [
+        "解压后的 Python 运行时与外部清单不一致"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "Python 运行时缺少解释器或自检脚本",
+      "fragments": [
+        "Python 运行时缺少解释器或自检脚本"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "读取 {} 失败：{}",
+      "fragments": [
+        "读取",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析 {} 失败：{}",
+      "fragments": [
+        "解析",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "安装包平台不匹配：需要 {}，运行时={}",
+      "fragments": [
+        "安装包平台不匹配：需要",
+        "，运行时="
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建本机服务目录失败：{}",
+      "fragments": [
+        "创建本机服务目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建本机版本目录失败：{}",
+      "fragments": [
+        "创建本机版本目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在解压同版本服务资源…",
+      "fragments": [
+        "正在解压同版本服务资源…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建服务暂存目录失败：{}",
+      "fragments": [
+        "创建服务暂存目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在解压离线 Python 运行环境…",
+      "fragments": [
+        "正在解压离线 Python 运行环境…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建运行时暂存目录失败：{}",
+      "fragments": [
+        "创建运行时暂存目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在验证本机服务运行环境…",
+      "fragments": [
+        "正在验证本机服务运行环境…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "安装已取消",
+      "fragments": [
+        "安装已取消"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "离线本机服务已安装，正在启动…",
+      "fragments": [
+        "离线本机服务已安装，正在启动…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建数据备份目录失败：{}",
+      "fragments": [
+        "创建数据备份目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建数据备份暂存目录失败：{}",
+      "fragments": [
+        "创建数据备份暂存目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建备份子目录失败：{}",
+      "fragments": [
+        "创建备份子目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "序列化数据备份清单失败：{}",
+      "fragments": [
+        "序列化数据备份清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "写入数据备份清单失败：{}",
+      "fragments": [
+        "写入数据备份清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "提交数据备份失败：{}",
+      "fragments": [
+        "提交数据备份失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取数据备份清单失败：{}",
+      "fragments": [
+        "读取数据备份清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "解析数据备份清单失败：{}",
+      "fragments": [
+        "解析数据备份清单失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "数据备份清单无效",
+      "fragments": [
+        "数据备份清单无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "数据备份清单包含重复条目",
+      "fragments": [
+        "数据备份清单包含重复条目"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "数据备份缺少条目：{}",
+      "fragments": [
+        "数据备份缺少条目："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建本机数据目录失败：{}",
+      "fragments": [
+        "创建本机数据目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建恢复暂存目录失败：{}",
+      "fragments": [
+        "创建恢复暂存目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建回滚保留目录失败：{}",
+      "fragments": [
+        "创建回滚保留目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建回滚保留子目录失败：{}",
+      "fragments": [
+        "创建回滚保留子目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "保留升级后数据 {} 失败：{}",
+      "fragments": [
+        "保留升级后数据",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建恢复子目录失败：{}",
+      "fragments": [
+        "创建恢复子目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "恢复 {} 失败：{}",
+      "fragments": [
+        "恢复",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{}；撤销恢复失败：{}；禁止启动服务，保留数据位于 {}，原始快照位于 {}",
+      "fragments": [
+        "；撤销恢复失败：",
+        "；禁止启动服务，保留数据位于",
+        "，原始快照位于"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{}；已撤销恢复，现有数据保持不变",
+      "fragments": [
+        "；已撤销恢复，现有数据保持不变"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "检查数据路径失败：{}",
+      "fragments": [
+        "检查数据路径失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "检查数据条目失败：{}",
+      "fragments": [
+        "检查数据条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取数据目录失败：{}",
+      "fragments": [
+        "读取数据目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取数据条目失败：{}",
+      "fragments": [
+        "读取数据条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "数据备份不允许特殊文件：{}",
+      "fragments": [
+        "数据备份不允许特殊文件："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "数据备份不允许链接或重解析点：{}",
+      "fragments": [
+        "数据备份不允许链接或重解析点："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取备份条目失败：{}",
+      "fragments": [
+        "读取备份条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "读取备份目录失败：{}",
+      "fragments": [
+        "读取备份目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建备份父目录失败：{}",
+      "fragments": [
+        "创建备份父目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "复制备份条目失败：{}",
+      "fragments": [
+        "复制备份条目失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "目标目录没有父目录：{}",
+      "fragments": [
+        "目标目录没有父目录："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建 {} 失败：{}",
+      "fragments": [
+        "创建",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "移除空目录 {} 失败：{}",
+      "fragments": [
+        "移除空目录",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法把 {} 移到 {}：{}",
+      "fragments": [
+        "无法把",
+        "移到"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "安装失败：{}",
+      "fragments": [
+        "安装失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "安装包未携带本机运行环境，开始下载 {}（{} MB）",
+      "fragments": [
+        "安装包未携带本机运行环境，开始下载",
+        "MB）"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在下载本机运行环境… {}%（{}/{} MB）",
+      "fragments": [
+        "正在下载本机运行环境…",
+        "MB）"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时下载任务异常退出：{}",
+      "fragments": [
+        "运行时下载任务异常退出："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机运行环境下载完成，已通过校验",
+      "fragments": [
+        "本机运行环境下载完成，已通过校验"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "桌面端正在退出，已取消本机服务安装",
+      "fragments": [
+        "桌面端正在退出，已取消本机服务安装"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "当前 CPU 架构没有对应的离线本机运行时",
+      "fragments": [
+        "当前 CPU 架构没有对应的离线本机运行时"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "安装包未携带本机服务资源，请重新下载完整安装包",
+      "fragments": [
+        "安装包未携带本机服务资源，请重新下载完整安装包"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "正在备份本机数据…",
+      "fragments": [
+        "正在备份本机数据…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建安装日志目录失败：{}",
+      "fragments": [
+        "创建安装日志目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "重置安装日志失败：{}",
+      "fragments": [
+        "重置安装日志失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在准备本机服务…",
+      "fragments": [
+        "正在准备本机服务…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "开始安装本机服务；不会在本机下载或编译 Python 依赖。",
+      "fragments": [
+        "开始安装本机服务；不会在本机下载或编译 Python 依赖。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务安装任务异常退出：{}",
+      "fragments": [
+        "本机服务安装任务异常退出："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本安装失败，正在恢复原有本机服务…",
+      "fragments": [
+        "新版本安装失败，正在恢复原有本机服务…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "原有本机服务恢复失败：{}",
+      "fragments": [
+        "原有本机服务恢复失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "离线运行环境已就绪，正在启动服务…",
+      "fragments": [
+        "离线运行环境已就绪，正在启动服务…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败（{}），且无法停止新版本进程，未执行回滚（{}）",
+      "fragments": [
+        "新版本启动失败（",
+        "），且无法停止新版本进程，未执行回滚（"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败（{}），恢复原有版本失败（{}）",
+      "fragments": [
+        "新版本启动失败（",
+        "），恢复原有版本失败（"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败（{}），恢复升级前数据失败（{}）",
+      "fragments": [
+        "新版本启动失败（",
+        "），恢复升级前数据失败（"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败，已回滚原有版本：{}",
+      "fragments": [
+        "新版本启动失败，已回滚原有版本："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败（{}），回滚后原有版本也无法启动（{}）",
+      "fragments": [
+        "新版本启动失败（",
+        "），回滚后原有版本也无法启动（"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "新版本启动失败，已自动恢复原有版本：{}",
+      "fragments": [
+        "新版本启动失败，已自动恢复原有版本："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "打开服务日志失败：{}",
+      "fragments": [
+        "打开服务日志失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "启动本机服务失败：{}",
+      "fragments": [
+        "启动本机服务失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "回收本机服务失败：{}",
+      "fragments": [
+        "回收本机服务失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "发送进程组信号失败：{}",
+      "fragments": [
+        "发送进程组信号失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "等待本机服务退出失败：{}",
+      "fragments": [
+        "等待本机服务退出失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务 PID 文件已损坏",
+      "fragments": [
+        "本机服务 PID 文件已损坏"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "无法回收本机服务进程树：{}",
+      "fragments": [
+        "无法回收本机服务进程树："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "回收本机服务进程树失败（退出码 {}）",
+      "fragments": [
+        "回收本机服务进程树失败（退出码"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法回收上次本机服务进程：{}",
+      "fragments": [
+        "无法回收上次本机服务进程："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "回收上次本机服务进程失败（退出码 {}）",
+      "fragments": [
+        "回收上次本机服务进程失败（退出码"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法检查已运行的本机服务：{}",
+      "fragments": [
+        "无法检查已运行的本机服务："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "检查已运行的本机服务失败（退出码 {}）",
+      "fragments": [
+        "检查已运行的本机服务失败（退出码"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法解析本机服务进程号：{}",
+      "fragments": [
+        "无法解析本机服务进程号："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法检查上次本机服务进程：{}",
+      "fragments": [
+        "无法检查上次本机服务进程："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法结束上次遗留的本机服务进程",
+      "fragments": [
+        "无法结束上次遗留的本机服务进程"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时下载路径无效",
+      "fragments": [
+        "运行时下载路径无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "创建运行时目录失败：{}",
+      "fragments": [
+        "创建运行时目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "磁盘空间不足：下载本机运行环境至少还需 {} GB，当前可用 {} GB",
+      "fragments": [
+        "磁盘空间不足：下载本机运行环境至少还需",
+        "GB，当前可用",
+        "GB"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "连接 {} 失败：{}",
+      "fragments": [
+        "连接",
+        "失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "下载 {} 返回 HTTP {}",
+      "fragments": [
+        "下载",
+        "返回 HTTP"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "写入运行时下载文件失败：{}",
+      "fragments": [
+        "写入运行时下载文件失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "下载已取消",
+      "fragments": [
+        "下载已取消"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "下载本机运行环境中断：{}",
+      "fragments": [
+        "下载本机运行环境中断："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "校验运行时下载失败：{}",
+      "fragments": [
+        "校验运行时下载失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "下载的本机运行环境校验失败，请重试",
+      "fragments": [
+        "下载的本机运行环境校验失败，请重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "安装包未携带本机运行环境，且没有配置下载地址；请下载完整安装包",
+      "fragments": [
+        "安装包未携带本机运行环境，且没有配置下载地址；请下载完整安装包"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "初始化下载客户端失败：{}",
+      "fragments": [
+        "初始化下载客户端失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{} 未发布该运行环境",
+      "fragments": [
+        "未发布该运行环境"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "下载本机运行环境失败（{}）；可稍后重试，或下载完整安装包",
+      "fragments": [
+        "下载本机运行环境失败（",
+        "）；可稍后重试，或下载完整安装包"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "；",
+      "fragments": [],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "桌面端正在退出，不再启动本机服务",
+      "fragments": [
+        "桌面端正在退出，不再启动本机服务"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务尚未安装",
+      "fragments": [
+        "本机服务尚未安装"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务版本状态无效，请重新安装",
+      "fragments": [
+        "本机服务版本状态无效，请重新安装"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "服务进程锁异常",
+      "fragments": [
+        "服务进程锁异常"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "检查服务进程失败：{}",
+      "fragments": [
+        "检查服务进程失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务已就绪",
+      "fragments": [
+        "本机服务已就绪"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "{} 端口被非本客户端管理的本机服务占用，请退出后重试",
+      "fragments": [
+        "端口被非本客户端管理的本机服务占用，请退出后重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "创建日志目录失败：{}",
+      "fragments": [
+        "创建日志目录失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "运行时目录无效",
+      "fragments": [
+        "运行时目录无效"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "记录本机服务进程失败：{}",
+      "fragments": [
+        "记录本机服务进程失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在启动本机服务…",
+      "fragments": [
+        "正在启动本机服务…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "进程不存在",
+      "fragments": [
+        "进程不存在"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务提前退出（{}），请查看安装日志",
+      "fragments": [
+        "本机服务提前退出（",
+        "），请查看安装日志"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "{}；清理进程失败：{}",
+      "fragments": [
+        "；清理进程失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "正在等待本机服务通过健康检查…",
+      "fragments": [
+        "正在等待本机服务通过健康检查…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务启动超时，请查看日志后重试",
+      "fragments": [
+        "本机服务启动超时，请查看日志后重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "进程已退出",
+      "fragments": [
+        "进程已退出"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务健康检查未通过（连续第 {} 次）：{}",
+      "fragments": [
+        "本机服务健康检查未通过（连续第",
+        "次）："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "本机服务连接已断开，请重试",
+      "fragments": [
+        "本机服务连接已断开，请重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "尚未安装本机服务",
+      "fragments": [
+        "尚未安装本机服务"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "超过 {} 秒未响应",
+      "fragments": [
+        "超过",
+        "秒未响应"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "无法连接",
+      "fragments": [
+        "无法连接"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "请求失败：{}",
+      "fragments": [
+        "请求失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "local-server"
+    },
+    {
+      "text": "响应不是本机服务",
+      "fragments": [
+        "响应不是本机服务"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "local-server"
+    },
+    {
+      "text": "设置…",
+      "fragments": [
+        "设置…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "检查更新…",
+      "fragments": [
+        "检查更新…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "文件",
+      "fragments": [
+        "文件"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "新建窗口",
+      "fragments": [
+        "新建窗口"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "新建对话",
+      "fragments": [
+        "新建对话"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "运行模式…",
+      "fragments": [
+        "运行模式…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "打开文件夹…",
+      "fragments": [
+        "打开文件夹…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "本机服务…",
+      "fragments": [
+        "本机服务…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "编辑",
+      "fragments": [
+        "编辑"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "显示",
+      "fragments": [
+        "显示"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "重新加载",
+      "fragments": [
+        "重新加载"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "放大",
+      "fragments": [
+        "放大"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "缩小",
+      "fragments": [
+        "缩小"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "实际大小",
+      "fragments": [
+        "实际大小"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "窗口",
+      "fragments": [
+        "窗口"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "帮助",
+      "fragments": [
+        "帮助"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "访问官网",
+      "fragments": [
+        "访问官网"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "服务器地址已保存，点击确定重启客户端生效。",
+      "fragments": [
+        "服务器地址已保存，点击确定重启客户端生效。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "正在同步本机身份、模型与技能，请同步完成后重试",
+      "fragments": [
+        "正在同步本机身份、模型与技能，请同步完成后重试"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "proxy"
+    },
+    {
+      "text": "本机执行面尚未就绪：{}",
+      "fragments": [
+        "本机执行面尚未就绪："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "proxy"
+    },
+    {
+      "text": "代理上游响应超时",
+      "fragments": [
+        "代理上游响应超时"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "proxy"
+    },
+    {
+      "text": "构造响应失败: {}",
+      "fragments": [
+        "构造响应失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "proxy"
+    },
+    {
+      "text": "代理上游失败: {}",
+      "fragments": [
+        "代理上游失败:"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "proxy"
+    },
+    {
+      "text": "正在创建登录请求…",
+      "fragments": [
+        "正在创建登录请求…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "无法连接登录服务器，请检查网络后重新登录。",
+      "fragments": [
+        "无法连接登录服务器，请检查网络后重新登录。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "请在浏览器核对账号和核对码，确认登录本桌面端。",
+      "fragments": [
+        "请在浏览器核对账号和核对码，确认登录本桌面端。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "浏览器未能打开，请点击重新打开。",
+      "fragments": [
+        "浏览器未能打开，请点击重新打开。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "等待浏览器确认登录…",
+      "fragments": [
+        "等待浏览器确认登录…"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录会话配置不匹配，请联系管理员。",
+      "fragments": [
+        "登录会话配置不匹配，请联系管理员。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录成功",
+      "fragments": [
+        "登录成功"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录已取消或结束，请重新登录。",
+      "fragments": [
+        "登录已取消或结束，请重新登录。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "登录响应无效，请重试。",
+      "fragments": [
+        "登录响应无效，请重试。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "session"
+    },
+    {
+      "text": "显示主窗口",
+      "fragments": [
+        "显示主窗口"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "关闭时重新询问",
+      "fragments": [
+        "关闭时重新询问"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "退出",
+      "fragments": [
+        "退出"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "ui"
+    },
+    {
+      "text": "缺少更新器配置",
+      "fragments": [
+        "缺少更新器配置"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "更新包超过 8 GiB 上限",
+      "fragments": [
+        "更新包超过 8 GiB 上限"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "更新包签名校验失败：{}",
+      "fragments": [
+        "更新包签名校验失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "{} 更新",
+      "fragments": [
+        "更新"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "创建窗口失败：{}",
+      "fragments": [
+        "创建窗口失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "等待更新页面加载失败：{}",
+      "fragments": [
+        "等待更新页面加载失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "更新服务器繁忙，请稍后重试。",
+      "fragments": [
+        "更新服务器繁忙，请稍后重试。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "下载已取消。",
+      "fragments": [
+        "下载已取消。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "更新包下载不完整",
+      "fragments": [
+        "更新包下载不完整"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "发布源无法续传更新包",
+      "fragments": [
+        "发布源无法续传更新包"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "当前版本：{}\n发现新版本：{}",
+      "fragments": [
+        "当前版本：",
+        "发现新版本："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "当前版本：{}\n当前平台暂无可用更新。",
+      "fragments": [
+        "当前版本：",
+        "当前平台暂无可用更新。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "更新地址非法：{}",
+      "fragments": [
+        "更新地址非法："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "初始化更新器失败：{}",
+      "fragments": [
+        "初始化更新器失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "检查更新失败：{}",
+      "fragments": [
+        "检查更新失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "当前版本：{}\n正在检查或安装更新，请稍候。",
+      "fragments": [
+        "当前版本：",
+        "正在检查或安装更新，请稍候。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "无法准备更新目录：{}",
+      "fragments": [
+        "无法准备更新目录："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "新版本已下载完成，是否现在安装？安装完成后应用会自动重启。",
+      "fragments": [
+        "新版本已下载完成，是否现在安装？安装完成后应用会自动重启。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "是否现在下载并更新？更新完成后应用会自动重启。",
+      "fragments": [
+        "是否现在下载并更新？更新完成后应用会自动重启。"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "立即更新",
+      "fragments": [
+        "立即更新"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "稍后",
+      "fragments": [
+        "稍后"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust",
+      "area": "update"
+    },
+    {
+      "text": "无法打开更新进度卡片：{}",
+      "fragments": [
+        "无法打开更新进度卡片："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "下载更新失败：{}",
+      "fragments": [
+        "下载更新失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "安装更新失败：{}",
+      "fragments": [
+        "安装更新失败："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "当前版本：{}\n\n{}",
+      "fragments": [
+        "当前版本："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "update"
+    },
+    {
+      "text": "无法新建窗口：{}",
+      "fragments": [
+        "无法新建窗口："
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "ui"
+    },
+    {
+      "text": "{} · 快速问答",
+      "fragments": [
+        "· 快速问答"
+      ],
+      "lang": "zh",
+      "target": "strings",
+      "kind": "rust-format",
+      "area": "ui"
+    },
+    {
+      "text": "Open external link",
+      "fragments": [
+        "Open external link"
+      ],
+      "lang": "en",
+      "target": "strings",
+      "kind": "rust",
+      "area": "proxy"
+    },
+    {
+      "text": "Select a file for this application",
+      "fragments": [
+        "Select a file for this application"
+      ],
+      "lang": "en",
+      "target": "strings",
+      "kind": "rust",
+      "area": "proxy"
+    },
+    {
+      "text": "Save application file",
+      "fragments": [
+        "Save application file"
+      ],
+      "lang": "en",
+      "target": "strings",
+      "kind": "rust",
+      "area": "proxy"
+    },
+    {
+      "text": "最小化",
+      "fragments": [
+        "最小化"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "最大化或还原",
+      "fragments": [
+        "最大化或还原"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "最大化 / 还原",
+      "fragments": [
+        "最大化 / 还原"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "关闭",
+      "fragments": [
+        "关闭"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "应用菜单",
+      "fragments": [
+        "应用菜单"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "文件",
+      "fragments": [
+        "文件"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "新建窗口",
+      "fragments": [
+        "新建窗口"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "新建对话",
+      "fragments": [
+        "新建对话"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "打开文件夹…",
+      "fragments": [
+        "打开文件夹…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "运行模式…",
+      "fragments": [
+        "运行模式…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "设置服务器地址…",
+      "fragments": [
+        "设置服务器地址…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机服务…",
+      "fragments": [
+        "本机服务…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "退出",
+      "fragments": [
+        "退出"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "编辑",
+      "fragments": [
+        "编辑"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "撤销",
+      "fragments": [
+        "撤销"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "重做",
+      "fragments": [
+        "重做"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "剪切",
+      "fragments": [
+        "剪切"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "复制",
+      "fragments": [
+        "复制"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "粘贴",
+      "fragments": [
+        "粘贴"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "全选",
+      "fragments": [
+        "全选"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "视图",
+      "fragments": [
+        "视图"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "重新加载",
+      "fragments": [
+        "重新加载"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "放大",
+      "fragments": [
+        "放大"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "缩小",
+      "fragments": [
+        "缩小"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "实际大小",
+      "fragments": [
+        "实际大小"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "全屏",
+      "fragments": [
+        "全屏"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "帮助",
+      "fragments": [
+        "帮助"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "检查更新…",
+      "fragments": [
+        "检查更新…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "访问官网",
+      "fragments": [
+        "访问官网"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "关于",
+      "fragments": [
+        "关于"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "桌面菜单栏",
+      "fragments": [
+        "桌面菜单栏"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "关闭 · HugAgentOS",
+      "fragments": [
+        "关闭 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "关闭 HugAgentOS？",
+      "fragments": [
+        "关闭 HugAgentOS？"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "最小化到托盘后，定时任务和本机任务会继续运行",
+      "fragments": [
+        "最小化到托盘后，定时任务和本机任务会继续运行"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "记住我的选择",
+      "fragments": [
+        "记住我的选择"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "最小化到托盘",
+      "fragments": [
+        "最小化到托盘"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "初始化 · HugAgentOS",
+      "fragments": [
+        "初始化 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "开始初始化",
+      "fragments": [
+        "开始初始化"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "这个安装包缺少本机运行资源，请重新下载安装包",
+      "fragments": [
+        "这个安装包缺少本机运行资源，请重新下载安装包"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "访问官网下载",
+      "fragments": [
+        "访问官网下载"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在启动…",
+      "fragments": [
+        "正在启动…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "选择运行模式 · HugAgentOS",
+      "fragments": [
+        "选择运行模式 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "选择运行模式",
+      "fragments": [
+        "选择运行模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机模式",
+      "fragments": [
+        "本机模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "云端模式",
+      "fragments": [
+        "云端模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机 + 云端",
+      "fragments": [
+        "本机 + 云端"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "云端服务器地址",
+      "fragments": [
+        "云端服务器地址"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "切换后客户端会重启，本机运行中的任务会中断",
+      "fragments": [
+        "切换后客户端会重启，本机运行中的任务会中断"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "开始使用",
+      "fragments": [
+        "开始使用"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "这个安装包不支持在当前系统运行本机服务",
+      "fragments": [
+        "这个安装包不支持在当前系统运行本机服务"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "请填写以 http:// 或 https:// 开头的地址",
+      "fragments": [
+        "请填写以 http:// 或 https:// 开头的地址"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "运行模式",
+      "fragments": [
+        "运行模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "切换并重启",
+      "fragments": [
+        "切换并重启"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "登录 · HugAgentOS",
+      "fragments": [
+        "登录 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "登录并继续",
+      "fragments": [
+        "登录并继续"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "在浏览器中确认登录",
+      "fragments": [
+        "在浏览器中确认登录"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "等待浏览器确认…",
+      "fragments": [
+        "等待浏览器确认…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "重新打开浏览器",
+      "fragments": [
+        "重新打开浏览器"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "取消登录",
+      "fragments": [
+        "取消登录"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "服务器地址 · HugAgentOS",
+      "fragments": [
+        "服务器地址 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "修改服务器地址？",
+      "fragments": [
+        "修改服务器地址？"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "服务器地址",
+      "fragments": [
+        "服务器地址"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "保存后客户端会重启，本机运行中的任务会中断",
+      "fragments": [
+        "保存后客户端会重启，本机运行中的任务会中断"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "取消",
+      "fragments": [
+        "取消"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "保存并重启",
+      "fragments": [
+        "保存并重启"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "请填写以 http:// 或 https:// 开头的完整地址",
+      "fragments": [
+        "请填写以 http:// 或 https:// 开头的完整地址"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "服务设置 · HugAgentOS",
+      "fragments": [
+        "服务设置 · HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "在这台电脑上开始使用",
+      "fragments": [
+        "在这台电脑上开始使用"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "准备安装…",
+      "fragments": [
+        "准备安装…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装进度",
+      "fragments": [
+        "安装进度"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "查看安装详情",
+      "fragments": [
+        "查看安装详情"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装详情",
+      "fragments": [
+        "安装详情"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "等待安装日志…",
+      "fragments": [
+        "等待安装日志…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "进入 HugAgentOS",
+      "fragments": [
+        "进入 HugAgentOS"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "初始化操作",
+      "fragments": [
+        "初始化操作"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "从零开始安装",
+      "fragments": [
+        "从零开始安装"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "改用云端模式",
+      "fragments": [
+        "改用云端模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "这个安装包不支持在当前系统部署本机服务，请改用云端模式",
+      "fragments": [
+        "这个安装包不支持在当前系统部署本机服务，请改用云端模式"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "在这台 Mac 上开始使用",
+      "fragments": [
+        "在这台 Mac 上开始使用"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机服务",
+      "fragments": [
+        "本机服务"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装或修复本机服务",
+      "fragments": [
+        "安装或修复本机服务"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在开始…",
+      "fragments": [
+        "正在开始…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在准备本机服务…",
+      "fragments": [
+        "正在准备本机服务…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "无法启动安装：",
+      "fragments": [
+        "无法启动安装："
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装失败",
+      "fragments": [
+        "安装失败"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "重新安装",
+      "fragments": [
+        "重新安装"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "读取安装状态失败：",
+      "fragments": [
+        "读取安装状态失败："
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装失败，请重新安装",
+      "fragments": [
+        "安装失败，请重新安装"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机服务已就绪",
+      "fragments": [
+        "本机服务已就绪"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机服务已就绪，正在恢复登录…",
+      "fragments": [
+        "本机服务已就绪，正在恢复登录…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机服务已就绪，正在返回…",
+      "fragments": [
+        "本机服务已就绪，正在返回…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "安装完成，正在切换到本机服务…",
+      "fragments": [
+        "安装完成，正在切换到本机服务…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "返回应用",
+      "fragments": [
+        "返回应用"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "切换到本机服务",
+      "fragments": [
+        "切换到本机服务"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在安装…",
+      "fragments": [
+        "正在安装…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "启动本机服务",
+      "fragments": [
+        "启动本机服务"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在更新",
+      "fragments": [
+        "正在更新"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在准备更新…",
+      "fragments": [
+        "正在准备更新…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "正在下载更新…",
+      "fragments": [
+        "正在下载更新…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "下载完成，正在安装…",
+      "fragments": [
+        "下载完成，正在安装…"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "更新失败",
+      "fragments": [
+        "更新失败"
+      ],
+      "lang": "zh",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Desktop menu bar",
+      "fragments": [
+        "Desktop menu bar"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Application menu",
+      "fragments": [
+        "Application menu"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "File",
+      "fragments": [
+        "File"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Edit",
+      "fragments": [
+        "Edit"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "View",
+      "fragments": [
+        "View"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Help",
+      "fragments": [
+        "Help"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "New Chat",
+      "fragments": [
+        "New Chat"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "New Window",
+      "fragments": [
+        "New Window"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Run Mode…",
+      "fragments": [
+        "Run Mode…"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Open Folder…",
+      "fragments": [
+        "Open Folder…"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Server Address…",
+      "fragments": [
+        "Server Address…"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Local Service…",
+      "fragments": [
+        "Local Service…"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Exit",
+      "fragments": [
+        "Exit"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Undo",
+      "fragments": [
+        "Undo"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Redo",
+      "fragments": [
+        "Redo"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Cut",
+      "fragments": [
+        "Cut"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Copy",
+      "fragments": [
+        "Copy"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Paste",
+      "fragments": [
+        "Paste"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Select All",
+      "fragments": [
+        "Select All"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Reload",
+      "fragments": [
+        "Reload"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Full Screen",
+      "fragments": [
+        "Full Screen"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Zoom In",
+      "fragments": [
+        "Zoom In"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Zoom Out",
+      "fragments": [
+        "Zoom Out"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Actual Size",
+      "fragments": [
+        "Actual Size"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Check for Updates…",
+      "fragments": [
+        "Check for Updates…"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Visit Website",
+      "fragments": [
+        "Visit Website"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "About",
+      "fragments": [
+        "About"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Minimize",
+      "fragments": [
+        "Minimize"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Maximize / Restore",
+      "fragments": [
+        "Maximize / Restore"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "Close",
+      "fragments": [
+        "Close"
+      ],
+      "lang": "en",
+      "target": "shared",
+      "kind": "shared"
+    },
+    {
+      "text": "本机数据路径已重定向或无法验证，已跳过清理以保护数据。",
+      "fragments": [
+        "本机数据路径已重定向或无法验证，已跳过清理以保护数据。"
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "是否同时删除本机能力和服务数据？选择“否”会保留技能、插件、智能体、MCP 配置、账号、对话、上传文件和工作区，重新安装后可继续使用。",
+      "fragments": [
+        "是否同时删除本机能力和服务数据？选择“否”会保留技能、插件、智能体、MCP 配置、账号、对话、上传文件和工作区，重新安装后可继续使用。"
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "无法启动安全清理，文件已保留在：$R8",
+      "fragments": [
+        "无法启动安全清理，文件已保留在："
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "本机服务数据正在被占用，已跳过本机服务清理以保护数据。",
+      "fragments": [
+        "本机服务数据正在被占用，已跳过本机服务清理以保护数据。"
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "本机服务文件正在被占用，已跳过后台清理；可稍后手动删除 local-server。",
+      "fragments": [
+        "本机服务文件正在被占用，已跳过后台清理；可稍后手动删除 local-server。"
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "运行环境已进入后台清理，但数据目录未能恢复。数据仍安全保存在：$R7",
+      "fragments": [
+        "运行环境已进入后台清理，但数据目录未能恢复。数据仍安全保存在："
+      ],
+      "lang": "zh",
+      "target": "installer",
+      "kind": "nsis"
+    },
+    {
+      "text": "/HUGAGENT_LOCAL",
+      "fragments": [
+        "/HUGAGENT_LOCAL"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "nsis-switch"
+    },
+    {
+      "text": "/HUGAGENT_REMOTE",
+      "fragments": [
+        "/HUGAGENT_REMOTE"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "nsis-switch"
+    },
+    {
+      "text": "/HUGAGENT_DELETE_DATA",
+      "fragments": [
+        "/HUGAGENT_DELETE_DATA"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "nsis-switch"
+    },
+    {
+      "text": "Refusing redirected cleanup path: $current",
+      "fragments": [
+        "Refusing redirected cleanup path:"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "Cleanup root must be absolute",
+      "fragments": [
+        "Cleanup root must be absolute"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "Unexpected application root",
+      "fragments": [
+        "Unexpected application root"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "Cleanup entry escaped application root",
+      "fragments": [
+        "Cleanup entry escaped application root"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "Cleanup left {0} locked entries, first: {1}",
+      "fragments": [
+        "Cleanup left",
+        "locked entries, first:"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "Detached runtime must be a dedicated direct child of the application root",
+      "fragments": [
+        "Detached runtime must be a dedicated direct child of the application root"
+      ],
+      "lang": "en",
+      "target": "installer",
+      "kind": "powershell"
+    },
+    {
+      "text": "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text.",
+      "fragments": [
+        "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text."
+      ],
+      "lang": "en",
+      "target": "plist",
+      "kind": "info-plist"
+    }
+  ]
+}

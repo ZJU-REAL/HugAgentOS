@@ -36,7 +36,9 @@
 .jx-navItemLabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 :is(.jx-sider,.jx-classicModuleShell) .jx-navItem--sub{padding-left:34px;}
 .jx-navCount{flex:none;font-size:12px;line-height:18px;color:var(--color-text-tertiary);font-variant-numeric:tabular-nums;}
-.jx-sider .jx-newChatBtn{margin-bottom:6px;padding:0 7px;border:1px solid var(--color-control);background:var(--color-fill);}
+/* 新建对话：原灰底 + 描边，加一层轻投影做出浮起感，避免看起来像选中行 */
+.jx-sider .jx-newChatBtn{margin-bottom:6px;padding:0 7px;border:1px solid var(--color-control);background:var(--color-fill);box-shadow:var(--shadow-raised);transition:box-shadow .15s ease;}
+.jx-sider .jx-newChatBtn:active{box-shadow:none;}
 .jx-navGroupItems{overflow:hidden;min-height:0;}
 .jx-moduleCategories{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;}
 .jx-classicNav{flex:0 1 auto;min-height:90px;overflow-y:auto;scrollbar-width:none;}

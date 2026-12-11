@@ -4,7 +4,6 @@ from __future__ import annotations
 from core.infra.time import utc_now
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.skills.registry import split_frontmatter

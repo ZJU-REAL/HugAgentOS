@@ -22,7 +22,6 @@ import { useToolCapabilityResolver } from '../../hooks/useToolCapability';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { MonitorCard } from './MonitorCard';
 import { MonitorFileRow } from './MonitorFileRow';
-import { ScheduledTaskCard } from './ScheduledTaskCard';
 import { SideChatCard } from './SideChatCard';
 import { cachePerTool, collectFiles, collectSubagents, collectTurnCapabilities, countToolCalls, type MonitorSubagent } from './runMonitorData';
 import { isLiveCommand, isLiveJob, useBackgroundTasks } from './useBackgroundTasks';
@@ -272,9 +271,10 @@ function EnvironmentCard({ projectId }: { projectId: string }) {
 
 /**
  * Run monitor inside the conversation pane, right of the messages: one card per
- * concern (scheduled task runs, project environment, the latest turn's skills / plugins /
+ * concern (project environment, the latest turn's skills / plugins /
  * connectors, context, sub-agents, side chats, output and input files,
- * background tasks).
+ * background tasks). A scheduled task's runs live in the automation run rail,
+ * not here.
  * Cards with nothing to show stay hidden. Rows open their sub-agent session or
  * file in the canvas; the rail hides when the pane is too narrow for both.
  */
@@ -282,7 +282,6 @@ export function RunMonitorRail() {
   const chatId = useChatStore((s) => s.currentChatId);
   const projectId = useChatStore((s) => (s.currentChatId ? s.store.chats[s.currentChatId]?.projectId : undefined));
   const messages = useChatStore((s) => (s.currentChatId ? s.store.chats[s.currentChatId]?.messages : undefined));
-  const automationTaskId = useChatStore((s) => (s.currentChatId ? s.store.chats[s.currentChatId]?.automationTaskId : undefined));
   const activeTabId = useCanvasStore((s) => (s.isOpen ? s.activeTabId : null));
 
   const subagents = useMemo(() => collectSubagents(messages), [messages]);
@@ -303,8 +302,6 @@ export function RunMonitorRail() {
       animate={{ opacity: 1, x: 0, transition: { duration: DUR.slow, ease: EASE.brandOut } }}
       exit={{ opacity: 0, x: offset, transition: { duration: DUR.normal * 0.7, ease: EASE.exit } }}
     >
-      {automationTaskId && <ScheduledTaskCard key={automationTaskId} taskId={automationTaskId} chatId={chatId} />}
-
       {projectId && <EnvironmentCard key={projectId} projectId={projectId} />}
 
       <CapabilityBindingCard messages={messages} />

@@ -5,9 +5,13 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Optional
+
+from core.infra.proc import no_window_kwargs
 
 
 def _bundled_tool(name: str) -> Optional[str]:
@@ -53,3 +57,41 @@ def find_libreoffice_binary() -> Optional[str]:
         if binary.is_file() and os.access(binary, os.X_OK):
             return str(binary)
     return None
+
+
+def convert_with_libreoffice(file_bytes: bytes, suffix: str, target_ext: str, *, label: str) -> bytes:
+    """Convert ``file_bytes`` (a ``suffix`` file) to ``target_ext`` with headless LibreOffice.
+
+    Each call gets its own user profile so concurrent conversions do not contend
+    for one profile lock. ``label`` names the source format in error messages.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        input_path = os.path.join(tmpdir, f"input{suffix}")
+        with open(input_path, "wb") as f:
+            f.write(file_bytes)
+        profile = Path(tmpdir, "lo-profile").resolve().as_uri()
+        try:
+            result = subprocess.run(
+                [
+                    find_libreoffice_binary() or "libreoffice",
+                    f"-env:UserInstallation={profile}",
+                    "--headless",
+                    "--convert-to", target_ext,
+                    "--outdir", tmpdir,
+                    input_path,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                **no_window_kwargs(),
+            )
+        except FileNotFoundError:
+            raise RuntimeError(f"LibreOffice 未安装，无法解析 {label} 文件")
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("LibreOffice 转换超时")
+
+        output_path = os.path.join(tmpdir, f"input.{target_ext}")
+        if not os.path.exists(output_path):
+            raise RuntimeError(f"LibreOffice 转换 {label} 失败: {result.stderr[:300]}")
+        with open(output_path, "rb") as f:
+            return f.read()

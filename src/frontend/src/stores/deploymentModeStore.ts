@@ -37,7 +37,7 @@ interface DesktopEvent extends Partial<LocalServiceState> {
 }
 
 /** 本机服务自己的安装/启动状态，能力同步等待期间用它说明「在等什么」。 */
-export interface LocalServiceState {
+interface LocalServiceState {
   phase: string;
   message: string;
   progress: number;
@@ -75,7 +75,7 @@ interface DeploymentModeState {
   localService: LocalServiceState | null;
 }
 
-export interface ProjectCreationTargets {
+interface ProjectCreationTargets {
   cloud: boolean;
   local: boolean;
 }
@@ -231,7 +231,7 @@ function handleDesktopFrame(data: string) {
     const modelsReady = !!status.bridge?.models_ready;
     const capabilitySyncError = status.bridge?.error || null;
     const capabilitySyncRetrying = !!status.bridge?.retrying;
-    // Tauri's published protocol flattens the service; Electron nests it.
+    // The desktop shell publishes the service flat; the older UOS shell nested it.
     const service = status.service ?? status;
     const localService: LocalServiceState = {
       phase: service.phase || '',

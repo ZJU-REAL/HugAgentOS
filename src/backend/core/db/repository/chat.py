@@ -1,13 +1,7 @@
-"""Data access layer — chat repositories.
-
-Split out of the former monolithic ``core/db/repository.py``. The package
-``__init__`` re-exports every repository class, so ``from core.db.repository
-import XxxRepository`` keeps working unchanged.
-"""
+"""Data access layer — chat repositories."""
 from core.infra.time import utc_now
 
 import json
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa

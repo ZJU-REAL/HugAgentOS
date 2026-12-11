@@ -5,7 +5,6 @@ alternative prompt builders or tool routers.
 """
 
 from __future__ import annotations
-from core.llm import prompt_storage as prompt_storage_module
 from core.llm import prompt_versions as prompt_versions_module
 
 from collections import OrderedDict
@@ -16,13 +15,8 @@ from threading import Lock
 from time import monotonic
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.harness.execution_manifest import PromptManifestBuilder, stable_hash
-from prompts.prompt_config import PromptConfig
-from prompts.provider import (
-    FilesystemPromptProvider,
-    InlinePromptProvider,
-    hardcoded_minimal_system_prompt,
-)
+from core.harness.execution_manifest import stable_hash
+from prompts.provider import FilesystemPromptProvider
 
 # ── System prompt TTL cache ──────────────────────────────────────────────
 _PROMPT_CACHE_TTL = 300.0  # seconds
@@ -188,12 +182,6 @@ def invalidate_prompt_cache() -> None:
     with _prompt_cache_lock:
         _prompt_cache.clear()
 
-    # Also drop prompt_version_service cached payload
-    try:
-        prompt_storage_module.invalidate_cache()
-    except Exception:
-        pass
-
     # Re-populate the preloaded cache immediately so the next request is fast
     parts = _fetch_db_prompt_parts()
     with _db_parts_preloaded_lock:
@@ -214,7 +202,6 @@ _TOOLS_AND_SKILLS_NOTICE = (
     "处理请求时先匹配技能描述；没有匹配技能时，再直接调用最合适的 MCP 工具。"
 )
 
-from prompts.desktop_workspace import build_local_mode_guidance, build_environment_context, desktop_prompt_text
 
 
 def build_subagent_system_prompt(
@@ -371,16 +358,10 @@ def _prompt_cache_context_hash(ctx: Dict[str, Any]) -> str:
     return stable_hash(payload)
 
 
-# Project-mode section moved to prompts.project_section; re-export for compat
-from prompts.project_section import (  # noqa: E402
+from prompts.project_section import (  # noqa: E402 (project_section imports this module)
     PROJECT_MODE_PART_ID,
     PROJECT_MODE_DISPLAY_NAME,
     _PROJECT_MODE_DEFAULT_TEMPLATE,
-    _render_folder_scope_block,
-    _render_instructions_block,
-    _collapse_blanks,
-    _get_project_mode_template,
-    _build_project_section,
 )
 
 
@@ -405,27 +386,31 @@ def ensure_project_mode_part_seeded() -> None:
         if not active or not active.get("id"):
             log.warning("[prompt_seed] no active system version; skipped project_mode seed")
             return
-        parts = list(active.get("parts") or [])
-        if any((p.get("part_id") or "").strip() == PROJECT_MODE_PART_ID for p in parts):
-            return  # already present, idempotent return
-        max_order = max((int(p.get("sort_order") or 0) for p in parts), default=0)
-        parts.append(
-            {
-                "part_id": PROJECT_MODE_PART_ID,
-                "content": _PROJECT_MODE_DEFAULT_TEMPLATE,
-                "display_name": PROJECT_MODE_DISPLAY_NAME,
-                # Placed after all existing parts; stands alone as a "dynamic appendix section" in the UI list
-                "sort_order": max(max_order + 100, 9000),
-                "is_enabled": True,
-            }
+        added: List[bool] = []
+
+        def add_project_mode(parts: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+            if any((p.get("part_id") or "").strip() == PROJECT_MODE_PART_ID for p in parts):
+                return None  # already present, idempotent return
+            max_order = max((int(p.get("sort_order") or 0) for p in parts), default=0)
+            added.append(True)
+            return parts + [
+                {
+                    "part_id": PROJECT_MODE_PART_ID,
+                    "content": _PROJECT_MODE_DEFAULT_TEMPLATE,
+                    "display_name": PROJECT_MODE_DISPLAY_NAME,
+                    # Placed after all existing parts; stands alone as a "dynamic appendix section" in the UI list
+                    "sort_order": max(max_order + 100, 9000),
+                    "is_enabled": True,
+                }
+            ]
+
+        # Only this part is added to the latest copy, so an admin saving the version at the
+        # same moment keeps their edit.
+        prompt_versions_module.mutate_version_parts(
+            "system", active["id"], add_project_mode, updated_by="system_seed"
         )
-        prompt_versions_module.upsert_version(
-            "system",
-            active["id"],
-            name=active.get("name"),
-            description=active.get("description"),
-            parts=parts,
-        )
+        if not added:
+            return
         log.info(
             "[prompt_seed] seeded %s into active system version=%s",
             PROJECT_MODE_PART_ID,

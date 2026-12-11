@@ -4,7 +4,6 @@ from __future__ import annotations
 from core.infra.time import utc_now
 
 import uuid
-from datetime import datetime
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload

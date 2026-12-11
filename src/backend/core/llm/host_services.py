@@ -1,6 +1,6 @@
 """Compose model-owned services at the application host boundary."""
 from core.harness.registry.model_services import register_model_services
-from core.llm import prompt_kinds, prompt_versions, skill_selection
+from core.llm import prompt_kinds, prompt_versions
 
 
 def active_prompt_versions():
@@ -23,7 +23,6 @@ def register():
     from core.llm.prompt_rendering import render_active_prompt_part
     from core.llm.runtime.review_text_agent import run_text_agent
     register_model_services(
-        ranker=lambda **kwargs: skill_selection.select_skills_for_query(**kwargs),
         prompt_reader=active_prompt_versions,
         prompt_renderer=render_active_prompt_part,
         text_agent=run_text_agent,

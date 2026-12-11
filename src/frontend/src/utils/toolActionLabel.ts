@@ -95,7 +95,7 @@ export function toolIconKind(toolName: string): ToolIconKind {
 }
 
 /** 折叠行只认名字，不需要整个 ToolCall。 */
-export interface LabeledTool {
+interface LabeledTool {
   name: string;
   displayName?: string;
 }

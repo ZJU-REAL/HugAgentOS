@@ -3,19 +3,14 @@
 Registry-managed process servers use streamable HTTP in the dedicated MCP
 container or desktop launcher. Embedded desktop gateways are registered separately.
 
-Server IDs are also keys in ``configs/display_names.py`` and consumed by
-``configs/catalog_loader.py``; renaming requires updating those.
+Server IDs are also keys in ``core/config/display_names.py`` and consumed by
+``core/capabilities/catalog/loader.py``; renaming requires updating those.
 """
 
 from __future__ import annotations
 
 from typing import Dict
 
-from core.config.display_names import (  # noqa: F401
-    MCP_SERVER_DESCRIPTIONS,
-    MCP_SERVER_DISPLAY_NAMES,
-    TOOL_DISPLAY_NAMES,
-)
 from extensions.mcp_servers._ports import PORTS as _PORTS
 
 

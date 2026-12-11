@@ -12,7 +12,7 @@ export interface ResourceBinding {
   onResourceChange?:(id:string|undefined)=>void;
   backgroundResources?:(signal:AbortSignal)=>Promise<readonly string[]>;
 }
-export interface WorkspaceResource {
+interface WorkspaceResource {
   resource_id: string;
   status: string;
   expires_at: number;

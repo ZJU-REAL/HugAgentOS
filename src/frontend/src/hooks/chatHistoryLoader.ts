@@ -2,6 +2,7 @@ import { authFetch, chatTargetHeaders } from '../api';
 import { useAuthStore, useChatStore } from '../stores';
 import { markResolvedPlanPreviews, scanPlanSnapshots } from '../utils/planHistory';
 import { mergeHistoryPage } from '../utils/historyMerge';
+// 页大小与内存淘汰共用一个常量：淘汰留下的尾巴正好被首页整页覆盖。
 import { MESSAGE_PAGE_SIZE } from '../utils/chatMemoryEviction';
 import { applyContextStateResponse, captureContextState } from '../utils/contextStateResponse';
 import { shouldRestorePlanModeFromHistory } from '../utils/chatMode';
@@ -24,8 +25,6 @@ export const inflightMsgLoads = new Set<string>();
 // leave the chat stuck on the skeleton until the user switched away and back;
 // now we self-retry a few times with backoff (bumpSessionLoadEpoch re-fires
 // the lazy-load effect), then give up until the next manual visit.
-// 页大小与内存淘汰共用一个常量：淘汰留下的尾巴正好被首页整页覆盖。
-export { MESSAGE_PAGE_SIZE } from '../utils/chatMemoryEviction';
 
 export const msgLoadRetryCounts = new Map<string, number>();
 export const MSG_LOAD_MAX_RETRIES = 3;

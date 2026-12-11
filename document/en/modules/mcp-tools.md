@@ -21,7 +21,7 @@ must execute in separate rounds.
 ## Architecture
 
 ```
-                       ┌──────────────────── mcp container (docker/Dockerfile.mcp) ──┐
+                       ┌──────────────── mcp container (docker/Dockerfile, target mcp) ┐
                        │  extensions.mcp_servers._launcher (one child process per server)│
 ┌─────────┐  HTTP  ┌───┴────┐   :9100  retrieve_dataset_content (KB retrieval)│
 │ backend │───────▶│streama-│   :9101  reserved (retired NL2SQL MCP)          │
@@ -457,6 +457,6 @@ docker-compose up -d --build mcp
 | `src/backend/api/routes/v1/me_capabilities.py` | User self-service private MCP / skill API |
 | `src/backend/features/marketplace/api/mcp_marketplace.py` | User-facing MCP marketplace API |
 | `src/backend/features/marketplace/api/admin_mcp_marketplace.py` | Admin MCP marketplace and review API |
-| `docker/Dockerfile.mcp` | mcp container image (MCP runtime, plotting dependencies, and CJK fonts) |
+| `docker/Dockerfile` (target `mcp`) | mcp container image (MCP runtime, plotting dependencies, and CJK fonts) |
 
 Related docs: [Capability catalog](catalog.md) · [Agent skills](agent-skills.md) · [Knowledge base](knowledge-base.md) · [Editions & licensing](../editions/overview.md)

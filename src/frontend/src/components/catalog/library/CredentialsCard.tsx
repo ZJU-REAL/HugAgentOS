@@ -2,7 +2,7 @@ import { Button, Form, Input } from 'antd';
 import { t } from '../../../i18n';
 import { AskCard } from '../../ui';
 
-export interface CredentialField { key: string; label?: string; required?: boolean; placeholder?: string; help?: string }
+interface CredentialField { key: string; label?: string; required?: boolean; placeholder?: string; help?: string }
 
 interface CredentialsCardProps { title: string; fields: CredentialField[]; busy: boolean; okText?: string; onSubmit: (values: Record<string, string>) => void; onCancel: () => void }
 

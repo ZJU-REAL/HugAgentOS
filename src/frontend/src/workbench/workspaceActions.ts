@@ -1,4 +1,4 @@
-export interface WorkspaceActions {
+interface WorkspaceActions {
  compose:(text:string,signal:AbortSignal)=>Promise<void>|void;
  navigate:(applicationKey:string,path:string,signal:AbortSignal)=>Promise<void>|void;
 }

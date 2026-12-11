@@ -1,9 +1,6 @@
-import type { PanelKey } from '../types';
 import { t } from '../i18n';
 import { EDITION_TOOL_NAME_OVERRIDES } from '../toolEdition';
 import { API_BASE } from './apiBase';
-
-export type CatalogKind = Exclude<PanelKey, 'chat' | 'docs' | 'app_center' | 'share_records' | 'settings'>;
 
 /** Icons for host-owned tools (under /icons/).
  *  A plugin tool's icon comes from its ``tool_meta`` contribution; see
@@ -40,11 +37,7 @@ export const TOOL_NAME_OVERRIDES: Record<string, string> = {
   ...EDITION_TOOL_NAME_OVERRIDES,
 };
 
-export function isCatalogKind(kind: PanelKey): kind is CatalogKind {
-  return kind === 'skills' || kind === 'agents' || kind === 'mcp' || kind === 'kb';
-}
-
-/** The skill marketplace's fixed 8 categories (the only selectable set). See the backend constant of the same name in core/services/marketplace_service.py. */
+/** The skill marketplace's fixed 8 categories (the only selectable set). See the backend constant of the same name in features/marketplace/skills_state.py. */
 export const MARKETPLACE_CATEGORIES = [
   '写作助手', '文档处理', '数据分析', '政策产业',
   '营销创意', '法务合规', '办公效率', '研发效率',
@@ -57,7 +50,7 @@ export const AGENT_DESCRIPTION_MAX_LENGTH = 200;
 export const DEFAULT_AGENT_MAX_ITERS = 50;
 export const AGENT_MAX_ITERS_LIMIT = 100;
 
-/** The sub-agent marketplace's fixed 9 categories. See the backend constant of the same name in core/services/agent_market_categories.py. */
+/** The sub-agent marketplace's fixed 9 categories. See the backend constant of the same name in features/marketplace/agent_categories.py. */
 export const AGENT_MARKETPLACE_CATEGORIES = [
   '通用助手', '职场办公', '商业分析', '数据分析', '研发编程',
   '翻译写作', '创意设计', '政策法务', '教育科研',
@@ -73,7 +66,7 @@ export const ROOT_FOLDER_SENTINEL = '__root__';
 
 
 /** API base URL (e.g. '/api') */
-export const getApiBase = (): string => API_BASE;
+const getApiBase = (): string => API_BASE;
 
 /** Build a direct download URL for an artifact file. */
 export const buildFileUrl = (fileId: string): string =>

@@ -121,7 +121,6 @@ def channel_conversations(svc=Depends(service)):
 
 @router.get("/monitor")
 async def monitor(svc=Depends(service)):
-    import asyncio
     from personal_agent.workspace.file_memory import status as memory_status
     from personal_agent.conversation.message_routing import pending
     from personal_agent.delivery.outputs import listing

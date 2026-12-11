@@ -14,9 +14,9 @@
  * 注意：插件带来的技能/工具**不出现在** /v1/catalog（插件是整体绑定的单元），
  * 所以装卸插件对 catalog 响应毫无影响，只有插件 store 会变。
  */
-export type RefreshTarget = 'catalog' | 'agents' | 'plugins';
+type RefreshTarget = 'catalog' | 'agents' | 'plugins';
 
-export const MUTATING_TOOL_REFRESH: Record<string, RefreshTarget> = {
+const MUTATING_TOOL_REFRESH: Record<string, RefreshTarget> = {
   // skill-manager → 用户的私有技能
   install_skill: 'catalog',
   update_skill: 'catalog',

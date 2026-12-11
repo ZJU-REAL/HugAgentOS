@@ -7,7 +7,7 @@ DELETE_IDLE_DAYS, it is deleted; the run's snapshot and the deletion's version k
 so the owner can bring it back from the memory panel. Using or citing an archived page makes
 it active again. The run's rollback undoes all of it with the rest of the run.
 """
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from personal_agent.memory import layout, page, store, usage
 from personal_agent.memory.models import PersonalMemoryUsage

@@ -33,7 +33,6 @@ from core.llm.factory import create_agent_executor
 from core.llm.mcp.manager import close_clients
 from core.llm.runtime.streaming import StreamingAgent
 from core.runs.runtime import is_run_cancelled
-from core.harness import log_writer as log_writer
 from core.chat.plans import PlanService
 from sqlalchemy.orm import Session
 
@@ -740,7 +739,6 @@ async def astream_execute_plan(
         }
     )
     _plan_tool_count = 0
-    _plan_skill_count_start = 0  # best-effort (we don't track skills here explicitly)
 
     # Prepare chat history once (trimmed to context budget) for all steps
     prepared_history = await _prepare_history(session_messages or [], model_name)

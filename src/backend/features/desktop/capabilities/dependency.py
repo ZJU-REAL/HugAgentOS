@@ -102,6 +102,10 @@ class Context:
     installations: Optional[dict] = None
     collect_hashes: bool = True
     pinned_hashes: Optional[dict] = None
+    # Installations the user selected for this turn: like the web catalog, an
+    # explicit selection may use a ready skill whose default switch is off.
+    # Only the selected root is exempt; its dependencies must still be enabled.
+    explicit_install_ids: frozenset = frozenset()
 
 
 class Inspector:
@@ -314,7 +318,16 @@ class Inspector:
                 and inst is None
                 and comp.profile != BUILTIN_PROFILE
             )
-            or (inst is not None and not (inst.ready and inst.enabled))
+            or (
+                inst is not None
+                and not (
+                    inst.ready
+                    and (
+                        inst.enabled
+                        or (not chain and inst.install_id in self.context.explicit_install_ids)
+                    )
+                )
+            )
         ):
             self.issue("component_not_ready", path, required)
             return

@@ -16,7 +16,7 @@ export type ReadyKind = 'local' | 'capabilities';
 export type ReadySignals = Record<ReadyKind, boolean>;
 type Handler = () => unknown;
 
-export interface LocalReadyHubOptions {
+interface LocalReadyHubOptions {
   read: () => ReadySignals;
   delayMs?: number;
   maxWaitMs?: number;
@@ -25,7 +25,7 @@ export interface LocalReadyHubOptions {
   clearTimer?: (handle: unknown) => void;
 }
 
-export interface LocalReadyHub {
+interface LocalReadyHub {
   /** Register a refresh for one or more kinds. Returns the unsubscribe function. */
   on: (kinds: ReadyKind | ReadyKind[], handler: Handler) => () => void;
   /** Feed the current signals; call on every source-state change. */

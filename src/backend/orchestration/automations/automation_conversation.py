@@ -13,7 +13,6 @@ from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
 from core.db import engine as db_engine
 from core.db.models import ChatMessage, ChatRun
 from features.automation.models import ScheduledTaskRun
-from features.automation.runs import owned_run_guard
 from core.models import selection as user_model_selection
 from features.automation.capabilities import TaskCapabilities
 from features.automation.execution import task_execution_context

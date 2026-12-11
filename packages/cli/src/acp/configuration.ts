@@ -11,7 +11,7 @@ export const modes: SessionModeState['availableModes'] = [
   { id: 'auto', name: 'Auto', description: 'Use the engine automatic permission policy' },
   { id: 'full', name: 'Full access', description: 'Allow tools without confirmation; commands run without OS confinement' },
 ];
-export const modelId = (m: NonNullable<SendOptions['model']>) => m.providerId + ':' + m.modelName;
+const modelId = (m: NonNullable<SendOptions['model']>) => m.providerId + ':' + m.modelName;
 export function configOptions(s: Configuration): SessionConfigOption[] {
   const options: SessionConfigOption[] = [{ id: 'mode', name: 'Permissions', category: 'mode', type: 'select',
     currentValue: s.mode, options: modes.map(m => ({ value: m.id, name: m.name, description: m.description })) }];

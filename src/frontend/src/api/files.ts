@@ -1,6 +1,6 @@
 import { createApiResponseError, readErrorMessage } from '../utils/apiError';
 import type { ResourceItem, PersonalFolderNode } from '../types';
-import { type AddArtifactToKBResult, apiRequest, authFetch, chatUploadTarget, getApiUrl, LOCAL_TARGET_HEADER, throwIfSessionExpired, unwrapData } from './core';
+import { apiRequest, authFetch, chatUploadTarget, getApiUrl, LOCAL_TARGET_HEADER, throwIfSessionExpired, unwrapData } from './core';
 
 // ── File upload API ─────────────────────────────────────────────
 
@@ -107,17 +107,6 @@ export async function getFavoriteChats(params?: {
 
 export async function deleteArtifact(id: string): Promise<void> {
   await apiRequest(`/v1/artifacts/${id}`, { method: 'DELETE' });
-}
-
-export async function addArtifactToKnowledgeBase(
-  artifactId: string,
-  kbId: string,
-): Promise<AddArtifactToKBResult> {
-  const wrapped = await apiRequest<unknown>(`/v1/artifacts/${encodeURIComponent(artifactId)}/knowledge-base`, {
-    method: 'POST',
-    body: JSON.stringify({ kb_id: kbId }),
-  });
-  return unwrapData<AddArtifactToKBResult>(wrapped);
 }
 
 // ── Personal folders (MySpace) API ───────────────────────────────

@@ -75,7 +75,6 @@ export interface PageConfig {
 /** Shell modules the sidebar can place. Applications and plugins never join this set. */
 export const MODULE_KEYS = ['my_space', 'automation', 'ability_center', 'projects', 'sites', 'app_center', 'lab'] as const;
 export type ModuleKey = typeof MODULE_KEYS[number];
-export const SIDEBAR_LAYOUT_KEYS: readonly SidebarLayout[] = ['modern', 'classic'];
 /** `sidebar_items`: primary navigation in this order. `more_items`: the 「更多」 menu in this order. Absent = hidden. */
 export interface LayoutNavigation { sidebar_items: ModuleKey[]; more_items: ModuleKey[] }
 export const DEFAULT_LAYOUT_NAVIGATION: Readonly<LayoutNavigation> = {
@@ -90,8 +89,8 @@ export const defaultLayoutNavigation = (): LayoutNavigation => ({
 // Legacy single-layout placement. The workbench layout policy still mirrors these two arrays, but the
 // sidebars no longer read them: each layout reads `navigation.layouts.<layout>` (DEFAULT_LAYOUT_NAVIGATION
 // when unset), which administrators arrange per layout in /config →「页面配置」→「侧边栏布局」.
-export const DEFAULT_SIDEBAR_ITEMS = ['ability_center', 'automation', 'sites', 'my_space'];
-export const DEFAULT_MENU_ITEMS = ['settings', 'app_center', 'projects', 'lab'];
+const DEFAULT_SIDEBAR_ITEMS = ['ability_center', 'automation', 'sites', 'my_space'];
+const DEFAULT_MENU_ITEMS = ['settings', 'app_center', 'projects', 'lab'];
 
 export const DEFAULT_PAGE_CONFIG: PageConfig = {
   branding: {

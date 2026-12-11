@@ -283,7 +283,7 @@ platform governance span the complete stack.
 | Agent runtime | AgentScope 2.0, ReAct, Model Context Protocol |
 | Backend | Python, FastAPI, SQLAlchemy, Alembic |
 | Frontend | React 19, TypeScript, Vite, Zustand, Ant Design |
-| Desktop | Tauri 2, private CPython 3.11 runtime |
+| Desktop | Electron, private CPython 3.11 runtime |
 | Data and state | SQLite or PostgreSQL 15, in-process state or Redis 7, local or S3-compatible storage |
 | Sandbox | OpenSandbox, local subprocess |
 | Optional memory | Milvus 2.4, Neo4j 5 Community, mem0 |

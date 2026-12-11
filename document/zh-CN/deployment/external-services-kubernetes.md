@@ -18,7 +18,7 @@ secrets.json 中 PostgreSQL 和 Redis 按管理员交回的字段分别填写：
 
 ## 平台必须实际通过的条件
 
-需要 Kubernetes 1.29+、OpenSandbox CRD/namespace 管理权限、有效的 NetworkPolicy、受控 helper 的 privileged/FUSE/Bidirectional mountPropagation。平台禁止特权时设 `HUGAGENT_SPACE_MOUNT_MODE=sync`（deploy 渲染器 `space_transport: "sync"`）：不挂载，backend 在命令前后经沙箱 HTTP 文件接口增量同步空间文件，不需要 privileged/FUSE，一致性降为命令边界一致，见 `internal design docs`。运行代码的主容器保持非特权，MinIO 凭据只进入 helper。没有持久卷并不等于不需要这些挂载权限；若平台只有普通 Pod 权限且禁止 helper 能力，就无法满足真实挂载要求。
+需要 Kubernetes 1.29+、OpenSandbox CRD/namespace 管理权限、有效的 NetworkPolicy、受控 helper 的 privileged/FUSE/Bidirectional mountPropagation。平台禁止特权时设 `HUGAGENT_SPACE_MOUNT_MODE=sync`（deploy 渲染器 `space_transport: "sync"`）：不挂载，backend 在命令前后经沙箱 HTTP 文件接口增量同步空间文件，不需要 privileged/FUSE，一致性降为命令边界一致。运行代码的主容器保持非特权，MinIO 凭据只进入 helper。没有持久卷并不等于不需要这些挂载权限；若平台只有普通 Pod 权限且禁止 helper 能力，就无法满足真实挂载要求。
 
 先运行 external preflight，真实检查 PG/Redis/MinIO、FUSE 读写/只读/凭据隔离、会话 NetworkPolicy，再执行迁移和应用上线。生产平台内网目前不可访问，权限未确认；本地验证不能代替目标平台预检。
 

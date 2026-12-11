@@ -1,6 +1,7 @@
 import React from 'react';
 import { GlobalOutlined, SearchOutlined } from '@ant-design/icons';
-import { coerceOutput, preview } from './utils';
+import { preview } from './utils';
+import { coerceToolOutput } from '../../../utils/mcpResult';
 import { staggerStyle } from '../../../utils/motionTokens';
 import { t } from '../../../i18n';
 
@@ -14,7 +15,7 @@ interface SearchItem {
 }
 
 function parseSearchResult(out: unknown): { query: string; results: SearchItem[] } {
-  const raw = coerceOutput(out) as Record<string, unknown> | undefined;
+  const raw = coerceToolOutput(out) as Record<string, unknown> | undefined;
   const sr = (raw && typeof raw === 'object' && 'result' in raw ? (raw as Record<string, unknown>).result : raw) as
     | Record<string, unknown> | undefined;
   const rawResults = sr && Array.isArray(sr.results) ? sr.results : [];

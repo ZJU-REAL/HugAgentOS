@@ -5,7 +5,7 @@
  */
 import { str } from './format.js';
 
-export interface ConfirmOption { id: string; title: string; brief?: string }
+interface ConfirmOption { id: string; title: string; brief?: string }
 
 /** A `file_confirm` (or `design_pick`) waiting for the user. */
 export interface ConfirmRequest {
@@ -19,7 +19,7 @@ export interface ConfirmRequest {
   pickOnly: boolean;
 }
 
-export interface QuestionOption { id: string; label: string; description?: string; recommended: boolean }
+interface QuestionOption { id: string; label: string; description?: string; recommended: boolean }
 
 export interface Question {
   id: string;

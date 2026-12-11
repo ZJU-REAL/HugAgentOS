@@ -1,14 +1,6 @@
 import { apiRequest } from '../api';
 import { desktopMenuActionUrl } from '../desktop/desktopBridge';
-import { t } from '../i18n';
 export type SidebarLayout = 'classic' | 'modern';
-
-/** Name and one-line description of each layout, shared by Settings and the Config editor. */
-export function sidebarLayoutText(layout: SidebarLayout): { label: string; description: string } {
-  return layout === 'classic'
-    ? { label: t('经典模式'), description: t('文字导航、项目与历史对话集中在同一侧栏') }
-    : { label: t('现代模式'), description: t('图标导航与模块侧栏分开显示') };
-}
 
 // The last layout the server returned for each user, so the shell can paint without waiting
 // one more round trip for preferences (see sidebarLayoutStore).

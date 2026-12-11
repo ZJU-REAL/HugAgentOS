@@ -5,7 +5,7 @@ import { CapabilityIcon } from './CapabilityIcon';
 
 const MAX_UPLOAD_BYTES = 80 * 1024; // 转成 data-URI 后约 107KB，后端上限 200KB
 
-export interface IconChoice { value: string; label: string }
+interface IconChoice { value: string; label: string }
 
 interface IconPickerProps { value?: string; name?: string; groups: Array<{ label: string; choices: IconChoice[] }>; onChange?: (icon: string) => void }
 

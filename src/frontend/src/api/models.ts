@@ -71,13 +71,8 @@ export interface ChatModeDetail extends ChatModeOption {
   prompt_text: string | null;
 }
 
-/** 当前用户可用的模式：启用的官方模式 + 本人私有模式。 */
-export async function listChatModes(): Promise<ChatModeOption[]> {
-  return (await getChatModeMenu()).modes;
-}
-
 /** 模式菜单 + 本人的模式策略：新对话的默认模式、能否切换（不能时服务端也会锁定）。 */
-export interface ChatModeMenu {
+interface ChatModeMenu {
   modes: ChatModeOption[];
   defaultSlug: string;
   canSwitch: boolean;

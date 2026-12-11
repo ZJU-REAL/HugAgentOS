@@ -1,11 +1,10 @@
 """GCE Harness — governed co-evolution control system.
 
-This package holds the *shared* contract for the evolution loop: what an
-Episode is, what an asset version is, what a candidate change looks like.  The
-parts that propose, evaluate and release candidates are enterprise-edition
-concerns and live under ``edition_ee/evolution``; what stays here is the
-protocol plus no-op hooks, so the community edition can still record local
-evidence without carrying the control plane.
+This package holds the evolution loop: the shared contract (what an Episode is,
+what an asset version is, what a candidate change looks like), evidence
+capture, cycle generators and settlement. The administrator control plane that
+reviews and releases candidates is enterprise-only
+(``edition_ee/routes/admin_evolution.py``).
 
 Reading order:
 - ``contract.py``   — types shared by every layer (AssetRef, AssetBundle, ...)

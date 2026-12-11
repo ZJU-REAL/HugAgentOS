@@ -42,7 +42,7 @@ class ResolvedModelConfig:
     max_tokens: Optional[int] = None
     context_length: int = 0  # 0 = not configured; the caller falls back to a default
     timeout: int = 600
-    provider: str = "openai_compatible"  # vendor/protocol, see core/llm/providers/registry.py
+    provider: str = "openai_compatible"  # vendor/protocol, see core/models/providers/registry.py
     # Identity of the row this came from. ``provider`` is the vendor/protocol and
     # repeats across rows; failover tracks health per configured endpoint.
     provider_id: str = ""

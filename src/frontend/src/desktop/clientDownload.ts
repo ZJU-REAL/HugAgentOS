@@ -1,4 +1,4 @@
-export type ClientDownloadTarget =
+type ClientDownloadTarget =
   | 'darwin-aarch64' | 'darwin-x86_64'
   | 'windows-x86_64' | 'windows-aarch64'
   | 'linux-x86_64' | 'linux-aarch64';

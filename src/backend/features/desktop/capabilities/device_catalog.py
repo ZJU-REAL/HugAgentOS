@@ -274,7 +274,12 @@ def toggle_projected_agent(agent_id: str, data: Dict[str, Any]) -> Optional[Dict
     return _agent_entry(inst, _account_definitions().get(agent_id))
 
 
-from features.desktop.capabilities.device_plugin_catalog import plugin_entries, plugin_detail, plugin_ui_contributions, _projected_plugin
+from features.desktop.capabilities.device_plugin_catalog import (
+    plugin_entries,
+    plugin_detail,
+    plugin_ui_contributions,
+    _projected_plugin,
+)
 
 
 # ── 启停 ──────────────────────────────────────────────────────────────

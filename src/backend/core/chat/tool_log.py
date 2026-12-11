@@ -259,7 +259,7 @@ def upsert_tool_call(tool_calls_log: list, tc: dict) -> None:
     per response hands out ``call_0`` again next round — merging into the closed
     entry would have filed the second call's arguments and result on top of the
     first one's, losing a whole call. Ids are made unique within a response one
-    layer up, in ``core/llm/tool_call_identity.py``; across responses the log is
+    layer up, in ``core/models/tool_call_identity.py``; across responses the log is
     where it has to hold.
     """
     tid = tc.get("tool_id")

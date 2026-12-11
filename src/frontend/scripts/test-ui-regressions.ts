@@ -17,10 +17,10 @@ function readStylesheet(file: string, ancestors = new Set<string>()): string {
 
 import { hasActiveSelectionIn, nextFollowState, SCROLL_RESUME_THRESHOLD, type FollowScrollState } from '../src/utils/scroll';
 import { morphChildren } from '../src/utils/domPatch';
-import { pickSiteEditChat } from '../src/utils/history';
+import { firstOrdinaryChatId, pickSiteEditChat } from '../src/utils/history';
 import { resolveSiteModeActive } from '../src/utils/chatMode';
 import { markResolvedPlanPreviews } from '../src/utils/planHistory';
-import type { ChatItem, ChatMessage } from '../src/types';
+import type { ChatItem, ChatMessage, ChatStore } from '../src/types';
 
 // ── 流式输出中往上滚，界面不许被强制拉回底部 ──
 {
@@ -368,4 +368,21 @@ console.log('ui regression checks OK');
   assert.equal(cards[0].status, 'interrupted');
   assert.equal(cards[0].subSteps?.[0].status, 'interrupted');
   assert.equal(cards[0].subSteps?.[1].status, 'success');
+}
+
+// 删除当前会话后不能落到定时任务会话上：它的地址在「定时任务」下面，会把用户带离对话页。
+{
+  const chat = (id: string, extra: Record<string, unknown> = {}) => ({ id, title: id, createdAt: 0, updatedAt: 0, messages: [], ...extra });
+  const store = {
+    order: ['task-run', 'task-owned', 'ordinary', 'older'],
+    chats: {
+      'task-run': chat('task-run', { automationRun: true }),
+      'task-owned': chat('task-owned', { automationTaskId: 't1' }),
+      ordinary: chat('ordinary'),
+      older: chat('older'),
+    },
+  } as unknown as ChatStore;
+  assert.equal(firstOrdinaryChatId(store), 'ordinary');
+  assert.equal(firstOrdinaryChatId(store, 'ordinary'), 'older');
+  assert.equal(firstOrdinaryChatId({ ...store, order: ['task-run'] }), undefined);
 }

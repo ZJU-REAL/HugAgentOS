@@ -1,15 +1,10 @@
-"""Runtime context assembly for chat workflow.
-
-Extracted from ``api/routes/chat.py`` — centralises the logic for
-building the dict that ``routing/workflow.py`` consumes.
-"""
+"""Runtime context assembly for a chat turn: builds the context dict the agent runtime consumes."""
 
 from __future__ import annotations
 from core.harness.registry import execution_catalog as bridge_gateway
 from core.infra.time import utc_now
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
@@ -260,7 +255,7 @@ def _extract_message_file_ids(msg) -> List[str]:
     assistant messages carry AI-generated file refs in
     ``extra_data["artifacts"]``. Both are flat lists of ``{file_id, ...}``
     dicts. Inbound channel messages mirror their attachments into
-    ``attachments`` too (see ``core/channels/inbound.py``), so the same
+    ``attachments`` too (see ``integrations/channels/inbound.py``), so the same
     cross-turn scan covers web and channel uploads uniformly.
     """
     extra = msg.extra_data or {}

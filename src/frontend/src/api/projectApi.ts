@@ -1,6 +1,6 @@
 import { apiRequest, projectTargetHeaders, unwrapData, type ApiKeyItem } from '../api';
 
-export interface ProjectApiKey extends ApiKeyItem { project_id: string }
+interface ProjectApiKey extends ApiKeyItem { project_id: string }
 const base = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/api-keys`;
 const options = (projectId: string, signal?: AbortSignal) => ({
   headers: projectTargetHeaders(projectId), signal,

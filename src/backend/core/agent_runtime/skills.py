@@ -42,7 +42,57 @@ def _explicit_skill_ids_from_context(context: Dict[str, Any]) -> List[str]:
     return [item for item in skill_ids if not (item in seen or seen.add(item))]
 
 
-def _build_skill_injection(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _skill_load_entries(
+    skill_ids: List[str], loaders: List[Any]
+) -> _typing.Tuple[List[str], List[str]]:
+    """Return SKILL.md load lines and the ids no loader could provide.
+
+    Loaders are tried in order, each listed only while some id is still
+    unresolved. The global loader comes first, so a skill it already lists
+    keeps its published path; a desktop run's frozen loader then fills in what
+    the catalog cannot list (cloud skills fetched during agent assembly, or a
+    switched-off skill selected for this turn).
+    """
+    from core.capabilities.skills.config import model_facing_skill_dir
+
+    dirs: Dict[str, str] = {}
+    for loader in loaders:
+        pending = [sid for sid in skill_ids if sid not in dirs]
+        if not pending:
+            break
+        try:
+            known = loader.load_all_metadata() or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.error("[skill_inject] failed to list skills: %s", exc)
+            continue
+        for sid in pending:
+            if sid not in known:
+                continue
+            try:
+                # Materialize once; each deployment publishes its own usable path.
+                skill_dir = loader.get_skill_dir(sid)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[skill_inject] skill_id=%s has no usable dir: %s", sid, exc)
+                continue
+            if skill_dir:
+                dirs[sid] = skill_dir
+    entries: List[str] = []
+    missing: List[str] = []
+    for sid in skill_ids:
+        if sid not in dirs:
+            logger.warning("[skill_inject] skill_id=%s not found", sid)
+            missing.append(sid)
+            continue
+        sandbox_dir = model_facing_skill_dir(sid, dirs[sid])
+        entries.append(f'- 「{sid}」：view_text_file(file_path="{sandbox_dir}/SKILL.md")')
+    return entries, missing
+
+
+def _build_skill_injection(
+    context: Dict[str, Any],
+    *,
+    loaders: Optional[List[Any]] = None,
+) -> Optional[Dict[str, Any]]:
     """Build an explicit-invocation hint message (skill load instructions + MCP tool activation notice).
 
     Trigger sources:
@@ -73,31 +123,26 @@ def _build_skill_injection(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
 
     sections: _typing.List[str] = []
+    missing: _typing.List[str] = []
 
     # ── Skills: load instructions ──
     if skill_ids:
         try:
-            from core.capabilities.skills.loader_factory import get_skill_loader
+            if loaders is None:
+                from core.capabilities.skills.loader_factory import get_skill_loader
 
-            loader = get_skill_loader()
-            metadata_all = loader.load_all_metadata()
-            entries: _typing.List[str] = []
-            for sid in skill_ids:
-                meta = metadata_all.get(sid)
-                if not meta:
-                    logger.warning("[skill_inject] skill_id=%s not found", sid)
-                    continue
-                # Materialize once; each deployment publishes its own usable path.
-                skill_dir = loader.get_skill_dir(sid)
-                if not skill_dir:
-                    logger.warning("[skill_inject] skill_id=%s has no skill dir", sid)
-                    continue
-                from core.capabilities.skills.config import model_facing_skill_dir
-
-                sandbox_dir = model_facing_skill_dir(sid, skill_dir)
-                entries.append(f'- 「{sid}」：view_text_file(file_path="{sandbox_dir}/SKILL.md")')
+                loaders = [get_skill_loader()]
+            entries, missing = _skill_load_entries(skill_ids, loaders)
             if entries:
                 sections.append("技能（使用技能时先读取对应说明文件）：\n" + "\n".join(entries))
+            if skill_id in missing:
+                # Without this the model sees only the user's words ("这个技能呢")
+                # and cannot tell which skill the chip referred to.
+                sections.append(
+                    f"技能「{skill_name or skill_id}」（{skill_id}）：本轮无法加载"
+                    "（可能未启用、尚未准备完成或已被移除）。请直接告诉用户该技能当前不可用，"
+                    "建议到能力中心检查后重试；不要让用户重新说明是哪个技能，也不要换用其他技能冒充。"
+                )
         except Exception as e:  # noqa: BLE001
             logger.error("[skill_inject] failed to load skills %s: %s", skill_ids, e)
 
@@ -144,6 +189,8 @@ def _build_skill_injection(context: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         header = f"用户已显式调用插件「{plugin_name}」，请优先按需采用以下能力："
     elif connector_name:
         header = f"用户已显式选择连接器「{connector_name}」，请优先采用其能力："
+    elif skill_id and skill_id in missing:
+        header = f"用户已显式选择技能「{skill_name or skill_id}」："
     elif skill_id:
         header = (
             f"用户已显式调用技能「{skill_name or skill_id}」，"

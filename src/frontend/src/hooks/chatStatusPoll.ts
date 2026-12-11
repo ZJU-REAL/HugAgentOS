@@ -4,6 +4,8 @@
  * and which model questions are still waiting. Hidden pages make no requests; returning
  * to the page (visibilitychange or window focus) checks once right away.
  */
+import { pageVisible } from '../utils/pageVisibility';
+
 export const CHAT_STATUS_POLL_MS = 30_000;
 /** Switching back fires visibilitychange and focus together: count them as one return. */
 const RETURN_DEDUPE_MS = 2_000;
@@ -14,10 +16,6 @@ const tasks = new Set<Task>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let lastRun = 0;
 let listening = false;
-
-function pageVisible(): boolean {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
-}
 
 function runAll(): void {
   lastRun = Date.now();

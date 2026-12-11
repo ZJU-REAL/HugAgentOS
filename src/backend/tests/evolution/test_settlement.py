@@ -103,9 +103,3 @@ def test_pending_payload_carries_only_what_the_client_must_watch():
     # No mechanism list: the client renders nothing until settlement lands, so
     # there is nothing to pre-announce.
     assert "expected" not in payload
-
-
-def test_failed_summary_is_terminal_not_a_spinner():
-    summary = S.failed_summary(message_id="m1", error="boom")
-    assert summary.state == S.SETTLE_FAILED
-    assert summary.error == "boom"

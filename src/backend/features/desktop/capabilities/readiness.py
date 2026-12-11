@@ -235,7 +235,9 @@ class _SelectionInspector(_BindingInspector):
         super().external(entry, chain, required)
 
 
-def eligible_skill_candidates(candidates, user_id, *, preferences=None, requested=None):
+def eligible_skill_candidates(
+    candidates, user_id, *, preferences=None, requested=None, explicit_install_ids=frozenset()
+):
     """Use pure source decisions, never re-enter the public resolver or mutate state.
 
     First exclude roots with intrinsic platform/runtime failures. Then evaluate
@@ -258,7 +260,12 @@ def eligible_skill_candidates(candidates, user_id, *, preferences=None, requeste
         if not candidate.usable or candidate.path is None:
             return candidate
         inspector = _SelectionInspector(
-            Context(user_id=user_id, bindings=_choice_bindings(choices), collect_hashes=False),
+            Context(
+                user_id=user_id,
+                bindings=_choice_bindings(choices),
+                collect_hashes=False,
+                explicit_install_ids=explicit_install_ids,
+            ),
             root_candidate=candidate,
             intrinsic=intrinsic,
             installations=installations,

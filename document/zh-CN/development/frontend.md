@@ -122,7 +122,7 @@ const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenan
 
 仓内现成范例：
 
-- `components/settings/SettingsModal.tsx`——`multi_tenancy=false` 时把「团队」分区从设置导航里整段过滤；
+- `components/settings/sections.tsx`——`multi_tenancy=false` 时把「团队」分区从设置导航里整段过滤；
 - `components/myspace/MySpacePanel.tsx`——隐藏团队文件夹页签并回退个人空间。
 
 注意事项：
@@ -157,7 +157,7 @@ const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenan
 | 错误 / 402 识别 | `src/frontend/src/utils/apiError.ts` |
 | 管理台请求 | `src/frontend/src/utils/adminApi.ts` |
 | edition 门控 store | `src/frontend/src/stores/editionStore.ts` |
-| 门控用法范例 | `src/frontend/src/components/settings/SettingsModal.tsx`、`src/frontend/src/components/myspace/MySpacePanel.tsx` |
+| 门控用法范例 | `src/frontend/src/components/settings/sections.tsx`、`src/frontend/src/components/myspace/MySpacePanel.tsx` |
 | CSS 变量 | `src/frontend/src/styles/variables.css` |
 | 入口（CE 差异点） | `src/frontend/src/main.tsx`、`ce/overlay/src/frontend/src/main.tsx` |
 

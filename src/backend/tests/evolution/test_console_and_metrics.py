@@ -88,25 +88,6 @@ def test_recent_cycles_omits_empty_periods_rather_than_padding(db):
     assert len(cycles) == 1
 
 
-def test_no_delta_line_without_two_consecutive_cycles(db):
-    for i in range(6):
-        _episode(db, index=i, days_ago=1)
-    db.commit()
-    # A single cycle cannot show a change; inventing a previous value to compare
-    # against would fabricate a trend.
-    assert M.current_cycle_delta(db) is None
-
-
-def test_delta_appears_once_two_cycles_have_data(db):
-    for i in range(6):
-        _episode(db, index=i, days_ago=1)
-    for i in range(6):
-        _episode(db, index=i, days_ago=9)
-    db.commit()
-    delta = M.current_cycle_delta(db)
-    assert delta is not None and delta["from"] == 1 and delta["to"] == 0
-
-
 def test_skill_reuse_uses_both_selected_and_rejected(db):
     for i in range(6):
         episode = _episode(db, index=i, days_ago=1)

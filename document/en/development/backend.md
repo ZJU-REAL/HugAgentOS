@@ -82,8 +82,8 @@ Note: the main-repo alembic chain is the EE chain; the CE derived tree uses its 
 ```
 api/routes/v1/*.py    route layer: validation, dependency injection, ORM→dict mapping, envelope wrapping
 core/services/*.py    service layer: business logic, permission checks
-core/db/repository.py repository layer: CRUD, soft-delete filtering (deleted_at IS NULL)
-core/db/models.py     ORM models
+core/db/repository/   repository layer: CRUD, soft-delete filtering (deleted_at IS NULL)
+core/db/models/       ORM models
 ```
 
 **No cross-layer calls** (a route reaching directly into ORM queries is a violation). A Service takes a `Session` in its constructor and creates its Repository internally.

@@ -9,7 +9,7 @@ System prompts in HugAgentOS are not hardcoded strings — they form a **DB-firs
 `build_system_prompt(config, ctx)` is the single entry point for the main agent's system prompt, called by `core/llm/factory/build.py` on every agent build. Resolution priority:
 
 ```
-1. Active pool version       the active kind="system" version inside ContentBlock(id="prompt_versions")
+1. Active pool version       the kind="system" version that prompt_pool_active points to (a prompt_pool_versions row)
    (rows in the AdminPromptPart table may override individual parts by part_id,
     for backward compatibility with the older admin UI)
 2. Filesystem parts          prompts/prompt_text/default/system/*.system.md
@@ -34,11 +34,11 @@ After the base prompt, runtime appends dynamic sections per context: the tools &
 
 ### Caching
 
-Prompt assembly uses the following caches; every pool read checks the database revision:
+Prompt assembly uses the following caches; pool reads go straight to the database:
 
 | Cache | TTL | Notes |
 |---|---|---|
-| Version pool `_payload_cache` | DB revision checked on every read | Queries `content_blocks.updated_at` first and reloads the payload on change. Saves by another worker are visible on the next read without repeated browser refreshes or inter-process notifications. Callers receive independent copies |
+| Version pool reads | Not cached | Reads the `prompt_pool_*` rows directly; there is no in-process payload cache. Saves by another worker are visible on the next read without repeated browser refreshes or inter-process notifications. Callers receive independent copies |
 | Template cache `_prompt_cache` | 300 s | key includes provider, parts, DB/active versions and a SHA-256 canonical hash of the **complete** dynamic context (all project instructions, the complete files manifest, tool definitions, MCP/KB sets and future template variables). The key stores the hash, never a truncated/plaintext project value. `{now}` remains a day-granularity placeholder so stable prefixes keep provider-cache hits |
 | DB parts preload `_db_parts_preloaded` | preloaded at startup via `warmup_prompt_cache()`, reloaded after writes | first request never queries the DB |
 | DB version `_db_version_cache` | 30 s | `MAX(admin_prompt_parts.updated_at)` as a cache-busting version string |
@@ -65,9 +65,26 @@ Immediately before every model call, `core/llm/context/ir.py` converts the compl
 
 `core/llm/context/adapter.py::AgentScopeContextAdapter` is the sole Context IR ↔ AgentScope message conversion seam. Persisted session metadata survives history replay, while final model roles and SSE behavior remain compatible. `ManifestBoundAgent` performs final assembly through the public `Agent.reply` path after the run-scoped tool/skill surface has been frozen.
 
-## Prompt version pool (prompt_versions)
+## Prompt version pool (prompt_pool_*)
 
-The pool stores multiple prompt sets in a single `ContentBlock(id="prompt_versions")` row with payload `{active: {kind: version_id}, versions: [...]}`; the service layer is `core/llm/prompt_versions.py`:
+The pool stores multiple prompt sets row by row in three tables; the service layer is `core/llm/prompt_versions.py` (reads and writes go through `core/llm/prompt_storage.py`):
+
+| Table | Holds |
+|---|---|
+| `prompt_pool_versions` | Primary key `(kind, version_id)`; `name`, `description`, `parts` (JSON), `revision` (version counter, +1 on every save, used to tell whether the version changed after the editor loaded it), `seeded_part_ids` (built-in parts already offered to this version), update time and updater |
+| `prompt_pool_active` | `kind → version_id`, the version each kind currently runs; a `(kind, version_id)` foreign key to `prompt_pool_versions` with `RESTRICT`, so the database itself refuses to delete an active version |
+| `prompt_pool_kinds` | Administrator-created kinds (tabs); built-in kinds live in code and are not stored here |
+
+Concurrent-save rules:
+
+- **Only its own row**: saving a version updates just that row in `prompt_pool_versions`; editing version A never touches version B, the activation map or custom kinds, so administrators saving different versions at the same time do not affect each other.
+- **Stale saves merge automatically**: the editor sends the copy it loaded (`base`) and its `revision`. If someone saved that version since, the server (`core/llm/prompt_merge.py`, `prompt_storage.save_merged`) merges part by part, then line by line inside a part both sides changed. Only where both changed the same lines does the later save win, and the other text is kept as a new version `<id>-conflict-<time>` (its name carries "冲突副本"), which the editor shows as a notice. A version deleted in the meantime is recreated from the saved edits. Nothing blocks the editor and no conflict markers are written. Calls without `revision` / `base` (scripts, older clients) are written as is.
+- **Part edits merge**: editing, reordering or seeding a single part re-reads the latest parts under a row lock and changes only the target part, instead of writing back the editor's stale copy.
+- **409 only on create**: creating a version whose id already exists returns HTTP 409; saving an existing version no longer does.
+- **Seeding only adds parts never offered before**: `seed_from_filesystem()` adds to a default version only the built-in md parts it has never been offered (offered part ids are recorded in `prompt_pool_versions.seeded_part_ids`), so built-in parts an administrator deleted stay deleted. Admin GET requests no longer write to the database.
+- **The active version cannot be deleted**: the foreign key rejects it; activate another version first.
+
+The previous layout kept the whole pool in a single `ContentBlock(id="prompt_versions")` row (payload `{active, versions, custom_kinds}`) rewritten as one document on every save. On upgrade it is **converted once** into the three tables: FULL runs migration `promptpool01`, CE runs `ce_0055`, and SQLite does it during the startup schema reconcile (`core/db/engine.py`). The conversion logic lives in `core/db/prompt_pool_upgrade.py`, and the old row is no longer read afterwards. Cross-environment snapshots keep the legacy document shape `{active, versions, custom_kinds}` (see "Cross-environment migration" below).
 
 - **Six kinds** (`VALID_KINDS`): `system` (main agent), `code_exec` (code-execution segment), `distillation` (skill distillation), `plan_mode` (plan mode), `subagents` (independent prompts for the platform-default Explorer, Worker, and Reviewer), and `turbo` (the standalone turbo-mode prompt).
 - Each version carries `(kind, id, name, description, parts[])`, a part being `{part_id, display_name, content, sort_order, is_enabled}`.
@@ -77,7 +94,7 @@ The pool stores multiple prompt sets in a single `ContentBlock(id="prompt_versio
 
 ### Config console
 
-Management lives under "Prompt Management" in the Config console, backed by `api/routes/v1/admin_prompts.py` (`CONFIG_TOKEN` auth):
+Management lives under "Prompt Management" in the Config console, backed by `api/routes/v1/prompt_management.py` (`CONFIG_TOKEN` auth):
 
 The frontend version tabs expose only `system / turbo / plan_mode / code_exec /
 distillation`. The backend still stores and seeds `subagents`, resolves it at
@@ -113,7 +130,7 @@ Sub-agents do not use the full pool assembly: `prompt_runtime.py::build_subagent
 
 The Prompt Hub is an end-user template gallery stored in `ContentBlock(id="prompt_hub")`:
 
-- **Frontend read**: `GET /v1/content/docs` (no auth) returns the `prompt_hub` list; `src/frontend/src/components/chat/PromptHubPanel.tsx` renders it in the input area for one-click insertion.
+- **Frontend read**: `GET /v1/content/docs` (no auth) returns the `prompt_hub` list; `src/frontend/src/components/chat/ComposerAddMenu.tsx` renders it in the input area for one-click insertion.
 - **Admin write**: `PUT /v1/content/docs/prompt_hub` (`CONFIG_TOKEN`), edited via `src/frontend/src/components/admin/PromptHubEditor.tsx`.
 
 ## Cross-environment migration
@@ -124,8 +141,8 @@ Prompts live only in the database and never ship with code; migration across env
 
 | Endpoint | Description |
 |---|---|
-| `GET /v1/content/prompts/export` | Export the `prompt_versions` + `prompt_hub` blocks as a snapshot JSON (decoupled from `page_config`, so no branding fields ride along) |
-| `POST /v1/content/prompts/import?overwrite=true` | Import a snapshot; **caches for** `prompt_version_service` and `prompt_runtime` **are invalidated automatically** — no backend restart needed |
+| `GET /v1/content/prompts/export` | Export the version pool (assembled from the three tables into the legacy `{active, versions, custom_kinds}` document) plus the `prompt_hub` block as a snapshot JSON (decoupled from `page_config`, so no branding fields ride along) |
+| `POST /v1/content/prompts/import?overwrite=true` | Import a snapshot (the pool part is written back into the three tables); **caches for** `prompt_version_service` and `prompt_runtime` **are invalidated automatically** — no backend restart needed |
 
 Both require `CONFIG_TOKEN` (or a session with the `can_system_config` capability). Snapshots are validated against `PROMPT_BLOCK_MAP`, so docs snapshots and prompt snapshots cannot be imported through the wrong endpoint.
 
@@ -138,10 +155,13 @@ The same flow works for offline production (image-pack delivery, persistent DB v
 | Runtime assembly + caching | `src/backend/prompts/prompt_runtime.py` |
 | Providers (filesystem/inline/minimal) | `src/backend/prompts/provider.py` |
 | Config (provider/parts/PROMPT_DIR) | `src/backend/prompts/prompt_config.py`, `prompts/config/default.json` |
-| Version pool service | `src/backend/core/llm/prompt_versions.py` |
-| Console routes | `src/backend/api/routes/v1/admin_prompts.py` |
+| Version pool service | `src/backend/core/llm/prompt_versions.py`, `core/llm/prompt_storage.py` |
+| Save merging | `src/backend/core/llm/prompt_merge.py` |
+| Version pool table models | `src/backend/core/db/models/prompt_pool.py` |
+| Legacy document → rows conversion | `src/backend/core/db/prompt_pool_upgrade.py`, migration `alembic/versions/promptpool01_prompt_pool_rows.py` (CE: `ce_0055_prompt_pool_rows.py`) |
+| Console routes | `src/backend/api/routes/v1/prompt_management.py` |
 | Migration endpoints (export/import) | `src/backend/api/routes/v1/content.py`, `core/files/content/content_blocks.py` |
 | System prompt fallback files | `src/backend/prompts/prompt_text/default/system/` |
 | Scenario prompt fallbacks | `src/backend/prompts/prompt_text/{code_exec,distillation,plan_mode,turbo}/` |
 | Dynamic sections | `src/backend/prompts/kb_lite_section.py`, `prompts/project_section.py` |
-| Prompt Hub frontend | `src/frontend/src/components/chat/PromptHubPanel.tsx`, `components/admin/PromptHubEditor.tsx` |
+| Prompt Hub frontend | `src/frontend/src/components/chat/ComposerAddMenu.tsx`, `components/admin/PromptHubEditor.tsx` |

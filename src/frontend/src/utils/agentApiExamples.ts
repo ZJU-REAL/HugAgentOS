@@ -1,4 +1,4 @@
-export const AGENT_RESPONSES_PATH = '/v1/agents/responses';
+const AGENT_RESPONSES_PATH = '/v1/agents/responses';
 
 export function resolveAgentApiEndpoint(options: {
   origin: string; apiBase: string; isDesktop: boolean; local: boolean;

@@ -149,6 +149,10 @@ export function stripMarkdown(md: string | null | undefined): string {
   if (!md) return '';
   return md
     .replace(/```[\s\S]*?```/g, ' ')
+    // Horizontal rules and table separator rows carry no words; table cells keep theirs.
+    .replace(/^\s{0,3}([-*_])(\s*\1){2,}\s*$/gm, '')
+    .replace(/^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?)?\s*$/gm, '')
+    .replace(/\s*\|\s*/g, ' ')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -224,28 +228,4 @@ export function hasLatex(text: string): boolean {
 /** Check if text contains mermaid code blocks */
 export function hasMermaid(text: string): boolean {
   return /```mermaid\b/.test(text);
-}
-
-export function parseFrontmatter(content: string): { frontmatter: Record<string, string>; body: string } {
-  const frontmatterRegex = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/;
-  const match = content.match(frontmatterRegex);
-
-  if (!match) {
-    return { frontmatter: {}, body: content };
-  }
-
-  const frontmatterText = match[1];
-  const body = match[2];
-  const frontmatter: Record<string, string> = {};
-
-  frontmatterText.split('\n').forEach(line => {
-    const colonIndex = line.indexOf(':');
-    if (colonIndex > 0) {
-      const key = line.slice(0, colonIndex).trim();
-      const value = line.slice(colonIndex + 1).trim();
-      frontmatter[key] = value;
-    }
-  });
-
-  return { frontmatter, body };
 }

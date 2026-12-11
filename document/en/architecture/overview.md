@@ -23,7 +23,7 @@ This page describes the system from four angles: the layered architecture, the f
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│  Entry: web (React SPA) · desktop (Tauri) · IM channels · API ·     │
+│  Entry: web (React SPA) · desktop (Electron) · IM channels · API ·  │
 │         schedules · heartbeats                                      │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │ HTTP / SSE (/api prefix)
@@ -139,7 +139,7 @@ Every v1 endpoint returns `{ code, message, data, trace_id, timestamp }`, produc
 
 ### Prompts live in the database
 
-System prompts are no longer hardcoded: the version pool is stored in the `content_blocks` table (`id=prompt_versions`), managed by `core/llm/prompt_versions.py` (CRUD, activation, first-boot seeding). At assembly time, `prompts/prompt_runtime.py` degrades through three levels — active DB version → file fallback under `prompts/prompt_text/default/system/` → a minimal hardcoded fallback — guaranteeing a non-empty prompt. Operators can canary-switch prompt versions from the admin console without a release. See [Prompt System](../modules/prompts.md).
+System prompts are no longer hardcoded: the version pool is stored row by row in the `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` tables (each save writes only its own version row, and a stale save is merged automatically by part and line), managed by `core/llm/prompt_versions.py` (CRUD, activation, first-boot seeding). At assembly time, `prompts/prompt_runtime.py` degrades through three levels — active DB version → file fallback under `prompts/prompt_text/default/system/` → a minimal hardcoded fallback — guaranteeing a non-empty prompt. Operators can canary-switch prompt versions from the admin console without a release. See [Prompt System](../modules/prompts.md).
 
 ### MCP tools as independent processes
 

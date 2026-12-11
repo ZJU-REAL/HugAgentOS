@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { DeviceCapabilityKind, DeviceCapabilityItem, DeviceCapabilityListing } from '../api';
 
-export interface DesktopCapabilityClient {
+interface DesktopCapabilityClient {
   list: (kind: DeviceCapabilityKind) => Promise<DeviceCapabilityListing>;
 }
 interface KindState {

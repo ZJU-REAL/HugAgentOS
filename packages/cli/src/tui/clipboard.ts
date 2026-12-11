@@ -1,7 +1,7 @@
 /** Copy via OSC 52 (works over SSH in most terminals), plus pbcopy on macOS where Terminal.app ignores OSC 52. */
 import { spawn } from 'node:child_process';
 
-export function osc52(text: string): string {
+function osc52(text: string): string {
   return `\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07`;
 }
 

@@ -1,21 +1,26 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { existsSync } from 'node:fs';
-// The CE tree ships Tauri only; cover UOS when its separate release line is present.
-const proxyHarness=existsSync(resolve('../../desktop-uos/test/fixtures/desktop.mjs'))
-  ? (await import('../../../desktop-uos/test/fixtures/desktop.mjs')).proxyHarness : null;
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+// The Electron shell's own chrome blocks (desktop/src/main/proxy/chrome.ts) and its real proxy,
+// started with the proxy unit tests' fake dependencies.
+import { injectAfterBody, loadChromeAssets, platformTitlebarBlock } from '../../../desktop/src/main/proxy/chrome.ts';
+import { SHARED_DIR, startHarness } from '../../../desktop/test/unit/proxy/helpers.ts';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const output = resolve('node_modules/.tmp/desktop-chrome');
 await mkdir(output, { recursive: true });
-const rust = await readFile(resolve('../../desktop/src-tauri/src/window_chrome.rs'), 'utf8');
-const assets = {};
-for (const [name, file] of Object.entries({TB_CSS:'menu.css',TB_MENU:'menu.html',TB_CONTROLS:'controls.html',TB_JS:'menu.js',MAC_TB_CSS:'mac.css',MAC_TB_JS:'mac.js',DRAG_JS:'drag.js',SPA_CSS:'workspace.css'})) {
-  assets[name] = await readFile(resolve('../../desktop/shared/chrome', file), 'utf8');
+const chromeAssets = loadChromeAssets(SHARED_DIR);
+/** The shell's SPA chrome for a platform, injected right after <body> exactly as the proxy does. */
+const withChrome = (html, variant) => injectAfterBody(html, platformTitlebarBlock(chromeAssets, variant, true, false));
+/** Linux (UOS) gets the Windows chrome; run it through the real proxy in local + cloud mode. */
+async function proxyHarness(indexHtml) {
+  const webDir = await mkdtemp(join(tmpdir(), 'desktop-chrome-web-'));
+  await writeFile(join(webDir, 'index.html'), indexHtml);
+  const paths = Object.fromEntries(['configDir','localDataDir','cacheDir','localServerRoot','localServerDataDir','capsRoot','resourceDir','webDir','homeDir','electronUserData'].map(key => [key, webDir]));
+  const harness = await startHarness({ paths: { ...paths, sharedDir: SHARED_DIR }, provisionMode: 'dual', initModePrefill: 'dual', hybridLocal: true, platformName: 'linux', chromeVariant: 'windows' });
+  return { proxy: harness.proxy, async close() { await harness.proxy.close(); await rm(webDir, { recursive: true, force: true }); await rm(harness.webDir, { recursive: true, force: true }); } };
 }
-const raw = name => assets[name] || '';
-const offset = name => rust.match(new RegExp('const '+name+': &str =\\s*"([^"]*)";'))?.[1] || '';
 await build({stdin:{contents:`
 import { createRoot } from 'react-dom/client';
 import { Layout } from 'antd';
@@ -40,17 +45,16 @@ root.render(<AppThemeProvider><RouterProvider router={router}/></AppThemeProvide
 const kits=[];
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM});
 try{
- for(const platform of ['windows','macos',...(proxyHarness?['uos']:[])]){
-  // Shell row: Windows menus 32px (UOS 34px); on macOS none once the app draws its title row (28px drag strip otherwise).
-  const mac=platform==='macos',uos=platform==='uos',height=mac?0:uos?34:32,legacy=mac?28:height,row=40;
+ for(const platform of ['windows','macos','linux']){
+  // Shell row: Windows/Linux menus 32px; on macOS none once the app draws its title row (28px drag strip otherwise).
+  // Linux is served by the real proxy in local + cloud mode, which adds the location filter.
+  const mac=platform==='macos',proxied=platform==='linux',height=mac?0:32,legacy=mac?28:height,row=40;
   const page=await browser.newPage({viewport:{width:1440,height:900},locale:'zh-CN'});
   await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
-  const markup=uos?'':mac?'<header id="hugagent-mac-titlebar"></header>':'<header id="hugagent-titlebar">'+raw('TB_MENU')+'<div class="tb-spacer"></div>'+raw('TB_CONTROLS')+'</header>';
-  const css=raw(mac?'MAC_TB_CSS':'TB_CSS')+offset(mac?'MAC_OFFSET_SPA':'TB_OFFSET_SPA')+raw('SPA_CSS');
-  const script=raw(mac?'MAC_TB_JS':'TB_JS')+raw('DRAG_JS');
-  const index='<html><head><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css">'+(uos?'':'<style>'+css+'</style>')+'</head><body>'+markup+(uos?'':'<script>'+script+'</script>')+'<div id="root"></div><script type="module" src="/fixture.js"></script></body></html>';
-  const kit=uos?await proxyHarness({indexHtml:index}):null;
+  const bare='<html><head><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>';
+  const index=proxied?bare:withChrome(bare,mac?'mac':'windows');
+  const kit=proxied?await proxyHarness(bare):null;
   if(kit)kits.push(kit);
   const documentHtml=kit?await (await fetch(kit.proxy.origin+'/')).text():index;
   await page.route('http://desktop.test/**',async route=>{
@@ -81,13 +85,13 @@ try{
     assert.equal(surfaces.main.y,height,platform+' content clears window controls');
     {
      assert.equal(surfaces.titlebar.y,height,platform+' title row sits under the shell row');
-     // The UOS proxy harness boots in local + cloud mode, which adds the location filter before search.
-     assert.deepEqual(surfaces.buttons.map(b=>b.x),mac?[88,126,156,186]:uos?[46,84,114,144,174]:[46,84,114,144],platform+' sidebar, back, forward, (filter) and search keep their place');
+     // The proxied Linux page boots in local + cloud mode, which adds the location filter before search.
+     assert.deepEqual(surfaces.buttons.map(b=>b.x),mac?[88,126,156,186]:proxied?[46,84,114,144,174]:[46,84,114,144],platform+' sidebar, back, forward, (filter) and search keep their place');
      assert.ok(surfaces.buttons.every(b=>b.width===28&&b.y===height+6),'title row buttons are 28px and centred');
-     assert.equal(surfaces.headerStart,collapsed?(mac?238:uos?226:196):316,'title aligns with the content card, or follows the buttons when collapsed');
+     assert.equal(surfaces.headerStart,collapsed?(mac?238:proxied?226:196):316,'title aligns with the content card, or follows the buttons when collapsed');
      assert.equal(await page.locator('.jx-moduleSidebarHeader').count(),0,'conversation sidebar drops its brand and search row');
     }
-    for(const key of uos?[]:['color','image','size','attachment'])assert.equal(surfaces.bar[key],surfaces.rail[key],'chrome and rail share '+key);
+    for(const key of ['color','image','size','attachment'])assert.equal(surfaces.bar[key],surfaces.rail[key],'chrome and rail share '+key);
     assert.equal(surfaces.rail.width,52,'compact navigation rail');
     assert.equal(surfaces.main.x,collapsed?52:300,'content follows the compact rail and secondary sidebar');
     const button=await page.locator('.jx-moduleButton').first().boundingBox();
@@ -100,8 +104,8 @@ try{
   await page.evaluate(()=>{window.__fixture.collapse(false);window.__fixture.theme('light');});
   {
    const filter=page.locator('.jx-desktopTitlebar button[aria-haspopup="menu"]');
-   assert.equal(await filter.count(),uos?1:0,'the chat location filter shows only in local + cloud mode');
-   if(uos){
+   assert.equal(await filter.count(),proxied?1:0,'the chat location filter shows only in local + cloud mode');
+   if(proxied){
     await filter.click();
     await page.getByRole('menuitem',{name:'本机对话'}).waitFor();
     await page.screenshot({path:resolve(output,platform+'-location-filter.png'),animations:'disabled'});
@@ -114,7 +118,7 @@ try{
   }
   await page.locator('.jx-newChatBtn').click();
   assert.equal(await page.locator('html').getAttribute('data-chat-clicked'),'yes');
-  if(!mac&&!uos){await page.getByRole('button',{name:'文件',exact:true}).click();await page.locator('#hugagent-file-menu').waitFor({state:'visible'});await page.keyboard.press('Escape');await page.locator('#hugagent-file-menu').waitFor({state:'hidden'});}
+  if(!mac){await page.getByRole('button',{name:'文件',exact:true}).click();await page.locator('#hugagent-file-menu').waitFor({state:'visible'});await page.keyboard.press('Escape');await page.locator('#hugagent-file-menu').waitFor({state:'hidden'});}
   await page.setViewportSize({width:760,height:800});
   await page.evaluate(()=>window.__fixture.collapse(false));await page.waitForTimeout(250);
   assert.equal(await page.locator('.jx-desktopTitlebar').count(),0,'phone layout keeps its own header');

@@ -75,6 +75,7 @@ def prepare(
     agent_definition=None,
     plugin_ids=(),
     scope_id: str = "",
+    explicit_skill_ids=(),
 ) -> runtime.PreparedRun:
     """冻结这一轮可用的能力闭包。
 
@@ -116,13 +117,22 @@ def prepare(
             ensure_cloud_ready(user_id, **keys)
         except (CapabilityError, OSError, ValueError) as exc:
             unavailable[label] = getattr(exc, "code", "package_missing")
-    resolution = skills.resolve_for_user(str(user_id))
+    # Skills the user selected for this turn may be used with their default
+    # switch off, like on the web; every other name keeps the default answer.
+    explicit = frozenset(str(name) for name in explicit_skill_ids or () if name)
+    resolution = skills.resolve_for_user(str(user_id), explicit=explicit)
+    explicit_ids = frozenset(
+        resolution.chosen[name].install_id for name in explicit if name in resolution.chosen
+    )
     from features.desktop.capabilities.dependency import Context
     from features.desktop.capabilities.readiness import _BindingInspector, _choice_bindings
 
     discovery = _BindingInspector(
         Context(
-            user_id=str(user_id), collect_hashes=False, bindings=_choice_bindings(resolution.chosen)
+            user_id=str(user_id),
+            collect_hashes=False,
+            bindings=_choice_bindings(resolution.chosen),
+            explicit_install_ids=explicit_ids,
         )
     )
     for kind, key, profile, _label in roots:
@@ -159,6 +169,10 @@ def prepare(
             continue
         try:
             bindings[name] = _freeze_candidate(name, candidate)
+            if candidate.install_id in explicit_ids:
+                # Selected for this turn: read-time checks honour the selection,
+                # not the switch (removal and ownership still revoke it).
+                bindings[name]["explicit_selection"] = True
             unavailable.pop(name, None)
         except (CapabilityError, OSError, ValueError) as exc:
             unavailable[name] = getattr(exc, "code", "package_missing")

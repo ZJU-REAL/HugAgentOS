@@ -6,7 +6,7 @@
 import type { ChatEvent, Engine, FileDecision, QuestionAnswer } from './engine.js';
 import { CliError, EXIT, errorMessage } from './errors.js';
 
-export type TurnStatus = 'completed' | 'failed' | 'cancelled';
+type TurnStatus = 'completed' | 'failed' | 'cancelled';
 
 /** What main.ts hands the text and JSON modes. The engine may not be connected yet. */
 export interface HeadlessOptions {
@@ -20,14 +20,14 @@ export interface HeadlessOptions {
   stderr?: NodeJS.WritableStream;
 }
 
-export interface TurnResult {
+interface TurnResult {
   status: TurnStatus;
   chatId: string;
   runId?: string;
   error?: string;
 }
 
-export interface TurnOptions {
+interface TurnOptions {
   autoApprove: boolean;
   model?: { providerId: string; modelName: string };
   signal?: AbortSignal;
@@ -38,7 +38,7 @@ export interface TurnOptions {
 }
 
 /** How one headless turn ended; exactly one of `result` and `error` is set. */
-export interface HeadlessOutcome {
+interface HeadlessOutcome {
   chatId?: string;
   result?: TurnResult;
   /** Thrown while connecting, choosing the session or running the turn. */
@@ -82,7 +82,7 @@ export function headlessExitCode(outcome: HeadlessOutcome): number {
 }
 
 /** -r <id> wins, then -c (latest session of this engine), else a new session. */
-export async function chooseChat(engine: Engine, chatId: string | undefined, continueLast: boolean): Promise<string> {
+async function chooseChat(engine: Engine, chatId: string | undefined, continueLast: boolean): Promise<string> {
   if (chatId) return chatId;
   if (continueLast) {
     const [latest] = await engine.listSessions(1);
@@ -101,7 +101,7 @@ export function eventError(event: ChatEvent): string {
   return 'Run failed';
 }
 
-export async function runTurn(engine: Engine, chatId: string, message: string, options: TurnOptions): Promise<TurnResult> {
+async function runTurn(engine: Engine, chatId: string, message: string, options: TurnOptions): Promise<TurnResult> {
   const result: TurnResult = { status: 'completed', chatId };
   let failure: string | undefined;
   let endStatus: string | undefined;

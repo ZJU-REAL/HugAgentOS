@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import re
-import shutil
 from typing import Any, Dict, Optional, Tuple
 from core.infra.proc import no_window_kwargs
 from integrations.dingtalk.parsing import make_qr_data_uri

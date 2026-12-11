@@ -19,7 +19,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '编辑内容': 'Edit Content',
   '角色定义': 'Role Definition',
   '请输入内容': 'Please enter content',
-  '# 系统提示词模块内容...': '# System prompt module content...',
   '字符': 'characters',
   '工具说明': 'Tool instructions',
   '已保存版本': 'Saved version',
@@ -126,7 +125,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '项目文件': 'Project Files',
   '上传文件夹': 'Upload Folder',
   '添加文件 / 文件夹': 'Add file / folder',
-  '该项目还没有文件': 'No files in this project yet',
   '文件预览': 'File Preview',
 
   // ── Project conversation ─────────────────────────────────────────────────────
@@ -243,7 +241,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   // 微信扫码绑定
   '扫码绑定': 'Scan to bind',
   '微信扫码绑定': 'Bind WeChat by QR',
-  '正在获取二维码…': 'Fetching QR code…',
   '请用微信扫描二维码并确认登录': 'Scan the QR code with WeChat and confirm login',
   '二维码已过期，请重试': 'QR code expired, please retry',
   '已扫描，请在手机上确认': 'Scanned — please confirm on your phone',

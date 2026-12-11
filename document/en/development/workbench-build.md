@@ -32,6 +32,6 @@ This command builds both packages, then creates two npm tgz archives and `workbe
 
 ## Desktop
 
-Existing Tauri and UOS entry points retain the standard desktop preparation flow. Full bundles build desktop and CE login web assets, verify both manifests, then remove build dependencies. Before creating `server-ce.zip`, the archiver verifies shared packages, web licenses and the frontend lock hash. Missing or changed artifacts fail immediately. End users do not run Node or npm builds.
+The desktop (Electron) build entry points, including the UOS `--uos` target, retain the standard desktop preparation flow. Full bundles build desktop and CE login web assets, verify both manifests, then remove build dependencies. Before creating `server-ce.zip`, the archiver verifies shared packages, web licenses and the frontend lock hash. Missing or changed artifacts fail immediately. End users do not run Node or npm builds.
 
 Follow the [desktop guide](../../../desktop/README.md) for native builds, signing and installation tests. Web builds and archive checks do not replace real Windows, macOS or UOS installation and offline acceptance.

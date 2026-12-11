@@ -3,8 +3,8 @@
 Underlying implementation shared by `api/routes/v1/service_configs.py` (EE system console)
 and `api/routes/v1/me_system.py` (CE personal system settings): connectivity testing, secret
 masking, and MCP connection-pool rebuild after config changes. service_configs.py physically
-does not exist in the CE derived tree, so these functions must live in core/services/
-(CE-safe) and cannot remain in the EE route file.
+does not exist in the CE derived tree, so these functions must live in core (CE-safe)
+and cannot remain in the EE route file.
 """
 
 from __future__ import annotations

@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from core.infra import directory_links as junction
-from features.desktop.capabilities import skills
 from features.desktop.capabilities import store
 from core.capabilities.identity_rules import KIND_SKILL, safe_segment
 from features.desktop.capabilities.paths import capabilities_enabled, migrations_root

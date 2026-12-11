@@ -25,7 +25,7 @@ function object(value:unknown):Record<string,unknown>{
 function text(value:unknown,max=256):string {
  if(typeof value!=='string'||!value||value.length>max)throw new Error('invalid_params');return value;
 }
-export interface CapabilityHost extends WorkspaceExtension {
+interface CapabilityHost extends WorkspaceExtension {
  authorize:(method:string,signal:AbortSignal)=>Promise<void>;
  attachPlatform:(adapter:PlatformAdapter,approve:PlatformApproval['approve'])=>void;
 }

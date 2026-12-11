@@ -29,7 +29,7 @@ HugAgentOS 支持自建与外部知识库。公有检索按平台配置选择一
   对象存储落盘（storage_key）                 │    · embed_text(query)
     │                                        │    · Milvus hybrid_search：
     ▼  BackgroundTask                        │      稠密(IP) + 稀疏(BoW) → RRF(k=60)
-  core/files/content/kb_processing.py              │    · 命中子块 → 回表 kb_chunks 取父块原文
+  features/knowledge/processing.py                 │    · 命中子块 → 回表 kb_chunks 取父块原文
   vectorise_document_background()            │    · 可选 Reranker 重排
     · kb_parser.parse_and_chunk()            │    · user_id 隔离 + public kb 全局可见
     ·（可选）LLM 抽关键词/生成问题            │
@@ -73,7 +73,7 @@ Wiki 相关的三张表（`kb_wiki_pages` / `kb_wiki_folders` / `kb_wiki_jobs`�
 
 ### 分块与索引
 
-解析与分块在 `core/kb/kb_parser.py::parse_and_chunk()`，支持五种 `chunk_method`：
+解析与分块在 `features/knowledge/kb_parser.py::parse_and_chunk()`，支持五种 `chunk_method`：
 
 | 方法 | 适用 |
 |---|---|
@@ -126,7 +126,7 @@ ASR 转写写进 `text_content`，其后的索引与检索完全复用。
 
 1. 解析允许的 `kb_id` 集合（stdio 模式从环境变量、HTTP 模式从 `x-allowed-kb-ids` 等请求头）；
 2. `embed_text(query)` 得到查询向量（embedding 配置复用 `MEM0_EMBED_*` 或 DB 中 `embedding` 角色模型）；
-3. `core/kb/kb_vector.py::hybrid_search()`：稠密向量（IP 度量）与稀疏向量（词袋 hash，10 万维空间）两路 `AnnSearchRequest`，`RRFRanker(k=60)` 融合；私有库按 `user_id == 当前用户` 过滤，EE 公共库按授权后的 `kb_id` 放行；
+3. `features/knowledge/kb_vector.py::hybrid_search()`：稠密向量（IP 度量）与稀疏向量（词袋 hash，10 万维空间）两路 `AnnSearchRequest`，`RRFRanker(k=60)` 融合；私有库按 `user_id == 当前用户` 过滤，EE 公共库按授权后的 `kb_id` 放行；
 4. 命中子块 / 问题行 / 图片行去重后回 PostgreSQL `kb_chunks` 取**父块原文**返回给 LLM，并附上该片段的图片引用；
 5. 用户开启重排时经 Reranker API（`RERANKER_URL/MODEL/API_KEY` 或 DB `reranker` 角色）二次排序。
 
@@ -187,7 +187,7 @@ DIFY_API_KEY=dataset-...               # 兼容别名 DIFY_AUTH_TOKEN
 ## 前端
 
 - 知识库浏览与启停集成在能力中心目录页（`src/frontend/src/components/catalog/`，状态在 `stores/catalogStore.ts`）；CE 只显示私有知识库，EE 显示公共 / 私有两个模块；
-- 创建 / 重建索引弹窗：`src/frontend/src/components/kb/CreateKBModal.tsx`、`ReindexModal.tsx`；
+- 创建与重建索引：`src/frontend/src/components/kb/KbEditor.tsx`、`KbReindex.tsx`；
 - 媒体资产缩略图 `components/kb/KBAssetThumbs.tsx`：分块查看页与对话里的检索结果卡 / 引用卡共用，
   点击放大。检索结果优先用命中片段带回的 `images`（含图注），历史命中回退到从分块正文里抠资产链接；
 - 管理台公共知识库界面在 `src/frontend/src/components/admin/`（商业版 EE）。

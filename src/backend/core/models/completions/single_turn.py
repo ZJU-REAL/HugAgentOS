@@ -4,7 +4,7 @@
 协议时它们每次都 404——桌面本机端每答完一轮就白打一次模型网关，追问和标题静默失效。
 
 端点说哪种协议，是配置时探测出来、存在 ``extra_config.api_protocol`` 里的事实（见
-``core/llm/providers/protocol_probe``）。这里照主对话同一份事实选路径、组请求体、取回
+``core/models/providers/protocol_probe``）。这里照主对话同一份事实选路径、组请求体、取回
 文本；不按厂商名猜协议，也不在 404 之后回退到另一条线——协议是已知事实，回退只会把配置
 错误掩盖成偶发失败。
 """
@@ -118,29 +118,6 @@ def build_request(
     if max_tokens is not None:
         body["max_tokens"] = max_tokens
     return f"{base}/chat/completions", headers, body
-
-
-def stream_delta(endpoint: Endpoint, chunk: Mapping[str, Any]) -> str:
-    """从一个 SSE 事件里取出正文增量。
-
-    两条线的事件形状不一样，按端点说的协议取对应那种；取不到就是这个事件不带正文
-    （思考、用量、生命周期事件），返回空串。
-    """
-    if endpoint.speaks_responses:
-        if chunk.get("type") == "response.output_text.delta":
-            delta = chunk.get("delta")
-            if not isinstance(delta, str):
-                raise ValueError("invalid content delta")
-            return delta
-        return ""
-    parts: list[str] = []
-    for choice in chunk.get("choices") or []:
-        text = (choice.get("delta") or {}).get("content")
-        if text is not None:
-            if not isinstance(text, str):
-                raise ValueError("invalid content delta")
-            parts.append(text)
-    return "".join(parts)
 
 
 def _responses_item(message: Mapping[str, Any]) -> dict[str, Any]:

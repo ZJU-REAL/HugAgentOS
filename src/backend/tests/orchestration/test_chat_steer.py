@@ -291,7 +291,6 @@ async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
     monkeypatch.setattr(ownership, 'journal', lambda: fake_journal)
     monkeypatch.setattr(runner, "astream_chat_workflow", fake_workflow)
     monkeypatch.setattr(writer, 'xadd_event', fake_xadd)
-    monkeypatch.setattr(ownership, "_update_run_status", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(ownership, "_claim_run_execution", lambda _run_id: clock._utcnow())
     monkeypatch.setattr(ownership, "_acknowledge_terminal_writer", lambda _run_id: False)
     monkeypatch.setattr(ownership, "_finalize_run", lambda *_args, **_kwargs: None)

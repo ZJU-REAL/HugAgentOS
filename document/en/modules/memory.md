@@ -144,9 +144,9 @@ Project chats get their own scope: personal projects and the default workspace u
 
 ## Frontend memory center
 
-- Entry point: the "Memory settings" section of the settings modal (`src/frontend/src/components/settings/SettingsModal.tsx`), with two switches: "Write memory" and "Persistent memory";
+- Entry point: the memory menu (`src/frontend/src/components/memory/MemoryMenu.tsx`), with two switches: "Write memory" and "Persistent memory";
 - The "My layered memory" modal has three tabs — Profile L1 (full markdown), Procedures L2 (list with per-item edit/delete and clear-all, component `src/frontend/src/components/memory/FactsList.tsx`), and Graph L3 (shows a hint to configure `MEM0_GRAPH_ENABLED` + Neo4j when disabled);
-- Project-scoped memory viewing: `src/frontend/src/components/projects/ProjectMemoriesModal.tsx`;
+- Project-scoped memory viewing: `src/frontend/src/components/projects/ProjectMemoryPane.tsx`;
 - API client wrappers: `src/frontend/src/api.ts` (`getMemories` / `getMemoryProfile` / `getMemoryGraph` / `getMemorySettings`, etc.).
 
 ## Infrastructure
@@ -236,7 +236,7 @@ See the [environment variable reference](../deployment/environment-variables.md)
 | `src/backend/api/routes/v1/memories.py` | `/v1/memories` management API |
 | `src/backend/core/db/models/memory.py` | `ProfileMemory`, `MemoryOutbox`, and `MemorySanitizerRule` ORM |
 | `src/backend/edition_ee/db/models/memory.py` | `MemoryAudit` ORM (EE only) |
-| `src/frontend/src/components/settings/SettingsModal.tsx` | Memory settings + layered memory modal |
+| `src/frontend/src/components/memory/MemoryMenu.tsx` | Memory switches and clear menu |
 | `src/frontend/src/components/memory/FactsList.tsx` | L2 procedure list component (editable) |
 | `docker-compose.yml` (`mem0` profile) | Milvus / etcd / MinIO / Neo4j |
 
