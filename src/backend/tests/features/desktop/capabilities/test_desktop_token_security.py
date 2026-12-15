@@ -343,7 +343,6 @@ def test_bridge_control_accepts_direct_shell_for_set_and_clear(monkeypatch):
         ("GET", "/agents/example/bundle", None),
         ("GET", "/plugins/manifest", None),
         ("GET", "/plugins/example/bundle", None),
-        ("POST", "/gateway/example/mcp", {}),
         (
             "POST",
             "/gateway/example/call",

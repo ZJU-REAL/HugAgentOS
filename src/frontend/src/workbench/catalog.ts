@@ -8,6 +8,7 @@ import {sourceDirectory, projectedSource, type SourceDirectory} from './sourceCa
 import {workbenchRequest} from './sourceRequest';
 import {identityKey,reconcileWorkbenchSessions,subscribeDirectoryInvalidation} from './invalidation';
 import {onLocalPlaneReady} from '../stores/localReadyHub';
+import {pageVisible} from '../utils/pageVisibility';
 import {sourceTargets, type WorkbenchOrigin, type WorkbenchSource, type SourceFailure} from './sourceIdentity';
 
 /** Back-off between directory refreshes after consecutive failures: 1 min doubling up to 10 min. */
@@ -115,7 +116,6 @@ async function reloadSources(options?:{only?:WorkbenchSource[]}) {
   scheduleFallback();
 }
 const CARRIED=Symbol('carried-source-error');
-function pageVisible(){return typeof document==='undefined'||document.visibilityState!=='hidden';}
 function scheduleFallback(){
   clearTimeout(timer);timer=undefined;
   if(consumers && !events && pageVisible())timer=setTimeout(reloadWhenVisible,directoryPollDelay(failures));

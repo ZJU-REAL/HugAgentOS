@@ -34,7 +34,7 @@ export function McpMarketDetail({ item, busy, asking, installable, canInstall, o
       { label: t('凭据'), value: item.credentials_managed_by_admin ? t('管理员已配置') : undefined },
       { label: t('分类'), value: t(item.category) },
       { label: t('作者'), value: item.publisher_name },
-      { label: t('连接方式'), value: item.transport === 'streamable_http' ? 'Streamable HTTP' : 'SSE' },
+      { label: t('连接方式'), value: item.transport === 'streamable_http' ? 'Streamable HTTP' : item.transport === 'sse' ? 'SSE' : undefined },
       { label: t('验证'), value: item.last_verified_at ? t('{time} 通过', { time: formatDayLabel(item.last_verified_at) }) : undefined },
       { label: t('版本'), value: item.version },
     ]} />

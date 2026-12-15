@@ -42,7 +42,7 @@ def main():
                  runtime / "runtime_tools.py")
     (runtime / "runtime-layout.json").write_text('{"schema":1}', encoding="utf-8")
     archive = root / "runtime-core.tar.gz"
-    run(scripts / "create-runtime-archive.py", "--source", runtime, "--output", archive)
+    run(scripts / "create-runtime-archive.py", "--source", runtime, "--output", archive, "--uncompressed")
     relocated = root / "relocated 中文 runtime"
     with tarfile.open(archive) as bundle:
         bundle.extractall(relocated, filter="data")

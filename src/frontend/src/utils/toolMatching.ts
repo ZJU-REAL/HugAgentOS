@@ -16,7 +16,7 @@ export function normalizeToolId(value: unknown): string | undefined {
   return id.length > 0 ? id : undefined;
 }
 
-export interface ToolCardLike {
+interface ToolCardLike {
   id?: unknown;
   name?: string;
   status?: string;
@@ -39,7 +39,7 @@ export function toolCardIndexById(cards: ToolCardLike[], toolId: string): number
   return settled;
 }
 
-export function lastRunningToolIndex(cards: ToolCardLike[], name?: string): number {
+function lastRunningToolIndex(cards: ToolCardLike[], name?: string): number {
   for (let i = cards.length - 1; i >= 0; i--) {
     if (cards[i].status !== 'running') continue;
     if (name && cards[i].name !== name) continue;

@@ -179,3 +179,4 @@ def skill_version(content, version):
     front = content[4:end]
     front = re.sub(r"^version:.*(?:\n|$)", "", front, flags=re.M)
     return "---\n" + front.rstrip() + "\nversion: " + version + content[end:]
+

@@ -70,7 +70,12 @@ core/db/
 | `projects` | 项目（工作空间，personal / team 两种 kind；team 字段 CE 恒 NULL） |
 | `project_favorites` | 项目 star（每人独立，不影响他人视图） |
 | `artifacts` | 产物表：用户上传文件与 AI 生成文件（报告、图表等）的统一登记 |
-| `content_blocks` | 可编辑内容块 KV：版本说明、能力中心文案、**提示词版本池**（`id=prompt_versions`）、提示词广场（`id=prompt_hub`）等 |
+| `content_blocks` | 可编辑内容块 KV：版本说明、能力中心文案、提示词广场（`id=prompt_hub`）等 |
+| `prompt_pool_versions` | 提示词版本池的版本行：主键 `(kind, version_id)`，`parts` JSON，`revision` 版本计数，`seeded_part_ids` 已提供过的内置分段 |
+| `prompt_pool_active` | 每个 kind 当前激活的版本；外键 `RESTRICT`，激活中的版本不可删 |
+| `prompt_pool_kinds` | 管理员自建的提示词 kind（标签页） |
+
+提示词版本池原存于 `content_blocks` 的 `id=prompt_versions` 单行，现已拆为上面三张表（迁移 `promptpool01` / CE `ce_0055` / SQLite schema reconcile 一次性转换，详见 [提示词系统](../modules/prompts.md)）。
 
 ### 知识库（models/knowledge.py）
 
@@ -140,7 +145,7 @@ core/db/
 - **启动兜底**：`api/app.py` lifespan 的 `_startup_ensure_tables` 调 `core/db/engine.py::init_db`，对 SQLite 开发库幂等补建缺表；
 - **社区版独立链**：CE 派生树整体排除主链迁移，overlay 提供单一基线 `ce/overlay/src/backend/alembic/versions/ce_0001_initial.py`——直接以 CE-only SQLAlchemy 元数据 `create_all`，方言感知（SQLite / PostgreSQL 通吃）；后续 CE schema 演进在该链上追加常规迁移。
 
-## CE/EE 建表边界（core/db/edition_tables.py）
+## CE/EE 建表边界（edition_ee/db/edition_tables.py）
 
 EE ORM 类定义集中在 `edition_ee/db/models/`，CE 派生树物理不包含该包。全量源码校验使用 `edition_ee/db/edition_tables.py::EE_ONLY_TABLES`，发布门禁同步禁止 21 张表：
 

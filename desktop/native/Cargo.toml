@@ -1,0 +1,26 @@
+[package]
+name = "hugagent-native"
+version = "1.0.5"
+description = "HugAgentOS desktop native helpers (Job Object, OS credential store, process scan) for the Electron shell"
+edition = "2021"
+publish = false
+
+[lib]
+name = "hugagent_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["napi6"] }
+napi-derive = "2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

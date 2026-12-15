@@ -8,6 +8,7 @@ instructions.md / plugin.json），没有脚本、没有二进制、没有运行
 """
 
 from __future__ import annotations
+from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import registry_types
 
 import logging
@@ -18,7 +19,7 @@ from features.desktop.capabilities import plugins, registry, store, manifest_ord
 from core.harness.capability_errors import CloudUnavailable
 from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN
 from features.desktop.capabilities.paths import capabilities_enabled, revision_for_hash
-from core.capabilities.reference import cloud_ref, profile_id
+from core.capabilities.reference import cloud_ref
 from core.capabilities.manifest_protocol import entity_content_hash, entity_id_key
 
 logger = logging.getLogger(__name__)
@@ -30,29 +31,14 @@ _errors: Dict[str, Optional[str]] = {KIND_AGENT: None, KIND_PLUGIN: None}
 _PATHS = {KIND_AGENT: "agents", KIND_PLUGIN: "plugins"}
 
 
-def _profile(state: Dict[str, Any]) -> str:
-    from core.capabilities.manifest_protocol import token_subject
-
-    subject = token_subject(str(state.get("token") or ""))
-    if not subject:
-        raise CloudUnavailable("capability token carries no subject; cannot map an account profile")
-    return profile_id(str(state["cloud_base"]), subject)
-
-
-def _headers(state: Dict[str, Any]) -> Dict[str, str]:
-    from features.desktop.bridge.identity import cloud_headers
-
-    return cloud_headers(state)
-
-
 def _fetch(kind: str, state: Dict[str, Any]) -> Dict[str, Any]:
     from core.capabilities.manifest_protocol import validate_entity_manifest
     from features.desktop.bridge import cloud_http
 
-    ticket = manifest_order.begin(kind, _profile(state))
+    ticket = manifest_order.begin(kind, bridge_identity.require_account_profile(state))
     with _lock:
         current = _manifests.get(kind)
-    headers = {**_headers(state), "Cache-Control": "no-cache"}
+    headers = {**bridge_identity.cloud_headers(state), "Cache-Control": "no-cache"}
     if current:
         headers["If-None-Match"] = f'"{current["revision"]}"'
     resp = cloud_http.get(
@@ -75,7 +61,7 @@ def _download(kind: str, state: Dict[str, Any], ident: str) -> bytes:
     try:
         resp = cloud_http.get(
             f"{state['cloud_base']}/api/v1/desktop/capability/{_PATHS[kind]}/{ident}/bundle",
-            headers=_headers(state),
+            headers=bridge_identity.cloud_headers(state),
             timeout=30.0,
         )
     except CloudUnavailable as exc:
@@ -155,7 +141,7 @@ def _reconcile(
     """Publish all current intentions before any optional package download."""
     from features.desktop.bridge.identity import account_scope
 
-    profile = _profile(state)
+    profile = bridge_identity.require_account_profile(state)
     if manifest_order.not_modified(manifest):
         # 304: intent and cache file for this snapshot are already published; skip
         # per-row upserts and the cache write, only retry unfinished packages.
@@ -218,7 +204,7 @@ def _unfinished(
     wanted = {str(e["slug"] if kind == KIND_PLUGIN else e[id_key]) for e in manifest["entries"]}
     return [
         inst
-        for inst in registry.list_installations(kind=kind, profile_id=_profile(state))
+        for inst in registry.list_installations(kind=kind, profile_id=bridge_identity.require_account_profile(state))
         if inst.key in wanted and _needs_prepare(inst)
     ]
 
@@ -226,7 +212,7 @@ def _unfinished(
 def _apply_intent(
     kind: str, manifest: Dict[str, Any], state: Dict[str, Any]
 ) -> List[registry_types.Installation]:
-    profile = _profile(state)
+    profile = bridge_identity.require_account_profile(state)
     cloud_base = str(state["cloud_base"])
     id_key = entity_id_key(kind)
     wanted = {str(e["slug"] if kind == KIND_PLUGIN else e[id_key]): e for e in manifest["entries"]}
@@ -272,7 +258,6 @@ def sync_kind(kind: str, state: Dict[str, Any]) -> bool:
             _errors[kind] = "capability store disabled (HUGAGENT_CAPS_ROOT unset)"
         return False
     try:
-        from features.desktop.bridge.identity import account_scope
 
         manifest = _fetch(kind, state)
         with _lock:
@@ -357,7 +342,7 @@ def status() -> Dict[str, Any]:
             try:
                 rows = [
                     i.to_dict()
-                    for i in registry.list_installations(kind=kind, profile_id=_profile(st))
+                    for i in registry.list_installations(kind=kind, profile_id=bridge_identity.require_account_profile(st))
                 ]
             except CloudUnavailable as exc:
                 err = err or str(exc)

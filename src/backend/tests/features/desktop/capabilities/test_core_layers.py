@@ -152,16 +152,9 @@ def test_store_publishes_immutable_revisions(caps_root):
     }
     with pytest.raises(IntegrityFailed):
         store.write_from_files("skill", "local", "bad", "r1", {"README.md": "no entry"})
-    assert not any(paths.staging_root().iterdir())
+    assert not any(paths.staging_root("skill").iterdir())
     assert store.remove_key("skill", "p_1", "word") == 1
     assert store.get("skill", "p_1", "word", "r1") is None
-
-
-def test_store_flat_import_candidates(caps_root):
-    (caps_root / "skills" / "dropped").mkdir(parents=True)
-    (caps_root / "skills" / "dropped" / "SKILL.md").write_text("x")
-    (caps_root / "skills" / "local").mkdir()
-    assert [p.name for p in store.flat_import_candidates("skill")] == ["dropped"]
 
 
 # ── registry ──────────────────────────────────────────────────────────
@@ -191,11 +184,11 @@ def test_registry_lifecycle(index_db):
     assert registry.clear_preference("skill", "word", user_id="u-1") is True
 
     registry.set_components("plugin:p_1:pack", {inst.install_id: True})
-    assert registry.owners_of(inst.install_id) == ["plugin:p_1:pack"]
+    assert registry.component_edges() == {"plugin:p_1:pack": [inst.install_id]}
     assert registry.mark_removed(inst.install_id)
     assert registry.list_installations(kind="skill") == []
     assert registry.list_installations(kind="skill", include_removed=True)[0].state == "removed"
-    assert registry.delete(inst.install_id) and registry.owners_of(inst.install_id) == []
+    assert registry.delete(inst.install_id) and registry.component_edges() == {}
 
 
 # ── resolver ──────────────────────────────────────────────────────────

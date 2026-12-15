@@ -16,7 +16,7 @@ export function highlightKeyword(text: string, keyword: string): React.ReactNode
 
 // ── 引用片段定位（"引用的是长内容的最后一段，卡片却只显示开头"） ──────────────
 //
-// 引用条目里的 snippet 是后端截断过的证据片段（citation_anchor.py 按 _SNIPPET_MAX
+// 引用条目里的 snippet 是后端截断过的证据片段（core/llm/citations/anchor_state.py 按 SNIPPET_MAX
 // 截，尾部可能带省略号）。要在完整正文 / JSON 里把它找回来，不能整段 indexOf——
 // 换行、连续空白、尾部省略都会让精确匹配落空。这里两步走：
 //   1. 定位起点：归一化后取前缀探针，由长到短直到命中（空白宽松）；

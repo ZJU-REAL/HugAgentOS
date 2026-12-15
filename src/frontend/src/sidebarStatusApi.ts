@@ -1,5 +1,5 @@
 import { apiRequest, isHybridDual, unwrapData, type ActiveChatRunSummary, type RecentRunChat } from './api';
-export interface SidebarRunStatus {
+interface SidebarRunStatus {
   chat_id:string; run_id:string; message_id:string; status:string;
   created_at:string; updated_at:string; target?:'local';
   /** Server read state of this run's result (absent on backends that do not track it). */

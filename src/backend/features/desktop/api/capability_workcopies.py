@@ -1,4 +1,4 @@
-"""capability workcopies responsibilities."""
+"""Cloud side: read and commit editable copies of account-owned capabilities."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
@@ -8,7 +8,6 @@ from fastapi import Depends, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 class WorkcopyCommitBody(BaseModel):
     files: dict[str, str]

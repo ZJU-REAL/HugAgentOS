@@ -1,4 +1,4 @@
-"""capability model gateway responsibilities."""
+"""Cloud side: stream a desktop model call to the upstream the account may use."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
@@ -12,7 +12,6 @@ from starlette.responses import StreamingResponse
 import logging
 logger = logging.getLogger(__name__)
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 @router.post(
     "/gateway/models/{provider_id}/{model_path:path}",

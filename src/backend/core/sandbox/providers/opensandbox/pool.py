@@ -224,30 +224,6 @@ class SandboxPool:
             self._kick_refill(kind)
         return evicted
 
-    async def adopt_idle(self, kind: PoolKind, sbx: Any) -> bool:
-        """Push an externally pre-existing sandbox into the ``kind`` bucket's idle deque.
-
-        Purpose: at process startup, ``provider._adopt_existing_sandboxes`` discovers our
-        own sandboxes on the OpenSandbox server that "the previous backend generation left
-        behind and are still alive", ``Sandbox.connect``s to them and pushes them back into
-        the pool through this entry point. Equivalent to the inverse of
-        ``acquire+release(reuse=True)`` but bypassing ``factory()`` — saving the cost of
-        rebuilding the container and waiting for execd to become ready.
-
-        Returns:
-            ``True``: successfully added to the idle queue;
-            ``False``: pool already at ``max_idle`` or closed — the caller is responsible
-            for destroying this sandbox (do not leak the in_flight count).
-        """
-        if self._closed:
-            return False
-        bucket = self._buckets[kind]
-        async with self._dispatch_lock:
-            if len(bucket.idle) >= bucket.max_idle:
-                return False
-            bucket.idle.append(sbx)
-            return True
-
     async def shutdown(self) -> None:
         """Destroy all sandboxes and stop background refills."""
         self._closed = True

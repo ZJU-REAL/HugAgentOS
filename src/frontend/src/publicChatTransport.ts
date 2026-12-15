@@ -1,7 +1,7 @@
 /** The link token rides on the link's own conversation requests; the visitor is the signed-in
  *  account (session cookie). Everything else on the page, such as the settings dialog, runs as
  *  that account, so it must not carry the token. */
-export interface PublicChatCredential { token: string }
+interface PublicChatCredential { token: string }
 let credential: PublicChatCredential | null = null;
 export function setPublicChatCredential(value: PublicChatCredential | null) { credential = value; }
 

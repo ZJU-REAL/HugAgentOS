@@ -47,17 +47,6 @@ def test_ensure_link_missing_folder_raises(tmp_path):
         lm.ensure_local_project_link("s", str(tmp_path / "nope"), workspace_root=str(ws))
 
 
-def test_remove_link_leaves_real_folder(tmp_path):
-    real = tmp_path / "proj"
-    real.mkdir()
-    (real / "keep.txt").write_text("data")
-    ws = tmp_path / "ws"
-    lm.ensure_local_project_link("s", str(real), workspace_root=str(ws))
-    lm.remove_local_project_link("s", workspace_root=str(ws))
-    assert not os.path.exists(str(ws / "local" / "s"))
-    assert (real / "keep.txt").read_text() == "data"  # real files untouched
-
-
 def test_list_local_files_skips_noise_and_lists_relative(tmp_path):
     root = tmp_path / "proj"
     (root / "src").mkdir(parents=True)
@@ -87,7 +76,7 @@ def test_list_local_files_missing_dir_is_empty():
     assert lm.list_local_files("/no/such/dir/xyz") == []
 
 
-def test_ordinary_directory_is_never_removed_or_replaced(tmp_path):
+def test_ordinary_directory_is_never_replaced(tmp_path):
     ws = tmp_path / "ws"
     occupied = ws / "local" / "occupied"
     occupied.mkdir(parents=True)
@@ -95,12 +84,11 @@ def test_ordinary_directory_is_never_removed_or_replaced(tmp_path):
     target.mkdir()
     with pytest.raises(ValueError):
         lm.ensure_local_project_link("occupied", str(target), workspace_root=str(ws))
-    lm.remove_local_project_link("occupied", workspace_root=str(ws))
     assert occupied.is_dir()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires a real Windows junction")
-def test_windows_junction_reuse_retarget_and_safe_removal(tmp_path, monkeypatch):
+def test_windows_junction_reuse_and_retarget(tmp_path, monkeypatch):
     def denied(*args, **kwargs):
         raise PermissionError("symlink privilege unavailable")
     monkeypatch.setattr(lm.os, "symlink", denied)
@@ -118,7 +106,7 @@ def test_windows_junction_reuse_retarget_and_safe_removal(tmp_path, monkeypatch)
         assert lm.ensure_local_project_link("project", str(second), workspace_root=str(ws)) == link
         assert (ws / "local" / "project" / "keep.txt").read_text() == "second"
     finally:
-        lm.remove_local_project_link("project", workspace_root=str(ws))
+        os.rmdir(link)
     assert not os.path.lexists(link)
     assert (first / "keep.txt").read_text() == "first"
     assert (second / "keep.txt").read_text() == "second"

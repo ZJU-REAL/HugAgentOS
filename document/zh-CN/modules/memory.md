@@ -140,9 +140,9 @@ save_memories_background()
 
 ## 前端记忆中心
 
-- 入口：设置弹窗「记忆设置」分区（`src/frontend/src/components/settings/SettingsModal.tsx`），提供「写入记忆」「永久记忆」两个 Switch；
+- 入口：记忆菜单（`src/frontend/src/components/memory/MemoryMenu.tsx`），提供「写入记忆」「永久记忆」两个 Switch；
 - 「我的分层记忆」弹窗：三个 Tab——档案 L1（markdown 全文）、做法 L2（列表 + 单条编辑/删除 + 一键清空，组件 `src/frontend/src/components/memory/FactsList.tsx`）、图谱 L3（未启用时提示需配置 `MEM0_GRAPH_ENABLED` + Neo4j）；
-- 项目维度的记忆查看：`src/frontend/src/components/projects/ProjectMemoriesModal.tsx`；
+- 项目维度的记忆查看：`src/frontend/src/components/projects/ProjectMemoryPane.tsx`；
 - API 封装：`src/frontend/src/api.ts`（`getMemories` / `getMemoryProfile` / `getMemoryGraph` / `getMemorySettings` 等）。
 
 ## 基础设施
@@ -232,7 +232,7 @@ RERANKER_API_KEY=...
 | `src/backend/api/routes/v1/memories.py` | `/v1/memories` 管理 API |
 | `src/backend/core/db/models/memory.py` | `ProfileMemory`、`MemoryOutbox`、`MemorySanitizerRule` ORM |
 | `src/backend/edition_ee/db/models/memory.py` | `MemoryAudit` ORM（仅 EE） |
-| `src/frontend/src/components/settings/SettingsModal.tsx` | 记忆设置 + 分层记忆弹窗 |
+| `src/frontend/src/components/memory/MemoryMenu.tsx` | 记忆开关与清空菜单 |
 | `src/frontend/src/components/memory/FactsList.tsx` | L2 做法列表组件（可编辑/删除） |
 | `docker-compose.yml`（`mem0` profile） | Milvus / etcd / MinIO / Neo4j |
 

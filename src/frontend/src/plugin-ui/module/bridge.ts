@@ -19,10 +19,10 @@ import type { ResourceBinding } from './resource';
 import { copyToClipboard } from '../../utils/clipboard';
 import { saveBlob } from '../../utils/download';
 
-export const BRIDGE_API_VERSION = 2;
+const BRIDGE_API_VERSION = 2;
 
 /** Methods a module may invoke, subject to its `grants`. */
-export type BridgeMethod =
+type BridgeMethod =
   | 'data.query'
   | 'canvas.open'
   | 'canvas.new_tab'
@@ -33,7 +33,7 @@ export type BridgeMethod =
   | 'resource.attach'
   | 'resource.command';
 
-export interface BridgeHooks {
+interface BridgeHooks {
   slug: string;
   resource?: ResourceBinding | null;
   grants: string[];

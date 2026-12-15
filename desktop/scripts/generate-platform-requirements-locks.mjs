@@ -44,6 +44,7 @@ function generateLock(target) {
     config.pythonPlatform,
     "--only-binary",
     ":all:",
+    "--generate-hashes",
     "--no-header",
     "--output-file",
     temporary,
@@ -69,13 +70,9 @@ function generateLock(target) {
 
   const compiled = readFileSync(temporary, "utf8").replace(/\r\n/g, "\n");
   const inputHash = desktopTargetInputHash(repoRoot, target);
-  const regenerate =
-    target === "windows-x86_64"
-      ? "npm --prefix desktop run lock:windows"
-      : "npm --prefix desktop run lock:desktop";
   const header = [
     "# This file is generated. Do not edit it by hand.",
-    `# Regenerate with: ${regenerate}`,
+    "# Regenerate with: npm --prefix desktop run lock:desktop",
     `${DESKTOP_LOCK_INPUT_MARKER}${inputHash}`,
     `# Target: ${config.label}`,
     "",

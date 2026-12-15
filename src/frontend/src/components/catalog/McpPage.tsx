@@ -72,7 +72,7 @@ export function McpPage() {
   const groups: LibraryGroup[] = [
     { key: 'todo', title: t('待处理'), rows: matched.filter(rejected).map(rowOf) },
     { key: 'mine', title: t('我的'), rows: [...(task?.id === NEW ? [{ id: NEW, name: t('新连接器'), icon: <McpIcon id={NEW} />, note: t('保存失败') }] : []), ...on.filter(item => item.owner === 'self').map(rowOf)] },
-    { key: 'company', title: t('公司'), rows: on.filter(item => item.owner !== 'self').map(rowOf) },
+    { key: 'org', title: t('组织'), rows: on.filter(item => item.owner !== 'self').map(rowOf) },
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(item => !item.enabled && !rejected(item)).map(rowOf) },
   ];
 
@@ -109,7 +109,7 @@ export function McpPage() {
         : doing === 'changes' ? <CapabilityChanges key={selected.id} name={selected.name} installId={device(selected.id).installId ?? ''} onClose={() => setTask(null)} />
           : <LibraryDetail key={selected.id} icon={<McpIcon id={selected.id} icon={selected.icon} name={selected.name} size={24} />} title={selected.name} menu={menuOf(selected)}
             footer={selected.enabled && <CapabilityComposer key={selected.id} placeholder={t('输入问题，使用“{name}”', { name: selected.name })} use={{ activeConnector: { id: selected.id, name: selected.name } }} />}>
-            {doing === 'apply' ? <ListingCard versioned title={t('上架后全公司都能装，不带你的密钥')} categories={MARKET_CATEGORIES} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={() => setTask(null)}
+            {doing === 'apply' ? <ListingCard versioned title={t('上架后全组织都能装，不带你的密钥')} categories={MARKET_CATEGORIES} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={() => setTask(null)}
               onSubmit={async values => { await submitMcpToMarketplace({ source_server_id: selected.id, ...values }); await listings.reload(); }} />
               : listings.rejection(selected.id, undefined, () => begin(selected.id, 'apply'))}
             {selected.superseded_by_system && <div>{t('系统已经提供了它，对话里用的是系统的。你自己装的这份可以删掉。')}</div>}

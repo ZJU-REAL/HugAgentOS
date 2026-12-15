@@ -1,0 +1,43 @@
+// electron-builder `mac.sign` hook: macOS code signing with the existing policy of
+// scripts/macos-signing.mjs (developer-id / self-signed; ad-hoc only for local tests), then
+// notarization with @electron/notarize for Developer ID release builds. The config sets
+// mac.identity "-" only so electron-builder reaches this hook; its own identity lookup would
+// reject the untrusted certificate the self-signed release mode uses on purpose.
+"use strict";
+
+const path = require("node:path");
+
+async function signMac(app) {
+  const { macosSigningPolicy } = await import("./macos-signing.mjs");
+  const policy = macosSigningPolicy(process.env, "darwin");
+  if (!policy) return;
+  const build = path.join(__dirname, "..", "build", "macos");
+  const { signAsync } = require("@electron/osx-sign");
+  console.log(`[desktop] Signing ${path.basename(app)} (${policy.mode})`);
+  await signAsync({
+    app,
+    platform: "darwin",
+    type: "distribution",
+    identity: policy.identity,
+    identityValidation: false,
+    preAutoEntitlements: false,
+    strictVerify: policy.identity !== "-",
+    optionsForFile: (file) => ({
+      hardenedRuntime: policy.identity !== "-",
+      entitlements: path.join(build, file === app ? "entitlements.mac.plist" : "entitlements.mac.inherit.plist"),
+    }),
+  });
+  if (policy.mode !== "developer-id" || !policy.release) return;
+  const { notarize } = await import("@electron/notarize");
+  const env = process.env;
+  const credentials = env.APPLE_API_KEY && env.APPLE_API_ISSUER && env.APPLE_API_KEY_PATH
+    ? { appleApiKey: env.APPLE_API_KEY_PATH, appleApiKeyId: env.APPLE_API_KEY, appleApiIssuer: env.APPLE_API_ISSUER }
+    : { appleId: env.APPLE_ID, appleIdPassword: env.APPLE_PASSWORD, teamId: env.APPLE_TEAM_ID };
+  console.log("[desktop] Notarizing with Apple (credentials are not printed)");
+  await notarize({ appPath: app, ...credentials });
+}
+
+/** electron-builder calls this with @electron/osx-sign options; only `app` is used. */
+exports.sign = async function sign(options) {
+  await signMac(options.app);
+};

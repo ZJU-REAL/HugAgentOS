@@ -15,8 +15,8 @@ interface Options {
 /**
  * One rule: the conversation stays at the bottom unless the reader scrolled up. Anything new (a sent message, a
  * reply, a card above the composer) lands at the bottom; a reader who scrolled up is left where they are until they
- * scroll back down or send. Loading an older page keeps the reader's place, since WebKit (the desktop app) has no
- * scroll anchoring.
+ * scroll back down or send. Loading an older page keeps the reader's place: WebKit has no scroll anchoring, and
+ * Chromium's skips a view scrolled to the very top, so the row in view is put back by hand only when it moved.
  */
 export function useConversationScroll({ firstId, hasOlder, loadingOlder, loadOlder }: Options) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
@@ -77,7 +77,9 @@ export function useConversationScroll({ firstId, hasOlder, loadingOlder, loadOld
     // A reader still at the bottom stays there (the render above already put them back).
     if (!follow.current.userScrolledUp) return;
     const node = viewport.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(saved.id)}"]`);
-    if (node) viewport.scrollTo({ top: node.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop - saved.top });
+    // Native anchoring has already been applied by the layout this measurement forces; correct only what is left.
+    const moved = node ? node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - saved.top : 0;
+    if (Math.abs(moved) >= 1) viewport.scrollTo({ top: viewport.scrollTop + moved });
     follow.current.lastScrollTop = viewport.scrollTop;
   }, [viewport, firstId, loadingOlder]);
 

@@ -6,7 +6,7 @@ export type EvaluationVerdict = 'adopt' | 'revise' | 'reject';
 /** Main problems offered for 需修改 / 不满意, in display order. */
 export type EvaluationReason = 'accuracy' | 'source' | 'calculation' | 'definition' | 'intent' | 'efficiency';
 /** Retired reasons: no longer offered, still shown on records that carry them. */
-export type LegacyEvaluationReason = 'completeness' | 'actionability';
+type LegacyEvaluationReason = 'completeness' | 'actionability';
 export type StoredEvaluationReason = EvaluationReason | LegacyEvaluationReason;
 
 /** Labels shared by the chat card and the task monitor (one place to add or retire an option). */
@@ -53,7 +53,7 @@ export interface PendingEvaluationItem {
   unrated: number;
 }
 
-export interface PendingEvaluations {
+interface PendingEvaluations {
   items: PendingEvaluationItem[];
   chat_ids: string[];
   total: number;
@@ -94,7 +94,7 @@ export async function submitEvaluation(
   return toRecord(payload) ?? record;
 }
 
-export interface ChatEvaluations {
+interface ChatEvaluations {
   /** This user's evaluations in the chat, keyed by message id. */
   records: Record<string, EvaluationRecord>;
   /** Answers from scheduled or loop tasks: they have no evaluation. */

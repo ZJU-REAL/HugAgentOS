@@ -291,6 +291,7 @@ Auth column legend: "User" = session cookie or personal API key (`get_current_us
 | Plan mode | `plans.py` | `/v1/plans` | `POST /generate`, `POST /{plan_id}/execute`, `POST /{plan_id}/cancel` | User |
 | System info | `config.py` | `/v1/config` | `GET /tool-names` (tool display-name map, public) | Public |
 | System info | `meta.py` | `/v1/meta` | `GET /edition` (edition/mode/feature-flag booleans; public probe, never exposes license details) | Public |
+| Prompt management | `prompt_management.py` | `/v1/admin/prompts` | `GET /parts`, `GET/POST /versions`, `POST /preview` | CONFIG |
 | — (schemas only) | `kb_models.py` | — | No endpoints: shared Pydantic models for the KB routes | — |
 
 ### Enterprise Edition (EE) routes
@@ -302,7 +303,6 @@ The last column is the license feature flag declared in `EE_ROUTERS`; `—` mean
 | Audit | `audit.py` | `/v1/audit` | `GET /logs`, `GET /logs/export/csv`, `GET /stats` | User | `audit` |
 | Content admin | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`, `POST /upload`, `PUT /{skill_id}/toggle` | CONFIG | `content_admin` |
 | Content admin | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`, `POST /{kb_id}/documents`, `GET /{kb_id}/chunks` | CONFIG | `content_admin` |
-| Content admin | `admin_prompts.py` | `/v1/admin/prompts` | `GET /parts`, `GET/POST /versions`, `POST /preview` | CONFIG | `content_admin` |
 | Content admin | `admin_mcp_servers.py` | `/v1/admin/mcp-servers` | `GET/POST /`, `POST /{server_id}/test`, `POST /reload-pool` | CONFIG | `content_admin` |
 | Content admin | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`, `PUT /{agent_id}/toggle`, `GET /export` | CONFIG | `content_admin` |
 | Content admin | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`, `POST /{draft_id}/approve` (skill distillation review) | CONFIG | `content_admin` |

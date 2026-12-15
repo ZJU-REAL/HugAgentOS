@@ -52,13 +52,16 @@ class ScriptRunnerProvider(CompletionMixin):
     # the only isolation boundary there is here.
     runs_on_host = True
 
-    def __init__(self) -> None:
-        # Access settings.sandbox.runner_url on each call so test monkeypatching stays effective
-        pass
-
     @property
     def _base_url(self) -> str:
         return settings.sandbox.runner_url
+
+    def _client(self, timeout) -> httpx.AsyncClient:
+        # Loading the certificate store costs more than the whole request to a
+        # plain-HTTP sidecar, so only an https runner pays for it.
+        return httpx.AsyncClient(
+            timeout=timeout, headers=auth_headers(), verify=self._base_url.startswith("https:")
+        )
 
     async def _execution_body(self, req: ProcessRequest) -> dict:
         capability_view_key = None
@@ -155,10 +158,7 @@ class ScriptRunnerProvider(CompletionMixin):
         # Never retry a start/write: a lost HTTP response is not evidence that
         # the command or the input was not already applied.
         try:
-            async with httpx.AsyncClient(
-                timeout=max(0, min(wait_ms, 300000)) / 1000 + 30,
-                headers=auth_headers(),
-            ) as client:
+            async with self._client(max(0, min(wait_ms, 300000)) / 1000 + 30) as client:
                 response = await client.post(self._base_url + route, json=body)
                 response.raise_for_status()
                 payload = response.json()
@@ -221,7 +221,7 @@ class ScriptRunnerProvider(CompletionMixin):
             "content_b64": base64.b64encode(content).decode("ascii"),
         }
         try:
-            async with httpx.AsyncClient(timeout=30, headers=auth_headers()) as client:
+            async with self._client(30) as client:
                 resp = await client.post(f"{self._base_url}/put_file", json=body)
                 resp.raise_for_status()
         except httpx.ConnectError as e:
@@ -238,7 +238,7 @@ class ScriptRunnerProvider(CompletionMixin):
     ) -> bytes:
         """Read bytes from this conversation's sidecar workspace."""
         try:
-            async with httpx.AsyncClient(timeout=30, headers=auth_headers()) as client:
+            async with self._client(30) as client:
                 resp = await client.post(
                     f"{self._base_url}/get_file",
                     json={"session_id": session_id, "user_id": user_id, "path": path},
@@ -271,7 +271,7 @@ class ScriptRunnerProvider(CompletionMixin):
             pool=10.0,
         )
         try:
-            async with httpx.AsyncClient(timeout=timeout, headers=auth_headers()) as client:
+            async with self._client(timeout) as client:
                 async with client.stream(
                     "POST",
                     f"{self._base_url}/get_file_raw",
@@ -320,7 +320,7 @@ class ScriptRunnerProvider(CompletionMixin):
         if not session_id:
             return
         try:
-            async with httpx.AsyncClient(timeout=30, headers=auth_headers()) as client:
+            async with self._client(30) as client:
                 resp = await client.post(
                     f"{self._base_url}/sessions/close",
                     json={"session_id": session_id},
@@ -334,7 +334,7 @@ class ScriptRunnerProvider(CompletionMixin):
         if not session_id:
             return False
         try:
-            async with httpx.AsyncClient(timeout=10, headers=auth_headers()) as client:
+            async with self._client(10) as client:
                 resp = await client.post(
                     f"{self._base_url}/sessions/touch",
                     json={"session_id": session_id},
@@ -350,7 +350,7 @@ class ScriptRunnerProvider(CompletionMixin):
 
     async def health(self) -> bool:
         try:
-            async with httpx.AsyncClient(timeout=3, headers=auth_headers()) as client:
+            async with self._client(3) as client:
                 resp = await client.get(f"{self._base_url}/health")
                 return resp.status_code == 200
         except Exception:

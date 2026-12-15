@@ -3,8 +3,8 @@
  * IME 回车门禁（构建前执行，与 check-squeezed-rows 同级）。
  *
  * 背景：拼音输入法里按回车是“确认候选词”，不能发送。Chrome 给这个 keydown 标 isComposing，
- * 但 WebKit（Safari、桌面端 WKWebView）先结束输入法组合再派发 keydown，isComposing 已是 false。
- * 各组件自己写 `nativeEvent.isComposing` 判断，在桌面端就会把消息直接发出去。
+ * 但 WebKit（Safari）先结束输入法组合再派发 keydown，isComposing 已是 false。
+ * 各组件自己写 `nativeEvent.isComposing` 判断，在 Safari 上就会把消息直接发出去。
  *
  * 现在统一由 utils/ime.ts 的 installImeEnterGuard()（main.tsx 启动时安装）在 window 捕获阶段拦掉
  * 属于输入法的回车：React 处理器、antd onPressEnter、表单隐式提交都收不到它。组件只处理普通回车。

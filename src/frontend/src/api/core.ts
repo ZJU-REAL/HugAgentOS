@@ -97,16 +97,6 @@ export interface UserPreferences {
   enabled_mcps?: string[];
 }
 
-export interface AddArtifactToKBResult {
-  document_id: string;
-  kb_id: string;
-  title: string;
-  filename: string;
-  size_bytes: number;
-  uploaded_at: string;
-  already_exists?: boolean;
-}
-
 export const getApiUrl = (): string => API_BASE;
 /** Absolute ws:// or wss:// URL for an API path, matching the page's protocol. */
 export function webSocketUrl(path: string): string {
@@ -116,13 +106,13 @@ export function webSocketUrl(path: string): string {
 }
 
 // ── Hybrid routing（桌面双模式：云端为主 + 本机执行本地项目）─────────────────
-// 桌面壳的 Rust 反代按请求头分流：带 `x-hugagent-target: local` → 本机执行面
+// 桌面壳的本地反代按请求头分流：带 `x-hugagent-target: local` → 本机执行面
 // （127.0.0.1:32101），否则 → 云端。前端唯一的「本地」判定真源是项目
 // kind==='local'；聊天则继承其绑定项目。此处维护两个注册表（api.ts 内自洽，
 // 不引 store，避免模块环）。仅 provision_mode==='dual' 时生效；web 上恒为空。
 
 // 头名必须用全小写技术标识：大写 HugAgentOS 会被 CE 品牌变换改写成 HugAgentOS，
-// 与桌面壳 Rust 反代匹配的小写常量（proxy.rs TARGET_HEADER）对不上，路由整体失效。
+// 与桌面壳本地反代匹配的小写常量（desktop/src/main/proxy/context.ts TARGET_HEADER）对不上，路由整体失效。
 export const LOCAL_TARGET_HEADER = 'x-hugagent-target';
 
 let _hybridDual = false;
@@ -273,7 +263,7 @@ function inferTargetHeadersFromUrl(url: string): Record<string, string> {
 }
 
 /** <img>/<iframe>/<video> 等 src 场景无法带请求头：本地归属的 URL 追加
- *  ?hg_target=local（Rust 反代等价识别）。非本地/非双模式原样返回。 */
+ *  ?hg_target=local（桌面壳本地反代等价识别）。非本地/非双模式原样返回。 */
 export function maybeLocalizeUrl(url: string): string {
   if (!url || Object.keys(inferTargetHeadersFromUrl(url)).length === 0) return url;
   if (url.includes('hg_target=local')) return url;

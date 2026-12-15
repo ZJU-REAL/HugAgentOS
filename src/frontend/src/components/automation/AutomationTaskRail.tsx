@@ -8,6 +8,7 @@ import { navigateTo, pathForPanel } from '../../routing/navigation';
 import { useAutomationChatStore } from '../../stores/automationChatStore';
 import type { AutomationRun } from '../../types';
 import { formatDayLabel } from '../../utils/listTime';
+import { stripMarkdown } from '../../utils/markdown';
 import { SkeletonLines } from '../common/LoadState';
 import { AskCard, Blank, FrameTop, IconButton, List, Row } from '../ui';
 import { AutomationTaskSettings } from './AutomationTaskSettings';
@@ -37,7 +38,7 @@ function RunHistory({ runs, chatId, onOpen }: { runs: AutomationRun[]; chatId?: 
     const failed = run.status === 'failed';
     const running = isRunActive(run);
     return <Row key={run.run_id} icon={formatDayLabel(run.started_at)} selected={!!chatId && run.chat_id === chatId}
-      title={<span className={failed ? 'is-error' : undefined}>{running ? t('执行中') : failed ? run.error_message || t('执行失败') : run.result_summary || t('已执行')}</span>}
+      title={<span className={failed ? 'is-error' : undefined}>{running ? t('执行中') : failed ? run.error_message || t('执行失败') : stripMarkdown(run.result_summary) || t('已执行')}</span>}
       end={running ? <LoaderCircle className="jx-spin" aria-label={t('执行中')} /> : undefined}
       onClick={run.chat_id ? () => onOpen(run) : undefined} />;
   })}</List>;

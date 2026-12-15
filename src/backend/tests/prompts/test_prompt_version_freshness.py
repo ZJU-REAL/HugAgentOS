@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.db import engine as db_engine
+from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import AdminPromptPart, ContentBlock, SystemConfig
 from core.llm import prompt_storage as pvs
 from tests.db_support import share_factory
@@ -23,6 +24,7 @@ def prompt_db(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'prompts.db'}"
     engine = create_engine(url)
     ContentBlock.__table__.create(engine)
+    create_prompt_pool_tables(engine)
     AdminPromptPart.__table__.create(engine)
     SystemConfig.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
@@ -57,6 +59,7 @@ with sessions() as db:
             PromptPartPayload(part_id="guidance" if sys.argv[2] == "desktop" else "system/00_role",
                               content=sys.argv[4])]),
         db=db,
+        editor="other-worker",
     )
 """
     result = subprocess.run(

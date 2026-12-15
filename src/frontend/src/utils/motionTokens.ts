@@ -18,10 +18,6 @@ export const EASE = {
   exit: [0.4, 0, 1, 1] as const,
 };
 
-export const STAGGER_STEP = 0.06;
-
-/** Backward-compatible alias: the SLIDE_EASE formerly inlined in App.tsx */
-export const SLIDE_EASE = EASE.brandOut;
 
 /** Three spring presets (unified feel across the whole app, don't write ad-hoc stiffness/damping anymore) */
 export const SPRING = {
@@ -34,7 +30,7 @@ export const SPRING = {
 } as const;
 
 /** CSS stagger cap: no more delay is added after the Nth item */
-export const STAGGER_CAP = 8;
+const STAGGER_CAP = 8;
 
 /** Inline style for the --stagger-i of .jx-anim-stagger children (after the cap, they appear in the same frame) */
 export const staggerStyle = (i: number, cap: number = STAGGER_CAP): CSSProperties =>

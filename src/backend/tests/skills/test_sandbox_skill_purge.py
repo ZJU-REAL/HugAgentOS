@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.skills.config import LEGACY_SHARED_LINK_NAME, SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, prune_orphan_sandbox_skill_dirs, purge_skill_sandbox_files, skill_files_dir, sync_user_skill_view
+from core.capabilities.skills.config import LEGACY_SHARED_LINK_NAME, SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, purge_skill_sandbox_files, skill_files_dir, sync_user_skill_view
 
 
 def _a_builtin_skill_id() -> str:
@@ -146,42 +146,6 @@ def test_purge_keeps_builtin_skills(skills_dir) -> None:
     _make(skills_dir, builtin)
     assert purge_skill_sandbox_files(builtin) is False
     assert (skills_dir / builtin).is_dir()
-
-
-def test_prune_sweeps_leftovers_in_both_layers(skills_dir) -> None:
-    builtin = _a_builtin_skill_id()
-    _make(skills_dir, builtin)
-    _make(skills_dir, "still-global")
-    _make(skills_dir, "deleted-long-ago")
-    _make(skills_dir, "private-in-the-wrong-place")  # pre-isolation leftover
-    _make(get_user_skills_dir("alice"), "market-skill-alice")
-    _make(get_user_skills_dir("alice"), "market-skill-alice-deleted")
-    sync_user_skill_view("alice")
-
-    removed = prune_orphan_sandbox_skill_dirs(
-        {
-            "still-global": None,
-            "private-in-the-wrong-place": "alice",
-            "market-skill-alice": "alice",
-        }
-    )
-
-    assert removed == 3
-    assert (skills_dir / builtin).is_dir()
-    assert (skills_dir / "still-global").is_dir()
-    assert not (skills_dir / "deleted-long-ago").exists()
-    assert not (skills_dir / "private-in-the-wrong-place").exists()
-    assert (get_user_skills_dir("alice") / "market-skill-alice").is_dir()
-    assert not (get_user_skills_dir("alice") / "market-skill-alice-deleted").exists()
-
-
-def test_prune_keeps_the_view_links(skills_dir) -> None:
-    _make(skills_dir, "still-global")
-    view = sync_user_skill_view("alice")
-
-    prune_orphan_sandbox_skill_dirs({"still-global": None})
-
-    assert (view / "still-global").is_symlink()
 
 
 def test_loader_materializes_a_private_skill_into_its_owners_dir(skills_dir) -> None:

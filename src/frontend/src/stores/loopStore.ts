@@ -11,7 +11,7 @@ export interface LoopPlanReq {
 }
 
 /** Conversation-mode "live plan bar" state — bound to the session that initiated the loop. */
-export interface LoopLivePlan {
+interface LoopLivePlan {
   chatId: string;
   loopId?: string;       // The bound loop_id — used on "continue" to resume the same loop from the breakpoint
   objective: string;

@@ -10,9 +10,16 @@ from tests.api.chat_fork_fixtures import fork_env  # noqa: F401
 
 @pytest.mark.parametrize("group_by", ["user", "model", "day"])
 def test_security_usage_overview_ignores_forked_history(fork_env, group_by):
+    from core.db.models import ModelProvider, UserShadow
+    from features.desktop.models import DesktopRecord
     from features.security_console.api.internal_security import SecurityQueryBody, usage
 
     client, sessions, _ = fork_env
+    with sessions() as db:
+        for model in (UserShadow, ModelProvider, DesktopRecord):
+            model.__table__.create(db.get_bind(), checkfirst=True)
+        db.add(UserShadow(user_id="owner", username="Owner"))
+        db.commit()
     moment = datetime.utcnow() - timedelta(hours=1)
     with sessions() as db:
         for row in db.query(ChatMessage):

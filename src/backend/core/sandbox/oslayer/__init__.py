@@ -11,17 +11,13 @@ Three properties are deliberate and worth keeping:
   :class:`SandboxUnavailableError`; a policy the platform cannot fully enforce
   raises :class:`SandboxUnenforceableError`. There is no code path that returns
   an unconfined launch.
-* **The policy is data.** It carries no platform vocabulary, serializes to JSON,
-  and is resolved against a :class:`PolicyContext` only at build time.
-* **Nothing is imported until it is used.** The Windows launcher runs once per
-  command and reaches only ``windows_runtime`` plus the ``ctypes`` bindings, but
-  importing any submodule runs this file first. Eagerly re-exporting the whole
-  surface here would therefore put the policy model — and ``dataclasses`` and
-  ``typing`` behind it — on that per-command path for nothing. Hence the lazy
-  ``__getattr__`` below, and hence no ``typing`` import in this file either;
-  importing ``typing`` alone costs more than the rest of the launcher's startup.
-  Callers wanting precise types can import from the submodule that defines the
-  name, which is fully annotated.
+* **The policy is data.** It carries no platform vocabulary and is resolved
+  against a :class:`PolicyContext` only at build time. Only the finished
+  :class:`SandboxLaunch` crosses to the runner process.
+* **Nothing is imported until it is used.** The runner reaches only
+  ``windows_runtime`` plus the ``ctypes`` bindings, and importing any submodule
+  runs this file first; the lazy ``__getattr__`` below keeps the policy model
+  out of that process.
 
 The model and all three backends are ports of the Codex sandbox
 (https://github.com/openai/codex, Apache-2.0); each module names the upstream
@@ -45,14 +41,12 @@ _EXPORTS = {
     "SandboxUnenforceableError": "errors",
     "AccessMode": "models",
     "FileSystemEntry": "models",
-    "FileSystemKind": "models",
     "FileSystemPolicy": "models",
     "NetworkPolicy": "models",
     "PolicyContext": "models",
     "SandboxPolicy": "models",
     "SpecialPath": "models",
-    "build_filesystem_policy": "builders",
-    "unrestricted_policy": "builders",
+    "build_filesystem_policy": "models",
 }
 
 

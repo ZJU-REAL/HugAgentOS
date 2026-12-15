@@ -67,7 +67,7 @@ class PrivateBashTests(unittest.TestCase):
 
     def test_runner_prefers_private_runtime_even_with_a_host_bash(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / "relocated runtime"
+            root = Path(folder).resolve() / "relocated runtime"
             private = root / "native/git-bash/usr/bin/bash.exe"
             private.parent.mkdir(parents=True)
             private.write_bytes(b"private")

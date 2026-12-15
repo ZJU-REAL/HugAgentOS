@@ -229,6 +229,19 @@ def _init_schema():
         with engine.begin() as connection:
             if copy_market_permissions_once(connection):
                 logger.info("Market install permissions split from self-add permissions")
+        from core.db.prompt_pool_upgrade import move_prompt_pool_to_rows
+
+        with engine.begin() as connection:
+            moved = move_prompt_pool_to_rows(connection)
+        if moved:
+            logger.info("Prompt version pool moved to row storage: %d versions", moved)
+        from core.db.skill_versions_upgrade import ensure_schema, seed_initial_skill_versions
+
+        with engine.begin() as connection:
+            ensure_schema(connection)
+            seeded = seed_initial_skill_versions(connection)
+        if seeded:
+            logger.info("Skill version history started for %d skills", seeded)
 
 
 def _init_schema_tables():

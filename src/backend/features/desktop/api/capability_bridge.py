@@ -1,4 +1,4 @@
-"""capability bridge responsibilities."""
+"""Desktop shell → local backend: push or clear the cloud identity and report sync progress."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
@@ -11,7 +11,6 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 import logging
 logger = logging.getLogger(__name__)
-from features.desktop.api import desktop_capability_state
 
 class CloudBridgeBody(BaseModel):
     cloud_base: str = Field(..., min_length=1, description="云端后端根地址（含协议）")

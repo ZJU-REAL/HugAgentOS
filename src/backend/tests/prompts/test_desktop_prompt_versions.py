@@ -1,10 +1,10 @@
 """Desktop versions use real CRUD; previews never activate drafts."""
-from core.llm import prompt_storage as prompt_storage_module
 from core.llm import prompt_versions as prompt_versions_module
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import Session
+from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import ContentBlock
 from core.llm import prompt_storage as pvs
 from prompts.desktop_templates import render_desktop_part, desktop_version
@@ -15,12 +15,11 @@ def db(monkeypatch):
     # One connection for every thread: preview steps run in worker threads.
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     ContentBlock.__table__.create(engine)
-    prompt_storage_module.invalidate_cache()
+    create_prompt_pool_tables(engine)
     with Session(engine) as session:
         monkeypatch.setattr(pvs, "SessionLocal", lambda: Session(engine))
         share_factory(monkeypatch, lambda: Session(engine))
         yield session
-    prompt_storage_module.invalidate_cache()
     engine.dispose()
 
 
@@ -101,7 +100,7 @@ async def test_preview_unsaved_parts_and_snapshot_roundtrip(db, monkeypatch):
         api.PromptPartPayload(part_id="guidance", content="UNSAVED_PREVIEW")])))["data"]
     assert "UNSAVED_PREVIEW" in data["prompt"]
     assert "UNSAVED_PREVIEW" not in render_desktop_part("guidance")
-    api.import_snapshot(before, db=db)
+    api.import_snapshot(before, db=db, editor="tester")
     after = api.export_snapshot(db=db)["data"]["blocks"]
     assert {k: v["payload"] for k, v in after.items()} == {k: v["payload"] for k, v in before["blocks"].items()}
 

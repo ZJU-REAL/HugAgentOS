@@ -279,7 +279,7 @@ export async function processPlanGenerateStream(
  * useful for capturing ``run_started`` to wire up the stop button before the
  * full stream completes.
  */
-export async function readPlanSse(
+async function readPlanSse(
   response: Response,
   onEvent?: (event: Record<string, unknown>) => void,
 ): Promise<Array<Record<string, unknown>>> {
@@ -318,7 +318,7 @@ export function makePlanAppender(chatId: string, bubbleUid: string) {
 }
 
 /** Build structured plan data for PlanCard segment rendering */
-export function buildPlanSegmentData(planData: Record<string, unknown>): MessageSegment['planData'] {
+function buildPlanSegmentData(planData: Record<string, unknown>): MessageSegment['planData'] {
   const steps = (planData.steps || []) as Array<Record<string, unknown>>;
   return {
     mode: 'preview',

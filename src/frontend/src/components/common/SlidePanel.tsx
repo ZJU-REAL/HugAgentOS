@@ -1,9 +1,9 @@
 import { AnimatePresence, animate, motion, usePresence, useReducedMotion } from 'motion/react';
 import { useLayoutEffect, useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { DUR, EASE, SLIDE_EASE } from '../../utils/motionTokens';
+import { DUR, EASE } from '../../utils/motionTokens';
 
-export type SlidePanelMode = 'expand' | 'slide';
+type SlidePanelMode = 'expand' | 'slide';
 
 interface SlidePanelProps {
   show: boolean;
@@ -36,7 +36,7 @@ export function SlidePanel({ show, panelKey, children, className, mode = 'expand
             initial={{ opacity: 0, x }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x, transition: { duration: duration * 0.7, ease: EASE.exit } }}
-            transition={{ duration, ease: SLIDE_EASE }}
+            transition={{ duration, ease: EASE.brandOut }}
             style={FRAME_STYLE}
           >
             {children}
@@ -126,7 +126,7 @@ function ExpandFrame({ children, className, x, duration }: {
       } else if (kind === 'slide') {
         release(el);
         el.style.opacity = '0';
-        controls = animate(el, { opacity: [0, 1], x: [x, 0] }, { duration, ease: SLIDE_EASE });
+        controls = animate(el, { opacity: [0, 1], x: [x, 0] }, { duration, ease: EASE.brandOut });
       } else {
         release(el);
         el.style.opacity = '0';

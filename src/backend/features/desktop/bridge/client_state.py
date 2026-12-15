@@ -1,4 +1,4 @@
-"""client state responsibilities."""
+"""Process-wide state of the cloud bridge and the locks that guard it."""
 from __future__ import annotations
 import threading
 from typing import Any, Dict, Optional, Tuple

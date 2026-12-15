@@ -157,13 +157,35 @@ def import_docs_snapshot(
     }
 
 
-def build_prompt_snapshot(db: Session) -> dict[str, Any]:
-    """Build a portable snapshot of the system prompt pool (prompt_versions).
+def _prompt_hub_map() -> dict[str, str]:
+    return {
+        alias: db_id
+        for alias, db_id in content_blocks_constants.PROMPT_BLOCK_MAP.items()
+        if alias != content_blocks_constants.PROMPT_VERSIONS_ALIAS
+    }
 
-    Same format as the docs snapshot, but scoped to PROMPT_BLOCK_MAP so it can
-    be migrated across environments independently of docs/page config.
+
+def build_prompt_snapshot(db: Session) -> dict[str, Any]:
+    """Build a portable snapshot of the system prompt pool and the prompt hub.
+
+    The pool lives in row tables but is exported in the original single-document shape
+    (``blocks.prompt_versions.payload = {active, versions, custom_kinds}``) so snapshots
+    move between environments on either storage.
     """
-    return build_docs_snapshot(db, block_map=content_blocks_constants.PROMPT_BLOCK_MAP)
+    from core.llm import prompt_storage
+
+    snapshot = build_docs_snapshot(db, block_map=_prompt_hub_map())
+    pool = prompt_storage.export_pool(db)
+    updated = [v["updated_at"] for v in pool["versions"] if v.get("updated_at")]
+    snapshot["blocks"] = {
+        content_blocks_constants.PROMPT_VERSIONS_ALIAS: {
+            "payload": pool,
+            "updated_at": max(updated) if updated else None,
+            "updated_by": None,
+        },
+        **snapshot["blocks"],
+    }
+    return snapshot
 
 
 def import_prompt_snapshot(
@@ -173,11 +195,41 @@ def import_prompt_snapshot(
     overwrite: bool = True,
     default_updated_by: str | None = None,
 ) -> dict[str, Any]:
-    """Import a system prompt pool snapshot (counterpart of build_prompt_snapshot)."""
-    return import_docs_snapshot(
-        db,
-        snapshot,
-        overwrite=overwrite,
-        default_updated_by=default_updated_by,
-        block_map=content_blocks_constants.PROMPT_BLOCK_MAP,
-    )
+    """Import a system prompt pool snapshot (counterpart of build_prompt_snapshot).
+
+    The pool block replaces every version, activation and custom kind in one transaction;
+    with ``overwrite=False`` it is skipped when the pool already has versions.
+    """
+    from core.llm import prompt_storage
+
+    normalized = normalize_docs_snapshot(snapshot, block_map=content_blocks_constants.PROMPT_BLOCK_MAP)
+    pool_block = normalized["blocks"].pop(content_blocks_constants.PROMPT_VERSIONS_ALIAS, None)
+    imported: list[str] = []
+    skipped: list[str] = []
+    if pool_block is not None:
+        if not overwrite and prompt_storage.list_versions(db=db):
+            skipped.append(content_blocks_constants.PROMPT_VERSIONS_ALIAS)
+        else:
+            prompt_storage.replace_pool(
+                pool_block["payload"],
+                db=db,
+                updated_by=pool_block["updated_by"] or default_updated_by or "admin_import",
+            )
+            imported.append(content_blocks_constants.PROMPT_VERSIONS_ALIAS)
+    if normalized["blocks"]:
+        hub = import_docs_snapshot(
+            db,
+            {**snapshot, "blocks": {k: snapshot["blocks"][k] for k in normalized["blocks"]}},
+            overwrite=overwrite,
+            default_updated_by=default_updated_by,
+            block_map=_prompt_hub_map(),
+        )
+        imported += hub["imported"]
+        skipped += hub["skipped"]
+    return {
+        "schema_version": normalized["schema_version"],
+        "imported": imported,
+        "skipped": skipped,
+        "count": len(imported),
+        "overwrite": overwrite,
+    }

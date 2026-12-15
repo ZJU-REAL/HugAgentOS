@@ -15,7 +15,8 @@
 .jx-homeRow:hover{background:var(--color-fill-hover);}
 .jx-homeRow:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
 .jx-homeRow>span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.jx-homeRow>small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;color:var(--color-text-tertiary);}
+.jx-homeMore.ant-btn{color:inherit;}
+.jx-homeRow>small{flex:none;white-space:nowrap;font-size:14px;color:var(--color-text-tertiary);}
 .jx-homeDot{flex:none;width:6px;height:6px;border-radius:3px;background:var(--color-primary);}
 .jx-homeGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));column-gap:16px;}
 /* 个人问题还没回来时先占住高度，输入框不跳动。 */

@@ -2,11 +2,7 @@
 from __future__ import annotations
 import csv
 import io
-import os
-import subprocess
-import tempfile
-from core.files.content.office import find_libreoffice_binary
-from core.infra.proc import no_window_kwargs
+from core.files.content.office import convert_with_libreoffice
 from core.files.content import text_parser
 
 
@@ -89,72 +85,43 @@ def parse_xlsx_single_sheet(file_bytes: bytes, sheet_name: str) -> str:
         wb.close()
 
 
-def parse_xls(file_bytes: bytes) -> str:
-    """Parse legacy XLS bytes → markdown tables.
+def parse_xls(file_bytes: bytes, suffix: str = ".xls") -> str:
+    """Parse legacy XLS (or WPS .et) bytes → markdown tables.
 
-    Tries xlrd first; falls back to LibreOffice → XLSX → openpyxl.
+    Tries xlrd when installed; falls back to LibreOffice → XLSX → openpyxl.
     """
+    return _parse_with_xlrd(file_bytes) or parse_xlsx(convert_xls_to_xlsx(file_bytes, suffix))
+
+
+def _parse_with_xlrd(file_bytes: bytes) -> str | None:
+    """Markdown tables via xlrd, or None when xlrd is missing or cannot read the file."""
     try:
         import xlrd
         wb = xlrd.open_workbook(file_contents=file_bytes)
-        sections: list[str] = []
-        for sheet in wb.sheets():
-            if sheet.nrows == 0:
-                continue
-            header = [str(sheet.cell_value(0, c) or "") for c in range(sheet.ncols)]
-            data_rows = []
-            for r in range(1, sheet.nrows):
-                row = [str(sheet.cell_value(r, c) or "") for c in range(sheet.ncols)]
-                if all(v == "" for v in row):
-                    continue
-                data_rows.append(row)
-            sections.append(rows_to_markdown(header, data_rows, sheet.name))
-        if not sections:
-            raise RuntimeError("XLS 文件无有效数据")
-        return "\n\n".join(sections)
     except ImportError:
-        pass  # xlrd not installed, try LibreOffice fallback
+        return None
+    except xlrd.XLRDError:
+        return None  # e.g. a WPS .et workbook xlrd cannot read; LibreOffice still can
+    sections: list[str] = []
+    for sheet in wb.sheets():
+        if sheet.nrows == 0:
+            continue
+        header = [str(sheet.cell_value(0, c) or "") for c in range(sheet.ncols)]
+        data_rows = []
+        for r in range(1, sheet.nrows):
+            row = [str(sheet.cell_value(r, c) or "") for c in range(sheet.ncols)]
+            if all(v == "" for v in row):
+                continue
+            data_rows.append(row)
+        sections.append(rows_to_markdown(header, data_rows, sheet.name))
+    if not sections:
+        raise RuntimeError("XLS 文件无有效数据")
+    return "\n\n".join(sections)
 
-    # Fallback: LibreOffice → XLSX → openpyxl
-    xlsx_bytes = convert_xls_to_xlsx(file_bytes)
-    return parse_xlsx(xlsx_bytes)
 
-
-def convert_xls_to_xlsx(file_bytes: bytes) -> bytes:
+def convert_xls_to_xlsx(file_bytes: bytes, suffix: str = ".xls") -> bytes:
     """Use LibreOffice headless to convert XLS → XLSX."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        input_path = os.path.join(tmpdir, "input.xls")
-        with open(input_path, "wb") as f:
-            f.write(file_bytes)
-
-        try:
-            result = subprocess.run(
-                [
-                    find_libreoffice_binary() or "libreoffice",
-                    "--headless",
-                    "--convert-to", "xlsx",
-                    "--outdir", tmpdir,
-                    input_path,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=120,
-                **no_window_kwargs(),
-            )
-        except FileNotFoundError:
-            raise RuntimeError(
-                "xlrd 和 LibreOffice 均不可用，无法解析 XLS 文件"
-                "（pip install xlrd 或安装 LibreOffice）"
-            )
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("LibreOffice 转换 XLS → XLSX 超时")
-
-        output_path = os.path.join(tmpdir, "input.xlsx")
-        if not os.path.exists(output_path):
-            raise RuntimeError(f"LibreOffice 转换 XLS 失败: {result.stderr[:300]}")
-
-        with open(output_path, "rb") as f:
-            return f.read()
+    return convert_with_libreoffice(file_bytes, suffix, "xlsx", label="XLS")
 
 
 def parse_csv(file_bytes: bytes) -> str:

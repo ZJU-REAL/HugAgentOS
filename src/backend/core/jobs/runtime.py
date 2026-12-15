@@ -11,15 +11,18 @@ import core.jobs.state as state
 import core.jobs.supervisor as supervisor
 from core.jobs.store import JobService
 from core.db.threads import run_in_session
+from core.sandbox.permissions.tool_specs import DEFAULT_JOB_INTERPRETER
 
 logger = logging.getLogger(__name__)
 
 
-async def _launch(jid, user_id, *, resume=False):
+async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
     attempt = state.begin_attempt(jid, user_id, resume=resume)
     process_state().launches[jid] = asyncio.current_task()
     try:
-        execution = await asyncio.wait_for(process.launch(state.snapshot(jid)), timeout=90)
+        execution = await asyncio.wait_for(
+            process.launch(state.snapshot(jid), sandbox_launch), timeout=90
+        )
         entry = supervisor.attach(execution)
         # Confirmation is a runner callback, or a verified terminal receipt.
         await asyncio.wait_for(entry.ready.wait(), timeout=supervisor.STARTUP_SECONDS + 20)
@@ -52,7 +55,8 @@ async def start_job(
     session_id,
     budget=None,
     start_params=None,
-    interpreter="${PY_BIN:-python3}",
+    interpreter=DEFAULT_JOB_INTERPRETER,
+    sandbox_launch=None,
 ):
     def _create_job(db):
         job = JobService(db).create(
@@ -68,7 +72,7 @@ async def start_job(
         jid = job.job_id
         return jid
     jid = await run_in_session(_create_job)
-    return await _launch(jid, user_id)
+    return await _launch(jid, user_id, sandbox_launch=sandbox_launch)
 
 
 @owner.owned
@@ -115,11 +119,11 @@ async def cancel_job(job_row_id, *, user_id):
 
 
 @owner.owned
-async def resume_job(job_row_id, *, user_id, chat_id=None):
+async def resume_job(job_row_id, *, user_id, chat_id=None, sandbox_launch=None):
     try:
         if state.snapshot(job_row_id)["status"] in state.TERMINAL:
             await supervisor.wait(job_row_id)
-        await _launch(job_row_id, user_id, resume=True)
+        await _launch(job_row_id, user_id, resume=True, sandbox_launch=sandbox_launch)
         return {"ok": True, "job_id": job_row_id}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}

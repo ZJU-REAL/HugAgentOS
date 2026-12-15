@@ -43,6 +43,18 @@ def test_secret_mismatch_falls_through(db_session, monkeypatch):
     assert desktop_bridge.resolve_bridge_user(req, db_session) is None
 
 
+def test_non_ascii_secret_is_refused_not_an_error(db_session, monkeypatch):
+    # Header bytes arrive latin-1 decoded; comparing such a str raises TypeError.
+    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    req = _Req(
+        {
+            desktop_bridge.BRIDGE_SECRET_HEADER: "s3cr\u00e9t",
+            desktop_bridge.BRIDGE_USER_HEADER: _user_header(),
+        }
+    )
+    assert desktop_bridge.resolve_bridge_user(req, db_session) is None
+
+
 def test_malformed_user_header_falls_through(db_session, monkeypatch):
     monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(

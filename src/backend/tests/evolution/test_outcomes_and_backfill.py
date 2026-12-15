@@ -1,6 +1,5 @@
 """GCE tickets 08 + 09 — historical backfill and multi-signal outcomes."""
 
-import pytest
 
 from core.evolution.evidence import outcomes as O
 
@@ -89,24 +88,6 @@ def test_outcome_serialises_every_signal():
     payload = outcome.to_dict()
     names = {s["name"] for s in payload["signals"]}
     assert O.SIG_FEEDBACK in names and O.SIG_TOOL_ERRORS in names
-
-
-# ── Late-arriving signals ────────────────────────────────────────────────────
-
-
-def test_late_signal_revises_a_stored_outcome():
-    original = O.build_outcome(tool_call_count=5, tool_error_count=0).to_dict()
-    revised = O.merge_late_signal(original, feedback_rating="dislike")
-    # Ignoring late feedback would bias the evidence toward turns nobody revisited.
-    assert revised["revised"] is True
-    assert revised["previous_verdict"] == original["verdict"]
-
-
-def test_late_signal_preserves_a_prior_hard_failure():
-    original = O.build_outcome(ontology_denied=True).to_dict()
-    revised = O.merge_late_signal(original, feedback_rating="like")
-    # A late thumbs-up must not resurrect a turn the gate blocked.
-    assert revised["hard_failed"] is True
 
 
 # ── Backfill boundary ────────────────────────────────────────────────────────

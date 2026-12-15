@@ -107,19 +107,15 @@ def register_bash(
         # point it actually spawns the process.
         from core.config.local_mode import local_mode_enabled
 
-        authorization = None
-        if local_mode_enabled():
-            from core.sandbox.permissions.dispatch_models import current_local_command_authorization
+        from core.sandbox.permissions.dispatch_models import (
+            PermissionEnforcementError,
+            authorized_local_command,
+        )
 
-            authorization = current_local_command_authorization(cmd)
-            if authorization is None:
-                return _resp_json(
-                    {
-                        "error": ("本机命令缺少匹配的预执行授权票据，已拒绝执行"),
-                        "exit_code": -1,
-                        "blocked": True,
-                    }
-                )
+        try:
+            authorization = authorized_local_command(cmd)
+        except PermissionEnforcementError as exc:
+            return _resp_json({"error": str(exc), "exit_code": -1, "blocked": True})
 
         provider = _get_provider()
 
@@ -133,7 +129,7 @@ def register_bash(
             from core.sandbox.permissions.dispatch_models import LocalConfinementUnavailableError
 
             try:
-                sandbox_launch = authorization.confine()
+                sandbox_launch = await asyncio.to_thread(authorization.confine)
             except LocalConfinementUnavailableError as exc:
                 return _resp_json(
                     {

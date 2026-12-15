@@ -13,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    true as sa_true,
 )
 from core.db.models.column_types import JSONType
 
@@ -52,6 +53,15 @@ class AdminSkill(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     created_by = Column(String(64))
+    # Classification used by the correction loop and the case library: which business
+    # module and scene the skill serves, and which department owns it. Free text, editable.
+    module_name = Column(String(100), nullable=True)
+    scene_name = Column(String(100), nullable=True)
+    owner_department = Column(String(100), nullable=True)
+    # Whether linked cases are appended when the model reads SKILL.md, and how many of
+    # each polarity (N positive + N negative).
+    case_reference_enabled = Column(Boolean, nullable=False, default=True, server_default=sa_true())
+    case_reference_limit = Column(Integer, nullable=False, default=2, server_default="2")
 
     __table_args__ = (
         Index("idx_admin_skills_is_enabled", "is_enabled"),

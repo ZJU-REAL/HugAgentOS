@@ -21,7 +21,7 @@ must execute in separate rounds.
 ## Architecture
 
 ```
-                       ┌──────────────────── mcp container (docker/Dockerfile.mcp) ──┐
+                       ┌──────────────── mcp container (docker/Dockerfile, target mcp) ┐
                        │  extensions.mcp_servers._launcher (one child process per server)│
 ┌─────────┐  HTTP  ┌───┴────┐   :9100  retrieve_dataset_content (KB retrieval)│
 │ backend │───────▶│streama-│   :9101  reserved (retired NL2SQL MCP)          │
@@ -368,7 +368,6 @@ A fresh deployment seeds five **platform-curated templates**. They appear in the
 | GitHub MCP | Fine-grained PAT or OAuth App sign-in | GitHub's official remote MCP supports neither DCR nor CIMD. An administrator can configure one shared OAuth App in the marketplace editor so users only grant consent; otherwise each user enters their own Client ID/Secret. |
 | GitLab MCP | Browser OAuth (recommended) or an access token with `mcp` scope | GitLab's official MCP is Beta; browser sign-in supports DCR, PKCE, and refresh tokens. Regular PATs may not connect. |
 | Alibaba Cloud Observability MCP | A configured personal SSE endpoint | Configure AK/SK first in ModelScope Hosted, Function Compute, or another protected environment. The platform does not collect the cloud AK/SK directly. |
-| Floo MCP | Floo API Key (`FLOO_KEY`) | Floo's official remote MCP at `https://api.getfloo.com/mcp` (streamable HTTP; OAuth also supported). Runtime configuration automatically builds `Authorization: Bearer …`. Floo lets agents build and run production web apps: hosting, Postgres, auth, scheduled jobs and storage. Write tools such as app creation and deploys require explicit confirmation at install. Docs: https://getfloo.com/docs/guides/mcp |
 
 Curated templates use `per_install` discovery: marketplace details show representative official capabilities, while installation connects with that user's credential, discovers the concrete tool schemas, reassesses risk, and saves the result only on the user's private MCP. Templates with write operations, such as GitHub and GitLab, are pre-classified as high risk and require explicit confirmation.
 
@@ -457,6 +456,6 @@ docker-compose up -d --build mcp
 | `src/backend/api/routes/v1/me_capabilities.py` | User self-service private MCP / skill API |
 | `src/backend/features/marketplace/api/mcp_marketplace.py` | User-facing MCP marketplace API |
 | `src/backend/features/marketplace/api/admin_mcp_marketplace.py` | Admin MCP marketplace and review API |
-| `docker/Dockerfile.mcp` | mcp container image (MCP runtime, plotting dependencies, and CJK fonts) |
+| `docker/Dockerfile` (target `mcp`) | mcp container image (MCP runtime, plotting dependencies, and CJK fonts) |
 
 Related docs: [Capability catalog](catalog.md) · [Agent skills](agent-skills.md) · [Knowledge base](knowledge-base.md) · [Editions & licensing](../editions/overview.md)

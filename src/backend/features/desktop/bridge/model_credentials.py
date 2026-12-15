@@ -31,7 +31,7 @@ def gateway_cloud_base(base_url):
 
 
 def sanitize_import(data):
-    """Accept the legacy shell payload at the boundary, persist only a reference."""
+    """The shell imports models with its live capability token; persist only an account reference."""
     from features.desktop.auth.bridge import bridge_enabled
     from features.desktop.capabilities.paths import capabilities_enabled
     from core.capabilities.reference import profile_id
@@ -40,7 +40,7 @@ def sanitize_import(data):
     out = copy.deepcopy(data)
     for provider in out.get("providers") or []:
         key = str(provider.get("api_key") or "")
-        if not (key.startswith(("dcap1.", "dcap2.")) or is_reference(key)):
+        if not (key.startswith("dcap2.") or is_reference(key)):
             continue
         if not bridge_enabled() or not capabilities_enabled():
             raise ValueError("desktop model references require the local desktop backend")
@@ -55,7 +55,6 @@ def sanitize_import(data):
 
 def bind(reference, base_url):
     """Capture identity once per model instance; token rotation stays in memory."""
-    from features.desktop.bridge import client as bridge
     from core.capabilities.reference import profile_id
     from core.capabilities.manifest_protocol import token_subject
 
@@ -72,7 +71,6 @@ def bind(reference, base_url):
 
 
 def headers(reference, base_url, captured_state=None):
-    from features.desktop.bridge import client as bridge
 
     captured_state = captured_state or bind(reference, base_url)
     bridge_identity.require_current_account(captured_state)

@@ -18,6 +18,8 @@ from html import escape
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlunparse
 
+from core.auth.mock_ticket_store import consume_ticket
+from core.auth.mock_ticket_store import generate_ticket as _generate_ticket
 from core.files.content.branding import get_branding_info, is_register_allowed
 from core.infra.logging import get_logger
 from fastapi import APIRouter, Form, Query, Request
@@ -45,12 +47,6 @@ def _login_branding() -> Dict[str, str]:
     }
 
 router = APIRouter(prefix="/mock-sso", tags=["Mock SSO"])
-
-# ── Mock-SSO ticket store ─────────────────────────────────────────────────
-# Moved to core.auth.mock_ticket_store so edition authentication can validate tickets
-# without importing this route module. Re-exported under original names.
-from core.auth.mock_ticket_store import consume_ticket
-from core.auth.mock_ticket_store import generate_ticket as _generate_ticket  # noqa: E402
 
 # Predefined mock users with passwords
 # The password field is only used for mock login verification; it is never sent to business systems with user_info

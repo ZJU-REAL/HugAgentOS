@@ -10,7 +10,7 @@ export interface ReasoningProbeResult {
   numeric_range?: [number, number] | null;
 }
 export interface ReasoningLevel { key: ReasoningKey; value: string | number }
-export interface ReasoningPolicy {
+interface ReasoningPolicy {
   supports_reasoning_effort: boolean;
   reasoning_effort_levels?: ReasoningLevel[];
   default_reasoning_effort?: ReasoningKey;
@@ -21,7 +21,7 @@ export const effortLabels: Record<ReasoningKey, string> = {
 };
 
 export const REASONING_KEYS: ReasoningKey[] = ['low', 'medium', 'high', 'xhigh', 'max'];
-export const DEFAULT_REASONING_LEVELS: ReasoningLevel[] = [
+const DEFAULT_REASONING_LEVELS: ReasoningLevel[] = [
   { key: 'medium', value: 'medium' }, { key: 'high', value: 'high' }, { key: 'xhigh', value: 'xhigh' },
 ];
 const LEGACY_LEVELS: ReasoningLevel[] = [

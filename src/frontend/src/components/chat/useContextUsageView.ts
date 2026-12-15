@@ -11,7 +11,7 @@ import {
 
 type ContextLevel = 'ok' | 'warn' | 'high';
 
-export function levelOf(ratio: number): ContextLevel {
+function levelOf(ratio: number): ContextLevel {
   if (ratio >= 0.85) return 'high';
   if (ratio >= 0.6) return 'warn';
   return 'ok';

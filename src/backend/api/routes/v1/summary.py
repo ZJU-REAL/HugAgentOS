@@ -1,6 +1,6 @@
 """Conversation summary API routes."""
 
-from typing import List, Dict, Any
+from typing import List, Dict
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 

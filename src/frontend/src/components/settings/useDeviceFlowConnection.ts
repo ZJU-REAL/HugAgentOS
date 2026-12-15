@@ -51,7 +51,8 @@ export function useDeviceFlowConnection<S extends DeviceFlowStatusBase, P = void
   onStarted,
 }: UseDeviceFlowConnectionOptions<S, P>) {
   const [status, setStatus] = useState<S | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Starts true: the status is fetched on mount, and the panel must not flash "Connect account" before it arrives.
+  const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   // Bumped by disconnect / a new login so a poll that is still in flight cannot
   // overwrite the newer state when it finally returns.

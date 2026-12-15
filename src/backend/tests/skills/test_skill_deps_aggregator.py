@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from core.db.engine import Base
 from core.db.models import AdminSkill
-from core.capabilities.skills.deps.aggregator import aggregate_all, render_apt_packages, render_npm_package_json, render_pip_requirements, write_manifests
+from core.capabilities.skills.deps.aggregator import aggregate_all, write_manifests
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_merge_dedup(db):
     db.add(_mk("b", {"pip": [{"name": "pandas", "version": ">=1.5,<2.0", "source": "static_scan"}]}))
     db.add(_mk("c", {"pip": [{"name": "numpy", "source": "static_scan"}]}))
     db.commit()
-    pip = render_pip_requirements(db)
+    pip = aggregate_all(db)["pip"]
     # More specific (longer) constraint wins
     assert "pandas>=1.5,<2.0" in pip
     # bare → plain line
@@ -73,7 +73,7 @@ def test_manual_wins_over_other_sources(db):
     db.add(_mk("a", {"pip": [{"name": "pandas", "version": ">=1.0", "source": "requirements.txt"}]}))
     db.add(_mk("b", {"pip": [{"name": "pandas", "version": "==2.1.0", "source": "manual"}]}))
     db.commit()
-    pip = render_pip_requirements(db)
+    pip = aggregate_all(db)["pip"]
     assert "pandas==2.1.0" in pip
     assert "pandas>=1.0" not in pip
 
@@ -82,7 +82,7 @@ def test_caret_version_falls_back_to_bare(db):
     """Poetry-style `^1.2` is not pip-compatible — strip it."""
     db.add(_mk("a", {"pip": [{"name": "pandas", "version": "^1.0", "source": "pyproject.toml"}]}))
     db.commit()
-    pip = render_pip_requirements(db)
+    pip = aggregate_all(db)["pip"]
     # `pandas` line with no operator
     assert "\npandas\n" in pip
     assert "^" not in pip
@@ -91,7 +91,7 @@ def test_caret_version_falls_back_to_bare(db):
 def test_bare_numeric_version_becomes_ge(db):
     db.add(_mk("a", {"pip": [{"name": "pandas", "version": "1.5.0", "source": "manual"}]}))
     db.commit()
-    pip = render_pip_requirements(db)
+    pip = aggregate_all(db)["pip"]
     assert "pandas>=1.5.0" in pip
 
 
@@ -99,7 +99,7 @@ def test_npm_package_json(db):
     db.add(_mk("a", {"npm": [{"name": "pptxgenjs", "version": "^3.0", "source": "package.json"}]}))
     db.add(_mk("b", {"npm": [{"name": "lodash", "source": "static_scan"}]}))
     db.commit()
-    doc = json.loads(render_npm_package_json(db))
+    doc = json.loads(aggregate_all(db)["npm"])
     assert doc["dependencies"]["pptxgenjs"] == "^3.0"
     assert doc["dependencies"]["lodash"] == "*"  # bare → "*"
     assert doc["private"] is True
@@ -109,7 +109,7 @@ def test_apt_packages(db):
     db.add(_mk("a", {"apt": [{"name": "pandoc", "source": "apt-requirements.txt"}]}))
     db.add(_mk("b", {"apt": [{"name": "libreoffice", "source": "manual"}]}))
     db.commit()
-    apt = render_apt_packages(db)
+    apt = aggregate_all(db)["apt"]
     assert "pandoc" in apt and "libreoffice" in apt
     # Sorted
     lines = [l for l in apt.splitlines() if l and not l.startswith("#")]

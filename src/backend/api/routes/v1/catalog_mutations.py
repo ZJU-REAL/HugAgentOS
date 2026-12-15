@@ -7,7 +7,7 @@ from core.db.engine import get_db
 from core.harness.registry.execution_catalog import local_plugin_configs
 from core.infra.exceptions import BadRequestError
 from core.infra.responses import success_response
-from core.capabilities.catalog.overrides import CatalogService
+from core.capabilities.catalog.overrides import OVERRIDE_MARKET_INSTALLED, CatalogService
 from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -182,7 +182,10 @@ def update_catalog_item(
     new_enabled = request.enabled if request.enabled is not None else current_enabled
     new_config = current_config.copy()
     if request.config is not None:
-        new_config.update(request.config)
+        # Only a market install may record that mark (it lifts the admin lock).
+        new_config.update(
+            {k: v for k, v in request.config.items() if k != OVERRIDE_MARKET_INSTALLED}
+        )
 
     # Save override
     catalog_service.update_override(
@@ -193,21 +196,9 @@ def update_catalog_item(
         config=new_config if new_config else None,
     )
 
-    # Invalidate prompt cache: tool/skill changes affect the system prompt
-    try:
-        from prompts.prompt_runtime import invalidate_prompt_cache
+    from core.capabilities.catalog.resolver import invalidate_after_override
 
-        invalidate_prompt_cache()
-    except Exception:
-        pass
-    # Invalidate this user's capability cache so the toggle takes effect on the
-    # next message (otherwise resolve_all_runtime_enabled's 30s cache hides it).
-    try:
-        from core.capabilities.catalog.resolver import invalidate_capability_cache
-
-        invalidate_capability_cache(str(user.user_id))
-    except Exception:
-        pass
+    invalidate_after_override(str(user.user_id))
 
     return success_response(
         data={"kind": normalized_kind, "id": id, "enabled": new_enabled, "config": new_config},

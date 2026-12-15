@@ -7,8 +7,8 @@
  * 开发默认地址（localhost:3000）的包流到用户手里。
  */
 
-/** 构建期布尔值：与 `brand.rs::env_flag` 认的真值保持一致。 */
-export function isTruthy(value) {
+/** 构建期布尔值：只认 1 / true / TRUE / yes，与 src/main/config/brand.ts 的 envFlag 保持一致。 */
+function isTruthy(value) {
   return ["1", "true", "TRUE", "yes"].includes(value);
 }
 

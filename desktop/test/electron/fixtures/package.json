@@ -1,0 +1,1 @@
+{ "name": "hugagent-shell-fixture", "private": true, "type": "module", "main": "dist/main.cjs" }

@@ -39,6 +39,7 @@ export function DingTalkConnect({ target }: { target?: RequestTarget } = {}) {
   const pending = status?.status === 'pending';
 
   return <AccountConnectPanel name={t('钉钉')} loses={t('断开后智能体将无法处理日程、待办和审批。')} connected={status?.status === 'connected'}
+    checking={!status && conn.loading}
     account={[status?.dingtalk_name, status?.corp_id].filter(Boolean).join(t('，'))} problem={status?.last_error} connecting={conn.connecting}
     onConnect={() => void conn.connect()} onDisconnect={() => void conn.disconnect()} onRefresh={() => void conn.refresh(true)}
     flow={pending && <ScanCard title={t('使用钉钉扫码')} qrAlt={t('钉钉授权二维码')} image={status.qr_data_uri} code={status.user_code}

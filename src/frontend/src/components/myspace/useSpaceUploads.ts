@@ -5,7 +5,7 @@ import { createSpaceDirectory, joinPath, uploadSpaceFile } from './spaceFilesApi
 
 const MB = 1024 * 1024;
 
-export interface SpaceUpload { id: number; name: string; state: 'waiting' | 'sending' | 'failed'; reason?: string }
+interface SpaceUpload { id: number; name: string; state: 'waiting' | 'sending' | 'failed'; reason?: string }
 
 let nextId = 0;
 

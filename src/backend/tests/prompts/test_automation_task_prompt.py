@@ -142,6 +142,7 @@ def console(prompt_db):  # noqa: F811
 
 def test_prompt_is_managed_from_the_console_and_takes_effect(console):
     base = "/v1/admin/prompts"
+    prompt_versions.seed_from_filesystem()  # startup seeding; console reads no longer seed
     kinds = console.get(f"{base}/kinds").json()["data"]["kinds"]
     tab = next(k for k in kinds if k["key"] == KIND)
     assert tab["label"] == "定时任务" and tab["builtin"] and tab["visible"]

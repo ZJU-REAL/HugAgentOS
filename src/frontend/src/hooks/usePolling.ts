@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { pageVisible } from '../utils/pageVisibility';
 
-export interface UsePollingOptions {
+interface UsePollingOptions {
   /** Milliseconds between two calls. */
   interval: number;
   /** Poll only while this is true. Turning it off stops the timer at once. */
@@ -12,10 +13,6 @@ export interface UsePollingOptions {
    * visible again the callback runs once right away, then the interval resumes.
    */
   pauseWhenHidden?: boolean;
-}
-
-function pageVisible(): boolean {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
 }
 
 /**

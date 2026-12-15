@@ -18,6 +18,7 @@
 """
 
 from __future__ import annotations
+from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_hashes
 from features.desktop.capabilities import skill_views
@@ -28,11 +29,11 @@ import logging
 import threading
 from typing import Any, Dict, List, Optional
 
-from features.desktop.capabilities import registry, skills, store, manifest_order
+from features.desktop.capabilities import registry, manifest_order
 from core.harness.capability_errors import CloudUnavailable, PackageMissing
 from core.capabilities.identity_rules import KIND_SKILL
 from features.desktop.capabilities.paths import capabilities_enabled
-from core.capabilities.reference import cloud_ref, profile_id
+from core.capabilities.reference import cloud_ref
 
 logger = logging.getLogger(__name__)
 
@@ -42,28 +43,14 @@ _manifest: Optional[Dict[str, Any]] = None
 _error: Optional[str] = None
 
 
-def _profile(state: Dict[str, Any]) -> str:
-    from core.capabilities.manifest_protocol import token_subject
-
-    subject = token_subject(str(state.get("token") or ""))
-    if not subject:
-        raise CloudUnavailable("capability token carries no subject; cannot map an account profile")
-    return profile_id(str(state["cloud_base"]), subject)
-
-
-def _headers(state: Dict[str, Any]) -> Dict[str, str]:
-    from features.desktop.bridge.identity import cloud_headers
-    return cloud_headers(state)
-
-
 def _fetch_manifest(state: Dict[str, Any]) -> Dict[str, Any]:
     from core.capabilities.manifest_protocol import validate_skill_manifest
     from features.desktop.bridge import cloud_http
 
-    ticket = manifest_order.begin(KIND_SKILL, _profile(state))
+    ticket = manifest_order.begin(KIND_SKILL, bridge_identity.require_account_profile(state))
     with _lock:
         current = copy.deepcopy(_manifest)
-    headers = {**_headers(state), "Cache-Control": "no-cache"}
+    headers = {**bridge_identity.cloud_headers(state), "Cache-Control": "no-cache"}
     if current:
         headers["If-None-Match"] = f'"{current["revision"]}"'
     resp = cloud_http.get(
@@ -88,13 +75,13 @@ def _reconcile_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[s
         # (a restored snapshot was applied by the process that saved it). Skip the
         # per-row upserts and the cache write; only retry unfinished preparation.
         with account_scope(state):
-            with manifest_order.apply(KIND_SKILL, _profile(state), manifest):
+            with manifest_order.apply(KIND_SKILL, bridge_identity.require_account_profile(state), manifest):
                 with _lock:
                     _manifest, _error = manifest, None
         return _unfinished(manifest, state)
 
     with account_scope(state):
-        with manifest_order.apply(KIND_SKILL, _profile(state), manifest):
+        with manifest_order.apply(KIND_SKILL, bridge_identity.require_account_profile(state), manifest):
             updates = _apply_intent(manifest, state)
             with _lock:
                 _manifest, _error = manifest, None
@@ -110,14 +97,14 @@ def _unfinished(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
     wanted = {s["skill_id"] for s in manifest["skills"]}
     return [
         inst.install_id
-        for inst in registry.list_installations(kind=KIND_SKILL, profile_id=_profile(state))
+        for inst in registry.list_installations(kind=KIND_SKILL, profile_id=bridge_identity.require_account_profile(state))
         if inst.key in wanted and (not inst.ready or inst.payload.get("update_available"))
     ]
 
 
 def _apply_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
     """Write current intent while the account and manifest publication locks are held."""
-    profile = _profile(state)
+    profile = bridge_identity.require_account_profile(state)
     cloud_base = str(state["cloud_base"])
     wanted = {s["skill_id"]: s for s in manifest["skills"]}
     existing = {
@@ -154,7 +141,7 @@ def _apply_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
 
 def sync_blocking(state: Dict[str, Any]) -> None:
     """Fetch the cloud skill manifest and reconcile intent + views (background thread only)."""
-    global _manifest, _error
+    global _error
     if not capabilities_enabled():
         with _lock:
             _error = "capability store disabled (HUGAGENT_CAPS_ROOT unset)"
@@ -165,7 +152,7 @@ def sync_blocking(state: Dict[str, Any]) -> None:
 
             manifest = _fetch_manifest(state)
             with account_scope(state):
-                with manifest_order.apply(KIND_SKILL, _profile(state), manifest):
+                with manifest_order.apply(KIND_SKILL, bridge_identity.require_account_profile(state), manifest):
                     with _lock:
                         changed = _manifest is None or _manifest["revision"] != manifest["revision"]
                     pending = _reconcile_intent(manifest, state)
@@ -205,7 +192,7 @@ def _download(state: Dict[str, Any], skill_id: str) -> bytes:
     try:
         resp = cloud_http.get(
             f"{state['cloud_base']}/api/v1/desktop/capability/skills/{skill_id}/bundle",
-            headers=_headers(state),
+            headers=bridge_identity.cloud_headers(state),
             timeout=60.0,
         )
     except CloudUnavailable as exc:
@@ -326,7 +313,7 @@ def status() -> Dict[str, Any]:
     installations: List[Dict[str, Any]] = []
     if st and capabilities_enabled():
         try:
-            profile = _profile(st)
+            profile = bridge_identity.require_account_profile(st)
             installations = [
                 inst.to_dict() for inst in registry.list_installations(kind=KIND_SKILL, profile_id=profile)
             ]

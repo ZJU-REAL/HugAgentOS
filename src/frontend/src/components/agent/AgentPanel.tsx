@@ -109,7 +109,7 @@ export function AgentPanel() {
   const groups: LibraryGroup[] = [
     { key: 'todo', title: t('待处理'), rows: matched.filter(rejected).map(rowOf) },
     { key: 'mine', title: t('我建的'), rows: [...(task?.id === NEW ? [{ id: NEW, name: t('新智能体'), icon: <AgentIcon agent={{ agent_id: NEW, name: '', avatar: null }} size={18} /> }] : []), ...on.filter(agent => agent.owner_type === 'user').map(rowOf)] },
-    { key: 'company', title: t('公司'), rows: on.filter(agent => agent.owner_type !== 'user').map(rowOf) },
+    { key: 'org', title: t('组织'), rows: on.filter(agent => agent.owner_type !== 'user').map(rowOf) },
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(agent => !agent.is_enabled && !rejected(agent)).map(rowOf) },
   ];
   const market = useAgentMarket({
@@ -154,7 +154,7 @@ export function AgentPanel() {
     if (doing === 'rename') return <AgentRename key={id} agent={agent} onClose={done} />;
     const edit = canEdit(agent) && canAdd ? () => begin(id, 'edit') : undefined;
     return <AgentDetail key={id} agent={agent} resources={availableResources} source={device(agent.name).source} menu={menuOf(agent)} onEdit={edit}>
-      {doing === 'apply' ? <ListingCard title={t('上架后全公司都能装')} categories={AGENT_MARKETPLACE_CATEGORIES} summary={agent.description} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={done}
+      {doing === 'apply' ? <ListingCard title={t('上架后全组织都能装')} categories={AGENT_MARKETPLACE_CATEGORIES} summary={agent.description} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={done}
         onSubmit={async ({ category, summary, note }) => { await submitAgentToMarketplace({ agent_id: id, category, summary, note }); await listings.reload(); }} />
         : listings.rejection(id, edit, () => begin(id, 'apply'))}
     </AgentDetail>;

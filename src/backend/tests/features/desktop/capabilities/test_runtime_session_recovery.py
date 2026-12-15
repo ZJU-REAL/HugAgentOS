@@ -160,7 +160,7 @@ def test_prepared_run_rejects_new_session_of_the_same_account(
     from pathlib import Path
     from features.desktop.capabilities.resolver import Candidate, Resolution
 
-    monkeypatch.setattr(skills, 'resolve_for_user', lambda _: Resolution())
+    monkeypatch.setattr(skills, 'resolve_for_user', lambda *_, **__: Resolution())
     monkeypatch.setattr(skill_account, 'current_local_user_id', lambda: "local-a")
     monkeypatch.setattr(bridge_identity, 'ensure_current_authorization', lambda *_: None)
     config = {"search": {"url": "https://cloud.example/gateway/search"}}

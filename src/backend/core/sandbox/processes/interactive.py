@@ -141,7 +141,7 @@ async def launch(provider, installation, module, user_id, chat_id, config):
             )
         raise
     handle = process.get("session_id")
-    stdout = process.get("output", process.get("stdout", ""))
+    stdout = process.get("stdout", "")
     errors = process.get("stderr", "")
     try:
         for _ in range(30):
@@ -179,6 +179,7 @@ async def launch(provider, installation, module, user_id, chat_id, config):
                             "chromium_sandbox_unavailable",
                             "chromium_runtime_missing",
                             "chromium_launch_failed",
+                            "browser_host_unavailable",
                         )
                         if code in stdout + errors
                     ),
@@ -188,7 +189,7 @@ async def launch(provider, installation, module, user_id, chat_id, config):
             process = await provider.write_stdin(
                 handle, sandbox_session_id=chat_id, user_id=user_id, yield_time_ms=1000
             )
-            stdout += process.get("output", process.get("stdout", ""))
+            stdout += process.get("stdout", "")
             errors += process.get("stderr", "")
         raise ValueError("runtime_start_timeout")
     except BaseException:

@@ -1,31 +1,4 @@
-"""Local-mode execution policy gate (desktop only, host-subprocess sandbox).
-
-Ticket #07 decision core. A **pure function** that classifies a shell command
-about to run in the no-Docker host-subprocess sandbox as ``allow`` / ``deny`` /
-``confirm``, given the user's authorized folders (grants) and their
-danger-command policy.
-
-SECURITY NOTE
--------------
-This is a *string/argument-level heuristic*. It prevents fat-finger mistakes and
-produces an audit trail, but it is **not** a strong isolation boundary — a
-crafted shell command (variable indirection, base64, sub-shells) can evade it.
-The real boundary is the OS sandbox in :mod:`core.sandbox.oslayer` (macOS
-Seatbelt, Linux bubblewrap, Windows low-integrity token), which every preset except
-the unrestricted one runs under and which refuses the command outright when it
-cannot be applied. Keep this command classifier as defense-in-depth, never as
-the only line.
-
-EDITION / WEB-SAFETY
---------------------
-Edition-agnostic: lives in shared ``core`` so it is present in both the cloud
-(EE) tree and the desktop CE derivation. The module is **inert** until wired
-into the bash tool upstream, and that wiring is gated on local mode — so the
-cloud / web deployment is unaffected.
-
-The decision vocabulary intentionally matches the existing human-in-the-loop
-(HITL) semantics: ``confirm`` maps onto the ``tool_pending`` / ``file_confirm``
-approval flow, ``deny`` blocks outright, ``allow`` runs unattended."""
+"""Vocabulary of the local command classifier: decisions, danger categories, grants, policy."""
 
 from __future__ import annotations
 

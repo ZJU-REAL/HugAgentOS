@@ -82,6 +82,23 @@ def test_global_skill_requires_manifest_authorization(cloud, monkeypatch):
     assert error.value.status_code == 404
 
 
+def test_shared_connector_requires_current_authorization(cloud, monkeypatch):
+    with cloud() as db:
+        db.add(AdminMcpServer(server_id="shared", display_name="Shared", description="",
+                              transport="streamable_http", url="https://mcp.example/mcp"))
+        db.commit()
+    from features.desktop.capability import configs
+
+    allowed = ["shared"]
+    monkeypatch.setattr(configs, "_user_capability_configs", lambda user, *, use_cache: (allowed, allowed, {}))
+    saved = copies.snapshot("user", "mcp", "shared")
+    assert "https://mcp.example/mcp" in saved["files"]["connector.json"] and not saved["can_edit"]
+    allowed.clear()
+    with pytest.raises(HTTPException) as error:
+        copies.snapshot("user", "mcp", "shared")
+    assert error.value.status_code == 404
+
+
 def test_foreign_private_capability_not_readable_or_writable(cloud):
     with cloud() as db:
         db.add(

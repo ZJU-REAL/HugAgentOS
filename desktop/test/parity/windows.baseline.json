@@ -1,0 +1,160 @@
+{
+  "comment": "Window parameters of the desktop shell as released in 1.0.5. The current shell must create the same windows (test/parity/windows.test.ts).",
+  "app": {
+    "productName": "HugAgentOS",
+    "identifier": "com.hugagent.desktop",
+    "version": "1.0.5",
+    "staticWindows": [],
+    "macosMinimumSystemVersion": "12.0",
+    "nsisLanguages": [
+      "SimpChinese",
+      "English"
+    ],
+    "nsisDisplayLanguageSelector": false
+  },
+  "mainWindowSizing": {
+    "algorithm": "logical = physical / max(scale, scaleFloor); width = min(clamp(logical.w*ratio, min, max), max(logical.w - margin, floor)); minimum = min(size, minCap)",
+    "scaleFloor": 1,
+    "width": {
+      "ratio": 0.92,
+      "min": 960,
+      "max": 1680,
+      "margin": 32,
+      "floor": 760,
+      "minimumCap": 960
+    },
+    "height": {
+      "ratio": 0.9,
+      "min": 640,
+      "max": 1080,
+      "margin": 48,
+      "floor": 520,
+      "minimumCap": 640
+    },
+    "noMonitorFallback": {
+      "width": 1440,
+      "height": 900,
+      "minWidth": 960,
+      "minHeight": 640
+    },
+    "zoomSteps": [
+      0.5,
+      0.67,
+      0.75,
+      0.8,
+      0.9,
+      1,
+      1.1,
+      1.25,
+      1.5,
+      1.75,
+      2,
+      2.5,
+      3
+    ]
+  },
+  "windows": {
+    "main": {
+      "label": "main",
+      "url": "start url (init/setup/login/home)",
+      "title": "{brand}",
+      "dragDropHandler": false,
+      "downloadHandler": "downloads::handle",
+      "width": "adaptive",
+      "height": "adaptive",
+      "minWidth": "adaptive",
+      "minHeight": "adaptive",
+      "decorations": {
+        "macos": true,
+        "windows": false,
+        "linux": false
+      },
+      "titleBarStyle": {
+        "macos": "Overlay"
+      },
+      "hiddenTitle": {
+        "macos": true
+      },
+      "trafficLightPosition": {
+        "macos": {
+          "x": 18,
+          "y": 21
+        }
+      },
+      "resizable": true,
+      "minimizable": true,
+      "maximizable": true,
+      "closable": true,
+      "alwaysOnTop": false,
+      "skipTaskbar": false,
+      "center": false,
+      "show": true,
+      "focused": true,
+      "labels": [
+        "main",
+        "main-{n}"
+      ],
+      "sizing": "mainWindowSizing"
+    },
+    "quickask": {
+      "label": "quickask",
+      "url": "/?quickask=1",
+      "title": "{brand} · 快速问答",
+      "dragDropHandler": false,
+      "downloadHandler": "downloads::handle",
+      "width": 680,
+      "height": 540,
+      "minWidth": 480,
+      "minHeight": 360,
+      "alwaysOnTop": true,
+      "skipTaskbar": true,
+      "center": true,
+      "focused": true,
+      "resizable": true,
+      "minimizable": true,
+      "maximizable": true,
+      "closable": true,
+      "show": true,
+      "decorations": true,
+      "globalShortcut": "Control+Shift+Space"
+    },
+    "close-confirm": {
+      "label": "close-confirm",
+      "url": "/__desktop/close-confirm",
+      "title": "{brand}",
+      "width": 460,
+      "height": 196,
+      "resizable": false,
+      "minimizable": false,
+      "maximizable": false,
+      "alwaysOnTop": true,
+      "skipTaskbar": true,
+      "center": true,
+      "show": false,
+      "focused": false,
+      "closable": true,
+      "decorations": true,
+      "dragDropHandler": true,
+      "showWhen": "page-load-finished"
+    },
+    "hug_updater_progress": {
+      "label": "hug_updater_progress",
+      "url": "/__desktop/update-progress",
+      "title": "{brand} 更新",
+      "width": 460,
+      "height": 168,
+      "resizable": false,
+      "minimizable": true,
+      "maximizable": false,
+      "closable": false,
+      "alwaysOnTop": false,
+      "skipTaskbar": false,
+      "center": true,
+      "show": true,
+      "focused": true,
+      "decorations": true,
+      "dragDropHandler": true,
+      "page": "shared/update-progress.html"
+    }
+  }
+}

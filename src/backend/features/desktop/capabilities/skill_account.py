@@ -1,4 +1,4 @@
-"""skill account responsibilities."""
+"""Which cloud account and local user the device capabilities belong to right now."""
 from __future__ import annotations
 from typing import Optional
 from features.desktop.capabilities import registry

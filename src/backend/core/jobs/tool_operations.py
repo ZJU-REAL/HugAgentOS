@@ -10,11 +10,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import json as _json
 import logging
 from typing import Any, Dict, List, Optional
 
 
+from core.sandbox.permissions.dispatch_models import (
+    LocalConfinementUnavailableError,
+    PermissionEnforcementError,
+    authorized_local_command,
+)
+from core.sandbox.permissions.tool_specs import (
+    DEFAULT_JOB_INTERPRETER,
+    JOB_LAUNCH_ACTIONS,
+    job_command,
+)
 from core.sandbox.workspace.resolution import quote_shell_path as _quote_path
 from core.db.threads import run_db, run_in_session
 
@@ -59,6 +70,25 @@ def detached_payload(job_id: str, *, resumed: bool = False) -> Dict[str, Any]:
         ),
     }
 
+
+
+def _job_confinement(interpreter: str):
+    """这次启动作业要带的 OS 沙箱；``None`` 表示不需要（容器部署，或用户选了「完全放开」）。
+
+    作业脚本是模型写的，在本机就是一个普通进程，所以和 Bash 一样凭本次调用的票据换沙箱。
+    """
+    from core.sandbox import get_sandbox_provider
+
+    authorization = authorized_local_command(job_command(interpreter))
+    if authorization is None or not get_sandbox_provider().runs_on_host:
+        return None
+    access = authorization.access
+    if authorization.confined and not (access.writable_roots and access.network_allowed):
+        raise LocalConfinementUnavailableError(
+            "批量作业要写工作目录并回连本机服务上报进度，当前「本地权限」不允许写入或联网，"
+            "已拒绝执行。可在「设置 → 本地权限」调整后重试。"
+        )
+    return authorization.confine()
 
 
 def _resolve_job(db, job_id: str, user_id: str, chat_id: str):
@@ -158,7 +188,7 @@ def job_operations(
         # 连 openpyxl/pandas 都没有——默认值写成 python3 的直接后果是作业脚本第一行
         # import 就 ModuleNotFoundError 当场失败（实测踩过）。$PY_BIN 指向预装全套数据
         # 依赖的解释器，取不到时才退回 python3。
-        interpreter: str = "${PY_BIN:-python3}",
+        interpreter: str = DEFAULT_JOB_INTERPRETER,
         max_calls: int = 0,
         max_seconds: int = 0,
         concurrency: int = 8,
@@ -173,6 +203,12 @@ def job_operations(
         from core.jobs.store import JobService
 
         act = (action or "start").strip().lower()
+        sandbox_launch = None
+        if act in JOB_LAUNCH_ACTIONS:
+            try:
+                sandbox_launch = await asyncio.to_thread(_job_confinement, interpreter)
+            except (PermissionEnforcementError, LocalConfinementUnavailableError) as exc:
+                return {"ok": False, "error": str(exc), "blocked": True}
 
         if act == "start":
             if not script_path:
@@ -232,6 +268,7 @@ def job_operations(
                     session_id=sandbox_session_id,
                     user_id=user_id,
                     timeout=30,
+                    sandbox_launch=sandbox_launch,
                 )
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": f"读取脚本失败: {exc}"}
@@ -272,7 +309,8 @@ def job_operations(
                         # 中途进度播报间隔（秒）；0 = 只在终态叫一次
                         "progress_wake_sec": max(0, int(progress_wake_sec)),
                     },
-                    interpreter=interpreter or "${PY_BIN:-python3}",
+                    interpreter=interpreter or DEFAULT_JOB_INTERPRETER,
+                    sandbox_launch=sandbox_launch,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("[run_job] start failed: %s", exc)
@@ -323,7 +361,10 @@ def job_operations(
                 try:
                     payload["runner_log"] = (
                         await job_files.read_runner_log(
-                            jid, user_id=user_id, session_id=sandbox_session_id
+                            jid,
+                            user_id=user_id,
+                            session_id=sandbox_session_id,
+                            sandbox_launch=sandbox_launch,
                         )
                     )[-1500:]
                 except Exception as fallback_error:  # noqa: BLE001
@@ -384,7 +425,9 @@ def job_operations(
             return {"ok": ok, "job_id": job_id, "status": "cancelled" if ok else "unknown"}
 
         if act == "resume":
-            res = await job_runtime.resume_job(job_id, user_id=user_id, chat_id=chat_id)
+            res = await job_runtime.resume_job(
+                job_id, user_id=user_id, chat_id=chat_id, sandbox_launch=sandbox_launch
+            )
             if not res.get("ok"):
                 return {"ok": False, "error": res.get("error")}
             if not wait:

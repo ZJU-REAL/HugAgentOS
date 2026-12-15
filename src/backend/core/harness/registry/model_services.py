@@ -4,18 +4,11 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 
-def register_model_services(*, ranker: Callable[..., list[str]], prompt_reader: Callable[[], list[tuple[str, dict[str, Any]]]], prompt_renderer: Callable, text_agent: Callable, environment: Callable) -> None:
-    registration_state().ranker = ranker
+def register_model_services(*, prompt_reader: Callable[[], list[tuple[str, dict[str, Any]]]], prompt_renderer: Callable, text_agent: Callable, environment: Callable) -> None:
     registration_state().prompt_reader = prompt_reader
     registration_state().prompt_renderer = prompt_renderer
     registration_state().text_agent = text_agent
     registration_state().environment = environment
-
-
-def rank_skills(**kwargs: Any) -> list[str]:
-    if registration_state().ranker is None:
-        raise RuntimeError("Model services are not registered")
-    return registration_state().ranker(**kwargs)
 
 
 def active_prompt_versions() -> list[tuple[str, dict[str, Any]]]:
@@ -44,7 +37,6 @@ def model_environment():
 
 @dataclass
 class RegistrationState:
-    ranker: Callable[..., list[str]] | None = None
     prompt_reader: Callable[[], list[tuple[str, dict[str, Any]]]] | None = None
     prompt_renderer: Callable | None = None
     text_agent: Callable | None = None

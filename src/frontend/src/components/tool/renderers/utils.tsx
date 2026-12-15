@@ -16,12 +16,6 @@ export function citeTag(item: unknown): React.ReactNode {
 }
 export const preview = (s: string) => s.length > PREVIEW_LEN ? s.slice(0, PREVIEW_LEN) + '…' : s;
 
-/** Parse tool output as JSON if possible; return the raw value otherwise. */
-export function coerceOutput(raw: unknown): unknown {
-  if (typeof raw !== 'string') return unwrapMcpResult(raw);
-  try { return unwrapMcpResult(JSON.parse(raw)); } catch { return raw; }
-}
-
 /** Resolve display-time tool status — a still-streaming message treats 'running' as 'success'.
  *
  *  中断是它自己的一档，不能并进 success：流收尾时没拿到结果的调用会被标成

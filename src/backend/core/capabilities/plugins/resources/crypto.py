@@ -6,6 +6,28 @@ import secrets
 from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
+def _local_key():
+    """This installation's key, created once; concurrent first uses agree on one value."""
+    from core.config.runtime_env import local_data_dir
+    from core.infra.file_lock import locked
+    path = Path(local_data_dir()) / ".plugin-resource-key"
+    if path.is_symlink():
+        raise ValueError("resource_key_symlink_not_allowed")
+    secret = path.read_text().strip() if path.is_file() else ""
+    if secret:
+        return secret
+    with locked(path.with_name(path.name + ".lock")):
+        # An empty file is a creation that never finished: nothing was sealed with it.
+        secret = path.read_text().strip() if path.is_file() else ""
+        if not secret:
+            secret = secrets.token_urlsafe(48)
+            staged = path.with_name(path.name + ".tmp")
+            staged.unlink(missing_ok=True)
+            with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
+                stream.write(secret)
+            os.replace(staged, path)
+    return secret
+
 def cipher():
     secret = next((os.getenv(name, "").strip() for name in (
         "PLUGIN_RESOURCE_SECRET_KEY", "EMAIL_SECRET_KEY"
@@ -14,21 +36,7 @@ def cipher():
         from core.config.local_mode import local_mode_enabled
         if not local_mode_enabled():
             raise ValueError("plugin_resource_encryption_key_required")
-        from core.config.runtime_env import local_data_dir
-        root = Path(local_data_dir())
-        root.mkdir(parents=True, exist_ok=True)
-        path = root / ".plugin-resource-key"
-        try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            if path.is_symlink():
-                raise ValueError("resource_key_symlink_not_allowed")
-        else:
-            with os.fdopen(descriptor, "w") as stream:
-                stream.write(secrets.token_urlsafe(48))
-        secret = path.read_text().strip()
-        if not secret:
-            raise ValueError("resource_encryption_key_unavailable")
+        secret = _local_key()
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
 
 def encrypt_secret(value):

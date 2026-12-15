@@ -8,7 +8,6 @@
 |---|---|
 | `base.sbpl` | `seatbelt_base_policy.sbpl` |
 | `network.sbpl` | `seatbelt_network_policy.sbpl` |
-| `platform_defaults.sbpl` | `seatbelt_read_only_platform_defaults.sbpl` |
 | `preferences.sbpl` | `seatbelt_preferences_policy.sbpl` |
 
 这些片段本身又源自 Chromium 的 macOS sandbox 策略（BSD-3-Clause），上游文件头部

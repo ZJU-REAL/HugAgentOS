@@ -1,8 +1,7 @@
-// Small process and file helpers shared by the desktop build scripts
-// (desktop/scripts and desktop-uos/scripts).
+// Small process and file helpers shared by the desktop build scripts.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 
 /** Run a command with inherited stdio; throw when it cannot start or exits non-zero. */
 export function run(command, args, options = {}) {
@@ -42,5 +41,13 @@ export function findPython(purpose) {
 
 /** SHA-256 hex digest of a file's bytes. */
 export function hashFile(path) {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(1024 * 1024);
+  const descriptor = openSync(path, "r");
+  try {
+    for (let size = readSync(descriptor, chunk); size > 0; size = readSync(descriptor, chunk)) hash.update(chunk.subarray(0, size));
+  } finally {
+    closeSync(descriptor);
+  }
+  return hash.digest("hex");
 }

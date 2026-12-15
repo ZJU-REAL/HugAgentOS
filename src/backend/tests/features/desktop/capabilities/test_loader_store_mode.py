@@ -106,7 +106,7 @@ def test_loader_builds_with_store_and_resolves_same_id(env):
     assert meta["ppt-design"].skill_path.startswith(
         "cloud:"
     )  # account-level wins, built-in shadowed
-    res = skills.loader_resolution()
+    res = skills.last_resolution("__loader__")
     assert res.reasons["ppt-design"] == "account_unique" and not res.conflicts
     spec = loader.load_skill_full("ppt-design")
     assert "from cloud" in spec.instructions and loader.get_skill_source("market-x") == "cloud"
@@ -114,4 +114,4 @@ def test_loader_builds_with_store_and_resolves_same_id(env):
     registry.set_preference(KIND_SKILL, "ppt-design", "skill:builtin:ppt-design", chosen_by="u-1")
     loader = MultiSourceSkillLoader()
     assert loader.load_all_metadata()["ppt-design"].skill_path.startswith("built-in:")
-    assert skills.loader_resolution().reasons["ppt-design"] == "preference"
+    assert skills.last_resolution("__loader__").reasons["ppt-design"] == "preference"

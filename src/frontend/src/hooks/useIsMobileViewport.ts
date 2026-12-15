@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react';
  * 的 animate={{ height: N }}——侧栏历史项的行高就是这么被锁死在 36px 的，
  * 触摸热区怎么调样式表都不生效。这类值必须在 JS 侧按断点给。
  */
-export const MOBILE_BREAKPOINT = 960;
+const MOBILE_BREAKPOINT = 960;
 
 const QUERY = `(max-width: ${MOBILE_BREAKPOINT}px)`;
 

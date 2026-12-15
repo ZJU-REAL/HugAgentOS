@@ -25,7 +25,7 @@ function formatChatTimestamp(timestamp?: number): string {
   return `${formatDateKey(date)} ${formatTime(date)}`;
 }
 
-export function getMessageExportText(msg: ChatMessage): string {
+function getMessageExportText(msg: ChatMessage): string {
   if (msg.segments) {
     const text = msg.segments
       .filter((s) => s.type === 'text')

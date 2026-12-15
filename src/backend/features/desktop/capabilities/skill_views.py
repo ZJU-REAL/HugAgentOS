@@ -1,4 +1,4 @@
-"""skill views responsibilities."""
+"""Rebuild the device and per-user skill views from the current resolution."""
 from __future__ import annotations
 from features.desktop.capabilities import skills
 from pathlib import Path
@@ -11,7 +11,6 @@ import logging
 logger = logging.getLogger(__name__)
 from features.desktop.capabilities import skill_candidates
 from features.desktop.capabilities import skill_paths
-from features.desktop.capabilities import skills
 
 def targets(res: Resolution) -> Dict[str, Path]:
     return {name: c.path for name, c in res.chosen.items() if c.path is not None}

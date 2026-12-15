@@ -45,10 +45,11 @@ def detect():
     image = [s for s in IMAGE_SKILLS if s in skills]
     tools = {t: bool(shutil.which(t)) for t in ('node', 'ffmpeg', 'npx')}
     tools['playwright(py)'] = False
-    try:   # 包装了不够，chromium 也要在
+    try:   # 包装了不够，chromium 也要能启动（桌面端只带 headless shell）
         from playwright.sync_api import sync_playwright
         with sync_playwright() as p:
-            tools['playwright(py)'] = Path(p.chromium.executable_path).exists()
+            p.chromium.launch(headless=True).close()
+            tools['playwright(py)'] = True
     except Exception:
         pass
     siblings = {s: skills.get(s) for s in SIBLINGS}

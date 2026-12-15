@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline';
 import type { ChatEvent, Engine, FileDecision, QuestionAnswer } from '../engine/engine.js';
 import { CliError, EXIT, HugAgentOSHttpError, errorMessage } from '../engine/errors.js';
 
-export interface RpcOptions {
+interface RpcOptions {
   engine: Engine;
   stdin?: NodeJS.ReadableStream;
   stdout?: NodeJS.WritableStream;

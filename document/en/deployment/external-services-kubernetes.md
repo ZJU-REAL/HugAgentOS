@@ -10,7 +10,7 @@ Use an existing PostgreSQL database, Redis service, and MinIO bucket. This deplo
 - Authenticated Redis access and MinIO permissions to list, read, write and delete within the application prefix.
 - A CNI that actually enforces NetworkPolicy. Sandbox sessions must not reach another session's execution or desktop endpoints.
 - A controlled privileged helper with FUSE and Bidirectional mount propagation. The code execution container remains unprivileged; only the helper receives storage credentials.
-- Platforms that forbid privileged containers set `HUGAGENT_SPACE_MOUNT_MODE=sync` (renderer: `space_transport: "sync"`). Nothing is mounted; the backend synchronizes space files over the sandbox's HTTP file API before and after each command. No privileged helper or FUSE is needed; consistency holds at command boundaries. See `internal design docs`.
+- Platforms that forbid privileged containers set `HUGAGENT_SPACE_MOUNT_MODE=sync` (renderer: `space_transport: "sync"`). Nothing is mounted; the backend synchronizes space files over the sandbox's HTTP file API before and after each command. No privileged helper or FUSE is needed; consistency holds at command boundaries.
 
 Ordinary Pod permissions alone cannot satisfy live filesystem mounts if the platform prohibits the helper capabilities. The deployment rejects missing mounts rather than substituting downloaded copies.
 

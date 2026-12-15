@@ -20,6 +20,18 @@ REQUIRED_FILES = (
     "src/frontend/dist/workbench-build.json",
 )
 
+# Repository content the local server never reads. The frontend is served from its dist/;
+# docker/ stays because site projects start from docker/sandbox/site-template.
+DEVELOPMENT_ONLY = (
+    "assets",
+    "desktop",
+    "document",
+    "src/backend/tests",
+    "src/frontend/public",
+    "src/frontend/scripts",
+    "src/frontend/src",
+)
+
 
 def validate_workbench_payload(source: Path) -> None:
     """Verify offline artifacts before the immutable server archive is created."""
@@ -90,8 +102,9 @@ def create_archive(source: Path, output: Path) -> int:
             raise ValueError("CE payload must not contain build-time node_modules")
         if path.is_symlink():
             raise ValueError(f"CE payload must not contain symlinks: {path}")
-        if path.is_file():
-            files.append((path, path.relative_to(source)))
+        relative = path.relative_to(source)
+        if path.is_file() and not any(relative.is_relative_to(tree) for tree in DEVELOPMENT_ONLY):
+            files.append((path, relative))
     files.sort(key=lambda item: item[1].as_posix())
 
     output.parent.mkdir(parents=True, exist_ok=True)

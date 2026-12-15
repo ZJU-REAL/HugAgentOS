@@ -91,6 +91,16 @@ export function formatShortDateTime(value?: string | number | Date | null, fallb
   return p ? `${p.month}/${p.day} ${p.hour}:${p.minute}` : fallback;
 }
 
+/** Message send time: HH:MM today, MM/DD HH:MM this year, YYYY/MM/DD HH:MM before that. */
+export function formatMessageTime(value?: string | number | Date | null, now: number | Date = Date.now()) {
+  const p = zonedParts(value);
+  if (!p) return '';
+  const today = zonedParts(now);
+  const time = `${p.hour}:${p.minute}`;
+  if (p.year !== today?.year) return `${p.year}/${p.month}/${p.day} ${time}`;
+  return p.month === today.month && p.day === today.day ? time : `${p.month}/${p.day} ${time}`;
+}
+
 /** MM/DD HH:MM:SS */
 export function formatMonthDayTime(value?: string | number | Date | null, fallback = '-') {
   const p = zonedParts(value);

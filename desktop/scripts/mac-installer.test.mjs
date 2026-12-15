@@ -1,23 +1,23 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import {
-  explicitTauriTarget,
-  validateDesktopBuildTarget,
-} from "./desktop-build-target.mjs";
+import { createRequire } from "node:module";
+
+import { currentDesktopTarget } from "./desktop-dependencies.mjs";
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = resolve(desktopDir, "..");
-const rustDir = join(desktopDir, "src-tauri", "src");
+const mainDir = join(desktopDir, "src", "main");
+const readTree = (dir) => readdirSync(join(mainDir, dir)).filter((n) => n.endsWith(".ts")).map((n) => readFileSync(join(mainDir, dir, n), "utf8")).join("\n");
 
 test("desktop local install is offline and shared by all three operating systems", () => {
-  const source = readFileSync(join(rustDir, "local_server.rs"), "utf8");
-  const payload = readFileSync(join(rustDir, "local_payload.rs"), "utf8");
+  const source = readTree("local-server");
+  const payload = readTree("payload");
   for (const obsoleteNetworkStep of [
     "winget",
     "uv python install",
@@ -28,38 +28,24 @@ test("desktop local install is offline and shared by all three operating systems
     assert.doesNotMatch(source, new RegExp(obsoleteNetworkStep, "i"));
     assert.doesNotMatch(payload, new RegExp(obsoleteNetworkStep, "i"));
   }
-  assert.match(payload, /verify_file_hash/);
-  assert.match(payload, /run_smoke_test/);
-  assert.match(payload, /restore_previous/);
+  assert.match(payload, /verifyFileHash/);
+  assert.match(source + payload, /smoke/i);
+  assert.match(payload, /restorePrevious/);
 });
 
 test("Windows macOS and Linux packages embed both source and runtime payloads", () => {
-  for (const platform of ["windows", "macos", "linux"]) {
-    const config = readFileSync(
-      join(desktopDir, "src-tauri", `tauri.${platform}.conf.json`),
-      "utf8",
-    );
-    for (const resource of [
-      "server-ce.zip",
-      "server-ce-manifest.json",
-      "runtime-core.tar.gz",
-      "runtime-manifest.json",
-    ]) {
-      assert.match(config, new RegExp(resource.replaceAll(".", "\\.")));
-    }
+  const config = createRequire(import.meta.url)("../electron-builder.config.cjs");
+  const targets = config.extraResources.map((entry) => entry.to);
+  for (const resource of [
+    "web",
+    "shared",
+    "server-ce.zip",
+    "server-ce-manifest.json",
+    "runtime-core.tar.gz",
+    "runtime-manifest.json",
+  ]) {
+    assert.ok(targets.includes(resource), resource);
   }
-});
-
-test("minimize-to-tray destroys the close confirmation window", () => {
-  const source = readFileSync(join(rustDir, "dialogs.rs"), "utf8");
-  const decisionStart = source.indexOf(
-    'if let Some(cw) = app2.get_webview_window("close-confirm")',
-  );
-  assert.notEqual(decisionStart, -1);
-  const decision = source.slice(decisionStart, source.indexOf("if exit", decisionStart));
-  assert.match(decision, /cw\.hide\(\)/);
-  assert.match(decision, /cw\.close\(\)/);
-  assert.ok(decision.indexOf("cw.hide()") < decision.indexOf("cw.close()"));
 });
 
 test("CE project creation follows the provisioned desktop mode", () => {
@@ -96,17 +82,6 @@ test("CE project creation follows the provisioned desktop mode", () => {
   assert.match(createModal, /if \(!projectCreationTargets\(isDesktop, provisionMode\)\.cloud\) return null/);
 });
 
-test("release builder validates dependencies and relocatable runtime before archiving", () => {
-  const builder = readFileSync(join(desktopDir, "scripts", "build-runtime.mjs"), "utf8");
-  const smoke = readFileSync(join(desktopDir, "scripts", "runtime-smoke.py"), "utf8");
-  assert.match(builder, /--only-binary/);
-  assert.match(builder, /"pip", "check"/);
-  assert.match(builder, /runtime-smoke\.py/);
-  assert.match(builder, /signMacRuntime/);
-  assert.match(builder, /Resuming validated/);
-  assert.match(smoke, /from api\.app import app/);
-});
-
 test("macOS release requires configured signing credentials without ad-hoc fallback", () => {
   const builder = readFileSync(join(desktopDir, "scripts", "build-runtime.mjs"), "utf8");
   const overlayWorkflow = join(
@@ -125,8 +100,6 @@ test("macOS release requires configured signing credentials without ad-hoc fallb
   );
 
   assert.match(builder, /assertMacosSigning\(\)/);
-  assert.doesNotMatch(builder, /APPLE_SIGNING_IDENTITY\?\.trim\(\) \|\| "-"/);
-  assert.match(builder, /\["--force", "--sign", identity\]/);
 
   const configureStepStart = workflow.indexOf("- name: Configure macOS signing");
   const buildStepStart = workflow.indexOf("- name: Build and publish release");
@@ -154,45 +127,16 @@ test("CE generation uses an isolated pinned release-builder dependency", () => {
   );
   assert.match(prepare, /--with-requirements/);
   assert.match(prepare, /requirements-desktop-build\.txt/);
-  assert.match(prepare, /TAURI_ENV_TARGET_TRIPLE/);
   assert.match(requirements, /^PyYAML==\d+\.\d+\.\d+$/m);
 });
 
-test("runtime archive creation opts into Windows extended-length paths", () => {
-  const archiveBuilder = readFileSync(
-    join(desktopDir, "scripts", "create-runtime-archive.py"),
-    "utf8",
-  );
-  assert.match(archiveBuilder, /def _long_path/);
-  assert.match(archiveBuilder, /\\\\\\\\\?\\\\UNC/);
-  assert.match(archiveBuilder, /source = _long_path/);
-  assert.match(archiveBuilder, /output = _long_path/);
-});
-
-test("offline desktop builds reject universal and cross-architecture targets", () => {
-  assert.equal(explicitTauriTarget(["--target=x86_64-apple-darwin"]), "x86_64-apple-darwin");
-  assert.equal(
-    validateDesktopBuildTarget([], "darwin", "arm64"),
-    "aarch64-apple-darwin",
-  );
-  assert.throws(
-    () =>
-      validateDesktopBuildTarget(
-        ["--target", "universal-apple-darwin"],
-        "darwin",
-        "arm64",
-      ),
-    /separate installer/,
-  );
-  assert.throws(
-    () =>
-      validateDesktopBuildTarget(
-        ["--target", "x86_64-apple-darwin"],
-        "darwin",
-        "arm64",
-      ),
-    /matching OS and CPU architecture/,
-  );
+test("packages are built for the build machine only", () => {
+  assert.equal(currentDesktopTarget("darwin", "arm64"), "darwin-aarch64");
+  assert.equal(currentDesktopTarget("linux", "arm64"), "linux-aarch64");
+  assert.throws(() => currentDesktopTarget("freebsd", "x64"), /Unsupported/);
+  const result = spawnSync(process.execPath, [join(desktopDir, "scripts", "build-desktop.mjs"), "full", "--universal"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unknown option --universal.*this machine's OS and CPU only/);
 });
 
 test("CI config supports pinned self-signing without notarization and rejects incomplete modes",

@@ -12,7 +12,7 @@ from features.desktop.bridge import skills as cloud_skills
 
 
 def _ordered_skill_manifest(st, manifest):
-    return manifest_order.stamp(manifest, manifest_order.begin("skill", cloud_skills._profile(st)))
+    return manifest_order.stamp(manifest, manifest_order.begin("skill", bridge_identity.require_account_profile(st)))
 
 
 def state(uid):

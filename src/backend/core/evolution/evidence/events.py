@@ -184,4 +184,3 @@ class TraceSink:
             return 0
 
 
-_NULL_SINK = TraceSink()

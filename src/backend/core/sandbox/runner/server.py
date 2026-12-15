@@ -13,7 +13,6 @@ import logging
 import mimetypes
 import os
 import shutil
-import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -23,16 +22,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-try:
-    import resource
-except ImportError:  # Windows does not provide the POSIX resource module.
-    resource = None  # type: ignore[assignment]
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("script-runner")
 
 from core.sandbox.workspace.paths import session_root
 
+from .process_runtime import spawn_subprocess
+from .process_runtime import subprocess_nproc_limit as _subprocess_nproc_limit
 from .runtime_tools import resolve_bash_executable as _resolve_bash_executable
 from .runtime_tools import windows_tool_path_entries
 
@@ -77,14 +73,14 @@ MAX_ARTIFACT_EXPORT_BYTES = max(
 )
 
 
+def _is_local() -> bool:
+    return os.getenv("DEPLOY_PROFILE", "").strip().lower() == "local"
+
+
 def _workspace_rules():
     from . import desktop_workspace, sandbox_workspace
 
-    return (
-        desktop_workspace
-        if os.getenv("DEPLOY_PROFILE", "").strip().lower() == "local"
-        else sandbox_workspace
-    )
+    return desktop_workspace if _is_local() else sandbox_workspace
 
 
 def _validate_session_id(session_id: str) -> str:
@@ -163,7 +159,7 @@ else:
         _val = os.getenv(_key)
         if _val:
             SAFE_ENV[_key] = _val
-for _key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "JX_FONT_DIR", "PDF_SKILL_DIR"):
+for _key in ("NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "JX_FONT_DIR", "PDF_SKILL_DIR", "HUGAGENT_RENDER_SOCKET"):
     _val = os.getenv(_key)
     if _val:
         SAFE_ENV[_key] = _val
@@ -205,7 +201,7 @@ def _local_safe_path_entries() -> list[str]:
 # Python dependencies, and Node modules into the image; the host runner needs
 # explicit equivalents. Pass the site-building/Node env through and prepend
 # only trusted executable directories to the clean PATH. No-op elsewhere.
-if os.getenv("DEPLOY_PROFILE") == "local":
+if _is_local():
     # Keep the bundled native tool at the version verified by the desktop release.
     SAFE_ENV["OFFICECLI_SKIP_UPDATE"] = "1"
     SAFE_ENV["PY_BIN"] = sys.executable
@@ -227,6 +223,7 @@ if os.getenv("DEPLOY_PROFILE") == "local":
         )
     # npm/vite need a writable HOME for cache/config; keep the real one locally.
     SAFE_ENV["HOME"] = os.getenv("HOME") or os.getenv("USERPROFILE") or _TEMP_ROOT
+    _workspace_rules().prepare_runtime(WORKSPACE_ROOT)
 
 # Pre-create fontconfig cache dir once (avoids per-request mkdir)
 Path(SAFE_ENV["XDG_CACHE_HOME"], "fontconfig").mkdir(parents=True, exist_ok=True)
@@ -359,7 +356,7 @@ async def put_file(req: PutFileRequest):
     return {"ok": True, "size": len(content)}
 
 
-# /get_file serves legacy Base64 consumers and the internal site-publish flow,
+# /get_file returns Base64 for the file tools and the internal site-publish flow,
 # whose tar pack is allowed up to 40MB (internal_sites
 # MAX_PACK_BYTES) — a fetch cap below that makes larger site publishes fail
 # after a successful in-sandbox tar. Keep a generous ceiling here; callers
@@ -404,34 +401,22 @@ async def get_file_raw(req: GetFileRequest) -> FileResponse:
     )
 
 
-def _seed_text_files(
-    work_dir: Path,
-    file_dict: Optional[Dict[str, str]],
-    seeded_files: set,
-) -> None:
-    """Write text files into work_dir and register them in seeded_files."""
-    if not file_dict:
-        return
-    for fname, fcontent in file_dict.items():
-        fpath = work_dir / fname
-        fpath.parent.mkdir(parents=True, exist_ok=True)
-        fpath.write_text(fcontent, encoding="utf-8")
-        seeded_files.add(str(fpath.relative_to(work_dir)))
+def _seed_files(req: ProcessRequest) -> None:
+    """Write the files a command was sent with into its workspace.
 
-
-def _seed_b64_files(
-    work_dir: Path,
-    file_dict: Optional[Dict[str, str]],
-    seeded_files: set,
-) -> None:
-    """Write base64-decoded binary files into work_dir and register them in seeded_files."""
-    if not file_dict:
-        return
-    for fname, b64content in file_dict.items():
-        fpath = work_dir / fname
-        fpath.parent.mkdir(parents=True, exist_ok=True)
-        fpath.write_bytes(base64.b64decode(b64content))
-        seeded_files.add(str(fpath.relative_to(work_dir)))
+    Through the file API's path check: an earlier command may have left a symlink
+    under one of these names, and this process is not confined.
+    """
+    files = {
+        name: text.encode("utf-8")
+        for texts in (req.resource_files, req.input_files)
+        for name, text in (texts or {}).items()
+    }
+    files.update(
+        (name, base64.b64decode(encoded)) for name, encoded in (req.input_files_b64 or {}).items()
+    )
+    for name, content in files.items():
+        _write_bytes(_validate_workspace_path(name, req.session_id, req.user_id), content)
 
 
 class SessionRequest(BaseModel):
@@ -459,11 +444,22 @@ async def touch_session(req: SessionRequest):
     return {"touched": True}
 
 
-from .process_runtime import install as _install_process_runtime
+async def _spawn_subprocess(cmd, cwd, sandbox_launch, files, *, native_group=False):
+    """Start ``cmd`` with the runner's clean environment under the requested confinement."""
+    # Off the event loop: the first command in a user's folder reads their
+    # login-shell environment, which can take seconds.
+    extra = await asyncio.to_thread(_workspace_rules().subprocess_environment, cwd)
+    return await spawn_subprocess(
+        cmd,
+        cwd=cwd,
+        env={**SAFE_ENV, **extra},
+        sandbox_launch=sandbox_launch,
+        files=files,
+        nproc_limit=_subprocess_nproc_limit(cmd),
+        native_group=native_group,
+    )
 
-_install_process_runtime(sys.modules[__name__])
 
-# Both entrypoints share the same launch/confinement boundary.
 from .process_api import install as _install_process_api
 
 process_sessions = _install_process_api(sys.modules[__name__])

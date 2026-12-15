@@ -34,7 +34,7 @@ export interface McpOAuthInspection {
   error: string;
 }
 
-export interface McpMarketAuthMethod {
+interface McpMarketAuthMethod {
   id: string;
   type: 'none' | 'token' | 'oauth2';
   label: string;
@@ -71,7 +71,7 @@ export interface McpMarketItem extends EditionMarketplaceItemFields {
   source: 'admin' | 'community';
   version: string;
   version_id: string;
-  transport: 'streamable_http' | 'sse';
+  transport: 'streamable_http' | 'sse' | 'stdio';
   url_origin: string;
   auth_schema: McpMarketAuthField[];
   auth_config: McpMarketAuthConfig;

@@ -215,10 +215,10 @@
 每日 cron（默认 02:30，DISTILL_CRON_EXPRESSION）
   → orchestration/schedulers/distillation_cron_scheduler.py
      扫描前一日活跃会话（Redis 日锁防多实例重复）→ 写 distillation_runs
-  → core/llm/skill_distiller.py
+  → features/distillation/llm/skill.py
      轨迹预检 → LLM 严格 JSON 蒸馏（模型角色 skill_distiller，回退 main_agent）
      → decision = new_skill / patch → 写 admin_skill_drafts（含成本记录）
-  → 管理员在 /config 审核草稿（api/routes/v1/admin_skill_drafts.py）
+  → 管理员在 /config 审核草稿（features/distillation/api/admin_skill_drafts.py）
      approve → 转正为 AdminSkill；reject / delete；可手动触发 trigger-daily-scan
 ```
 
@@ -267,7 +267,6 @@
 | `src/backend/core/capabilities/skills/registry.py` | SKILL.md 解析、元数据/完整 Spec 数据结构 |
 | `src/backend/core/capabilities/skills/loader.py` | 多源加载、DB 技能物化、沙箱路径重定向 |
 | `src/backend/core/capabilities/skills/config.py` | 加载源优先级、统一沙箱技能目录、内置技能同步 |
-| `src/backend/core/llm/skill_selection.py` | 按用户意图 LLM 选技能（渐进式披露） |
 | `src/backend/core/capabilities/skills/deps/detector.py` | 脚本 pip/apt 依赖静态探测 |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite 加载后端 |
 | `src/backend/core/llm/tools/skill_tool.py` | 受限 view_text_file + {baseDir} 替换 + Runtime Hint |

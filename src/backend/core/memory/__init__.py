@@ -17,7 +17,7 @@ Public API (downstream should import from `core.memory`):
 
 from core.memory.audit import record as audit_record
 from core.memory.audit import record_batch as audit_record_batch
-from core.memory.context import MemoryContext, resolve_allowed_levels, resolve_workspace_id
+from core.memory.context import MemoryContext
 from core.memory.pipeline import (
     CircuitBreaker,
     get_background_semaphore,
@@ -35,8 +35,6 @@ from core.memory.sanitizer import (
 __all__ = [
     # context
     "MemoryContext",
-    "resolve_workspace_id",
-    "resolve_allowed_levels",
     # sanitizer
     "SanitizeResult",
     "sanitize",

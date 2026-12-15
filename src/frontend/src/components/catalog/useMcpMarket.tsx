@@ -25,9 +25,9 @@ export function useMcpMarket({ active, canInstall, onInstalled, open }: McpMarke
   const [busy, setBusy] = useState('');
   const [asking, setAsking] = useState('');
 
-  const done = useCallback((item: McpMarketItem, result: { server_id?: string; action?: string }) => {
+  const done = useCallback((item: McpMarketItem, result: { server_id?: string; action?: string; system_provided?: boolean }) => {
     message.success(result.action === 'installed' ? t('“{name}”已安装', { name: item.display_name }) : item.credentials_managed_by_admin ? t('“{name}”已重新安装', { name: item.display_name }) : t('“{name}”的凭据已更新', { name: item.display_name }));
-    setItems(current => current.map(row => (row.slug === item.slug ? { ...row, installed: true } : row)));
+    setItems(current => current.map(row => (row.slug === item.slug ? { ...row, installed: true, system_provided: row.system_provided || !!result.system_provided } : row)));
     setAsking('');
     onInstalled?.(result);
   }, [onInstalled, setItems]);

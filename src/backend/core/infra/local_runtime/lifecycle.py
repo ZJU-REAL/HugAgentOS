@@ -118,7 +118,8 @@ async def _start_script_runner(py: str) -> None:
             raise RuntimeError(
                 f"本机代码执行服务未就绪（127.0.0.1:{runner_port}）——" "端口可能被其它程序占用"
             )
-        await asyncio.sleep(0.5)
+        # The whole server waits here before it opens its port.
+        await asyncio.sleep(0.05)
 
 
 async def _supervise_sidecars() -> None:
@@ -141,6 +142,8 @@ async def _supervise_sidecars() -> None:
             replacement = await _spawn(label, argv, require_registered=True)
             if replacement is None:
                 host.logger.warning("local_sidecar_respawn_failed", sidecar=label)
+                if not host._SHUTTING_DOWN and host._SPECS.get(label) == argv:
+                    host._PROCS.append((label, proc))  # Still owned: try again next round.
 
 
 async def stop_local_sidecars() -> None:

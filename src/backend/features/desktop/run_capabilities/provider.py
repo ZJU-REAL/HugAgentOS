@@ -6,9 +6,9 @@ class DesktopRunCapabilityProvider:
         from features.desktop.capabilities.invocation import cloud_plugin_selection
         return cloud_plugin_selection(plugin_id, user_id=user_id)
 
-    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids):
+    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids, explicit_skill_ids=()):
         from features.desktop.capabilities.invocation import resolve_explicit_ids
-        return resolve_explicit_ids(user_id, skill_ids, mcp_ids)
+        return resolve_explicit_ids(user_id, skill_ids, mcp_ids, explicit_skill_ids)
 
     def plugin_skill_defaults(self, user_id, skill_ids):
         from features.desktop.plugin_resolution import prepare_desktop_plugin_skill_defaults

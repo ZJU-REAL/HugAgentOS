@@ -154,6 +154,10 @@ def execution_text(text, language, workspace, user_id):
     return _WS_PATH_RE.sub(lambda match: str(workspace), text)
 
 
+def script_directory(workspace: Path, root: str, language: str) -> Path:
+    return workspace
+
+
 def file_path(path: str, workspace: Path, root: str) -> Path:
     candidate = Path(path)
     if candidate.is_absolute():

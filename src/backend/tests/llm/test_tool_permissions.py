@@ -5,7 +5,7 @@ from tests.orchestration.hook_support import permission_adapter
 from types import SimpleNamespace
 
 import json
-from types import SimpleNamespace
+from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
@@ -311,8 +311,9 @@ async def test_resolver_failure_is_denied_instead_of_failing_open():
             approval_available=True,
         ),
     )
-    registry._specs["bash"] = registry._specs["bash"].with_resolver(  # noqa: SLF001
-        lambda _args, _runtime: (_ for _ in ()).throw(RuntimeError("boom"))
+    registry._specs["bash"] = replace(  # noqa: SLF001
+        registry._specs["bash"],  # noqa: SLF001
+        resolver=lambda _args, _runtime: (_ for _ in ()).throw(RuntimeError("boom")),
     )
 
     outcome = await service.authorize(_tool_call("bash", {"command": "ls"}))

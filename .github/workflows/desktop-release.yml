@@ -1,12 +1,13 @@
-# Build and publish the HugAgentOS Tauri desktop client from the public CE tree.
+# Build and publish the HugAgentOS Electron desktop client from the public CE tree.
 #
 # This workflow belongs to the CE overlay because the main repository excludes
 # `.github/**` during derivation. Windows and macOS stage the already-derived
 # tracked CE checkout as their local-server payload.
 #
-# Required repository secrets:
-#   TAURI_SIGNING_PRIVATE_KEY
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+# Required repository secrets (the key signs the updater artifacts with minisign; it must be
+# the key installed clients already trust, public key id 28228CD179B81766):
+#   HUGAGENT_UPDATER_PRIVATE_KEY
+#   HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD
 # macOS requires APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD.
 # vars.MACOS_SIGNING_MODE defaults to developer-id:
 #   APPLE_SIGNING_IDENTITY is the full Developer ID Application identity;
@@ -62,8 +63,26 @@ jobs:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
         run: node desktop/scripts/validate-release-version.mjs "$RELEASE_TAG"
 
-  build:
+  create-release:
     needs: validate-release
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
+          VERSION: ${{ needs.validate-release.outputs.version }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+              --title "HugAgentOS Desktop $VERSION" \
+              --notes "Download the installer for your platform below. See the docs for setup."
+          fi
+
+  build:
+    needs: [validate-release, create-release]
     permissions:
       contents: write
     strategy:
@@ -74,20 +93,16 @@ jobs:
         include:
           # Offline Python is architecture-specific. Build two native macOS
           # packages; a universal shell with one Python architecture is invalid.
+          # electron-builder.config.cjs picks the targets: dmg + app (macOS),
+          # AppImage + deb (Linux), NSIS (Windows).
           - name: macOS Apple Silicon
             platform: macos-15
-            args: "--bundles app,dmg"
           - name: macOS Intel
             platform: macos-15-intel
-            args: "--bundles app,dmg"
-          # Linux: tauri.linux.conf.json overrides targets to AppImage + deb.
           - name: Linux x86_64
             platform: ubuntu-22.04
-            args: ""
-          # Windows: the base configuration builds the NSIS installer.
           - name: Windows x86_64
             platform: windows-2025
-            args: ""
 
     runs-on: ${{ matrix.platform }}
     name: ${{ matrix.name }}
@@ -95,20 +110,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libxdo-dev \
-            libssl-dev \
-            patchelf \
-            file
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -128,13 +129,14 @@ jobs:
           version: "0.11.33"
           enable-cache: true
 
+      # Only the N-API module (desktop/native) is Rust now.
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop/src-tauri -> target
+          workspaces: desktop/native -> target
 
       # The public CE tree intentionally has no frontend lockfile. Avoid
       # generating one so the release checkout remains clean for payload staging.
@@ -142,7 +144,7 @@ jobs:
         working-directory: src/frontend
         run: npm ci --no-audit --no-fund
 
-      - name: Install desktop toolchain (@tauri-apps/cli)
+      - name: Install desktop toolchain (electron-builder)
         working-directory: desktop
         # The derived CE tree stages tracked files for the release payload. Use
         # the lockfile exactly as committed so npm does not dirty the checkout.
@@ -152,7 +154,7 @@ jobs:
         run: git diff --exit-code -- desktop/package-lock.json
 
       # Import the identity before resource preparation: the embedded runtime
-      # is signed before Tauri reaches its own application-signing phase.
+      # is signed before electron-builder reaches the application-signing hook.
       # Certificate material is handled by the import action, not GITHUB_ENV.
       - name: Configure macOS signing
         if: startsWith(matrix.platform, 'macos-')
@@ -210,41 +212,40 @@ jobs:
           p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
 
       - name: Build and publish release
-        uses: tauri-apps/tauri-action@v0
+        shell: bash
+        working-directory: desktop
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
+          HUGAGENT_UPDATER_PRIVATE_KEY: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY }}
+          HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD }}
           HUGAGENT_RELEASE_BUILD: "1"
           # Reuse the runtime already published for this dependency fingerprint so
           # every package and the release server carry identical runtime bytes.
           HUGAGENT_RUNTIME_SOURCE: ${{ vars.DESKTOP_RUNTIME_SOURCE }}
           # tsc + Vite peaks near Node's default heap limit on hosted runners.
           NODE_OPTIONS: "--max-old-space-size=4096"
-        with:
-          projectPath: desktop
-          tagName: ${{ needs.validate-release.outputs.release_tag }}
-          releaseName: "HugAgentOS Desktop __VERSION__"
-          releaseBody: "Download the installer for your platform below. See the docs for setup."
-          releaseDraft: true
-          prerelease: false
-          includeUpdaterJson: true
-          args: ${{ matrix.args }}
+        run: |
+          npm run build
+          shopt -s nullglob
+          assets=(release/*-setup.exe release/*.dmg release/*.app.tar.gz release/*.AppImage release/*.deb release/*.sig)
+          gh release upload "$RELEASE_TAG" --clobber "${assets[@]}"
 
       # The release remains a draft until every platform, including this
       # verification of the actual signed bundle, has succeeded.
       - name: Verify macOS release identity for the selected signing mode
         if: startsWith(matrix.platform, 'macos-')
+        shell: bash
         working-directory: desktop
-        run: npm run verify:macos -- --bundle-dir src-tauri/target/release/bundle/macos
+        run: npm run verify:macos -- --app "$(ls -d release/mac*/*.app | head -n 1)" --identifier com.hugagent.desktop
 
       # The updater ships this slim package; the full installer above stays the
       # offline first install. Both come from the same prepared generated/ tree.
       - name: Build slim update package
         working-directory: desktop
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          HUGAGENT_UPDATER_PRIVATE_KEY: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY }}
+          HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD }}
           HUGAGENT_RELEASE_BUILD: "1"
         run: npm run build:update
 
@@ -260,9 +261,37 @@ jobs:
           cp generated/runtime-core.tar.gz "generated/release/$stem.tar.gz"
           cp generated/runtime-manifest.json "generated/release/$stem.json"
           gh release upload "$RELEASE_TAG" --clobber \
-            src-tauri/target/release/bundle-update/*/*-update* \
+            release-update/*-update* \
             "generated/release/$stem.tar.gz" "generated/release/$stem.json"
 
       - name: Remove temporary macOS signing keychain
         if: always() && startsWith(matrix.platform, 'macos-') && steps.import_macos_identity.outcome == 'success'
         run: security delete-keychain signing_temp.keychain
+
+  # Build the static update manifest (latest.json) from the uploaded updater artifacts and their
+  # minisign signatures.
+  updater-manifest:
+    needs: [validate-release, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Attach latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
+          VERSION: ${{ needs.validate-release.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/assets"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/assets" --pattern "*.sig"
+          node desktop/scripts/release-latest-json.mjs --dir "$RUNNER_TEMP/assets" --version "$VERSION" \
+            --base "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG" > "$RUNNER_TEMP/latest.json"
+          gh release upload "$RELEASE_TAG" --clobber "$RUNNER_TEMP/latest.json"

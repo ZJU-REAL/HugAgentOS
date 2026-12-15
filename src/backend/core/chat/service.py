@@ -5,7 +5,6 @@ from core.chat import message_writes
 from core.chat import message_queries
 from core.chat import compaction_snapshots
 from core.chat import compaction_checkpoints
-from dataclasses import replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 from core.auth.edition import ChatAccessLevel
 from core.db.models import ChatCompactionState, ChatMessage, ChatSession

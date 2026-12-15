@@ -44,7 +44,7 @@ export function ChatTopbarMenu({ chatId, onCommitRename, onTogglePinned, onToggl
       { type: 'divider' },
       { key: 'rename', icon: <Pencil />, label: t('重命名'), onClick: () => setTitle(useChatStore.getState().store.chats[chatId]?.title ?? '') },
       ...(projects.length > 0 ? [{ key: 'project', icon: <Folder />, label: t('放进项目'), children: [
-        { key: 'none', label: t('不放进项目'), extra: projectId ? undefined : <Check />, onClick: () => useChatStore.getState().unbindChatProject(chatId) },
+        { key: 'none', label: t('默认'), extra: projectId ? undefined : <Check />, onClick: () => useChatStore.getState().unbindChatProject(chatId) },
         ...projects.map((item) => ({
           key: item.project_id, label: item.name, extra: item.project_id === projectId ? <Check /> : undefined,
           onClick: () => useChatStore.getState().bindChatProject(chatId, item.project_id, item.name),

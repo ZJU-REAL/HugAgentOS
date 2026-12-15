@@ -18,7 +18,7 @@ HugAgentOS 的工具生态构建在 [MCP（Model Context Protocol）](https://mo
 ## 整体架构
 
 ```
-                       ┌──────────────────────── mcp 容器 (docker/Dockerfile.mcp) ───┐
+                       ┌───────────────────── mcp 容器 (docker/Dockerfile, target mcp) ┐
                        │  extensions.mcp_servers._launcher（每个 server 一个子进程）       │
 ┌─────────┐  HTTP  ┌───┴────┐   :9100  retrieve_dataset_content（知识库检索）   │
 │ backend │───────▶│streama-│   :9101  保留（原 NL2SQL 取数 MCP 已退役）        │
@@ -317,7 +317,6 @@ MCP Server 的配置真源是数据库表 `admin_mcp_servers`（ORM：`core/db/m
 | GitHub MCP | Fine-grained PAT，或 OAuth App 登录 | GitHub 官方远程 MCP 不支持 DCR 与 CIMD；管理员可在市场编辑中统一配置 OAuth App，配置后用户只需授权，否则用户需填写自行注册的 Client ID/Secret。 |
 | GitLab MCP | 浏览器 OAuth（推荐），或带 `mcp` scope 的 access token | GitLab 官方 MCP 仍为 Beta；浏览器方式支持 DCR、PKCE 和刷新令牌，普通 PAT 可能无法连接。 |
 | 阿里云可观测 MCP | 已配置好的个人 SSE 地址 | 按阿里云安全建议先在 ModelScope Hosted、函数计算或受保护环境配置 AK/SK；平台不直接接收云 AK/SK。 |
-| Floo MCP | Floo API Key（`FLOO_KEY`） | Floo 官方远程 MCP，地址 `https://api.getfloo.com/mcp`（streamable HTTP，同时支持 OAuth）。运行时自动组装 `Authorization: Bearer …`。Floo 让智能体创建和运行生产环境 Web 应用，提供托管、Postgres、登录、定时任务和文件存储；含应用创建、部署等写工具，安装前需明确确认。文档：https://getfloo.com/docs/guides/mcp |
 
 精选模板使用 `per_install` 工具发现：市场详情展示官方能力示例，安装时再用当前用户的凭据连接官方端点、读取实际工具 Schema、重新评估风险并保存到该用户的私有 MCP。GitHub、GitLab 这类含写操作的模板预先标为高风险，必须明确确认后才能安装。
 
@@ -406,6 +405,6 @@ docker-compose up -d --build mcp
 | `src/backend/api/routes/v1/me_capabilities.py` | 用户自助私有 MCP / 技能 API |
 | `src/backend/features/marketplace/api/mcp_marketplace.py` | 用户端 MCP 市场 API |
 | `src/backend/features/marketplace/api/admin_mcp_marketplace.py` | 管理端 MCP 市场与审核 API |
-| `docker/Dockerfile.mcp` | mcp 容器镜像（MCP 运行时、绘图依赖与中文字体） |
+| `docker/Dockerfile`（target `mcp`） | mcp 容器镜像（MCP 运行时、绘图依赖与中文字体） |
 
 相关文档：[能力目录](catalog.md) · [技能系统](agent-skills.md) · [知识库](knowledge-base.md) · [版本与许可](../editions/overview.md)

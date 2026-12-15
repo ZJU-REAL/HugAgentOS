@@ -230,7 +230,7 @@ def test_dev_interpreter_skips_reaping(monkeypatch):
 
 @pytest.mark.parametrize(
     "runner_module",
-    ["core.sandbox.runner.server:app", "services.script_runner_service.server:app"],
+    ["core.sandbox.runner.server:app"],
 )
 def test_find_stale_sidecar_pids_matches_only_own_install(runner_module):
     root = "/Users/u/AS/cn.x.desktop/local-server"
@@ -300,7 +300,7 @@ async def test_start_fails_fast_when_runner_port_is_occupied(monkeypatch):
 
 @pytest.mark.parametrize(
     "runner_module",
-    ["core.sandbox.runner.server:app", "services.script_runner_service.server:app"],
+    ["core.sandbox.runner.server:app"],
 )
 def test_stale_sidecar_match_folds_case_for_windows_paths(runner_module):
     root = r"C:\Users\Aaron\AppData\Local\com.hugagent.desktop\local-server"

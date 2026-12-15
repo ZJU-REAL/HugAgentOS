@@ -3,6 +3,7 @@ import { LoaderCircle, Pause, Play, Settings2, Trash2 } from 'lucide-react';
 import { t } from '../../i18n';
 import type { AutomationRun, AutomationTask } from '../../types';
 import { formatShortDateTime } from '../../utils/date';
+import { stripMarkdown } from '../../utils/markdown';
 import { IconButton, MoreMenu, Row } from '../ui';
 import { isRunActive, scheduleLabel } from './automationUtils';
 import { canRun, confirmDeleteTask, taskName, toggleTask, triggerTask } from './taskActions';
@@ -22,7 +23,7 @@ export function AutomationTaskRow({ task, latest, unread, onOpen, onSettings, on
   const failed = task.status === 'disabled' || (!running && latest?.status === 'failed');
   const idle = !canRun(task) && !failed;
   const schedule = scheduleLabel(task) + (task.execution_location === 'local' ? t('，本机') : '');
-  let detail = latest?.result_summary || (task.run_count ? t('执行过 {n} 次', { n: task.run_count }) : t('暂无结果'));
+  let detail = stripMarkdown(latest?.result_summary) || (task.run_count ? t('执行过 {n} 次', { n: task.run_count }) : t('暂无结果'));
   if (running) detail = t('执行中');
   else if (task.status === 'disabled') detail = t('连续失败 {n} 次，已停用', { n: task.consecutive_failures });
   else if (failed) detail = latest?.error_message || task.last_error || t('执行失败');

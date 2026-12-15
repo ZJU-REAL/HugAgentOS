@@ -31,7 +31,6 @@ class MainTurn:
     ontology_event_cursor: int = 0
     ontology_runtime: dict[str, Any] = field(default_factory=dict)
     ontology_trace: list[dict[str, Any]] = field(default_factory=list)
-    pending_plan_updates: dict[str, dict[str, Any]] = field(default_factory=dict)
     session_memory: SessionMemory | None = None
     visible_subagents: list[dict[str, Any]] = field(default_factory=list)
     agent: Any = None

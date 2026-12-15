@@ -47,7 +47,7 @@ takeover and is meant for trials only.
 | Sites and application hosting | Build a site in chat and publish it in one click; separate application databases and MCP hosting | CE (site collaboration after project conversion is EE) |
 | Data canvas and artifacts | Univer spreadsheets, charts, reports, Office files, web pages and an artifact center | CE personal editing; real-time collaboration is EE |
 | Projects and My Space | Personal projects, folders, favourites and chat sharing; the desktop client can bind local project directories | CE (team folders and permission matrices are EE) |
-| Desktop client | Tauri 2 client with its own private runtime, supporting local-only, cloud-only and local + cloud modes | CE |
+| Desktop client | Electron client with its own private runtime, supporting local-only, cloud-only and local + cloud modes | CE |
 
 ## Technology stack
 
@@ -56,7 +56,7 @@ takeover and is meant for trials only.
 | Agent runtime | AgentScope 2.0 (ReActAgent), Model Context Protocol |
 | Backend | Python 3.11, FastAPI, SQLAlchemy 2, Alembic |
 | Frontend | React 19, TypeScript, Vite, Zustand, Ant Design |
-| Desktop | Tauri 2, private CPython 3.11 runtime |
+| Desktop | Electron, private CPython 3.11 runtime |
 | Data and state | PostgreSQL 15 or SQLite; Redis 7 or in-process state |
 | Storage | S3-compatible storage (cloud), local files (desktop and one-command install) |
 | Sandbox | OpenSandbox, local subprocess (CubeSandbox is EE) |
@@ -118,4 +118,4 @@ a task queue, scheduling, channels, device links and workspace files. See the
 | Sandbox | `src/backend/core/sandbox/` |
 | Built-in MCP, skills, plugins and agents | `src/backend/extensions/` |
 | Frontend entry | `src/frontend/src/main.tsx`, `App.tsx` |
-| Desktop client | `desktop/src-tauri/` |
+| Desktop client | `desktop/` |

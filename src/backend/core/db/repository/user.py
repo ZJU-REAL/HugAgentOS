@@ -1,12 +1,6 @@
-"""Data access layer — user repositories.
-
-Split out of the former monolithic ``core/db/repository.py``. The package
-``__init__`` re-exports every repository class, so ``from core.db.repository
-import XxxRepository`` keeps working unchanged.
-"""
+"""Data access layer — user repositories."""
 from core.infra.time import utc_now
 
-from datetime import datetime
 from typing import Any, Dict, Optional
 
 from core.db.models import LocalUser, UserShadow

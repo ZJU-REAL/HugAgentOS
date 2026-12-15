@@ -8,7 +8,7 @@ The desktop client stores sessions in macOS Keychain. An ad-hoc signature identi
 binary hash, which changes when rebuilt. A previous Always Allow grant cannot automatically follow it.
 Reusing the same certificate and application identifier provides a stable code identity.
 A fixed self-signed certificate needs no Apple Developer account. Developer ID Application plus
-notarization provides Apple distribution trust. Tauri updater `.sig` files serve a separate purpose.
+notarization provides Apple distribution trust. Desktop updater minisign `.sig` files serve a separate purpose.
 
 ## Without Apple enrollment: a fixed self-signed certificate
 
@@ -36,7 +36,7 @@ HUGAGENT_RELEASE_BUILD=1 python3 "$HOME/.config/desktop-signing/signing.py" \
 
 python3 "$HOME/.config/desktop-signing/signing.py" \
   --directory "$HOME/.config/desktop-signing" \
-  --run npm run verify:macos -- --bundle-dir src-tauri/target/release/bundle/macos
+  --run npm run verify:macos -- --bundle-dir release/mac-arm64
 ```
 
 Self-signed mode supports CI and release builds without a Team ID or Apple notarization credentials.
@@ -46,29 +46,32 @@ Gatekeeper prompts because self-signing does not provide Apple notarization.
 
 Securely back up the whole signing directory outside Git, ordinary artifact sync folders and logs.
 Keep using the same certificate and private key when moving builders. Renewal, key loss or switching
-to Developer ID can change identity and requires a migration plan. The helper preserves Tauri updater
-configuration; the existing updater signing key is still required.
+to Developer ID can change identity and requires a migration plan. The helper leaves the desktop updater
+(minisign) configuration unchanged; the existing updater signing key is still required
+(`HUGAGENT_UPDATER_PRIVATE_KEY` or `HUGAGENT_UPDATER_PRIVATE_KEY_PATH`, plus `HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD`).
 
 ## With Apple enrollment: Developer ID and notarization
 
 1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), and configure a
-   Developer ID Application certificate and its private key using the
-   [Tauri documentation](https://v2.tauri.app/distribute/sign/macos/).
+   Developer ID Application certificate and its private key. Signing runs in the electron-builder
+   signing hook (`scripts/electron-builder-hooks.cjs`, using `@electron/osx-sign`); notarization uses
+   [`@electron/notarize`](https://github.com/electron/notarize).
 2. Set `HUGAGENT_MACOS_SIGNING_MODE=developer-id` (the default), the full certificate name in
    `APPLE_SIGNING_IDENTITY`, and its matching `APPLE_TEAM_ID`.
 3. Release builds also require `APPLE_ID` and `APPLE_PASSWORD` (app-specific password), or
    `APPLE_API_KEY`, `APPLE_API_ISSUER` and `APPLE_API_KEY_PATH`.
    Keep credentials in secure builder configuration or CI Secrets.
 4. Run `HUGAGENT_RELEASE_BUILD=1 npm run build`, then run
-   `npm run verify:macos -- --bundle-dir src-tauri/target/release/bundle/macos`.
+   `npm run verify:macos -- --bundle-dir release/mac-arm64`.
    This mode also checks the stapled notarization ticket and Gatekeeper acceptance.
 
 ## Builds and CI
 
-Preflight checks the selected identity and private key. Direct Tauri invocation also checks during
-resource preparation and before bundling. A changed signing identity invalidates the Mac runtime
+Preflight checks the selected identity and private key. Direct electron-builder invocation applies
+the same signing policy in the signing hook. A changed signing identity invalidates the Mac runtime
 fingerprint so embedded Python and tools are rebuilt under the selected identity.
-Use the actual `bundle/macos` path for an explicit Rust target or custom Cargo output directory.
+Apple Silicon builds write to `release/mac-arm64/`, Intel builds to `release/mac/`; pass the directory
+that actually contains the `.app`.
 For another brand, specify `--app /path/Example.app --identifier com.example.desktop`.
 Self-signed verification can also take `--mode self-signed --certificate-sha1 <40-hex-fingerprint>`.
 
@@ -77,7 +80,7 @@ Public CE Release workflow configuration for self-signing:
 - Repository variable: `MACOS_SIGNING_MODE=self-signed`.
 - Secrets: `APPLE_CERTIFICATE` (Base64 of the same PKCS#12), `APPLE_CERTIFICATE_PASSWORD`,
   and `APPLE_SIGNING_IDENTITY` (the fixed certificate's 40-hex SHA-1 fingerprint).
-- Keep the existing Tauri updater secrets. No Apple account or Team ID is required.
+- Keep the existing desktop updater signing secrets (minisign key and password; names unchanged). No Apple account or Team ID is required.
 
 CI imports the identity before signing the runtime and app, then verifies the actual output.
 Developer ID is the default mode and additionally needs `APPLE_TEAM_ID`, `APPLE_ID` and

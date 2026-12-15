@@ -121,15 +121,15 @@ async def map_event(
             or self._tool_name_buf.get(tid)
             or "unknown"
         )
+        effect_link = dict(
+            (getattr(self.agent.state, "tool_effect_links", None) or {}).pop(tid, {})
+        )
         try:
             is_error = state in {
                 "error",
                 "denied",
                 "interrupted",
             } or _looks_like_tool_error(content)
-            effect_link = dict(
-                (getattr(self.agent.state, "tool_effect_links", None) or {}).pop(tid, {})
-            )
             started_mono = pending.get("started_monotonic") if pending else None
             duration_ms = (
                 int((time.monotonic() - started_mono) * 1000) if started_mono else None
@@ -165,6 +165,7 @@ async def map_event(
                 "id": tid,
                 "content": content,
                 "status": state,
+                "metadata": effect_link,
             },
         )
         return

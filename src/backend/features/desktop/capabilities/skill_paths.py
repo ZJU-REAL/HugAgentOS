@@ -1,4 +1,4 @@
-"""skill paths responsibilities."""
+"""Directories of shipped skills, of the runtime views and the roots links may target."""
 from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional

@@ -16,7 +16,8 @@ Preset ``full``              No confinement at all. This is the preset whose
                              not a fallback, it is the setting.
 Preset ``ask`` / ``auto``    Filesystem restricted: reads open **except** this
                              install's own directories (see
-                             :func:`protected_read_paths`), writes limited to
+                             :func:`protected_read_paths`; the programs shipped
+                             in them stay readable), writes limited to
                              the workspace, the folders granted read-write, and
                              the paths this one command was approved to write.
                              Scratch space is private.
@@ -38,10 +39,12 @@ having chosen it: an unavailable backend or an unenforceable policy raises out o
 from __future__ import annotations
 
 import os
+import shutil
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 from core.sandbox.oslayer import (
     NetworkPolicy,
@@ -53,10 +56,10 @@ from core.sandbox.oslayer import (
     build_filesystem_policy,
     build_launch,
     get_platform_backend,
-    unrestricted_policy,
 )
 from core.sandbox.oslayer import unavailable_reason as confinement_unavailable_reason
-from core.sandbox.oslayer.paths import normalize_logical
+from core.sandbox.oslayer.paths import is_within
+from core.sandbox.workspace.paths import RUNTIME_DIRNAME, WORKSPACE
 
 # Basenames that stay read-only inside every writable root. These are the files
 # that describe a project's own authority rather than its content: rewriting the
@@ -82,15 +85,13 @@ def protected_metadata_names() -> tuple[str, ...]:
 
     The agent's own state directory is derived from where local mode actually
     put it, so a rebranded build protects its own directory name without anyone
-    editing a list.
+    editing a list. Windows keeps that state in a directory called ``data``: a
+    plain name like that also belongs to ordinary project folders and is not
+    protected by name.
     """
-    return (VERSION_CONTROL_METADATA_NAME, os.path.basename(local_state_dir()))
-
-
-# The installed runtime's own root. The other two directories this install owns
-# already have an accessor (``local_state_dir``) or a named constant
-# (``capabilities.paths.CAPS_ROOT_ENV``); this one does not, so it is read here.
-_INSTALL_ROOT_ENV = "HUGAGENT_INSTALL_ROOT"
+    state_name = os.path.basename(local_state_dir())
+    names = (VERSION_CONTROL_METADATA_NAME,)
+    return (*names, state_name) if state_name.startswith(".") else names
 
 
 def protected_read_paths() -> tuple[str, ...]:
@@ -112,10 +113,9 @@ def protected_read_paths() -> tuple[str, ...]:
     from core.config.runtime_env import CAPS_ROOT_ENV
 
     candidates = [local_state_dir()]
-    for name in (CAPS_ROOT_ENV, _INSTALL_ROOT_ENV):
-        raw = (os.getenv(name) or "").strip()
-        if raw:
-            candidates.append(str(Path(raw).expanduser()))
+    caps_root = (os.getenv(CAPS_ROOT_ENV) or "").strip()
+    if caps_root:
+        candidates.append(str(Path(caps_root).expanduser()))
     return tuple(dict.fromkeys(candidates))
 
 
@@ -126,8 +126,13 @@ def capability_skill_roots() -> tuple[str, ...]:
     it holds ``mcp.json`` and plugin manifests, which can carry credentials. A
     skill's own files are instructions and scripts the agent is told to run, so
     exactly those directories are reopened read-only — installed skills, every
-    plugin package's ``skills`` folder, and the per-run views that link to them.
+    plugin package's ``skills`` folder, the per-run views that link to them, and
+    the area new skills are unpacked in.
     A directory that resolves outside the store is never opened.
+
+    The views are opened as one directory. They hold nothing but links into the
+    skills above, a store keeps hundreds of them, and Seatbelt compiles the
+    profile for every command in time that grows with the square of its paths.
     """
     from core.config.runtime_env import CAPS_ROOT_ENV
 
@@ -139,9 +144,10 @@ def capability_skill_roots() -> tuple[str, ...]:
         resolved_root = root.resolve()
     except OSError:
         return ()
-    candidates = [root / "skills"]
-    candidates.extend(sorted(root.glob("plugins/*/*/*/package/skills")))
-    candidates.extend(sorted(root.glob(".capabilities/views/*/skills")))
+    candidates = [root / "skills", *sorted(root.glob("plugins/*/*/*/package/skills"))]
+    # Skills are unpacked in staging and moved into place. Windows keeps a file's
+    # label when it moves, so a closed staging area would publish unreadable skills.
+    candidates += [root / ".capabilities" / name for name in ("views", "staging-skill")]
     roots = []
     for candidate in candidates:
         try:
@@ -152,17 +158,71 @@ def capability_skill_roots() -> tuple[str, ...]:
     return tuple(roots)
 
 
-def build_context(*, workspace_root: str, cwd: Optional[str] = None) -> PolicyContext:
+def runtime_read_roots(denied_paths: Sequence[str]) -> tuple[str, ...]:
+    """Installed programs inside a denied path that commands are meant to run.
+
+    The bundled Python, Node, browser shell and Office tools, the built-in skill
+    scripts, fonts and the site template all live in this install's own
+    directories. Each component's directory is reopened, for reading; the desktop
+    shell keeps every release it unpacked under one, which opens as a whole. The
+    databases and credentials next to them stay hidden.
+    """
+    from extensions.paths import SKILLS_DIR
+
+    candidates = [sys.prefix, sys.base_prefix, str(SKILLS_DIR)]
+    for name in (
+        "HUGAGENT_RELEASES_ROOT",
+        "NODE_PATH",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "JX_FONT_DIR",
+        "SITE_TEMPLATE_HOME",
+    ):
+        candidates += (os.getenv(name) or "").split(os.pathsep)
+    node = shutil.which("node")
+    if node:
+        directory = Path(node).resolve().parent
+        candidates.append(str(directory.parent if directory.name == "bin" else directory))
+
+    denied = [os.path.realpath(path) for path in denied_paths]
+    roots = []
+    for candidate in filter(None, candidates):
+        root = os.path.realpath(candidate)
+        # Never a directory that itself holds a denied one.
+        if any(is_within(root, path) for path in denied) and not any(
+            is_within(path, root) for path in denied
+        ):
+            roots.append(root)
+    return tuple(dict.fromkeys(roots))
+
+
+def runner_owned_paths() -> tuple[str, ...]:
+    """Directories in the shared workspace that later commands execute from.
+
+    The runner's ``.runtime`` (command scripts, interpreter shims) and the skill
+    views are on the path of every command, including ones the user lets run
+    unconfined, so a confined command must not be able to rewrite them.
+    """
+    owned = [os.path.join(WORKSPACE, RUNTIME_DIRNAME)]
+    skills = (os.getenv("SANDBOX_SKILLS_DIR") or "").strip()
+    if skills:
+        owned.append(skills)
+    return tuple(owned)
+
+
+def build_context() -> PolicyContext:
     """Executor facts the policy is resolved against."""
-    root = normalize_logical(workspace_root)
     return PolicyContext(
-        cwd=normalize_logical(cwd) if cwd else root,
-        workspace_roots=(root,),
-        home_dir=str(Path.home()),
         temp_dirs=(tempfile.gettempdir(),),
         protected_metadata_names=protected_metadata_names(),
         state_dir=local_state_dir(),
+        local_sockets=_local_sockets(),
     )
+
+
+def _local_sockets() -> tuple[str, ...]:
+    """The desktop shell's render socket: skill scripts render through it (desktop/scripts/render-relay.py)."""
+    path = os.getenv("HUGAGENT_RENDER_SOCKET", "")
+    return (os.path.realpath(path),) if path and os.path.exists(path) else ()
 
 
 @dataclass(frozen=True)
@@ -184,13 +244,16 @@ class LocalAccessDecision:
 
 
 def build_policy(decision: LocalAccessDecision) -> SandboxPolicy:
-    """Turn a permission decision into a sandbox policy."""
-    if decision.unconfined:
-        return unrestricted_policy()
+    """Turn a permission decision that asks for confinement into a sandbox policy."""
+    readable_roots = (
+        *decision.readable_roots,
+        *runtime_read_roots(decision.denied_paths),
+        *runner_owned_paths(),
+    )
     return SandboxPolicy(
         filesystem=build_filesystem_policy(
             writable_roots=decision.writable_roots,
-            readable_roots=decision.readable_roots,
+            readable_roots=readable_roots,
             denied_paths=decision.denied_paths,
             writable_temp=decision.writable_scratch,
         ),
@@ -209,20 +272,6 @@ def backend_name(platform: Optional[str] = None) -> str:
     return backend.name if backend is not None else ""
 
 
-def confinement_available(platform: Optional[str] = None) -> bool:
-    return not confinement_unavailable_reason(platform)
-
-
-def policy_unenforceable_reason(
-    policy: SandboxPolicy, context: PolicyContext, platform: Optional[str] = None
-) -> str:
-    """Why this policy cannot be fully enforced here, or ``""`` when it can."""
-    backend = get_platform_backend(platform)
-    if backend is None:
-        return confinement_unavailable_reason(platform)
-    return backend.unenforceable_reason(policy, context)
-
-
 __all__ = [
     "LocalAccessDecision",
     "SandboxUnavailableError",
@@ -232,10 +281,8 @@ __all__ = [
     "build_context",
     "build_policy",
     "confine",
-    "confinement_available",
     "confinement_unavailable_reason",
     "local_state_dir",
-    "policy_unenforceable_reason",
     "protected_metadata_names",
     "protected_read_paths",
 ]

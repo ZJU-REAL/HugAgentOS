@@ -9,10 +9,14 @@ export const DESKTOP_RUNTIME_INPUT_FILES = Object.freeze([
   "desktop/licenses/Pandoc-COPYING.md",
   "desktop/licenses/Office-runtime-NOTICES.txt",
   "desktop/licenses/Git-Bash-NOTICES.txt",
+  "desktop/licenses/Cua-Driver-LICENSE.md",
+  "desktop/licenses/Cua-Driver-THIRD_PARTY_NOTICES.md",
   "desktop/scripts/build-runtime.mjs",
   "desktop/scripts/process-utils.mjs",
+  "desktop/scripts/prune-runtime.mjs",
+  "desktop/scripts/relocate-python.mjs",
   "desktop/scripts/macos-runtime-signing.mjs",
-  "desktop/scripts/browser-jit.entitlements.plist",
+  "desktop/scripts/node-jit.entitlements.plist",
   "desktop/scripts/officecli-jit.entitlements.plist",
   "desktop/scripts/python-self-signed.entitlements.plist",
   "desktop/scripts/libreoffice-jit.entitlements.plist",
@@ -21,28 +25,31 @@ export const DESKTOP_RUNTIME_INPUT_FILES = Object.freeze([
   "desktop/scripts/desktop-dependencies.mjs",
   "desktop/scripts/install-native-tools.py",
   "desktop/scripts/runtime-smoke.py",
+  "desktop/scripts/compile-startup-modules.py",
   "desktop/scripts/browser-runtime.py",
+  "desktop/scripts/render-relay.py",
   "desktop/scripts/plugin-cli-runtime.py",
   "desktop/plugin-clis/package.json",
   "desktop/plugin-clis/package-lock.json",
-  "desktop/scripts/extract-runtime-probe.py",
   "src/backend/core/sandbox/runner/runtime_tools.py",
   "desktop/scripts/create-runtime-archive.py",
 ]);
 
 export const DESKTOP_REQUIREMENTS_FILE = "desktop/requirements-desktop.txt";
-export const MACOS_DESKTOP_OVERRIDES_FILE =
+const MACOS_DESKTOP_OVERRIDES_FILE =
   "desktop/requirements-desktop-macos-overrides.txt";
 export const DESKTOP_LOCK_INPUT_MARKER = "# input-sha256: ";
 
 export const DESKTOP_TARGETS = Object.freeze({
   "windows-x86_64": Object.freeze({
+    node: "win32-x64",
     lockFile: "desktop/requirements-desktop-windows-py311.lock",
     pythonPlatform: "x86_64-pc-windows-msvc",
     label: "CPython 3.11 on Windows x86_64",
     executable: "python/python.exe",
   }),
   "darwin-aarch64": Object.freeze({
+    node: "darwin-arm64",
     lockFile: "desktop/requirements-desktop-macos-aarch64-py311.lock",
     pythonPlatform: "aarch64-apple-darwin",
     label: "CPython 3.11 on macOS Apple Silicon",
@@ -50,6 +57,7 @@ export const DESKTOP_TARGETS = Object.freeze({
     overridesFile: MACOS_DESKTOP_OVERRIDES_FILE,
   }),
   "darwin-x86_64": Object.freeze({
+    node: "darwin-x64",
     lockFile: "desktop/requirements-desktop-macos-x86_64-py311.lock",
     pythonPlatform: "x86_64-apple-darwin",
     label: "CPython 3.11 on macOS Intel",
@@ -57,12 +65,14 @@ export const DESKTOP_TARGETS = Object.freeze({
     overridesFile: MACOS_DESKTOP_OVERRIDES_FILE,
   }),
   "linux-x86_64": Object.freeze({
+    node: "linux-x64",
     lockFile: "desktop/requirements-desktop-linux-x86_64-py311.lock",
     pythonPlatform: "x86_64-unknown-linux-gnu",
     label: "CPython 3.11 on Linux x86_64",
     executable: "python/bin/python3.11",
   }),
   "linux-aarch64": Object.freeze({
+    node: "linux-arm64",
     lockFile: "desktop/requirements-desktop-linux-aarch64-py311.lock",
     // onnxruntime (via markitdown/magika) first publishes aarch64 wheels at
     // manylinux_2_28. UOS 1070 provides glibc 2.28, so this is both the oldest
@@ -73,34 +83,17 @@ export const DESKTOP_TARGETS = Object.freeze({
   }),
 });
 
-export const WINDOWS_DESKTOP_LOCK_FILE =
-  DESKTOP_TARGETS["windows-x86_64"].lockFile;
-export const WINDOWS_LOCK_INPUT_MARKER = DESKTOP_LOCK_INPUT_MARKER;
-
-function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 function readNormalizedText(path) {
   return readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 }
 
+/**
+ * The target of this machine. The offline runtime is a native payload, so packages are only
+ * built for the operating system and CPU they are built on.
+ */
 export function currentDesktopTarget(platform = process.platform, arch = process.arch) {
-  const target =
-    platform === "win32" && arch === "x64"
-      ? "windows-x86_64"
-      : platform === "darwin" && arch === "arm64"
-        ? "darwin-aarch64"
-        : platform === "darwin" && arch === "x64"
-          ? "darwin-x86_64"
-          : platform === "linux" && arch === "x64"
-            ? "linux-x86_64"
-            : platform === "linux" && arch === "arm64"
-              ? "linux-aarch64"
-            : null;
-  if (!target) {
-    throw new Error(`Unsupported desktop release target: ${platform}/${arch}`);
-  }
+  const target = Object.keys(DESKTOP_TARGETS).find((name) => DESKTOP_TARGETS[name].node === `${platform}-${arch}`);
+  if (!target) throw new Error(`Unsupported desktop release target: ${platform}/${arch}`);
   return target;
 }
 
@@ -125,10 +118,6 @@ export function desktopTargetInputHash(root, target) {
     hash.update("\0");
   }
   return hash.digest("hex");
-}
-
-export function desktopRequirementsInputHash(root) {
-  return sha256(readNormalizedText(join(root, DESKTOP_REQUIREMENTS_FILE)));
 }
 
 export function pinnedUvVersion(root) {
@@ -167,10 +156,6 @@ export function readAndValidateDesktopLock(root, target) {
     );
   }
   return lock;
-}
-
-export function readAndValidateWindowsDesktopLock(root) {
-  return readAndValidateDesktopLock(root, "windows-x86_64");
 }
 
 export function desktopDependencyFingerprint(

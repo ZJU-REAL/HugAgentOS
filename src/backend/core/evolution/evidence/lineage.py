@@ -216,3 +216,5 @@ def links_for_skill(
         if policy_id:
             edges.append(("profile_policy", policy_id, REL_PERSONALIZED_BY, "skill", target))
     return edges
+
+

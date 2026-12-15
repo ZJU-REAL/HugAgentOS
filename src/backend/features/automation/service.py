@@ -5,7 +5,7 @@ from core.infra.time import utc_now
 import uuid
 
 from features.automation import scheduling
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from features.automation.models import ScheduledTask, ScheduledTaskRun

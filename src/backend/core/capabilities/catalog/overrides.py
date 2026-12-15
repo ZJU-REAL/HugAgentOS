@@ -6,6 +6,21 @@ from sqlalchemy.orm import Session
 from core.db.repository import CatalogRepository, AuditLogRepository
 
 
+# Marks a connector override written by installing it from the market. Only such
+# an override may turn on a connector the administrator left disabled; the
+# PATCH route never lets a client write it.
+OVERRIDE_MARKET_INSTALLED = "market_installed"
+
+
+def market_installed(override: Optional[Dict[str, Any]]) -> bool:
+    """Whether an override is a market install that is still switched on."""
+    config = (override or {}).get("config") or {}
+    return bool(
+        override and override.get("enabled")
+        and isinstance(config, dict) and config.get(OVERRIDE_MARKET_INSTALLED)
+    )
+
+
 class CatalogService:
     """Service for catalog management."""
 

@@ -19,7 +19,7 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
 
     清单是账号**拥有**的连接器，云端关着的也在里面（带 ``enabled=false``）：装了
     什么由云端定，开不开由本机定。只收 ``streamable_http`` 传输的 server——网关按
-    MCP streamable-http 协议透明反代；stdio / sse 传输的（本就极少）不进桌面清单。
+    MCP streamable-http 协议调用；stdio / sse 传输的（本就极少）不进桌面清单。
     凭据（URL 内嵌密钥、headers、OAuth）一律留在云端连接层，manifest 不携带任何密钥。
     """
     from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS as _DEFAULT_MCP_ICONS
@@ -76,7 +76,7 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
     return manifest
 
 
-def resolve_gateway_target(user_id: str, server_id: str, *, fresh: bool = False) -> Optional[dict]:
+def resolve_gateway_target(user_id: str, server_id: str) -> Optional[dict]:
     """网关调用前的授权解析：server 必须是该用户拥有的。
 
     按拥有集而不是云端启用集裁决：启停已经交给本机，用户在桌面端打开的连接器
@@ -86,7 +86,7 @@ def resolve_gateway_target(user_id: str, server_id: str, *, fresh: bool = False)
     只在云端进程内使用，绝不回传桌面。未命中 / 非 streamable_http / 无 URL
     一律返回 None（调用方 404，不区分“不存在/无权”）。
     """
-    keys, _enabled, all_cfgs = _user_capability_configs(user_id, use_cache=not fresh)
+    keys, _enabled, all_cfgs = _user_capability_configs(user_id, use_cache=False)
     if server_id not in keys:
         return None
     target = all_cfgs.get(server_id)
@@ -117,7 +117,7 @@ def resolve_gateway_tool(
     embedded = gateway_server(server_id)
     if embedded is not None:
         return embedded.interface().resolve(user_id, tool_name, schema_hash)
-    target = resolve_gateway_target(user_id, server_id, fresh=True)
+    target = resolve_gateway_target(user_id, server_id)
     wanted = str(tool_name or "").strip()
     if target is None or not wanted:
         return None

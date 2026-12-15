@@ -12,7 +12,6 @@ from core.infra.data_masking import (
     mask_sensitive_data, mask_log_data
 )
 from core.chat.service import ChatService
-from core.files.artifacts.service import ArtifactService
 from features.knowledge.service import KBService
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -47,30 +46,6 @@ class TestAuthorization:
 
         # User B cannot access User A's session
         result = chat_service.get_session(session_a.chat_id, "user_b")
-        assert result is None
-
-    def test_file_ownership_check(self, db_session):
-        """Test that users can only access their own files."""
-        artifact_service = ArtifactService(db_session)
-
-        # User A creates an artifact
-        artifact_a = artifact_service.create_artifact(
-            user_id="user_a",
-            artifact_type="chart",
-            title="Chart A",
-            filename="chart_a.png",
-            size_bytes=1024,
-            mime_type="image/png",
-            storage_key="user_a/chart_a.png"
-        )
-
-        # User A can access their own artifact
-        result = artifact_service.get_artifact(artifact_a["artifact_id"], "user_a")
-        assert result is not None
-        assert result["artifact_id"] == artifact_a["artifact_id"]
-
-        # User B cannot access User A's artifact
-        result = artifact_service.get_artifact(artifact_a["artifact_id"], "user_b")
         assert result is None
 
     def test_kb_space_ownership_check(self, db_session):
@@ -117,16 +92,6 @@ class TestInputValidation:
         # Verify table still exists by querying it
         existing_session = chat_service.get_session(session.chat_id, "user_test")
         assert existing_session is not None
-
-    def test_path_traversal_prevention(self, db_session):
-        """Artifacts are looked up by id: a path-like id is just an unknown id."""
-        artifact_service = ArtifactService(db_session)
-        artifact_service.create_artifact(
-            user_id="user_a", artifact_type="chart", title="Chart A", filename="chart_a.png",
-            size_bytes=1024, mime_type="image/png", storage_key="user_a/chart_a.png",
-        )
-        for malicious_id in ("../../../etc/passwd", "..\\..\\..\\windows\\system32", "file:///etc/passwd"):
-            assert artifact_service.get_artifact(malicious_id, "user_a") is None
 
 
 class TestDataMasking:

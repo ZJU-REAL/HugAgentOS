@@ -70,8 +70,6 @@ _REQUIRED_PLUGIN_MCP_TOOLS = {
 _SIDECAR_CMD_MARKERS = (
     "-m extensions.mcp_servers.",
     "core.sandbox.runner.server:app",
-    # Old-release orphan cleanup only; never import or launch the removed package.
-    "services.script_runner_service.server:app",
 )
 
 def _packaged_install_root() -> Optional[str]:

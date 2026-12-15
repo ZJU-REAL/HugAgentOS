@@ -17,7 +17,6 @@ import {
 } from "./desktop-dependencies.mjs";
 import { readDesktopVersion } from "./desktop-version.mjs";
 import { buildDesktopRuntime } from "./build-runtime.mjs";
-import { validateDesktopBuildTarget } from "./desktop-build-target.mjs";
 import { findPython, run as runCommand } from "./process-utils.mjs";
 
 assertMacosSigning();
@@ -36,16 +35,6 @@ const desktopVersion = readDesktopVersion(desktopDir);
 const bundleFlavor = process.env.HUGAGENT_DESKTOP_BUNDLE || "full";
 if (!["full", "thin"].includes(bundleFlavor)) {
   throw new Error(`Unknown HUGAGENT_DESKTOP_BUNDLE flavor: ${bundleFlavor}`);
-}
-if (bundleFlavor === "full") {
-  // The offline runtime is a native payload, so a cross-architecture target
-  // cannot be packaged with it. Thin bundles carry no runtime — any target,
-  // including universal-apple-darwin, is buildable on any host.
-  validateDesktopBuildTarget(
-    process.env.TAURI_ENV_TARGET_TRIPLE
-      ? ["--target", process.env.TAURI_ENV_TARGET_TRIPLE]
-      : [],
-  );
 }
 const desktopTarget = currentDesktopTarget();
 const dependencyFingerprint = desktopDependencyFingerprint(repoRoot, desktopTarget);

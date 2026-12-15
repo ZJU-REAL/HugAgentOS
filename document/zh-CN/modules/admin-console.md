@@ -37,13 +37,13 @@ HugAgentOS 只有**一个管理入口** `/config`，同时承载内容运营（�
 
 | 分组 | 面板 | 后端路由 |
 |---|---|---|
-| 基础配置 | 系统配置 / 页面配置 / 应用配置 / 模型管理 / 连接器 / 数据库工具 / 提示词管理 | `service_configs.py`、`content.py`、`models.py`、`admin_mcp_servers.py`、`data_sources.py`、`db_metadata.py`、`admin_prompts.py` |
+| 基础配置 | 系统配置 / 页面配置 / 应用配置 / 模型管理 / 连接器 / 数据库工具 / 提示词管理 | `service_configs.py`、`content.py`、`models.py`、`admin_mcp_servers.py`、`data_sources.py`、`db_metadata.py`、`prompt_management.py` |
 | 用户与权限 | 用户管理 / 团队管理 / 注册码 | `config_users.py`、`config_teams.py`、`config_invites.py` |
 | 数据监控 | 用户调用日志 / Token 计费 / 用户聊天记录 / 工具・子智能体・技能调用日志 | `admin_usage_logs.py`、`admin_billing.py`、`admin_chat_history.py`、`admin_logs.py` |
 | 安全管理 | 沙盒管理 / 审计日志 / 系统健康 | `config_security.py` |
 | 授权管理 | License | `config_license.py` |
 
-> 命名提示：`admin_prompts`、`admin_mcp_servers`、`admin_billing` 等路由文件虽以 `admin_` 命名，鉴权依赖与其他管理路由一样都是 `require_config`，对应面板渲染在 `/config`——文件名前缀只是历史命名。
+> 命名提示：`admin_mcp_servers`、`admin_billing` 等路由文件虽以 `admin_` 命名，鉴权依赖与其他管理路由一样都是 `require_config`，对应面板渲染在 `/config`——文件名前缀只是历史命名。
 
 「页面配置」还负责首页首屏内容：欢迎主标题与副标题可编辑；可启停透明底品牌图标并指定图片地址；可启停建议问题、按行维护问题池（前台每次展示 3 条并支持「换一批」）。首页默认采用暖灰白背景和现代中文无衬线字体栈。首页快捷卡的后台配置已下线，首屏的场景引导统一由建议问题承担；插件仍可通过 `ui.contributes.shortcuts` 贡献首页入口，随插件安装出现、卸载消失。
 
@@ -87,12 +87,12 @@ python -c "import asyncio; from core.chat.home_suggestions import generate_for_u
 
 GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变量作为 DB 未配置时的部署兜底，见 [环境变量参考](../deployment/environment-variables.md)。
 
-### 提示词管理（admin_prompts）（商业版 EE：content_admin）
+### 提示词管理（prompt_management，社区版与商业版共用）
 
-`/v1/admin/prompts`（`api/routes/v1/admin_prompts.py`，`CONFIG_TOKEN`）分两层：
+`/v1/admin/prompts`（`api/routes/v1/prompt_management.py`，`CONFIG_TOKEN`）分两层：
 
 - **分段（parts）**：系统提示词按有序 `.md` 分段管理——列表 / 详情 / 保存 / 删除 / 排序 / 运行时预览。DB 记录覆盖文件系统兜底文件，删除 DB 记录即还原文件版本。
-- **版本池（versions）**：system / code_exec / distillation / plan_mode 四类提示词的多版本管理——CRUD、激活（activate）、从文件系统初始化（seed）。存储在 `ContentBlock(id="prompt_versions")`。
+- **版本池（versions）**：system / code_exec / distillation / plan_mode 四类提示词的多版本管理——CRUD、激活（activate）、从文件系统初始化（seed）。按行存储在 `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` 三张表；保存只写自己的版本行，过期保存按分段、逐行自动合并，同行冲突时后保存者生效、另一份文本留为「冲突副本」版本；仅创建已存在 id 的版本返回 409。
 
 另有跨环境迁移快照接口 `GET /v1/content/prompts/export` / `POST /v1/content/prompts/import`（`content.py`，`CONFIG_TOKEN`）。详见 [提示词系统](prompts.md)。
 
@@ -187,7 +187,7 @@ GitHub 绑定默认在此面板维护，也可用 `FEEDBACK_GITHUB_*` 环境变�
 | License 能力位 | `src/backend/edition_ee/licensing/features.py`、`src/backend/edition_ee/licensing/deps.py` |
 | 技能 / 草稿 / 市场 | `src/backend/api/routes/v1/admin_skills.py`、`admin_skill_drafts.py`、`admin_marketplace.py` |
 | 问题反馈与 GitHub 发布 | `src/backend/edition_ee/routes/feedbacks.py`、`admin_feedbacks.py`、`edition_ee/services/feedback_service.py` |
-| 提示词 / MCP / 子智能体 | `src/backend/api/routes/v1/admin_prompts.py`、`admin_mcp_servers.py`、`admin_agents.py` |
+| 提示词 / MCP / 子智能体 | `src/backend/api/routes/v1/prompt_management.py`、`admin_mcp_servers.py`、`admin_agents.py` |
 | 知识库 / 沙盒 | `src/backend/edition_ee/routes/admin_kb.py`、`src/backend/features/sandbox_ops/api/admin_sandbox.py` |
 | 计费 / 用量 / 日志 / 会话审查 | `src/backend/api/routes/v1/admin_billing.py`、`admin_usage_logs.py`、`admin_logs.py`、`admin_chat_history.py` |
 | 内容管理 | `src/backend/api/routes/v1/content.py` |

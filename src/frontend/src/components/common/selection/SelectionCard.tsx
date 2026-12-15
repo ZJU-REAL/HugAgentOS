@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Button } from 'antd';
 import { t } from '../../../i18n';
 
-export interface SelectionCardProps {
+interface SelectionCardProps {
   placeholder?: string;
   submitLabel?: string;
   /** Receives what was typed; empty when the passage is taken as it is. */

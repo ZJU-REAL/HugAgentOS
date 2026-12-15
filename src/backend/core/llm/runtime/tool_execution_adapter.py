@@ -211,7 +211,8 @@ class DurableToolDispatch:
         response.metadata = {**dict(response.metadata or {}), **linkage}
         links = getattr(agent.state, "tool_effect_links", None)
         if isinstance(links, dict):
-            links[tool_call_id] = linkage
+            # The tool's own result metadata rides along (e.g. update_plan's resolved plan).
+            links[tool_call_id] = dict(response.metadata)
         if not outcome.invoked:
             yield ToolChunk(
                 content=list(response.content),

@@ -44,16 +44,17 @@ def test_python_execution_uses_the_running_virtualenv():
 
 def test_desktop_local_install_never_provisions_system_tools():
     repo_root = Path(__file__).resolve().parents[3]
-    launcher = (
-        repo_root / "desktop" / "src-tauri" / "src" / "local_server.rs"
-    ).read_text(encoding="utf-8")
-    payload = (
-        repo_root / "desktop" / "src-tauri" / "src" / "local_payload.rs"
-    ).read_text(encoding="utf-8")
+    main_root = repo_root / "desktop" / "src" / "main"
+    sources = sorted(
+        [*(main_root / "local-server").glob("*.ts"), *(main_root / "payload").glob("*.ts")]
+    )
+    assert main_root / "local-server" / "supervisor.ts" in sources
+    assert main_root / "payload" / "index.ts" in sources
 
-    for obsolete_installer_step in ("winget", "pip install", "uv pip sync"):
-        assert obsolete_installer_step not in launcher.lower()
-        assert obsolete_installer_step not in payload.lower()
+    for source in sources:
+        text = source.read_text(encoding="utf-8").lower()
+        for obsolete_installer_step in ("winget", "pip install", "uv pip sync"):
+            assert obsolete_installer_step not in text, source
     assert not list(
         (repo_root / "desktop" / "resources" / "server-bootstrap").glob(
             "install-local-server.*"

@@ -1,7 +1,7 @@
 /** pi-tui Editor plus the app-level keys, the way pi's CustomEditor does it. */
 import { Editor, matchesKey, type EditorOptions, type EditorTheme, type TUI } from '@mariozechner/pi-tui';
 
-export interface EditorActions {
+interface EditorActions {
   escape(): void;
   ctrlC(): void;
   /** Ctrl+D on an empty editor. */

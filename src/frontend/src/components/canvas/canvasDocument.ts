@@ -95,7 +95,7 @@ export function scrollIntoPane(target: Element | Range, block: 'start' | 'center
   });
 }
 
-export interface PageNav { current: number; total: number; go: (page: number) => void }
+interface PageNav { current: number; total: number; go: (page: number) => void }
 
 const useCanvasPagesStore = create<{ pages: Record<string, PageNav> }>(() => ({ pages: {} }));
 

@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 import features.knowledge.edition as kb_edition
 from core.db import engine as db_engine
+from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import AdminPromptPart, ContentBlock
 from core.llm import prompt_storage as pvs
 from features.knowledge.models import KBSpace
@@ -40,6 +41,7 @@ def local_db(monkeypatch):
     engine = create_engine("sqlite://")
     KBSpace.__table__.create(engine)
     ContentBlock.__table__.create(engine)
+    create_prompt_pool_tables(engine)
     AdminPromptPart.__table__.create(engine)
     sessions = sessionmaker(bind=engine)
     share_factory(monkeypatch, sessions)

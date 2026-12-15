@@ -8,6 +8,10 @@ from core.sandbox.permissions.dispatch_models import PermissionRuntime, Permissi
 
 logger = logging.getLogger(__name__)
 
+# $PY_BIN is the bundled interpreter with the data libraries; plain python3 has none of them.
+DEFAULT_JOB_INTERPRETER = "${PY_BIN:-python3}"
+JOB_LAUNCH_ACTIONS = ("start", "resume")
+
 
 class ToolPermissionRegistry:
     """Mutable run-scoped governed-tool list; plugins extend the same object."""
@@ -168,6 +172,46 @@ def local_command_tool() -> ToolPermissionSpec:
     return ToolPermissionSpec("local-command:command", resolve)
 
 
+def job_command(interpreter: str) -> str:
+    """The command a batch job runs, as the permission layer rules on it.
+
+    ``interpreter`` is model-supplied shell text, so it is part of the verdict.
+    """
+    return f"{interpreter.strip() or DEFAULT_JOB_INTERPRETER} -u _runner.py"
+
+
+def job_tool() -> ToolPermissionSpec:
+    """``run_job``: the paths it reads and writes, plus the host process it starts.
+
+    批量作业会把 ``script_path`` 的内容读出来当脚本正文执行，``dest_path`` 是它导出
+    台账的落点：两者都是模型给的裸路径，和其它文件工具同样受管。脚本本身在本机是一个
+    普通进程，和 Bash 命令用同一套判定与沙箱；启动与续跑都会起进程，其余动作不会。
+    """
+    paths = local_path_tool(
+        "script_path", READ, tool_name="run_job", additional_paths=(("dest_path", WRITE),)
+    )
+
+    def resolve(args: Mapping[str, Any], runtime: PermissionRuntime):
+        intents = tuple(paths.resolver(args, runtime))
+        action = str(args.get("action") or "start").strip().lower()
+        if action not in JOB_LAUNCH_ACTIONS:
+            return intents
+        what = args.get("script_path") if action == "start" else args.get("job_id")
+        return (
+            *intents,
+            PermissionIntent(
+                domain=DOMAIN_LOCAL_COMMAND,
+                action=EXECUTE,
+                target=job_command(str(args.get("interpreter") or "")),
+                summary=f"在本机运行批量作业：{str(what or '')[:200]}",
+                op="local_exec",
+                kind="local_cmd",
+            ),
+        )
+
+    return ToolPermissionSpec(f"job:{paths.key}", resolve)
+
+
 def builtin_tool_permission(tool_name: str) -> Optional[ToolPermissionSpec]:
     """Return the rule for a governed native tool, otherwise pass through."""
     from core.sandbox.permissions.vocabulary import OP_EDIT, OP_WRITE
@@ -191,15 +235,7 @@ def builtin_tool_permission(tool_name: str) -> Optional[ToolPermissionSpec]:
             "dest_path", WRITE, tool_name="sandbox_put_artifact"
         ),
         "sandbox_get_artifact": local_path_tool("src_path", READ, tool_name="sandbox_get_artifact"),
-        # 批量作业会把 ``script_path`` 的内容读出来当脚本正文执行，``dest_path`` 是
-        # 它导出台账的落点。两者都是模型给的裸路径，必须和其它文件工具同样受管，
-        # 否则这条路等于一个不受策略约束的任意路径读取通道。
-        "run_job": local_path_tool(
-            "script_path",
-            READ,
-            tool_name="run_job",
-            additional_paths=(("dest_path", WRITE),),
-        ),
+        "run_job": job_tool(),
     }
     return governed.get(tool_name)
 

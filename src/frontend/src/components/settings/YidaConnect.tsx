@@ -44,6 +44,7 @@ export function YidaConnect({ target }: { target?: RequestTarget } = {}) {
   const { status } = conn;
   const start = () => void conn.connect(), cancel = () => void conn.cancel();
   return <AccountConnectPanel name={t('宜搭')} loses={t('断开后智能体将无法创建和修改应用。')} connected={status?.status === 'connected'}
+    checking={!status && conn.loading}
     account={status?.corp_id} problem={status?.error} connecting={conn.connecting}
     onConnect={start} onDisconnect={() => void conn.disconnect()} onRefresh={() => void conn.refresh(true)}
     flow={status?.status === 'pending'

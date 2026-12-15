@@ -114,13 +114,13 @@ DeepSeek、GLM、Qwen 文本版这类主力模型看不见图片。视觉桥的�
 
 所有模型配置写操作与数据库版本号在同一事务提交。各进程下一次解析时检查版本，重新装载同一快照中的角色、供应商与故障切换候选；无需等待 TTL 或重启。模型实例按事件循环隔离，已运行任务继续使用启动时的模型。
 
-## JxOpenAIChatModel（core/llm/chat_models.py）
+## 模型工厂（core/models/chat_models.py）
 
-运行时模型实例统一由 `make_chat_model()` 构造，返回 `JxOpenAIChatModel`——AgentScope 2.0 `OpenAIChatModel` 的子类，解决三件原生类做不到的事：
+运行时模型实例统一由 `make_chat_model()` 构造，按供应商规格（`get_spec(provider)`）分派：`native` 引擎走原生供应商实现，`litellm` 引擎走 LiteLLM，其余（含 azure_openai 与各 OpenAI 兼容预设）走 `OpenAICompatChatModel`，需要时改用 Responses 协议。返回值统一为 AgentScope 2.0 `ChatModelBase`。
 
-1. **请求与流式读超时**：OpenAI 兼容、原生供应商和 LiteLLM 均遵守配置的 timeout，不再强制抬高至 600 秒。它限制一次请求/一次流读取的等待，不是多轮任务总时长；慢模型需要显式配置足够的超时。重试与故障切换仍可能增加总等待时间。
+1. **请求与流式读超时**：`make_chat_model()` 固定使用 600 秒，避免旧的供应商/智能体配置恢复更短的流式超时。它限制一次请求/一次流读取的等待，不是多轮任务总时长；重试与故障切换仍可能增加总等待时间。
 2. **思考链开关**：Qwen / MiniMax 等 OpenAI 兼容端点的思考开关走 `extra_body.chat_template_kwargs`（`enable_thinking` / `thinking` / `reasoning_effort`），每次调用注入。
-3. **结构化输出兜底（L3）**：上下文压缩走 `generate_structured_output()`，个别模型返回 malformed JSON 会导致整轮 `reply()` 崩溃——子类捕获异常并返回 `L3_SYNTHETIC_METADATA` 占位摘要，压缩照常落盘、对话继续。
+3. **上下文窗口**：未显式传入 `context_size` 时按模型名从管理台模型配置解析真实窗口；未配置会直接报错，要求补全配置。
 
 重试策略：模型层 `max_retries=0`，由 agent 层 `ModelConfig(max_retries=3)` 独占重试，避免两层重试倍乘。
 
@@ -170,7 +170,7 @@ token 用量在流式收尾的 `meta.usage` 中统计（`core/llm/runtime/stream
 
 | 主题 | 路径 |
 |---|---|
-| 模型工厂 / JxOpenAIChatModel | `src/backend/core/models/chat_models.py` |
+| 模型工厂 | `src/backend/core/models/chat_models.py` |
 | 角色解析服务（DB + 缓存） | `src/backend/core/models/config.py` |
 | 角色定义 / 供应商仓储 | `src/backend/core/models/repository.py` |
 | 管理 API | `src/backend/api/routes/v1/models.py` |

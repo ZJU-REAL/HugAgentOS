@@ -111,7 +111,6 @@ export const TOOL_DICT: Record<string, string> = {
   '正在加载全文…': 'Loading full text…',
   '查看全文 →': 'Read more →',
   '相关度 {n}%': 'Relevance {n}%',
-  // MySpaceRenderer.tsx
   '无结果': 'No result',
   '未知文件': 'Unknown file',
   // ToolOutputRenderer.tsx（通用列表兜底渲染）

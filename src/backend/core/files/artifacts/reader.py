@@ -8,7 +8,6 @@ from __future__ import annotations
 from core.infra.time import utc_now
 
 import logging
-from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)

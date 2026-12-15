@@ -24,6 +24,7 @@ async def system_prompt(
     _elapsed,
     _log,
     _manifest_builder,
+    allowed_skill_dirs=None,
     _ontology_hidden_tools,
     _ontology_runtime,
     _plan_tool_enabled,
@@ -124,6 +125,8 @@ async def system_prompt(
                 "close_list": None,
                 "persist": False,
                 "loader": loader,
+                # view_text_file reads this same list: activated skills join it.
+                "allowed_skill_dirs": allowed_skill_dirs,
                 "chat_id": request.chat_id,
                 "user_id": request.current_user_id,
                 "project_environment": request.project_environment,
@@ -328,6 +331,8 @@ async def system_prompt(
                 "permission_context": None,  # filled after AgentRuntimeState exists
                 "close_list": None,  # filled right before return
                 "loader": loader,
+                # view_text_file reads this same list: activated skills join it.
+                "allowed_skill_dirs": allowed_skill_dirs,
                 "chat_id": request.chat_id,
                 "user_id": request.current_user_id,
                 "project_environment": request.project_environment,
@@ -454,7 +459,7 @@ async def system_prompt(
 
             # 计划栏的催更中间件挂在同一个正向开关上：工具没注册就绝不该有人催更新。
             _plan_tool_enabled = True
-            register_plan_update_tool(toolkit)
+            register_plan_update_tool(toolkit, chat_id=str(request.chat_id or ""))
             _pu_section = await run_db(build_plan_update_prompt_section)
             if _pu_section:
                 system_prompt = system_prompt + "\n\n" + _pu_section

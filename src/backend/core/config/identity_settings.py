@@ -1,6 +1,5 @@
 """Environment-backed configuration values."""
 from __future__ import annotations
-import os
 import tempfile
 from dataclasses import dataclass, field
 from typing import Optional

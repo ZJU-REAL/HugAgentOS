@@ -57,14 +57,14 @@ def _wake_prompt(job: Job, stats: Dict[str, Any], plan: Optional[Dict[str, Any]]
     #
     # 线上实测（2026-08-18）：软性提醒放在结尾时，交付轮一次都没调 update_plan，计划栏
     # 就停在 2/5。所以这里把清单**原样念给它**（状态逐条列出），让要做的动作退化成
-    # "把这几行的 status 改一改再传回来"。
+    # "按清单序号报 done=[…]"。
     if plan_is_unfinished(plan):
         lines.append(
             "⚠️ 本轮**第一件事**：调用 `update_plan` 把任务计划清单收尾。"
             "作业丢后台之后没有任何一轮动过它，它现在停在：\n"
             f"{render_plan_checklist(plan)}\n"
-            "传入全量步骤列表：这次真做完的标 `completed`；没做/做不成的保持原状并在回复里"
-            "说明——**不要**把没做的写成 completed。收完尾再做下面的交付。\n"
+            "用 `done=[序号…]` 把这次真做完的步骤标成完成（序号见上面清单）；没做/做不成的"
+            "保持原状并在回复里说明——**不要**把没做的标成完成。收完尾再做下面的交付。\n"
         )
     if remaining > 0:
         lines.append(

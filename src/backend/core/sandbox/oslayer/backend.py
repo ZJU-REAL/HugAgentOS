@@ -1,29 +1,17 @@
 """Backend contract and platform selection for the OS sandbox layer.
 
-Every platform backend answers the same three questions, and the answers are
-kept separate on purpose:
-
-``unavailable_reason``
-    Can this backend run on this host at all? (Runner installed, kernel feature
-    present.)
-``unenforceable_reason``
-    Given this specific policy, can the backend enforce *everything* it asks
-    for? A backend that would have to ignore part of the policy says so here
-    instead of quietly enforcing the rest.
-``build``
-    Turn the policy into a concrete launch — an argv prefix and an environment
-    overlay — that the process-spawning boundary applies verbatim.
-
-Splitting the probes from the build is what lets the permission layer decide
-what an unenforceable policy means (refuse the command, or ask the user to widen
-the preset) rather than having each backend invent its own answer.
+``SandboxBackend.build`` turns a policy into a concrete launch that the
+process-spawning boundary applies verbatim. It first asks whether the backend
+can run on this host at all and whether it can enforce *everything* the policy
+asks for, and raises when either answer is no; the permission layer turns that
+into a refusal.
 """
 
 from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, field
-from typing import Mapping, Optional, Protocol
+from typing import Mapping, Optional
 
 from core.sandbox.oslayer.models import PolicyContext, ResolvedFileSystem, SandboxPolicy
 
@@ -65,37 +53,9 @@ class SandboxLaunch:
             "spawn_plan": dict(self.spawn_plan) if self.spawn_plan is not None else None,
         }
 
-    @classmethod
-    def from_json(cls, payload: Mapping[str, object]) -> "SandboxLaunch":
-        plan = payload.get("spawn_plan")
-        return cls(
-            backend=str(payload.get("backend") or ""),
-            argv_prefix=tuple(str(item) for item in payload.get("argv_prefix") or ()),
-            env={
-                str(key): str(value)
-                for key, value in dict(payload.get("env") or {}).items()  # type: ignore[arg-type]
-            },
-            spawn_plan=dict(plan) if isinstance(plan, Mapping) else None,
-        )
 
-
-class SandboxBackend(Protocol):
-    """A platform's filesystem+network confinement mechanism."""
-
-    name: str
-
-    def unavailable_reason(self) -> str:
-        """Why this backend cannot run here, or ``""`` when it can."""
-
-    def unenforceable_reason(self, policy: SandboxPolicy, context: PolicyContext) -> str:
-        """Why this backend cannot fully enforce ``policy``, or ``""`` when it can."""
-
-    def build(self, policy: SandboxPolicy, context: PolicyContext) -> SandboxLaunch:
-        """Produce the launch for ``policy``; callers must have checked the probes."""
-
-
-class BasePlatformBackend:
-    """Shared plumbing: resolve once, enforce the probes, then delegate.
+class SandboxBackend:
+    """A platform's confinement mechanism:  resolve once, enforce the probes, then delegate.
 
     Subclasses implement :meth:`_build_launch` against an already-resolved
     filesystem view, so none of them repeats policy resolution or probe
@@ -105,10 +65,8 @@ class BasePlatformBackend:
     name = ""
 
     def unavailable_reason(self) -> str:  # pragma: no cover - overridden
+        """Why this backend cannot run here, or ``""`` when it can."""
         raise NotImplementedError
-
-    def unenforceable_reason(self, policy: SandboxPolicy, context: PolicyContext) -> str:
-        return self._unenforceable(policy.filesystem.resolve(context), policy)
 
     def build(self, policy: SandboxPolicy, context: PolicyContext) -> SandboxLaunch:
         unavailable = self.unavailable_reason()
@@ -121,6 +79,7 @@ class BasePlatformBackend:
         return self._build_launch(resolved, policy, context)
 
     def _unenforceable(self, resolved: ResolvedFileSystem, policy: SandboxPolicy) -> str:
+        """Why this backend cannot fully enforce the policy, or ``""`` when it can."""
         return ""
 
     def _build_launch(
@@ -195,7 +154,6 @@ def build_launch(
 
 
 __all__ = [
-    "BasePlatformBackend",
     "SandboxBackend",
     "SandboxLaunch",
     "build_launch",

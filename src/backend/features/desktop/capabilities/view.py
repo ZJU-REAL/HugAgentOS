@@ -2,7 +2,7 @@
 
 The view is a derived artifact — it can always be rebuilt from a resolution. Only
 links are ever created or removed here; a real directory occupying a name is user
-data, is never deleted, and blocks that name until the migration step imports it.
+data, is never deleted, and blocks that name until its owner moves it.
 """
 
 from __future__ import annotations

@@ -126,7 +126,6 @@ def check_native_tools() -> dict:
 
 
 
-
 def check_vector_store() -> dict:
     """Verify index replacement, persistence, and reopen in an isolated database."""
     from pymilvus import MilvusClient
@@ -186,8 +185,11 @@ def check_vector_store() -> dict:
     return {"persisted_rows": 2}
 
 
-def check_application(source: Path) -> None:
-    """Load all application routers without touching the builder's data or env."""
+def check_application(source: Path) -> list[str]:
+    """Load all application routers without touching the builder's data or env.
+
+    Returns the files of the modules this imported.
+    """
     source = source.resolve()
     backend = source / "src" / "backend"
     if not (backend / "cli.py").is_file():
@@ -202,12 +204,15 @@ def check_application(source: Path) -> None:
                    HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS="0")
         result = subprocess.run(
             [sys.executable, "-c",
-             "import cli; cli.apply_local_env(33291); from api.app import app; "
-             "print('DESKTOP_APPLICATION_IMPORT_OK')"],
+             "import cli; cli.apply_local_env(33291); from api.app import app; import json, sys; "
+             "files = [getattr(module, '__file__', None) for module in list(sys.modules.values())]; "
+             "print('\\nDESKTOP_APPLICATION_IMPORT_OK ' + json.dumps([name for name in files if name]))"],
             cwd=source, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=90, **NATIVE_PROCESS_FLAGS)
-        if result.returncode or "DESKTOP_APPLICATION_IMPORT_OK" not in result.stdout.splitlines():
+        files = re.search(r"^DESKTOP_APPLICATION_IMPORT_OK (\[.*\])$", result.stdout, re.M)
+        if result.returncode or not files:
             raise RuntimeError("Desktop application import failed:\n" + result.stderr[-6000:])
+        return json.loads(files.group(1))
 
 
 def main() -> int:

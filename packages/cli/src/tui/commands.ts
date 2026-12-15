@@ -7,7 +7,7 @@ import {
   type AutocompleteItem, type AutocompleteProvider, type AutocompleteSuggestions, type SlashCommand,
 } from '@mariozechner/pi-tui';
 
-export interface CommandSpec { name: string; description: string; argumentHint?: string; args?: string[] }
+interface CommandSpec { name: string; description: string; argumentHint?: string; args?: string[] }
 
 export const COMMANDS: CommandSpec[] = [
   { name: 'mode', description: '切换执行位置', argumentHint: '[local|cloud|device:<id>]', args: ['local', 'cloud', 'device:'] },
@@ -23,7 +23,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: 'quit', description: '退出' },
 ];
 
-export interface ParsedCommand { name: string; args: string }
+interface ParsedCommand { name: string; args: string }
 
 /** `/name args` → parsed; anything else (including `/path/like/this`) → null. */
 export function parseCommand(text: string): ParsedCommand | null {

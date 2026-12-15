@@ -31,6 +31,7 @@ class MacUpdateArchives(unittest.TestCase):
                 self.assertNotIn("Example.app/._metadata", bundle.getnames())
                 self.assertEqual(bundle.getmember("Example.app/Contents/run").mode & 0o777, 0o755)
                 self.assertTrue(bundle.getmember("Example.app/Contents/link").issym())
+                self.assertEqual({(m.uid, m.gid, m.uname, m.gname) for m in bundle}, {(0, 0, "", "")})
             with self.assertRaisesRegex(ValueError, "version"):
                 publisher.validate_macos_archive(archive, "1.2.4")
 
@@ -45,6 +46,18 @@ class MacUpdateArchives(unittest.TestCase):
                         bundle.addfile(member, io.BytesIO(content))
                 with self.assertRaises(ValueError):
                     publisher.select_artifact(Path(folder), "darwin-aarch64", "1.2.3")
+
+    def test_a_package_of_another_version_is_never_published(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bundle = Path(folder)
+            (bundle / "Example_1.0.10_x64-setup.exe").write_bytes(b"newer")
+            for version in ("1.0.1", "1.0.11"):
+                with self.assertRaisesRegex(ValueError, "1.0.10_x64"):
+                    publisher.select_artifact(bundle, "windows-x86_64", version)
+            self.assertEqual(publisher.select_artifact(bundle, "windows-x86_64", "1.0.10").name,
+                             "Example_1.0.10_x64-setup.exe")
+            (bundle / "Example_1.0.1.AppImage").write_bytes(b"linux")
+            self.assertEqual(publisher.select_artifact(bundle, "linux-x86_64", "1.0.1").name, "Example_1.0.1.AppImage")
 
 if __name__ == "__main__":
     unittest.main()

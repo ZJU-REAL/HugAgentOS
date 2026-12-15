@@ -10,5 +10,10 @@ def require_durable_tool_binding(invocation):
 
 
 def tool_effect_hooks(request):
+    from core.harness.run_overrides import durable_tools
+
+    if not durable_tools():
+        # A shadow run keeps no ledger; its own tool policy decides what may execute.
+        return
     yield HookSpec("durable_tool_binding", HookStage.BEFORE_TOOL,
                    require_durable_tool_binding, priority=800)

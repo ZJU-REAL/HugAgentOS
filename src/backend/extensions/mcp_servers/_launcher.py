@@ -144,9 +144,6 @@ class _Child:
         self.backoff = min(self.backoff * 2.0, _BACKOFF_MAX)
         return delay
 
-    def reset_backoff(self) -> None:
-        self.backoff = _BACKOFF_INITIAL
-
 
 def _terminate_all(children: List[_Child]) -> None:
     """Send SIGTERM to all children, wait up to _GRACE_PERIOD, then SIGKILL."""
@@ -221,9 +218,7 @@ def main() -> int:
 
                 rc = child.proc.poll()
                 if rc is None:
-                    # Child still running — heuristic: been alive >30s? trim window.
-                    # No need to reset backoff aggressively; the next crash records
-                    # itself in the rolling window naturally.
+                    # Still running; old crashes age out of the rolling window.
                     continue
 
                 # Child exited

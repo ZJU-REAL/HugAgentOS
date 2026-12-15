@@ -35,7 +35,7 @@ function writeLocal(userId: string | null, order: string[]) {
   if (key) saveJsonPref(key, order);
 }
 
-export interface SidebarOrderState {
+interface SidebarOrderState {
   /** 手动顺序序列；空数组＝从未手动排过，走默认排序 */
   order: string[];
   /** 当前已 hydrate 的账号，切账号时用于判断是否需要重读 */

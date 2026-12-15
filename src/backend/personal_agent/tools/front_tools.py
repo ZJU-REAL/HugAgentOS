@@ -5,10 +5,8 @@ Work with external effects (Bash, files, email, the computer, writes to the user
 HugAgentOS) belongs to tasks; a turn may only read the user's HugAgentOS sessions.
 """
 from core.llm.factory.tools.definitions import function_tool
-import json
 from contextlib import contextmanager
 from typing import Literal
-from agentscope.message import TextBlock
 from agentscope.tool._response import ToolChunk
 from sqlalchemy import select
 from core.db.engine import SessionLocal
@@ -16,9 +14,7 @@ from core.db.models import ChatMessage
 from personal_agent.models import PersonalAgent
 from personal_agent.tasks import task_ops
 from core.db.threads import off_loop
-
-def response(value):
-    return ToolChunk(content=[TextBlock(type="text", text=json.dumps(value, ensure_ascii=False, default=str))])
+from personal_agent.tools.responses import response
 
 def proactive_note(payload, now=None):
     """The last line of a proactive task's goal: which check started it and the period it covers.

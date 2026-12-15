@@ -22,7 +22,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "prepack": "npm run build",
-    "test": "npm run build && node test/install.test.mjs && node test/capabilities.test.mjs",
+    "test": "npm run build && node test/install.test.mjs && node test/capabilities.test.mjs && node test/source.test.mjs && node test/state.test.mjs",
     "test:tooling": "npm run build && node test/tooling.test.mjs",
     "test:consumer": "npm run build && node test/consumer.test.mjs",
     "test:preview": "node test/preview.test.mjs",

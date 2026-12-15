@@ -4,7 +4,7 @@ import type { ToolCall } from './messages';
 
 export type PlanStatus = 'draft' | 'approved' | 'running' | 'completed' | 'failed' | 'cancelled';
 
-export type PlanStepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
+type PlanStepStatus = 'pending' | 'running' | 'success' | 'failed' | 'skipped';
 
 export interface PlanStep {
   step_id: string;

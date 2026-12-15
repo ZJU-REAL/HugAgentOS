@@ -15,7 +15,7 @@ import type { SidebarProps } from './sidebarTypes';
 import { listGetter, projectKey, type SidebarProjectGroup } from './useSidebarHistory';
 
 /** 项目下默认展示的会话条数，更多的收进「展示更多」。 */
-export const PROJECT_CHAT_PREVIEW_LIMIT = 10;
+const PROJECT_CHAT_PREVIEW_LIMIT = 10;
 
 /** 「在访达中显示」按系统叫法：Windows 是资源管理器，macOS 是访达，其他系统统称文件管理器。 */
 function revealLabel(): string {

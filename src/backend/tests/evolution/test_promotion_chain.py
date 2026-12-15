@@ -4,10 +4,7 @@ This is the machinery that makes the system learn rather than merely record, so
 the tests cover both directions: what must be promoted, and — more importantly —
 what must not be.
 """
-from core.evolution.cycle import patterns as patterns_module, promotion as promotion_module, promotion_constants as promotion_state_module, retirement as retirement_module, promotion as P
-
-import pytest
-
+from core.evolution.cycle import patterns as patterns_module, promotion as promotion_module, promotion_constants as promotion_state_module, retirement as retirement_module
 
 
 def _episodes(n, *, verdict="success", tools=("search", "verify", "chart", "export")):
@@ -307,78 +304,6 @@ def test_a_stable_plan_needs_no_skill():
         )
         is None
     )
-
-
-# ── Skill → Workflow ─────────────────────────────────────────────────────────
-
-
-def _combo_pattern(support=9):
-    return patterns_module.Pattern(
-        kind=promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE,
-        signature="kb-search→fin-analyse→report",
-        support=support,
-        success_rate=0.9,
-        skill_sequence=["kb-search", "fin-analyse", "report"],
-    )
-
-
-def test_frequent_and_better_combination_is_promoted():
-    proposal = promotion_module.promote_skills_to_orchestration(
-        _combo_pattern(), combo_success_rate=0.88, individual_success_rate=0.70
-    )
-    assert proposal is not None
-    assert proposal.to_layer == "agent_profile"
-    # Declarative policy only — never executable code.
-    assert proposal.payload["kind"] == "declarative_policy"
-    assert "depends_on" in proposal.payload
-
-
-def test_frequent_but_no_better_combination_is_not_promoted():
-    """Frequency alone would promote every common sequence."""
-    assert (
-        promotion_module.promote_skills_to_orchestration(
-            _combo_pattern(), combo_success_rate=0.71, individual_success_rate=0.70
-        )
-        is None
-    )
-
-
-def test_single_skill_is_never_an_orchestration_change():
-    pattern = _combo_pattern()
-    pattern.skill_sequence = ["only-one"]
-    assert (
-        promotion_module.promote_skills_to_orchestration(
-            pattern, combo_success_rate=0.99, individual_success_rate=0.1
-        )
-        is None
-    )
-
-
-def test_profile_invalidates_when_a_dependency_moves():
-    proposal = promotion_module.promote_skills_to_orchestration(
-        _combo_pattern(),
-        combo_success_rate=0.9,
-        individual_success_rate=0.7,
-        skill_versions={"kb-search": "v1", "fin-analyse": "v2", "report": "v1"},
-    )
-    ok, stale = promotion_module.dependencies_satisfied(
-        proposal, {"kb-search": "v1", "fin-analyse": "v3", "report": "v1"}
-    )
-    # A profile pointing at a dead skill version is worse than no profile.
-    assert ok is False and stale == ["fin-analyse"]
-
-
-def test_profile_stays_valid_while_dependencies_hold():
-    proposal = promotion_module.promote_skills_to_orchestration(
-        _combo_pattern(),
-        combo_success_rate=0.9,
-        individual_success_rate=0.7,
-        skill_versions={"kb-search": "v1", "fin-analyse": "v2", "report": "v1"},
-    )
-    ok, stale = promotion_module.dependencies_satisfied(
-        proposal, {"kb-search": "v1", "fin-analyse": "v2", "report": "v1"}
-    )
-    assert ok is True and stale == []
 
 
 # ── Downhill flow ────────────────────────────────────────────────────────────

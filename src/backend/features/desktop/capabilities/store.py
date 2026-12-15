@@ -17,7 +17,7 @@ from typing import Dict, Iterator, List, Optional
 
 from core.capabilities import archive as archive
 from core.harness.capability_errors import IntegrityFailed
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL, safe_segment
+from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from features.desktop.capabilities.paths import component_dir, assert_managed_path, kind_root, profile_dir, staging_root
 
 _ENTRY_FILE = {KIND_SKILL: "SKILL.md", KIND_PLUGIN: "plugin.json", KIND_AGENT: "agent.json"}
@@ -58,14 +58,14 @@ def _publish(kind: str, profile: str, key: str, revision: str, staging: Path) ->
     return StoredComponent(kind, profile, key, revision, final)
 
 
-def _staging_dir() -> Path:
-    return staging_root() / uuid.uuid4().hex
+def _staging_dir(kind: str) -> Path:
+    return staging_root(kind) / uuid.uuid4().hex
 
 
 def write_from_zip(
     kind: str, profile: str, key: str, revision: str, data: bytes
 ) -> StoredComponent:
-    staging = _staging_dir()
+    staging = _staging_dir(kind)
     try:
         archive.extract_zip(data, staging)
         return _publish(kind, profile, key, revision, staging)
@@ -77,7 +77,7 @@ def write_from_zip(
 def write_from_files(
     kind: str, profile: str, key: str, revision: str, files: Dict[str, bytes | str]
 ) -> StoredComponent:
-    staging = _staging_dir()
+    staging = _staging_dir(kind)
     try:
         archive.write_files(staging, files)
         return _publish(kind, profile, key, revision, staging)
@@ -137,24 +137,3 @@ def inventory(component: StoredComponent) -> List[str]:
         return list(json.loads((component.path / _INVENTORY).read_text(encoding="utf-8"))["files"])
     except (OSError, ValueError, KeyError):
         return [rel for rel, _ in archive.iter_files(component.path) if rel != _INVENTORY]
-
-
-def flat_import_candidates(kind: str) -> List[Path]:
-    """Directories sitting directly under ``<kind>s/`` that are not profiles.
-
-    A user who dropped ``<root>/skills/my-skill/SKILL.md`` by hand gets that
-    folder imported into the ``local`` profile by the migration step; it is never
-    deleted just because the scanner did not expect it.
-    """
-    root = kind_root(kind)
-    entry = _ENTRY_FILE[kind]
-    found: List[Path] = []
-    for child in sorted(p for p in root.iterdir() if p.is_dir()):
-        assert_managed_path(child)
-        if (child / entry).is_file():
-            try:
-                safe_segment(child.name)
-            except ValueError:
-                continue
-            found.append(child)
-    return found

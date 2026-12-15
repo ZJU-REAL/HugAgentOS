@@ -3,7 +3,9 @@
  * catch-up window after one ends; a chat without jobs makes no periodic requests.
  * Hidden pages pause and look once when they become visible again.
  */
-export interface JobPollerOptions {
+import { pageVisible } from '../../utils/pageVisibility';
+
+interface JobPollerOptions {
   /** One look at the live job list. Resolves true when a job is still pending or running. */
   listLive: () => Promise<boolean>;
   /** Pull turns the server wrote on its own (progress and delivery turns). */
@@ -20,7 +22,7 @@ export interface JobPollerOptions {
   clearTimer?: (handle: unknown) => void;
 }
 
-export interface JobPoller {
+interface JobPoller {
   /** Look now (a job may have just started). Ignored while a look is already scheduled. */
   wake: () => void;
   /** Live jobs are already known (from the first load): keep watching, look after one interval. */
@@ -30,10 +32,6 @@ export interface JobPoller {
   dispose: () => void;
   /** A look is scheduled or running (for tests). */
   readonly active: boolean;
-}
-
-function pageVisible(): boolean {
-  return typeof document === 'undefined' || document.visibilityState !== 'hidden';
 }
 
 export function createJobPoller(options: JobPollerOptions): JobPoller {

@@ -39,7 +39,7 @@ __SHELL_CSS__
         input.focus();
         return;
       }
-      // 整页导航到哨兵路径，由 Rust 导航守卫写回 server.json 并重启（不依赖 Tauri IPC）。
+      // 整页导航到哨兵路径，由壳层导航守卫写回 server.json 并重启（不依赖 IPC）。
       window.location.href = '/__desktop/save-server?base=' + encodeURIComponent(v);
     }
     input.addEventListener('input', function(){ input.classList.remove('bad'); document.getElementById('err').textContent = ''; });

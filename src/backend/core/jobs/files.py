@@ -16,8 +16,14 @@ def _quote_path(path: str) -> str:
     return path_rules().quote_shell_path(path)
 
 
-async def _sbx_bash(command: str, *, session_id: str, user_id: str, timeout: int = 60):
-    """在持久沙箱里跑一段 bash，返回 (exit_code, stdout, stderr)。"""
+async def _sbx_bash(
+    command: str, *, session_id: str, user_id: str, timeout: int = 60, sandbox_launch=None
+):
+    """在持久沙箱里跑一段 bash，返回 (exit_code, stdout, stderr)。
+
+    ``sandbox_launch`` 是作业自己的 OS 沙箱。读作业目录、跑解释器的命令都要带上它：
+    那些文件作业脚本改得动，不带就等于让沙箱外的进程替它读文件、执行代码。
+    """
     from core.sandbox import ProcessRequest, get_sandbox_provider
 
     provider = get_sandbox_provider()
@@ -29,6 +35,7 @@ async def _sbx_bash(command: str, *, session_id: str, user_id: str, timeout: int
             timeout=timeout,
             session_id=session_id,
             user_id=user_id,
+            sandbox_launch=sandbox_launch,
         )
     )
     return res.exit_code, (res.stdout or ""), (res.stderr or "")
@@ -71,7 +78,7 @@ async def write_sandbox_file(
             return False, f"第 {idx + 1}/{len(parts)} 块写入失败: {(err or out)[:200]}"
 
     code, out, err = await _sbx_bash(
-        f"base64 -d {path}.b64 > {path} && rm -f {path}.b64 && wc -c < {path}",
+        f"base64 -d < {path}.b64 > {path} && rm -f {path}.b64 && wc -c < {path}",
         session_id=session_id,
         user_id=user_id,
         timeout=90,
@@ -85,7 +92,9 @@ async def write_sandbox_file(
     return True, f"{len(raw)} 字节 / {len(parts)} 块"
 
 
-async def read_runner_log(job_row_id: str, *, user_id: str, session_id: str, tail: int = 40) -> str:
+async def read_runner_log(
+    job_row_id: str, *, user_id: str, session_id: str, tail: int = 40, sandbox_launch=None
+) -> str:
     from .state import snapshot
 
     row = snapshot(job_row_id)
@@ -99,6 +108,7 @@ async def read_runner_log(job_row_id: str, *, user_id: str, session_id: str, tai
         session_id=session_id,
         user_id=user_id,
         timeout=30,
+        sandbox_launch=sandbox_launch,
     )
     if code != 0 or not (out or "").strip():
         return ""

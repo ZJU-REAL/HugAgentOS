@@ -79,7 +79,7 @@ The mapping between EE routes and feature bits is declared in the registry `src/
 | EE route module | Feature bit |
 |---|---|
 | `audit`, `admin_chat_history`, `admin_logs` | `audit` |
-| `admin_skills`, `admin_kb`, `admin_prompts`, `admin_mcp_servers`, `admin_agents`, `admin_skill_drafts`, `admin_sandbox`, `admin_marketplace` | `content_admin` |
+| `admin_skills`, `admin_kb`, `admin_mcp_servers`, `admin_agents`, `admin_skill_drafts`, `admin_sandbox`, `admin_marketplace` | `content_admin` |
 | `admin_usage_logs`, `admin_billing` | `billing` |
 | `config_users`, `config_teams`, `config_invites`, `team_files` | `multi_tenancy` |
 | `config_security`, `service_configs` | `system_config` |
@@ -132,7 +132,7 @@ Seat counting has a single source of truth in `edition_ee/licensing/seats.py`:
 const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenancy : true));
 ```
 
-Usage examples: `components/settings/SettingsModal.tsx` (hides the Teams section), `components/myspace/MySpacePanel.tsx` (hides the team-folder tab). Frontend hiding is purely a UX nicety — the backend 402 guard is always the backstop.
+Usage examples: `components/settings/sections.tsx` (hides the Teams section), `components/myspace/MySpacePanel.tsx` (hides the team-folder tab). Frontend hiding is purely a UX nicety — the backend 402 guard is always the backstop.
 
 ## Issuance flow (vendor side)
 

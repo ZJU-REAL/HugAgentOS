@@ -2,9 +2,8 @@
 from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from sqlalchemy import JSON, CheckConstraint, Column, ForeignKey, Index, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
-JSONType = JSON().with_variant(JSONB(), "postgresql")
+from sqlalchemy import CheckConstraint, Column, ForeignKey, Index, String, Text
+from core.db.models.column_types import JSONType
 
 
 class DingTalkConnection(Base):

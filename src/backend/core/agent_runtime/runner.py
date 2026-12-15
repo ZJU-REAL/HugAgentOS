@@ -26,6 +26,7 @@ import core.agent_runtime.skills as skills
 import core.agent_runtime.targets as targets
 import core.chat.message_parser as message_parser
 import core.chat.plan_progress as plan_progress
+from core.llm.tools.plan_update import apply_wrap_up
 
 
 from core.agent_runtime import prepare_main, stream_main
@@ -118,14 +119,8 @@ async def _stream_turn(turn: MainTurn):
                 turn.context,
             )
 
-    # ── Inject explicit skill instructions ──
-    skill_msg = skills._build_skill_injection(turn.context)
-    if skill_msg:
-        turn.session_messages.insert(-1, skill_msg)
-        logger.info(
-            "[skill_inject] injected skill instructions for '%s'",
-            turn.context.get("skill_id"),
-        )
+    # Explicit skill instructions are injected after agent assembly (prepare_main),
+    # where the run's own skill loader can locate skills the catalog cannot list.
 
     # ── [memory] Session memory opened here, never awaited on the SSE path ──
     # First turn of a chat: retrieval starts as a background task so it overlaps
@@ -170,7 +165,6 @@ async def _stream_turn(turn: MainTurn):
     turn.ontology_event_cursor = 0
     turn.ontology_trace: _typing.List[_typing.Dict[str, _typing.Any]] = []
     turn.last_plan: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
-    turn.pending_plan_updates: _typing.Dict[str, _typing.Dict[str, _typing.Any]] = {}
     _stream_errored = False
     # 证据锚点发号器：跨轮续号；创建后绑到 agent 上（见下方 attach_allocator），
     # 中间件与本函数由此共享同一个计数器
@@ -356,10 +350,7 @@ async def _stream_turn(turn: MainTurn):
             and all(s.get("status") != "pending" for s in _plan_steps)
             and any(s.get("status") == "in_progress" for s in _plan_steps)
         ):
-            _closed = {
-                "title": turn.last_plan.get("title", ""),
-                "steps": [{**s, "status": "completed"} for s in _plan_steps],
-            }
+            _closed = apply_wrap_up(turn.last_plan, {})
             turn.last_plan = _closed
             plan_progress.save_plan_progress(str(turn.context.get("chat_id") or ""), _closed)
             yield {"type": "plan_update", **_closed}

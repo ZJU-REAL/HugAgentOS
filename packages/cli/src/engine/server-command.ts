@@ -37,7 +37,7 @@ export function resolveServerCommand(env: NodeJS.ProcessEnv = process.env): stri
   );
 }
 
-export function findExecutable(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
+function findExecutable(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const extensions = process.platform === 'win32' ? (env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
   for (const dir of (env.PATH || '').split(delimiter)) {
     if (!dir) continue;

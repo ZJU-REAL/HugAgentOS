@@ -161,7 +161,7 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 
 | 凭证 | 门控的路由组 |
 |---|---|
-| `CONFIG_TOKEN` 或 `can_system_config`（`require_config`） | 内容管理：`admin_skills`（技能管理）、`admin_skill_drafts`（蒸馏草稿审核）、`admin_marketplace`（市场上架审核）、`admin_kb`（公共知识库管理）、`admin_sandbox`（沙盒依赖重建）、`admin_agents`（子智能体）、`content.py` 中的内容块写入（如 `PUT /v1/content/docs/{block_id}`、操作手册上传）与提示词快照导入 / 导出（`/v1/content/prompts/export|import`）；系统配置：`admin_prompts`（提示词管理）、`admin_mcp_servers`（MCP 管理）、`admin_billing` / `admin_usage_logs`（计费与用量）、`admin_logs` / `admin_chat_history`（调用日志与会话审查）、`config_users` / `config_teams` / `config_invites`（用户 / 团队 / 注册码）、`config_security`（安全管理台）、`config_license`（License）、`config_verify`（令牌校验）、`service_configs`（外部服务配置）、`models.py`（模型管理）、`content.py` 中的页面 / 应用配置写入 |
+| `CONFIG_TOKEN` 或 `can_system_config`（`require_config`） | 内容管理：`admin_skills`（技能管理）、`admin_skill_drafts`（蒸馏草稿审核）、`admin_marketplace`（市场上架审核）、`admin_kb`（公共知识库管理）、`admin_sandbox`（沙盒依赖重建）、`admin_agents`（子智能体）、`content.py` 中的内容块写入（如 `PUT /v1/content/docs/{block_id}`、操作手册上传）与提示词快照导入 / 导出（`/v1/content/prompts/export|import`）；系统配置：`prompt_management`（提示词管理）、`admin_mcp_servers`（MCP 管理）、`admin_billing` / `admin_usage_logs`（计费与用量）、`admin_logs` / `admin_chat_history`（调用日志与会话审查）、`config_users` / `config_teams` / `config_invites`（用户 / 团队 / 注册码）、`config_security`（安全管理台）、`config_license`（License）、`config_verify`（令牌校验）、`service_configs`（外部服务配置）、`models.py`（模型管理）、`content.py` 中的页面 / 应用配置写入 |
 
 > `admin_*` 路由文件名沿用历史命名，面板均渲染在 `/config` 管理台。完整面板划分见 [管理台](admin-console.md)。
 

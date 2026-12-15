@@ -10,6 +10,7 @@ import { isDraftChatId, newDraftChatId } from '../storage';
 import { chatIdFromPath } from '../routing/navigation';
 import { flushChatStore, loadChatStore, mergeChatStores, purgeLegacyUnscopedKeys, registerDeletedChatId, subscribeChatStoreChanges } from '../storage';
 import { applyDefaultChatMode, loadPendingScrollMessageTs, loadQueuedMessages } from './chatSupport';
+import { firstOrdinaryChatId } from '../utils/history';
 
 let unsubscribeExternalChanges: (() => void) | null = null;
 
@@ -87,7 +88,7 @@ export function createChatLifecycleActions({ set, get, initializeDraftRunTarget,
         saveChatStoreDebounced(currentUserId, next);
         saveQueuedMessages(currentUserId, nextQueued);
         if (currentChatId === id) {
-          const newId = next.order[0] || newDraftChatId(currentUserId);
+          const newId = firstOrdinaryChatId(next) || newDraftChatId(currentUserId);
           const nextChat = next.chats[newId];
           syncChatUrl(newId);
           set({

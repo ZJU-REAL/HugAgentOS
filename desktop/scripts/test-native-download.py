@@ -71,6 +71,19 @@ class DownloadTests(unittest.TestCase):
         urls = self.run_download([error, io.BytesIO(DATA)])
         self.assertEqual(urls, [self.asset["url"], *self.asset["fallback_urls"]])
 
+    def test_cached_download_is_reused_only_while_it_still_matches(self):
+        cache = Path(self.folder.name) / "cache"
+        with patch.object(installer.urllib.request, "urlopen", side_effect=lambda *_, **__: io.BytesIO(DATA)) as opened:
+            for expected_downloads in (1, 1):
+                installer.fetch(self.asset, self.destination, cache)
+                self.assertEqual(self.destination.read_bytes(), DATA)
+                self.assertEqual(opened.call_count, expected_downloads)
+            (cache / self.asset["sha256"]).write_bytes(b"damaged")
+            installer.fetch(self.asset, self.destination, cache)
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(self.destination.read_bytes(), DATA)
+        self.assertEqual([path.name for path in cache.iterdir()], [self.asset["sha256"]])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -376,7 +376,6 @@ def _default_plugins_marker() -> Path:
 def list_installable_plugins() -> list:
     """Local-filesystem plugin bundles (default + marketplace) with install state."""
     from core.db.engine import SessionLocal
-    from core.capabilities.plugins import management as plugin_service
     from features.marketplace import plugin_market
 
     from features import register_package_sources, register_resource_owners
@@ -815,7 +814,30 @@ def bootstrap_default_plugins_if_needed() -> None:
     if bootstrapped:
         _status("✓ 默认插件已就绪：定时任务、技能管理、站点发布")
 
+SERVER_LOCK_NAME = "server.lock"
+# A stopping server may still be closing its sidecars when the next one starts.
+_DATA_LOCK_WAIT_SECONDS = 20.0
+
 def cmd_serve(args) -> int:
+    """Serve this data directory, which only one server may own at a time.
+
+    Two servers on one directory undo each other's work: each re-points the skill
+    views at its own release, resumes the other's runs and answers from caches the
+    other one just made stale.
+    """
+    home = data_dir().resolve()
+    lock = _try_engine_lock(home / SERVER_LOCK_NAME, timeout=_DATA_LOCK_WAIT_SECONDS)
+    if lock is None:
+        _status(
+            f"✗ 数据目录 {home} 正被另一个 HugAgentOS 服务使用。请先退出那个服务，"
+            "或为本服务设置单独的 HUGAGENT_HOME。",
+            file=sys.stderr,
+        )
+        return 1
+    with lock:
+        return _serve(args)
+
+def _serve(args) -> int:
     apply_local_env(args.port)
     from hugagent_cli.schema import ensure_schema_and_seed
 
@@ -937,13 +959,13 @@ def _remove_ready_file(path: Path) -> None:
     except (OSError, ValueError, AttributeError):
         pass
 
-def _try_engine_lock(path: Path):
+def _try_engine_lock(path: Path, timeout: float = 0.0):
     """Hold ``path`` exclusively until the returned stack closes; ``None`` when taken."""
     from core.infra.file_lock import LockTimeout, locked
 
     stack = contextlib.ExitStack()
     try:
-        stack.enter_context(locked(path, timeout=0))
+        stack.enter_context(locked(path, timeout=timeout))
     except LockTimeout:
         return None
     return stack
@@ -1282,16 +1304,25 @@ def cmd_doctor(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     # Shared options usable both before and after the subcommand
     # (`hugagent-server --host X --port Y serve` and options after `serve` both work).
-    common = argparse.ArgumentParser(add_help=False)
-    common.add_argument(
-        "--host",
-        default=os.getenv("HUGAGENT_BIND_HOST", "127.0.0.1"),
-        help="监听地址（默认 127.0.0.1；远程访问可显式设为 0.0.0.0）",
-    )
-    common.add_argument("--port", type=int, default=int(os.getenv("PORT", "3001")))
+    # Only the top-level copy carries the defaults: a subcommand's own default
+    # would overwrite what was given before it.
+    def address_options(host, port) -> argparse.ArgumentParser:
+        options = argparse.ArgumentParser(add_help=False)
+        options.add_argument(
+            "--host", default=host, help="监听地址（默认 127.0.0.1；远程访问可显式设为 0.0.0.0）"
+        )
+        options.add_argument("--port", type=int, default=port)
+        return options
 
+    common = address_options(argparse.SUPPRESS, argparse.SUPPRESS)
     p = argparse.ArgumentParser(
-        prog="hugagent-server", parents=[common], description="HugAgentOS 无 Docker 本地版"
+        prog="hugagent-server",
+        parents=[
+            address_options(
+                os.getenv("HUGAGENT_BIND_HOST", "127.0.0.1"), int(os.getenv("PORT", "3001"))
+            )
+        ],
+        description="HugAgentOS 无 Docker 本地版",
     )
     sub = p.add_subparsers(dest="command")
 

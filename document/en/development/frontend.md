@@ -122,7 +122,7 @@ const multiTenancy = useEditionStore((s) => (s.loaded ? !!s.features.multi_tenan
 
 Existing in-repo examples:
 
-- `components/settings/SettingsModal.tsx` — when `multi_tenancy=false`, the "Teams" section is filtered out of the settings navigation entirely;
+- `components/settings/sections.tsx` — when `multi_tenancy=false`, the "Teams" section is filtered out of the settings navigation entirely;
 - `components/myspace/MySpacePanel.tsx` — hides the team-folder tab and falls back to the personal space.
 
 Caveats:
@@ -159,7 +159,7 @@ are real 44px areas. Entry points: `components/chat/ComposerToolbar.tsx`, `style
 | Error / 402 detection | `src/frontend/src/utils/apiError.ts` |
 | Console requests | `src/frontend/src/utils/adminApi.ts` |
 | Edition gating store | `src/frontend/src/stores/editionStore.ts` |
-| Gating usage examples | `src/frontend/src/components/settings/SettingsModal.tsx`, `src/frontend/src/components/myspace/MySpacePanel.tsx` |
+| Gating usage examples | `src/frontend/src/components/settings/sections.tsx`, `src/frontend/src/components/myspace/MySpacePanel.tsx` |
 | CSS variables | `src/frontend/src/styles/variables.css` |
 | Entry (CE divergence point) | `src/frontend/src/main.tsx`, `ce/overlay/src/frontend/src/main.tsx` |
 

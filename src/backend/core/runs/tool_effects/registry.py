@@ -75,6 +75,7 @@ def build_default_tool_recovery_registry() -> ToolRecoveryRegistry:
         "choose_design",
         "call_subagent",
         "update_plan",
+        "wrap_up",
         "load_plugin",
     ):
         registry.register(name, "never_replay")

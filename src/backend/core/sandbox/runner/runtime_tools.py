@@ -29,8 +29,7 @@ def resolve_bash_executable() -> Optional[str]:
             raise RuntimeError("Bundled Bash is missing or outside the private runtime")
         return str(binary)
 
-    configured = os.getenv("SCRIPT_RUNNER_BASH", "").strip()
-    candidates = [configured, shutil.which("bash") or ""]
+    candidates = [shutil.which("bash") or ""]
     if os.name == "nt":
         for root in (
             os.getenv("ProgramFiles", ""),

@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { message } from 'antd';
 import { Copy, FileText } from 'lucide-react';
 import { CitationMarkdownBlock } from '../../citation';
-import { UserMarkdownBlock } from '../../chat/UserMarkdownBlock';
+import { CollapsibleUserText } from '../../chat/CollapsibleUserText';
 import { copyHtmlToClipboard } from '../../../utils/clipboard';
 import { DeliveredFiles } from '../../chat/DeliveredFiles';
 import { IconButton } from '../../ui';
@@ -44,9 +44,12 @@ export function PersonalMessageRow({ row, pending }: Props) {
     {from && <div className="pa-message-origin">{from}</div>}
     <div className={'jx-msg ' + row.role}>
       <div className={'jx-msgInner' + (user ? ' user' : '')}><div className="jx-msgContent">
-        <div className={'jx-bubble jx-md' + (user ? ' user' : '')}><div ref={body} className="jx-msgText pa-message-text">
-          {user ? <UserMarkdownBlock text={row.content} /> : <CitationMarkdownBlock text={row.content} isMarkdown citations={NO_CITATIONS} />}
-        </div></div>
+        <div className={'jx-bubble jx-md' + (user ? ' user' : '')}>
+          {/* A long user message folds; its toggle stays outside the copied text. */}
+          {user ? <CollapsibleUserText contentRef={body} className="jx-msgText pa-message-text" text={row.content} /> : <div ref={body} className="jx-msgText pa-message-text">
+            <CitationMarkdownBlock text={row.content} isMarkdown citations={NO_CITATIONS} />
+          </div>}
+        </div>
         {!!row.artifacts?.length && <DeliveredFiles artifacts={row.artifacts} />}
         {row.attachments?.length && !row.artifacts?.length ? <div className="pa-message-files">{row.attachments.map(file => <a key={file.id} href={file.url} target="_blank" rel="noopener noreferrer"><FileText />{file.name}</a>)}</div> : null}
         {!pending && <div className="pa-message-actions jx-reveal">{/* layout-ok: one icon button */}<IconButton label={t('复制')} icon={<Copy />} onClick={() => void copy()} /></div>}

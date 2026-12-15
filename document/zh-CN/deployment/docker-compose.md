@@ -51,7 +51,7 @@ OpenSandbox 保留会话文件与快照；每次 Python/JS 命令启动独立进
 | `postgres` | hugagent-postgres | `postgres:15-alpine` | `${POSTGRES_HOST_PORT:-5432}:5432` | 主关系库（业务数据、content_blocks、用量日志） |
 | `redis` | hugagent-redis | `redis:7-alpine` | `${REDIS_HOST_PORT:-6380}:6379` | 会话存储、流式 follower（Redis Streams）、限流 |
 | `backend` | hugagent-backend | `docker/Dockerfile`（target `production`） | `${BACKEND_HOST_PORT:-3001}:${BACKEND_PORT:-3001}` | FastAPI 应用；启动时自动跑 alembic 迁移 |
-| `mcp` | hugagent-mcp | `docker/Dockerfile.mcp` | 无对外端口 | CE 启动通用 MCP 进程；EE 另启动数据库查询等商业 MCP。backend 经 `http://mcp:91XX/mcp/` 调用 |
+| `mcp` | hugagent-mcp | `docker/Dockerfile`（target `mcp`） | 无对外端口 | CE 启动通用 MCP 进程；EE 另启动数据库查询等商业 MCP。backend 经 `http://mcp:91XX/mcp/` 调用 |
 | `frontend` | hugagent-frontend | `src/frontend/Dockerfile` | `${FRONTEND_PORT:-3002}:80` | nginx 托管前端静态资源 + `/api` 反代到 backend |
 
 `BACKEND_PORT` 是容器内的监听端口，nginx、MCP 和健康检查都依赖它，通常保持 `3001`。如果宿主机端口已被占用，只调整 `BACKEND_HOST_PORT`、`POSTGRES_HOST_PORT` 或 `REDIS_HOST_PORT`，不要改容器内端口。例如可将后端公开到 `13003`，同时保持容器内的 `3001`。
@@ -206,7 +206,7 @@ backend 容器入口脚本自动迁移，常规部署无需手工操作：
 # 容器内执行迁移
 docker exec hugagent-backend alembic upgrade head
 
-# 生成新迁移（本地，改完 core/db/models.py 后）
+# 生成新迁移（本地，改完 core/db/models/ 下的模型后）
 make migrate-new msg="describe change"
 ```
 
@@ -216,7 +216,7 @@ make migrate-new msg="describe change"
 |---|---|
 | 服务编排 | `docker-compose.yml`（CubeSandbox 叠加：`docker/sandbox/compose.cube.yml`） |
 | 后端镜像 | `docker/Dockerfile`（multi-stage，target `production`） |
-| MCP 镜像 | `docker/Dockerfile.mcp` |
+| MCP 镜像 | `docker/Dockerfile`（target `mcp`） |
 | 沙箱镜像 | `docker/sandbox/Dockerfile.script-runner`、`docker/sandbox/Dockerfile.opensandbox` |
 | 前端镜像 + nginx 反代 | `src/frontend/Dockerfile`、`src/frontend/nginx.conf`、`src/frontend/default.conf.template` |
 | 后端入口（自动迁移） | `src/backend/scripts/backend_entrypoint.sh` |

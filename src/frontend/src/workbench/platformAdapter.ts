@@ -1,7 +1,7 @@
 /** Host-only adapters. Never include the native bootstrap in bridge context. */
 export const PLATFORM_FILE_LIMIT = 8 * 1024 * 1024;
 export interface RuntimeCapabilities {
- platform: 'web'|'tauri'|'electron'|'unsupported';
+ platform: 'web'|'electron'|'unsupported';
  mode: 'local'|'cloud'|'dual'|'unsupported';
  openExternal: boolean; pickFile: boolean; saveFile: boolean;
  local: boolean; cloud: boolean; reason?: string;
@@ -17,7 +17,7 @@ export interface PlatformAdapter {
  reset(): void;
  dispose(): void;
 }
-export interface PlatformBootstrap { platform: 'tauri'|'electron'; key: string }
+export interface PlatformBootstrap { platform: 'electron'; key: string }
 declare global { interface Window { __HG_PLATFORM__?: PlatformBootstrap } }
 export function safePlatformUrl(raw: string): string {
  let url: URL;

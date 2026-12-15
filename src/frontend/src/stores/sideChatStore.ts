@@ -11,7 +11,7 @@ import { useCanvasStore, sideChatTabId } from './canvasStore';
 import { useChatStore } from './chatStore';
 import { chatDraftKey, readComposer, useComposerStore } from './composerStore';
 
-export interface SideChatGroup {
+interface SideChatGroup {
   items: SideChat[];
   loaded: boolean;
 }

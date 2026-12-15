@@ -1,7 +1,7 @@
 """Device-owned skill lifecycle over the capability index and immutable versions."""
 from features.desktop.capabilities import skills
 from sqlalchemy import update as sql_update
-from features.desktop.capabilities import registry, store, skills
+from features.desktop.capabilities import registry, store
 from core.capabilities.identity_rules import LOCAL_PROFILE
 from features.desktop.capabilities.paths import require_root, revision_for_hash
 from core.capabilities.reference import local_ref

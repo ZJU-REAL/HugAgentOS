@@ -5,7 +5,8 @@ import json
 import secrets
 import time
 
-from core.db.models.plugin_resource import (
+# PluginResourceCheckpoint is read through this module by the service and the routes.
+from core.db.models.plugin_resource import (  # noqa: F401
     PluginResource,
     PluginResourceAssetTicket,
     PluginResourceCheckpoint,

@@ -15,10 +15,6 @@ export interface ConversationScope {
  */
 export const ConversationScopeContext = createContext<ConversationScope | null>(null);
 
-export function useConversationScope(): ConversationScope | null {
-  return useContext(ConversationScopeContext);
-}
-
 /** The chat id this component belongs to: the enclosing conversation, else the current chat. */
 export function useConversationChatId(): string {
   const scope = useContext(ConversationScopeContext);

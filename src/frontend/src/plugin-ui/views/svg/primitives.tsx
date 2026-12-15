@@ -22,7 +22,7 @@ export interface Point {
 const PALETTE_SIZE = 6;
 
 /** Stable per-index series colour (`--jx-pv-c1` … `--jx-pv-c6`). */
-export function seriesColor(index: number): string {
+function seriesColor(index: number): string {
   return `var(--jx-pv-c${(index % PALETTE_SIZE) + 1})`;
 }
 

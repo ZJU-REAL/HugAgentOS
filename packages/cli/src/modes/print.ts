@@ -8,7 +8,7 @@ const CONTENT = new Set(['content', 'ai_message', 'text', 'delta']);
 const TOOL_START = new Set(['tool_call_start', 'tool_use', 'tool_start']);
 const TOOL_END = new Set(['tool_result', 'tool_end']);
 
-export function contentDelta(event: ChatEvent): string {
+function contentDelta(event: ChatEvent): string {
   for (const key of ['delta', 'content', 'text']) {
     const value = event[key];
     if (typeof value === 'string') return value;

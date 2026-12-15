@@ -79,3 +79,4 @@ button.pa-mem-line:focus-visible{outline:2px solid var(--color-primary);outline-
   .pa-mem-line>b{flex-basis:100px;}
 }
 @media (max-width:960px) and (min-width:0){.pa-dreaming,.pa-dreaming .pa-view>.pa-scroll{overflow:visible;}}
+

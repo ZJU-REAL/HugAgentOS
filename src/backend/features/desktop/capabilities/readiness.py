@@ -26,7 +26,6 @@ def context_for_user(user_id, *, available_mcp=()):
             kbs = get_accessible_local_kb_ids(db, user_id)
     except Exception:
         kbs = None
-    from features.desktop.capabilities import skills
 
     choices = skills.resolve_for_user(user_id).chosen
     return Context(
@@ -35,6 +34,11 @@ def context_for_user(user_id, *, available_mcp=()):
         available_mcp=set(available_mcp),
         available_models=models,
         available_kb=kbs,
+        # One read for the whole page: each item and every component it declares
+        # used to be looked up on a session of its own.
+        installations={
+            row.install_id: row for row in registry.list_installations(include_removed=True)
+        },
     )
 
 
@@ -54,7 +58,7 @@ def _result(report, *, components=()):
 
 def _verify_report_hashes(inspector):
     for node in list(inspector.nodes.values()):
-        inst = registry.get(node["install_id"])
+        inst = inspector.installation(node["install_id"])
         expected = (
             (inst.payload.get("resolved_content_hash") or inst.content_hash) if inst else None
         )
@@ -74,7 +78,7 @@ def file_readiness(inst, context):
     if inst.kind == "plugin":
         for iid, required in registry.components_of(inst.install_id).items():
             kind, _, key = iid.split(":", 2)
-            item = registry.get(iid)
+            item = inspector.installation(iid)
             ready = bool(item and item.ready and item.enabled)
             if kind == "mcp":
                 ready = key in (context.available_mcp or set())
@@ -180,7 +184,7 @@ class _BindingInspector(Inspector):
         self.root_installation = root_installation
         self.root_candidate = root_candidate
         self.intrinsic = intrinsic
-        self.installations = installations
+        self.installations = context.installations if installations is None else installations
         self._root_resolution = False
 
     def visit(self, entry, profile, chain=(), required=True):
@@ -210,7 +214,6 @@ class _BindingInspector(Inspector):
                 parts = key.split(":", 2)
                 if len(parts) != 3 or parts[0] != kind:
                     return None, None, None
-                from features.desktop.capabilities import skills
                 from core.capabilities.identity_rules import BUILTIN_PROFILE
 
                 if parts[1] not in (LOCAL_PROFILE, BUILTIN_PROFILE) and (
@@ -235,7 +238,9 @@ class _SelectionInspector(_BindingInspector):
         super().external(entry, chain, required)
 
 
-def eligible_skill_candidates(candidates, user_id, *, preferences=None, requested=None):
+def eligible_skill_candidates(
+    candidates, user_id, *, preferences=None, requested=None, explicit_install_ids=frozenset()
+):
     """Use pure source decisions, never re-enter the public resolver or mutate state.
 
     First exclude roots with intrinsic platform/runtime failures. Then evaluate
@@ -258,7 +263,12 @@ def eligible_skill_candidates(candidates, user_id, *, preferences=None, requeste
         if not candidate.usable or candidate.path is None:
             return candidate
         inspector = _SelectionInspector(
-            Context(user_id=user_id, bindings=_choice_bindings(choices), collect_hashes=False),
+            Context(
+                user_id=user_id,
+                bindings=_choice_bindings(choices),
+                collect_hashes=False,
+                explicit_install_ids=explicit_install_ids,
+            ),
             root_candidate=candidate,
             intrinsic=intrinsic,
             installations=installations,

@@ -244,7 +244,7 @@ export interface ProjectFilePage {
   capacity_used: number;
   capacity_limit: number;
 }
-export const PROJECT_FILE_PAGE = 100;
+const PROJECT_FILE_PAGE = 100;
 
 /** The same paging as the backend's ``page_project_files``, over a full file list. */
 function pageFiles(all: ProjectFileItem[], folder: string, q: string, offset: number, limit: number) {

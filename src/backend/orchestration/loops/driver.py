@@ -1,10 +1,8 @@
 """Autonomous Loop driver — run-level self-driving loop (the main axis for long-running autonomous work).
 
-This overhaul makes the three pillars of Claude Code's "external harness" the skeleton of
-the loop **itself**, replacing the old "worker self-managed todos + single-goal stagnation
-convergence" design:
+Three pillars of an "external harness" form the skeleton of the loop:
 
-  1. **Driver-owned requirement ledger feature_list.json** (formerly feature_list.json) — the
+  1. **Driver-owned requirement ledger feature_list.json** — the
      objective is decomposed once by the initializer into a set of discrete, independently
      verifiable requirements; the worker has **no authority to delete or modify** the ledger and
      may only implement the current item; `passes` flips to true only after the driver has judged
@@ -12,23 +10,19 @@ convergence" design:
   2. **Hard injection of one requirement at a time** — each iteration the driver feeds only the
      highest-priority unfinished requirement to the worker (counters greed-induced context blowup).
   3. **Read-only reviewer sub-agent verdict** — before flipping any item, the driver spawns an
-     **independent, read-only** reviewer sub-agent (orchestration/subagents/loop_reviewer), bound
+     **independent, read-only** reviewer sub-agent (orchestration/loops/reviewer.py), bound
      to the same project sandbox as the worker, which **personally opens the real produced files**
      to verify the requirement landed, and **never trusts the worker's self-reported text**. A
      "done" verdict must also pass an independent second-pass re-check.
-     (The old "script verification / verify.sh freeze / numeric-score stagnation convergence" has
-     been removed entirely — see the lessons from trace 435be138.)
 
 Supporting pieces: git checkpoints (commit a known-good point on every flipped item, handoff uses
 git diff), budget circuit-breaker, resume-from-checkpoint, HITL, per-requirement attempt cap
 (prevents infinite loops). The loop is **fully bound to the project** the user selected in the
 input box: the worker operates directly in the project folder (where the site source lives),
-changes land in the project, publishing goes through publish_site — no longer an isolated
-/workspace draft.
+changes land in the project, publishing goes through publish_site.
 
-Design: internal design docs. State persists to disk, not to
-context (Ralph/Codex): feature_list.json / handoffs.md / PROGRESS.md live in the persistent
-sandbox; each iteration the worker restarts with a fresh context + the previous handoff.
+State persists to disk, not to context (Ralph/Codex): feature_list.json / handoffs.md /
+PROGRESS.md live in the persistent sandbox; each iteration the worker restarts with a fresh context + the previous handoff.
 """
 
 from __future__ import annotations
@@ -50,7 +44,7 @@ from orchestration.loops.requirements import (
     decompose_requirements,
     extract_acceptance_criteria,
 )
-from orchestration.loops.reviewer import review_requirement
+from orchestration.loops.reviewer import loop_tool_result_limit, review_requirement
 
 logger = get_logger(__name__)
 
@@ -140,22 +134,6 @@ def _resolve_loop_policy(*, tenant_id: str, user_id: str = ""):
 
 _WORKSPACE = "/workspace"
 _LEDGER_PATH = f"{_WORKSPACE}/feature_list.json"
-
-
-def _loop_tool_result_limit() -> int:
-    """Per-tool-result context cap (tokens) for loop worker/reviewer agents.
-
-    Document-heavy loop workloads measured 650k–1M tokens per iteration under
-    the general 20k cap (every round re-sends all accumulated tool results).
-    6k keeps greps/summaries useful while cutting the quadratic growth ~3×;
-    full content remains readable on demand from /workspace/.offload.
-    """
-    import os
-
-    try:
-        return max(1_000, int(os.getenv("LOOP_TOOL_RESULT_LIMIT", "6000")))
-    except ValueError:
-        return 6_000
 
 
 @dataclass
@@ -435,7 +413,7 @@ async def _run_worker_iteration(
         # results each round — the default 20k cap measured 650k–1M tokens PER
         # ITERATION on the 200-page-report workload. Full content stays readable
         # via /workspace/.offload. Env-tunable.
-        tool_result_limit=_loop_tool_result_limit(),
+        tool_result_limit=loop_tool_result_limit(),
         capability_scope=capability_scope,
     )
     sa = StreamingAgent(agent, clients)

@@ -7,7 +7,7 @@ from features.desktop.capabilities.runtime.dependencies import preflight as pref
 from features.desktop.capabilities.runtime.dependencies import validate_activation as validate_activation
 from features.desktop.capabilities.runtime.preparation import prepare as prepare
 from features.desktop.capabilities.runtime.state import PreparedRun as PreparedRun
-from features.desktop.capabilities.runtime.state import child_scope as child_scope
+from core.harness.registry.capability_runtime import child_scope as child_scope
 from features.desktop.capabilities.runtime.state import frozen_loader as frozen_loader
 from features.desktop.capabilities.runtime.state import get as get
 from features.desktop.capabilities.runtime.state import rebuild as rebuild

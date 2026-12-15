@@ -23,3 +23,4 @@ def reset_artifact_read_state() -> None:
 artifact_read_chars_per_turn: ContextVar[Optional[Dict[str, int]]] = ContextVar(
     "_artifact_read_chars_per_turn", default=None
 )
+

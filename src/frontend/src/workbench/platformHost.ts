@@ -7,12 +7,12 @@ import {useAuthStore} from '../stores/authStore';
 export function createHostPlatform():PlatformAdapter {
  const state=()=>useDeploymentModeStore.getState();
  const boot=window.top===window.self?window.__HG_PLATFORM__:undefined;
- const kind=boot && ['tauri','electron'].includes(boot.platform)?boot.platform:
+ const kind=boot?.platform==='electron'?boot.platform:
   state().isDesktop?'unsupported':'web';
  const capabilities=()=>projectRuntimeCapabilities(kind,state().provisionMode,
   state().provisionMode==='dual'?state().localReady && state().localService?.ready===true:
    state().localService?.ready===true);
- const adapter=kind==='tauri'||kind==='electron'
+ const adapter=kind==='electron'
   ?createNativePlatform(boot!,capabilities):createBrowserPlatform(capabilities);
  const previousUser=useAuthStore.getState().authUser?.user_id;
  const previousServer=state().serverBase;

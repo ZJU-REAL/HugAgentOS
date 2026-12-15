@@ -1,6 +1,6 @@
 import { apiRequest, unwrapData, type ApiKeyItem } from '../api';
 
-export interface AgentApiKey extends ApiKeyItem { agent_id: string }
+interface AgentApiKey extends ApiKeyItem { agent_id: string }
 export type AgentApiCallStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'needs_attention';
 export interface AgentApiCall {
   id: string;

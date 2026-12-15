@@ -74,9 +74,6 @@ class DesktopLocalPublication:
     def remove_local_skill(self, skill_id):
         return skill_publication.remove_local_skill(skill_id)
 
-    def prune_local(self, owners):
-        return skill_publication.prune_local(owners)
-
     def publish_local_skill(self, *args, **kwargs):
         return skill_publication.publish_local_skill(*args, **kwargs)
 

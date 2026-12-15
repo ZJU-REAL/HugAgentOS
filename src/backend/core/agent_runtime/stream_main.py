@@ -12,8 +12,8 @@ import core.agent_runtime.skills as skills
 import core.chat.plan_progress as plan_progress
 import core.chat.tool_payloads as tool_payloads
 import core.config.display_names as display_names
-import core.llm.tools.plan_update as plan_update_tool
 from core.agent_runtime.main_state import MainTurn
+from core.llm.tools.plan_update import PLAN_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ async def stream_main(turn: MainTurn):
 
             elif event_type == "tool_call_start":
                 tool_name = payload.get("name", "unknown")
-                if tool_name != "update_plan":
+                if tool_name not in PLAN_TOOLS:
                     yield {
                         "type": "tool_call_start",
                         "tool_name": tool_name,
@@ -80,7 +80,7 @@ async def stream_main(turn: MainTurn):
 
             elif event_type == "tool_call_delta":
                 tool_name = payload.get("name", "unknown")
-                if tool_name != "update_plan" and payload.get("delta"):
+                if tool_name not in PLAN_TOOLS and payload.get("delta"):
                     yield {
                         "type": "tool_call_delta",
                         "tool_name": tool_name,
@@ -93,12 +93,9 @@ async def stream_main(turn: MainTurn):
                 tool_id = payload.get("id", "")
                 tool_args = payload.get("args", {})
 
-                # Stage the full plan until its real result is saved.
-                # A tool request alone must not announce completed work.
-                if tool_name == "update_plan":
-                    _pu = plan_update_tool.parse_plan_update_args(tool_args)
-                    if _pu:
-                        turn.pending_plan_updates[tool_id] = _pu
+                # The plan bar follows the tool's resolved result, not the request:
+                # a tool request alone must not announce completed work.
+                if tool_name in PLAN_TOOLS:
                     continue
 
                 # In streaming mode, the first chunk for a tool_call may
@@ -183,12 +180,12 @@ async def stream_main(turn: MainTurn):
             elif event_type == "tool_result":
                 tool_name = payload.get("name", "unknown")
                 tool_id = payload.get("id", "")
-                # The canonical model_step was already forwarded and
-                # persisted independently. Keep update_plan in the plan
-                # bar; only its redundant display card is suppressed.
-                if tool_name == "update_plan":
-                    _pu = turn.pending_plan_updates.pop(tool_id, None)
-                    if _pu and payload.get("status") == "success":
+                # The canonical model_step was already forwarded and persisted
+                # independently. Plan tools feed the plan bar instead of a card:
+                # the tool body already resolved the full checklist into metadata.
+                if tool_name in PLAN_TOOLS:
+                    _pu = (payload.get("metadata") or {}).get("plan")
+                    if payload.get("status") == "success" and isinstance(_pu, dict) and _pu:
                         turn.last_plan = _pu
                         plan_progress.save_plan_progress(
                             str(turn.context.get("chat_id") or ""), _pu

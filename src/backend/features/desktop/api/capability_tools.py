@@ -1,4 +1,4 @@
-"""capability tools responsibilities."""
+"""Cloud side: run authorized connector tools, uploads and effect receipts for a desktop."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute

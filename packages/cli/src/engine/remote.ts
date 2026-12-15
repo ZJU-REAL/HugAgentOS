@@ -12,7 +12,7 @@ import type { ActiveRun, CompactSummary, DeliveryMode, Engine, EngineInfo, Mode,
 import { CliError, HugAgentOSHttpError, SetupRequiredError, UnsupportedError } from './errors.js';
 import { HugAgentOSHttp, describeErrorBody, type Page, type RunStatus } from './http.js';
 
-export interface RemoteOptions {
+interface RemoteOptions {
   server: string;
   apiKey: string;
   fetch?: typeof fetch;

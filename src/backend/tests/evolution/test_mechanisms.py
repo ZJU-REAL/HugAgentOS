@@ -1,4 +1,4 @@
-"""GCE tickets 37 / 38 — multi-timescale activation limits and stability monitoring."""
+"""GCE ticket 37 — multi-timescale activation limits."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -66,77 +66,3 @@ def test_tenant_overrides_apply():
         TS.LAYER_SKILL, now=_now() + timedelta(seconds=5), tenant="acme"
     )
     assert ok is True
-
-
-# ── Stability monitoring (38) ────────────────────────────────────────────────
-
-
-def test_gold_standard_regression_freezes_activations():
-    """The degradation no single release guardrail can see."""
-    report = TS.evaluate_drift(
-        gold_results=[TS.GoldStandardResult(f"g{i}", i < 7) for i in range(10)],
-        baseline_score=0.90,
-        task_type_before={},
-        task_type_after={},
-        activations_in_window=["a1", "a2"],
-    )
-    assert report.should_freeze is True
-    assert any("gold_standard_regression" in a for a in report.alerts)
-
-
-def test_a_healthy_gold_run_does_not_freeze():
-    report = TS.evaluate_drift(
-        gold_results=[TS.GoldStandardResult(f"g{i}", True) for i in range(10)],
-        baseline_score=0.95,
-        task_type_before={},
-        task_type_after={},
-        activations_in_window=[],
-    )
-    assert report.should_freeze is False and report.alerts == []
-
-
-def test_forgetting_is_detected_per_task_type():
-    report = TS.evaluate_drift(
-        gold_results=[],
-        baseline_score=0.0,
-        task_type_before={"kb_qa": 0.90, "db_analysis": 0.80},
-        task_type_after={"kb_qa": 0.70, "db_analysis": 0.79},
-        activations_in_window=[],
-    )
-    assert report.forgotten_task_types == ["kb_qa"]
-
-
-def test_version_churn_is_reported():
-    report = TS.evaluate_drift(
-        gold_results=[],
-        baseline_score=0.0,
-        task_type_before={},
-        task_type_after={},
-        activations_in_window=[f"a{i}" for i in range(8)],
-        window_capacity=10,
-    )
-    assert any("version_churn" in a for a in report.alerts)
-
-
-def test_alerts_carry_the_recent_activations_for_diagnosis():
-    report = TS.evaluate_drift(
-        gold_results=[TS.GoldStandardResult("g", False)],
-        baseline_score=1.0,
-        task_type_before={},
-        task_type_after={},
-        activations_in_window=["skill-a", "workflow-b"],
-    )
-    assert report.recent_activations == ["skill-a", "workflow-b"]
-
-
-def test_bulk_rollback_targets_a_whole_bundle():
-    plan = TS.bulk_rollback_plan(["a", "b", "c"], "bundle_good")
-    # Per-asset rollback cannot repair damage caused by the combination.
-    assert plan["kind"] == "bulk" and plan["target_bundle_id"] == "bundle_good"
-
-
-def test_the_gold_set_itself_is_protected():
-    """Otherwise the cheapest fix for a failing score is to change the questions."""
-    assert TS.gold_set_is_protected(actor_is_privileged=False, audited=True)[0] is False
-    assert TS.gold_set_is_protected(actor_is_privileged=True, audited=False)[0] is False
-    assert TS.gold_set_is_protected(actor_is_privileged=True, audited=True)[0] is True

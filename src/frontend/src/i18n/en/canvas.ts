@@ -15,7 +15,6 @@ export const CANVAS_EN: Record<string, string> = {
   '已显示文件': 'File revealed',
   '已打开文件': 'File opened',
   '使用 {app} 打开': 'Open with {app}',
-  '重新读取关联应用': 'Retry loading applications',
   '新标签页': 'New tab',
   '网页地址': 'Web address',
   '搜索 Bing 或输入网页地址': 'Search Bing or enter a web address',

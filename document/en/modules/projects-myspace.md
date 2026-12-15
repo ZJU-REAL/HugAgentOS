@@ -143,7 +143,7 @@ File uploads go through the unified `POST /v1/file/upload` (with optional `folde
 - `team/`: team scope tree, breadcrumb, move-to-team, permission modals (Enterprise Edition, EE);
 - State: `stores/mySpaceStore.ts`.
 
-Project frontend lives in `src/frontend/src/components/projects/`: `ProjectsPanel` (list), `ProjectCard`, `CreateProjectModal`, `ProjectHeader` (files + instructions + chats), `ProjectRightRail`, `ProjectMemoriesModal` (project memory viewer); state in `stores/projectStore.ts`.
+Project frontend lives in `src/frontend/src/components/projects/`: `ProjectsPanel` (list), `ProjectRow`, `CreateProjectModal`, `ProjectHeader` (project context), `ProjectWorkspaceRail`, `ProjectMemoryPane` (project memory viewer); state in `stores/projectStore.ts`.
 
 ## Team folders and team files (Enterprise Edition, EE)
 

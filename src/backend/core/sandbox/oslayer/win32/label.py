@@ -8,6 +8,9 @@ re-labeling the root later leaves the carve-out alone, and the carve-out's own
 children inherit Medium from it. Neither label needs a privilege the desktop's
 own user lacks — a *protected* SACL would.
 
+By default a label only stops writing from below. The label on what the sandbox
+may not read adds "no read up", which stops opening it at all.
+
 A label is read back before it is written, and that is not an optimisation:
 ``SetNamedSecurityInfoW`` propagates an inheritable entry to every existing
 child, so re-applying one that is already there means walking the whole
@@ -17,31 +20,68 @@ workspace on every single command.
 from __future__ import annotations
 
 import ctypes
+import re
+from contextlib import contextmanager
 from ctypes import wintypes
+from typing import NamedTuple
 
 from . import ffi
+
+NO_WRITE_UP = frozenset({"NW"})
+NO_READ_UP = frozenset({"NW", "NR"})
+
+_LABEL_ACE = re.compile(r"\(ML;(?P<flags>[A-Z]*);(?P<policy>[A-Z]*);;;(?P<level>[^)]+)\)")
+
+
+class Label(NamedTuple):
+    level: str
+    policy: frozenset[str]
+
+
+WRITABLE = Label(ffi.LOW_INTEGRITY, NO_WRITE_UP)
+READ_ONLY = Label(ffi.MEDIUM_INTEGRITY, NO_WRITE_UP)
+NO_READ = Label(ffi.MEDIUM_INTEGRITY, NO_READ_UP)
 
 
 def label_writable(path: str) -> None:
     """Let low-integrity processes write ``path`` and everything below it."""
-    _ensure(path, _entry(ffi.LOW_INTEGRITY))
+    _ensure(path, WRITABLE)
 
 
 def label_read_only(path: str) -> None:
-    """Take write access back for ``path`` and below inside a writable root."""
-    _ensure(path, _entry(ffi.MEDIUM_INTEGRITY))
+    """``path`` and below may be read but not written, whatever surrounds it."""
+    _ensure(path, READ_ONLY)
+
+
+def label_readable(path: str) -> None:
+    """Undo "no read up" on ``path`` and below, where it was created inside a closed directory."""
+    if any("NR" in ace["policy"] for ace in _LABEL_ACE.finditer(current_label(path))):
+        _ensure(path, READ_ONLY)
+
+
+def label_no_read(path: str) -> None:
+    """Keep low-integrity processes from reading ``path`` and everything below it.
+
+    The neighbours of a live database come and go; one that is gone needs nothing.
+    """
+    with _ignoring_missing():
+        _ensure(path, NO_READ)
 
 
 def remove_label(path: str) -> None:
-    """Undo :func:`label_writable`; a path that no longer exists needs nothing."""
+    """Undo :func:`label_writable`, so ``path`` follows its surroundings again."""
+    with _ignoring_missing():
+        if explicit_label(path) == WRITABLE:
+            _write(path, "")
+
+
+@contextmanager
+def _ignoring_missing():
     try:
-        current = current_label(path)
+        yield
     except ffi.Win32Error as error:
-        if error.code in (ffi.ERROR_FILE_NOT_FOUND, ffi.ERROR_PATH_NOT_FOUND):
-            return
-        raise
-    if _entry(ffi.LOW_INTEGRITY) in current:
-        _write(path, "")
+        if error.code not in (ffi.ERROR_FILE_NOT_FOUND, ffi.ERROR_PATH_NOT_FOUND):
+            raise
 
 
 def current_label(path: str) -> str:
@@ -80,13 +120,18 @@ def current_label(path: str) -> str:
         ffi.LocalFree(descriptor)
 
 
-def _entry(level: str) -> str:
-    return f"(ML;OICI;NW;;;{level})"
+def explicit_label(path: str) -> Label | None:
+    """The inheritable label set on ``path`` itself, ignoring what it inherited."""
+    for ace in _LABEL_ACE.finditer(current_label(path)):
+        flags = set(re.findall("..", ace["flags"]))
+        if {"OI", "CI"} <= flags and "ID" not in flags:
+            return Label(ace["level"], frozenset(re.findall("..", ace["policy"])))
+    return None
 
 
-def _ensure(path: str, entry: str) -> None:
-    if entry not in current_label(path):
-        _write(path, entry)
+def _ensure(path: str, label: Label) -> None:
+    if explicit_label(path) != label:
+        _write(path, f"(ML;OICI;{''.join(sorted(label.policy))};;;{label.level})")
 
 
 def _write(path: str, entry: str) -> None:
@@ -117,4 +162,12 @@ def _write(path: str, entry: str) -> None:
         ffi.LocalFree(descriptor)
 
 
-__all__ = ["current_label", "label_read_only", "label_writable", "remove_label"]
+__all__ = [
+    "current_label",
+    "explicit_label",
+    "label_no_read",
+    "label_read_only",
+    "label_readable",
+    "label_writable",
+    "remove_label",
+]

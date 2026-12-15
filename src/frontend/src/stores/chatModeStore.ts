@@ -35,7 +35,7 @@ const FALLBACK_MODES: ChatModeOption[] = [
 ];
 
 /** 智能路由的 slug（与后端约定一致）。 */
-export const INTENT_ROUTER_SLUG = 'auto';
+const INTENT_ROUTER_SLUG = 'auto';
 
 export function isRouterMode(mode: Pick<ChatModeOption, 'slug' | 'is_router'> | undefined): boolean {
   return !!mode && (mode.is_router === true || mode.slug === INTENT_ROUTER_SLUG);

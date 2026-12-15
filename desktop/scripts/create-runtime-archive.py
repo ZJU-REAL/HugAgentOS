@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Create a deterministic tar.gz archive for a relocatable desktop runtime."""
+"""Create a deterministic zstd-compressed tar archive of a relocatable desktop runtime.
+
+The file keeps its established name, runtime-core.tar.gz: the shell, the release server and
+published manifests use that name, and node-tar recognises the compression from its content.
+"""
 
 from __future__ import annotations
 
 import argparse
-import gzip
+import contextlib
 import os
 import tarfile
 import tempfile
@@ -67,7 +71,20 @@ def _normalized_info(path: Path, source: Path) -> tarfile.TarInfo:
     return info
 
 
-def create_archive(source: Path, output: Path) -> tuple[int, int]:
+@contextlib.contextmanager
+def _zstd_writer(raw):
+    import zstandard
+
+    # 128 MiB is the largest window decoders accept by default. The output does not depend on
+    # the number of threads.
+    parameters = zstandard.ZstdCompressionParameters.from_level(
+        19, window_log=27, enable_ldm=True, threads=-1
+    )
+    with zstandard.ZstdCompressor(compression_params=parameters).stream_writer(raw, closefd=False) as stream:
+        yield stream
+
+
+def create_archive(source: Path, output: Path, compress: bool = True) -> tuple[int, int]:
     # Some SDK wheels contain relative paths long enough to exceed MAX_PATH
     # once placed below a release checkout. Prefix every filesystem operation
     # on Windows so archive creation works even when LongPathsEnabled is off.
@@ -91,8 +108,8 @@ def create_archive(source: Path, output: Path) -> tuple[int, int]:
     temporary = Path(temporary_name)
     try:
         with temporary.open("wb") as raw:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=6, mtime=0) as gz:
-                with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            with _zstd_writer(raw) if compress else contextlib.nullcontext(raw) as stream:
+                with tarfile.open(fileobj=stream, mode="w|", format=tarfile.PAX_FORMAT) as archive:
                     for path in entries:
                         info = _normalized_info(path, source)
                         if info.isreg():
@@ -110,8 +127,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--uncompressed", action="store_true", help="for tests without zstandard")
     args = parser.parse_args()
-    entries, size = create_archive(args.source, args.output)
+    entries, size = create_archive(args.source, args.output, compress=not args.uncompressed)
     print(f"Archived {entries} runtime entries ({size} bytes) into {args.output}")
     return 0
 

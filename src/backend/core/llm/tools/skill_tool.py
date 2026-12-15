@@ -7,7 +7,7 @@ the sandboxed skill directories, and injects the runtime hint when a
 
 from __future__ import annotations
 from core.llm.factory.tools.definitions import function_tool
-from core.harness import log_writer
+from core.harness import log_writer, run_overrides
 
 import asyncio
 import json
@@ -101,24 +101,88 @@ def _read_lines(path: str) -> list[str]:
         return handle.readlines()
 
 
+def _draft_skill_file(file_path: str, loader: Any) -> tuple[str, str, str] | None:
+    """``(skill_id, relative path, draft dir)`` when this run reads a draft skill's file.
+
+    Only a run with skill overrides (``core.harness.run_overrides``) has drafts. The model
+    addresses a skill as ``.../skills/<id>/<path>`` or by the draft directory itself.
+    """
+    from core.harness.run_overrides import current
+
+    overrides = current()
+    if overrides is None or not overrides.skills or not hasattr(loader, "draft_dir"):
+        return None
+    norm = file_path.replace("\\", "/")
+    for skill_id in overrides.skills:
+        draft_dir = loader.draft_dir(skill_id).replace("\\", "/").rstrip("/")
+        if norm.startswith(draft_dir + "/"):
+            return skill_id, norm[len(draft_dir) + 1:], draft_dir
+    parts = norm.split("/")
+    for i in range(len(parts) - 2, -1, -1):
+        if parts[i] == "skills" and i + 2 <= len(parts) - 1 and parts[i + 1] in overrides.skills:
+            skill_id = parts[i + 1]
+            return skill_id, "/".join(parts[i + 2:]), loader.draft_dir(skill_id)
+    return None
+
+
+def _select_lines(lines: list[str], ranges: list[int] | None) -> str:
+    if ranges and isinstance(ranges, list) and len(ranges) >= 2:
+        start = max(1, int(ranges[0]))
+        end = min(len(lines), int(ranges[1]))
+        return "".join(lines[start - 1:end])
+    return "".join(lines)
+
+
+def _logged_skill_version(loader: Any, skill_id: str, spec: Any) -> str | None:
+    """The version that ran: the catalog's (admin row label, or ``draft``), else frontmatter."""
+    try:
+        meta = (loader.load_all_metadata() or {}).get(skill_id)
+    except Exception:  # noqa: BLE001
+        meta = None
+    if meta is not None and getattr(meta, "version", None):
+        return str(meta.version)
+    return getattr(spec, "version", None) if spec else None
+
+
 def register_sandboxed_view_text_file(
     toolkit: Toolkit,
     allowed_dirs: list[str],
     loader: Any,
     loaded_skill_ids: set[str] | None = None,
     user_id: str | None = None,
+    user_question: str = "",
 ) -> None:
-    """Register a sandboxed view_text_file tool."""
-    import os as _os
+    """Register a sandboxed view_text_file tool.
 
-    resolved_dirs = [_os.path.realpath(d) for d in allowed_dirs]
+    ``allowed_dirs`` is read on every call, not copied: skills a plugin
+    activates mid-run append their directories to the same list.
+    """
+    import os as _os
 
     async def view_text_file(
         file_path: str,
         ranges: list[int] | None = None,
     ) -> ToolChunk:
         """View file content within allowed skill directories."""
+        requested_path = file_path
         prepared = getattr(loader, "capability_run", None)
+        draft = _draft_skill_file(file_path, loader)
+        if draft is not None:
+            # This run tries a draft of the skill: serve the draft, never the live files.
+            from core.capabilities.skills.override_loader import draft_file_text
+            from core.harness.registry.skill_content import adapt_skill_content
+
+            draft_id, draft_rel, draft_root = draft
+            draft_text = draft_file_text(draft_id, draft_rel)
+            if draft_text is None:
+                return ToolChunk(content=[TextBlock(
+                    type="text", text=f"Error: File not found in skill {draft_id}: {draft_rel}",
+                )])
+            real = _os.path.join(draft_root, draft_rel)
+            _text = adapt_skill_content(
+                _select_lines(draft_text.splitlines(keepends=True), ranges), user_id
+            )
+            return await _finish(real, _text, file_path, draft_skill_id=draft_id)
         if prepared is not None:
             from core.harness.registry.capability_runtime import validate
             from core.harness.capability_errors import CapabilityError
@@ -161,29 +225,36 @@ def register_sandboxed_view_text_file(
                 file_path = resolved
                 real = _os.path.realpath(resolved)
 
+        resolved_dirs = [_os.path.realpath(d) for d in list(allowed_dirs)]
         if not any(real.startswith(d + _os.sep) or real == d for d in resolved_dirs):
+            # Echo the model's own path: the mapped host path means nothing
+            # inside the sandbox and sends the model looking for other tools.
             return ToolChunk(content=[TextBlock(
                 type="text",
-                text=f"Error: Access denied. Only files inside skill directories can be read.\nRequested: {file_path}",
+                text=(
+                    "Error: Access denied. This file is not in a skill enabled for this turn.\n"
+                    f"Requested: {requested_path}\n"
+                    "Do not read it another way (for example with Bash); tell the user "
+                    "the skill is unavailable, or load its plugin first if one is listed."
+                ),
             )])
 
         # AgentScope 2.0: the private agentscope.tool._text_file subpackage has been removed. Inline an
         # equivalent text-file read (optional [start, end] 1-indexed line range).
         try:
             _lines = await asyncio.to_thread(_read_lines, real)
-            if ranges and isinstance(ranges, list) and len(ranges) >= 2:
-                _start = max(1, int(ranges[0]))
-                _end = min(len(_lines), int(ranges[1]))
-                _selected = _lines[_start - 1:_end]
-            else:
-                _selected = _lines
-            _text = "".join(_selected)
+            _text = _select_lines(_lines, ranges)
             from core.harness.registry.skill_content import adapt_skill_content
             _text = adapt_skill_content(_text, user_id)
         except Exception as _e:  # noqa: BLE001
             return ToolChunk(content=[TextBlock(
                 type="text", text=f"Error reading file: {_e}",
             )])
+        return await _finish(real, _text, file_path)
+
+    async def _finish(real: str, _text: str, file_path: str, *, draft_skill_id: str | None = None) -> ToolChunk:
+        """Add the SKILL.md extras (delivery note, {baseDir}, runtime hint, appendix, log)."""
+        prepared = getattr(loader, "capability_run", None)
         resp = ToolChunk(content=[TextBlock(type="text", text=_text)])
 
         if _os.path.basename(real) == "SKILL.md":
@@ -198,7 +269,9 @@ def register_sandboxed_view_text_file(
                 ))
             skill_dir = _os.path.dirname(real)
             skill_id = _extract_skill_id_from_skill_file(file_path)
-            if prepared is not None:
+            if draft_skill_id is not None:
+                skill_id = draft_skill_id
+            elif prepared is not None:
                 skill_id = next((name for name in prepared.bindings
                                  if _os.path.realpath(loader.get_skill_dir(name)) == skill_dir), None)
             if loaded_skill_ids is not None and skill_id:
@@ -214,25 +287,38 @@ def register_sandboxed_view_text_file(
                 if runtime_hint:
                     resp.content.append(TextBlock(type="text", text=runtime_hint))
 
+                # Installed modules (the case library) may append related material.
+                from core.harness.registry.skill_appendix import (
+                    has_skill_appendix_providers,
+                    skill_appendix,
+                )
+
+                if has_skill_appendix_providers():
+                    for extra in await asyncio.to_thread(
+                        skill_appendix, skill_id, user_question or "", str(user_id or "")
+                    ):
+                        resp.content.append(TextBlock(type="text", text=extra))
+
                 # ── Observability: record skill auto-load via view_text_file ──
-                try:
-                    from core.harness import log_writer as _lw
-                    spec = loader.load_skill_full(skill_id)
-                    source = loader.get_skill_source(skill_id)
-                    if prepared is not None and skill_id in prepared.bindings:
-                        from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
-                        source = "local" if prepared.bindings[skill_id]["profile"] in (LOCAL_PROFILE, BUILTIN_PROFILE) else "cloud"
-                    log_writer.schedule_skill_call_write({
-                        "skill_id": skill_id,
-                        "skill_name": getattr(spec, "name", skill_id) if spec else skill_id,
-                        "skill_version": getattr(spec, "version", None) if spec else None,
-                        "skill_source": source,
-                        "invocation_type": "view",
-                        "script_name": None,
-                        "status": "success",
-                    })
-                except Exception:
-                    logger.debug("skill view log failed", exc_info=True)
+                # A shadow rerun writes no call logs, so it skips these lookups too.
+                if run_overrides.records_logs():
+                    try:
+                        spec = loader.load_skill_full(skill_id)
+                        source = loader.get_skill_source(skill_id)
+                        if prepared is not None and skill_id in prepared.bindings:
+                            from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
+                            source = "local" if prepared.bindings[skill_id]["profile"] in (LOCAL_PROFILE, BUILTIN_PROFILE) else "cloud"
+                        log_writer.schedule_skill_call_write({
+                            "skill_id": skill_id,
+                            "skill_name": getattr(spec, "name", skill_id) if spec else skill_id,
+                            "skill_version": _logged_skill_version(loader, skill_id, spec),
+                            "skill_source": source,
+                            "invocation_type": "view",
+                            "script_name": None,
+                            "status": "success",
+                        })
+                    except Exception:
+                        logger.debug("skill view log failed", exc_info=True)
 
         return resp
 

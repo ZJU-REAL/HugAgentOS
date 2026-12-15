@@ -87,7 +87,7 @@ export function SkillsPage() {
     { key: 'todo', title: t('待处理'), rows: matched.filter(rejected).map(rowOf) },
     { key: 'mine', title: t('我建的'), rows: [...(task?.id === NEW ? [{ id: NEW, name: t('新技能'), icon: <SkillAvatar icon="preset:bolt" size={18} /> }] : []), ...on.filter(skill => skill.owner === 'self').map(rowOf)] },
     { key: 'device', title: t('本机'), rows: on.filter(skill => skill.owner === 'device').map(rowOf) },
-    { key: 'company', title: t('公司'), rows: on.filter(skill => skill.owner !== 'self' && skill.owner !== 'device').map(rowOf) },
+    { key: 'org', title: t('组织'), rows: on.filter(skill => skill.owner !== 'self' && skill.owner !== 'device').map(rowOf) },
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(skill => !skill.enabled && !rejected(skill)).map(rowOf) },
   ];
 
@@ -136,7 +136,7 @@ export function SkillsPage() {
           : doing === 'edit' ? <SkillEditor key={selected.id} skillId={selected.id} onClose={() => setTask(null)} onSaved={() => setTask(null)} />
             : doing === 'changes' ? <CapabilityChanges key={selected.id} name={selected.name} installId={device(selected.id).installId ?? ''} onClose={() => setTask(null)} />
               : <SkillDetail key={selected.id} skill={selected} menu={menuOf(selected)} source={device(selected.id).source} onEdit={selected.owner === 'self' && canAdd ? () => begin(selected.id, 'edit') : undefined}>
-                {doing === 'apply' ? <ListingCard title={t('上架后全公司都能装')} categories={MARKETPLACE_CATEGORIES} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={() => setTask(null)}
+                {doing === 'apply' ? <ListingCard title={t('上架后全组织都能装')} categories={MARKETPLACE_CATEGORIES} rejected={listing?.status === 'rejected' ? listing.review_note : undefined} onClose={() => setTask(null)}
                   onSubmit={async ({ category, summary, note }) => { await submitSkillToMarketplace({ skill_id: selected.id, category, summary, note }); await listings.reload(); }} />
                   : listings.rejection(selected.id, canAdd ? () => begin(selected.id, 'edit') : undefined, () => begin(selected.id, 'apply'))}
               </SkillDetail>}

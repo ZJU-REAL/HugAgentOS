@@ -102,7 +102,7 @@ Every morning an Industry morning brief execution conversation is created. The s
 | Plan REST API | `src/backend/api/routes/v1/plans.py` |
 | Plan generation / execution orchestration | `src/backend/orchestration/plans/`, `src/backend/core/chat/plans.py` |
 | Plan / step models | `src/backend/core/db/models/agent.py` |
-| Frontend automation UI | `src/frontend/src/components/automation/AutomationPanel.tsx` etc., `src/frontend/src/components/monitor/ScheduledTaskCard.tsx` |
+| Frontend automation UI | `src/frontend/src/components/automation/` (`AutomationPanel.tsx`, `AutomationTaskPage.tsx`, etc.) |
 | Frontend state | `src/frontend/src/stores/automationStore.ts`, `automationChatStore.ts` |
 
 Further reading: [Chat System](chat.md) · [MCP Tools](mcp-tools.md) · [Canvas & Artifacts](canvas-artifacts.md)

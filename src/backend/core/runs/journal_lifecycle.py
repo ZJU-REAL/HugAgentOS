@@ -6,7 +6,8 @@ from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
 from core.db.models import ChatRun
-from core.runs.journal_domain import LIVE_STATUSES, TERMINAL_STATUSES, RunLeaseLost, RunNotFound, _aware
+from core.runs.journal_domain import LIVE_STATUSES, TERMINAL_STATUSES, RunLeaseLost, RunNotFound
+from core.infra.time import as_utc
 from sqlalchemy.orm import Session
 
 
@@ -111,7 +112,7 @@ class RunLifecycle:
             safety="terminal",
             payload={"reason": reason},
         )
-        stopped_at = _aware(row.updated_at) if row.status == "needs_attention" else now
+        stopped_at = as_utc(row.updated_at) if row.status == "needs_attention" else now
         row.status = "cancelled"
         row.failure_reason = reason
         row.completed_at = stopped_at or now
@@ -170,8 +171,8 @@ class RunLifecycle:
                 )
                 if row is None or row.status not in LIVE_STATUSES:
                     return False
-                expires = _aware(row.lease_expires_at)
-                current = _aware(now)
+                expires = as_utc(row.lease_expires_at)
+                current = as_utc(now)
                 if (
                     row.lease_owner is not None
                     and expires is not None

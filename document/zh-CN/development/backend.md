@@ -82,8 +82,8 @@ PYTHONPATH=src/backend python -m pytest src/backend/tests/memory -q
 ```
 api/routes/v1/*.py   路由层：参数校验、依赖注入、ORM→dict 转换、信封包装
 core/services/*.py   服务层：业务逻辑、权限校验
-core/db/repository.py 仓库层：CRUD、软删除过滤（deleted_at IS NULL）
-core/db/models.py    ORM 模型
+core/db/repository/   仓库层：CRUD、软删除过滤（deleted_at IS NULL）
+core/db/models/      ORM 模型
 ```
 
 **禁止跨层调用**（路由直接摸 ORM 查询属于违例）。Service 构造函数接收 `Session`，内部创建 Repository。

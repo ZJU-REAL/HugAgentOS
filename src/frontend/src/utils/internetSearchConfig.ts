@@ -1,6 +1,6 @@
-export type InternetSearchEngine = 'tavily' | 'baidu' | 'langsearch' | 'deepseek';
+type InternetSearchEngine = 'tavily' | 'baidu' | 'langsearch' | 'deepseek';
 
-export interface InternetSearchEngineMeta {
+interface InternetSearchEngineMeta {
   value: InternetSearchEngine;
   label: string;
   apiKeyConfigKey: string;
@@ -42,7 +42,7 @@ const INTERNET_SEARCH_API_KEY_CONFIG_KEYS = new Set(
   INTERNET_SEARCH_ENGINES.map((engine) => engine.apiKeyConfigKey),
 );
 
-export function normalizeInternetSearchEngine(value?: string | null): InternetSearchEngine {
+function normalizeInternetSearchEngine(value?: string | null): InternetSearchEngine {
   const normalized = (value || '').trim().toLowerCase() as InternetSearchEngine;
   return INTERNET_SEARCH_ENGINE_VALUES.has(normalized) ? normalized : 'tavily';
 }

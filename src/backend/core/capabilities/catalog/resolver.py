@@ -15,7 +15,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from core.capabilities.catalog.api import get_enabled_ids
 from core.capabilities.catalog.runtime import get_runtime_catalog
 
 logger = logging.getLogger(__name__)
@@ -59,6 +58,8 @@ def enabled_kb_ids_from_context(context: Dict[str, Any]) -> Optional[List[str]]:
 def _merge_kind(
     base_items: list,
     user_overrides: list,
+    *,
+    market_unlock: bool = False,
 ) -> List[str]:
     """Merge base catalog items with user overrides, return sorted enabled IDs.
 
@@ -66,9 +67,13 @@ def _merge_kind(
     flip the enabled flag for existing items, never resurrect deleted ones.
 
     **Admin lock rule**: if an item is disabled in the base catalog
-    (catalog.json ``enabled=false``), user overrides CANNOT re-enable it.
-    This ensures admin-disabled capabilities are truly unavailable.
+    (catalog.json ``enabled=false``), user overrides CANNOT re-enable it —
+    except, with ``market_unlock`` (connectors only), an override recorded by
+    installing the item from the market (``overrides.market_installed``):
+    admin-disabled organization connectors are offered there for users to install.
     """
+    from core.capabilities.catalog.overrides import market_installed
+
     # Build base map: id -> enabled
     base_map: Dict[str, bool] = {}
     for item in base_items:
@@ -84,7 +89,9 @@ def _merge_kind(
             item_id = str(item.get("id", "")).strip()
             # Only update existing IDs — do not re-add items deleted from catalog.
             # Admin-disabled items (base enabled=false) are locked — user cannot re-enable.
-            if item_id and item_id in enabled_map and base_map.get(item_id, True):
+            if item_id and item_id in enabled_map and (
+                base_map.get(item_id, True) or (market_unlock and market_installed(item))
+            ):
                 enabled_map[item_id] = bool(item.get("enabled", False))
     return sorted(k for k, v in enabled_map.items() if v)
 
@@ -233,7 +240,7 @@ def resolve_explicit_runtime_capabilities(
     if has_run_capabilities():
         from core.harness.registry.run_capabilities import resolve_explicit_ids
         allowed_skill_ids, allowed_mcp_ids = resolve_explicit_ids(
-            user_id, allowed_skill_ids, allowed_mcp_ids
+            user_id, allowed_skill_ids, allowed_mcp_ids, requested_skills
         )
 
     allowed_skills = [sid for sid in requested_skills if sid in allowed_skill_ids]
@@ -311,6 +318,7 @@ def resolve_all_runtime_enabled(
         mcps = _merge_kind(
             base_catalog.get("mcp") or [],
             overrides.get("mcps", []),
+            market_unlock=True,
         )
         # Merge in the user's own activated private / skill-marketplace-installed skills / MCPs (not in the
         # global catalog, unreachable by _merge_kind) — so each user's agent toolbox / system prompt varies by their activated capabilities.
@@ -355,6 +363,18 @@ def invalidate_capability_cache(user_id: Optional[str] = None) -> None:
             process_state().capability_cache.pop(user_id, None)
 
 
+def invalidate_after_override(user_id: str) -> None:
+    """Make a changed catalog override take effect on the user's next message
+    (the system prompt and the 30s capability cache would otherwise hide it)."""
+    try:
+        from prompts.prompt_runtime import invalidate_prompt_cache
+
+        invalidate_prompt_cache()
+    except Exception:  # noqa: BLE001 - the prompt cache also expires on its own
+        pass
+    invalidate_capability_cache(str(user_id))
+
+
 @dataclass
 class ResolverState:
     capability_cache_lock: object = field(default_factory=lambda: Lock())
@@ -362,6 +382,7 @@ class ResolverState:
 
 
 _STATE = ResolverState()
+
 
 
 def process_state() -> ResolverState:
