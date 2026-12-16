@@ -24,17 +24,11 @@
 .jx-kbTopNote{color:var(--color-text-tertiary);white-space:nowrap;}
 
 /* 新建、改名 */
-.jx-kbEditorPane{max-width:600px;padding:24px 32px 0;}
-.jx-kbEditor{border:1px solid var(--color-border);border-radius:20px;background:var(--color-composer);}
-.jx-kbEditorContext{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-height:36px;padding:4px 10px;color:var(--color-text-secondary);}
-.jx-kbEditorContext>span{display:inline-flex;align-items:center;gap:6px;padding:0 8px;font-size:13px;}
-.jx-kbEditorContext .ant-btn{color:var(--color-text-secondary);}
-.jx-kbEditorBody{margin:0 4px 4px;padding:8px 10px 10px;border:1px solid var(--color-control);border-radius:16px;background:var(--color-bg-container);}
-.jx-kbEditorBody:focus-within{border-color:var(--color-primary);}
-.jx-kbEditorBody>.ant-input{padding:4px;}
-.jx-kbEditorBody>.ant-input:first-child{font-weight:500;}
-.jx-kbEditorBody>footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;color:var(--color-text-tertiary);font-size:13px;}
-.jx-kbEditorBody>footer>i{flex:1;}
+.jx-kbEditor .ant-form-item{margin-bottom:16px;}
+.jx-kbEditor .ant-form-item-label>label{width:100%;}
+.jx-kbEditorLabel{display:flex;flex:1;align-items:center;justify-content:space-between;gap:8px;}
+.jx-kbEditor .jx-kbModes{max-width:none;}
+.jx-kbEditor-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:8px;}
 
 /* 用来做什么 */
 .jx-kbModes{display:flex;flex-direction:column;gap:8px;min-width:240px;max-width:360px;}

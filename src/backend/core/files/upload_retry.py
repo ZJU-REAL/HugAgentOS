@@ -10,7 +10,9 @@ from core.db.repository.folder import lock_folder_owner
 from fastapi import HTTPException
 
 
-def prepare_upload(db, *, key, user_id, scope, folder_id, filename, content, chat_id=None):
+def prepare_upload(db, *, key, user_id, scope, folder_id, filename, content, chat_id=None, target=None):
+    """``target`` is the space the upload is copied to; only one other than ``scope`` (a team project)
+    enters the fingerprint, so personal retries keep their identity."""
     if key is None:
         return None, {}, None
     try:
@@ -21,7 +23,7 @@ def prepare_upload(db, *, key, user_id, scope, folder_id, filename, content, cha
     lock_folder_owner(db, UserShadow, "user_id", user_id)
     identity = hashlib.sha256(json.dumps([user_id, key]).encode()).hexdigest()[:48]
     fingerprint = hashlib.sha256(
-        json.dumps([scope, folder_id, filename, chat_id], ensure_ascii=False).encode()
+        json.dumps([scope, folder_id, filename, chat_id] + ([target] if target and target != scope else []), ensure_ascii=False).encode()
         + b"\x00"
         + content
     ).hexdigest()

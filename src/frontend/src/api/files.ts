@@ -26,6 +26,8 @@ export async function uploadFile(
   if (options.uploadKey) formData.append('upload_key', options.uploadKey);
   if (chatId) formData.append('chat_id', chatId);
   if (folderId) formData.append('folder_id', folderId);
+  // Files a project chat's attachment in the project's folder, also before the chat exists.
+  if (options.projectId) formData.append('project_id', options.projectId);
 
   const response = await authFetch(url, {
     method: 'POST',

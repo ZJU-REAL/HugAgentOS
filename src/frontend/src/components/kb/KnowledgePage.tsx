@@ -76,7 +76,6 @@ export function KnowledgePage() {
     onDeleted: () => { if (entry.id === kbId) open(null); changed(); },
   });
   const saved = (id?: string) => { setEditing(null); changed(); refreshWiki(); if (id) select(id); };
-  const editor = visibilities.length > 0 && <KbEditor visibilities={visibilities} onSaved={saved} />;
 
   async function buildWiki() {
     if (!item) return;
@@ -101,15 +100,18 @@ export function KnowledgePage() {
   </Split>;
   if (item && hasWiki && view !== 'documents') return <KbWiki key={item.id} item={item} view={view} width={WIDTH} tabs={tabs} tools={tools} onView={setView} onBack={() => setView('documents')} />;
 
-  const creating = editing === 'new' && items.length > 0;
-  return <Split width={WIDTH} list={<KbLibraries items={items} loading={loading} isPrivate={isPrivate} selected={creating ? undefined : item?.id}
-    onCreate={visibilities.length ? () => setEditing('new') : undefined} onSelect={open} menu={menu} editor={editor} />}>
-    {creating ? <div className="jx-kbEditorPane"><KbEditor visibilities={visibilities} onSaved={saved} onCancel={() => setEditing(null)} /></div>
-      : item && <>
+  const editingItem = editing && editing !== 'new' ? items.find(entry => entry.id === editing) : undefined;
+  return <>
+    {/* 弹窗挂在 Split 外面：放进去会让手机上误以为右栏有内容 */}
+    {editing === 'new' && <KbEditor visibilities={visibilities} onSaved={saved} onCancel={() => setEditing(null)} />}
+    {editingItem && <KbEditor key={editingItem.id} item={editingItem} onSaved={saved} onCancel={() => setEditing(null)} />}
+    <Split width={WIDTH} list={<KbLibraries items={items} loading={loading} isPrivate={isPrivate} selected={item?.id}
+      onCreate={visibilities.length ? () => setEditing('new') : undefined} onSelect={open} menu={menu} />}>
+      {item && <>
         <FrameTop offset={WIDTH} onBack={() => open(null)}>{tabs}{tools}</FrameTop>
-        {editing === item.id && <div className="jx-kbEditorPane"><KbEditor key={item.id} item={item} onSaved={saved} onCancel={() => setEditing(null)} /></div>}
         <KbDocuments key={item.id} item={item} listing={listing} query={query} setQuery={setQuery} onOpen={setDoc} onReindex={setReindexing} onChanged={changed} notice={notice} />
         {reindex}
       </>}
-  </Split>;
+    </Split>
+  </>;
 }

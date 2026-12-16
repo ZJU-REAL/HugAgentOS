@@ -1,5 +1,7 @@
 export const UI_SPACE_DICT: Record<string, string> = {
   'AI 润色': 'Polish with AI',
+  '用途#kb': 'Use for',
+  '编辑知识库': 'Edit knowledge base',
   '{date} 到期': 'Expires {date}',
   '{name} {date} 分享': 'Shared by {name} on {date}',
   '上级文件夹': 'Folders above',
