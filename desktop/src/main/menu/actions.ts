@@ -2,10 +2,12 @@
 // /__desktop/menu), the tray and the proxy's zoom endpoint.
 import { dialog } from 'electron';
 import type { Shell } from '../app/types.ts';
+import { navigateWindow } from '../windows/navigate.ts';
 import { showWindow } from '../windows/registry.ts';
 import { reloadPage } from '../navigation/unsaved.ts';
 import { zoomDelta } from '../windows/zoom-steps.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
+import { shellMenuFlags } from './app-menu.ts';
 
 /** Open folder: the picked path goes to the SPA, which may take over; otherwise reload home. */
 function openFolderScript(folder: string): string {
@@ -13,10 +15,12 @@ function openFolderScript(folder: string): string {
   return `if(window.dispatchEvent(new CustomEvent('hugagent:open-project-folder',{detail:${detail},cancelable:true}))){sessionStorage.setItem('hugagent:pending-project-folder',${detail});window.location.replace('/');}`;
 }
 
-function replaceIn(shell: Shell, label: string, path: string): void {
+/** Show one of the shell's pages in the window; Back returns to where the user was. */
+function openIn(shell: Shell, label: string, path: string): void {
   const win = shell.windows.get(label);
   if (!win) return;
-  void win.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(shell.url(path))})`).catch(() => {});
+  const url = shell.url(path);
+  navigateWindow(win, url, 'push').catch((error) => shell.log('window', `cannot load ${url}`, error));
   showWindow(win);
 }
 
@@ -33,24 +37,25 @@ export function dispatchForWindow(shell: Shell, id: string, label: string): void
       return;
     // New chat: full navigation back home (= a fresh conversation).
     case 'new_chat':
-      replaceIn(shell, label, '/');
+      openIn(shell, label, '/');
       return;
     case 'open_folder': {
-      if (rt.configStore.load().provisionMode() === 'cloud_only') return;
+      if (!shellMenuFlags(rt).localCapable) return;
       void shell.pickFolder(shell.windows.get(label)).then((folder) => {
         const win = shell.windows.get(label);
         if (folder && win) void win.webContents.executeJavaScript(openFolderScript(folder)).catch(() => {});
       });
       return;
     }
+    // Pushed like every shell page here: the page's Cancel goes back.
     case 'server_config':
-      shell.windows.openServerConfigIn(label);
+      openIn(shell, label, '/__desktop/server-config');
       return;
     case 'run_mode':
-      replaceIn(shell, label, '/__desktop/init?manage=1');
+      openIn(shell, label, '/__desktop/init?manage=1');
       return;
     case 'local_server':
-      replaceIn(shell, label, '/__desktop/setup?manage=1');
+      openIn(shell, label, '/__desktop/setup?manage=1');
       return;
     case 'sidebar_layout_apply':
       shell.exit({ relaunch: true });
@@ -64,11 +69,10 @@ export function dispatchForWindow(shell: Shell, id: string, label: string): void
       if (rt.update) void rt.update.checkInteractive().catch((error) => shell.log('update', 'check failed', error));
       else shell.log('update', 'update service not running');
       return;
-    case 'website': {
-      const target = rt.brand.websiteUrl || rt.config.raw.server_base;
-      void shell.host.openExternal(target);
+    case 'website':
+      // The item exists only when the brand has a website (menuFlags).
+      if (rt.brand.websiteUrl) void shell.host.openExternal(rt.brand.websiteUrl);
       return;
-    }
     case 'about': {
       const parent = shell.windows.get(label);
       const options = {

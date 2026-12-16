@@ -1,7 +1,8 @@
 // contracts/shell.ts ShellHost: the only way proxy/, session/, workbench/ and update/ reach the UI.
 import { app, BrowserWindow, dialog, shell as electronShell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { OpenFileOptions, ShellHost } from '../contracts/index.ts';
-import { opensAsProgram } from '../navigation/policy.ts';
+import { openUserFile } from '../platform/common.ts';
+import { navigateWindow } from '../windows/navigate.ts';
 import { createUpdateProgress } from '../windows/update-progress.ts';
 import { langOf, uiStrings } from '../strings/ui.ts';
 import type { Shell } from './types.ts';
@@ -30,7 +31,8 @@ export function createShellHost(shell: () => Shell): ShellHost {
         s.windows.navigateSessionWindows(url);
         return;
       }
-      void s.windows.get(label)?.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(url)})`).catch(() => {});
+      const win = s.windows.get(label);
+      if (win) navigateWindow(win, url, 'replace').catch((error) => s.log('window', `cannot load ${url}`, error));
     },
     async showInfo(title, message) {
       await showBox({ type: 'info', title, message, buttons: [okLabel()] });
@@ -62,10 +64,7 @@ export function createShellHost(shell: () => Shell): ShellHost {
       const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
       return result.canceled || !result.filePath ? null : result.filePath;
     },
-    async openPath(path) {
-      if (opensAsProgram(path)) electronShell.showItemInFolder(path);
-      else await electronShell.openPath(path);
-    },
+    openPath: (path) => openUserFile(path),
     updateProgress: {
       show: () => progress.show(),
       set: (state) => progress.set(state),

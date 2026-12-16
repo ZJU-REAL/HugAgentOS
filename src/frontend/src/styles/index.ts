@@ -27,4 +27,5 @@ import './onboarding.css';
 import './apidoc.css';
 import './share-preview.css';
 import './quickask.css';
+import './desktop-window.css';
 import './mobile.css';

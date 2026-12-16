@@ -399,6 +399,9 @@ class LocalUserService:
         local = self.local_repo.get(user_id)
         if not local:
             return LoginResult(False, "账号不存在")
+        shadow = self.user_repo.get_by_id(user_id)
+        if not local_user_policy.signs_in_with_own_password(shadow.extra_data if shadow else None):
+            return LoginResult(False, "该账号由单位统一登录，请到统一身份认证系统修改密码")
         if not verify_password(old_password, local.password_hash):
             return LoginResult(False, "原密码错误")
         if len(new_password or "") < settings.auth.password_min_length:
@@ -409,7 +412,6 @@ class LocalUserService:
         local.password_hash = hash_password(new_password)
         local.password_updated_at = utc_now()
         local.updated_at = utc_now()
-        shadow = self.user_repo.get_by_id(user_id)
         if shadow is not None:
             meta = dict(shadow.extra_data or {})
             meta.pop("must_change_password", None)

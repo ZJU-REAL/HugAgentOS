@@ -1,9 +1,8 @@
 // Offline local server managed by the desktop shell.
 // Install, start, health and stop of the whole tree.
-import path from 'node:path';
 import { localServerBase } from '../config/index.ts';
 import type { AppPaths, Brand, LocalServerManager, LocalServerPlatform } from '../contracts/index.ts';
-import { currentTarget, isWindowsTarget, needsInstall } from '../payload/index.ts';
+import { bundleResources, currentTarget, isWindowsTarget, needsInstall } from '../payload/index.ts';
 import { installInBackground, prepareInBackground } from './installer.ts';
 import { runtimeSources } from './runtime-download.ts';
 import { ManagerState, type ManagerConfig } from './state.ts';
@@ -20,15 +19,12 @@ export function managerConfig(deps: {
   return {
     root,
     dataRoot: paths.localServerDataDir,
-    bundleArchive: path.join(paths.resourceDir, 'server-ce.zip'),
-    bundleManifest: path.join(paths.resourceDir, 'server-ce-manifest.json'),
-    runtimeArchive: path.join(paths.resourceDir, 'runtime-core.tar.gz'),
-    runtimeManifest: path.join(paths.resourceDir, 'runtime-manifest.json'),
+    capsRoot: paths.capsRoot,
+    resources: bundleResources(paths.resourceDir),
     target,
     layout: { root, windows: isWindowsTarget(platform.target) },
     port: brand.localServerPort,
     serverBase: localServerBase(brand),
-    serviceName: brand.localServiceName,
     scriptRunnerPort: brand.localScriptRunnerPort,
     mcpPortOffset: brand.localMcpPortOffset,
     spawnManaged: (cmd, args, opts) => platform.spawnManaged(cmd, args, opts),

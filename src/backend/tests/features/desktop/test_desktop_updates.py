@@ -10,18 +10,28 @@ from fastapi.testclient import TestClient
 from features.desktop.api.desktop import router
 
 
-def test_unpublished_platform_is_no_update(tmp_path, monkeypatch):
+def test_single_manifest_serves_only_the_requested_platform(tmp_path, monkeypatch):
+    # Without an index the server reads one multi-platform latest.json (e.g. a CE GitHub release's).
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(tmp_path))
     (tmp_path / "latest.json").write_text(json.dumps({
         "version": "0.5.64", "platforms": {
-            "windows-x86_64": {"url": "client.exe", "signature": "signature"}
+            "windows-x86_64": {"url": "client.exe", "signature": "signature"},
+            "darwin-aarch64": {"url": "https://cdn.example/client.app.tar.gz", "signature": "mac"},
         }
     }))
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
-        response = client.get("/v1/desktop/latest.json?target=darwin&arch=aarch64")
-    assert response.status_code == 204
+        manifest = client.get("/v1/desktop/latest.json?target=windows&arch=x86_64").json()
+        assert manifest["platforms"] == {"windows-x86_64": {
+            "url": "http://testserver/api/v1/desktop/download/client.exe", "signature": "signature",
+        }}
+        mac = client.get("/v1/desktop/latest.json?target=darwin&arch=aarch64").json()
+        assert mac["platforms"]["darwin-aarch64"]["url"] == "https://cdn.example/client.app.tar.gz"
+        assert client.get("/v1/desktop/latest.json?target=linux&arch=aarch64").status_code == 204
+        # Every supported client names its platform; a request without one gets no update.
+        assert client.get("/v1/desktop/latest.json").status_code == 204
+        assert client.get("/v1/desktop/latest.json?target=windows").status_code == 204
 
 import subprocess
 import sys
@@ -69,58 +79,55 @@ def publish(directory, bundle, version, target):
     ], capture_output=True, text=True)
 
 
-def test_staggered_publication_preserves_platforms_and_legacy_updates(tmp_path, monkeypatch):
+def test_staggered_publication_preserves_platforms(tmp_path, monkeypatch):
     directory, bundle = tmp_path / "release", tmp_path / "bundle"
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
-        def release(target=None):
-            params = dict(zip(("target", "arch"), target.split("-", 1))) if target else {}
-            r = client.get("/v1/desktop/latest.json", params=params)
+        def release(target):
+            os_name, arch = target.split("-", 1)
+            r = client.get("/v1/desktop/latest.json", params={"target": os_name, "arch": arch})
             assert r.status_code == 200, r.text
+            assert set(r.json()["platforms"]) == {target}
             return r.json()
 
         for target in ("windows-x86_64", "darwin-aarch64"):
             result = publish(directory, bundle, "0.5.69", target)
             assert result.returncode == 0, result.stderr
-        common = release()
-        assert common["version"] == "0.5.69"
-        assert set(common["platforms"]) == {"windows-x86_64", "darwin-aarch64"}
-        old_mac_url = common["platforms"]["darwin-aarch64"]["url"]
+        old_mac_url = release("darwin-aarch64")["platforms"]["darwin-aarch64"]["url"]
 
         result = publish(directory, bundle, "0.5.70", "darwin-aarch64")
         assert result.returncode == 0, result.stderr
         assert release("darwin-aarch64")["version"] == "0.5.70"
         assert release("windows-x86_64")["version"] == "0.5.69"
-        assert release() == common
         assert client.get(old_mac_url.replace("/api/", "/")).content == artifact_bytes("0.5.69", "darwin-aarch64")
 
         result = publish(directory, bundle, "0.5.70", "windows-x86_64")
         assert result.returncode == 0, result.stderr
-        common = release()
-        assert common["version"] == "0.5.70"
-        assert set(common["platforms"]) == {"windows-x86_64", "darwin-aarch64"}
-        for target, spec in common["platforms"].items():
-            r = client.get(spec["url"].replace("/api/", "/"))
-            assert r.content == artifact_bytes("0.5.70", target)
+        for target in ("windows-x86_64", "darwin-aarch64"):
+            spec = release(target)["platforms"][target]
+            assert client.get(spec["url"].replace("/api/", "/")).content == artifact_bytes("0.5.70", target)
+        assert client.get("/v1/desktop/latest.json").status_code == 204
+    # The index is the only manifest the publisher writes.
+    assert not (directory / "latest.json").exists()
+    assert set(json.loads((directory / "release-index.json").read_text())) == {"latest", "versions"}
 
 
-def test_legacy_manifest_is_migrated_without_relabelling_windows(tmp_path, monkeypatch):
+def test_single_manifest_is_carried_into_the_index_without_relabelling_windows(tmp_path, monkeypatch):
     directory, bundle = tmp_path / "release", tmp_path / "bundle"
     directory.mkdir()
-    legacy = {"version": "0.5.64", "platforms": {
-        "windows-x86_64": {"url": "legacy.exe", "signature": "legacy-signature"}
+    single = {"version": "0.5.64", "platforms": {
+        "windows-x86_64": {"url": "single.exe", "signature": "single-signature"}
     }}
-    (directory / "latest.json").write_text(json.dumps(legacy))
-    (directory / "legacy.exe").write_bytes(b"windows-0.5.64")
+    (directory / "latest.json").write_text(json.dumps(single))
+    (directory / "single.exe").write_bytes(b"windows-0.5.64")
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
     result = publish(directory, bundle, "0.5.69", "darwin-aarch64")
     assert result.returncode == 0, result.stderr
     app = FastAPI()
     app.include_router(router)
     with TestClient(app) as client:
-        assert client.get("/v1/desktop/latest.json").json()["version"] == "0.5.64"
         assert client.get("/v1/desktop/latest.json?target=windows&arch=x86_64").json()["version"] == "0.5.64"
         assert client.get("/v1/desktop/latest.json?target=darwin&arch=aarch64").json()["version"] == "0.5.69"
         assert client.get("/v1/desktop/latest.json?target=darwin&arch=x86_64").status_code == 204
@@ -146,7 +153,7 @@ def test_uos_package_shares_the_index_and_keeps_its_signed_name(tmp_path, monkey
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
     for target in ("windows-x86_64", "linux-aarch64"):
         assert publish(directory, bundle, "0.5.69", target).returncode == 0
-    # The UOS signature covers the published name, so planning and publishing must agree.
+    # publish-uos.mjs checks the package with --plan, so planning and publishing must agree.
     plan = subprocess.run([
         sys.executable, str(PUBLISH), "--version", "0.5.69", "--target", "linux-aarch64",
         "--bundle", str(bundle), "--plan",
@@ -159,31 +166,14 @@ def test_uos_package_shares_the_index_and_keeps_its_signed_name(tmp_path, monkey
         spec = manifest["platforms"]["linux-aarch64"]
         name = spec["url"].rsplit("/", 1)[-1]
         assert name == json.loads(plan.stdout)["filename"]
-        # The client rejects entries without a hash, and a percent-escaped name would not
-        # match the one the signature covers.
+        # The UOS client rejects entries without a hash; the published name needs no escaping.
         assert re.fullmatch(r"[a-f0-9]{64}", spec["sha256"])
         assert " " not in name and "%" not in name and name.endswith(".deb")
         assert spec["size"] == len(b"0.5.69-linux-aarch64")
         assert client.get(spec["url"].replace("/api/", "/")).content == b"0.5.69-linux-aarch64"
-        # Publishing every platform advances the common release older clients still read.
-        common = client.get("/v1/desktop/latest.json").json()
-        assert common["version"] == "0.5.69"
-        assert set(common["platforms"]) == {"windows-x86_64", "linux-aarch64"}
-
-
-def test_required_platforms_wait_for_both_artifacts(tmp_path):
-    directory, bundle = tmp_path / "release", tmp_path / "bundle"
-    bundle.mkdir()
-    (bundle / "client.app.tar.gz").write_bytes(artifact_bytes("0.5.69", "darwin-aarch64"))
-    (bundle / "client.app.tar.gz.sig").write_text("fixture-signature")
-    result = subprocess.run([
-        sys.executable, str(PUBLISH), "--version", "0.5.69", "--target", "darwin-aarch64",
-        "--bundle", str(bundle), "--local-dir", str(directory),
-        "--required-target", "darwin-aarch64", "--required-target", "windows-x86_64",
-    ], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-    assert not (directory / "latest.json").exists()
-    assert json.loads((directory / "release-index.json").read_text())["legacy"] is None
+        # Without a `.legacy.sig` (publish-uos.mjs always writes one) only the minisign one is published.
+        assert spec["signature"] == "fixture-signature"
+        assert "minisign_signature" not in spec
 
 
 def slim_release(tmp_path, runtime_bytes=b"runtime", fingerprint="f" * 64):

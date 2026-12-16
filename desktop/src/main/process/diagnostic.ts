@@ -1,9 +1,13 @@
 // Bounded diagnostic run (the runtime smoke test): stderr tail of 8 KiB, deadline,
 // cancellation, and the whole tree killed afterwards.
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { ManagedChild, SpawnOptions } from '../contracts/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
+import { ownChild } from './own-child.ts';
 
 const TAIL_BYTES = 8192;
+/** How often `isCancelled` is asked; the exit itself ends the wait at once. */
+const CANCEL_POLL_MS = 200;
 
 export type SpawnManaged = (cmd: string, args: string[], opts: SpawnOptions) => ManagedChild;
 
@@ -30,25 +34,24 @@ export async function runDiagnostic(
     child.stderr.once('close', resolve);
     child.stderr.once('error', () => resolve());
   });
-  const started = Date.now();
-  let code: number | null | undefined;
+  const deadline = Date.now() + opts.timeoutMs;
+  const own = ownChild(child);
   let failure: string | undefined;
-  void child.exited.then((value) => {
-    code = value;
-  });
-  while (code === undefined) {
+  while (own.exitCode === undefined) {
     if (opts.isCancelled?.()) {
       failure = S.diagnosticCancelled;
       break;
     }
-    if (Date.now() - started >= opts.timeoutMs) {
+    const left = deadline - Date.now();
+    if (left <= 0) {
       failure = S.diagnosticTimeout;
       break;
     }
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Rejects when the child exits, which ends the wait.
+    await sleep(opts.isCancelled ? Math.min(left, CANCEL_POLL_MS) : left, undefined, { signal: own.exit }).catch(() => {});
   }
   await child.kill();
   await Promise.race([drained, new Promise((resolve) => setTimeout(resolve, 1_000))]);
   if (failure) throw new Error(failure);
-  if (code !== 0) throw new Error(`${S.diagnosticFailed}${tail.toString('utf8').trim()}`);
+  if (own.exitCode !== 0) throw new Error(`${S.diagnosticFailed}${tail.toString('utf8').trim()}`);
 }

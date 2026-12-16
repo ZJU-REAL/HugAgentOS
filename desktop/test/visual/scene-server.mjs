@@ -3,9 +3,10 @@
 //   GET /__visual/<scene>[?…]          the page (query passed through to the page's own script)
 //   GET /__desktop/login/status        scene.status.login
 //   GET /__desktop/setup/status        scene.status.setup
-//   GET /__desktop/events              one SSE frame with scene.status.setup, then held open
+//   WS  /__desktop/events/socket       one text frame with scene.status.setup, then held open
 //   other /__desktop/*                 204 (sentinel navigations are not followed in captures)
 import { createServer } from 'node:http';
+import { OP_TEXT, acceptUpgrade, encodeFrame, rejectUpgrade } from '../../src/main/util/ws.ts';
 import { renderShellPage } from './shell-pages.mjs';
 import { SCENES } from './scenes.mjs';
 
@@ -24,20 +25,26 @@ export async function startSceneServer({ platform }) {
     }
     if (url.pathname === '/__desktop/login/status') return json(current?.status?.login ?? { status: 'idle' });
     if (url.pathname === '/__desktop/setup/status') return json(current?.status?.setup ?? { phase: 'idle', supported: true });
-    if (url.pathname === '/__desktop/events') {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      if (current?.status?.setup) res.write(`data: ${JSON.stringify(current.status.setup)}\n\n`);
-      req.on('close', () => res.end());
-      return;
-    }
     if (url.pathname === '/icon.png') { res.writeHead(404); res.end(); return; }
     res.writeHead(204); res.end();
+  });
+  const sockets = new Set();
+  server.on('upgrade', (req, socket) => {
+    socket.on('error', () => socket.destroy());
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    const key = req.headers['sec-websocket-key'];
+    if (new URL(req.url ?? '/', 'http://127.0.0.1').pathname !== '/__desktop/events/socket' || typeof key !== 'string') {
+      return rejectUpgrade(socket, 400, 'Bad Request');
+    }
+    acceptUpgrade(socket, key);
+    if (current?.status?.setup) socket.write(encodeFrame(OP_TEXT, Buffer.from(JSON.stringify(current.status.setup))));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   return {
     origin: `http://127.0.0.1:${port}`,
     urlFor: (scene) => `http://127.0.0.1:${port}/__visual/${scene.name}${scene.query ?? ''}`,
-    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }),
+    close: () => new Promise((resolve) => { for (const socket of sockets) socket.destroy(); server.closeAllConnections?.(); server.close(resolve); }),
   };
 }

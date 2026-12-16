@@ -38,7 +38,9 @@ export function createHybridBridge(deps: HybridDeps): SessionHybridHooks {
   const context: BridgeContext = {
     http: deps.http,
     cloudBase: deps.config.serverBaseTrimmed(),
-    cookieName: deps.config.raw.cookie_name,
+    get cookieName() {
+      return deps.config.raw.cookie_name;
+    },
     session: deps.session,
     bridgeSecret: deps.bridgeSecret,
     deviceId: deps.deviceId,

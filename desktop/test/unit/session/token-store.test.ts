@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import type { CredentialStore } from '../../../src/main/contracts/index.ts';
+import { DEFAULT_CREDENTIAL_PREFIX as P } from '../../../src/main/config/brand.ts';
 import { accountKey, canonicalConfigDir, verbatimPath, createTokenStore, loadToken } from '../../../src/main/session/index.ts';
 
 class MemoryStore implements CredentialStore {
@@ -28,24 +29,26 @@ const scratch = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `hugagen
 test('an unavailable credential store reads as logged out', (t) => {
   t.mock.method(console, 'error', () => {});
   const store: CredentialStore = { read() { throw new Error('locked'); }, write() {}, delete() {} };
-  assert.equal(loadToken(scratch('locked'), 'https://cloud', store), null);
+  assert.equal(loadToken(scratch('locked'), 'https://cloud', store, P), null);
 });
 
 test('credentials are scoped to cloud and installation', () => {
-  assert.notEqual(accountKey('/app-a', 'https://cloud'), accountKey('/app-b', 'https://cloud'));
-  assert.notEqual(accountKey('/app-a', 'https://cloud'), accountKey('/app-a', 'https://other'));
-  assert.equal(accountKey('/app-a', 'https://cloud'), accountKey('/app-a', 'https://cloud/'));
+  assert.notEqual(accountKey('/app-a', 'https://cloud', P), accountKey('/app-b', 'https://cloud', P));
+  assert.notEqual(accountKey('/app-a', 'https://cloud', P), accountKey('/app-a', 'https://other', P));
+  assert.equal(accountKey('/app-a', 'https://cloud', P), accountKey('/app-a', 'https://cloud/', P));
 });
 
 test('account key hashes canonical path, NUL and trimmed base', () => {
   const dir = scratch('key');
   const real = fs.realpathSync.native(dir);
   const expected = crypto.createHash('sha256').update(`${real}\0https://cloud.test`).digest('hex');
-  assert.equal(accountKey(dir, 'https://cloud.test//'), `HugAgentOS/session/${expected}`);
+  assert.equal(accountKey(dir, 'https://cloud.test//', P), `HugAgentOS/session/${expected}`);
+  // A brand build keeps its own prefix (HugAgentOS: `HugAgentOS/session/…` in the same store).
+  assert.equal(accountKey(dir, 'https://cloud.test//', 'HugAgentOS'), `HugAgentOS/session/${expected}`);
   // A missing directory is hashed as given (canonicalize() failed).
   const missing = path.join(dir, 'missing');
   const raw = crypto.createHash('sha256').update(`${missing}\0b`).digest('hex');
-  assert.equal(accountKey(missing, 'b'), `HugAgentOS/session/${raw}`);
+  assert.equal(accountKey(missing, 'b', P), `HugAgentOS/session/${raw}`);
 });
 
 test('windows canonical paths get the \\?\\ verbatim prefix', () => {
@@ -61,7 +64,7 @@ test('windows canonical paths get the \\?\\ verbatim prefix', () => {
 test('save/clear honour the auth-cleared tombstone', () => {
   const dir = scratch('tombstone');
   const store = new MemoryStore();
-  const tokens = createTokenStore({ configDir: dir }, store);
+  const tokens = createTokenStore({ configDir: dir }, store, P);
   tokens.save('https://cloud', 'tok');
   assert.ok(!fs.existsSync(path.join(dir, 'auth-cleared')));
   assert.equal(tokens.load('https://cloud/'), 'tok');

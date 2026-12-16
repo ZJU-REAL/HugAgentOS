@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { resolvePaths } from '../../../src/main/config/index.ts';
 
-const base = { resourceDir: '/opt/res', isPackaged: true } as const;
+const base = { resourceDir: '/opt/res', isPackaged: true, identifier: 'com.hugagent.desktop', dataDirName: '.hugagent' } as const;
 
 test('windows: roaming config, local data and caps root under %LOCALAPPDATA%', () => {
   const paths = resolvePaths(
@@ -67,6 +67,14 @@ test('branded identifier names the directories', () => {
   assert.equal(paths.configDir, '/Users/u/Library/Application Support/cn.hugagent.agent.desktop');
 });
 
+test('branded data directory name moves the home data directory', () => {
+  const paths = resolvePaths(
+    { ...base, dataDirName: '.hugagent', appData: '/home/u/.config', localAppData: null, cache: '/home/u/.cache', home: '/home/u', localData: '/home/u/.local/share' },
+    'linux',
+  );
+  assert.equal(paths.localServerDataDir, '/home/u/.hugagent');
+});
+
 // A machine with an installed client has its directories under one of these identifiers
 // (branded builds use their own); when present, the resolved paths must match them.
 const installed = ['com.hugagent.desktop', 'cn.hugagent.agent.desktop'].find((id) =>
@@ -77,7 +85,7 @@ test('macos: resolved paths equal the installed directories', { skip: os.platfor
   const paths = resolvePaths(
     {
       ...base,
-      identifier: installed,
+      identifier: installed!,
       appData: path.join(home, 'Library', 'Application Support'),
       localAppData: null,
       cache: path.join(home, 'Library', 'Caches'),

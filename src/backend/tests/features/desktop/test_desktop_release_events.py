@@ -18,7 +18,7 @@ async def test_subscribers_get_initial_and_changed_revision_without_duplicate_ev
         changed = await asyncio.wait_for(first.get(), 1)
         assert changed != initial
         assert await asyncio.wait_for(second.get(), 1) == changed
-        # The authoritative index suppresses legacy mirror-only changes.
+        # Once an index exists, a single latest.json beside it is not the release.
         (tmp_path / "latest.json").write_text("{}")
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(first.get(), 0.04)

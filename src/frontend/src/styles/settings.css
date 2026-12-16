@@ -60,11 +60,9 @@
 .jx-passwordForm .ant-form-item{margin-bottom:10px;}
 .jx-passwordForm .ant-form-item-label{width:72px;text-align:left;}
 .jx-passwordForm .ant-form-item-label>label{color:var(--color-text-tertiary);}
-.jx-passwordForm .ant-form-item-control{width:260px;max-width:100%;}
+.jx-passwordForm .ant-form-item-control{flex:1;min-width:0;}
 .jx-passwordForm .ant-form-item-row{flex-wrap:nowrap;}
-.jx-passwordActions{display:flex;flex-wrap:wrap;gap:8px;padding-left:72px;}
-.jx-passwordForm.is-forced .jx-passwordActions{padding:6px 0 0;}
-.jx-passwordForm.is-forced .ant-form-item-control{width:auto;flex:1;}
+.jx-passwordActions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding-top:6px;}
 
 /* 已启用清单 */
 .jx-enabledGroup{display:flex;min-width:0;}

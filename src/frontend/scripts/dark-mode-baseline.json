@@ -5,9 +5,6 @@
   "src/components/tool/renderers/KBRenderer.tsx": {
     "js-inline-color": 1
   },
-  "src/stores/authStore.ts": {
-    "js-inline-color": 1
-  },
   "src/styles/chat/messages.css": {
     "css-literal-color": 2
   },

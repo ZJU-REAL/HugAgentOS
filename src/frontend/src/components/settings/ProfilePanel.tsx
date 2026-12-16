@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Input, Segmented, Switch, message } from 'antd';
+import { Button, Input, Modal, Segmented, Switch, message } from 'antd';
 import { Pencil } from 'lucide-react';
 import { getMyProfile, updateMyProfile } from '../../api';
 import { getLang, setLang, t, type Lang } from '../../i18n';
@@ -16,17 +16,34 @@ import { ThemeSetting } from './ThemeSetting';
 
 const NAME_MAX = 32;
 
-function ProfileName() {
+interface AccountAbilities {
+  /** 单位统一管理的账号，名字由身份源决定，后端也会拒绝修改 */
+  canRename: boolean;
+  /** 用自己的密码登录的本地账号；OA / 单点登录建的账号密码是随机的，不给改 */
+  canChangePassword: boolean;
+}
+
+function useAccountAbilities(): AccountAbilities {
+  const userId = useAuthStore(s => s.authUser?.user_id);
+  // 旧版服务端不返回 can_change_password：沿用原来只在开源版显示的规则
+  const isCE = useEditionStore(s => s.loaded && s.edition === 'ce');
+  const [abilities, setAbilities] = useState<{ canRename: boolean; canChangePassword?: boolean }>({ canRename: false, canChangePassword: false });
+  useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    getMyProfile()
+      .then(profile => { if (alive) setAbilities({ canRename: profile.auth_source !== 'external', canChangePassword: profile.can_change_password }); })
+      .catch(() => { if (alive) setAbilities({ canRename: true, canChangePassword: false }); });
+    return () => { alive = false; };
+  }, [userId]);
+  return { canRename: abilities.canRename, canChangePassword: abilities.canChangePassword ?? isCE };
+}
+
+function ProfileName({ editable }: { editable: boolean }) {
   const { authUser, setAuthUser } = useAuthStore();
   const [draft, setDraft] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
   const [saving, setSaving] = useState(false);
-  // 单位统一管理的账号，名字由身份源决定，后端也会拒绝修改
-  const [editable, setEditable] = useState(false);
-  const userId = authUser?.user_id;
-  useEffect(() => {
-    if (userId) getMyProfile().then(profile => setEditable(profile.auth_source !== 'external')).catch(() => setEditable(true));
-  }, [userId]);
   const name = authUser?.nickname || authUser?.real_name || authUser?.username || t('未登录');
 
   const save = async () => {
@@ -69,10 +86,11 @@ function ProfileName() {
 export function ProfilePanel() {
   const monitorOpen = useRunMonitorOpenByDefault();
   const setMonitorOpen = useRunMonitorStore(s => s.setUserPref);
-  const isCE = useEditionStore(s => s.loaded && s.edition === 'ce');
+  const { canRename, canChangePassword } = useAccountAbilities();
   const [changingPassword, setChangingPassword] = useState(false);
+  const closePassword = () => setChangingPassword(false);
   return <Page width="set" className="jx-profilePage">
-    <div className="jx-profileHead"><AvatarPicker /><ProfileName /></div>
+    <div className="jx-profileHead"><AvatarPicker /><ProfileName editable={canRename} /></div>
     <SetRow label={t('外观')}><ThemeSetting /></SetRow>
     <SetRow label={t('侧边栏')}><SidebarLayoutSetting /></SetRow>
     <SetRow label={t('语言')}>
@@ -82,10 +100,11 @@ export function ProfilePanel() {
     <SetRow label={t('打开对话时')}>
       <label className="jx-setInline"><Switch size="small" checked={monitorOpen} onChange={setMonitorOpen} />{t('展开运行监控')}</label>
     </SetRow>
-    {isCE && <SetRow label={t('密码')}>
-      {changingPassword
-        ? <PasswordManagementPanel onChanged={() => { setChangingPassword(false); message.success(t('密码修改成功')); }} onCancel={() => setChangingPassword(false)} />
-        : <Button size="small" onClick={() => setChangingPassword(true)}>{t('修改密码')}</Button>}
+    {canChangePassword && <SetRow label={t('密码')}>
+      <Button size="small" onClick={() => setChangingPassword(true)}>{t('修改密码')}</Button>
+      <Modal open={changingPassword} title={t('修改密码')} width={420} centered destroyOnHidden footer={null} onCancel={closePassword}>
+        <PasswordManagementPanel onChanged={() => { closePassword(); message.success(t('密码已修改，下次登录请使用新密码')); }} onCancel={closePassword} />
+      </Modal>
     </SetRow>}
     <SetRow label={t('登录')}><LogoutButton /></SetRow>
   </Page>;

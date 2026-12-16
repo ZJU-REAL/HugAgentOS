@@ -46,8 +46,9 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   let ready = false, localCalls = 0, cloudCalls = 0, releaseCloud;
   await page.addInitScript(mode => {
     if (mode !== 'web') window.__HG_DESKTOP__ = { provision_mode: mode, active_local: mode === 'local_only' };
-    window.EventSource = class {
-      constructor() { window.desktopEvents = this; }
+    window.WebSocket = class {
+      constructor(url) { if (new URL(url).pathname === '/__desktop/events/socket') window.desktopEvents = this; }
+      close() {}
     };
   }, mode);
   await page.route('http://project-bootstrap.test/**', async route => {

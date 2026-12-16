@@ -3,14 +3,18 @@ import '../src/api';
 
 // 纯本机形态：本机后端就是整个应用，就绪仍跟着本机服务走；双模式的「首次同步后不再挡」不适用于它。
 const listeners: { onmessage: ((message: { data: string }) => void) | null }[] = [];
-class FakeEvents {
+class FakeSocket {
   onmessage = null;
-  constructor() { listeners.push(this); }
+  constructor(url: URL) {
+    assert.equal(url.href, 'ws://127.0.0.1:9/__desktop/events/socket');
+    listeners.push(this);
+  }
   close() {}
 }
 Object.assign(globalThis, {
   window: { __HG_DESKTOP__: { provision_mode: 'local_only', server_base: 'http://127.0.0.1:32101' } },
-  EventSource: FakeEvents,
+  WebSocket: FakeSocket,
+  location: { href: 'http://127.0.0.1:9/' },
 });
 const { openWorkspaceAfterSync, useDeploymentModeStore } = await import('../src/stores/deploymentModeStore');
 const { localPlaneOf } = await import('../src/components/desktop/hybrid/localPlane');

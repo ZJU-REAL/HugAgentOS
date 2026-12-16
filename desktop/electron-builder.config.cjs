@@ -1,14 +1,24 @@
 // electron-builder configuration for every desktop target.
-// Inputs (set by scripts/build-desktop.mjs): JX_BRAND_NAME, HUGAGENT_DESKTOP_BUNDLE
+// Inputs (set by scripts/build-desktop.mjs): the JX_* brand values, resolved by the same
+// src/main/config/brand.ts the bundle is built from (name, app id, URL scheme, Linux package name), HUGAGENT_DESKTOP_BUNDLE
 // (full | thin | update), and optionally a build variant that overrides the Linux packaging.
-// Product name, identifier, protocol, install location and artifact names are unchanged from
-// 1.0.x so installed users see no difference and their updater finds the new packages.
+// With the default brand, product name, identifier, protocol, install location and artifact names
+// are unchanged from 1.0.x so installed users see no difference and their updater finds the new packages.
 "use strict";
 
 const path = require("node:path");
+const { resolveBrand } = require("./src/main/config/brand.ts");
 
 const desktopDir = __dirname;
-const brandName = process.env.JX_BRAND_NAME || "HugAgentOS";
+const brand = resolveBrand({ appVersion: require("./package.json").version });
+const brandName = brand.name;
+// build/nsis reads these at compile time ($%NAME%): electron-builder passes its environment to makensis.
+// The publisher key of 1.0.x is the second label of the identifier (com.hugagent.desktop → hugagent).
+process.env.HUGAGENT_NSIS_PROTOCOL = brand.protocolScheme;
+process.env.HUGAGENT_NSIS_MANUFACTURER = brand.appIdentifier.split(".")[1];
+/** Desktop executable and Linux .deb package name (hugagent-desktop for the default brand). */
+const desktopBinary = `${brand.packageName}-desktop`;
+process.env.HUGAGENT_NSIS_MAIN_BINARY = desktopBinary;
 const flavor = process.env.HUGAGENT_DESKTOP_BUNDLE || "full";
 if (!["full", "thin", "update"].includes(flavor)) throw new Error(`Unknown desktop bundle flavor: ${flavor}`);
 
@@ -40,7 +50,7 @@ const extraResources = [
 ];
 
 module.exports = {
-  appId: "com.hugagent.desktop",
+  appId: brand.appIdentifier,
   productName,
   copyright: "",
   asar: true,
@@ -52,7 +62,7 @@ module.exports = {
   // macOS names them zh_CN.lproj, the other platforms zh-CN.pak.
   electronLanguages: ["en-US", "zh-CN", "zh_CN", "zh-TW", "zh_TW"],
   extraResources,
-  protocols: [{ name: `${brandName} desktop authentication`, schemes: ["hugagent"] }],
+  protocols: [{ name: `${brandName} desktop authentication`, schemes: [brand.protocolScheme] }],
   publish: null,
   // makensis 3.12: installer.nsi needs its Win\COM.nsh definitions.
   toolsets: { nsis: "1.2.1" },
@@ -60,7 +70,7 @@ module.exports = {
   win: {
     target: [{ target: "nsis", arch: ["x64"] }],
     icon: "build/icons/icon.ico",
-    executableName: "hugagent-desktop",
+    executableName: desktopBinary,
     artifactName: `\${productName}_\${version}_x64${slim}-setup.\${ext}`,
   },
   nsis: {
@@ -95,7 +105,7 @@ module.exports = {
     notarize: false,
     extendInfo: {
       NSMicrophoneUsageDescription:
-        "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text.",
+        `${brand.productName} uses the microphone only when you start voice input, to convert your speech into editable text.`,
     },
     artifactName: `\${productName}_\${version}_${artifactArch.mac[arch] || arch}${slim}.\${ext}`,
   },
@@ -115,9 +125,9 @@ module.exports = {
       : [{ target: "AppImage", arch: [arch] }, { target: "deb", arch: [arch] }],
     icon: "build/icons/icon.png",
     category: "Office",
-    executableName: "hugagent-desktop",
-    maintainer: "HugAgentOS Team",
+    executableName: desktopBinary,
+    maintainer: `${brandName} Team`,
     artifactName: `\${productName}_\${version}_${artifactArch.linux[arch] || arch}${slim}.\${ext}`,
   },
-  deb: variant?.deb ?? { packageName: "hugagent-desktop", priority: "optional" },
+  deb: variant?.deb ?? { packageName: desktopBinary, priority: "optional" },
 };

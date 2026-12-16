@@ -7,7 +7,7 @@
 // that is removed afterwards; free ports are used so a running desktop app is not disturbed.
 // HG_E2E_UNPACK_ONLY=1 stops after unpack + validation + runtime smoke test (no server start).
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { managerFromConfig } from '../../../src/main/local-server/index.ts';
 import { tailFile } from '../../../src/main/local-server/logging.ts';
 import type { PayloadTarget } from '../../../src/main/contracts/index.ts';
-import { installPayloads, isWindowsTarget, resolvedActive, runtimeReleaseDir } from '../../../src/main/payload/index.ts';
+import { bundleResources, installPayloads, isWindowsTarget, resolvedActive, runtimeReleaseDir } from '../../../src/main/payload/index.ts';
 import { findStaleServerProc, findStaleServerPs, killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
 
 const enabled = process.env.HG_E2E_LOCAL === '1';
@@ -39,12 +39,6 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-/** The `/health` service name the packaged backend reports (`api/health.py`). */
-function serviceName(sourceDir: string): string {
-  const source = readFileSync(path.join(sourceDir, 'src/backend/api/health.py'), 'utf8');
-  return process.env.HG_E2E_SERVICE ?? /service\s*=\s*["']([^"']+)["']/.exec(source)?.[1] ?? 'hugagent';
-}
-
 test('packaged payload installs into a temporary root and passes the health check', { skip: !enabled, timeout: 30 * 60_000 }, async (t) => {
   const resources = resourceDir();
   assert.ok(resources, 'no packaged resources found; set HG_E2E_RESOURCES');
@@ -57,18 +51,13 @@ test('packaged payload installs into a temporary root and passes the health chec
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, 'local-server');
   const layout = { root, windows: isWindowsTarget(target) };
-  const files = {
-    bundleArchive: path.join(resources, 'server-ce.zip'),
-    bundleManifest: path.join(resources, 'server-ce-manifest.json'),
-    runtimeArchive: path.join(resources, 'runtime-core.tar.gz'),
-    runtimeManifest: path.join(resources, 'runtime-manifest.json'),
-  };
+  const files = bundleResources(resources);
   t.diagnostic(`resources: ${resources}; target: ${target}; root: ${root}`);
 
   if (process.env.HG_E2E_UNPACK_ONLY === '1') {
     const started = Date.now();
     const release = await installPayloads(
-      { layout, target, sourceArchive: files.bundleArchive, sourceManifest: files.bundleManifest, runtimeArchive: files.runtimeArchive, runtimeManifest: files.runtimeManifest },
+      { layout, target, ...files },
       { spawnManaged: spawnPosixGroup, progress: (p, m) => t.diagnostic(`${p}% ${m} (${Math.round((Date.now() - started) / 1000)} s)`) },
     );
     assert.equal(resolvedActive(layout)?.active.runtime_id, release.active.runtime_id);
@@ -77,22 +66,13 @@ test('packaged payload installs into a temporary root and passes the health chec
   }
 
   const port = await freePort();
-  // The service name is only known after unpacking; the probe reads it lazily.
-  let expected: string | null = null;
-  const { probeHealth } = await import('../../../src/main/local-server/health.ts');
   const manager = managerFromConfig({
-    root, dataRoot: path.join(base, 'data'), ...files, target, layout,
-    port, serverBase: `http://127.0.0.1:${port}`, serviceName: 'unused',
+    root, dataRoot: path.join(base, 'data'), capsRoot: base, resources: files, target, layout,
+    port, serverBase: `http://127.0.0.1:${port}`,
     scriptRunnerPort: await freePort(), mcpPortOffset: 300,
     spawnManaged: spawnPosixGroup,
     findStaleServer: process.platform === 'darwin' ? findStaleServerPs : findStaleServerProc,
     killStaleServer: killStalePosix,
-    probe: () => {
-      const active = resolvedActive(layout);
-      if (!active) return Promise.reject(new Error('not installed'));
-      expected ??= serviceName(active.sourceDir);
-      return probeHealth(`http://127.0.0.1:${port}`, expected);
-    },
   });
   t.after(() => manager.stop());
   const started = Date.now();

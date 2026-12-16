@@ -1,7 +1,9 @@
 // The /__desktop/* sentinels. Each returns false (navigation cancelled). Work that touches windows runs on the next tick so it never
 // re-enters the navigation callback.
 import type { Shell } from '../app/types.ts';
-import { provisionModeOf, type Sentinel } from './policy.ts';
+import { provisionModeFromWire } from '../config/provision-mode.ts';
+import { navigateWindow } from '../windows/navigate.ts';
+import type { Sentinel } from './policy.ts';
 import { uiStrings } from '../strings/ui.ts';
 
 function later(fn: () => void | Promise<void>, shell: Shell, scope: string): void {
@@ -60,7 +62,7 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
     case '/__desktop/activate-local':
       later(() => {
         // Dual is always cloud-primary: never switch the whole session to the local server.
-        if (rt.configStore.load().provisionMode() === 'dual') {
+        if (rt.config.provisionMode() === 'dual') {
           shell.log('config', 'ignoring activate-local in dual mode (cloud primary)');
           return;
         }
@@ -71,15 +73,19 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
     case '/__desktop/provision':
       if (rt.brand.hybridOnly) {
         // Fixed "local + cloud" with the baked-in cloud base; same window goes to setup, no restart.
-        later(() => {
+        later(async () => {
           rt.configStore.provision('dual', rt.localServer.serverBase, rt.brand.defaultServerBase);
-          void shell.windows.get(label)?.loadURL(shell.url('/__desktop/setup'));
+          // rt.config already is this fixed dual config (bootstrap); only the provisioned state changes.
+          rt.provisioned = true;
+          rt.platform.installAppMenu?.(shell);
+          const win = shell.windows.get(label);
+          if (win) await navigateWindow(win, shell.url('/__desktop/setup'), 'replace');
         }, shell, 'config');
         return false;
       }
       later(() => {
         const mode = query.get('mode') ?? '';
-        const provision = provisionModeOf(mode);
+        const provision = provisionModeFromWire(mode);
         if (!provision) {
           shell.log('config', `unknown provision mode: ${mode}`);
           return;

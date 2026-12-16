@@ -12,13 +12,13 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { formatStatus } from '../net/index.ts';
-import { fileSha256, fileSize, type RuntimeDownload, type VerifiedArchive } from '../payload/index.ts';
-import { availableSpace, gb } from '../payload/validation.ts';
+import {
+  availableSpace, fileSha256, fileSize, gb, type RuntimeDownload, SPACE_MARGIN_BYTES, type VerifiedArchive,
+} from '../payload/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 
-const SPACE_MARGIN = 256 * 1024 * 1024;
 const CONNECT_TIMEOUT_MS = 15_000;
 /** Only a stalled transfer fails; an 800 MB runtime may legitimately take long. */
 const READ_TIMEOUT_MS = 60_000;
@@ -41,7 +41,7 @@ async function checkSpace(download: RuntimeDownload): Promise<void> {
   const parent = path.dirname(download.destination);
   await attemptAsync(S.createRuntimeDirFailed, () => mkdir(parent, { recursive: true }));
   const partial = await fileSize(download.destination);
-  const required = Math.max(0, download.archiveSize - partial) + download.unpackedSize + SPACE_MARGIN;
+  const required = Math.max(0, download.archiveSize - partial) + download.unpackedSize + SPACE_MARGIN_BYTES;
   const available = await availableSpace(parent);
   if (available < required) throw new Error(S.downloadSpaceShort(gb(required), gb(available)));
 }

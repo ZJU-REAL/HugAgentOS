@@ -52,30 +52,38 @@ function view(raw: AppConfig): ConfigView {
 }
 
 const brand: Brand = {
-  name: 'HugAgentOS', tagline: '', defaultServerBase: 'https://cloud.example.test', desktopUpdateBase: '',
-  localServiceName: 'local', loginLogoUrl: '/icon.png', websiteUrl: 'https://example.test/', localServerPort: 32101,
+  name: 'HugAgentOS', productName: 'HugAgentOS', tagline: '', defaultServerBase: 'https://cloud.example.test', desktopUpdateBase: '',
+  loginLogoUrl: '/icon.png', websiteUrl: 'https://example.test/', localServerPort: 32101,
   localScriptRunnerPort: 32102, localMcpPortOffset: 100, themeStorageKey: 'jx_theme', hybridOnly: false, appVersion: '1.0.5',
+  appIdentifier: 'com.hugagent.desktop.test', updaterPublicKey: '', protocolScheme: 'hugagent-test', dataDirName: '.hugagent-test',
+  credentialPrefix: 'HugAgentOS-test', keychainService: 'HugAgentOS Desktop test', secretService: 'HugAgentOS-test',
+  packageName: 'hugagent-test', defaultProvisionMode: 'local_only',
 };
 
 function page(file: string, deps: ProxyDeps, spa = false): string {
   const shellCss = readFileSync(path.join(deps.paths.sharedDir, 'pages', 'shell-css.html'), 'utf8');
   const html = readFileSync(path.join(deps.paths.sharedDir, 'pages', file), 'utf8')
     .replaceAll('__SHELL_CSS__', shellCss)
+    .replaceAll('__PRODUCT_NAME__', deps.brand.productName)
+    .replaceAll('__BRAND_NAME__', deps.brand.name)
     .replaceAll('__BRAND_MARK__', '<span class="logo" aria-hidden="true"></span>')
     .replaceAll('__PLATFORM__', deps.platformName);
   return injectChrome(html, deps, spa);
 }
 
 function injectChrome(html: string, deps: ProxyDeps, spa: boolean): string {
-  const block = platformTitlebarBlock(loadChromeAssets(deps.paths.sharedDir), deps.chromeVariant, spa, false);
+  const block = platformTitlebarBlock(loadChromeAssets(deps.paths.sharedDir), deps.chromeVariant, spa, { hybrid: false, localCapable: true, website: true });
   return html.replace(/<body([^>]*)>/i, (m) => `${m}${block}`);
 }
 
-// Current SPAs draw their own title row and mark <html data-desktop-titlebar>.
+// Current SPAs draw their own title row, mark <html data-desktop-titlebar> and declare its drag
+// regions in their own CSS (src/frontend/src/styles/desktop-window.css), as here.
 const SPA = `<!doctype html><html lang="zh-CN" data-desktop-titlebar><head><meta charset="utf-8"><title>HugAgentOS SPA</title>
 <style>body{margin:0;font:14px -apple-system,"Segoe UI",sans-serif;background:#f6f7f9;color:#1f2329}
 .jx-chatTopbar{height:40px;display:flex;align-items:center;gap:8px;padding:0 12px 0 88px;border-bottom:1px solid #e5e6eb;background:#fff}
 .jx-chatTopbar button{height:28px}
+:root[data-desktop-platform]:not(.quickask) .jx-chatTopbar{-webkit-app-region:drag}
+:root[data-desktop-platform]:not(.quickask) .jx-chatTopbar button{-webkit-app-region:no-drag}
 main{padding:24px}</style></head><body>
 <div class="jx-chatTopbar" id="topbar"><strong id="title">新对话</strong><button id="topbar-button" type="button">分享</button></div>
 <main><h1 id="ready">Shell test page</h1><p id="zoom"></p><a id="external" href="https://example.com/">external</a>
@@ -201,7 +209,9 @@ export const fakeModules = {
       isProvisioned: () => existsSync(file),
       load,
       saveServerBase: (base) => { state.record('config.saveServerBase', base); },
+      saveCookieName: (name) => { state.record('config.saveCookieName', name); },
       provision: (mode: ProvisionMode, localBase, cloudBase) => { state.record('config.provision', mode, localBase, cloudBase); },
+      firstRunProvisionMode: () => 'local_only',
       pendingInstallerMode: () => null,
       preselectProvisionMode: () => {},
       clearPendingInstallerMode: () => {},
@@ -217,6 +227,7 @@ export const fakeModules = {
       saveCloseAction: (action: 'minimize' | 'exit' | null) => write({ close_action: action }),
       loadUiZoom: () => read().ui_zoom ?? 1,
       saveUiZoom: (zoom: number) => write({ ui_zoom: zoom }),
+      flush: async () => {},
     } satisfies Prefs;
   },
   createLocalServerManager: () => localServer,

@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { generateKeyPair, parseSecretKey, scryptParams, signFile, writeSignature } from '../../../scripts/minisign.mjs';
-import { UPDATER_PUBLIC_KEY, parsePublicKey, verifyFile } from '../../../src/main/update/minisign.ts';
+import { assertSecretMatchesPublicKey, generateKeyPair, parseSecretKey, scryptParams, signFile, signingKeyFromEnv, writeSignature } from '../../../scripts/minisign.mjs';
+import { resolveBrand } from '../../../src/main/config/brand.ts';
+import { parsePublicKey, verifyFile } from '../../../src/main/update/minisign.ts';
 import { KEY, SIGNATURE } from './fixtures.ts';
 
 const scratch = (t: test.TestContext) => {
@@ -33,8 +36,21 @@ test('a tampered trusted comment, another key or a non-prehashed signature is re
   await assert.rejects(verifyFile(file, edited('RUQf', 'RWQf'), KEY), /unsupported signature algorithm/);
 });
 
-test('the shipped public key is the updater key installed clients trust (id 28228CD179B81766)', () => {
-  assert.equal(parsePublicKey(UPDATER_PUBLIC_KEY).keyId.reverse().toString('hex').toUpperCase(), '28228CD179B81766');
+test('the default brand trusts the updater key installed HugAgentOS clients trust (id 28228CD179B81766)', () => {
+  const saved = process.env.JX_UPDATER_PUBLIC_KEY;
+  delete process.env.JX_UPDATER_PUBLIC_KEY;
+  try {
+    const { updaterPublicKey } = resolveBrand({ appVersion: '1.0.5' });
+    assert.equal(parsePublicKey(updaterPublicKey).keyId.reverse().toString('hex').toUpperCase(), '28228CD179B81766');
+  } finally {
+    if (saved !== undefined) process.env.JX_UPDATER_PUBLIC_KEY = saved;
+  }
+});
+
+test('the build refuses a signing key that is not the brand key', () => {
+  const pair = generateKeyPair();
+  assertSecretMatchesPublicKey(parseSecretKey(pair.secret), pair.publicKey);
+  assert.throws(() => assertSecretMatchesPublicKey(parseSecretKey(pair.secret), generateKeyPair().publicKey), /JX_UPDATER_PUBLIC_KEY/);
 });
 
 test('prehashed signatures from the build signer verify on files and fail after tampering', async (t) => {
@@ -55,7 +71,19 @@ test('password-protected keys decrypt with libsodium scrypt parameters', async (
   assert.throws(() => parseSecretKey(pair.secret, 'wrong'), /wrong HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD/);
   const file = join(scratch(t), 'HugAgentOS.app.tar.gz');
   writeFileSync(file, 'archive');
-  await writeSignature(file, { HUGAGENT_UPDATER_PRIVATE_KEY: pair.secret, HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD: 's3cret' });
+  const key = signingKeyFromEnv({ HUGAGENT_UPDATER_PRIVATE_KEY: pair.secret, HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD: 's3cret' });
+  assert.ok(key);
+  await writeSignature(file, key);
   await verifyFile(file, readFileSync(`${file}.sig`, 'utf8'), pair.publicKey);
-  await assert.rejects(writeSignature(file, {}), /HUGAGENT_UPDATER_PRIVATE_KEY is required/);
+  assert.equal(signingKeyFromEnv({}), null);
+});
+
+test('verification runs in the Electron runtime, whose BoringSSL has no BLAKE2b', async (t) => {
+  // Plain Node (OpenSSL) hides this: 0.5.185 failed every update with "Digest method not supported".
+  const pkg = packageOf(t, 'test');
+  const minisign = join(import.meta.dirname, '../../../src/main/update/minisign.ts');
+  const script = `import(${JSON.stringify(minisign)}).then((m) => m.verifyFile(...process.argv.slice(1))).then(() => console.log('verified'), (e) => { console.log(e.message); process.exitCode = 1; });`;
+  const electron = createRequire(import.meta.url)('electron') as unknown as string;
+  const out = execFileSync(electron, ['-e', script, pkg, SIGNATURE, KEY], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8' });
+  assert.equal(out.trim(), 'verified');
 });

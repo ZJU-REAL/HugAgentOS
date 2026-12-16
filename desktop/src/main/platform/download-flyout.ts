@@ -3,6 +3,7 @@
 import { BrowserWindow, shell, type DownloadItem } from 'electron';
 import path from 'node:path';
 import { langOf, uiStrings } from '../strings/ui.ts';
+import { openUserFile } from './common.ts';
 
 export interface FlyoutEntry {
   id: number;
@@ -88,7 +89,7 @@ export function createDownloadFlyout(getSharedDir: () => string, locale: () => s
     const action = url.pathname.replace(/^\/+/, '') || url.host;
     if (action === 'close') { flyout?.hide(); return; }
     if (!entry) return;
-    if (action === 'open') void shell.openPath(entry.savePath);
+    if (action === 'open') void openUserFile(entry.savePath);
     if (action === 'show') shell.showItemInFolder(entry.savePath);
   }
 

@@ -4,13 +4,12 @@ import { selectPlatform } from '../platform/index.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 import { errorText } from '../util/errors.ts';
 import { bootstrap, prepare, type Prepared } from './bootstrap.ts';
-import { createDeepLinks, deepLinksIn } from './deep-link.ts';
 import type { ShellModules } from './modules.ts';
 import type { Shell } from './types.ts';
 
 export interface StartOptions {
   modules: ShellModules;
-  /** desktop/ (dev) or the packaged app path; dist/preload lives under it. */
+  /** desktop/ (dev) or the packaged app path; build/icons lives under it. */
   appRoot?: string;
   onReady?(shell: Shell): void;
 }
@@ -18,10 +17,9 @@ export interface StartOptions {
 export function start(opts: StartOptions): void {
   const platform = selectPlatform();
   const appRoot = opts.appRoot ?? app.getAppPath();
-  const deepLinks = createDeepLinks();
   let prepared: Prepared | undefined;
   try {
-    prepared = prepare(opts.modules, platform, appRoot, deepLinks);
+    prepared = prepare(opts.modules, platform, appRoot);
   } catch (error) {
     void app.whenReady().then(() => fail(error));
     return;
@@ -33,12 +31,13 @@ export function start(opts: StartOptions): void {
   }
   platform.configureBeforeReady?.(app);
   let shell: Shell | null = null;
-  // A second launch (often from a hugagent:// link) hands its argv to this instance.
+  const { deepLinks } = prepared;
+  // A second launch (often from a brand-scheme link) hands its argv to this instance.
   app.on('second-instance', (_event, argv) => {
-    for (const url of deepLinksIn(argv)) deepLinks.deliver(url);
+    deepLinks.deliverFromArgv(argv);
     shell?.windows.showMain();
   });
-  for (const url of deepLinksIn(process.argv)) deepLinks.deliver(url);
+  deepLinks.deliverFromArgv(process.argv);
   void app.whenReady()
     .then(() => bootstrap(prepared!))
     .then((ready) => {

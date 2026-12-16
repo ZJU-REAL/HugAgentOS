@@ -2,6 +2,7 @@
 // Templates are desktop/shared/pages/*.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { provisionModeWire } from '../config/provision-mode.ts';
 import type { Brand, ProvisionMode } from '../contracts/index.ts';
 import { injectAfterBody } from './chrome.ts';
 
@@ -47,7 +48,8 @@ export function htmlEscape(value: string): string {
 }
 
 export function brandMark(brand: Brand): string {
-  if (brand.name === 'HugAgentOS' && brand.loginLogoUrl === '/icon.png') return DEFAULT_BRAND_MARK;
+  // No logo URL means the built-in mark.
+  if (brand.loginLogoUrl === null) return DEFAULT_BRAND_MARK;
   return `<img class="logo" src="${htmlEscape(brand.loginLogoUrl)}" alt="${htmlEscape(brand.name)}" onerror="this.style.visibility='hidden'" />`;
 }
 
@@ -60,13 +62,14 @@ export function withThemeBoot(html: string, templates: PageTemplates, brand: Bra
   return html.slice(0, at) + boot + html.slice(at);
 }
 
-/** Expand the shared style and brand mark, then add the theme boot script. */
+/** Expand the shared style, brand name and brand mark, then add the theme boot script. */
 export function shellPage(html: string, templates: PageTemplates, brand: Brand): string {
-  return withThemeBoot(
-    html.replaceAll('__SHELL_CSS__', templates.shellCss).replaceAll('__BRAND_MARK__', brandMark(brand)),
-    templates,
-    brand,
-  );
+  const expanded = html
+    .replaceAll('__PRODUCT_NAME__', htmlEscape(brand.productName))
+    .replaceAll('__BRAND_NAME__', htmlEscape(brand.name))
+    .replaceAll('__SHELL_CSS__', templates.shellCss)
+    .replaceAll('__BRAND_MARK__', brandMark(brand));
+  return withThemeBoot(expanded, templates, brand);
 }
 
 export interface PageContext {
@@ -79,6 +82,7 @@ export interface PageContext {
   activeLocal: boolean;
   provisionMode: ProvisionMode;
   initModePrefill: ProvisionMode;
+  /** ConfigView.cloudBase(): the remembered cloud base, else the remote base, else the brand default. */
   cloudServerBase: string;
   /** This package can install the local server. */
   localSupported: boolean;
@@ -91,19 +95,16 @@ function framed(html: string, ctx: PageContext): string {
 }
 
 export function loginPage(ctx: PageContext): string {
-  return framed(ctx.templates.login.replaceAll('HugAgentOS', ctx.brand.name), ctx);
+  return framed(ctx.templates.login, ctx);
 }
 
 /** The close-confirm window has native chrome: no titlebar block. */
 export function closeConfirmPage(ctx: PageContext): string {
-  return shellPage(ctx.templates.closeConfirm.replaceAll('HugAgentOS', ctx.brand.name), ctx.templates, ctx.brand);
+  return shellPage(ctx.templates.closeConfirm, ctx.templates, ctx.brand);
 }
 
 export function serverConfigPage(ctx: PageContext): string {
-  const html = ctx.templates.serverConfig
-    .replaceAll('__CURRENT_BASE__', htmlEscape(ctx.serverBase))
-    .replaceAll('HugAgentOS', ctx.brand.name);
-  return framed(html, ctx);
+  return framed(ctx.templates.serverConfig.replaceAll('__CURRENT_BASE__', htmlEscape(ctx.serverBase)), ctx);
 }
 
 export function setupPage(ctx: PageContext): string {
@@ -113,34 +114,26 @@ export function setupPage(ctx: PageContext): string {
     .replaceAll('__HYBRID_DUAL__', bool(ctx.provisionMode === 'dual'))
     .replaceAll('__HYBRID_ONLY__', bool(ctx.brand.hybridOnly))
     .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
-    .replaceAll('__PLATFORM__', ctx.platformName)
-    .replaceAll('HugAgentOS', ctx.brand.name);
+    .replaceAll('__PLATFORM__', ctx.platformName);
   return framed(html, ctx);
 }
 
-const MODE_VALUE: Record<ProvisionMode, string> = { local_only: 'local', cloud_only: 'cloud', dual: 'dual' };
-
 export function initPage(ctx: PageContext): string {
   if (ctx.brand.hybridOnly) return fixedInitPage(ctx);
-  // Prefer the remembered cloud base, else a non-local current base, else nothing.
-  let cloudPrefill = '';
-  if (ctx.cloudServerBase.trim() !== '') cloudPrefill = ctx.cloudServerBase;
-  else if (!ctx.serverBase.includes('127.0.0.1')) cloudPrefill = ctx.serverBase;
   const html = ctx.templates.init
-    .replaceAll('__CURRENT_MODE__', MODE_VALUE[ctx.initModePrefill])
-    .replaceAll('__CLOUD_BASE__', htmlEscape(cloudPrefill.trim()))
+    .replaceAll('__CURRENT_MODE__', provisionModeWire(ctx.initModePrefill))
+    .replaceAll('__CLOUD_BASE__', htmlEscape(ctx.cloudServerBase))
     .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
-    .replaceAll('__PLATFORM__', ctx.platformName)
-    .replaceAll('HugAgentOS', ctx.brand.name);
+    .replaceAll('__PLATFORM__', ctx.platformName);
   return framed(html, ctx);
 }
 
 export function fixedInitPage(ctx: PageContext): string {
   const html = ctx.templates.initFixed
     .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
+    .replaceAll('__HAS_WEBSITE__', bool(ctx.brand.websiteUrl !== ''))
     .replaceAll('__PLATFORM__', ctx.platformName)
-    .replaceAll('__TAGLINE__', ctx.brand.tagline)
-    .replaceAll('HugAgentOS', ctx.brand.name);
+    .replaceAll('__TAGLINE__', ctx.brand.tagline);
   return framed(html, ctx);
 }
 

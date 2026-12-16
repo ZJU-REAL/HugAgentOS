@@ -27,11 +27,11 @@ export const SHARED_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 
 export const BRAND: Brand = {
   name: 'HugAgentOS',
+  productName: 'HugAgentOS',
   tagline: 'HugAgentOS AI 智能助手',
   defaultServerBase: '',
   desktopUpdateBase: '',
-  localServiceName: 'HugAgentOS',
-  loginLogoUrl: '/icon.png',
+  loginLogoUrl: null,
   websiteUrl: '',
   localServerPort: 32101,
   localScriptRunnerPort: 8900,
@@ -39,6 +39,15 @@ export const BRAND: Brand = {
   themeStorageKey: 'hugagent_theme_mode',
   hybridOnly: false,
   appVersion: '1.0.5',
+  appIdentifier: 'com.hugagent.desktop',
+  updaterPublicKey: '',
+  protocolScheme: 'hugagent',
+  dataDirName: '.hugagent',
+  credentialPrefix: 'HugAgentOS',
+  keychainService: 'HugAgentOS Desktop',
+  secretService: 'HugAgentOS',
+  packageName: 'hugagent',
+  defaultProvisionMode: 'local_only',
 };
 
 export class FakeSession implements SessionState {
@@ -216,6 +225,7 @@ export async function startHarness(options: HarnessOptions = {}, tuning: Partial
   const client = createHttpClient();
   const deps: ProxyDeps = {
     brand: BRAND,
+    provisioned: true,
     paths: {
       configDir: webDir, localDataDir: webDir, cacheDir: webDir, localServerRoot: webDir, localServerDataDir: webDir,
       capsRoot: webDir, resourceDir: webDir, webDir, sharedDir: SHARED_DIR, homeDir: webDir, electronUserData: webDir,

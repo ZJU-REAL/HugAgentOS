@@ -94,6 +94,8 @@ interface MyProfile extends AuthUser {
   user_center_id?: string;
   phone?: string | null;
   auth_source?: 'local' | 'external';
+  /** The account signs in with a password of its own (OA/SSO-provisioned accounts do not). */
+  can_change_password?: boolean;
 }
 
 export async function getMyProfile(): Promise<MyProfile> {

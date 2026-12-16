@@ -1,14 +1,17 @@
 // Update check: the manifest request (30 s budget) and the private, verified copy of the package
 // that is handed to the platform installer.
-import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BundleKind, PayloadTarget } from '../contracts/index.ts';
 import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
 import { parseManifest, updateEndpoint, type UpdateOffer } from './manifest.ts';
-import { MAX_BYTES, verifyFile } from './minisign.ts';
-import type { FetchFn } from './staging.ts';
+import { MAX_BYTES, packageHash, verifyDigest } from './minisign.ts';
+import { USER_AGENT, type FetchFn } from './staging.ts';
 
 const MANIFEST_TIMEOUT_MS = 30_000;
 
@@ -29,13 +32,13 @@ export async function findUpdate(options: FindUpdateOptions): Promise<UpdateOffe
   }
   try {
     const response = await (options.fetch ?? fetch)(url, {
-      headers: { accept: 'application/json', 'user-agent': 'hugagent-desktop-updater' },
+      headers: { accept: 'application/json', 'user-agent': USER_AGENT },
       signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
     });
     if (response.status === 204) return null;
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('Could not fetch a valid release JSON from the remote');
+      throw new Error(`HTTP ${response.status}`);
     }
     return parseManifest(await response.json(), options.target, options.currentVersion);
   } catch (error) {
@@ -63,14 +66,22 @@ export async function privateVerifiedCopy(
   if ((await stat(staged)).size > MAX_BYTES) await reject(t.tooLarge);
   const dir = await mkdtemp(join(tempDir, `${appName}-${offer.version}-updater-`));
   const copy = join(dir, `${appName}-${offer.version}${EXTENSIONS[kind]}`);
+  // One read: the bytes written to the private copy are the bytes hashed, and only that copy is installed.
+  const hash = packageHash();
+  const hashing = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
   try {
-    await copyFile(staged, copy);
+    await pipeline(createReadStream(staged), hashing, createWriteStream(copy, { flags: 'wx' }));
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
   try {
-    await verifyFile(copy, offer.signature, publicKey);
+    verifyDigest(hash.digest(), offer.signature, publicKey);
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     return reject(t.signatureFailed(errorText(error)));

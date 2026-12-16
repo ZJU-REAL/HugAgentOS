@@ -36,18 +36,18 @@ mod exports {
     }
 
     #[napi(js_name = "credentialRead")]
-    pub fn credential_read(key: String) -> Result<Option<String>> {
-        crate::credential::read(&key).map_err(js)
+    pub fn credential_read(service: String, key: String) -> Result<Option<String>> {
+        crate::credential::read(&service, &key).map_err(js)
     }
 
     #[napi(js_name = "credentialWrite")]
-    pub fn credential_write(key: String, secret: String) -> Result<()> {
-        crate::credential::write(&key, &secret).map_err(js)
+    pub fn credential_write(service: String, key: String, secret: String) -> Result<()> {
+        crate::credential::write(&service, &key, &secret).map_err(js)
     }
 
     #[napi(js_name = "credentialDelete")]
-    pub fn credential_delete(key: String) -> Result<()> {
-        crate::credential::delete(&key).map_err(js)
+    pub fn credential_delete(service: String, key: String) -> Result<()> {
+        crate::credential::delete(&service, &key).map_err(js)
     }
 
     #[napi(js_name = "findProcessesByExecutable")]

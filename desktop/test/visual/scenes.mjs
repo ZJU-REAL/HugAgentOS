@@ -10,7 +10,7 @@ const SETUP_LOGS = [
 ];
 
 /**
- * status: what /__desktop/login/status, /__desktop/setup/status and the SSE events stream return.
+ * status: what /__desktop/login/status, /__desktop/setup/status and the events socket return.
  * script: evaluated after load (and after `settleMs`); used to drive update-progress the way the update service does.
  */
 export const SCENES = [

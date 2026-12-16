@@ -4,9 +4,10 @@
 import http from 'node:http';
 import https from 'node:https';
 import type { Duplex } from 'node:stream';
-import { BRIDGE_SECRET_HEADER, BRIDGE_USER_HEADER, type ProxyContext } from './context.ts';
-import { isSameOrigin, queryTargetsLocal } from './origin.ts';
-import { FrameMeter, acceptKey, acceptUpgrade, rejectUpgrade } from './ws.ts';
+import type { ProxyContext } from './context.ts';
+import { isSameOrigin } from './origin.ts';
+import { routesToLocal, upstreamFor, type Upstream } from './transport.ts';
+import { FrameMeter, acceptKey, acceptUpgrade, rejectUpgrade } from '../util/ws.ts';
 
 export const RESOURCE_STREAM = /^\/api\/v1\/plugin-resources\/[^/]+\/stream$/;
 export const MAX_CLIENT_MESSAGE = 24 * 1024 * 1024;
@@ -19,17 +20,17 @@ export function resourceUpgrade(ctx: ProxyContext, req: http.IncomingMessage, so
   const { session } = ctx.deps;
   const expected = session.epoch.current();
   const snapshot = session.snapshot();
-  const local = ctx.hybridLocal && queryTargetsLocal(url.search.slice(1));
+  const local = routesToLocal(ctx, req, url);
   if (local && !snapshot.bridge.identity_ready) {
     return rejectUpgrade(socket, 503, 'Service Unavailable', 'Local identity is not ready');
   }
-  const base = local ? ctx.localBase : ctx.serverBase;
-  let target: URL;
+  let upstream: Upstream;
   try {
-    target = new URL(`${base}${url.pathname}${url.search}`);
+    upstream = upstreamFor(ctx, snapshot, url, local);
   } catch {
     return rejectUpgrade(socket, 502, 'Bad Gateway', 'Invalid upstream');
   }
+  const { target } = upstream;
   const headers: Record<string, string> = {
     connection: 'Upgrade',
     upgrade: 'websocket',
@@ -38,23 +39,14 @@ export function resourceUpgrade(ctx: ProxyContext, req: http.IncomingMessage, so
   };
   const origin = req.headers.origin;
   if (typeof origin === 'string') headers.origin = origin;
-  if (local) {
-    headers[BRIDGE_SECRET_HEADER] = ctx.bridgeSecret;
-    if (snapshot.bridgeUser !== null) headers[BRIDGE_USER_HEADER] = snapshot.bridgeUser;
-  } else if (snapshot.token !== null) {
-    headers.cookie = `${ctx.cookieName}=${snapshot.token}`;
-  }
+  for (const [name, value] of upstream.auth) headers[name] = value;
   for (const value of Object.values(headers)) {
     if (/[\r\n]/.test(value)) return rejectUpgrade(socket, 502, 'Bad Gateway');
   }
 
+  // The shared agents carry the TLS policy and the connect timeout; an upgraded socket leaves its agent.
   const transport = target.protocol === 'https:' ? https : http;
-  const upstreamRequest = transport.request(target, {
-    method: 'GET',
-    headers,
-    agent: false,
-    rejectUnauthorized: !ctx.insecureTls,
-  } as http.RequestOptions);
+  const upstreamRequest = transport.request(target, { method: 'GET', headers, agent: ctx.agentFor(target) });
   let settled = false;
   const fail = (): void => {
     if (settled) return;

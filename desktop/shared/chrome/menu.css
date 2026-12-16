@@ -1,5 +1,7 @@
 
-#hugagent-titlebar{position:fixed;inset:0 0 auto 0;height:var(--hugagent-desktop-titlebar-height,32px);z-index:2147483647;display:flex;align-items:center;padding-left:6px;background-color:var(--module-rail-bg,var(--color-bg-layout));background-image:var(--module-rail-gradient,none);background-size:100vw 100vh;background-attachment:fixed;border:0;box-shadow:none;font-family:var(--font-family,-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--color-text);-webkit-user-select:none;user-select:none}
+#hugagent-titlebar{position:fixed;inset:0 0 auto 0;height:var(--hugagent-desktop-titlebar-height,32px);z-index:2147483647;display:flex;align-items:center;padding-left:6px;background-color:var(--module-rail-bg,var(--color-bg-layout));background-image:var(--module-rail-gradient,none);background-size:100vw 100vh;background-attachment:fixed;border:0;box-shadow:none;font-family:var(--font-family,-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif);color:var(--color-text);-webkit-user-select:none;user-select:none;-webkit-app-region:drag}
+/* 整条标题栏可拖动窗口；里面的菜单、按钮和展开的下拉（它盖在应用上面）不拖，否则点不到。 */
+#hugagent-titlebar :is(button,a,input,textarea,select,label,[role=button],[role=tab],[role=menuitem],[contenteditable],.tb-drop),#hugagent-titlebar .tb-drop *{-webkit-app-region:no-drag}
 #hugagent-titlebar *{box-sizing:border-box}
 #hugagent-titlebar .tb-menu{display:flex;align-items:center;gap:2px;height:100%;flex:none}
 #hugagent-titlebar .tb-menuGroup{position:relative;height:100%;display:flex;align-items:center}

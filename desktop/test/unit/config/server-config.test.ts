@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { createConfigStore } from '../../../src/main/config/index.ts';
 
-const brand = { defaultServerBase: 'http://localhost:3000', desktopUpdateBase: '', localServerPort: 32101 };
+const brand = { defaultServerBase: 'http://localhost:3000', desktopUpdateBase: '', localServerPort: 32101, defaultProvisionMode: 'local_only' as const };
 const env: NodeJS.ProcessEnv = {};
 
 function store(name: string) {
@@ -19,6 +19,16 @@ test('legacy config defaults to remote mode', () => {
   fs.writeFileSync(path.join(configDir, 'server.json'), '{"server_base":"https://example.test","cookie_name":"jx_session"}');
   const cfg = s.load();
   assert.equal(cfg.raw.deployment_mode, 'remote');
+  assert.equal(cfg.raw.server_base, 'https://example.test');
+});
+
+test('the cookie name starts unknown and keeps what the server delivered', () => {
+  const { store: s } = store('cookie');
+  assert.equal(s.load().raw.cookie_name, '');
+  s.provision('cloud_only', '', 'https://example.test');
+  s.saveCookieName('ic_session');
+  const cfg = s.load();
+  assert.equal(cfg.raw.cookie_name, 'ic_session');
   assert.equal(cfg.raw.server_base, 'https://example.test');
 });
 
@@ -195,8 +205,21 @@ test('server.json field order and indentation', () => {
   "provision_mode": "dual",
   "cloud_server_base": "https://team.example.test",
   "server_base": "https://team.example.test",
-  "cookie_name": "jx_session",
+  "cookie_name": "",
   "insecure_tls": false
 }`,
   );
+});
+
+test('first-run preselection: brand default, then what server.json says', () => {
+  const { configDir, store: s } = store('first-run');
+  assert.equal(s.firstRunProvisionMode(true), 'local_only');
+  // The local server is unavailable on this platform: a mode that needs it is not offered.
+  assert.equal(s.firstRunProvisionMode(false), 'cloud_only');
+  const dual = createConfigStore({ configDir }, { ...brand, defaultProvisionMode: 'dual' }, env);
+  assert.equal(dual.firstRunProvisionMode(true), 'dual');
+  assert.equal(dual.firstRunProvisionMode(false), 'cloud_only');
+  s.preselectProvisionMode('cloud_only');
+  assert.equal(s.firstRunProvisionMode(true), 'cloud_only');
+  assert.equal(dual.firstRunProvisionMode(true), 'cloud_only');
 });

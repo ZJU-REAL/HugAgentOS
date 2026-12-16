@@ -1,8 +1,9 @@
 // Shared adapter pieces. No process.platform reads here: callers pass what differs.
-import { app, nativeImage, type NativeImage } from 'electron';
+import { app, nativeImage, shell, type NativeImage } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { CredentialStore, NativeModule } from '../contracts/index.ts';
+import { opensAsProgram } from '../navigation/policy.ts';
 
 export function firstExisting(dirs: string[], names: string[]): string | null {
   for (const dir of dirs) for (const name of names) {
@@ -27,17 +28,29 @@ export function uniqueDownloadPath(dir: string, fileName: string): string {
   return candidate;
 }
 
+/**
+ * Open a file the user chose (download, chat attachment): a program is only shown in the file
+ * manager, never started. Every "open file" goes through here.
+ */
+export async function openUserFile(file: string): Promise<void> {
+  if (opensAsProgram(file)) shell.showItemInFolder(file);
+  else await shell.openPath(file);
+}
+
 export function downloadsDir(): string {
   const dir = app.getPath('downloads');
   mkdirSync(dir, { recursive: true });
   return dir;
 }
 
-/** The native module's credential functions; `native` loads it on first use, after attach(). */
-export function nativeCredentialStore(native: () => NativeModule): CredentialStore {
+/**
+ * The native module's credential functions under `service` (the macOS Keychain service; Windows
+ * ignores it). Both are read on first use, after attach().
+ */
+export function nativeCredentialStore(native: () => NativeModule, service: string): CredentialStore {
   return {
-    read: (key) => native().credentialRead(key),
-    write: (key, token) => native().credentialWrite(key, token),
-    delete: (key) => native().credentialDelete(key),
+    read: (key) => native().credentialRead(service, key),
+    write: (key, token) => native().credentialWrite(service, key, token),
+    delete: (key) => native().credentialDelete(service, key),
   };
 }

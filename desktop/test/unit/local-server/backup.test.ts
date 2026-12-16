@@ -17,7 +17,7 @@ test('upgrade backup restores databases and removes new wal files', async (t) =>
   const base = tempDir(t, 'data-backup');
   const data = path.join(base, 'data');
   write(data, 'data.db', 'before');
-  write(data, 'config.env', 'old=true');
+  write(data, 'milvus.db', 'vectors before');
   write(data, 'storage/applications.sqlite', 'application before');
   write(data, 'storage/applications.sqlite-wal', 'original wal');
   const backup = await backupLocalData(data, path.join(base, 'installed', 'backups'));
@@ -31,7 +31,7 @@ test('upgrade backup restores databases and removes new wal files', async (t) =>
   assert.equal(read(data, 'storage/applications.sqlite-wal').toString(), 'original wal');
   assert.equal(existsSync(path.join(data, 'storage/applications.sqlite-shm')), false);
   assert.equal(read(data, 'data.db').toString(), 'before');
-  assert.equal(read(data, 'config.env').toString(), 'old=true');
+  assert.equal(read(data, 'milvus.db').toString(), 'vectors before');
   assert.equal(existsSync(path.join(data, 'data.db-wal')), false);
 });
 

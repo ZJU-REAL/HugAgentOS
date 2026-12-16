@@ -44,7 +44,7 @@ test('the index carries the desktop shape, the electron platform key and the SPA
   assert.match(key, /^[0-9a-f]{64}$/);
   const boot = bootScript({ provisionMode: 'cloud_only', activeLocal: false, serverBase: 'http://127.0.0.1:9', localBase: 'http://127.0.0.1:9', workbenchKey: key });
   assert.ok(body.includes(boot));
-  assert.ok(boot.includes('"events_socket":true'));
+  assert.ok(!boot.includes('events_socket'), 'the SPA always follows the events socket');
   assert.ok(boot.includes(`window.__HG_PLATFORM__={"key":"${key}","platform":"electron"}`));
   assert.ok(body.includes('hugagent-mac-titlebar'));
   assert.ok(body.includes(':root{--hugagent-desktop-titlebar-height:28px}'));
@@ -56,7 +56,7 @@ test('boot JSON keys are sorted and "<" is escaped', () => {
   const boot = bootScript({ provisionMode: 'dual', activeLocal: true, serverBase: 'https://x/</script>', localBase: 'http://l', workbenchKey: 'k' });
   assert.equal(
     boot,
-    '<script>window.__HG_DESKTOP__={"active_local":true,"events_socket":true,"local_base":"http://l","provision_mode":"dual","server_base":"https://x/\\u003c/script>"};' +
+    '<script>window.__HG_DESKTOP__={"active_local":true,"local_base":"http://l","provision_mode":"dual","server_base":"https://x/\\u003c/script>"};' +
       'if(window.top===window.self)window.__HG_PLATFORM__={"key":"k","platform":"electron"};</script>',
   );
 });

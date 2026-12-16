@@ -10,6 +10,11 @@ export function isShellOrigin(url: URL, port: number): boolean {
     && url.password === '';
 }
 
+/** The session is already over on the way to the login card: nothing left to save, so no unsaved-edits question. */
+export function leavesWithoutAsking(url: string): boolean {
+  return parseUrl(url)?.pathname === '/__desktop/login';
+}
+
 export function parseUrl(raw: string): URL | null {
   try { return new URL(raw); } catch { return null; }
 }
@@ -87,14 +92,6 @@ export function decideCloseConfirmNavigation(raw: string, port: number): CloseCo
 export function isUpdateProgressUrl(raw: string, port: number): boolean {
   const url = parseUrl(raw);
   return !!url && isShellOrigin(url, port) && url.pathname === '/__desktop/update-progress';
-}
-
-/** `/__desktop/provision` mode query → provision mode. */
-export function provisionModeOf(mode: string): 'local_only' | 'cloud_only' | 'dual' | null {
-  if (mode === 'local') return 'local_only';
-  if (mode === 'cloud') return 'cloud_only';
-  if (mode === 'dual') return 'dual';
-  return null;
 }
 
 /**

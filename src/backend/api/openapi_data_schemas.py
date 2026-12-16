@@ -333,6 +333,7 @@ DATA_COMPONENTS: Dict[str, Dict[str, Any]] = {
             "phone": {"type": "string"},
             "department": {"type": "string"},
             "auth_source": {"type": "string", "enum": ["local", "external"]},
+            "can_change_password": {"type": "boolean"},
             "created_at": {"type": "string", "format": "date-time"},
             "must_change_password": {"type": "boolean"},
             "onboarding_required": {"type": "boolean"},

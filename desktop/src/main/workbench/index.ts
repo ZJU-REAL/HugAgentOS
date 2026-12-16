@@ -3,7 +3,8 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { ShellHost } from '../contracts/index.ts';
-import { sendJson, sendText } from '../proxy/context.ts';
+import { WORKBENCH_KEY_HEADER, sendJson } from '../proxy/context.ts';
+import { ownOrigin } from '../proxy/origin.ts';
 import { proxyStrings } from '../strings/proxy.ts';
 import { MAX_BYTES, WorkbenchError, randomKey, readSnapshot, writeAtomically } from './files.ts';
 
@@ -42,8 +43,6 @@ interface Grant {
   epoch: number;
   created: number;
   bytes: Buffer;
-  /** `bytes` as base64, encoded on the first readFile. */
-  base64?: string;
 }
 
 export interface WorkbenchPlatform {
@@ -56,9 +55,9 @@ export interface WorkbenchPlatform {
 /** Exact Origin of this listener, same-origin fetch, the bootstrap key and a JSON body. */
 export function permitted(headers: IncomingHttpHeaders, port: number, key: string): boolean {
   return (
-    headers.origin === `http://127.0.0.1:${port}` &&
+    headers.origin === ownOrigin(port) &&
     headers['sec-fetch-site'] === 'same-origin' &&
-    headers['x-workbench-native'] === key &&
+    headers[WORKBENCH_KEY_HEADER] === key &&
     headers['content-type'] === 'application/json'
   );
 }
@@ -159,8 +158,8 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
       const grant = grants.get(input.handle);
       if (!grant) throw new WorkbenchError('permission_denied');
       check();
-      grant.base64 ??= grant.bytes.toString('base64');
-      return { content: grant.base64 };
+      // Encoded per read (a picked file is read once): the grant keeps only the bytes.
+      return { content: grant.bytes.toString('base64') };
     }
     if (busy) throw new WorkbenchError('concurrency_limit');
     busy = true;
@@ -247,25 +246,22 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
       req.resume();
       return sendJson(res, 403, { code: 'permission_denied' });
     }
+    // Failures answer `{code}` like the operations: the SPA reads nothing else.
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req as AsyncIterable<Buffer>) {
       size += chunk.length;
-      if (size > BODY_LIMIT) {
-        return sendText(res, 413, 'Failed to buffer the request body: length limit exceeded');
-      }
+      if (size > BODY_LIMIT) return sendJson(res, 413, { code: 'file_too_large' }, NO_STORE);
       chunks.push(chunk);
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
-      return sendText(res, 400, 'Failed to parse the request body as JSON');
+      return sendJson(res, 400, { code: 'invalid_params' }, NO_STORE);
     }
     const input = parseInput(parsed);
-    if (!input) {
-      return sendText(res, 422, 'Failed to deserialize the JSON body into the target type');
-    }
+    if (!input) return sendJson(res, 422, { code: 'invalid_params' }, NO_STORE);
     const epoch = deps.epoch();
     try {
       const value = await operate(epoch, input);

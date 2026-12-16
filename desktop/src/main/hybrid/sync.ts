@@ -1,16 +1,16 @@
 // One capability issue → model fetch → bridge push → model import round.
-import { formatStatus, type HttpClient } from '../net/index.ts';
+import { cloudSend, phrasedErrors, type HttpClient } from '../net/index.ts';
 import type { DesktopSessionState } from '../session/index.ts';
 import { sessionStrings } from '../strings/session.ts';
-import { errorText } from '../util/errors.ts';
-import { trimTrailingSlashes } from '../util/url.ts';
 import { issueCapabilityOnce } from './identity.ts';
 import { fetchModelPayload, importModelsOnce } from './models.ts';
 
 /** Immutable connection settings and one session owner travel together. */
 export interface BridgeContext {
   http: HttpClient;
+  /** server_base without trailing slashes. */
   cloudBase: string;
+  /** Read per request: a login may replace it with the server's name. */
   cookieName: string;
   session: DesktopSessionState;
   bridgeSecret: string;
@@ -26,23 +26,16 @@ export async function pushCapabilityOnce(
   capabilityToken: string,
   expiresIn: number,
 ): Promise<string> {
-  let response;
-  try {
-    response = await ctx.http.request(`${ctx.localBase}/api/v1/desktop/capability/cloud-bridge`, {
+  await cloudSend(
+    ctx.http,
+    `${ctx.localBase}/api/v1/desktop/capability/cloud-bridge`,
+    {
       method: 'POST',
       headers: { authorization: `Bearer ${ctx.bridgeSecret}` },
-      json: {
-        cloud_base: trimTrailingSlashes(ctx.cloudBase),
-        token: capabilityToken,
-        expires_in: expiresIn,
-        device_id: ctx.deviceId,
-      },
-      timeoutMs: 15_000,
-    });
-  } catch (error) {
-    throw new Error(sessionStrings.hybridPushFailed(errorText(error)));
-  }
-  if (!response.ok) throw new Error(sessionStrings.hybridPushHttp(formatStatus(response.status)));
+      json: { cloud_base: ctx.cloudBase, token: capabilityToken, expires_in: expiresIn, device_id: ctx.deviceId },
+    },
+    phrasedErrors(sessionStrings.hybridPushFailed, sessionStrings.hybridPushHttp),
+  );
   return `expires_in=${expiresIn}s`;
 }
 

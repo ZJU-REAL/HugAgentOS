@@ -1,10 +1,10 @@
 // Session flows: logout, startup probe, LocalOnly session restore, deep links and device-login
 // cancellation. Navigation goes through ShellHost.navigateMain.
-import type { AppPaths, Brand, ConfigStore, ConfigView, LocalServerManager, ShellHost, TokenStore } from '../contracts/index.ts';
-import { CLOUD_REQUEST_TIMEOUT_MS, cloudReachable, createHttpClient, retryTransient, type HttpClient, type RetryOptions } from '../net/index.ts';
+import type { ConfigView, LocalServerManager, ShellHost, TokenStore } from '../contracts/index.ts';
+import { CLOUD_REQUEST_TIMEOUT_MS, cloudReachable, retryTransient, type HttpClient, type RetryOptions } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
-import { trimTrailingSlashes } from '../util/url.ts';
+import { sessionCookie } from './cookie.ts';
 import { action, type DeviceLoginController } from './device-login.ts';
 import { startDeviceLogin } from './login-flow.ts';
 import type { DesktopSessionState } from './state.ts';
@@ -20,8 +20,10 @@ export interface SessionHybridHooks {
 export type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
 
 export interface SessionFlowDeps {
-  /** Source of server_base and cookie_name. */
-  config: Pick<ConfigView, 'raw'>;
+  /** Source of server_base and cookie_name; login updates raw.cookie_name in place. */
+  config: Pick<ConfigView, 'raw' | 'serverBaseTrimmed'>;
+  /** Persists the cookie name the server delivered with a login. */
+  saveCookieName(name: string): void;
   session: DesktopSessionState;
   tokens: TokenStore;
   deviceLogin: DeviceLoginController;
@@ -31,6 +33,8 @@ export interface SessionFlowDeps {
   shell: SessionShell;
   /** Proxy URLs, known only after startProxy: http://127.0.0.1:<port>/, /__desktop/login?waiting=1, /__desktop/login. */
   urls: { home: string; waiting: string; loginIdle: string };
+  /** This client's URL scheme (brand.protocolScheme); the browser approval page links back to `<scheme>://auth/focus`. */
+  scheme: string;
   http: HttpClient;
   /** Test hooks. */
   retry?: RetryOptions;
@@ -55,8 +59,8 @@ export interface SessionFlows {
 
 /** What startDeviceLogin (login-flow.ts) works with. */
 export interface FlowContext extends SessionFlowDeps {
+  /** server_base without trailing slashes. */
   serverBase: string;
-  cookieName: string;
   resetLoginState(expected: number): Promise<boolean>;
 }
 
@@ -75,7 +79,7 @@ function nextLocalChange(deps: SessionFlowDeps): Promise<void> {
 
 export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
   const { session, deviceLogin: login, http, urls } = deps;
-  const { server_base: serverBase, cookie_name: cookieName } = deps.config.raw;
+  const serverBase = deps.config.serverBaseTrimmed();
   const setupUrl = new URL('/__desktop/setup', urls.home).toString();
   const notifyChanged = () => {
     deps.localServer.notifyChanged();
@@ -104,9 +108,9 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
     notifyChanged();
     if (oldToken === null) return;
     try {
-      const response = await http.request(`${trimTrailingSlashes(serverBase)}/api/v1/auth/logout`, {
+      const response = await http.request(`${serverBase}/api/v1/auth/logout`, {
         method: 'POST',
-        headers: { cookie: `${cookieName}=${oldToken}` },
+        headers: { cookie: sessionCookie(deps.config.raw.cookie_name, oldToken) },
         timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
       });
       if (!response.ok) console.error(sessionStrings.cloudLogoutHttp(response.status));
@@ -140,7 +144,7 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
   async function verifySavedSession(epoch: number, token: string): Promise<SessionVerdict | undefined> {
     return retryTransient(
       () => session.epoch.matches(epoch),
-      () => checkSession(http, serverBase, cookieName, token),
+      () => checkSession(http, serverBase, deps.config.raw.cookie_name, token),
       deps.retry,
     );
   }
@@ -154,7 +158,7 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
     if (session.epoch.matches(expected)) navigate(urls.loginIdle);
   }
 
-  const context: FlowContext = { ...deps, serverBase, cookieName, resetLoginState };
+  const context: FlowContext = { ...deps, serverBase, resetLoginState };
   return {
     async logout() {
       cancelAttempt();
@@ -207,14 +211,15 @@ export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
     },
 
     handleDeepLink(raw) {
-      // External protocols only focus the window; credentials arrive over the bound request.
+      // Only `<brand scheme>://auth/focus` arrives here (app/deep-link.ts filters the scheme).
+      // It only focuses the window; credentials arrive over the bound request.
       let url: URL;
       try {
         url = new URL(raw);
       } catch {
         return;
       }
-      if (url.protocol === 'hugagent:' && url.hostname === 'auth' && url.pathname === '/focus') deps.shell.showMain();
+      if (url.hostname === 'auth' && url.pathname === '/focus') deps.shell.showMain();
     },
 
     startDeviceLogin() {

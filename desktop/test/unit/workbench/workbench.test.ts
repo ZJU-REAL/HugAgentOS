@@ -154,6 +154,11 @@ test('snapshots refuse links, directories and files over 8 MiB', async () => {
   symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
   writeFileSync(path.join(dir, 'big'), Buffer.alloc(MAX_BYTES + 1));
   assert.deepEqual(await readSnapshot(path.join(dir, 'real')), Buffer.from('x'));
+  // Reads are sized from the stat: an empty file and one at the limit come back whole.
+  writeFileSync(path.join(dir, 'empty'), '');
+  writeFileSync(path.join(dir, 'limit'), Buffer.alloc(MAX_BYTES, 7));
+  assert.equal((await readSnapshot(path.join(dir, 'empty'))).length, 0);
+  assert.deepEqual(await readSnapshot(path.join(dir, 'limit')), Buffer.alloc(MAX_BYTES, 7));
   await assert.rejects(readSnapshot(path.join(dir, 'link')), { code: 'permission_denied' });
   await assert.rejects(readSnapshot(dir), { code: 'permission_denied' });
   await assert.rejects(readSnapshot(path.join(dir, 'big')), { code: 'file_too_large' });
@@ -205,9 +210,16 @@ test('the HTTP route: gate, body parsing, codes and no-store', async () => {
     assert.equal(denied.status, 403);
     assert.deepEqual(JSON.parse(denied.body.toString()), { code: 'permission_denied' });
     assert.equal(denied.headers['cache-control'], undefined);
-    assert.equal((await request(url, { method: 'POST', headers: good, body: '{' })).status, 400);
-    assert.equal((await request(url, { method: 'POST', headers: good, body: '{"op":"x","y":1}' })).status, 422);
-    assert.equal((await request(url, { method: 'POST', headers: good, body: Buffer.alloc(12 * 1024 * 1024 + 1, 32) })).status, 413);
+    // Body failures carry a code the SPA can read, like the operations.
+    for (const [body, status, code] of [
+      ['{', 400, 'invalid_params'],
+      ['{"op":"x","y":1}', 422, 'invalid_params'],
+      [Buffer.alloc(12 * 1024 * 1024 + 1, 32), 413, 'file_too_large'],
+    ] as const) {
+      const response = await request(url, { method: 'POST', headers: good, body });
+      assert.equal(response.status, status);
+      assert.deepEqual(JSON.parse(response.body.toString()), { code });
+    }
     const failed = await request(url, { method: 'POST', headers: good, body: '{"op":"bogus"}' });
     assert.equal(failed.status, 400);
     assert.deepEqual(JSON.parse(failed.body.toString()), { code: 'unknown_method' });

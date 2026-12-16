@@ -78,7 +78,7 @@ def get_current_user_info(
     local = db.query(LocalUser).filter(LocalUser.user_id == user.user_id).first()
     meta = dict(user_shadow.extra_data or {})
 
-    from core.auth.local_user_policy import ce_onboarding_required
+    from core.auth.local_user_policy import ce_onboarding_required, signs_in_with_own_password
 
     data = {
         "user_id": user_shadow.user_id,
@@ -90,6 +90,7 @@ def get_current_user_info(
         **profile_fields(user_shadow, local),
         "department": meta.get("department"),
         "auth_source": "local" if local else "external",
+        "can_change_password": bool(local) and signs_in_with_own_password(meta),
         "must_change_password": bool(meta.get("must_change_password")),
         "onboarding_required": ce_onboarding_required(meta),
         "created_at": user_shadow.created_at.isoformat(),

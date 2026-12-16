@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { DEFAULT_BRAND_NAME } from '../../src/main/config/brand.ts';
 import { baseline, Corpus, desktopDir, filesUnder, flattenStrings, type BaselineString } from './helpers.ts';
 
 const { strings } = baseline<{ strings: BaselineString[] }>('strings.baseline.json');
@@ -109,7 +110,10 @@ test('every NO_ELECTRON_COUNTERPART entry is still a baseline string', () => {
 
 test('desktop/shared still carries every shell-page, chrome and update-progress string', () => {
   const corpus = new Corpus();
-  for (const file of filesUnder(join(desktopDir, 'shared'))) corpus.add(readFileSync(file, 'utf8'));
+  // Shell pages name the product through a placeholder; the default build renders the 1.0.5 text.
+  for (const file of filesUnder(join(desktopDir, 'shared'))) {
+    corpus.add(readFileSync(file, 'utf8').replaceAll('__PRODUCT_NAME__', `${DEFAULT_BRAND_NAME}OS`).replaceAll('__BRAND_NAME__', DEFAULT_BRAND_NAME));
+  }
   const gaps = missing(strings.filter((s) => s.target === 'shared'), corpus);
   assert.deepEqual(gaps, [], `desktop/shared lost strings:\n${gaps.join('\n')}`);
 });

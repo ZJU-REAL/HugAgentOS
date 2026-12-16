@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
 import { test } from 'node:test';
-import { cloudReachable, createHttpClient, formatStatus, HttpError, retryTransient } from '../../../src/main/net/index.ts';
+import { cloudJson, cloudReachable, cloudSend, createHttpClient, formatStatus, HttpError, phrasedErrors, retryTransient } from '../../../src/main/net/index.ts';
 
 const fast = { delayMs: 0 };
 
@@ -112,4 +112,35 @@ test('cloud health probe retries and reports reachability', async () => {
 test('status formatting is "<code> <reason>"', () => {
   assert.equal(formatStatus(404), '404 Not Found');
   assert.equal(formatStatus(503), '503 Service Unavailable');
+});
+
+test('cloud JSON calls phrase each failure and require a data object', async () => {
+  const replies: Record<string, [number, string]> = {
+    '/ok': [200, '{"data":{"a":1}}'],
+    '/bare': [200, '{"a":1}'],
+    '/list': [200, '{"data":[1]}'],
+    '/text': [200, 'nope'],
+    '/gone': [404, ''],
+    '/same': [304, ''],
+  };
+  const fixture = await serve((req, res) => {
+    const [status, body] = replies[req.url ?? ''] ?? [500, ''];
+    res.statusCode = status;
+    res.end(body);
+  });
+  const client = createHttpClient();
+  const errors = phrasedErrors((e) => `request: ${e}`, (s) => `status: ${s}`, (e) => `body: ${e}`);
+  const call = (path: string) => cloudJson(client, `${fixture.base}${path}`, {}, errors);
+  try {
+    assert.deepEqual(await call('/ok'), { a: 1 });
+    await assert.rejects(call('/bare'), /^Error: body: response has no data object$/);
+    await assert.rejects(call('/list'), /^Error: body: /);
+    await assert.rejects(call('/text'), /^Error: body: /);
+    await assert.rejects(call('/gone'), /^Error: status: 404 Not Found$/);
+    await assert.rejects(cloudJson(client, 'http://127.0.0.1:1/', {}, errors), /^Error: request: /);
+    assert.equal((await cloudSend(client, `${fixture.base}/same`, { allow: [304] }, errors)).status, 304);
+  } finally {
+    client.destroy();
+    await fixture.close();
+  }
 });

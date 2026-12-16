@@ -40,7 +40,8 @@ JX_DEFAULT_SERVER_BASE=https://你的后端 npm run build:hybrid-only
 本机后端、脚本执行服务与内置 MCP 默认使用 `32101`、`8900`、`9100–9116`。同一台机器上安装两个
 不同品牌的客户端时，用构建变量把其中一个整体挪开即可避免抢占端口：`JX_LOCAL_SERVER_PORT`、
 `JX_LOCAL_SCRIPT_RUNNER_PORT`、`JX_LOCAL_MCP_PORT_OFFSET`。客户端会把后两者注入本机服务
-进程，后端不再写死端口。升级换端口后，旧端口上的本机服务按记录的进程号与安装目录回收，
+进程，后端不再写死端口。客户端每次启动本机服务前，按安装目录扫描并回收上次遗留的本机服务进程
+（macOS / Linux 还核对命令行中的 `cli.py serve` 与当前端口，Windows 看进程映像是否位于安装目录内），
 不会误伤同机其它产品。
 
 ## 混合模式：本机到云端的连接

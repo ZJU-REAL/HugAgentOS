@@ -17,8 +17,9 @@ export interface ShellPlatform extends LocalServerPlatform {
   readonly chromeVariant: 'mac' | 'windows';
   /** Package format installUpdate applies on this build. */
   readonly bundleKind: BundleKind;
-  readonly credentialStore: CredentialStore;
-  /** Register hugagent:// at runtime (dev builds on Windows/Linux). */
+  /** Session credentials, stored under the brand's service names. */
+  credentialStore(inputs: CredentialStoreInputs): CredentialStore;
+  /** Register the brand's URL scheme at runtime (dev builds on Windows/Linux). */
   readonly registersProtocolAtRuntime: boolean;
   /** macOS keeps running with no visible window and restores it on Dock activate. */
   readonly restoresOnActivate: boolean;
@@ -33,6 +34,13 @@ export interface ShellPlatform extends LocalServerPlatform {
   adjustPaths?(paths: AppPaths): AppPaths;
   /** The resource and config directories, known once bootstrap starts. */
   attach?(deps: PlatformAttach): void;
+  /** Offscreen browser pages render with GPU frames (browser-host backend). */
+  readonly offscreenFramesOnGpu: boolean;
+  /**
+   * Skill scripts render through the shell's relay socket: macOS and Linux runtimes ship
+   * scripts/render-relay.py instead of Chromium's headless shell.
+   */
+  readonly relaysSkillRendering: boolean;
 
   mainWindowOptions(size: Size): BrowserWindowConstructorOptions;
   /** Main window position (Windows/Linux: OS-default-like cascade, not centred). null = let the OS place it. */
@@ -56,4 +64,12 @@ export interface PlatformAttach {
   appRoot: string;
   configDir: string;
   sharedDir: string;
+}
+
+export interface CredentialStoreInputs {
+  configDir: string;
+  /** Brand.keychainService: the macOS Keychain service of the session entries. */
+  keychainService: string;
+  /** Brand.secretService: the Linux secret-tool service of the session entries. */
+  secretService: string;
 }

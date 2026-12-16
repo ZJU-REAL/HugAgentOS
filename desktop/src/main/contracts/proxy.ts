@@ -17,6 +17,8 @@ export interface ProxyDeps {
   shell: ShellHost;
   /** Shared HTTP client: its keep-alive agents (10 s connect timeout, insecure_tls) carry the forwarded requests. */
   http: HttpClient;
+  /** A run mode is chosen (server.json complete): the menus offer what it allows. */
+  provisioned: boolean;
   /** Mode preselected on the init page. */
   initModePrefill: ProvisionMode;
   /** Value of `__HG_PLATFORM__`/`data-desktop-platform`: 'macos' | 'windows' | 'linux'. */
@@ -38,7 +40,7 @@ export interface ProxyHandle {
   readonly origin: string; // http://127.0.0.1:<port>
   close(): Promise<void>;
   /**
-   * Push a desktop event (SSE + /__desktop/events/socket) with the flat frame shape.
+   * Push a desktop event (/__desktop/events/socket) with the flat frame shape.
    * `emit('update', UpdateStatus)` replaces the update field; any other event (e.g. 'bridge'
    * after a BridgeSync change) re-reads the full status. Subscribers get a frame only if it
    * differs from the previous one.

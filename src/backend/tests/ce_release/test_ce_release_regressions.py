@@ -131,8 +131,6 @@ def test_ce_registers_all_local_auth_routes():
     assert {
         ("POST", "/v1/auth/ticket/exchange"),
         ("GET", "/v1/auth/session/check"),
-        ("POST", "/v1/auth/desktop/handoff"),
-        ("POST", "/v1/auth/desktop/redeem"),
         ("POST", "/v1/auth/logout"),
     } <= actual
 

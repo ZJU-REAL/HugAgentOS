@@ -1,6 +1,7 @@
 // Brand constants and env parsing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DEFAULT_UPDATER_PUBLIC_KEY } from '../../../src/main/config/brand.ts';
 import { envFlag, parseU16Or, resolveBrand } from '../../../src/main/config/index.ts';
 
 test('port parser accepts valid values and rejects invalid ones', () => {
@@ -32,11 +33,11 @@ test('defaults', () => {
     const brand = resolveBrand({ appVersion: '1.0.5' });
     assert.deepEqual(brand, {
       name: 'HugAgentOS',
+      productName: 'HugAgentOS',
       tagline: 'HugAgentOS AI 智能助手',
       defaultServerBase: 'http://localhost:3000',
       desktopUpdateBase: '',
-      localServiceName: 'hugagent',
-      loginLogoUrl: '/icon.png',
+      loginLogoUrl: null,
       websiteUrl: '',
       localServerPort: 32101,
       localScriptRunnerPort: 8900,
@@ -45,6 +46,14 @@ test('defaults', () => {
       hybridOnly: false,
       appVersion: '1.0.5',
       appIdentifier: 'com.hugagent.desktop',
+      updaterPublicKey: DEFAULT_UPDATER_PUBLIC_KEY,
+      protocolScheme: 'hugagent',
+      dataDirName: '.hugagent',
+      credentialPrefix: 'HugAgentOS',
+      keychainService: 'HugAgentOS Desktop',
+      secretService: 'HugAgentOS',
+      packageName: 'hugagent',
+      defaultProvisionMode: 'local_only',
     });
   } finally {
     process.env = saved;
@@ -54,17 +63,44 @@ test('defaults', () => {
 test('JX_* build values override the defaults, empty strings included', () => {
   const saved = { ...process.env };
   try {
+    delete process.env.JX_BRAND_TAGLINE;
+    delete process.env.JX_BRAND_LOGO_URL;
     process.env.JX_BRAND_NAME = 'HugAgentOS';
     process.env.JX_BRAND_WEBSITE_URL = '';
     process.env.JX_LOCAL_SERVER_PORT = '32201';
     process.env.JX_DESKTOP_HYBRID_ONLY = '1';
     process.env.JX_APP_IDENTIFIER = 'cn.hugagent.agent.desktop';
-    const brand = resolveBrand();
+    process.env.JX_PROTOCOL_SCHEME = 'hugagentagent';
+    process.env.JX_DEFAULT_PROVISION_MODE = 'dual';
+    process.env.JX_KEYCHAIN_SERVICE = 'HugAgentOS Desktop';
+    process.env.JX_SECRET_SERVICE = 'HugAgentOS';
+    process.env.JX_PACKAGE_NAME = 'hugagent-agent';
+    const brand = resolveBrand({ appVersion: '1.0.5' });
+    assert.equal(brand.tagline, 'HugAgentOS AI 智能助手');
+    assert.equal(brand.loginLogoUrl, '/icon.png');
+    assert.equal(brand.protocolScheme, 'hugagentagent');
+    assert.equal(brand.defaultProvisionMode, 'dual');
     assert.equal(brand.name, 'HugAgentOS');
     assert.equal(brand.websiteUrl, '');
     assert.equal(brand.localServerPort, 32201);
     assert.equal(brand.hybridOnly, true);
     assert.equal(brand.appIdentifier, 'cn.hugagent.agent.desktop');
+    assert.equal(brand.keychainService, 'HugAgentOS Desktop');
+    assert.equal(brand.secretService, 'HugAgentOS');
+    assert.equal(brand.packageName, 'hugagent-agent');
+  } finally {
+    process.env = saved;
+  }
+});
+
+test('invalid brand values fail instead of shipping', () => {
+  const saved = { ...process.env };
+  try {
+    for (const [name, value] of [['JX_PROTOCOL_SCHEME', 'Hug Agent'], ['JX_DEFAULT_PROVISION_MODE', 'hybrid'], ['JX_APP_IDENTIFIER', 'nodots'],
+      ['JX_KEYCHAIN_SERVICE', ''], ['JX_SECRET_SERVICE', ' leading'], ['JX_PACKAGE_NAME', 'HugAgentOS'], ['JX_PACKAGE_NAME', 'a']] as const) {
+      process.env = { ...saved, [name]: value };
+      assert.throws(() => resolveBrand({ appVersion: '1.0.5' }), new RegExp(name));
+    }
   } finally {
     process.env = saved;
   }

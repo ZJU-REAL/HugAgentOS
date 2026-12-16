@@ -13,7 +13,8 @@ import { assertMacosSigning } from "./macos-signing.mjs";
 import { currentDesktopTarget } from "./desktop-dependencies.mjs";
 import { resolveHybridOnly } from "./desktop-hybrid-only.mjs";
 import { readDesktopVersion } from "./desktop-version.mjs";
-import { writeSignature } from "./minisign.mjs";
+import { resolveBrand } from "../src/main/config/brand.ts";
+import { assertSecretMatchesPublicKey, signingKeyFromEnv, writeSignature } from "./minisign.mjs";
 import { findPython, run } from "./process-utils.mjs";
 import { slimArtifactName, writeUpdateBundleInputs } from "./update-bundle.mjs";
 
@@ -38,10 +39,21 @@ assertMacosSigning();
 const version = readDesktopVersion(desktopDir);
 const release = process.env.HUGAGENT_RELEASE_BUILD === "1" || Boolean(process.env.CI && process.env.CI !== "false");
 
+// Brand inputs, checked before any work: the same JX_* values reach the bundle (esbuild define)
+// and electron-builder.config.cjs, so a bad value fails here instead of in the installed app.
+const brand = resolveBrand({ appVersion: version });
+if (release && !process.env.JX_DEFAULT_SERVER_BASE?.trim()) {
+  throw new Error("Release builds must set JX_DEFAULT_SERVER_BASE: the cloud address the client offers and falls back to.");
+}
+// Packages signed with another key would be refused by every client built with this public key.
+const signingKey = signingKeyFromEnv(process.env);
+if (signingKey) assertSecretMatchesPublicKey(signingKey, brand.updaterPublicKey);
+else if (release && !directoryOnly) throw new Error("Release builds must sign updater artifacts: set HUGAGENT_UPDATER_PRIVATE_KEY.");
+
 const env = {
   ...process.env,
   HUGAGENT_DESKTOP_BUNDLE: flavor,
-  ...(uos ? { HUGAGENT_DESKTOP_UOS: "1" } : {}),
+  ...(uos ? { HUGAGENT_DESKTOP_UOS: "1", JX_DESKTOP_TARGET: "uos" } : {}),
   ...(hybridOnly ? { JX_DESKTOP_HYBRID_ONLY: "1" } : {}),
 };
 const node = (script, scriptArgs = []) =>
@@ -58,7 +70,7 @@ if (flavor === "update") {
     `${JSON.stringify({ schema: 1, flavor, target: flavor === "thin" ? "unsupported" : target, hybrid_only: hybridOnly, uos }, null, 2)}\n`);
 }
 
-// 2. Main process and preload (JX_* brand constants are injected by esbuild define).
+// 2. Main process (JX_* brand constants are injected by esbuild define).
 node("scripts/bundle-main.mjs");
 
 // 3. Native module: credential store, Windows Job Object and process scan.
@@ -76,10 +88,10 @@ node("node_modules/electron-builder/cli.js", [
 // 5. Updater artifacts and their minisign signatures (the format installed clients verify).
 if (!directoryOnly) {
   const updaters = updaterArtifacts();
-  if (process.env.HUGAGENT_UPDATER_PRIVATE_KEY || process.env.HUGAGENT_UPDATER_PRIVATE_KEY_PATH) {
-    for (const file of updaters) console.log(`[desktop] Signed ${await writeSignature(file)}`);
-  } else if (release) {
-    throw new Error("Release builds must sign updater artifacts: set HUGAGENT_UPDATER_PRIVATE_KEY.");
+  if (signingKey) {
+    for (const file of updaters) {
+      console.log(`[desktop] Signed ${await writeSignature(file, signingKey)}`);
+    }
   } else {
     console.log("[desktop] HUGAGENT_UPDATER_PRIVATE_KEY is not set; updater artifacts are unsigned (local build).");
   }

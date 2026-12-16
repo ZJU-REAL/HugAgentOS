@@ -8,6 +8,7 @@ import type {
   BackendContext, BackendPage, BrowserBackend, CdpCookie, CdpParams, ContextEvents, ContextOptions,
 } from '../browser-host/index.ts';
 import { printToPDF, readStream, releaseRelay, routeThroughRelay } from './browser-render.ts';
+import { offscreenFrameRate, screencastingAfter } from './frame-rate.ts';
 
 const SIZE = { width: 1280, height: 800 };
 /** Nobody reads the painted frames here (screencasts and screenshots go through CDP): on macOS they stay
@@ -34,9 +35,13 @@ const hardened = new WeakSet<Session>();
 // Automation and render partitions are configured differently, so each kind has its own pool.
 const pools = { automation: [] as string[], render: [] as string[] };
 
+/**
+ * Chrome's user agent: without the app token, which Electron builds as `<name without spaces>/<version>`
+ * (any other character, non-ASCII included, stays), and without the Electron token.
+ */
 function chromeUserAgent(ua: string): string {
-  const name = app.getName().replace(/[^\w.-]/g, '');
-  return ua.replace(/ Electron\/\S+/, '').replace(new RegExp(` ${name}\\/\\S+`), '');
+  const appToken = ` ${app.getName().replaceAll(' ', '')}/${app.getVersion()}`;
+  return ua.replace(appToken, '').replace(` Electron/${process.versions.electron}`, '');
 }
 
 function harden(ses: Session): void {
@@ -76,12 +81,15 @@ class ElectronPage implements BackendPage {
   readonly openerId?: string;
   /** Page.printToPDF results returned as streams, read with IO.read. */
   readonly #streams = new Map<string, Buffer>();
+  readonly #framesOnGpu: boolean;
+  #screencasting = false;
 
-  constructor(win: BrowserWindow, targetId: string, openerId?: string) {
+  constructor(win: BrowserWindow, targetId: string, framesOnGpu: boolean, openerId?: string) {
     this.win = win;
     this.wc = win.webContents;
     this.targetId = targetId;
     this.windowId = win.id;
+    this.#framesOnGpu = framesOnGpu;
     this.openerId = openerId;
   }
 
@@ -102,9 +110,20 @@ class ElectronPage implements BackendPage {
     }
     if (method === 'Page.setInterceptFileChooserDialog') return this.wc.debugger.sendCommand(method, { ...params, enabled: true }, child);
     const result = await this.wc.debugger.sendCommand(method, params, child);
+    if (!child) this.#followScreencast(method);
     // An idle offscreen page paints nothing, so the first frame would wait for the page to change.
     if (method === 'Page.startScreencast') this.wc.invalidate();
     return result;
+  }
+
+  /** A watched screencast paints at full rate, an idle page at the lower one (frame-rate.ts). */
+  #followScreencast(method: string): void {
+    const screencasting = screencastingAfter(method, this.#screencasting);
+    if (screencasting === this.#screencasting) return;
+    const before = offscreenFrameRate(this.#framesOnGpu, this.#screencasting);
+    const after = offscreenFrameRate(this.#framesOnGpu, screencasting);
+    this.#screencasting = screencasting;
+    if (after !== before && !this.wc.isDestroyed()) this.wc.setFrameRate(after);
   }
 
   bounds() {
@@ -127,6 +146,7 @@ class ElectronContext implements BackendContext {
   readonly #events: ContextEvents;
   readonly #render: boolean;
   readonly #offscreen: Offscreen;
+  readonly #framesOnGpu: boolean;
   /** Every window from its creation on; #pages has those whose debugger is attached. */
   readonly #windows = new Set<BrowserWindow>();
   readonly #pages = new Map<WebContents, ElectronPage>();
@@ -140,6 +160,7 @@ class ElectronContext implements BackendContext {
     this.#events = events;
     this.#render = render;
     this.#offscreen = offscreen;
+    this.#framesOnGpu = offscreen !== true;
     ses.on('will-download', this.#onDownload);
   }
 
@@ -180,6 +201,7 @@ class ElectronContext implements BackendContext {
     ownPages.add(wc);
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     wc.setAudioMuted(true);
+    wc.setFrameRate(offscreenFrameRate(this.#framesOnGpu, false));
     dialogsToClient(wc, () => this.#pages.has(wc));
     wc.setWindowOpenHandler(() => (!this.#disposed && this.#events.reservePopup()
       ? { action: 'allow', overrideBrowserWindowOptions: this.#windowOptions() } : { action: 'deny' }));
@@ -223,7 +245,7 @@ class ElectronContext implements BackendContext {
       const { targetInfo } = await wc.debugger.sendCommand('Target.getTargetInfo') as { targetInfo: { targetId: string } };
       await prepared;
       if (this.#disposed) throw new Error('Browser context disposed');
-      const page = new ElectronPage(win, targetInfo.targetId, openerId);
+      const page = new ElectronPage(win, targetInfo.targetId, this.#framesOnGpu, openerId);
       this.#pages.set(wc, page);
       return page;
     } catch (error) {

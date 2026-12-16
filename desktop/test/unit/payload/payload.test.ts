@@ -1,6 +1,6 @@
 // Local payload install, extraction and layout.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import * as tar from 'tar';
@@ -9,7 +9,7 @@ import { STAGING_MARKER } from '../../../src/main/payload/activation.ts';
 import { atomicWriteJson } from '../../../src/main/util/fs.ts';
 import { activePath, previousPath, type Layout } from '../../../src/main/payload/layout.ts';
 import {
-  currentTarget, installPayloads, needsInstall, pendingRuntimeDownload, pruneOldReleases, readRelease, resolvedActive,
+  browsersPath, currentTarget, installPayloads, needsInstall, pendingRuntimeDownload, pruneOldReleases, readRelease, resolvedActive,
   restorePrevious, runtimeIsReady, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, type ActiveRelease, type PayloadPaths,
   type RuntimeBundleManifest, type ServerBundleManifest,
 } from '../../../src/main/payload/index.ts';
@@ -45,6 +45,8 @@ function runtimeManifest(fingerprint: string): RuntimeBundleManifest {
   };
 }
 
+const BROWSER_RUNTIME = JSON.stringify({ schema: 2, browsers_path: 'native/browser' });
+
 function slimFixture(t: test.TestContext, archive: string): { paths: PayloadPaths; manifest: RuntimeBundleManifest; unpack(): void } {
   const root = tempDir(t, 'slim');
   const resources = path.join(root, 'resources');
@@ -62,6 +64,7 @@ function slimFixture(t: test.TestContext, archive: string): { paths: PayloadPath
     mkdirSync(path.join(dir, 'python/bin'), { recursive: true });
     writeFileSync(path.join(dir, 'python/bin/python3'), 'fixture');
     writeFileSync(path.join(dir, 'runtime-smoke.py'), 'fixture');
+    writeFileSync(path.join(dir, 'browser-runtime.json'), BROWSER_RUNTIME);
     const { archive: _a, archive_sha256: _s, archive_size: _z, unpacked_size: _u, ...layout } = manifest;
     writeFileSync(path.join(dir, 'runtime-layout.json'), JSON.stringify(layout));
   };
@@ -119,6 +122,18 @@ test('bundled or unpacked runtime needs no download', (t) => {
   slim.unpack();
   assert.equal(runtimeIsReady(slim.paths.layout, slim.manifest), true);
   assert.equal(pendingRuntimeDownload(slim.paths), null);
+});
+
+test('a runtime declares where Playwright finds its browser, inside the runtime', (t) => {
+  const slim = slimFixture(t, '');
+  slim.unpack();
+  const dir = runtimeReleaseDir(slim.paths.layout, slim.manifest.dependency_fingerprint);
+  assert.equal(browsersPath(dir), path.join(dir, 'native', 'browser'));
+  writeFileSync(path.join(dir, 'browser-runtime.json'), JSON.stringify({ browsers_path: '../outside' }));
+  assert.throws(() => browsersPath(dir), /browsers path/);
+  assert.equal(runtimeIsReady(slim.paths.layout, slim.manifest), false);
+  rmSync(path.join(dir, 'browser-runtime.json'));
+  assert.equal(runtimeIsReady(slim.paths.layout, slim.manifest), false);
 });
 
 test('unpacked runtime does not need space for its archive', async (t) => {
@@ -210,6 +225,7 @@ test('install unpacks, smoke-tests and activates a generated payload', async (t)
   mkdirSync(path.join(rt, 'python/bin'), { recursive: true });
   writeFileSync(path.join(rt, 'python/bin/python3'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   writeFileSync(path.join(rt, 'runtime-smoke.py'), '');
+  writeFileSync(path.join(rt, 'browser-runtime.json'), BROWSER_RUNTIME);
   const manifest = { ...runtimeManifest(fingerprint), target: TARGET };
   const { archive: _a, archive_sha256: _s, archive_size: _z, unpacked_size: _u, ...layoutJson } = manifest;
   writeFileSync(path.join(rt, 'runtime-layout.json'), JSON.stringify(layoutJson));

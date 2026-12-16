@@ -10,11 +10,12 @@ export interface NativeModule {
   /** Close the job handle ; the kernel then ends whatever is left in it. */
   jobClose(job: number): void;
 
-  // Credentials: Windows CredMan GENERIC / LOCAL_MACHINE,
-  // user "desktop-session"; macOS Keychain service "HugAgentOS Desktop".
-  credentialRead(key: string): string | null;
-  credentialWrite(key: string, secret: string): void;
-  credentialDelete(key: string): void;
+  // Credentials: Windows CredMan GENERIC / LOCAL_MACHINE, user "desktop-session", named by the
+  // key alone (service ignored); macOS Keychain generic password of `service` (Brand.keychainService)
+  // and `key`. Linux has none (platform/linux.ts uses secret-tool).
+  credentialRead(service: string, key: string): string | null;
+  credentialWrite(service: string, key: string, secret: string): void;
+  credentialDelete(service: string, key: string): void;
 
   // Windows process scan for stale local servers.
   findProcessesByExecutable(executablePath: string): number[];

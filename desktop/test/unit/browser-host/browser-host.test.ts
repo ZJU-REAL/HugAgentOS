@@ -8,7 +8,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { CdpConnection, type ConnectionOptions } from '../../../src/main/browser-host/connection.ts';
 import { createPathGuard } from '../../../src/main/browser-host/paths.ts';
-import { FrameReader, startBrowserHost } from '../../../src/main/browser-host/server.ts';
+import { startBrowserHost } from '../../../src/main/browser-host/server.ts';
+import { FrameReader } from '../../../src/main/util/ws.ts';
 import type {
   BackendContext, BackendPage, BrowserBackend, CdpMessage, CdpParams, ContextEvents, ContextOptions,
 } from '../../../src/main/browser-host/index.ts';
