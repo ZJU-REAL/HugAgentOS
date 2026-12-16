@@ -215,6 +215,7 @@ jobs:
         shell: bash
         working-directory: desktop
         env:
+          JX_DEFAULT_SERVER_BASE: ${{ vars.JX_DEFAULT_SERVER_BASE || 'http://localhost:3000' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
           HUGAGENT_UPDATER_PRIVATE_KEY: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY }}
@@ -244,6 +245,7 @@ jobs:
       - name: Build slim update package
         working-directory: desktop
         env:
+          JX_DEFAULT_SERVER_BASE: ${{ vars.JX_DEFAULT_SERVER_BASE || 'http://localhost:3000' }}
           HUGAGENT_UPDATER_PRIVATE_KEY: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY }}
           HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD }}
           HUGAGENT_RELEASE_BUILD: "1"

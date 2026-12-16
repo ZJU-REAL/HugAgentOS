@@ -64,6 +64,7 @@ jobs:
     name: ${{ matrix.name }}
     env:
       NODE_OPTIONS: "--max-old-space-size=4096"
+      JX_DEFAULT_SERVER_BASE: "http://localhost:3000"
       HUGAGENT_DESKTOP_BUNDLE: "full"
     strategy:
       fail-fast: false
