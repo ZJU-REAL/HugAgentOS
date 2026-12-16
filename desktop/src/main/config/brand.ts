@@ -63,7 +63,7 @@ export function resolveBrand(overrides: BrandOverrides): Brand {
   return {
     name,
     // The product title on shell pages; HugAgentOS's has always been "<name>OS".
-    productName: process.env.JX_PRODUCT_NAME ?? `${name}OS`,
+    productName: process.env.JX_PRODUCT_NAME ?? (name.endsWith("OS") ? name : `${name}OS`),
     tagline: process.env.JX_BRAND_TAGLINE ?? sessionStrings.defaultTagline(name),
     // Development and test default; scripts/build-desktop.mjs refuses a release build without it.
     defaultServerBase: process.env.JX_DEFAULT_SERVER_BASE ?? 'http://localhost:3000',

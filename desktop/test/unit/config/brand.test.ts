@@ -65,29 +65,29 @@ test('JX_* build values override the defaults, empty strings included', () => {
   try {
     delete process.env.JX_BRAND_TAGLINE;
     delete process.env.JX_BRAND_LOGO_URL;
-    process.env.JX_BRAND_NAME = 'HugAgentOS';
+    process.env.JX_BRAND_NAME = 'ExampleAgent';
     process.env.JX_BRAND_WEBSITE_URL = '';
     process.env.JX_LOCAL_SERVER_PORT = '32201';
     process.env.JX_DESKTOP_HYBRID_ONLY = '1';
-    process.env.JX_APP_IDENTIFIER = 'cn.hugagent.agent.desktop';
-    process.env.JX_PROTOCOL_SCHEME = 'hugagentagent';
+    process.env.JX_APP_IDENTIFIER = 'com.example.agent.desktop';
+    process.env.JX_PROTOCOL_SCHEME = 'exampleagent';
     process.env.JX_DEFAULT_PROVISION_MODE = 'dual';
-    process.env.JX_KEYCHAIN_SERVICE = 'HugAgentOS Desktop';
-    process.env.JX_SECRET_SERVICE = 'HugAgentOS';
-    process.env.JX_PACKAGE_NAME = 'hugagent-agent';
+    process.env.JX_KEYCHAIN_SERVICE = 'ExampleAgent Desktop';
+    process.env.JX_SECRET_SERVICE = 'ExampleAgent';
+    process.env.JX_PACKAGE_NAME = 'example-agent';
     const brand = resolveBrand({ appVersion: '1.0.5' });
-    assert.equal(brand.tagline, 'HugAgentOS AI 智能助手');
+    assert.equal(brand.tagline, 'ExampleAgent AI 智能助手');
     assert.equal(brand.loginLogoUrl, '/icon.png');
-    assert.equal(brand.protocolScheme, 'hugagentagent');
+    assert.equal(brand.protocolScheme, 'exampleagent');
     assert.equal(brand.defaultProvisionMode, 'dual');
-    assert.equal(brand.name, 'HugAgentOS');
+    assert.equal(brand.name, 'ExampleAgent');
     assert.equal(brand.websiteUrl, '');
     assert.equal(brand.localServerPort, 32201);
     assert.equal(brand.hybridOnly, true);
-    assert.equal(brand.appIdentifier, 'cn.hugagent.agent.desktop');
-    assert.equal(brand.keychainService, 'HugAgentOS Desktop');
-    assert.equal(brand.secretService, 'HugAgentOS');
-    assert.equal(brand.packageName, 'hugagent-agent');
+    assert.equal(brand.appIdentifier, 'com.example.agent.desktop');
+    assert.equal(brand.keychainService, 'ExampleAgent Desktop');
+    assert.equal(brand.secretService, 'ExampleAgent');
+    assert.equal(brand.packageName, 'example-agent');
   } finally {
     process.env = saved;
   }

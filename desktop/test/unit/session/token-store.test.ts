@@ -40,11 +40,11 @@ test('credentials are scoped to cloud and installation', () => {
 
 test('account key hashes canonical path, NUL and trimmed base', () => {
   const dir = scratch('key');
-  const real = fs.realpathSync.native(dir);
+  const real = verbatimPath(fs.realpathSync.native(dir));
   const expected = crypto.createHash('sha256').update(`${real}\0https://cloud.test`).digest('hex');
   assert.equal(accountKey(dir, 'https://cloud.test//', P), `HugAgentOS/session/${expected}`);
-  // A brand build keeps its own prefix (HugAgentOS: `HugAgentOS/session/…` in the same store).
-  assert.equal(accountKey(dir, 'https://cloud.test//', 'HugAgentOS'), `HugAgentOS/session/${expected}`);
+  // A brand build keeps its own prefix (ExampleAgent: `ExampleAgent/session/…` in the same store).
+  assert.equal(accountKey(dir, 'https://cloud.test//', 'ExampleAgent'), `ExampleAgent/session/${expected}`);
   // A missing directory is hashed as given (canonicalize() failed).
   const missing = path.join(dir, 'missing');
   const raw = crypto.createHash('sha256').update(`${missing}\0b`).digest('hex');

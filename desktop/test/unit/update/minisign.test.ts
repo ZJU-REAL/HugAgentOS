@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { assertSecretMatchesPublicKey, generateKeyPair, parseSecretKey, scryptParams, signFile, signingKeyFromEnv, writeSignature } from '../../../scripts/minisign.mjs';
 import { resolveBrand } from '../../../src/main/config/brand.ts';
 import { parsePublicKey, verifyFile } from '../../../src/main/update/minisign.ts';
@@ -81,7 +82,7 @@ test('password-protected keys decrypt with libsodium scrypt parameters', async (
 test('verification runs in the Electron runtime, whose BoringSSL has no BLAKE2b', async (t) => {
   // Plain Node (OpenSSL) hides this: 0.5.185 failed every update with "Digest method not supported".
   const pkg = packageOf(t, 'test');
-  const minisign = join(import.meta.dirname, '../../../src/main/update/minisign.ts');
+  const minisign = pathToFileURL(join(import.meta.dirname, '../../../src/main/update/minisign.ts')).href;
   const script = `import(${JSON.stringify(minisign)}).then((m) => m.verifyFile(...process.argv.slice(1))).then(() => console.log('verified'), (e) => { console.log(e.message); process.exitCode = 1; });`;
   const electron = createRequire(import.meta.url)('electron') as unknown as string;
   const out = execFileSync(electron, ['-e', script, pkg, SIGNATURE, KEY], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8' });
