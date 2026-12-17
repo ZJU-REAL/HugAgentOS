@@ -3,8 +3,7 @@
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-FIELDS = ("agent_ids", "plugin_ids", "skill_ids", "mcp_ids")
+from core.projects.constants import ENVIRONMENT_FIELDS
 
 
 class ProjectEnvironment(BaseModel):
@@ -15,7 +14,7 @@ class ProjectEnvironment(BaseModel):
     skill_ids: list[str] = Field(default_factory=list, max_length=500)
     mcp_ids: list[str] = Field(default_factory=list, max_length=500)
 
-    @field_validator(*FIELDS)
+    @field_validator(*ENVIRONMENT_FIELDS)
     @classmethod
     def validate_identifiers(cls, values: list[str]) -> list[str]:
         identifiers = [value.strip() for value in values]
@@ -26,6 +25,6 @@ class ProjectEnvironment(BaseModel):
     @model_validator(mode="after")
     def clear_all_mode_bindings(self):
         if self.mode == "all":
-            for field in FIELDS:
+            for field in ENVIRONMENT_FIELDS:
                 setattr(self, field, [])
         return self

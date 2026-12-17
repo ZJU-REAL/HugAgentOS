@@ -19,7 +19,8 @@ import re
 from typing import Optional
 
 from core.infra.logging import get_logger
-from personal_agent.device_link.driver import SKILLS, chord, element_rows, steps_refusal
+from personal_agent.device_link.driver import chord, element_rows, steps_refusal
+from personal_agent.constants import DEVICE_SKILLS
 
 logger = get_logger(__name__)
 
@@ -241,7 +242,7 @@ class UiHost:
         windows = [_window_view(record) for record in records if record.get("is_on_screen")][:MAX_WINDOWS]
         background = sorted({str(record.get("app_name")) for record in records
                              if not record.get("is_on_screen") and record.get("app_name")})[:MAX_WINDOWS]
-        base = {"mode": "elements", "platform": "macos", "skill": SKILLS["elements"], "windows": windows,
+        base = {"mode": "elements", "platform": "macos", "skill": DEVICE_SKILLS["elements"], "windows": windows,
                 "background_apps": background,
                 "truncated": False, "invalidated_snapshot_ids": [], "degraded_reason": None}
         if command.get("window") is None:

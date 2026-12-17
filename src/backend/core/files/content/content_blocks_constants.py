@@ -1,38 +1,9 @@
-"""Block maps and schema version for content snapshots."""
+"""Default page, app and prompt payloads for content blocks (they embed the configured product name)."""
 from __future__ import annotations
 from typing import Any
 from core.config.settings import settings
 
 BRAND_NAME = settings.branding.product_name
-
-
-DOCS_BLOCK_MAP = {
-    "updates": "docs_updates",
-    "capabilities": "docs_capabilities",
-    "prompt_hub": "prompt_hub",
-    "page_config": "page_config",
-    "app_config": "app_config",
-}
-
-
-RETIRED_BLOCK_ALIASES = {"homepage_shortcuts"}
-
-
-DICT_PAYLOAD_BLOCKS = {"page_config", "prompt_versions", "app_config"}
-
-
-# Snapshot alias of the prompt version pool. The pool itself is stored in the
-# prompt_pool_* tables; snapshots keep this alias and the legacy document shape.
-PROMPT_VERSIONS_ALIAS = "prompt_versions"
-
-
-PROMPT_BLOCK_MAP = {
-    PROMPT_VERSIONS_ALIAS: "prompt_versions",
-    "prompt_hub": "prompt_hub",
-}
-
-
-SNAPSHOT_SCHEMA_VERSION = 1
 
 
 DEFAULT_PAGE_CONFIG: dict[str, Any] = {

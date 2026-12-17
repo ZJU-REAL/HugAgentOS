@@ -2,7 +2,7 @@
 from features.desktop.capabilities import skills
 from sqlalchemy import update as sql_update
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE, SKILL_MD_NAME
 from features.desktop.capabilities.paths import require_root, revision_for_hash
 from core.capabilities.reference import local_ref
 from features.desktop.models import DeviceCapabilityInstallation
@@ -47,7 +47,7 @@ def _prepare(user_id, root, key=None):
     from core.capabilities.skills.installation import compute_install_id as compute_install_id, rewrite_frontmatter_name as _rewrite_frontmatter_name
     from core.capabilities.manifest_protocol import skill_content_hash
     from core.capabilities.skills.binary_files import encode_upload
-    md = (root / "SKILL.md").read_text(encoding="utf-8")
+    md = (root / SKILL_MD_NAME).read_text(encoding="utf-8")
     fm, _ = split_frontmatter(md)
     original = str(fm.get("name") or "")
     load_skill_metadata_from_str(md, original)
@@ -56,8 +56,8 @@ def _prepare(user_id, root, key=None):
     meta = load_skill_metadata_from_str(md, key)
     from core.capabilities.archive import iter_files
     files = {name: file.read_bytes() for name, file in iter_files(root)}
-    files["SKILL.md"] = md
-    extras = {k: encode_upload(k, v) for k, v in files.items() if k != "SKILL.md"}
+    files[SKILL_MD_NAME] = md
+    extras = {k: encode_upload(k, v) for k, v in files.items() if k != SKILL_MD_NAME}
     digest = skill_content_hash(md, extras)
     revision = revision_for_hash(digest)
     comp = store.write_from_files("skill", LOCAL_PROFILE, key, revision, files)

@@ -5,8 +5,8 @@ import type { MyEvolutionCandidate } from '../../api';
 import { t } from '../../i18n';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { useChatStore } from '../../stores/chatStore';
-import { TOOL_NAME_OVERRIDES } from '../../utils/constants';
 import { AskCard, Blank } from '../ui';
+import { TOOL_NAME_OVERRIDES } from '../../constants/tools';
 
 const OPERATIONS: Record<string, string> = { new: '新增', create: '新增', patch: '改进', update: '改写', reweight: '调整先后', deprecate: '停用', merge: '合并' };
 const isNew = (candidate: MyEvolutionCandidate) => ['new', 'create'].includes(candidate.operation);

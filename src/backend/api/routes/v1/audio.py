@@ -11,7 +11,8 @@ from core.auth.backend import UserContext, require_auth
 from core.db.engine import get_db
 from core.db.threads import run_in_session
 from core.infra.responses import success_response
-from core.chat.audio_transcription import MAX_BYTES, MAX_SECONDS, resolve_audio_model, transcribe, validate_wav
+from core.chat.audio_transcription import resolve_audio_model, transcribe, validate_wav
+from core.chat.constants import AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS
 
 router = APIRouter(prefix="/v1/audio", tags=["Audio"])
 # Per-worker admission, no unbounded queue. Every call enters before its first await.
@@ -37,7 +38,7 @@ def _can_use_voice(user: UserContext, db: Session) -> bool:
 @router.get("/status")
 def audio_status(user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
     allowed = _can_use_voice(user, db)
-    return success_response(data={"allowed": allowed, "configured": allowed and resolve_audio_model(db) is not None, "max_seconds": MAX_SECONDS})
+    return success_response(data={"allowed": allowed, "configured": allowed and resolve_audio_model(db) is not None, "max_seconds": AUDIO_MAX_SECONDS})
 
 
 async def _until_disconnect(request: Request):
@@ -65,7 +66,7 @@ async def audio_transcription(request: Request, user: UserContext = Depends(requ
         try:
             async with asyncio.timeout(30):
                 async for chunk in request.stream():
-                    if len(data) + len(chunk) > MAX_BYTES:
+                    if len(data) + len(chunk) > AUDIO_MAX_BYTES:
                         raise HTTPException(413, "录音文件过大，最长支持 120 秒")
                     data.extend(chunk)
         except ClientDisconnect:

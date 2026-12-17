@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from core.llm.mcp import invocation as mcp_invocation, client as mcp_pool
 from features.desktop.capability import mcp as gateway
+from core.llm.constants import MCP_INVOCATION_HEADER
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("native", [True, False])
@@ -31,8 +32,8 @@ async def test_gateway_replaces_device_proof_only_for_trusted_native_target(monk
     normalized = {k.lower(): v for k, v in captured.items()}
     assert normalized["x-current-user-id"] == "cloud-user"
     if native:
-        normalized[mcp_invocation.HEADER] = normalized[mcp_invocation.HEADER.lower()]
+        normalized[MCP_INVOCATION_HEADER] = normalized[MCP_INVOCATION_HEADER.lower()]
         claims = mcp_invocation.verify(normalized, "browser_runtime")
         assert claims["user"] == "cloud-user" and claims["chat"] == "authorized-chat"
     else:
-        assert mcp_invocation.HEADER.lower() not in normalized
+        assert MCP_INVOCATION_HEADER.lower() not in normalized

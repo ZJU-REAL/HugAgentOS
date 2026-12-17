@@ -5,13 +5,14 @@ creates, links and changes the same tasks only once.
 """
 import uuid
 from sqlalchemy import select, update
-from personal_agent.models import PersonalWorkItem, PersonalMessageTask, PersonalDeviceCommand, TITLE_LENGTH
+from personal_agent.models import PersonalWorkItem, PersonalMessageTask, PersonalDeviceCommand
+from personal_agent.constants import (
+    TASK_GOAL_MAX_CHARS, TASK_MAX_INPUTS, TASK_TERMINAL_STATUSES, TASK_TITLE_MAX_CHARS,
+)
 
 STATUS_NAMES = {"queued": "排队中", "computer_wait": "排队中", "running": "执行中", "waiting": "等待处理", "completed": "已完成", "failed": "失败", "cancelled": "已停止"}
 CONTROLS = ("pause", "resume", "cancel")
-MAX_GOAL = 20000
 MAX_UPDATE = 4000
-MAX_INPUTS = 10
 
 def link(db, message_id, task_id, relation, instruction=""):
     if db.get(PersonalMessageTask, (message_id, task_id, relation)) is None:
@@ -25,8 +26,8 @@ def _sync(svc, ids):
     for task_id in dict.fromkeys(ids): sync_thread(svc.db, svc.tasks.get(task_id), svc.user_id)
 
 def create(svc, message, goal, key, *, attachments=(), related=(), title=""):
-    goal, title = (goal or "").strip(), (title or "").strip()[:TITLE_LENGTH]
-    if not goal or len(goal) > MAX_GOAL: raise ValueError("Task goal must contain 1 to 20000 characters")
+    goal, title = (goal or "").strip(), (title or "").strip()[:TASK_TITLE_MAX_CHARS]
+    if not goal or len(goal) > TASK_GOAL_MAX_CHARS: raise ValueError("Task goal must contain 1 to 20000 characters")
     agent = svc.identity.agent()
     if agent.status != "ready": raise ValueError("Personal Agent is paused")
     related = list(dict.fromkeys(related or []))
@@ -45,15 +46,14 @@ def create(svc, message, goal, key, *, attachments=(), related=(), title=""):
     return task
 
 def update_task(svc, message, task_id, instruction, *, attachments=()):
-    from personal_agent.identity.config import TERMINAL
     instruction = (instruction or "").strip()
     if not instruction or len(instruction) > MAX_UPDATE: raise ValueError("Task update must contain 1 to 4000 characters")
     task = svc.tasks.get(task_id, lock=True)
     if svc.db.get(PersonalMessageTask, (message.message_id, task.id, "update")): return task
-    reopening = task.status in TERMINAL
+    reopening = task.status in TASK_TERMINAL_STATUSES
     state = dict(task.checkpoint or {})
     inputs = list(dict.fromkeys([*state.get("input_artifact_ids", []), *(attachments or [])]))
-    if len(inputs) > MAX_INPUTS: raise ValueError("Task has more than ten input attachments")
+    if len(inputs) > TASK_MAX_INPUTS: raise ValueError("Task has more than ten input attachments")
     state["input_artifact_ids"] = inputs
     state["continuation_seq"] = message.chat_seq
     # New instructions void approvals that were given for the old ones.
@@ -79,11 +79,10 @@ def update_task(svc, message, task_id, instruction, *, attachments=()):
     return task
 
 def control(svc, message, task_id, kind):
-    from personal_agent.identity.config import TERMINAL
     if kind not in CONTROLS: raise ValueError("Unknown task action")
     task = svc.tasks.get(task_id, lock=True)
     if svc.db.get(PersonalMessageTask, (message.message_id, task.id, kind)): return task
-    if kind in ("pause", "resume") and task.status in TERMINAL: raise ValueError("任务已经结束。")
+    if kind in ("pause", "resume") and task.status in TASK_TERMINAL_STATUSES: raise ValueError("任务已经结束。")
     if kind == "resume":
         # "Continue" is never an approval: a pending action is approved only in the approval card.
         if (task.checkpoint or {}).get("pending_approval") or task.unconfirmed():
@@ -91,7 +90,7 @@ def control(svc, message, task_id, kind):
         if task.status == "waiting":
             state = dict(task.checkpoint or {}); state.pop("task_wait_reason", None); state.pop("pending_question", None); task.checkpoint = state
             task.requeue()
-    elif task.status not in TERMINAL:
+    elif task.status not in TASK_TERMINAL_STATUSES:
         task.status = "waiting" if kind == "pause" else "cancelled"
         task.waiting_reason = "用户暂停了任务" if kind == "pause" else "用户停止了任务"
         if task.status == "cancelled":

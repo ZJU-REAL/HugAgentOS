@@ -6,9 +6,8 @@ import { attemptAsync } from '../util/errors.ts';
 import { atomicWrite, atomicWriteJson, readOptional } from '../util/fs.ts';
 import { type Layout, activePath, isDir, previousPath } from './layout.ts';
 import type { ActiveRelease } from './validation.ts';
+import { STAGING_MARKER } from '../constants.ts';
 
-/** Fixed segment of staging names; `stagingPath` builds them and `pruneChildren` sweeps them. */
-export const STAGING_MARKER = '.stage-';
 /** A staging directory untouched this long is no longer being written. */
 const ABANDONED_STAGING_MS = 60 * 60 * 1000;
 

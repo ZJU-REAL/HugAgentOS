@@ -8,8 +8,8 @@ import json
 
 import pytest
 from core.llm.citations.allocator import CITATION_ALLOCATOR, AnchorAllocator, anchor_start_for_chat, attach_allocator, collect_citation_dicts, resolve_allocator
-from core.llm.citations.anchor_state import SKIP_TOOLS
 from core.llm.citations.anchor import annotate_tool_result
+from core.llm.constants import CITATION_SKIP_TOOLS
 
 
 @pytest.fixture(autouse=True)
@@ -184,7 +184,7 @@ def test_list_spec_with_plain_text_passthrough():
 
 def test_skip_tools_passthrough():
     alloc = _alloc()
-    assert "pin_to_workspace" in SKIP_TOOLS and "Write" in SKIP_TOOLS
+    assert "pin_to_workspace" in CITATION_SKIP_TOOLS and "Write" in CITATION_SKIP_TOOLS
     text = json.dumps({"ok": True, "pinned": [{"file_id": "abc"}]})
     new_text, items = annotate_tool_result("pin_to_workspace", "t11", text, alloc)
     assert new_text == text and items == []

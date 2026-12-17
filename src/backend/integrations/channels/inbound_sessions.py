@@ -7,6 +7,7 @@ from core.db.models import ChatSession
 from integrations.channels.models import ChannelConnection
 from core.chat.service import ChatService
 from integrations.channels import inbound_state
+from integrations.channels.constants import RESET_COMMANDS, SEEN_MAX
 
 def conv_key(msg: "InboundMsg") -> str:
     return f"{msg.channel_id}:{msg.external_conversation_id}"
@@ -18,13 +19,13 @@ def already_handled(message_id: str) -> bool:
     if message_id in inbound_state.seen_message_ids:
         return True
     inbound_state.seen_message_ids[message_id] = None
-    if len(inbound_state.seen_message_ids) > inbound_state.SEEN_MAX:
+    if len(inbound_state.seen_message_ids) > SEEN_MAX:
         inbound_state.seen_message_ids.popitem(last=False)
     return False
 
 
 def is_reset_command(text: Optional[str]) -> bool:
-    return (text or "").strip().lower() in inbound_state.RESET_COMMANDS
+    return (text or "").strip().lower() in RESET_COMMANDS
 
 
 def reset_session(db, conn: ChannelConnection, msg: InboundMsg) -> None:

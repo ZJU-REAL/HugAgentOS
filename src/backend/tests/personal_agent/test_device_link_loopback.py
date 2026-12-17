@@ -92,7 +92,8 @@ def _child() -> None:
 
     from api.app import app
     from core.config.settings import settings
-    from features.desktop.auth.bridge import BRIDGE_SECRET_ENV, bridge_headers
+    from features.desktop.auth.bridge import bridge_headers
+    from features.desktop.constants import BRIDGE_SECRET_ENV
     from features.desktop.bridge.identity import shell_user_center_id
     from personal_agent.device_link import local_api, runner
 

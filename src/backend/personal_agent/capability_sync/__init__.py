@@ -16,8 +16,9 @@ There is no per-task sync. It runs on events only:
 
 The outcome is config["capability_sync"] = {"status": "ok"|"failed", "synced_at", "error", "skipped"}.
 """
-from personal_agent.capability_sync.background import ALL, check_builtins, queue
+from personal_agent.capability_sync.background import check_builtins, queue
 from personal_agent.capability_sync.runner import sync
+from personal_agent.constants import SYNC_ALL_OWNERS
 
 __all__ = ["sync", "request", "request_all", "check_builtins", "install", "start"]
 
@@ -29,7 +30,7 @@ def request(user_id):
 
 def request_all():
     """Sync every owner with a platform skill or plugin in their binding, in the background."""
-    return queue.add(ALL)
+    return queue.add(SYNC_ALL_OWNERS)
 
 
 def install():

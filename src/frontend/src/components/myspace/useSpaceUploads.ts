@@ -2,8 +2,7 @@ import { useRef, useState } from 'react';
 import { t } from '../../i18n';
 import type { StorageUsage } from '../../types';
 import { createSpaceDirectory, joinPath, uploadSpaceFile } from './spaceFilesApi';
-
-const MB = 1024 * 1024;
+import { MB } from '../../constants/units';
 
 interface SpaceUpload { id: number; name: string; state: 'waiting' | 'sending' | 'failed'; reason?: string }
 

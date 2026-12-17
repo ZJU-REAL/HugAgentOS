@@ -232,7 +232,8 @@ def test_load_artifact_meta_deleted(monkeypatch):
 # ── infer_source ─────────────────────────────────────────────────────────────
 
 def test_infer_source_extra_data_wins():
-    from core.files.artifacts.reader import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD, infer_source
+    from core.files.artifacts.reader import infer_source
+    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
     assert infer_source(_make_artifact_row(
         artifact_id="ai_x", extra_data={"source": "user_upload"}
     )) == SOURCE_USER_UPLOAD
@@ -242,7 +243,8 @@ def test_infer_source_extra_data_wins():
 
 
 def test_infer_source_falls_back_to_id_prefix():
-    from core.files.artifacts.reader import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD, infer_source
+    from core.files.artifacts.reader import infer_source
+    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
     assert infer_source(_make_artifact_row(
         artifact_id="ua_abc", extra_data={}
     )) == SOURCE_USER_UPLOAD

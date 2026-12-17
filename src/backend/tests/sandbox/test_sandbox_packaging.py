@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from core.sandbox.providers.opensandbox import volumes
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -21,13 +20,3 @@ def test_opensandbox_controller_copy_sources_survive_restricted_context():
         for item in (source, *source.parents):
             if item != Path("."):
                 assert item.as_posix() in included, f"build context excludes {item}"
-
-
-def test_skill_mount_requires_host_storage(monkeypatch):
-    from types import SimpleNamespace
-    import pytest
-    from core.sandbox.errors import SandboxError
-    monkeypatch.setattr(volumes, "settings", SimpleNamespace(
-        sandbox=SimpleNamespace(opensandbox_host_storage_path="")))
-    with pytest.raises(SandboxError, match="HOST_STORAGE_PATH"):
-        volumes._make_skills_volumes("user")

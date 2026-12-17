@@ -196,7 +196,7 @@ def test_scratch_export_references_original(local_project, monkeypatch, tmp_path
     source, scope = local_project
     from core.sandbox.workspace import resolution as _paths
 
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     scratch = root / "scratch.txt"
@@ -396,7 +396,7 @@ def test_pin_session_file_without_export(local_project, monkeypatch, tmp_path, b
     from features.desktop.local.grants import add_grant
 
     _, scope = local_project
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(root))
@@ -422,7 +422,7 @@ def test_path_delivery_rejects_invalid_sources(local_project, monkeypatch, tmp_p
     import importlib
 
     _, scope = local_project
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(tmp_path))
@@ -461,7 +461,7 @@ def test_session_relative_delivery_reports_partial_failure(local_project, monkey
     from features.desktop.local.grants import add_grant
     from core.files.artifacts.store import get_artifact
 
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(root))

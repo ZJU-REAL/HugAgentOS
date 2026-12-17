@@ -54,7 +54,7 @@ def test_plan_tool_is_a_builtin_kind_with_a_label(db_session, monkeypatch):
     from sqlalchemy.orm import sessionmaker
 
     monkeypatch.setattr(pvs, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    assert "plan_tool" in prompt_kinds_module.BUILTIN_KINDS
+    assert "plan_tool" in prompt_kinds_module.KIND_SPECS
     assert any(k["key"] == "plan_tool" and k["builtin"] for k in prompt_kinds_module.all_kinds())
 
 

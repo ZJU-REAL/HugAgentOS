@@ -44,7 +44,7 @@ def resolve_desktop_progressive_plugins(
     """
     from features.desktop.capabilities import registry
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier
-    from core.capabilities.identity_rules import LOCAL_PROFILE
+    from core.capabilities.constants import LOCAL_PROFILE
 
     profile = skill_account.current_account_profile() if skill_account.account_authorized_for(user_id) else None
     result = plugin_runtime_models.ProgressiveResolution()

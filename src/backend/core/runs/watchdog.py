@@ -14,7 +14,7 @@ import core.llm.runtime.human_interaction as human_interaction
 import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.tasks as tasks
 from core.infra.logging import get_logger
 from core.db.threads import run_db, run_in_session
@@ -138,7 +138,7 @@ def _chat_has_live_job(chat_id: Optional[str], now: datetime) -> bool:
     try:
         from core.db.models import Job
 
-        cutoff = now - _datetime.timedelta(seconds=settings._STALE_QUIET_SEC)
+        cutoff = now - _datetime.timedelta(seconds=run_constants.STALE_QUIET_SEC)
         with engine.SessionLocal() as db:
             return (
                 db.query(Job.job_id)
@@ -185,8 +185,8 @@ async def reap_stale_runs() -> int:
     from sqlalchemy import func
 
     now = clock._utcnow()
-    cutoff = now - _datetime.timedelta(seconds=settings._STALE_RUN_MAX_AGE_SEC)
-    hard_cutoff = now - _datetime.timedelta(seconds=settings._HARD_MAX_AGE_SEC)
+    cutoff = now - _datetime.timedelta(seconds=run_constants.STALE_RUN_MAX_AGE_SEC)
+    hard_cutoff = now - _datetime.timedelta(seconds=run_constants.HARD_MAX_AGE_SEC)
     def _stale_candidates(db):
         candidates = (
             db.query(
@@ -273,7 +273,7 @@ async def reap_stale_runs() -> int:
                 logger.info("chat_run_stale_skip_inprocess", run_id=rid)
                 continue
             last_ms = await _stream_last_write_ms(rid)
-            if last_ms is not None and (now_ms - last_ms) < settings._STALE_QUIET_SEC * 1000:
+            if last_ms is not None and (now_ms - last_ms) < run_constants.STALE_QUIET_SEC * 1000:
                 # The stream is still producing: this is a long task, not a zombie — skip this round
                 logger.info(
                     "chat_run_stale_skip_active",
@@ -305,7 +305,7 @@ async def reap_stale_runs() -> int:
         if (
             task is not None
             and not task.done()
-            and payload.get("kind") not in settings._COOPERATIVE_KINDS
+            and payload.get("kind") not in run_constants.COOPERATIVE_KINDS
         ):
             task.cancel()
             try:

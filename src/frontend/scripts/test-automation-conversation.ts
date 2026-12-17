@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 
 import {
-  AUTOMATION_CHAT_TEMPLATE,
   AUTOMATION_PLUGIN_SLUG,
   resolveAutomationPluginReference,
 } from '../src/utils/automationConversation';
+import { AUTOMATION_CHAT_TEMPLATE } from '../src/constants/automation';
 
 assert.equal(AUTOMATION_PLUGIN_SLUG, 'automation');
 assert.equal(

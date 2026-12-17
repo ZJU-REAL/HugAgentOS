@@ -14,10 +14,8 @@ import shlex
 import uuid
 from datetime import timedelta
 
-from core.sandbox.workspace.identity import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 
-STATE_DIR_NAME = ".hugagent-sync"
-STATE_DIR = "/workspace/" + STATE_DIR_NAME
 
 _SCAN = r"""
 import hashlib, json, os, stat, sys

@@ -1,11 +1,11 @@
 // Release notices (SSE `release` events) trigger signed update checks and a
 // background prefetch, never installation. One subscription and one coalescing worker per process.
 import { setTimeout as delay } from 'node:timers/promises';
+import { CLOUD_REQUEST_TIMEOUT_MS } from '../constants.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 import type { FetchFn } from './staging.ts';
 
-export const FALLBACK_SECONDS = 300;
-const RESPONSE_TIMEOUT_MS = 15_000; // same as CLOUD_REQUEST_TIMEOUT_MS
+const FALLBACK_SECONDS = 300;
 const IDLE_TIMEOUT_MS = 45_000;
 const SAFETY_INTERVAL_MS = 1_800_000;
 const MAX_BUFFER = 16384;
@@ -137,7 +137,7 @@ async function listen(
   const abort = new AbortController();
   const stop = () => abort.abort();
   stopped.addEventListener('abort', stop, { once: true });
-  const timeout = setTimeout(stop, RESPONSE_TIMEOUT_MS);
+  const timeout = setTimeout(stop, CLOUD_REQUEST_TIMEOUT_MS);
   let safety: NodeJS.Timeout | undefined;
   try {
     const response = await doFetch(endpoint, { headers: { accept: 'text/event-stream' }, signal: abort.signal });

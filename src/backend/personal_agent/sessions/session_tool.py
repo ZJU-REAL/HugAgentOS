@@ -19,17 +19,12 @@ from hugagent_cli.contract import (
     FIELDS, GUIDE, READS, STATUS_COMPLETED, STATUS_FAILED, STATUS_NOT_EXECUTED, STATUS_OUTCOME_UNKNOWN,
 )
 from core.db.engine import SessionLocal
+from core.runs.constants import TERMINAL_STATUSES
+from personal_agent.constants import RECONCILED, SESSION_DEADLINE_S, SESSION_OUTPUT_CHARS, SESSION_TOOL_KEY_PREFIX
 
-NAME = "pa_hugagent"
-# Request keys of this tool's calls. The run watcher follows the sends made this way.
-KEY_PREFIX = "tool:"
 DEVICE_LIST = "device.list"
-RUN_TERMINAL = {"completed", "failed", "cancelled", "needs_attention"}
 MAX_WAIT = 600
 POLL_SEC = 5
-OUTPUT_CHARS = 20000
-# A proactive task reads several chats in one run, and every result stays in its context.
-PROACTIVE_OUTPUT_CHARS = 6000
 
 COMMON = """The user's own HugAgentOS: their projects, chats and the runs working in those chats.
 target is web (the user's HugAgentOS on the web, the default; not your own cloud computer) or
@@ -91,11 +86,11 @@ def request_key(task_id, target, operation, args):
     """A write keeps one key per task and exact action: after the user approves it, the task's
     next run finds the receipt instead of asking again. Reads always run fresh."""
     if operation in READS or not task_id:
-        return KEY_PREFIX + uuid.uuid4().hex
+        return SESSION_TOOL_KEY_PREFIX + uuid.uuid4().hex
     body = json.dumps([task_id, target, operation, args], sort_keys=True, ensure_ascii=False)
-    return KEY_PREFIX + hashlib.sha256(body.encode()).hexdigest()[:48]
+    return SESSION_TOOL_KEY_PREFIX + hashlib.sha256(body.encode()).hexdigest()[:48]
 
-def bounded(value, limit=OUTPUT_CHARS):
+def bounded(value, limit=SESSION_OUTPUT_CHARS):
     text = json.dumps(value, ensure_ascii=False, default=str)
     if len(text) <= limit: return text
     return text[:limit] + "\n[truncated: ask for fewer items with page_size]"
@@ -150,14 +145,14 @@ def report(job):
             out["message"] = ("It was withdrawn before it ran (session management turned off, the computer unlinked "
                               "or the task changed); it did not run. Safe to retry once that is fixed.")
         return out
-    if state == session_queue.RECONCILED:
+    if state == RECONCILED:
         out.setdefault("error", "checked_by_user")
         out["retryable"] = True
         out["message"] = "The user checked that this did not take effect. It may be asked again."
         return out
     if state == "outcome_unknown":
         out.setdefault("error", "no_answer")
-        seconds = str(session_queue.DEADLINE_SECONDS)
+        seconds = str(SESSION_DEADLINE_S)
         if read:
             out["retryable"] = True
             out["message"] = "No answer from " + where + " within " + seconds + " s; a read changes nothing. Safe to retry."
@@ -243,8 +238,8 @@ async def follow(uid, args, target, task_id, seconds):
     while True:
         result = await call(uid, "run.status", args, target, task_id)
         status = result["result"].get("status") if isinstance(result.get("result"), dict) else None
-        if status in RUN_TERMINAL or status is None or time.monotonic() >= end:
-            if status in RUN_TERMINAL and task_id: observed(task_id, uid, args["run_id"])
+        if status in TERMINAL_STATUSES or status is None or time.monotonic() >= end:
+            if status in TERMINAL_STATUSES and task_id: observed(task_id, uid, args["run_id"])
             return result
         await asyncio.sleep(POLL_SEC)
 
@@ -258,7 +253,7 @@ def observed(task_id, uid, run_id):
         task.checkpoint = state
         db.commit()
 
-def build(uid, task_id=None, output_chars=OUTPUT_CHARS):
+def build(uid, task_id=None, output_chars=SESSION_OUTPUT_CHARS):
     """The tool function for one context: a task (task_id) or a conversation turn.
     output_chars bounds the text of one result."""
     writes = bool(task_id)
@@ -271,7 +266,7 @@ def build(uid, task_id=None, output_chars=OUTPUT_CHARS):
             else:
                 result = await call(uid, operation, args, target, task_id)
                 status = (result.get("result") or {}).get("status") if isinstance(result.get("result"), dict) else None
-                if operation == "run.status" and task_id and status in RUN_TERMINAL:
+                if operation == "run.status" and task_id and status in TERMINAL_STATUSES:
                     observed(task_id, uid, (args or {})["run_id"])
         except HTTPException as exc:
             result = refused(exc, exc.status_code)

@@ -31,7 +31,8 @@ from core.config.settings import settings
 from core.db.engine import get_db
 from core.db.threads import run_in_session
 from core.models.config import ModelConfigService
-from core.models.repository import ROLE_DEFINITIONS, assign_role, create_provider, delete_provider, export_all, get_provider, import_all, list_providers, list_role_assignments, provider_has_capability, provider_is_referenced, role_required_capability, set_provider_test_result, unassign_role, update_provider
+from core.models.repository import assign_role, create_provider, delete_provider, export_all, get_provider, import_all, list_providers, list_role_assignments, provider_has_capability, provider_is_referenced, role_required_capability, set_provider_test_result, unassign_role, update_provider
+from core.models.constants import ROLE_DEFINITIONS
 from core.infra.responses import success_response
 from core.auth.model_selection import user_can_switch_model
 from core.models.selection import list_user_selectable_models
@@ -372,7 +373,8 @@ async def _autofill_api_protocol(
         return
     extra_config.pop("api_protocol_source", None)
 
-    from core.models.providers.protocol_probe import PROBE_VERSION, detect_api_protocol
+    from core.models.providers.protocol_probe import detect_api_protocol
+    from core.models.constants import PROBE_VERSION
 
     result = await detect_api_protocol(
         base_url=base_url, api_key=api_key, model_name=model_name
@@ -532,7 +534,7 @@ def get_main_capabilities(
     # context-usage gauge reflects the model's true window instead of a guess.
     # 0 when unconfigured — the frontend falls back to a heuristic/default.
     main_context_length = int(cfg.context_length) if cfg and cfg.context_length else 0
-    from core.llm.runtime.file_context import ATTACHMENT_HANDLE_EST_CHARS
+    from core.llm.constants import ATTACHMENT_HANDLE_EST_CHARS
     # Image reading: either the main model is natively multimodal, or a `vision` role
     # model is assigned and the vision bridge transcribes images into text evidence.
     # The frontend uses `can_read_image` alone to decide whether to offer image upload;

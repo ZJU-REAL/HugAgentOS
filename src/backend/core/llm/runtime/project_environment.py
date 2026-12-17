@@ -7,7 +7,7 @@ import logging
 from dataclasses import dataclass, field
 from threading import Lock
 
-from core.projects.environment.config import FIELDS
+from core.projects.constants import ENVIRONMENT_FIELDS
 from core.projects.environment.service import ProjectEnvironmentService
 from fastapi import HTTPException
 
@@ -128,9 +128,13 @@ def _resolve(request):
         # This field is populated exclusively by server-side project context
         # builders. Keeping it in the parent context freezes settings for child
         # runs even when the project is edited while a response is executing.
-        config = _snapshot(
-            context, "project_environment_config", ProjectEnvironmentService(db).read(project)
-        )
+        config = context.get("project_environment_config")
+        if config is None:
+            config = _snapshot(
+                context, "project_environment_config", ProjectEnvironmentService(db).read(project)
+            )
+        # The live authorization every assembly re-checks: revoked grants
+        # narrow a frozen run, so this is not cached.
         graph = environment_resources(db, request.current_user_id)
         frozen = context.get("project_environment_effective")
         if frozen is None:
@@ -143,7 +147,7 @@ def _resolve(request):
             )
         # Revoked ownership/admin permissions may narrow a frozen run. They
         # can never widen it. A project-settings edit alone keeps this snapshot.
-        effective = {field: frozenset(frozen[field]) & frozenset(graph[field]) for field in FIELDS}
+        effective = {field: frozenset(frozen[field]) & frozenset(graph[field]) for field in ENVIRONMENT_FIELDS}
     request.project_ctx = context
     return ProjectEnvironmentPolicy(**effective, custom=config["mode"] == "custom")
 
@@ -173,7 +177,7 @@ def validate_project_environment(request):
     if current != request.project_environment:
         removed = {
             name: sorted(getattr(request.project_environment, name) - getattr(current, name, frozenset()))
-            for name in FIELDS
+            for name in ENVIRONMENT_FIELDS
         }
         logging.getLogger(__name__).warning(
             "project_environment_revoked run_id=%s removed=%s project_available=%s",

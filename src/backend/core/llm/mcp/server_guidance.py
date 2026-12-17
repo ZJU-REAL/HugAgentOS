@@ -18,7 +18,6 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional, Set
 
-SECTION_ID = "runtime/mcp_servers"
 MAX_INSTRUCTION_CHARS = 4000
 MAX_SECTION_CHARS = 16000
 MAX_LISTED_TOOLS = 40

@@ -1,7 +1,7 @@
 from tests.features.knowledge.kb_wiki_end_to_end_support import stub_llm  # noqa: F401 (fixture)
+from features.knowledge.constants import INDEX_SLUG
 from tests.features.knowledge.kb_wiki_end_to_end_support import (
     DOC_ID,
-    INDEX_SLUG,
     KBChunk,
     KBWikiPage,
     KB_ID,

@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 import shlex
 
-from personal_agent.computer.sandbox import SANDBOX_PYTHON, install_once
+from personal_agent.computer.sandbox import install_once
+from personal_agent.constants import SANDBOX_PYTHON
 
 SCRIPT = r"""import base64,json,os,pathlib,shlex,sys,uuid
 sources=json.loads(base64.b64decode(sys.argv[1]));digest=sys.argv[2]

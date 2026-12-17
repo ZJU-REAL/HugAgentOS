@@ -11,20 +11,8 @@ from features.workbench import external, policy, origin
 from core.auth.capabilities import resolve_user_capabilities
 from core.config.local_mode import local_mode_enabled
 from core.db.models import ContentBlock
+from features.workbench.constants import BUILTINS
 
-BUILTINS = {
-    "chat": ("对话", "builtin", "chat"),
-    "projects": ("项目", "builtin", "projects"),
-    "my_space": ("我的空间", "builtin", "my_space"),
-    "ability_center": ("能力中心", "builtin", "ability_center"),
-    "app_center": ("应用中心", "builtin", "app_center"),
-    "automation": ("定时任务", "builtin", "automation"),
-    "sites": ("站点", "builtin", "sites"),
-    "lab": ("实验室", "builtin", "lab"),
-    "settings": ("设置", "builtin", "settings"),
-    "docs": ("帮助", "builtin", "docs"),
-    "plan_mode": ("计划模式", "command", "enter_plan"),
-}
 WHITELIST_BUILTINS = {"automation", "plan_mode"}
 
 

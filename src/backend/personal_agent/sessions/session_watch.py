@@ -16,15 +16,14 @@ from core.db.models import ChatMessage, ChatRun, ChatSession, Project
 from core.db.repository.chat import ChatMessageRepository
 from core.infra.time import utc_now
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalSessionOperation as Operation, PersonalWorkItem
-from personal_agent.sessions.session_tool import KEY_PREFIX, RUN_TERMINAL
+from core.runs.constants import TERMINAL_STATUSES
+from personal_agent.constants import SESSION_RUN_EVENT, SESSION_TOOL_KEY_PREFIX, TASK_ACTIVE_STATUSES
 
 WATCH_HOURS = 24
 STATE_DAYS = 3
 STATE_CHATS = 8
 STATE_PROJECTS = 10
 REPLY_CHARS = 6000
-ACTIVE = ("queued", "running", "waiting", "computer_wait")
-EVENT = "session_run_finished"
 # A run on the user's computer is asked about through the device queue, at most this often.
 DEVICE_CHECK_SEC = 60
 WATCH_PREFIX = "watch:"
@@ -33,7 +32,7 @@ def started_runs(db, since, cloud=True):
     """Runs that a task started with the session tool: in the cloud, or on the user's computers."""
     where = Operation.target == "cloud" if cloud else Operation.target != "cloud"
     rows = db.scalars(select(Operation).where(Operation.operation == "chat.send", Operation.status == "completed",
-        where, Operation.request_key.like(KEY_PREFIX + "%"), Operation.work_item_id.is_not(None),
+        where, Operation.request_key.like(SESSION_TOOL_KEY_PREFIX + "%"), Operation.work_item_id.is_not(None),
         Operation.created_at >= since).order_by(Operation.created_at)).all()
     for row in rows:
         run_id = (row.result or {}).get("run_id") if isinstance(row.result, dict) else None
@@ -78,7 +77,7 @@ def device_run_ended(db, op, run_id):
     from personal_agent.sessions import session_queue
     last = db.scalars(select(Operation).where(Operation.user_id == op.user_id,
         Operation.request_key.like(WATCH_PREFIX + run_id + ":%")).order_by(Operation.created_at.desc()).limit(1)).first()
-    if last and last.status == "completed" and isinstance(last.result, dict) and last.result.get("status") in RUN_TERMINAL:
+    if last and last.status == "completed" and isinstance(last.result, dict) and last.result.get("status") in TERMINAL_STATUSES:
         return last.result
     if last and last.status in ("queued", "sent") and last.deadline > time.time():
         return None
@@ -101,7 +100,7 @@ def report_finished():
     with SessionLocal() as db:
         for op, run_id in list(started_runs(db, utc_now() - timedelta(hours=WATCH_HOURS), cloud=False)):
             task = db.get(PersonalWorkItem, op.work_item_id)
-            if task is None or task.status in ACTIVE: continue
+            if task is None or task.status in TASK_ACTIVE_STATUSES: continue
             if run_id in (task.checkpoint or {}).get("observed_runs", []): continue
             key = ("run:" + run_id)[:100]
             if db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == task.agent_id,
@@ -113,10 +112,10 @@ def report_finished():
         for op, run_id in started_runs(db, utc_now() - timedelta(hours=WATCH_HOURS)):
             task = db.get(PersonalWorkItem, op.work_item_id)
             # A task still working may follow the run itself; it is reported once the task is done.
-            if task is None or task.status in ACTIVE: continue
+            if task is None or task.status in TASK_ACTIVE_STATUSES: continue
             if run_id in (task.checkpoint or {}).get("observed_runs", []): continue
             run = db.get(ChatRun, run_id)
-            if run is None or run.user_id != op.user_id or run.status not in RUN_TERMINAL: continue
+            if run is None or run.user_id != op.user_id or run.status not in TERMINAL_STATUSES: continue
             key = ("run:" + run_id)[:100]
             if db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == task.agent_id,
                     PersonalMessageInbox.request_key == key)): continue
@@ -137,10 +136,10 @@ def report(task_id, agent_id, run_id, key, text):
         source = task_chat(db, agent, db.get(PersonalWorkItem, task_id))
         event = ChatMessageRepository(db).create({"message_id": "pa_evt_" + uuid.uuid4().hex, "chat_id": source,
             "role": "system", "content": text,
-            "extra_data": {"work_item_id": task_id, "event": EVENT, "run_id": run_id}}, commit=False)
+            "extra_data": {"work_item_id": task_id, "event": SESSION_RUN_EVENT, "run_id": run_id}}, commit=False)
         from personal_agent.conversation.router.triggers import enqueue
         enqueue(db, agent, kind="session_run", message=event, request_key=key,
-            payload={"kind": "task_event", "task_id": task_id, "event": EVENT, "run_id": run_id})
+            payload={"kind": "task_event", "task_id": task_id, "event": SESSION_RUN_EVENT, "run_id": run_id})
         try:
             db.commit()
         except IntegrityError:

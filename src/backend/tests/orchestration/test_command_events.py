@@ -36,7 +36,7 @@ async def test_memory_event_wakes_immediately_and_isolates_topics(monkeypatch):
     await bus.publish("u", "c", "wake")
     _, runs, _ = await asyncio.wait_for(waiter, .5)
     assert runs == ["wake"]
-    monkeypatch.setattr(commands_events, "MAX_EVENTS", 2)
+    monkeypatch.setattr(commands_events, "COMMAND_EVENTS_MAX", 2)
     bus = events.MemoryCommandEvents()
     for index in range(3):
         await bus.publish("u", "c", str(index))
@@ -241,7 +241,7 @@ async def test_memory_publish_unregisters_closed_subscriber_loop():
 
 def test_snapshot_is_bounded_and_returns_latest_runs(command_db, monkeypatch):
     from datetime import datetime, timezone
-    monkeypatch.setattr(commands_subscription, "MAX_EVENTS", 2)
+    monkeypatch.setattr(commands_subscription, "COMMAND_EVENTS_MAX", 2)
     run_ids = []
     for index in range(3):
         with command_db() as db:

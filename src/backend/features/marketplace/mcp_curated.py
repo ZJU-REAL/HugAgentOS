@@ -9,6 +9,7 @@ from features.marketplace import edition as ml
 from core.capabilities.mcp.management import tool_snapshot_hash
 from sqlalchemy.orm import Session
 from features.marketplace import mcp_validation
+from core.capabilities.constants import KIND_MCP
 
 def ensure_curated_market_items(db: Session) -> List[str]:
     """Seed credential-free official templates once, without resurrecting deletions."""
@@ -136,5 +137,5 @@ def ensure_curated_market_items(db: Session) -> List[str]:
         return []
     db.commit()
     for slug in seeded:
-        ml.set_listing_enabled(db, ml.KIND_MCP, slug, True, updated_by="system-curated")
+        ml.set_listing_enabled(db, KIND_MCP, slug, True, updated_by="system-curated")
     return seeded

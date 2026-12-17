@@ -7,7 +7,7 @@ restoreDeferredThinkingTextFragment
 } from '../../utils/streamSegments';
 import type { ChatStreamState } from './state';
 
-import { adoptPersistedBubble,appendTextSeg,appendThinkContent,findOwnBubble,reclassifyImplicitThinking } from './messageReducer';
+import { adoptPersistedBubble,findOwnBubble } from './messageReducer';
 function commitUpdate(s: ChatStreamState, streaming: boolean, cits?: CitationItem[], persistedMessageId?: string) {
     useChatStore.getState().updateStore((prev) => {
         const c = prev.chats[s.chatId];
@@ -121,16 +121,6 @@ export function appendOrUpdate(s: ChatStreamState, streaming: boolean, cits?: Ci
     s.streamingUpdateTimer = setTimeout(() => flushStreamingUpdate(s), delay - elapsed);
 }
 export function applySteerBoundary(s: ChatStreamState, eventObj: Record<string, unknown>) {
-    // Finish any half-buffered inline-reasoning token before freezing the
-    // current assistant bubble. The next model iteration starts a fresh bubble.
-    if (s.parseBuffer) {
-        if (s.thinkingPhaseActive && s.sawThinkCloseTag)
-            appendThinkContent(s, s.parseBuffer, true);
-        else
-            appendTextSeg(s, s.parseBuffer);
-        s.parseBuffer = '';
-    }
-    reclassifyImplicitThinking(s);
     s.deferredThinkingText = restoreDeferredThinkingTextFragment(s.segments, s.deferredThinkingText);
     // 冻结气泡前收尾：工具卡/思考块不留在最终答案之后（与历史重建同一规则）
     liftTrailingSegmentsAboveFinalText(s.segments);
@@ -202,11 +192,7 @@ export function applySteerBoundary(s: ChatStreamState, eventObj: Record<string, 
     s.metaDurationMs = null;
     s.allCitations = [];
     s.metaWorkspaceFiles = null;
-    s.parseBuffer = '';
     s.deferredThinkingText = undefined;
-    s.implicitThinkSegIdxs.clear();
-    s.sawThinkCloseTag = false;
-    s.thinkingPhaseActive = s.enableThinking && !s.structuredReasoning;
     s.bubbleUid = newMessageUid(true);
     s.bubbleStartedAt = Math.max(Date.now(), steerMessageTs + 1);
     appendOrUpdate(s, true);

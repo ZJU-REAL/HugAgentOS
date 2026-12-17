@@ -3,8 +3,7 @@ from fastapi import HTTPException
 from sqlalchemy import Index, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-
-INDEX_NAMES = ("uq_personal_file_folder_name", "uq_personal_file_root_name")
+from core.db.constants import PERSONAL_FILE_INDEX_NAMES
 
 
 def personal_file_indexes(*, enterprise=False):
@@ -18,9 +17,9 @@ def personal_file_indexes(*, enterprise=False):
             sqlite_where=text(scope + predicate),
         )
         for name, columns, predicate in (
-            (INDEX_NAMES[0], ("user_id", "user_folder_id", "filename"),
+            (PERSONAL_FILE_INDEX_NAMES[0], ("user_id", "user_folder_id", "filename"),
              "user_folder_id IS NOT NULL AND deleted_at IS NULL"),
-            (INDEX_NAMES[1], ("user_id", "filename"),
+            (PERSONAL_FILE_INDEX_NAMES[1], ("user_id", "filename"),
              "user_folder_id IS NULL AND deleted_at IS NULL"),
         )
     )
@@ -130,7 +129,7 @@ def validate_personal_filenames(db, flush_context, instances):
 def translate_personal_name_conflict(context):
     error = context.original_exception
     constraint = getattr(getattr(error, "diag", None), "constraint_name", None)
-    if constraint in INDEX_NAMES or str(error) in (
+    if constraint in PERSONAL_FILE_INDEX_NAMES or str(error) in (
         "UNIQUE constraint failed: artifacts.user_id, artifacts.user_folder_id, artifacts.filename",
         "UNIQUE constraint failed: artifacts.user_id, artifacts.filename",
     ):

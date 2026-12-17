@@ -31,18 +31,33 @@
 
 解析与数据结构在 `core/capabilities/skills/registry.py`：`AgentSkillMetadata`（轻量元数据，列表场景用）与 `AgentSkillSpec`（含完整指令，执行场景用）。`_scripts.json` 缺失时 `loader._auto_detect_scripts` 按扩展名自动生成白名单，用户无需手写。
 
-## 多源加载与优先级
+## 技能来源与存储
 
-`core/capabilities/skills/loader.py::MultiSourceSkillLoader` 通过后端抽象层（`backends/`：filesystem / database / composite）从多个来源加载技能，同 ID 冲突时高优先级覆盖（`core/capabilities/skills/config.py`）：
+技能只有两个来源，同 ID 冲突时数据库优先（`core/capabilities/skills/config.py`）：
 
-| 来源 | 目录 | 优先级 | 说明 |
+| 来源 | 位置 | 优先级 | 说明 |
 |---|---|---|---|
-| built-in | `src/backend/extensions/skills/default/` | 0 | 随仓库内置，始终启用 |
-| user | `~/.hugagent/skills/`（`HUGAGENT_USER_SKILLS_DIR`） | 50 | 文件系统用户技能 |
-| admin | `/app/storage/admin_skills/`（`HUGAGENT_ADMIN_SKILLS_DIR`） | 75 | 管理台管理（DB 存储 + 物化） |
-| project | `.hugagent/skills/`（`HUGAGENT_PROJECT_SKILLS_DIR`） | 100 | 项目级覆盖 |
+| built-in | `src/backend/extensions/skills/default/` | 0 | 随代码发布，始终启用 |
+| admin | `admin_skills` 表 | 75 | 通过产品写入的一切技能：管理台、市场、插件、蒸馏、进化、用户自建 |
 
-每个来源都可用 `HUGAGENT_DISABLE_{ADMIN,USER,PROJECT}_SKILLS=1` 单独禁用。
+桌面端另有 cloud 来源（能力存储，优先级 150）。旧的 user/project 目录来源及
+`HUGAGENT_{ADMIN,USER,PROJECT}_SKILLS_DIR`、`HUGAGENT_DISABLE_{ADMIN,USER,PROJECT}_SKILLS` 已删除。
+
+数据库负责版本管理（`admin_skills` 是当前版本，`admin_skill_versions` 是历史）；对象存储只放每个技能**最新版本**的文件
+（`core/capabilities/skills/store/`）。服务端的读写都只走这一个包：
+
+| 模块 | 职责 |
+|---|---|
+| `store/write.py` | 写技能行的唯一入口：`put` / `set_files` / `set_enabled` / `delete`，提交后调用 `changed()` 刷新本进程缓存 |
+| `store/hooks.py` | 任何 ORM 写入 `admin_skills` 提交后，在后台线程发布被改动的技能；回滚不发布 |
+| `store/publish.py` | 把技能写到对象存储：先写变化的文件、最后写 SKILL.md，再删除多余文件，最后写标记（指纹 + 每个文件的摘要）；`reconcile()` 在启动时和每 10 分钟修复遗漏 |
+| `store/index.py` | 智能体启动时按 metadata 注册技能：名字、简介（SKILL.md frontmatter）、`/workspace/skills/<id>`，不读任何文件 |
+| `store/read.py` | 后台读单个技能文件（`view_text_file`、运行提示），发布尚未完成时回退到数据库行 |
+| `store/local.py` | 没有对象存储挂载的沙箱使用的本地目录，按指纹只同步变化的技能 |
+
+对象存储布局（`store/layout.py`）：公共技能在 `{ENVIRONMENT}/skills/shared/<id>/`，私有技能在
+`{ENVIRONMENT}/skills/users/<uid>/<id>/`，标记在 `{ENVIRONMENT}/skills/.markers/<id>.json`（不挂载）。
+`STORAGE_TYPE=local` 时这些键就是 `STORAGE_PATH` 下的目录。不新增环境变量。
 
 ## extensions/skills 分层：default 与 marketplace
 
@@ -82,11 +97,9 @@
 
 ## 注入机制：技能如何进入提示词
 
-技能注册发生在 `core/llm/factory/build.py` 构建智能体时，按 [catalog](catalog.md) 的 `skills` 段与用户/子智能体配置决定启用集合（私有技能会按 `owner_user_id` 过滤防越权），然后逐个调用 AgentScope 的 `toolkit.register_agent_skill(skill_dir)`。AgentScope 会在系统提示词里生成技能清单，每项含名称、描述和 `{dir}` 目录路径。
+技能注册发生在 `core/llm/factory/build.py` 构建智能体时，按 [catalog](catalog.md) 的 `skills` 段与用户/子智能体配置决定启用集合（私有技能会按 `owner_user_id` 过滤防越权）。服务端由 `store/index.py` 为每个技能生成一个只含 metadata 的 loader：提示词清单里的名称、简介和目录 `/workspace/skills/<id>` 都来自数据库的小字段和 SKILL.md 正文，**注册技能不读附件、不读磁盘、不读对象存储**。桌面端仍从能力存储的目录注册；本机模式和草稿试运行由 `loader.register_skills_to_toolkit` 从本地技能目录注册。
 
-这里有一个关键的路径重定向（`loader._repoint_skill_dir_to_sandbox`）：注册时传入的是**后端物理路径**（内置技能在源码树、DB 技能物化在 `/app/storage/sandbox_skills/<id>`），但模型实际执行脚本的地方是**沙箱**，技能在沙箱里的统一路径是 `/workspace/skills/<id>`。因此注册后立即把提示词可见的 `dir` 改写为沙箱路径——否则模型会拿后端路径去调 bash，被路径校验拒绝。
-
-模型读取 SKILL.md 走受限的 `view_text_file` 工具（`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file`，只允许读技能目录内文件，沙箱路径自动映射回后端文件）。读取 SKILL.md 时系统会：
+模型读取 SKILL.md 走受限的 `view_text_file` 工具（`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file`）。服务端解析 `/workspace/skills/<id>/<路径>`，从该用户可读的发布副本（公共技能或本人私有技能）取这一个文件，别人的私有技能返回拒绝。普通对话可读该用户可见的全部技能；API、评测和项目环境范围的对话只能读本轮注册或中途启用的技能。读取 SKILL.md 时系统会：
 
 1. 把正文里的 `{baseDir}` 占位符替换为实际目录；
 2. 追加一段 Runtime Hint，告诉模型技能文件已就位于 `/workspace/skills/<id>/`、如何用 `bash` 执行脚本、如何用 `sandbox_put_artifact` / `sandbox_get_artifact` 交换输入输出文件。
@@ -94,42 +107,39 @@
 执行链路示意：
 
 ```
-用户请求 ──▶ 系统提示词（技能名称+描述+/workspace/skills/<id>）
+用户请求 ──▶ 系统提示词（技能名称+描述+/workspace/skills/<id>，只来自 metadata）
               │  模型判断需要该技能
               ▼
-       view_text_file(SKILL.md)        ← {baseDir} 替换 + Runtime Hint
+       view_text_file(SKILL.md)        ← 从对象存储取这一个文件 + {baseDir} 替换 + Runtime Hint
               │  按手册拼命令
               ▼
        bash("cd /workspace/skills/<id> && python scripts/foo.py …")
-              │  在沙箱执行（技能目录只读挂载）
+              │  在沙箱执行（技能目录是对象存储的只读挂载）
               ▼
        sandbox_get_artifact(产物路径) → 用户可下载
 ```
 
 ### 技能文件如何到达沙箱
 
-云端技能目录是当前技能源的派生视图，不能反过来作为“哪些技能仍有效”的依据。
-公共技能来自当前内置包和全局数据库技能；私有技能只来自当前用户的数据库记录。
-同 ID 的来源仍按既有优先级选择。
+技能在写入时就已经发布到对象存储，沙箱里没有“加载”这一步。
 
-- OpenSandbox 在新建、快照恢复及预热池交付新会话前，从当前技能源校准文件视图；
-  Script Runner 在执行前进行同样的校准。校准失败会阻止执行，不会继续使用旧目录。
-- 云端发布使用跨进程锁，在锁内读取当前数据库内容和所有者。完整文件树先写入暂存目录，
-  成功后替换旧树；新版移除的文件和空目录不会被保留。未变化的树核对内容和权限后复用。
-  暂存和退休文件位于沙箱技能挂载之外。
-- 公共库默认为 `$STORAGE_PATH/sandbox_skills`，私有文件位于同级的
-  `sandbox_skills_u/<user_id>`。用户视图通过相对链接引用公共技能。
-  沙箱仍以只读方式挂载 `/workspace/skills` 和 `/workspace/.skills_shared`；
-  后端通过可写的源目录发布和删除，因此无需放开沙箱写权限。
-- 网页、管理端、MCP 和插件删除路径会清理物化文件。新会话准备还会根据权威源移除历史孤儿，
-  不依赖其他进程的缓存是否已经失效。启动同步也采用同一套来源选择和发布流程。
-- Cube 无宿主挂载，通过内容寻址的压缩包传输当前文件树。压缩包标识包含路径、内容和文件权限，
-  不再仅按技能 ID 缓存；远端先解压再替换整个目录，同一沙箱的发布通过锁串行执行。
+- **OpenSandbox（Docker、K8s CSI、K8s sidecar）：** 技能和“我的空间”走同一套挂载授权
+  （`core/files/spaces/mounts.py::skill_grants`）：公共前缀只读挂到 `/workspace/.skills/shared`，
+  本人私有前缀只读挂到 `/workspace/.skills/own`。`/workspace/skills` 是沙箱内的普通目录，
+  里面是指向两个挂载的链接 `<id> -> /workspace/.skills/{shared|own}/<id>`。每条命令前比对可见技能集合的摘要
+  （按能力版本号缓存，加一次 Redis 读取），只有新增、删除技能或归属变化时才执行一次很小的重建链接脚本；
+  技能内容更新通过挂载实时可见，不需要任何操作，也不传输任何文件。技能挂载对文件元数据缓存 30 秒（Docker 由控制器、K8s sidecar 由 `docker/space-mount.py` 设置），每次打开文件少一次对象存储往返：读取 2000 个小文件从约 20 秒降到约 1.5 秒；“我的空间”仍不缓存。上线后挂载授权变化，已有沙箱会按现有逻辑重建一次。
+- **K8s sidecar** 的注入校验允许 `/workspace/.skills/(shared|own)` 只读挂载 `{PREFIX}/skills/` 前缀
+  （`deploy_kit/kubernetes/space_mounts.py`），需要重新部署 OpenSandbox server 镜像。
+- **没有挂载的沙箱**（Script Runner、Cube、K8s `sync` 模式、API Key 沙箱）使用本地目录：
+  公共技能在 `$STORAGE_PATH/sandbox_skills`，私有技能在 `sandbox_skills_u/<user_id>`，用户视图通过相对链接引用公共技能。
+  `store/local.py::materialize_local` 用一次小查询比对每个目录的指纹，只从对象存储取有变化的技能并清理已删除的；
+  Script Runner 在每次执行前、Cube 和 K8s `sync` 在交付前调用它。
 - 桌面本机模式继续使用能力存储的版本发布与视图机制。
 
-删除或替换成功后，新开启的沙箱必须只见到当前有效文件。验收应同时核对相对路径集合
-和文件内容：缺文件、多文件、同名文件内容不一致都不能视为同步成功。这里保证的是平台管理的
-技能目录；用户此前复制到其他工作目录的文件不属于技能发布目录。
+删除、依赖未就绪或改变归属后，对象存储里的旧副本会在提交后被删除，挂载和链接随即不再提供。
+被停用的技能仍保留发布副本和链接（与此前 Docker 部署一致），因为显式选择已停用的技能仍需可用；它不会出现在提示词的技能清单里。
+无法安全发布的技能（路径非法等）记录 `skill_store_publish_invalid` 告警并撤下已有副本，不影响其他技能。
 
 ### 插件的渐进式加载（Progressive Plugin Loading）
 
@@ -265,8 +275,9 @@
 | 路径 | 说明 |
 |---|---|
 | `src/backend/core/capabilities/skills/registry.py` | SKILL.md 解析、元数据/完整 Spec 数据结构 |
-| `src/backend/core/capabilities/skills/loader.py` | 多源加载、DB 技能物化、沙箱路径重定向 |
-| `src/backend/core/capabilities/skills/config.py` | 加载源优先级、统一沙箱技能目录、内置技能同步 |
+| `src/backend/core/capabilities/skills/store/` | 技能发布、读取、metadata 注册、统一写入、本地目录同步 |
+| `src/backend/core/capabilities/skills/loader.py` | 技能 metadata 与 Spec（桌面端另含能力存储发布） |
+| `src/backend/core/capabilities/skills/config.py` | 技能来源、本地技能目录与用户视图 |
 | `src/backend/core/capabilities/skills/deps/detector.py` | 脚本 pip/apt 依赖静态探测 |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite 加载后端 |
 | `src/backend/core/llm/tools/skill_tool.py` | 受限 view_text_file + {baseDir} 替换 + Runtime Hint |
@@ -285,4 +296,4 @@
 
 ### 技能附件路径兼容
 
-上传技能 ZIP 和单个附件时，Windows 反斜杠分隔符会转换为 /。ZIP 中的绝对路径、目录穿越和转换后重名或文件与目录冲突的路径会被拒绝。历史数据库技能在准备沙箱时采用相同的路径转换，不修改存储的附件内容。无法安全发布的技能会从本次沙箱视图排除并记录 skill_publication_invalid 告警，避免阻断其他技能和集成登录；管理员可根据告警修正后重新上传。
+上传技能 ZIP 和单个附件时，Windows 反斜杠分隔符会转换为 /。ZIP 中的绝对路径、目录穿越和转换后重名或文件与目录冲突的路径会被拒绝。历史数据库技能在发布时采用相同的路径转换，不修改存储的附件内容。无法安全发布的技能记录 skill_store_publish_invalid 告警并撤下已有副本，不影响其他技能；管理员可根据告警修正后重新上传。

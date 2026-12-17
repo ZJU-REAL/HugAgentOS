@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional
 
-from extensions.paths import SKILLS_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -24,120 +23,27 @@ class SkillSourceConfig:
 
 
 def get_default_skill_sources() -> List[SkillSourceConfig]:
-    """Get default skill source configurations.
+    """Skill sources in priority order (lowest first).
 
-    Priority levels:
-    - Built-in (priority=0): extensions/skills/
-    - Admin (priority=75): /app/storage/admin_skills/
-    - User (priority=50): ~/.hugagent/skills/
-    - Project (priority=100): .hugagent/skills/
-
-    Environment variables:
-    - HUGAGENT_ADMIN_SKILLS_DIR: Override admin skills directory
-    - HUGAGENT_USER_SKILLS_DIR: Override user skills directory
-    - HUGAGENT_PROJECT_SKILLS_DIR: Override project skills directory
-    - HUGAGENT_DISABLE_ADMIN_SKILLS: Disable admin skills (set to "1" or "true")
-    - HUGAGENT_DISABLE_USER_SKILLS: Disable user skills (set to "1" or "true")
-    - HUGAGENT_DISABLE_PROJECT_SKILLS: Disable project skills (set to "1" or "true")
-
-    Returns:
-        List of SkillSourceConfig in priority order (lowest to highest).
+    - built-in (0): ``extensions/skills/default/``, shipped with the code;
+    - admin (75): the ``admin_skills`` table, i.e. every skill written through the
+      product (admin console, marketplace, plugins, users' own). ``root_dir`` is
+      unused: these skills live in the database and object storage;
+    - cloud (150, desktop app only): skills synced from the cloud into the
+      capability store.
     """
-    sources: List[SkillSourceConfig] = []
-
-    # 1. Built-in skills (always enabled)
-    # Installable marketplace skills are scanned separately from built-in defaults.
-    builtin_dir = SKILLS_DIR / "default"
-    sources.append(
-        SkillSourceConfig(
-            name="built-in",
-            root_dir=builtin_dir.resolve(),
-            priority=0,
-            enabled=True,
-        )
-    )
-
-    # 2. Admin skills (managed via admin backend)
-    admin_skills_dir = os.getenv(
-        "HUGAGENT_ADMIN_SKILLS_DIR",
-        "/app/storage/admin_skills/",
-    )
-    admin_disabled = os.getenv("HUGAGENT_DISABLE_ADMIN_SKILLS", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    sources.append(
-        SkillSourceConfig(
-            name="admin",
-            root_dir=Path(admin_skills_dir).expanduser().resolve(),
-            priority=75,
-            enabled=not admin_disabled,
-        )
-    )
-
     from core.harness.registry.run_capabilities import has_run_capabilities
 
-    caps_mode = has_run_capabilities()
-
-    # 3. User skills (flat ``<id>/SKILL.md`` folders). On a desktop with a
-    #    capability store this directory *is* ``<root>/skills`` and is owned by
-    #    the store (profile sub-trees); hand-dropped folders are listed as
-    #    pending and installed only when the user asks.
-    user_skills_dir = os.getenv(
-        "HUGAGENT_USER_SKILLS_DIR",
-        "~/.hugagent/skills",
-    )
-    user_disabled = os.getenv("HUGAGENT_DISABLE_USER_SKILLS", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    if not caps_mode:
-        sources.append(
-            SkillSourceConfig(
-                name="user",
-                root_dir=Path(user_skills_dir).expanduser().resolve(),
-                priority=50,
-                enabled=not user_disabled,
-            )
-        )
-
-    # 4. Project skills
-    project_skills_dir = os.getenv(
-        "HUGAGENT_PROJECT_SKILLS_DIR",
-        ".hugagent/skills",
-    )
-    project_disabled = os.getenv("HUGAGENT_DISABLE_PROJECT_SKILLS", "").lower() in (
-        "1",
-        "true",
-        "yes",
-    )
-    sources.append(
-        SkillSourceConfig(
-            name="project",
-            root_dir=Path(project_skills_dir).expanduser().resolve(),
-            priority=100,
-            enabled=not project_disabled,
-        )
-    )
-
-    # 5. The current cloud account's installed skills, read from the desktop
-    #    capability store. Not a priority override: a same-named skill from two
-    #    sources is decided by the resolver (core.capabilities.skills) and shown
-    #    to the user, never silently replaced.
-    if caps_mode:
+    sources: List[SkillSourceConfig] = [
+        SkillSourceConfig(name="built-in", root_dir=_builtin_skills_dir(), priority=0),
+        SkillSourceConfig(name="admin", root_dir=Path("/db/admin_skills"), priority=75),
+    ]
+    if has_run_capabilities():
         from core.harness.registry.local_publication import local_publication
 
         sources.append(
-            SkillSourceConfig(
-                name="cloud",
-                root_dir=local_publication().skill_root(),
-                priority=150,
-                enabled=True,
-            )
+            SkillSourceConfig(name="cloud", root_dir=local_publication().skill_root(), priority=150)
         )
-
     return sources
 
 
@@ -166,9 +72,9 @@ def sandbox_skills_path() -> Path:
 def get_sandbox_skills_dir() -> Path:
     """Host-backed directory holding the files of every **shared** skill.
 
-    Built-in skills are synced in at startup (see
-    ``sync_builtin_skills_to_sandbox_dir``) and global DB/admin skills are
-    materialized here on demand (see ``loader._materialize_skill_files``).
+    Used by sandboxes that cannot mount object storage (Script Runner, Cube,
+    Kubernetes ``sync`` mode, API-key sandboxes), which ``store.local`` keeps in
+    line with the published skills, and by the desktop capability store.
     Private skills go to their owner's dir instead (``get_user_skills_dir``) —
     see the layout note further down — and both surface inside the sandbox at
     the one path ``/workspace/skills/<id>``.
@@ -197,48 +103,27 @@ def get_sandbox_skills_dir() -> Path:
 
 
 def sync_builtin_skills_to_sandbox_dir() -> int:
-    """Publish current shared skills at startup, honoring source priorities.
+    """Desktop app: rebuild the device view of the capability store at startup.
 
-    Reconcile complete file trees rather than overlaying bundled files on DB
-    overrides. Returns the number of configured built-in source entries.
+    Built-ins are linked to the shipped bundle, nothing is copied. The server
+    publishes skills to object storage instead (``skills.store``).
     """
-    from core.harness.registry.run_capabilities import has_run_capabilities
+    from core.harness.registry.local_publication import local_publication
 
-    if has_run_capabilities():
-        # Desktop store: the shared dir is a link view — built-ins are linked to
-        # the shipped bundle, nothing is copied.
-        from core.harness.registry.local_publication import local_publication
-
-        report = local_publication().rebuild_device_view()
-        logger.info("[skills-sync] device view rebuilt → %s", report.view_dir)
-        return len(report.linked) + len(report.relinked)
-
-    from core.capabilities.skills.publication import prepare_skill_view
-
-    # Startup is a publisher too: resolve DB overrides and retired bundles
-    # under the same lock as every other writer.
-    prepare_skill_view()
-    return sum(
-        1 for src in get_default_skill_sources() if src.name == "built-in"
-        for path in src.root_dir.glob("*/SKILL.md")
-    )
+    report = local_publication().rebuild_device_view()
+    logger.info("[skills-sync] device view rebuilt → %s", report.view_dir)
+    return len(report.linked) + len(report.relinked)
 
 
 # ── 技能文件在沙箱里的两层布局 ────────────────────────────────────────────
-# 公共技能（内置 + owner_user_id 为空的全局技能）放共享目录 get_sandbox_skills_dir()；
-# 私有技能（用户自己创建/从市场安装的）放各自的用户目录 get_user_skills_dir(uid)。
-# 沙箱里挂的是**用户目录**（/workspace/skills），公共技能以相对软链
-# ``<id> -> ../.skills_shared/<id>`` 出现在里面，共享目录另挂到隐藏的
-# /workspace/.skills_shared —— 它只是让软链能解析的落点，模型只需要认 /workspace/skills。
-# 相对软链在三处都解析得到同一份文件：宿主机（.skills_shared -> ../sandbox_skills）、
-# opensandbox 沙箱、script-runner 会话工作区。因此一个用户的沙箱里只有公共技能加他
-# 自己的私有技能，别人的私有技能（含市场技能安装时写入的 secrets.json）不可见，
-# 而且不复制任何文件、不随用户数增长占盘。
+# 没有对象存储挂载的沙箱（Script Runner、Cube、K8s sync、API Key）用本地目录：
+# 公共技能放共享目录 get_sandbox_skills_dir()，私有技能放各自的用户目录
+# get_user_skills_dir(uid)，由 skills.store.local 按发布指纹同步。用户目录就是视图：
+# 公共技能以相对软链 ``<id> -> ../.skills_shared/<id>`` 出现在里面，模型只认
+# /workspace/skills。别人的私有技能（含 secrets.json）不在这个视图里，也不复制文件。
+# 挂载对象存储的 OpenSandbox 不用这些目录，见 skills.store.layout。
 SHARED_LINK_NAME = ".skills_shared"
-# 旧布局的中转名（非隐藏，模型 ls /workspace 会看到）。仍保留为保留名，迁移见
-# _migrate_legacy_shared_links。
-LEGACY_SHARED_LINK_NAME = "skills_shared"
-_RESERVED_VIEW_NAMES = frozenset({SHARED_LINK_NAME, LEGACY_SHARED_LINK_NAME})
+_RESERVED_VIEW_NAMES = frozenset({SHARED_LINK_NAME})
 
 
 def _shared_link_target(name: str) -> Path:
@@ -253,25 +138,6 @@ def _replace_symlink(link: Path, target: Path) -> None:
         tmp.unlink()
     tmp.symlink_to(target, target_is_directory=True)
     os.replace(tmp, link)
-
-
-def _migrate_legacy_shared_links(root: Path) -> None:
-    """Repoint every view link from ``../skills_shared/<id>`` to the hidden hop, then drop the old hop.
-
-    Idempotent and safe to race: each link is swapped atomically, and the old hop
-    is removed last, so a view not yet migrated keeps resolving until then.
-    """
-    legacy_prefix = Path("..") / LEGACY_SHARED_LINK_NAME
-    for view in root.iterdir():
-        if view.name in _RESERVED_VIEW_NAMES or view.is_symlink() or not view.is_dir():
-            continue
-        for entry in view.iterdir():
-            if entry.is_symlink() and entry.readlink() == legacy_prefix / entry.name:
-                _replace_symlink(entry, _shared_link_target(entry.name))
-    try:
-        (root / LEGACY_SHARED_LINK_NAME).unlink()
-    except FileNotFoundError:
-        pass
 
 
 def get_user_skills_root() -> Path:
@@ -296,8 +162,6 @@ def get_user_skills_root() -> Path:
         except FileExistsError:
             if not link.is_symlink() or link.readlink() != expected:
                 raise
-    if (root / LEGACY_SHARED_LINK_NAME).is_symlink():
-        _migrate_legacy_shared_links(root)
     return root
 
 
@@ -320,17 +184,6 @@ def get_user_skills_dir(user_id: Optional[str]) -> Optional[Path]:
     if path.is_symlink():
         raise ValueError("User skill directory must not redirect to another directory")
     return path
-
-
-def skill_files_dir(skill_id: str, owner_user_id: Optional[str] = None) -> Path:
-    """Where a skill's files are materialized: the owner's dir for private skills, the shared dir otherwise."""
-    from core.capabilities.skills.publication import safe_skill_id
-
-    safe_skill_id(skill_id)
-    owner_dir = get_user_skills_dir(owner_user_id)
-    if owner_user_id and owner_dir is None:
-        raise ValueError("Private skill owner cannot be mapped to a safe directory")
-    return (owner_dir if owner_dir is not None else get_sandbox_skills_dir()) / skill_id
 
 
 def sync_user_skill_view(user_id: Optional[str]) -> Optional[Path]:
@@ -398,7 +251,8 @@ def purge_skill_sandbox_files(skill_id: str) -> bool:
         local_publication().rebuild_views(None)
         return removed
 
-    from core.capabilities.skills.publication import publication_lock, remove_entry
+    from core.capabilities.skills.store.files import remove_entry
+    from core.capabilities.skills.store.local import publication_lock
 
     with publication_lock():
         removed = False
@@ -414,7 +268,9 @@ def purge_skill_sandbox_files(skill_id: str) -> bool:
 
 
 def _builtin_skills_dir() -> Path:
-    return SKILLS_DIR / "default"
+    from core.capabilities.skills.store.sources import builtin_root
+
+    return builtin_root()
 
 
 def model_facing_skill_dir(skill_id: str, real_dir: str) -> str:

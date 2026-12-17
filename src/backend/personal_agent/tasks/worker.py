@@ -6,11 +6,11 @@ import logging
 from personal_agent.computer import computer_wait
 from personal_agent.models import PersonalAgent
 from personal_agent.context import AgentContext
+from personal_agent.constants import AWAITING_APPROVAL
 
 log = logging.getLogger(__name__)
 MAX_AUTO_RESUMES = 2
 UNCONFIRMED = "操作结果尚未确认，请核对后继续。"
-AWAITING_APPROVAL = "等待你批准操作"
 
 def resumable(row):
     """An interrupted run can restart only when no external effect is unconfirmed."""

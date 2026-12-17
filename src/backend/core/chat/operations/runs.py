@@ -55,9 +55,7 @@ def chat_active_run(chat_id, user=None, db=None):
     payload = run.request_payload if isinstance(run.request_payload, dict) else {}
     kind = payload.get("kind", "chat")
     plan_id = payload.get("plan_id")
-    # Resume needs the run's thinking mode: the SSE replay parser must start in
-    # the right phase. The model emits reasoning with the opening <think> tag
-    # frequently absent, so a wrong initial phase flattens it into the answer.
+    # The resuming client restores the run's thinking switch from this field.
     resolved_mode = payload.get("chat_mode") or (
         "medium" if payload.get("enable_thinking", True) else "fast"
     )

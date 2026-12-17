@@ -36,14 +36,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from core.db.threads import run_db
 from core.infra.logging import get_logger
 from orchestration.loops.planner import plan_requirements, replan_remaining, scout_workspace
-from orchestration.loops.requirements import (
-    CONTINUE,
-    DONE,
-    NEED_HUMAN,
-    GoalSpec,
-    decompose_requirements,
-    extract_acceptance_criteria,
-)
+from orchestration.loops.requirements import GoalSpec, decompose_requirements, extract_acceptance_criteria
+from orchestration.loops.constants import CONTINUE, DONE, NEED_HUMAN
 from orchestration.loops.reviewer import loop_tool_result_limit, review_requirement
 
 logger = get_logger(__name__)
@@ -465,9 +459,6 @@ async def _run_worker_iteration(
                 text += payload
                 if emit and not hold_output:
                     await emit({"type": "content", "event": "ai_message", "delta": payload})
-            elif et == "reasoning_protocol":
-                if emit:
-                    await emit({"type": "thinking", **payload})
             elif et == "thinking_delta":
                 if emit:
                     await emit({"type": "thinking", "delta": payload})

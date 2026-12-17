@@ -6,7 +6,7 @@ from typing import Optional
 
 from mcp.server.mcpserver import Context
 
-HDR_USER = "x-current-user-id"
+from extensions.mcp_servers.constants import HDR_USER
 
 
 def header(ctx: Optional[Context], name: str) -> Optional[str]:

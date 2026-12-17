@@ -11,11 +11,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
-# Wire contract shared by the uploading client and the receiving gateway route.
-UPLOAD_OPTIONS_HEADER = "x-capability-upload-options"
-UPLOAD_SCHEMA_HEADER = "x-capability-schema"
-MAX_UPLOAD_OPTIONS_CHARS = 16000
-
 
 @dataclass(frozen=True)
 class UploadChannel:

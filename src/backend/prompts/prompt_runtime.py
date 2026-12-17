@@ -17,14 +17,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.harness.execution_manifest import stable_hash
 from prompts.provider import FilesystemPromptProvider
+from prompts.constants import PROJECT_MODE_DISPLAY_NAME, PROJECT_MODE_PART_ID
 
 # ── System prompt TTL cache ──────────────────────────────────────────────
-_PROMPT_CACHE_TTL = 300.0  # seconds
-_PROMPT_NOW_SENTINEL = "__PROMPT_NOW_PLACEHOLDER__"
 _PROMPT_CACHE_MAX_ENTRIES = 256
-# Identify the conversation, not the prompt: whatever of them a prompt shows is
-# rendered into ``desktop_environment`` first, so they never join the cache key.
-_SESSION_ONLY_CTX_KEYS = ("chat_id", "sandbox_session_id")
 _prompt_cache_lock = Lock()
 # key -> (expires_at, prompt_template_without_now, ordered section templates),
 # least recently used first. Section templates stay in this process-local cache
@@ -359,8 +355,6 @@ def _prompt_cache_context_hash(ctx: Dict[str, Any]) -> str:
 
 
 from prompts.project_section import (  # noqa: E402 (project_section imports this module)
-    PROJECT_MODE_PART_ID,
-    PROJECT_MODE_DISPLAY_NAME,
     _PROJECT_MODE_DEFAULT_TEMPLATE,
 )
 

@@ -1,4 +1,5 @@
-import { encodeVoiceWav, MAX_VOICE_SECONDS } from './voiceWav';
+import { encodeVoiceWav } from './voiceWav';
+import { MAX_VOICE_SECONDS } from '../../constants/chat';
 
 export class VoiceCapture {
   stream: MediaStream | null = null;

@@ -5,7 +5,7 @@ agent.react_config.max_iters / agent.state.{cur_iter, reply_id, context},
 which can be faked with SimpleNamespace.
 """
 from core.evolution.profiles import agent_profile as agent_profile_module
-from core.evolution.profiles import agent_profile_constants as agent_profile_state_module
+from core.evolution.profiles.agent_profile import UNBOUNDED_REACT_TURNS
 
 from types import SimpleNamespace
 
@@ -189,7 +189,7 @@ def test_unbounded_profile_is_valid_and_bad_bounds_are_not():
     from core.evolution.profiles import agent_profile as AP
 
     unbounded = agent_profile_module.builtin_profile()
-    assert unbounded.max_react_turns == agent_profile_state_module.UNBOUNDED_REACT_TURNS
+    assert unbounded.max_react_turns == UNBOUNDED_REACT_TURNS
     ok, problems = agent_profile_module.validate_profile(unbounded)
     assert ok, problems
 

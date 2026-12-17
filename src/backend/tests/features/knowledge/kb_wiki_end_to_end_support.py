@@ -42,7 +42,7 @@ from features.knowledge.wiki import local_provider, pipeline
 from features.knowledge.wiki.config import WikiConfig
 
 
-from features.knowledge.wiki.finalize import INDEX_SLUG, finalize_kb_wiki
+from features.knowledge.wiki.finalize import finalize_kb_wiki
 
 
 from features.knowledge.wiki.llm import LLMBudget

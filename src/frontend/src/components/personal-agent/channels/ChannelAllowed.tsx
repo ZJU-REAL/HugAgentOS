@@ -5,7 +5,7 @@ import { Blank, BrandLogo, IconButton, MoreMenu, Row, Section, confirmDanger } f
 import { personalApi, errorText, type ChannelAccount, type PersonalChannel } from '../api';
 import { when } from '../shared/when';
 import { t } from '../../../i18n';
-import type { CHANNELS } from './channelMeta';
+import type { CHANNELS } from '../../../constants/channels';
 
 interface ChannelAllowedProps {
   bot: PersonalChannel;

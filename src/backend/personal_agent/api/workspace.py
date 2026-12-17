@@ -7,6 +7,7 @@ from core.infra.responses import success_response
 from personal_agent.api.schemas import WorkspaceFile
 from personal_agent.api.dependencies import service
 from personal_agent.api.dependencies import perform
+from personal_agent.constants import WORKSPACE, WRITER_USER
 
 router = APIRouter()
 
@@ -55,8 +56,7 @@ def workspace_read(path: str = Query(min_length=1, max_length=512), svc=Depends(
 def workspace_write(body: WorkspaceFile, svc=Depends(service)):
     """Save one file from the editor. Memory files go through the memory store (a version row,
     409 while Dreaming holds the memory lease, 400 on blocking lint); others through workspace.files."""
-    from personal_agent.memory import layout, store
-    from personal_agent.workspace.constants import WORKSPACE
+    from personal_agent.memory import store
     from personal_agent.workspace.files import relative, write_file
 
     agent = svc.identity.ensure()
@@ -68,7 +68,7 @@ def workspace_write(body: WorkspaceFile, svc=Depends(service)):
 
     def run():
         if store.is_memory(rel):
-            saved = store.write(svc.db, svc.identity.agent(), body.path, body.content, body.etag, writer=layout.USER_EDIT)
+            saved = store.write(svc.db, svc.identity.agent(), body.path, body.content, body.etag, writer=WRITER_USER)
             version = saved.pop("version")
             saved["version_id"] = version.id if version is not None else None
             svc.db.commit()

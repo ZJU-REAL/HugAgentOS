@@ -7,7 +7,7 @@ import typing as _typing
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.threads import run_in_session
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 from core.infra.logging import get_logger
 from core.runs.events.store import Entry
@@ -57,7 +57,7 @@ def _drain(
         cursor = entry_cursor
         if not isinstance(event, dict) or event.get("type") == "model_progress":
             continue
-        if event.get("type") == settings.TERMINAL_TYPE:
+        if event.get("type") == run_constants.TERMINAL_TYPE:
             return delivered, cursor, True
         if event.get("_offset", 0) > from_offset:
             delivered.append(event)

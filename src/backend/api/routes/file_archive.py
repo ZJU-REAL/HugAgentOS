@@ -11,7 +11,8 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from core.auth.backend import UserContext, get_current_user
-from core.files.content.archive_browser import ArchiveError, MAX_ARCHIVE_BYTES, inspect_archive, read_archive_member
+from core.files.content.archive_browser import ArchiveError, inspect_archive, read_archive_member
+from core.files.constants import MAX_ARCHIVE_BYTES
 from core.db.engine import get_db
 from core.infra.byte_range import byte_range_response, is_continuation_range
 from core.infra.exceptions import StorageError

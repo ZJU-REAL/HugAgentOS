@@ -11,12 +11,12 @@ from core.auth.capabilities import user_has_capability
 from core.config.settings import settings
 from core.db.models import UserShadow
 from core.harness.registry import is_enabled
+from personal_agent.constants import MODULE_NAME
 
-NAME = "personal_agent"
 CAPABILITY = "can_use_personal_agent"
 
 def module_enabled() -> bool:
-    return is_enabled(NAME)
+    return is_enabled(MODULE_NAME)
 
 def allowed(db, user_id: str) -> bool:
     if not module_enabled() or not user_id:

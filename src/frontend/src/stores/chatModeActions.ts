@@ -7,7 +7,7 @@ import { t } from '../i18n';
 import { newDraftChatId } from '../storage';
 import type { ChatItem } from '../types';
 import { usePluginStore } from './pluginStore';
-import { SITES_PLUGIN_SLUG } from './chatSupport';
+import { SITES_PLUGIN_SLUG } from '../constants/chat';
 
 export function createChatModeActions({ set, get, initializeDraftRunTarget, syncChatUrl }: ChatActionsContext): Pick<ChatState,
   'enterChatMode' | 'exitChatMode' | 'enterSiteMode'

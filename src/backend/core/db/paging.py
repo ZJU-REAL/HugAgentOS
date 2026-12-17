@@ -8,9 +8,7 @@
 from __future__ import annotations
 
 from typing import Any, Optional
-
-#: 调用方没给页长时用多少条一页。没有上限：页长由调用方决定。
-DEFAULT_PAGE_SIZE = 20
+from core.db.constants import DEFAULT_PAGE_SIZE
 
 
 def normalize_page(page: Any) -> int:

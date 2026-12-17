@@ -76,7 +76,8 @@ def vectorise_document_background(
             build_question_rows, delete_document_vectors, insert_rows,
         )
         from features.knowledge.vector_fields import truncate_utf8
-        from features.knowledge.kb_vector_state import TITLE_FIELD_MAX_BYTES, TAGS_FIELD_MAX_BYTES
+        from features.knowledge.constants import TAGS_FIELD_MAX_BYTES
+        from features.knowledge.constants import TITLE_FIELD_MAX_BYTES
         from core.db.engine import SessionLocal
         from features.knowledge.models import KBChunk
 

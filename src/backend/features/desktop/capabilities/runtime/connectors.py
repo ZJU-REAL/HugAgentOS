@@ -11,9 +11,10 @@ from typing import Optional
 
 from features.desktop.capabilities import registry
 from core.harness.capability_errors import PermissionDenied
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
 from core.db.models import ContentBlock
+from features.desktop.constants import CAPABILITY_RUN_PREFIX
 
 
 def _config_digest(config):
@@ -76,7 +77,7 @@ def bind_mcp(run: runtime.PreparedRun, configs, choices):
                 frozen = runtime._bind_cloud_identity(frozen)
             with registry._session() as db:
                 row = db.get(
-                    ContentBlock, runtime._PREFIX + runtime._snapshot_key(run.run_id, run.scope_id)
+                    ContentBlock, CAPABILITY_RUN_PREFIX + runtime._snapshot_key(run.run_id, run.scope_id)
                 )
                 row.payload = frozen.to_dict()
         else:
@@ -113,7 +114,8 @@ def bind_mcp(run: runtime.PreparedRun, configs, choices):
 
 def pin_agent_definition(run_id, user_id, definition, *, scope_id: str = ""):
     """Keep the selected agent's instructions and dependency IDs stable on replay."""
-    from features.desktop.capabilities.agents import _JSON_FIELDS, AgentDefinition
+    from features.desktop.capabilities.agents import AgentDefinition
+    from features.desktop.constants import AGENT_JSON_FIELDS
 
     ident = str(definition.agent_id)
     key = "desktop_capability_agent:" + runtime._snapshot_key(str(run_id) + ":" + ident, scope_id)
@@ -149,7 +151,7 @@ def pin_agent_definition(run_id, user_id, definition, *, scope_id: str = ""):
             return AgentDefinition.from_serialized(data["definition"])
         fields = {
             name: copy.deepcopy(getattr(definition, name, None))
-            for name in _JSON_FIELDS
+            for name in AGENT_JSON_FIELDS
             if hasattr(definition, name)
         }
         fields.update(
@@ -182,7 +184,7 @@ def references(kind: str, profile: str, key: str, revision: Optional[str] = None
     """History retains exact skill, plugin and agent revisions until explicitly purged."""
     target = registry.install_id(kind, profile, key)
     with registry._session() as db:
-        rows = db.query(ContentBlock).filter(ContentBlock.id.startswith(runtime._PREFIX)).all()
+        rows = db.query(ContentBlock).filter(ContentBlock.id.startswith(CAPABILITY_RUN_PREFIX)).all()
         result = []
         for row in rows:
             entries = list((row.payload.get("bindings") or {}).values()) + (

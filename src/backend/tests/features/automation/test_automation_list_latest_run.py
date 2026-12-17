@@ -10,7 +10,8 @@ from core.db.engine import get_db
 from core.infra.time import utc_now
 from features.automation.api.automations import router
 from features.automation.models import ScheduledTask, ScheduledTaskRun
-from features.automation.service import SUMMARY_LIMIT_BRIEF, AutomationService
+from features.automation.service import AutomationService
+from features.automation.constants import SUMMARY_LIMIT_BRIEF
 
 
 def _task(db, user_id="u1", project_id=None, minutes_ago=0):

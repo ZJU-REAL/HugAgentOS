@@ -3,7 +3,7 @@ import sqlalchemy as sa
 from alembic import op
 
 from core.db.models import Artifact
-from core.db.personal_file_names import INDEX_NAMES
+from core.db.constants import PERSONAL_FILE_INDEX_NAMES as INDEX_NAMES
 
 revision = "ce_0018"
 down_revision = "ce_0017"

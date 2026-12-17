@@ -5,10 +5,10 @@ import sys
 from types import ModuleType, SimpleNamespace
 
 from core.infra.time import utc_now
-from features.knowledge import kb_vector_state
+from features.knowledge.constants import CURRENT_COLLECTION_NAME, LEGACY_COLLECTION_NAME
 
-LEGACY = kb_vector_state.LEGACY_COLLECTION_NAME
-CURRENT = kb_vector_state.CURRENT_COLLECTION_NAME
+LEGACY = LEGACY_COLLECTION_NAME
+CURRENT = CURRENT_COLLECTION_NAME
 
 
 class FakeSchema:

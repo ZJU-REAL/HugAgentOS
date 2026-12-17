@@ -6,9 +6,6 @@ export const AVATAR_PRESETS = [
   { id: 'panda', Icon: Panda }, { id: 'star', Icon: Star }, { id: 'bolt', Icon: Zap }, { id: 'leaf', Icon: Leaf },
 ];
 
-/** Default name, after HugAgentOS. Users rename it in settings or by asking the agent. */
-export const DEFAULT_AGENT_NAME = 'Hugo';
-
 /** The built-in avatar chosen, or undefined for an uploaded picture. */
 export function presetOf(avatar?: string) {
   if (avatar && !avatar.startsWith('preset:')) return undefined;

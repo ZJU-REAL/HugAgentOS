@@ -10,15 +10,9 @@ from sqlalchemy.orm import Session
 
 from features.automation.models import ScheduledTask, ScheduledTaskRun
 from core.infra.logging import get_logger
+from features.automation.constants import SUMMARY_LIMIT_BRIEF
 
 logger = get_logger(__name__)
-
-# ── 运行结果摘要截断策略（单一真源）────────────────────────────────────
-# ScheduledTaskRun.result_summary 存的是**全文**：它同时是渠道（钉钉/飞书等）投递的正文，
-# 在写库/执行侧截断会让定时消息只发出开头一段。所以截断一律发生在展示侧，且统一走
-# truncate_summary，保证各处「被截断」的观感一致（都带省略号）。
-SUMMARY_LIMIT_LIST = 500  # 运行历史列表：前端只做两行 line-clamp 展示
-SUMMARY_LIMIT_BRIEF = 200  # 通知中心卡片 / MCP brief：进模型上下文或小卡片，要更短
 
 
 def truncate_summary(text: Optional[str], limit: Optional[int]) -> Optional[str]:
@@ -48,8 +42,6 @@ def _channel_target_fields(extra_data: Optional[Dict[str, Any]]) -> Dict[str, An
         "channel_id": tgt.get("channel_id") if tgt else None,
         "conversation_id": tgt.get("conversation_id") if tgt else None,
     }
-
-
 
 
 class AutomationService:

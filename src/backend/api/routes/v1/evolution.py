@@ -12,7 +12,7 @@ enterprise console so that a chat client can never promote anything.
 from typing import Optional
 
 from core.auth.backend import UserContext, get_current_user
-from core.evolution.settlement.settlement import SETTLE_PENDING
+from core.evolution.constants import SETTLE_PENDING
 from core.infra.exceptions import BadRequestError
 from core.evolution.settlement.settlement_store import load_summary
 from core.infra.responses import success_response
@@ -106,7 +106,7 @@ async def list_my_candidates(user: UserContext = Depends(get_current_user)):
     from other people's conversations activates for the whole fleet, and that is
     not one person's call to make.
     """
-    from core.evolution.profiles.user_settings_constants import OWN_EVIDENCE_THRESHOLD
+    from core.evolution.constants import OWN_EVIDENCE_THRESHOLD
     from core.evolution.profiles.personal_review import pending_for_user
 
     return success_response(

@@ -70,7 +70,6 @@ async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
     import uvicorn
     from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
     from core.sandbox.runner import server
-    from core.sandbox.workspace import resolution as _paths
     from core.llm.tools.write_tool import register_write
     from core.llm.tools.read_tool import register_read
     from core.llm.tools.edit_tool import register_edit
@@ -86,9 +85,7 @@ async def local_tools(local_project, command_tool_state, tmp_path, monkeypatch):
     scratch_root = tmp_path / "session-storage"
     scratch_root.mkdir()
     scratch = str(scratch_root)
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", scratch)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", scratch)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", scratch)
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")

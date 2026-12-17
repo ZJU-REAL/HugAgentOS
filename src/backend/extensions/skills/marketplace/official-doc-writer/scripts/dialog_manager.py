@@ -24,22 +24,6 @@ class DocumentType(Enum):
     ORDER = "命令(令)"
 
 
-class UrgencyLevel(Enum):
-    """紧急程度枚举"""
-    EXTRA_URGENT = "特急"
-    URGENT = "加急"
-    NORMAL_URGENT = "平急"
-    NONE = "不需要"
-
-
-class SecretLevel(Enum):
-    """密级枚举"""
-    TOP_SECRET = "绝密"
-    SECRET = "机密"
-    CONFIDENTIAL = "秘密"
-    NONE = "不需要"
-
-
 class DialogStep(Enum):
     """对话步骤枚举"""
     START = "start"

@@ -29,7 +29,7 @@ from packaging.version import Version
 
 from features.desktop.capabilities import registry, store
 from core.harness.capability_errors import CapabilityError
-from core.capabilities.identity_rules import BUILTIN_PROFILE, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, INVENTORY_NAME, LOCAL_PROFILE, SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ _cached_skill_definition = lru_cache(maxsize=256)(_parse_skill_definition)
 def skill_definition(path: Path):
     # Read on every inspection so out-of-band edits are observed. Only parsing
     # identical text is cached, never its authorization or dependency verdict.
-    text = (path / "SKILL.md").read_text(encoding="utf-8")
+    text = (path / SKILL_MD_NAME).read_text(encoding="utf-8")
     parse = _cached_skill_definition if len(text) <= 262144 else _parse_skill_definition
     return copy.deepcopy(parse(text))
 
@@ -81,7 +81,7 @@ def component_hash(comp, *, fresh: bool = False):
             {
                 rel: encode_upload(rel, path.read_bytes())
                 for rel, path in iter_files(comp.path)
-                if rel != ".inventory.json"
+                if rel != INVENTORY_NAME
             }
         )
 

@@ -11,6 +11,7 @@ import pytest
 from personal_agent.models import PersonalWorkItem
 from personal_agent.context import AgentContext
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401  (shared fixtures)
+from personal_agent.constants import ACK_PLACEHOLDER
 
 
 def running(db, ident, owner="worker"):
@@ -246,8 +247,7 @@ async def test_channel_message_enters_inbox_and_reply_returns_to_same_conversati
         agent.config = {**agent.config, **listed_owner("ch1", "alice")}; db.commit()
         assert channel_bridge.handled_by_agent(db, conn)
     await channel_bridge.admit_inbound(conn, msg, Adapter())
-    from personal_agent.channels.im_actions import PLACEHOLDER
-    assert sent == [PLACEHOLDER]
+    assert sent == [ACK_PLACEHOLDER]
     with sessions() as db:
         row = db.scalars(__import__("sqlalchemy").select(ChatMessage).where(ChatMessage.role == "user")).one()
         origin = row.extra_data["channel_origin"]

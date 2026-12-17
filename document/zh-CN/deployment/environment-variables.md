@@ -16,9 +16,9 @@
 | `FRONTEND_PORT` | `3002` | 前端 nginx 对外端口（容器内 80） | CE |
 | `VITE_API_BASE_URL` | （空） | 构建期烧进前端 JS 包的 API 基址；**留空走 nginx `/api` 反代（推荐）** | CE |
 | `MCP_OAUTH_PUBLIC_BASE_URL` | （空） | MCP 浏览器 OAuth 的外部 API 基址；同源 nginx/Vite `/api` 反代留空，跨域部署填写如 `https://app.example.com/api`；设为 HTTPS 时同时启用 OAuth 客户端元数据文档（CIMD），授权服务器需能访问该地址 | CE |
-| `ENV` / `ENVIRONMENT` | `dev` | 运行环境（dev / staging / prod），影响日志格式与 `.env.<ENV>` 加载 | CE |
+| `ENVIRONMENT` | `dev` | 部署环境名：对象存储键前缀（上传、头像、知识库文件、空间、技能）和 `.env.<名称>` 加载都用它；未设置时取 `ENV`。两个都设置时请保持一致 | CE |
+| `ENV` | `dev` | 运行环境（dev / staging / prod）；`prod` / `production` 时日志输出 JSON，否则彩色文本。`ENVIRONMENT` 未设置时也作为部署环境名 | CE |
 | `TZ` | `Asia/Shanghai` | 全部容器时区 | CE |
-| `SERVICE_NAME` | `hugagent` | 服务名（日志 / 告警标识） | CE |
 | `HOST_STORAGE_PATH` | `/var/lib/hugagent-storage` | 宿主机存储目录绝对路径，bind mount 进 backend/mcp 的 `/app/storage`；compose 强校验**必填** | CE |
 | `HOST_REPO_PATH` | 仓库绝对路径 | 宿主机仓库根路径；backend 经 docker.sock 调宿主 daemon 重建沙盒镜像时解析 compose 相对路径用 | CE |
 | `DOCKER_GID` | `999` | 宿主 docker 组 GID，授予 backend 容器读写 `/var/run/docker.sock`（`stat -c '%g' /var/run/docker.sock` 查询） | CE |
@@ -32,7 +32,6 @@
 | 变量 | 默认值 | 说明 | 版本 |
 |---|---|---|---|
 | `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR / CRITICAL | CE |
-| `LOG_FORMAT` | `json`（compose 默认） | 日志格式 | CE |
 | `LOG_TO_FILE` | `false` | 是否额外写文件日志 | CE |
 | `LOG_FILE_PATH` | `/app/logs/backend.log` | 文件日志路径 | CE |
 | `LOG_FILE_MAX_BYTES` | `10485760` | 单文件 10 MB 轮转 | CE |
@@ -120,8 +119,7 @@
 | `DB_PASSWORD` | `hugagent_dev_password`（compose 默认） | PostgreSQL 密码（生产必改） | CE |
 | `SQLITE_FALLBACK_URL` | `sqlite:///./hugagent_dev.db`（代码默认） | SQLite 兜底库 | CE |
 | `DB_ECHO` | `false` | SQLAlchemy SQL 回显 | CE |
-| `DB_POOL_SIZE` | `.env.example` 50；代码默认 20 | 连接池大小 | CE |
-| `DB_POOL_MAX_OVERFLOW` | `10` | 连接池溢出上限 | CE |
+| `WORKER_THREADS` | `40` | 每个进程处理阻塞工作的线程数；数据库连接池大小由它推导。旧的 `DB_POOL_SIZE` / `DB_POOL_MAX_OVERFLOW` 已停用，设置了也不生效 | CE |
 | `DB_POOL_TIMEOUT` | `30` | 取连接超时（秒） | CE |
 | `REDIS_URL` | `redis://redis:6379/0`（compose 默认） | Redis 连接串 | CE |
 | `REDIS_SOCKET_TIMEOUT` | `30`（代码默认） | socket 读超时（秒），须大于流式 XREAD BLOCK 5s | CE |
@@ -191,8 +189,6 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | （空） | 企业画像 API | EE（行业工具） |
 | `BACKEND_INTERNAL_URL` | `http://backend:3001` | 站点、浏览器等 MCP 回调后端的内部地址 | CE |
 | `BACKEND_INTERNAL_TOKEN` | （内部服务调用必填） | MCP → 后端回调令牌 | CE |
-| `HUGAGENT_USER_SKILLS_DIR` / `HUGAGENT_PROJECT_SKILLS_DIR` | `~/.hugagent/skills` / `.hugagent/skills` | 技能目录覆盖 | CE |
-| `HUGAGENT_DISABLE_USER_SKILLS` / `HUGAGENT_DISABLE_PROJECT_SKILLS` | `0` | 禁用用户 / 项目技能 | CE |
 
 ## 沙箱
 
@@ -372,8 +368,11 @@ License 细节见 [License 机制](../editions/license.md)。
 | PERSONAL_AGENT_VOLUME_ROOT | 宿主机中存放专属持久卷的绝对路径 |
 | PERSONAL_AGENT_LOCAL_VOLUME_ROOT | 后端容器内可见的同一目录 |
 | PERSONAL_AGENT_HEARTBEAT | `off` 停止本后端的全部心跳检查（默认 `on`），用户设置保留 |
-| PERSONAL_AGENT_HEARTBEAT_MIN_MINUTES | 用户可设的最短心跳间隔（分钟，默认 15） |
 | PERSONAL_AGENT_HEARTBEAT_DAILY_MAX | 每个智能体每天最多运行的心跳次数（默认 48） |
+| PERSONAL_AGENT_PROACTIVE_IDLE_MINUTES | 距上次检查且用户无动作多少分钟后做一次空闲检查（默认 120，最大 720）；`0` 关闭空闲检查 |
+| PERSONAL_AGENT_PROACTIVE_IDLE_DAILY_MAX | 每个智能体每天最多的空闲检查次数（默认 2） |
+| PERSONAL_AGENT_PROACTIVE_ADMIT_PER_CYCLE | 每个后端进程在调度器的一轮扫描（每 15 秒）中最多放行的检查数（默认 15） |
+| PERSONAL_AGENT_PROACTIVE_MAX_WAITING | 所有后端进程合计、同时等待 Router 处理的检查上限（默认 40） |
 
 模块开启后，社区版已存在的登录用户即可使用。企业版额外检查 Config 后台的用户、角色或团队 **Personal Agent** 权限（默认关闭）；收回权限会隐藏入口，并停止排队、定时触发和渠道转交任务。不需要 persistent_sandbox License。两个版本都保留对象归属检查和操作批准。
 

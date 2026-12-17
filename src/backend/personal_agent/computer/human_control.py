@@ -7,7 +7,8 @@ import secrets
 import time
 
 from core.infra.ephemeral import get_ephemeral_state
-from personal_agent.computer.computer import LEASE_TTL, cloud_driver, desktop_lease
+from personal_agent.computer.computer import cloud_driver, desktop_lease
+from personal_agent.constants import COMPUTER_LEASE_TTL_S, COMPUTER_TOPIC
 
 PREVIEW_SIZE = (360, 225)
 PREVIEW_TTL = 15
@@ -26,16 +27,16 @@ async def begin(svc):
     token = secrets.token_urlsafe(32)
     lease, session = keys(agent.id, token)
     state = get_ephemeral_state()
-    if not await state.hold(lease, token, ttl=LEASE_TTL): raise ValueError("Cloud computer is currently in use")
-    await state.put(session, agent.user_id, ttl=LEASE_TTL)
+    if not await state.hold(lease, token, ttl=COMPUTER_LEASE_TTL_S): raise ValueError("Cloud computer is currently in use")
+    await state.put(session, agent.user_id, ttl=COMPUTER_LEASE_TTL_S)
     return {"token": token}
 
 async def refresh(agent_id, user_id, token):
     """Extend control while the owner's stream is open. False when control has ended."""
     lease, session = keys(agent_id, token)
     state = get_ephemeral_state()
-    return (await state.get(session) == user_id and await state.hold(lease, token, ttl=LEASE_TTL)
-            and await state.compare_exchange(session, user_id, user_id, ttl=LEASE_TTL))
+    return (await state.get(session) == user_id and await state.hold(lease, token, ttl=COMPUTER_LEASE_TTL_S)
+            and await state.compare_exchange(session, user_id, user_id, ttl=COMPUTER_LEASE_TTL_S))
 
 async def end(svc, token):
     agent = svc.identity.agent()
@@ -67,7 +68,7 @@ async def screen_changed(agent_id, user_id, image_base64=None):
     the stale one, and tell the owner's open pages. Pages fetch the thumbnail on this signal
     instead of on a timer, so an idle computer is never photographed. Never fails the caller."""
     from core.infra.logging import get_logger
-    from personal_agent.conversation.live import COMPUTER_TOPIC, announce
+    from personal_agent.conversation.live import announce
     try:
         state = get_ephemeral_state()
         if image_base64:

@@ -4,7 +4,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import logging
 from core.evolution.generators import skill_drafting
 from core.evolution.generators import skill_evidence
-from core.evolution.generators import skill_gen_constants
+
+MAX_ATTEMPTS = 2
+DRAFT_TIMEOUT_S = 60
+
 
 logger = logging.getLogger(__name__)
 
@@ -19,9 +22,9 @@ async def draft_skill(pack: skill_evidence.EvidencePack) -> skill_evidence.Draft
     from core.memory.extractors._base import run_llm_with_prompt
 
     violations: List[str] = []
-    for attempt in range(1, skill_gen_constants.MAX_ATTEMPTS + 1):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         prompt = skill_drafting.build_prompt(pack, violations)
-        raw = await run_llm_with_prompt(prompt, timeout_s=skill_gen_constants.DRAFT_TIMEOUT_S, max_tokens=2400)
+        raw = await run_llm_with_prompt(prompt, timeout_s=DRAFT_TIMEOUT_S, max_tokens=2400)
         if raw is None:
             return skill_evidence.DraftResult(
                 ok=False,
@@ -51,7 +54,7 @@ async def draft_skill(pack: skill_evidence.EvidencePack) -> skill_evidence.Draft
             attempt, pack.skill_id, violations,
         )
 
-    return skill_evidence.DraftResult(ok=False, violations=violations, attempts=skill_gen_constants.MAX_ATTEMPTS)
+    return skill_evidence.DraftResult(ok=False, violations=violations, attempts=MAX_ATTEMPTS)
 
 
 async def generate_skill_document(

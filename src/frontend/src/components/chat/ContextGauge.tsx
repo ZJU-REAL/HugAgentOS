@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Button, Popover } from 'antd';
 import { t } from '../../i18n';
-import { CONTEXT_CATEGORIES, useContextUsageView } from './useContextUsageView';
+import { useContextUsageView } from './useContextUsageView';
+import { CONTEXT_CATEGORIES } from '../../constants/chat';
 
 /** 上下文快用满了才出现：点开看被什么占了，一键压缩。平时在运行监控里看。 */
 export function ContextGauge({ draftKey, onCompact }: { draftKey?: string; onCompact?: () => void } = {}) {

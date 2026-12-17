@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import time
 
-from features.knowledge import kb_parser_state, parser_chunks, parser_tokens
+from features.knowledge import parser_chunks, parser_tokens
+from features.knowledge.constants import RECURSIVE_SEPARATORS
 
 
 def test_short_phrases_pack_quickly_and_lose_nothing():
@@ -12,7 +13,7 @@ def test_short_phrases_pack_quickly_and_lose_nothing():
     text = "ab cd " * 40_000
     parser_tokens.count_tokens("warm up")  # loading the tokenizer is not chunking
     started = time.perf_counter()
-    chunks = parser_chunks.recursive_split(text, kb_parser_state.RECURSIVE_SEPARATORS, 512)
+    chunks = parser_chunks.recursive_split(text, RECURSIVE_SEPARATORS, 512)
     elapsed = time.perf_counter() - started
     assert " ".join(chunks) == text
     assert all(parser_tokens.count_tokens(chunk) <= 512 for chunk in chunks)
@@ -21,7 +22,7 @@ def test_short_phrases_pack_quickly_and_lose_nothing():
 
 def test_chunks_are_the_longest_runs_that_fit():
     text = "，".join(f"第{i}条记录内容" for i in range(3000))
-    chunks = parser_chunks.recursive_split(text, kb_parser_state.RECURSIVE_SEPARATORS, 64)
+    chunks = parser_chunks.recursive_split(text, RECURSIVE_SEPARATORS, 64)
     assert "，".join(chunks) == text
     for chunk, following in zip(chunks, chunks[1:]):
         assert parser_tokens.count_tokens(chunk) <= 64
@@ -31,7 +32,7 @@ def test_chunks_are_the_longest_runs_that_fit():
 def test_oversized_part_recurses_and_empty_leading_parts_are_dropped():
     long_sentence = "，".join(["机构编制"] * 400)
     text = "\n\n\n\n短段落\n\n" + long_sentence
-    chunks = parser_chunks.recursive_split(text, kb_parser_state.RECURSIVE_SEPARATORS, 50)
+    chunks = parser_chunks.recursive_split(text, RECURSIVE_SEPARATORS, 50)
     assert chunks[0].lstrip("\n") == chunks[0]
     assert all(parser_tokens.count_tokens(chunk) <= 50 for chunk in chunks)
     assert "".join(chunks).replace("，", "").replace("\n", "") == text.replace("，", "").replace("\n", "")

@@ -5,6 +5,7 @@ import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { injectAfterBody } from './chrome.ts';
+import { HTML_TYPE } from '../constants.ts';
 
 /** Content types for the file types a frontend dist and its viewers ship. */
 export const MIME: Readonly<Record<string, string>> = {
@@ -47,8 +48,6 @@ export const MIME: Readonly<Record<string, string>> = {
   '.xml': 'text/xml',
   '.zip': 'application/zip',
 };
-
-export const HTML_TYPE = 'text/html; charset=utf-8';
 
 export function mimeFor(file: string): string {
   return MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';

@@ -15,6 +15,13 @@ from typing import Optional
 
 import httpx
 
+from extensions.mcp_servers.constants import (
+    BAIDU_SEARCH_URL,
+    DEEPSEEK_SEARCH_URL,
+    LANGSEARCH_SEARCH_URL,
+    TAVILY_SEARCH_URL,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,7 +66,6 @@ async def test_http_health(base_url: str) -> dict:
         return {"success": False, "latency_ms": latency, "error": str(exc)}
 
 
-TAVILY_SEARCH_API_URL = "https://api.tavily.com/search"
 
 
 async def test_tavily(api_key: str) -> dict:
@@ -68,7 +74,7 @@ async def test_tavily(api_key: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
-                TAVILY_SEARCH_API_URL,
+                TAVILY_SEARCH_URL,
                 json={
                     "api_key": api_key,
                     "query": "test",
@@ -88,7 +94,6 @@ async def test_tavily(api_key: str) -> dict:
         return {"success": False, "latency_ms": latency, "error": str(exc)}
 
 
-BAIDU_SEARCH_API_URL = "https://qianfan.baidubce.com/v2/ai_search/web_search"
 
 
 async def test_baidu(api_key: str) -> dict:
@@ -97,7 +102,7 @@ async def test_baidu(api_key: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
-                BAIDU_SEARCH_API_URL,
+                BAIDU_SEARCH_URL,
                 headers={
                     "Content-Type": "application/json",
                     "X-Appbuilder-Authorization": f"Bearer {api_key}",
@@ -121,7 +126,6 @@ async def test_baidu(api_key: str) -> dict:
         return {"success": False, "latency_ms": latency, "error": str(exc)}
 
 
-LANGSEARCH_SEARCH_API_URL = "https://api.langsearch.com/v1/web-search"
 
 
 async def test_langsearch(api_key: str) -> dict:
@@ -130,7 +134,7 @@ async def test_langsearch(api_key: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
-                LANGSEARCH_SEARCH_API_URL,
+                LANGSEARCH_SEARCH_URL,
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
@@ -163,7 +167,6 @@ async def test_langsearch(api_key: str) -> dict:
         return {"success": False, "latency_ms": latency, "error": str(exc)}
 
 
-DEEPSEEK_SEARCH_API_URL = "https://api.deepseek.com/v1/tools/search"
 
 
 async def test_deepseek_search(api_key: str) -> dict:
@@ -172,7 +175,7 @@ async def test_deepseek_search(api_key: str) -> dict:
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(
-                DEEPSEEK_SEARCH_API_URL,
+                DEEPSEEK_SEARCH_URL,
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",

@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 from core.db.engine import get_db
 from core.db.models import ChatSession, Project
 from fastapi import Depends, HTTPException, Path, Request
 from sqlalchemy.orm import Session
+from core.auth.constants import ChatAccessLevel, PERMISSION_RANK, PermissionLevel
 
-PermissionLevel = Literal["none", "view", "edit", "admin"]
-
-_RANK = {"none": 0, "view": 1, "edit": 2, "admin": 3}
 
 
 def has_permission(current: PermissionLevel, required: PermissionLevel) -> bool:
-    return _RANK[current] >= _RANK[required]
+    return PERMISSION_RANK[current] >= PERMISSION_RANK[required]
 
 
 def resolve_artifact_access(db: Session, user_id: str, owner_id, scope_id) -> PermissionLevel:
@@ -28,7 +25,7 @@ def resolve_artifact_access(db: Session, user_id: str, owner_id, scope_id) -> Pe
 
 # ── 项目权限（CE：个人项目 owner 判定保留） ───────────────────────────────────
 
-ProjectPermissionLevel = Literal["none", "view", "edit", "admin"]
+ProjectPermissionLevel = PermissionLevel
 
 
 @dataclass(frozen=True)
@@ -105,9 +102,6 @@ def require_project_access(
 
 
 # ── 会话权限（CE：owner-only） ───────────────────────────────────────────────
-
-ChatAccessLevel = Literal["none", "read", "edit", "admin"]
-
 
 def resolve_chat_access(db: Session, user_id: str, session: ChatSession) -> ChatAccessLevel:
     if session is None or session.deleted_at is not None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from core.infra.time import utc_now
 import uuid
 from typing import Any, Dict, List, Optional
-from core.db.models.chat_mode import EFFORT_VALUES, TOOL_SCOPE_ALL, TOOL_SCOPE_RESTRICTED
+from core.db.constants import EFFORT_VALUES, TOOL_SCOPE_ALL, TOOL_SCOPE_RESTRICTED
 from core.infra.exceptions import BadRequestError
 
 def as_id_list(value: Any) -> List[str]:

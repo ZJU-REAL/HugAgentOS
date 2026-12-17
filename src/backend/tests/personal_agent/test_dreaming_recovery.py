@@ -1,9 +1,10 @@
 """Dreaming when things go wrong: a crashed attempt, a source that keeps failing, a failed run."""
-from personal_agent.memory import layout, state as memory_state, store
+from personal_agent.memory import state as memory_state, store
 from personal_agent.memory.dreaming import collect, runs
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.dreaming_support import (  # noqa: F401
     NOW, Script, agent, personal_agent_on, call, conversation, fact, page_text, receipt, run_view, say, sessions, tick)
+from personal_agent.constants import MEMORY_LEASE_KEY, WRITER_ANALYZER
 
 BUDGET = "memory/project-q4-budget.md"
 
@@ -20,9 +21,9 @@ def test_an_attempt_that_died_mid_run_is_rolled_back_before_the_next(agent, sess
     collect.snapshot(sessions, ident, run_id, owner)
     with sessions() as db:
         agent_row, _row, _data = runs.owned(db, ident, run_id, owner)
-        store.write(db, agent_row, BUDGET, _budget(sid), None, writer=layout.ANALYZER, source_id=sid, run_id=run_id)
+        store.write(db, agent_row, BUDGET, _budget(sid), None, writer=WRITER_ANALYZER, source_id=sid, run_id=run_id)
         # The process dies here: no abort(), the run row stays "running" and the lease runs out.
-        agent_row.config = {**agent_row.config, memory_state.LEASE: {"owner": owner, "until": 0}}
+        agent_row.config = {**agent_row.config, MEMORY_LEASE_KEY: {"owner": owner, "until": 0}}
         db.commit()
 
     tick(sessions, Script(analyzer=[[[say('{"summary": "无事可记"}')]]], organizer=[[say('{"index_entries": 0}')]]), now=NOW + 60)

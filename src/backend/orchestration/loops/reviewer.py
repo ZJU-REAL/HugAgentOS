@@ -35,7 +35,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from core.harness.registry.capability_runtime import child_scope
 from core.infra.logging import get_logger
 from core.infra.json_output import parse_json_lenient as _parse_json_lenient
-from orchestration.loops.requirements import CONTINUE, DONE, NEED_HUMAN, OFF_TRACK
+from orchestration.loops.constants import CONTINUE, DONE, NEED_HUMAN, OFF_TRACK
 
 logger = get_logger(__name__)
 

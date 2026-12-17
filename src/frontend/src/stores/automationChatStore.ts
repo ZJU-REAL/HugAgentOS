@@ -5,8 +5,7 @@ import { userScopedKey,writeLocal } from '../storage';
 import type { AutomationChatGroup,AutomationRun } from '../types';
 import { parseServerTime } from '../utils/date';
 import { useChatStore } from './chatStore';
-
-const AUTOMATION_SIDEBAR_PREFS_KEY = 'hugagent_automation_sidebar_prefs_v1';
+import { AUTOMATION_SIDEBAR_PREFS_KEY } from '../constants/storage';
 
 interface AutomationSidebarPref {
   pinned?: boolean;

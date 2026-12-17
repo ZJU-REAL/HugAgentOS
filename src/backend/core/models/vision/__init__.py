@@ -13,10 +13,9 @@
 
 from core.models.vision.render import render_evidence, render_many, render_unavailable
 from core.models.vision.schema import VisionEvidence, parse_evidence
-from core.models.vision.service import VISION_ROLE_KEY, VisionBridge, VisionMode, VisionResult, get_vision_bridge, is_available, model_supports_vision, resolve_vision_config, resolve_vision_mode, sniff_mime
+from core.models.vision.service import VisionBridge, VisionMode, VisionResult, get_vision_bridge, is_available, model_supports_vision, resolve_vision_config, resolve_vision_mode, sniff_mime
 
 __all__ = [
-    "VISION_ROLE_KEY",
     "VisionBridge",
     "VisionEvidence",
     "VisionMode",

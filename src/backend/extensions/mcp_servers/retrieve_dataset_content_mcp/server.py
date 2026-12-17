@@ -14,6 +14,13 @@ from typing import Any, Dict, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
 
+from extensions.mcp_servers.constants import (
+    HDR_ALLOWED_DATASET_IDS,
+    HDR_ALLOWED_KB_IDS,
+    HDR_RERANKER_ENABLED,
+    HDR_USER,
+)
+
 from .descriptions import (
     _BASE_LOCAL_KB_TOOL_DESCRIPTION,
     _BASE_TOOL_DESCRIPTION,
@@ -58,13 +65,6 @@ _PRIVATE_KB_LANE = BlockingLane(name="private-retrieve", max_workers=_PRIVATE_KB
 _DATASET_LIST_LANE = BlockingLane(name="dataset-list", max_workers=2)
 
 
-# ── Header names for runtime parameters (HTTP mode) ─────────────────────────
-_HDR_ALLOWED_DATASET_IDS = "x-allowed-dataset-ids"
-_HDR_ALLOWED_KB_IDS = "x-allowed-kb-ids"
-_HDR_CURRENT_USER_ID = "x-current-user-id"
-_HDR_RERANKER_ENABLED = "x-reranker-enabled"
-
-
 def _get_header(ctx: Optional[Context], name: str) -> Optional[str]:
     """Extract an HTTP header from the MCP request context.
 
@@ -104,8 +104,8 @@ async def retrieve_dataset_content(
     )
 
     # Read runtime params from HTTP headers (None in stdio mode → fallback to env)
-    allowed_dataset_ids = _get_header(ctx, _HDR_ALLOWED_DATASET_IDS)
-    current_user_id = _get_header(ctx, _HDR_CURRENT_USER_ID)
+    allowed_dataset_ids = _get_header(ctx, HDR_ALLOWED_DATASET_IDS)
+    current_user_id = _get_header(ctx, HDR_USER)
 
     try:
         from features.knowledge.edition import is_enabled
@@ -117,9 +117,9 @@ async def retrieve_dataset_content(
                 query=query,
                 dataset_id=dataset_id,
                 top_k=top_k,
-                allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
+                allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
                 current_user_id=current_user_id,
-                reranker_enabled=_get_header(ctx, _HDR_RERANKER_ENABLED),
+                reranker_enabled=_get_header(ctx, HDR_RERANKER_ENABLED),
             )
             return await _PRIVATE_KB_LANE.run(call, timeout=_PRIVATE_KB_TIMEOUT_SECONDS)
         items = await retrieve_dataset_content_async(
@@ -183,9 +183,9 @@ async def list_datasets(
 
     from extensions.mcp_servers.retrieve_dataset_content_mcp.impl import list_all_datasets as _impl
 
-    allowed_dataset_ids = _get_header(ctx, _HDR_ALLOWED_DATASET_IDS)
-    allowed_kb_ids = _get_header(ctx, _HDR_ALLOWED_KB_IDS)
-    current_user_id = _get_header(ctx, _HDR_CURRENT_USER_ID)
+    allowed_dataset_ids = _get_header(ctx, HDR_ALLOWED_DATASET_IDS)
+    allowed_kb_ids = _get_header(ctx, HDR_ALLOWED_KB_IDS)
+    current_user_id = _get_header(ctx, HDR_USER)
 
     call = functools.partial(
         _impl,
@@ -250,9 +250,9 @@ async def retrieve_local_kb(
     from extensions.mcp_servers.retrieve_dataset_content_mcp.impl import retrieve_local_kb as _impl
 
     # Read runtime params from HTTP headers (None in stdio mode → fallback to env)
-    allowed_kb_ids = _get_header(ctx, _HDR_ALLOWED_KB_IDS)
-    current_user_id = _get_header(ctx, _HDR_CURRENT_USER_ID)
-    reranker_enabled = _get_header(ctx, _HDR_RERANKER_ENABLED)
+    allowed_kb_ids = _get_header(ctx, HDR_ALLOWED_KB_IDS)
+    current_user_id = _get_header(ctx, HDR_USER)
+    reranker_enabled = _get_header(ctx, HDR_RERANKER_ENABLED)
 
     try:
         call = functools.partial(
@@ -372,9 +372,9 @@ async def wiki_overview(
         _impl,
         dataset_id=dataset_id,
         limit=limit,
-        allowed_dataset_ids=_get_header(ctx, _HDR_ALLOWED_DATASET_IDS),
-        allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
-        current_user_id=_get_header(ctx, _HDR_CURRENT_USER_ID),
+        allowed_dataset_ids=_get_header(ctx, HDR_ALLOWED_DATASET_IDS),
+        allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
+        current_user_id=_get_header(ctx, HDR_USER),
     )
     return await _run_wiki("wiki_overview", call, empty={"hub_pages": []})
 
@@ -394,9 +394,9 @@ async def wiki_locate(
         query,
         dataset_id=dataset_id,
         limit=limit,
-        allowed_dataset_ids=_get_header(ctx, _HDR_ALLOWED_DATASET_IDS),
-        allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
-        current_user_id=_get_header(ctx, _HDR_CURRENT_USER_ID),
+        allowed_dataset_ids=_get_header(ctx, HDR_ALLOWED_DATASET_IDS),
+        allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
+        current_user_id=_get_header(ctx, HDR_USER),
     )
     return await _run_wiki("wiki_locate", call, empty={"pages": []})
 
@@ -414,9 +414,9 @@ async def wiki_read_page(
         _impl,
         slug,
         dataset_id=dataset_id,
-        allowed_dataset_ids=_get_header(ctx, _HDR_ALLOWED_DATASET_IDS),
-        allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
-        current_user_id=_get_header(ctx, _HDR_CURRENT_USER_ID),
+        allowed_dataset_ids=_get_header(ctx, HDR_ALLOWED_DATASET_IDS),
+        allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
+        current_user_id=_get_header(ctx, HDR_USER),
     )
     return await _run_wiki("wiki_read_page", call, empty={})
 
@@ -438,9 +438,9 @@ async def wiki_expand(
         dataset_id=dataset_id,
         depth=depth,
         limit=limit,
-        allowed_dataset_ids=_get_header(ctx, _HDR_ALLOWED_DATASET_IDS),
-        allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
-        current_user_id=_get_header(ctx, _HDR_CURRENT_USER_ID),
+        allowed_dataset_ids=_get_header(ctx, HDR_ALLOWED_DATASET_IDS),
+        allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
+        current_user_id=_get_header(ctx, HDR_USER),
     )
     return await _run_wiki("wiki_expand", call, empty={"nodes": [], "edges": []})
 
@@ -460,9 +460,9 @@ async def wiki_fetch_source(
         slug,
         dataset_id=dataset_id,
         max_chunks=max_chunks,
-        allowed_dataset_ids=_get_header(ctx, _HDR_ALLOWED_DATASET_IDS),
-        allowed_kb_ids=_get_header(ctx, _HDR_ALLOWED_KB_IDS),
-        current_user_id=_get_header(ctx, _HDR_CURRENT_USER_ID),
+        allowed_dataset_ids=_get_header(ctx, HDR_ALLOWED_DATASET_IDS),
+        allowed_kb_ids=_get_header(ctx, HDR_ALLOWED_KB_IDS),
+        current_user_id=_get_header(ctx, HDR_USER),
     )
     return await _run_wiki("wiki_fetch_source", call, empty={"items": []})
 

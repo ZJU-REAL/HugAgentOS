@@ -50,8 +50,6 @@ class ProviderSpec:
     # OpenAI/Codex-style gateways expect reasoning_effort at the request root.
     # Generic compatible vendors keep using chat_template_kwargs only.
     reasoning_effort_top_level: bool = False
-    # Reasoning arrives separately as reasoning_content instead of being embedded in content.
-    structured_reasoning: bool = False
     # Whether this vendor can speak the Responses protocol at all, as opposed to whether a
     # given endpoint happens to route it (that is per-endpoint and discovered by
     # ``protocol_probe``, then stored in ``extra_config.api_protocol``). Only vendors whose
@@ -106,14 +104,10 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
         supports_types=("chat", "embedding", "audio"),
         base_url_template="https://api.openai.com/v1",
         reasoning_effort_top_level=True,
-        structured_reasoning=True,
     ),
     "deepseek": ProviderSpec(
         id="deepseek", label="DeepSeek", engine="openai",
         base_url_template="https://api.deepseek.com/v1", autofill_base_url=True,
-        # The official API always delivers reasoning via the separate reasoning_content
-        # field, never inline <think> — safe to announce the structured channel upfront.
-        structured_reasoning=True,
     ),
     "zhipu": ProviderSpec(
         id="zhipu", label="智谱 GLM", engine="openai",

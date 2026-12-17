@@ -34,7 +34,7 @@ async def test_concurrent_runs_in_same_chat_cannot_repoint_running_script(
     monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
     monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     skill_publication.publish_local_skill(
         "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
     )
@@ -150,14 +150,13 @@ def test_full_package_hash_never_skips_hidden_or_executable_bytes(
 
 
 def test_full_package_hash_rejects_limit_instead_of_skipping(tmp_path, monkeypatch):
-    from core.capabilities import archive as archive
     from core.harness.capability_errors import IntegrityFailed
 
     root = tmp_path / "package"
     root.mkdir()
     (root / "SKILL.md").write_text("v1")
     (root / "extra").write_bytes(b"123456789")
-    monkeypatch.setattr(archive, "MAX_MEMBER_BYTES", 8)
+    monkeypatch.setattr(skill_hashes, "ARCHIVE_MAX_MEMBER_BYTES", 8)
     with pytest.raises(IntegrityFailed):
         skill_hashes.skill_dir_hash(root, fresh=True)
 

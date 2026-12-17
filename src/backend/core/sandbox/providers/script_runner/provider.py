@@ -81,7 +81,8 @@ class ScriptRunnerProvider(CompletionMixin):
                 raise IntegrityFailed("prepared run is missing")
             capability_view_key = pinned_view.parent.name
         else:
-            _refresh_skill_view(req.user_id)
+            # Reconciling reads the skill sources and may publish files: off the loop.
+            await asyncio.to_thread(_refresh_skill_view, req.user_id)
         body = {
             "script_content": req.script_content,
             "script_name": req.script_name,
@@ -377,21 +378,20 @@ _SKILL_VIEW_TTL_S = 60.0
 
 
 def _refresh_skill_view(user_id: Optional[str]) -> None:
-    """Keep this user's skill view (mounted into the sidecar) in step with the shared skills.
+    """Keep this user's skill view (mounted into the sidecar) in step with the skills.
 
-    Only shared skills need the refresh — a private skill is materialized straight
-    into the user's own dir and is visible at once — so a TTL is enough, and it
-    keeps this off the hot path of every bash call. On a desktop with a capability
-    store the view generation changes whenever the store does, and that forces
-    an immediate refresh regardless of the TTL. Failure is never worth failing an
-    execution over.
+    A server compares each local skill folder's fingerprint with one small
+    database query and fetches only changed skills from object storage, so it
+    runs before every execution; an error fails the execution and is retried
+    next time. A desktop with a capability store refreshes when the store's view
+    generation moves or the TTL runs out, and never fails an execution over it.
     """
     from core.harness.registry.run_capabilities import has_run_capabilities
 
     if not has_run_capabilities():
-        from core.capabilities.skills.publication import prepare_skill_view
+        from core.capabilities.skills.store.local import materialize_local
 
-        prepare_skill_view(user_id)
+        materialize_local(user_id)
         return
     uid = (user_id or "").strip()
     if not uid:

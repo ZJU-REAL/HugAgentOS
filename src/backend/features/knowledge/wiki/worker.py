@@ -22,6 +22,7 @@ from features.knowledge.wiki.config import WikiConfig, resolve_wiki_config, wiki
 from features.knowledge.wiki.finalize import finalize_kb_wiki
 from features.knowledge.wiki.llm import LLMBudget, WikiQuotaExceeded, wiki_model_configured
 from features.knowledge.wiki.pipeline import run_ingest, run_retract
+from features.knowledge.constants import JOB_FINALIZE, JOB_RETRACT
 
 logger = get_logger(__name__)
 
@@ -117,13 +118,13 @@ class WikiIngestWorker:
     def _dispatch(self, db, job, config: WikiConfig) -> None:
         document_ids = list((job.payload or {}).get("document_ids") or [])
 
-        if job.job_type == job_queue.JOB_RETRACT:
+        if job.job_type == JOB_RETRACT:
             stats = run_retract(db, job.kb_id, document_ids)
             job_queue.finish_job(db, job.job_id, progress={"stage": "已完成", **stats})
             job_queue.enqueue_finalize(db, job.kb_id)
             return
 
-        if job.job_type == job_queue.JOB_FINALIZE:
+        if job.job_type == JOB_FINALIZE:
             budget = LLMBudget(max_calls=max(2, config.max_llm_calls // 10))
             stats = finalize_kb_wiki(db, job.kb_id, config=config, budget=budget)
             db.commit()

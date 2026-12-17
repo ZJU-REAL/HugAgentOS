@@ -11,13 +11,10 @@ from core.db.repository import ArtifactRepository, AuditLogRepository
 from features.knowledge.repository import KBRepository
 from core.files.edition import can_access_artifact
 from sqlalchemy.orm import Session
+from features.knowledge.constants import SYSTEM_KB_OWNER_ID
 
 logger = logging.getLogger(__name__)
 
-# Fixed owner for admin-managed public knowledge bases. Public KB spaces are owned
-# by this synthetic system account so that admin endpoints can reuse the ownership-
-# scoped KBService methods (upload/delete/update) by passing this user_id.
-SYSTEM_KB_OWNER_ID = "system_public_kb"
 SYSTEM_KB_OWNER_NAME = "系统公共知识库"
 
 class KBService:
@@ -42,7 +39,6 @@ class KBService:
         from features.knowledge.edition import has_kb_permission, resolve_local_kb_level
 
         return has_kb_permission(resolve_local_kb_level(self.db, user_id, space.kb_id), required)
-
 
 
     def ensure_system_owner(self) -> str:
@@ -71,7 +67,6 @@ class KBService:
         return bool(extra.get("system_managed"))
 
 
-
     def _list_all_space_documents(self, kb_id: str) -> list[KBDocument]:
         return (
             self.db.query(KBDocument)
@@ -81,13 +76,6 @@ class KBService:
             )
             .all()
         )
-
-
-
-
-
-
-
 
 
     def delete_space(self, kb_id: str, user_id: str) -> bool:

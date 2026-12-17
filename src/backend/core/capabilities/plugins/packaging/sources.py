@@ -8,16 +8,19 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.capabilities.plugins.packaging import definitions as plugin_definitions
+from extensions.paths import PLUGINS_DIR
 from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions
 from core.capabilities.skills.installation import compute_install_id
+from core.capabilities.constants import SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
+
+PLUGIN_SOURCE_DIRS = (PLUGINS_DIR / "default", PLUGINS_DIR / "marketplace")
 
 
 def iter_plugin_dirs():
     """Iterate over all plugin bundle directories containing plugin.json under default + marketplace."""
-    for root in plugin_definitions.PLUGIN_SOURCE_DIRS:
+    for root in PLUGIN_SOURCE_DIRS:
         if not root.is_dir():
             continue
         for child in sorted(root.iterdir()):
@@ -29,7 +32,7 @@ def resolve_plugin_dir(slug: str) -> Optional[Path]:
     """Locate a plugin bundle directory by slug in default / marketplace (default takes precedence)."""
     if not slug or "/" in slug or ".." in slug:
         return None
-    for root in plugin_definitions.PLUGIN_SOURCE_DIRS:
+    for root in PLUGIN_SOURCE_DIRS:
         d = root / slug
         if d.is_dir() and (d / "plugin.json").is_file():
             return d
@@ -95,7 +98,7 @@ def builtin_plugin_component_ids() -> Tuple[set, set]:
         skills_root = child / "skills"
         if skills_root.is_dir():
             for c in skills_root.iterdir():
-                if c.is_dir() and (c / "SKILL.md").is_file():
+                if c.is_dir() and (c / SKILL_MD_NAME).is_file():
                     skill_ids.add(c.name)
         try:
             m = json.loads((child / "plugin.json").read_text(encoding="utf-8"))
@@ -130,7 +133,7 @@ def scan_native_manifest(plugin_dir: Path) -> Optional[Dict[str, Any]]:
     ext = manifest_extensions(m)
     skills_root = plugin_dir / "skills"
     skills_count = (
-        sum(1 for c in skills_root.iterdir() if c.is_dir() and (c / "SKILL.md").is_file())
+        sum(1 for c in skills_root.iterdir() if c.is_dir() and (c / SKILL_MD_NAME).is_file())
         if skills_root.is_dir()
         else 0
     )

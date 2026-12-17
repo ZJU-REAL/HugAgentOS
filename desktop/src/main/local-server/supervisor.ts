@@ -10,16 +10,16 @@ import { pumpOutput, RotatingLog, tailFile } from './logging.ts';
 import { type ManagerState, ownChild } from './state.ts';
 
 /** Overall budget for a freshly spawned backend to pass its health check. */
-export const STARTUP_TIMEOUT_MS = 90_000;
+const STARTUP_TIMEOUT_MS = 90_000;
 /** Probe interval while waiting; a refused loopback connect costs microseconds. */
-export const STARTUP_PROBE_INTERVAL_MS = 200;
+const STARTUP_PROBE_INTERVAL_MS = 200;
 /** Consecutive failed probes before a still-running backend is reported offline. */
-export const HEALTH_FAILURES_BEFORE_OFFLINE = 3;
+const HEALTH_FAILURES_BEFORE_OFFLINE = 3;
 /** Probe cadence while the backend is not ready or has missed a probe. A process exit wakes
  *  the monitor at once, whatever the cadence. */
-export const HEALTH_RETRY_MS = 5_000;
+const HEALTH_RETRY_MS = 5_000;
 /** While healthy, `/health` is probed this often (hung-but-alive backends). */
-export const HEALTH_IDLE_PROBE_MS = 30_000;
+const HEALTH_IDLE_PROBE_MS = 30_000;
 
 /** Resolves after `ms`, or earlier when `exit` aborts. */
 function sleepUntilExit(ms: number, exit: AbortSignal | undefined): Promise<void> {

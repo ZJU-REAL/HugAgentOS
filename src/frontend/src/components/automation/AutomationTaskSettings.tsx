@@ -5,10 +5,11 @@ import { listChannelConversations, type ChannelConversation } from '../../api';
 import { t } from '../../i18n';
 import { useAutomationStore } from '../../stores/automationStore';
 import type { AutomationTask } from '../../types';
-import { APP_TIMEZONE, formatDateKey, formatShortDateTime } from '../../utils/date';
+import { formatDateKey, formatShortDateTime } from '../../utils/date';
 import { channelKey, channelTargetOptions, formatTimezone } from './automationUtils';
 import { ScheduleSelector } from './ScheduleSelector';
 import { isOnceScheduleExpired } from './scheduleTime';
+import { APP_TIMEZONE } from '../../constants/units';
 
 const draftOf = (task: AutomationTask) => ({
   name: task.name || '',

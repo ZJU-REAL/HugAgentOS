@@ -11,6 +11,8 @@ from . import sandbox_metadata
 from .object_mounts import MANIFEST, mount_manifest, validated_options
 
 EPOCH = uuid4().hex
+# The backend's MOUNT_REVISION_TAG (src/backend/core/files): the controller runs in its own
+# image and cannot import it, so tests/storage/test_mount_recovery.py keeps the two equal.
 REVISION = "hugagent-space-revision"
 HELPER_LABEL = "hugagent.mount-sandbox"
 _locks = tuple(RLock() for _ in range(64))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 from core.llm.citations import allocator
 
+import asyncio
 import json
 import logging
 
@@ -12,7 +13,9 @@ import core.agent_runtime.skills as skills
 import core.chat.tool_payloads as tool_payloads
 import core.config.display_names as display_names
 from core.agent_runtime.direct_state import DirectTurn
-from core.llm.tools.plan_update import PLAN_TOOLS
+from core.llm.constants import PLAN_TOOLS
+from core.chat.constants import FAST_EMIT_TOOLS
+from core.capabilities.constants import SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +48,6 @@ async def stream_direct(turn: DirectTurn):
                 # 识图是模型开口前的一段纯网络等待；透传给前端，让轮级状态
                 # 从「深度拥抱中」换成「图像理解中」，而不是干等一个笼统的计时器。
                 yield {"type": "vision_progress", **(payload or {})}
-
-            elif event_type == "reasoning_protocol":
-                yield {"type": "thinking", **payload}
 
             elif event_type == "steer_applied":
                 yield {"type": "steer_applied", **(payload or {})}
@@ -89,7 +89,7 @@ async def stream_direct(turn: DirectTurn):
                 tool_id = payload.get("id", "")
                 tool_args = payload.get("args", {})
 
-                _is_fast_emit = tool_name in tool_payloads._FAST_EMIT_TOOLS
+                _is_fast_emit = tool_name in FAST_EMIT_TOOLS
                 if tool_id and tool_id in turn.displayed_tools:
                     if _is_fast_emit and tool_args:
                         pass  # re-emit with updated args
@@ -103,7 +103,7 @@ async def stream_direct(turn: DirectTurn):
                 is_skill_load = (
                     tool_name == "view_text_file"
                     and isinstance(tool_args, dict)
-                    and "SKILL.md" in str(tool_args.get("file_path", ""))
+                    and SKILL_MD_NAME in str(tool_args.get("file_path", ""))
                 )
                 if is_skill_load and tool_id:
                     turn.skill_load_ids.add(tool_id)
@@ -150,7 +150,7 @@ async def stream_direct(turn: DirectTurn):
                 tool_name = payload.get("name", "unknown")
                 tool_id = payload.get("id", "")
                 is_skill_result = (tool_id and tool_id in turn.skill_load_ids) or (
-                    tool_name == "view_text_file" and "SKILL.md" in str(payload.get("content", ""))
+                    tool_name == "view_text_file" and SKILL_MD_NAME in str(payload.get("content", ""))
                 )
                 if is_skill_result:
                     turn.direct_skill_count += 1
@@ -187,7 +187,9 @@ async def stream_direct(turn: DirectTurn):
                     _sid = turn.skill_id_by_tool_id.get(
                         tool_id, ""
                     ) or skills._extract_skill_id_from_path(str(tool_content))
-                    tool_result_json = tool_payloads._build_skill_load_payload(_sid)
+                    tool_result_json = await asyncio.to_thread(
+                        tool_payloads._build_skill_load_payload, _sid
+                    )
                 elif tool_name == "view_text_file":
                     # Plain file read (AgentScope built-in view_text_file): replace with file metadata + short preview
                     tool_result_json = tool_payloads._build_view_text_file_payload(

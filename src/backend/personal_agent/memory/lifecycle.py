@@ -11,9 +11,8 @@ from datetime import date, datetime, timezone
 
 from personal_agent.memory import layout, page, store, usage
 from personal_agent.memory.models import PersonalMemoryUsage
+from personal_agent.constants import ARCHIVE_IDLE_DAYS, DELETE_IDLE_DAYS, SOURCE_TAG, WRITER_ORGANIZER
 
-ARCHIVE_IDLE_DAYS = 60
-DELETE_IDLE_DAYS = 90
 STATUS_LINE = "status:"
 
 
@@ -24,7 +23,7 @@ def _day(moment):
 def _last_alive(text, row):
     """The newest of: last use, first seen, the newest as-of of a source tag."""
     days = [_day(row.first_seen_at), _day(row.last_used_at)]
-    for match in page.SOURCE_TAG.finditer(text):
+    for match in SOURCE_TAG.finditer(text):
         try: days.append(date.fromisoformat(match[2]))
         except ValueError: pass
     return max(d for d in days if d)
@@ -60,7 +59,7 @@ def apply(db, agent, today, *, run_id=None, now=None):
                 row.archived_at = None
                 out["restored"].append(layout.slug(rel))
             elif (today - _day(row.archived_at)).days >= DELETE_IDLE_DAYS:
-                store.remove(db, agent, rel, text, writer=layout.ORGANIZER, run_id=run_id)
+                store.remove(db, agent, rel, text, writer=WRITER_ORGANIZER, run_id=run_id)
                 db.delete(row)
                 out["deleted"].append(layout.slug(rel))
         elif (today - alive).days >= ARCHIVE_IDLE_DAYS:
@@ -75,4 +74,4 @@ def apply(db, agent, today, *, run_id=None, now=None):
 
 def _write(db, agent, rel, content, run_id):
     # A status flip is not a content change: lint judged the page when it was written.
-    store.write(db, agent, rel, content, None, writer=layout.ORGANIZER, run_id=run_id, check=False)
+    store.write(db, agent, rel, content, None, writer=WRITER_ORGANIZER, run_id=run_id, check=False)

@@ -1,6 +1,7 @@
 """kb documents responsibilities."""
 from __future__ import annotations
 from fastapi import APIRouter
+from core.config.environment import deployment_environment
 router = APIRouter()
 import hashlib
 import json
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 import logging
 logger = logging.getLogger(__name__)
 from features.knowledge.api import kb_helpers
-from features.knowledge.api import kb_state
+from features.knowledge.constants import MAX_FILE_SIZE
 
 @router.post("/{kb_id}/documents", status_code=status.HTTP_201_CREATED, summary="上传文档到知识库")
 def upload_document(
@@ -50,8 +51,8 @@ def upload_document(
     content = file.file.read()
     file_size = len(content)
 
-    if kb_space.visibility != "private" and file_size > kb_state.MAX_FILE_SIZE:
-        raise FileTooLargeError(max_size=kb_state.MAX_FILE_SIZE, actual_size=file_size)
+    if kb_space.visibility != "private" and file_size > MAX_FILE_SIZE:
+        raise FileTooLargeError(max_size=MAX_FILE_SIZE, actual_size=file_size)
     if file_size == 0:
         raise BadRequestError(message="File is empty", data={"filename": file.filename})
     from features.knowledge.quota import enforce_private_kb_upload
@@ -61,7 +62,7 @@ def upload_document(
     _, mime_type = validate_kb_file(file.filename, content)
 
     checksum = hashlib.sha256(content).hexdigest()
-    env = os.getenv("ENVIRONMENT", "dev")
+    env = deployment_environment()
     storage_key = generate_storage_key(
         env=env, user_id=user.user_id, category="kb_documents", filename=file.filename
     )

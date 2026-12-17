@@ -16,8 +16,8 @@ import stat
 from contextlib import contextmanager
 
 from personal_agent.workspace import files
+from personal_agent.constants import SYNC_MANIFEST
 
-MANIFEST = ".synced.json"
 MANIFEST_VERSION = 1
 SKILLS, PLUGINS = "skills", "plugins"
 # One path component the sync may create or delete. Ids from the catalog, the plugin slugs and a
@@ -77,7 +77,7 @@ def names(fd):
 def read_manifest(fd, kind):
     """The entries the sync wrote last time, {} when there is no usable manifest."""
     try:
-        handle = os.open(MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        handle = os.open(SYNC_MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except OSError:
         return {}
     try:
@@ -94,10 +94,10 @@ def read_manifest(fd, kind):
 def write_manifest(fd, kind, entries):
     body = json.dumps({"version": MANIFEST_VERSION, kind: dict(sorted(entries.items()))},
                       ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
-    temporary = "." + MANIFEST + "." + os.urandom(6).hex() + ".tmp"
+    temporary = "." + SYNC_MANIFEST + "." + os.urandom(6).hex() + ".tmp"
     _write_file(fd, temporary, body, _FILE_MODE)
     try:
-        os.replace(temporary, MANIFEST, src_dir_fd=fd, dst_dir_fd=fd)
+        os.replace(temporary, SYNC_MANIFEST, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     except BaseException:
         _discard(fd, temporary)

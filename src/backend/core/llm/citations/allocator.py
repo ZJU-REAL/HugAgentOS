@@ -3,8 +3,8 @@ from __future__ import annotations
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Sequence
 import logging
-from core.llm.citations import anchor_state
 from core.llm.citations import types
+from core.llm.constants import CITATION_ANCHOR_RE
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ def anchor_start_for_chat(chat_id: Optional[str]) -> int:
             )
         for (extra,) in rows:
             for cit in (extra or {}).get("citations") or []:
-                m = anchor_state.ANCHOR_RE.match(str(cit.get("id", "")) if isinstance(cit, dict) else "")
+                m = CITATION_ANCHOR_RE.match(str(cit.get("id", "")) if isinstance(cit, dict) else "")
                 if m:
                     max_seen = max(max_seen, int(m.group(1)))
         return max_seen + 1

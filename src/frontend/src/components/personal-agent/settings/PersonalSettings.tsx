@@ -2,17 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Select, message } from 'antd';
 import { X } from 'lucide-react';
 import { useModelCapabilitiesStore } from '../../../stores';
-import { effortLabels, normalizeThinkingEffort, selectedReasoningPolicy, thinkingLevels } from '../../../utils/reasoningEffort';
+import { normalizeThinkingEffort, selectedReasoningPolicy, thinkingLevels } from '../../../utils/reasoningEffort';
 import { EmailConnect } from '../../settings/EmailConnect';
 import { FrameTop, IconButton, Page } from '../../ui';
 import { PersonalHeartbeat } from '../scheduling/PersonalHeartbeat';
 import { PersonalMemory } from '../workspace/PersonalMemory';
 import { personalApi, errorText, type PersonalAgent, type PersonalMonitor } from '../api';
-import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from '../shared/limits';
 import { t } from '../../../i18n';
 import { AgentIdentity } from './AgentIdentity';
 import { PersonalCapabilities } from './PersonalCapabilities';
 import { SettingField } from './SettingField';
+import { effortLabels } from '../../../constants/models';
+import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from '../../../constants/personalAgent';
 
 export type SettingsTab = 'settings' | 'heartbeat' | 'memory';
 

@@ -7,9 +7,7 @@
 The prefix carries trust: only the owner's own words in conv- and chan- sources may
 establish preferences or decisions (see _schema.md and the Dreaming prompts).
 """
-import re
-
-SOURCE_ID = re.compile(r"^(conv|chan|task)-([A-Za-z0-9_.:-]{1,120})$")
+from personal_agent.constants import SOURCE_ID
 
 
 def parse(sid):

@@ -8,7 +8,8 @@ import { errorText, type ChannelType, type PersonalChannel, type PersonalConvers
 import { t } from '../../../i18n';
 import { ChannelAllowed } from './ChannelAllowed';
 import { ChannelBindingForm } from './ChannelBindingForm';
-import { CHANNELS, channelInText } from './channelMeta';
+import { CHANNELS } from '../../../constants/channels';
+import { channelInText } from './channelMeta';
 import { useChannels } from './useChannels';
 
 interface ChannelListProps {

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import timedelta
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
-from core.runs.journal import LIVE_STATUSES
+from core.runs.constants import LIVE_STATUSES
 from core.runs.tool_effects import errors
 
 def acquire_invocation_claim(

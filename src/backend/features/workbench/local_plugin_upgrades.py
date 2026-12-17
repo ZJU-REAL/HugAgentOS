@@ -3,10 +3,11 @@
 from copy import deepcopy
 
 from features.workbench.external import fail
-from features.workbench.plugin_upgrades import PREFIX, history_id, binding_token, permission_set, schema_changes, verify_package
+from features.workbench.plugin_upgrades import history_id, binding_token, permission_set, schema_changes, verify_package
+from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
 from features.desktop.capabilities import registry, store
 from core.harness.registry.run_capabilities import has_run_capabilities
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.plugins import load_manifest
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
@@ -25,7 +26,7 @@ def owned(db, user_id, install_id):
 
 
 def identifier(inst):
-    return PREFIX + binding_token(inst)
+    return PLUGIN_UPGRADE_PREFIX + binding_token(inst)
 
 
 def public(inst, record):

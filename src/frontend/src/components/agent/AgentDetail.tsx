@@ -7,7 +7,7 @@ import { formatDayLabel } from '../../utils/listTime';
 import { CapabilityComposer } from '../catalog/CapabilityComposer';
 import { LibraryDetail, LibraryFacts, LibraryProse } from '../catalog/library';
 import { AgentIcon } from './AgentIcon';
-import { DEFAULT_AGENT_MAX_ITERS } from '../../utils/constants';
+import { DEFAULT_AGENT_MAX_ITERS } from '../../constants/catalog';
 
 interface AgentDetailProps { agent: UserAgentItem; resources: AvailableResources | null; source?: string; menu: MenuProps['items']; onEdit?: () => void; children?: ReactNode }
 

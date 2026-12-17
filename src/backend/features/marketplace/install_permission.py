@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Optional, Set
 
 from sqlalchemy.orm import Session
+from core.capabilities.constants import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL
 
 
 def market_install_gate(
@@ -18,11 +19,12 @@ def market_install_gate(
     """
     if not owner_user_id:
         return lambda kind, slug: True
-    from core.auth.capabilities import MARKET_INSTALL_FLAG, resolve_user_capabilities
+    from core.auth.capabilities import resolve_user_capabilities
+    from core.auth.constants import MARKET_INSTALL_FLAG
     from features.marketplace import edition as ml
 
     caps = caps if caps is not None else resolve_user_capabilities(db, owner_user_id)
-    market_kind = {"skill": ml.KIND_SKILL, "mcp": ml.KIND_MCP, "plugin": ml.KIND_PLUGIN, "agent": ml.KIND_AGENT}
+    market_kind = {"skill": KIND_SKILL, "mcp": KIND_MCP, "plugin": KIND_PLUGIN, "agent": KIND_AGENT}
     hidden: Dict[str, Set[str]] = {}
 
     def allowed(kind: str, slug: str) -> bool:

@@ -7,6 +7,8 @@ from features.knowledge import kb_vector_state
 from features.knowledge import vector_client
 from features.knowledge.vector_fields import milvus_literal
 
+SPARSE_DIM_SPACE = 100_000
+
 RRF_K = 60
 # Sparse half of a hybrid query; the dense half runs on the caller's thread.
 _SUB_SEARCH_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="kb-sparse-search")
@@ -153,7 +155,7 @@ def text_to_sparse(text: str) -> dict[int, float]:
 
     sparse: dict[int, float] = {}
     for token, cnt in counts.items():
-        dim = int(hashlib.md5(token.encode()).hexdigest()[:8], 16) % kb_vector_state.SPARSE_DIM_SPACE
+        dim = int(hashlib.md5(token.encode()).hexdigest()[:8], 16) % SPARSE_DIM_SPACE
         tf = cnt / total
         sparse[dim] = sparse.get(dim, 0.0) + tf
 

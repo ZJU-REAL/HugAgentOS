@@ -16,8 +16,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 import httpx
 
-from core.infra.model_output import strip_think_blocks
-from core.models.providers.protocol_probe import PROTOCOL_RESPONSES
+from core.models.constants import PROTOCOL_RESPONSES
 
 _TEXT_ITEM = "output_text"
 
@@ -139,7 +138,7 @@ def parse_response(endpoint: Endpoint, payload: dict[str, Any]) -> Completion:
     else:
         choices = payload.get("choices") or [{}]
         text = str((choices[0].get("message") or {}).get("content") or "")
-    return Completion(text=strip_think_blocks(text).strip(), usage=_usage(payload.get("usage")))
+    return Completion(text=text.strip(), usage=_usage(payload.get("usage")))
 
 
 def _responses_text(payload: dict[str, Any]) -> str:

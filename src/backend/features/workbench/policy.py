@@ -10,6 +10,7 @@ from features.workbench import external
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from sqlalchemy import update
+from features.workbench.constants import AUDIT_PREFIX
 
 KEY = "workbench_policy"
 
@@ -65,7 +66,7 @@ def save(db, body, actor, trace):
             external.fail(409, "revision_conflict")
     db.add(
         ContentBlock(
-            id=external.AUDIT + uuid4().hex,
+            id=AUDIT_PREFIX + uuid4().hex,
             updated_by=actor,
             updated_at=now,
             payload={

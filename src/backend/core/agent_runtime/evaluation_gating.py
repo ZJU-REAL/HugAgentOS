@@ -27,6 +27,13 @@ from core.chat import evaluation_gate as gate
 from core.config.store import evaluation_gate_options as gate_options
 from core.db.threads import run_in_session
 from core.llm.runtime import one_shot
+from core.llm.constants import CAUSE_MODEL_ERROR
+from core.harness.constants import SOURCE_EVALUATION_GATE
+from core.chat.constants import (
+    EVALUATION_GATE_PROMPT_KIND,
+    EVALUATION_GATE_ROLE_KEY,
+    EVALUATION_GATE_STORAGE_KEY,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +70,7 @@ def _principles(db) -> str:
     from core.llm import prompt_rendering
 
     try:
-        text = prompt_rendering.render_kind_segment(gate.PROMPT_KIND, db=db).strip()
+        text = prompt_rendering.render_kind_segment(EVALUATION_GATE_PROMPT_KIND, db=db).strip()
     except Exception:  # noqa: BLE001
         logger.warning("[evaluation_gate] prompt render failed", exc_info=True)
         return ""
@@ -97,7 +104,7 @@ def _store(db, run_id: str, message_id: str, decided: dict) -> bool:
     # A rerun reuses the message id; a decision about the previous answer must not land on it.
     if not gate.latest_run_is(db, message_id, run_id):
         return False
-    return ChatService(db).update_message_extra_data(message_id, {gate.STORAGE_KEY: decided})
+    return ChatService(db).update_message_extra_data(message_id, {EVALUATION_GATE_STORAGE_KEY: decided})
 
 
 async def run_gate(*, run_id: str, chat_id: str, message_id: str,
@@ -129,14 +136,14 @@ async def run_gate(*, run_id: str, chat_id: str, message_id: str,
 async def _ask_model(request: GateRequest, provider_id: str) -> one_shot.ModelOutcome:
     started = time.monotonic()
     try:
-        model, _dedicated = await one_shot.resolve_side_model(gate.ROLE_KEY, provider_id)
+        model, _dedicated = await one_shot.resolve_side_model(EVALUATION_GATE_ROLE_KEY, provider_id)
         messages = _messages(request, model)
     except Exception:  # noqa: BLE001
         logger.warning("[evaluation_gate] could not build the request", exc_info=True)
-        return one_shot.ModelOutcome(error=one_shot.CAUSE_MODEL_ERROR,
+        return one_shot.ModelOutcome(error=CAUSE_MODEL_ERROR,
                                      latency_ms=one_shot.elapsed_ms(started))
     return await one_shot.call_once(
-        model, messages, [], run_id=request.run_id, source=gate.USAGE_SOURCE, role=gate.ROLE_KEY,
+        model, messages, [], run_id=request.run_id, source=SOURCE_EVALUATION_GATE, role=EVALUATION_GATE_ROLE_KEY,
         timeout_s=request.timeout_ms / 1000.0, started=started,
     )
 

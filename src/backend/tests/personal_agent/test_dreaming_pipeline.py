@@ -1,11 +1,15 @@
 """The Dreaming pipeline end to end with a scripted model: analyze, organize, finish, roll back."""
 import pytest
 
-from personal_agent.memory import layout, snapshots, state as memory_state, store, versions
+from personal_agent.memory import snapshots, state as memory_state, store, versions
 from personal_agent.memory.dreaming import runs
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.dreaming_support import (  # noqa: F401
     DAY, NOW, Script, agent, personal_agent_on, call, conversation, fact, index_text, page_text, receipt, run_view, say, sessions, tick, write)
+from personal_agent.constants import (
+    MEMORY_FILE, MEMORY_INDEX_FILE, MEMORY_LEASE_KEY, USER_FILE, WRITER_ANALYZER, WRITER_ONLINE,
+    WRITER_ORGANIZER,
+)
 
 ZHANG = "memory/person-zhang-san.md"
 BUDGET = "memory/project-q4-budget.md"
@@ -16,7 +20,7 @@ def test_run_creates_and_updates_pages_and_verifies_online_change(agent, session
     sid = conversation(sessions, "张三是我直属领导。Q4 云资源预算定成 55 万。", "好的，记下了。")
     # The day's online write: one true line and one the agent guessed.
     online = page_text("person-zhang-san", ["## 角色", fact("直属上级", sid), fact("喜欢喝茶", sid)])
-    write(sessions, ident, ZHANG, online, writer=layout.ONLINE, source_id=sid)
+    write(sessions, ident, ZHANG, online, writer=WRITER_ONLINE, source_id=sid)
 
     def verify(messages):
         return [call("edit", path=ZHANG, old_string=fact("喜欢喝茶", sid), new_string=fact("喜欢喝茶（agent 观察）", sid)),
@@ -26,7 +30,7 @@ def test_run_creates_and_updates_pages_and_verifies_online_change(agent, session
     script = Script(
         analyzer=[[[call("read", path="sources/1.txt")], verify,
                    [say('{"summary": "确认上级，补上预算", "pages_written": [], "online_changes": {"kept": 1, "revised": 1, "reverted": 0}}')]]],
-        organizer=[[call("write", path=layout.INDEX, content=index)], [say('{"index_entries": 2, "changes": ["重建索引"]}')]])
+        organizer=[[call("write", path=MEMORY_INDEX_FILE, content=index)], [say('{"index_entries": 2, "changes": ["重建索引"]}')]])
     tick(sessions, script)
 
     source = script.seen[0]
@@ -34,7 +38,7 @@ def test_run_creates_and_updates_pages_and_verifies_online_change(agent, session
     assert "USER:" in source and "AGENT:" in source and "张三是我直属领导" in source
     assert "=== 白天的记忆改动 ===" in source and "喜欢喝茶" in source and "sources/1.txt" in script.tasks[0][1]
     assert "（agent 观察）" in store.read(ident, ZHANG) and "云资源 55 万" in store.read(ident, BUDGET)
-    assert "[[project-q4-budget]]" in store.read(ident, layout.INDEX)
+    assert "[[project-q4-budget]]" in store.read(ident, MEMORY_INDEX_FILE)
     import personal_agent.workspace.files as _pa_files
     report = (_pa_files.local_workspace(ident) / "DREAMS.md").read_text()
     assert "确认上级，补上预算" in report and "保留 1，修正 1，撤回 0" in report
@@ -47,7 +51,7 @@ def test_run_creates_and_updates_pages_and_verifies_online_change(agent, session
         row = db.get(PersonalAgent, ident)
         assert not memory_state.busy(row)
         writers = {v.writer for v in versions.listing(db, ident, run_id=status["run_id"])}
-        assert writers == {layout.ANALYZER, layout.ORGANIZER}
+        assert writers == {WRITER_ANALYZER, WRITER_ORGANIZER}
     assert snapshots.listing(ident)[0]["id"].startswith(status["run_id"])
 
 
@@ -57,12 +61,12 @@ def test_organizer_merges_a_duplicate_through_a_stub(agent, sessions):
     write(sessions, ident, ZHANG, page_text("person-zhang-san", ["## 角色", fact("直属上级", sid)], aliases=["张三"]))
     other = page_text("person-zhangsan", ["## 联系", fact("微信 zs001", sid)], aliases=["zhangsan"])
     write(sessions, ident, "memory/person-zhangsan.md", other)
-    write(sessions, ident, layout.INDEX, index_text([("person-zhang-san", "上级"), ("person-zhangsan", "同一人")]))
+    write(sessions, ident, MEMORY_INDEX_FILE, index_text([("person-zhang-san", "上级"), ("person-zhangsan", "同一人")]))
     merged = page_text("person-zhang-san", ["## 角色", fact("直属上级", sid), "## 联系", fact("微信 zs001", sid)], aliases=["张三", "zhangsan"])
     script = Script(
         analyzer=[[[say('{"summary": "同一个人", "pages_written": [], "online_changes": {}}')]]],
         organizer=[[call("write", path=ZHANG, content=merged), call("write", path="memory/person-zhangsan.md", content="MOVED TO [[person-zhang-san]]\n")],
-                   [call("write", path=layout.INDEX, content=index_text([("person-zhang-san", "上级")]))],
+                   [call("write", path=MEMORY_INDEX_FILE, content=index_text([("person-zhang-san", "上级")]))],
                    [say('{"index_entries": 1, "changes": ["合并 person-zhangsan"]}')]])
     tick(sessions, script)
     assert store.read(ident, "memory/person-zhangsan.md") is None
@@ -81,7 +85,7 @@ def test_a_blocking_lint_finding_rolls_the_run_back(agent, sessions):
         analyzer=[[[call("write", path=BUDGET, content=page_text("project-q4-budget", ["## 金额", fact("55 万", sid)]))],
                    [say('{"summary": "x"}')]]],
         # The organizer leaves the new page out of the index: a blocking finding.
-        organizer=[[call("write", path=layout.INDEX, content=index_text([]))], [say('{"index_entries": 0, "changes": []}')]])
+        organizer=[[call("write", path=MEMORY_INDEX_FILE, content=index_text([]))], [say('{"index_entries": 0, "changes": []}')]])
     tick(sessions, script)
     assert store.wiki(ident) == before
     assert receipt(sessions, sid).get("dreamed") is not True
@@ -110,10 +114,10 @@ def test_the_lease_blocks_online_writes_and_a_lost_lease_stops_the_run(agent, se
 
     def online_write_then_steal(messages):
         with pytest.raises(store.MemoryConflict):
-            write(sessions, ident, BUDGET, page_text("project-q4-budget", ["## 金额", fact("55 万", sid)]), writer=layout.ONLINE, source_id=sid)
+            write(sessions, ident, BUDGET, page_text("project-q4-budget", ["## 金额", fact("55 万", sid)]), writer=WRITER_ONLINE, source_id=sid)
         with sessions() as db:
             row = db.get(PersonalAgent, ident)
-            row.config = {**row.config, memory_state.LEASE: {"owner": "thief", "until": 4e9}}
+            row.config = {**row.config, MEMORY_LEASE_KEY: {"owner": "thief", "until": 4e9}}
             db.commit()
         seen["stolen"] = True
         return [call("write", path=BUDGET, content=page_text("project-q4-budget", ["## 金额", fact("55 万", sid)]))]
@@ -124,7 +128,7 @@ def test_the_lease_blocks_online_writes_and_a_lost_lease_stops_the_run(agent, se
     assert status["status"] == "retry" and status["error"] == "LeaseLost"
     with sessions() as db:
         # The thief's lease is not released or rolled over by the stopped run.
-        assert (db.get(PersonalAgent, ident).config[memory_state.LEASE])["owner"] == "thief"
+        assert (db.get(PersonalAgent, ident).config[MEMORY_LEASE_KEY])["owner"] == "thief"
 
 
 def test_retry_after_a_model_failure_is_idempotent(agent, sessions):
@@ -139,9 +143,9 @@ def test_retry_after_a_model_failure_is_idempotent(agent, sessions):
 
     good = Script(
         analyzer=[[[call("write", path=BUDGET, content=page_text("project-q4-budget", ["## 金额", fact("55 万", sid)]))],
-                   [call("edit", path=layout.INDEX, old_string="## Where to start", new_string="## Where to start\n\n## 待整理\n- [[project-q4-budget]]：预算")],
+                   [call("edit", path=MEMORY_INDEX_FILE, old_string="## Where to start", new_string="## Where to start\n\n## 待整理\n- [[project-q4-budget]]：预算")],
                    [say('{"summary": "预算"}')]]],
-        organizer=[[call("write", path=layout.INDEX, content=index_text([("project-q4-budget", "预算")]))], [say('{"index_entries": 1}')]])
+        organizer=[[call("write", path=MEMORY_INDEX_FILE, content=index_text([("project-q4-budget", "预算")]))], [say('{"index_entries": 1}')]])
     tick(sessions, good, now=NOW + 120)
     status = run_view(sessions)
     assert status["status"] == "done" and status["attempts"] == 2 and receipt(sessions, sid)["dreamed"] is True
@@ -155,7 +159,7 @@ def test_retry_after_a_model_failure_is_idempotent(agent, sessions):
     tick(sessions, Script(), now=NOW + 86400)
     assert path.read_text() == report and run_view(sessions)["run_id"] == status["run_id"]
     with sessions() as db:
-        assert versions.listing(db, ident, path=BUDGET)[0].writer == layout.ANALYZER
+        assert versions.listing(db, ident, path=BUDGET)[0].writer == WRITER_ANALYZER
 
 
 def test_owner_remember_lines_are_only_suggested(agent, sessions):
@@ -167,7 +171,7 @@ def test_owner_remember_lines_are_only_suggested(agent, sessions):
     import personal_agent.workspace.files as _pa_files
     report = (_pa_files.local_workspace(ident) / "DREAMS.md").read_text()
     assert "建议你确认后写进 USER.md 或 MEMORY.md 置顶" in report and "“周报每周五下午发给张三”" in report
-    assert "周报" not in (store.read(ident, layout.USER) or "") + (store.read(ident, layout.MEMORY) or "")
+    assert "周报" not in (store.read(ident, USER_FILE) or "") + (store.read(ident, MEMORY_FILE) or "")
 
 
 def test_a_backlog_waits_for_the_slot_and_run_now_wakes_the_loop(agent, sessions, monkeypatch):

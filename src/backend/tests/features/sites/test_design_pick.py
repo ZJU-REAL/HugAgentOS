@@ -9,6 +9,16 @@ import asyncio
 import pytest
 
 from core.llm.tools import confirmation as mc
+from core.sandbox.constants import (
+    DECISION_ALLOW,
+    DECISION_ALLOW_SESSION,
+    DECISION_CHOICE,
+    DECISION_SKIP,
+    KIND_DESIGN_PICK,
+    KIND_MYSPACE,
+    OP_WRITE,
+    STATUS_BLOCKED,
+)
 
 _OPTIONS = [
     {"id": "a", "title": "深色科技风", "image_file_id": "fid_a", "brief": ""},
@@ -40,11 +50,11 @@ async def test_pick_chosen():
     signals = _drain(chat_id)
     assert len(signals) == 1
     info = signals[0]
-    assert info["kind"] == mc.KIND_DESIGN_PICK
+    assert info["kind"] == KIND_DESIGN_PICK
     assert info["question"] == "选哪个？"
     assert [o["id"] for o in info["options"]] == ["a", "b", "c"]
 
-    res = mc.set_decision(chat_id, info["confirm_id"], mc.DECISION_CHOICE, option_id="b")
+    res = mc.set_decision(chat_id, info["confirm_id"], DECISION_CHOICE, option_id="b")
     assert res["ok"] is True
     out = await asyncio.wait_for(task, timeout=2)
     assert out == {"status": "chosen", "option_id": "b"}
@@ -58,7 +68,7 @@ async def test_pick_skip():
     ))
     await asyncio.sleep(0.05)
     info = _drain(chat_id)[0]
-    res = mc.set_decision(chat_id, info["confirm_id"], mc.DECISION_SKIP)
+    res = mc.set_decision(chat_id, info["confirm_id"], DECISION_SKIP)
     assert res["ok"] is True
     out = await asyncio.wait_for(task, timeout=2)
     assert out == {"status": "skipped"}
@@ -75,17 +85,17 @@ async def test_pick_rejects_bad_option_and_wrong_kind_decision():
     cid = info["confirm_id"]
 
     # invalid option_id
-    res = mc.set_decision(chat_id, cid, mc.DECISION_CHOICE, option_id="zzz")
+    res = mc.set_decision(chat_id, cid, DECISION_CHOICE, option_id="zzz")
     assert res["ok"] is False and res["reason"] == "bad_option"
     # choice without an option_id
-    res = mc.set_decision(chat_id, cid, mc.DECISION_CHOICE)
+    res = mc.set_decision(chat_id, cid, DECISION_CHOICE)
     assert res["ok"] is False and res["reason"] == "bad_option"
     # write-authorization decision value is invalid for design_pick
-    res = mc.set_decision(chat_id, cid, mc.DECISION_ALLOW)
+    res = mc.set_decision(chat_id, cid, DECISION_ALLOW)
     assert res["ok"] is False and res["reason"] == "bad_decision"
 
     # still pending; a valid decision can still resolve it
-    res = mc.set_decision(chat_id, cid, mc.DECISION_CHOICE, option_id="a")
+    res = mc.set_decision(chat_id, cid, DECISION_CHOICE, option_id="a")
     assert res["ok"] is True
     out = await asyncio.wait_for(task, timeout=2)
     assert out["status"] == "chosen" and out["option_id"] == "a"
@@ -96,7 +106,7 @@ async def test_pick_non_interactive_blocked():
     out = await mc.pick(
         chat_id="chat_dp_ni", question="选哪个？", options=_OPTIONS, interactive=False,
     )
-    assert out["status"] == mc.STATUS_BLOCKED
+    assert out["status"] == STATUS_BLOCKED
 
 
 @pytest.mark.asyncio
@@ -113,7 +123,7 @@ async def test_concurrent_second_question_rejected():
     assert out2["status"] == "already_pending"
     # the first one is unaffected and can still be selected normally
     info = mc.get_all_pending(chat_id)[0]
-    mc.set_decision(chat_id, info["confirm_id"], mc.DECISION_CHOICE, option_id="a")
+    mc.set_decision(chat_id, info["confirm_id"], DECISION_CHOICE, option_id="a")
     out1 = await asyncio.wait_for(first, timeout=2)
     assert out1["status"] == "chosen"
 
@@ -142,7 +152,7 @@ async def test_gate_cancel_cleans_pending_too():
     """After gate() and pick() share the same teardown skeleton, a run cancel likewise clears the write-confirm registration and pushes the card-retract signal."""
     chat_id = "chat_gate_cancel"
     task = asyncio.create_task(mc.gate(
-        chat_id=chat_id, op=mc.OP_WRITE, logical_path="/myspace/x.txt",
+        chat_id=chat_id, op=OP_WRITE, logical_path="/myspace/x.txt",
         interactive=True,
     ))
     await asyncio.sleep(0.05)
@@ -164,16 +174,16 @@ async def test_allow_session_cascade_skips_design_pick():
         chat_id=chat_id, question="选哪个？", options=_OPTIONS, interactive=True,
     ))
     gate_task = asyncio.create_task(mc.gate(
-        chat_id=chat_id, op=mc.OP_WRITE, logical_path="/myspace/a.txt",
+        chat_id=chat_id, op=OP_WRITE, logical_path="/myspace/a.txt",
         interactive=True,
     ))
     await asyncio.sleep(0.05)
     signals = _drain(chat_id)
     gate_cid = next(
-        s["confirm_id"] for s in signals if s.get("kind") == mc.KIND_MYSPACE
+        s["confirm_id"] for s in signals if s.get("kind") == KIND_MYSPACE
     )
 
-    res = mc.set_decision(chat_id, gate_cid, mc.DECISION_ALLOW_SESSION)
+    res = mc.set_decision(chat_id, gate_cid, DECISION_ALLOW_SESSION)
     assert res["ok"] is True
     assert res["cascaded"] == []  # design_pick not cascaded
     assert (await asyncio.wait_for(gate_task, timeout=2)) is None  # write allowed through
@@ -181,9 +191,9 @@ async def test_allow_session_cascade_skips_design_pick():
     # design_pick is still pending; a normal selection can complete it
     assert not pick_task.done()
     pendings = mc.get_all_pending(chat_id)
-    assert len(pendings) == 1 and pendings[0]["kind"] == mc.KIND_DESIGN_PICK
+    assert len(pendings) == 1 and pendings[0]["kind"] == KIND_DESIGN_PICK
     res = mc.set_decision(
-        chat_id, pendings[0]["confirm_id"], mc.DECISION_CHOICE, option_id="c",
+        chat_id, pendings[0]["confirm_id"], DECISION_CHOICE, option_id="c",
     )
     assert res["ok"] is True
     out = await asyncio.wait_for(pick_task, timeout=2)

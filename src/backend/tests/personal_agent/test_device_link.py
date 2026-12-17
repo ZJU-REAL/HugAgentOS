@@ -9,6 +9,7 @@ import pytest
 from personal_agent.device_link import runner as link_runner
 from personal_agent.device_link import store
 from tests.db_support import share_factory
+from personal_agent.constants import DEVICE_CAPABILITIES
 
 # The real one: the autouse fixture replaces it.
 REAL_BRIDGE_HEADERS = link_runner._bridge_headers
@@ -239,9 +240,8 @@ def test_links_are_private_and_per_account(home):
 
 
 def test_probe_never_reaches_the_cloud_vocabulary():
-    from personal_agent.device_link import CAPABILITIES
 
-    assert "probe" not in CAPABILITIES and "request_permissions" not in CAPABILITIES
+    assert "probe" not in DEVICE_CAPABILITIES and "request_permissions" not in DEVICE_CAPABILITIES
 
 
 @pytest.fixture

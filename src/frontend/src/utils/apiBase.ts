@@ -4,3 +4,7 @@
  */
 export const API_BASE: string =
   ((import.meta.env.VITE_API_BASE_URL as string | undefined) || '').trim().replace(/\/+$/, '') || '/api';
+
+/** Build a direct download URL for an artifact file. */
+export const buildFileUrl = (fileId: string): string =>
+  `${API_BASE}/files/${fileId}`;

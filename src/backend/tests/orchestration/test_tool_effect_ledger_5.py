@@ -62,7 +62,7 @@ def test_prune_settled_eventually_reclaims_needs_attention_runs(effect_env):
     每五分钟一轮的清理反复全表扫。保留期该是"更长"，不是"无限"。
     """
     from core.db.models import HarnessEventLog
-    from core.runs.tool_effects.journal_constants import ATTENTION_RETENTION_FACTOR as _ATTENTION_RETENTION_FACTOR
+    from core.runs.tool_effects.retention import ATTENTION_RETENTION_FACTOR as _ATTENTION_RETENTION_FACTOR
 
     sessions, make_run = effect_env
     clock = MutableClock()

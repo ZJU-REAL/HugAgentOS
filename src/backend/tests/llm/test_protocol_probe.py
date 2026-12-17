@@ -10,7 +10,8 @@ import httpx
 import pytest
 
 from core.models.providers import protocol_probe
-from core.models.providers.protocol_probe import PROTOCOL_CHAT, PROTOCOL_RESPONSES, detect_api_protocol
+from core.models.providers.protocol_probe import detect_api_protocol
+from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
 
 
 # 第二阶段（工具结果回灌）默认让它"通过"，这样只想测路由判定的用例不必关心它。

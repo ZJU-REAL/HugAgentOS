@@ -21,8 +21,6 @@ RECENT = "channel_recent_senders"
 # Earlier pairing-code bindings: {channel_id: {sender_id, sender_name, keys, bound_at}}.
 OWNERS = "channel_owners"
 RECENT_MAX = 10
-NOT_LISTED = ("这个账号还不在机器人的白名单里。主人请在网页端个人助理的「接入频道」里，"
-              "从「最近私聊过机器人的账号」中把自己的账号加入白名单。")
 
 
 def sender_keys(msg):

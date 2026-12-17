@@ -142,7 +142,7 @@ def test_gateway_stream_arrives_before_log_writer_and_extracts_usage(monkeypatch
 def test_real_upload_endpoint_authorization_and_size_limit(store, monkeypatch):
     from features.desktop.api import desktop_observability as route
     from core.db.engine import get_db
-    from features.desktop.observability.projection import MAX_BATCH_BYTES
+    from features.desktop.constants import MAX_BATCH_BYTES
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 

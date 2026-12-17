@@ -14,7 +14,7 @@ import core.db.reserved_chats as reserved_chats
 import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.tasks as tasks
 from core.db.models import ChatRun
 from core.db.threads import run_db
@@ -87,7 +87,7 @@ async def wait_run(run_id: str) -> ChatRun:
     run = await run_db(get_run, run_id)
     if run is None:
         raise ChatRunNotFound(f"chat run {run_id} not found")
-    if run.status in settings.LIVE_STATUSES:
+    if run.status in run_constants.LIVE_STATUSES:
         raise RuntimeError(f"chat run {run_id} lost its local worker before completion")
     return run
 
@@ -112,7 +112,7 @@ def is_run_cancelled(run_id: str) -> bool:
     """
     with engine.SessionLocal() as db:
         row = db.query(models.ChatRun.status).filter(models.ChatRun.run_id == run_id).first()
-        return bool(row and row[0] in settings._TERMINAL_STATUSES)
+        return bool(row and row[0] in run_constants.TERMINAL_STATUSES)
 
 
 def _claim_cancellation(
@@ -129,7 +129,7 @@ def _claim_cancellation(
     if run.user_id != user_id:
         raise ChatRunPermissionDenied(f"run {run_id} owned by another user")
     already_cancelled = stop_terminal_worker and run.status == "cancelled"
-    if run.status not in settings.LIVE_STATUSES and not already_cancelled:
+    if run.status not in run_constants.LIVE_STATUSES and not already_cancelled:
         return None
 
     if already_cancelled and cancel_guard is not None:
@@ -182,7 +182,7 @@ async def cancel_run(
     await link_request(run_id, "cancel")
 
     payload = run.request_payload if isinstance(run.request_payload, dict) else {}
-    cooperative_only = payload.get("kind") in settings._COOPERATIVE_KINDS
+    cooperative_only = payload.get("kind") in run_constants.COOPERATIVE_KINDS
 
     # Cooperative workers are fenced by the cancelled DB row and therefore
     # deliberately stay silent when their heartbeat cancels them. Project the
@@ -239,7 +239,7 @@ def get_active_run_for_chat(chat_id: str, user_id: str) -> Optional[ChatRun]:
                 models.ChatRun.chat_id == chat_id,
                 models.ChatRun.user_id == user_id,
                 (
-                    models.ChatRun.status.in_(settings.LIVE_STATUSES)
+                    models.ChatRun.status.in_(run_constants.LIVE_STATUSES)
                     | (models.ChatRun.writer_slot.isnot(None))
                 ),
             )
@@ -247,7 +247,7 @@ def get_active_run_for_chat(chat_id: str, user_id: str) -> Optional[ChatRun]:
             .all()
         )
         for row in rows:
-            if _run_kind(row) not in settings._BACKGROUND_RUN_KINDS:
+            if _run_kind(row) not in run_constants.BACKGROUND_RUN_KINDS:
                 return row
         return None
 
@@ -278,13 +278,13 @@ def list_active_runs_for_user(
     Agent, API, another device) even when its run ended between two checks.
     """
     since = clock._utcnow() - _datetime.timedelta(
-        seconds=min(recent_seconds, settings.MAX_RECENT_RUN_SECONDS)
+        seconds=min(recent_seconds, run_constants.MAX_RECENT_RUN_SECONDS)
     )
     # Two narrow, disjoint reads instead of ``live OR recent``: an OR across columns
     # cannot use either index, so it walked (and JSON-decoded) every run this user
     # ever had on each sidebar poll. The live half uses (user_id, status), the
     # recent half (user_id, created_at) and skips live rows the first half has.
-    live = models.ChatRun.status.in_(settings.LIVE_STATUSES)
+    live = models.ChatRun.status.in_(run_constants.LIVE_STATUSES)
     conditions = [live]
     if recent_seconds:
         conditions.append((models.ChatRun.created_at >= since) & ~live)
@@ -301,9 +301,9 @@ def list_active_runs_for_user(
     latest_per_chat: _typing.Dict[str, models.ChatRun] = {}
     recent: _typing.Dict[str, None] = {}
     for row in rows:
-        if _run_kind(row) in settings._BACKGROUND_RUN_KINDS:
+        if _run_kind(row) in run_constants.BACKGROUND_RUN_KINDS:
             continue
-        if row.status in settings.LIVE_STATUSES:
+        if row.status in run_constants.LIVE_STATUSES:
             latest_per_chat.setdefault(row.chat_id, row)
         if recent_seconds and row.created_at >= since:
             recent.setdefault(row.chat_id)

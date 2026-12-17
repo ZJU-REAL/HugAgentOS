@@ -40,6 +40,18 @@ def test_mount_isolated_credentials_and_kernel_propagation(config):
     assert all("hostPath" not in v and "persistentVolumeClaim" not in v for v in pod["volumes"])
     assert '"read_only": true' in helper["env"][0]["value"]
 
+def test_only_skill_mounts_cache_metadata(config):
+    import json
+    pod = {"containers": [{"name": "main"}]}
+    mounts.apply_object_volumes(pod, [
+        volume(),
+        volume("/workspace/.skills/shared", "prod/skills/shared", readonly=True),
+        volume("/workspace/.skills/own", "prod/skills/users/alice", readonly=True),
+    ])
+    specs = json.loads(pod["initContainers"][0]["env"][0]["value"])
+    assert {s["path"]: s["cache_ttl"] for s in specs} == {
+        "/workspace/myspace/alice": 0, "/workspace/.skills/shared": 30, "/workspace/.skills/own": 30}
+
 @pytest.mark.parametrize("prefix", ["prod/spaces/users/alice/../bob", "other/spaces/users/alice/files",
                                      "prod/spaces//files", "prod/spaces/users/alice/files/"])
 def test_invalid_prefix_rejected(config, prefix):

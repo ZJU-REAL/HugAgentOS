@@ -24,16 +24,16 @@ from sqlalchemy.orm import Session
 from core.db.models import AdminSkill, SkillDependencyRequest
 from core.db.threads import run_in_session
 from core.capabilities.skills.deps.prober import probe_still_missing
+from core.capabilities.skills.store import write as skill_store
+from core.capabilities.constants import DEP_KINDS
 
 logger = logging.getLogger(__name__)
-
-_DEP_KINDS = ("pip", "npm", "apt")
 
 
 def _extract_declared(dependencies: Optional[dict]) -> dict:
     """Extract non-empty pip/npm/apt entries from a detect_dependencies result (ignore warnings)."""
     deps = dependencies or {}
-    return {k: deps.get(k) or [] for k in _DEP_KINDS if deps.get(k)}
+    return {k: deps.get(k) or [] for k in DEP_KINDS if deps.get(k)}
 
 
 def _skills_by_id(db: Session, skill_ids: set[str]) -> dict[str, AdminSkill]:
@@ -97,6 +97,8 @@ def reject_pending(
     if skill is not None:
         skill.dep_status = "rejected"
     db.commit()
+    if skill is not None:
+        skill_store.changed()
     logger.info("[skill-deps] request %s rejected by %s (skill=%s)", request_id, rejected_by, req.skill_id)
     return True
 
@@ -133,6 +135,7 @@ def _record_probes(db: Session, run_id: str, probes: dict[str, Optional[dict]]) 
     now = utc_now()
     satisfied = 0
     still_pending = 0
+    skills_changed = False
     for request_id, probed in probes.items():
         r = db.get(SkillDependencyRequest, request_id)
         if probed is None or r is None or r.status != "pending":
@@ -146,11 +149,14 @@ def _record_probes(db: Session, run_id: str, probes: dict[str, Optional[dict]]) 
             r.satisfied_by_run_id = run_id
             if skill is not None and skill.dep_status != "ready":
                 skill.dep_status = "ready"
+                skills_changed = True
             satisfied += 1
         else:
             r.missing = missing
             still_pending += 1
     db.commit()
+    if skills_changed:
+        skill_store.changed()
     return {"satisfied": satisfied, "still_pending": still_pending}
 
 
@@ -171,7 +177,7 @@ async def verify_pending_after_rebuild(run_id: str) -> dict[str, int]:
     for request_id, declared in pending:
         # Skill no longer declares dependencies (edited/emptied) -> treat as satisfied.
         probes[request_id] = (
-            await probe_still_missing(declared) if declared else {k: [] for k in _DEP_KINDS}
+            await probe_still_missing(declared) if declared else {k: [] for k in DEP_KINDS}
         )
     result = await run_in_session(_record_probes, run_id, probes)
     logger.info(

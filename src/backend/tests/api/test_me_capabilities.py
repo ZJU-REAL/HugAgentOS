@@ -8,11 +8,8 @@ from sqlalchemy.orm import sessionmaker
 import core.db.models  # noqa: F401  (register every table on Base.metadata)
 from api.routes.v1.users import router as users_router
 from core.auth.api_keys import ApiKeyService
-from core.auth.capabilities import (
-    BOOL_CAPABILITY_DEFAULTS,
-    PAGE_ADMIN_FLAGS,
-    account_capability_payload,
-)
+from core.auth.capabilities import account_capability_payload
+from core.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
 from core.db.engine import get_db
 from core.db.models import LocalUser, UserShadow
 from tests.db_support import share_session

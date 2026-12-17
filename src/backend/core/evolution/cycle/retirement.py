@@ -1,8 +1,25 @@
 """Find assets to retire and activations that caused negative transfer."""
 from __future__ import annotations
 from typing import Any, Dict, List, Sequence
-from core.evolution.cycle import promotion_constants
+from core.evolution.constants import (
+    ACTION_LOWER_EXPOSURE,
+    ACTION_RETIRE,
+    ACTION_REWRITE,
+    ACTION_ROLLBACK,
+)
 from core.evolution.cycle import promotion_types
+
+MIN_EXPOSURE_DAYS = 14
+MIN_OFFERS_BEFORE_JUDGING = 10
+MIN_OPENS_BEFORE_JUDGING = 3
+FOLLOW_THROUGH_FLOOR = 0.4
+SUCCESS_FLOOR = 0.4
+
+REASON_NEVER_OPENED = "never_opened"
+REASON_IGNORED_WHEN_OPENED = "ignored_when_opened"
+REASON_LOW_SUCCESS = "low_success_when_opened"
+REASON_HARMFUL = "worse_than_without"
+
 
 def find_retirement_candidates(
     usage: Dict[str, Dict[str, Any]],
@@ -44,8 +61,8 @@ def find_retirement_candidates(
             out.append(
                 {
                     "asset_id": asset_id,
-                    "reason": promotion_constants.REASON_HARMFUL,
-                    "action": promotion_constants.ACTION_ROLLBACK,
+                    "reason": REASON_HARMFUL,
+                    "action": ACTION_ROLLBACK,
                     "explanation": (
                         f"成对比较显示有它反而更差（{float(uplift):+.0%}）——"
                         "这是唯一需要立即停止曝光的情况"
@@ -55,20 +72,20 @@ def find_retirement_candidates(
             )
             continue
 
-        if exposure_days < promotion_constants.MIN_EXPOSURE_DAYS:
+        if exposure_days < MIN_EXPOSURE_DAYS:
             # Too new to judge. Saying nothing is the honest output; the old
             # rule's answer here was "retire it", which punished every skill for
             # having just shipped.
             continue
 
         if opens == 0:
-            if offers < promotion_constants.MIN_OFFERS_BEFORE_JUDGING:
+            if offers < MIN_OFFERS_BEFORE_JUDGING:
                 continue
             out.append(
                 {
                     "asset_id": asset_id,
-                    "reason": promotion_constants.REASON_NEVER_OPENED,
-                    "action": promotion_constants.ACTION_LOWER_EXPOSURE,
+                    "reason": REASON_NEVER_OPENED,
+                    "action": ACTION_LOWER_EXPOSURE,
                     "explanation": (
                         f"已被挂载 {offers} 次、"
                         # A hand-authored skill has no release record and so no
@@ -87,16 +104,16 @@ def find_retirement_candidates(
             )
             continue
 
-        if opens < promotion_constants.MIN_OPENS_BEFORE_JUDGING:
+        if opens < MIN_OPENS_BEFORE_JUDGING:
             continue
 
         follow_through = stats.get("follow_through")
-        if follow_through is not None and float(follow_through) < promotion_constants.FOLLOW_THROUGH_FLOOR:
+        if follow_through is not None and float(follow_through) < FOLLOW_THROUGH_FLOOR:
             out.append(
                 {
                     "asset_id": asset_id,
-                    "reason": promotion_constants.REASON_IGNORED_WHEN_OPENED,
-                    "action": promotion_constants.ACTION_REWRITE,
+                    "reason": REASON_IGNORED_WHEN_OPENED,
+                    "action": ACTION_REWRITE,
                     "explanation": (
                         f"被打开 {opens} 次，但只有 {float(follow_through):.0%} 的情况"
                         "后续动作真的照它说的做——文档本身需要重写，不是该退役"
@@ -107,12 +124,12 @@ def find_retirement_candidates(
             continue
 
         success_rate = float(stats.get("success_rate", 0.0) or 0.0)
-        if success_rate < promotion_constants.SUCCESS_FLOOR:
+        if success_rate < SUCCESS_FLOOR:
             out.append(
                 {
                     "asset_id": asset_id,
-                    "reason": promotion_constants.REASON_LOW_SUCCESS,
-                    "action": promotion_constants.ACTION_RETIRE,
+                    "reason": REASON_LOW_SUCCESS,
+                    "action": ACTION_RETIRE,
                     "explanation": (
                         f"被打开 {opens} 次、照做了，但成功率只有 {success_rate:.0%}"
                     ),

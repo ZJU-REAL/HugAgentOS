@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from core.db.models import ChatRun
-from core.runs.journal_domain import LIVE_STATUSES, NON_CHAT_RUN_KINDS, RECOVERABLE_PRE_MODEL_PHASES, RECOVERABLE_TOOL_PHASES, SAFE_STOP_ORPHAN_KINDS, RecoveryDecision
+from core.runs.constants import LIVE_STATUSES, NON_CHAT_RUN_KINDS, RECOVERABLE_PRE_MODEL_PHASES, RECOVERABLE_TOOL_PHASES, SAFE_STOP_ORPHAN_KINDS
+from core.runs.journal_domain import RecoveryDecision
 from sqlalchemy import or_
 from sqlalchemy.orm import undefer
 

@@ -17,12 +17,17 @@ from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _S
 from core.sandbox.providers.opensandbox.runtime import logger
 import core.sandbox.providers.opensandbox.snapshot_store as snapshot_store
 from core.sandbox.providers.opensandbox.snapshot_store import (
-    _SNAPSHOT_STATE_MISSING,
-    _SNAPSHOT_STATE_READY,
-    _SNAPSHOT_TERMINAL_FAILURE_STATES,
     _get_db_session_local,
     _get_snapshot_model,
 )
+from core.sandbox.constants import SNAPSHOT_JOB_CREATING
+
+# OpenSandbox snapshot lifecycle states (the status.state returned by GET /v1/snapshots/{id}).
+# SDK 0.1.13 does not expose an enum, so we can only string-compare these values.
+_SNAPSHOT_STATE_READY = "Ready"
+_SNAPSHOT_TERMINAL_FAILURE_STATES = frozenset({"Failed", "Error"})
+# Not a controller state: GET /v1/snapshots/{id} answered 404.
+_SNAPSHOT_STATE_MISSING = "Missing"
 
 
 class _OpenSandboxSnapshotsMixin:
@@ -203,7 +208,7 @@ class _OpenSandboxSnapshotsMixin:
             for job in jobs.values():
                 group.create_task(self._settle_snapshot_job(job))
         jobs = await asyncio.to_thread(snapshot_store.load_jobs)
-        in_flight = sum(job.state == snapshot_store.JOB_CREATING for job in jobs.values())
+        in_flight = sum(job.state == SNAPSHOT_JOB_CREATING for job in jobs.values())
         # Settling released the parked sessions; pick from what is still bound.
         await self._start_idle_snapshots(
             list(self._sessions.items()), jobs, self._SNAPSHOT_CONCURRENCY - in_flight,
@@ -214,7 +219,7 @@ class _OpenSandboxSnapshotsMixin:
 
     async def _settle_snapshot_job(self, job: snapshot_store.SnapshotJob) -> None:
         try:
-            if job.state == snapshot_store.JOB_CREATING:
+            if job.state == SNAPSHOT_JOB_CREATING:
                 if self._snapshot_job_overdue(job):
                     await self._fail_snapshot_job(
                         job,

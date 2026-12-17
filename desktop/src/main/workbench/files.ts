@@ -4,8 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { atomicWriteAsync } from '../util/fs.ts';
-
-export const MAX_BYTES = 8 * 1024 * 1024;
+import { WORKBENCH_FILE_MAX_BYTES } from '../constants.ts';
 
 export class WorkbenchError extends Error {
   readonly code: string;
@@ -36,7 +35,7 @@ export async function readSnapshot(file: string): Promise<Buffer> {
       throw new WorkbenchError('permission_denied');
     }
     if (!info.isFile()) throw new WorkbenchError('permission_denied');
-    if (info.size > MAX_BYTES) throw new WorkbenchError('file_too_large');
+    if (info.size > WORKBENCH_FILE_MAX_BYTES) throw new WorkbenchError('file_too_large');
     // Sized from the stat with one spare byte: a file that grew since fills it and is read on to
     // the limit. Only the bytes read are returned, never the rest of the unzeroed buffer.
     let buffer = Buffer.allocUnsafe(info.size + 1);
@@ -44,8 +43,8 @@ export async function readSnapshot(file: string): Promise<Buffer> {
     try {
       for (;;) {
         if (total === buffer.length) {
-          if (total > MAX_BYTES) break;
-          const grown = Buffer.allocUnsafe(MAX_BYTES + 1);
+          if (total > WORKBENCH_FILE_MAX_BYTES) break;
+          const grown = Buffer.allocUnsafe(WORKBENCH_FILE_MAX_BYTES + 1);
           buffer.copy(grown, 0, 0, total);
           buffer = grown;
         }
@@ -56,7 +55,7 @@ export async function readSnapshot(file: string): Promise<Buffer> {
     } catch {
       throw new WorkbenchError('bridge_error');
     }
-    if (total > MAX_BYTES) throw new WorkbenchError('file_too_large');
+    if (total > WORKBENCH_FILE_MAX_BYTES) throw new WorkbenchError('file_too_large');
     return buffer.subarray(0, total);
   } finally {
     await handle.close();

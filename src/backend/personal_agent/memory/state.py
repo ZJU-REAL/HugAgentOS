@@ -8,8 +8,8 @@
 Callers lock the agent row (SELECT ... FOR UPDATE) before changing either.
 """
 import time
+from personal_agent.constants import MEMORY_LEASE_KEY
 
-LEASE = "memory_lease"
 GENESIS = "memory_genesis"
 LEASE_SECONDS = 600   # renewed before every model step (loop.STEP_TIMEOUT) and tool call
 
@@ -22,21 +22,21 @@ def _set(agent, key, value):
 
 
 def busy(agent, now=None):
-    lease = (agent.config or {}).get(LEASE) or {}
+    lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
     return lease.get("until", 0) > (time.time() if now is None else now)
 
 
 def hold(agent, owner, now=None, seconds=LEASE_SECONDS):
     """Take or renew the lease; False when another owner holds a live one."""
     now = time.time() if now is None else now
-    lease = (agent.config or {}).get(LEASE) or {}
+    lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
     if lease.get("owner") not in (None, owner) and lease.get("until", 0) > now: return False
-    _set(agent, LEASE, {"owner": owner, "until": now + seconds})
+    _set(agent, MEMORY_LEASE_KEY, {"owner": owner, "until": now + seconds})
     return True
 
 
 def release(agent, owner):
-    if ((agent.config or {}).get(LEASE) or {}).get("owner") == owner: _set(agent, LEASE, None)
+    if ((agent.config or {}).get(MEMORY_LEASE_KEY) or {}).get("owner") == owner: _set(agent, MEMORY_LEASE_KEY, None)
 
 
 def genesis(agent):

@@ -6,7 +6,7 @@ import { CollapsibleUserText } from '../../chat/CollapsibleUserText';
 import { copyHtmlToClipboard } from '../../../utils/clipboard';
 import { DeliveredFiles } from '../../chat/DeliveredFiles';
 import { IconButton } from '../../ui';
-import { CHANNELS } from '../channels/channelMeta';
+import { CHANNELS } from '../../../constants/channels';
 import { type PersonalMessage } from '../api';
 import { t } from '../../../i18n';
 

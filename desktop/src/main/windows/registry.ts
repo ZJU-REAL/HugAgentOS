@@ -6,11 +6,12 @@ import type { Shell, WindowRegistry } from '../app/types.ts';
 import { errorText } from '../util/errors.ts';
 import { attachShellWindow } from './attach.ts';
 import { openCloseConfirm } from './close-confirm.ts';
-import { isDesktopWindow, isSessionWindow, QUICKASK } from './labels.ts';
+import { isDesktopWindow, isSessionWindow } from './labels.ts';
 import { navigateWindow } from './navigate.ts';
 import { mainWindowDimensions } from './sizing.ts';
 import { sessionWebPreferences } from './web-prefs.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
+import { QUICKASK } from '../constants.ts';
 
 export function showWindow(win: BrowserWindow | null): void {
   if (!win || win.isDestroyed()) return;

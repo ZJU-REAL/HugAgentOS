@@ -1,4 +1,4 @@
-import type { McpMarketListResult, McpMarketItem, McpMarketSubmission, MarketplaceListResult, MarketplaceSkillDetail, MarketplaceSubmission } from '../types';
+import type { McpMarketListResult, McpMarketItem, McpMarketSubmission, MarketplaceFetchers, MarketplaceListResult, MarketplaceSkillDetail, MarketplaceSubmission } from '../types';
 import { readErrorMessage } from '../utils/apiError';
 import { t } from '../i18n';
 import { saveBlob } from '../utils/download';
@@ -345,6 +345,9 @@ export async function installMarketplaceSkill(
   });
   return unwrapData<{ id: string; action?: string }>(wrapped);
 }
+
+/** 技能市场的数据加载器（能力中心的技能页、智能体编辑器里的「添加技能」共用）。 */
+export const skillMarketSource: MarketplaceFetchers = { loadList: getMarketplaceSkills, loadDetail: getMarketplaceSkillDetail, install: installMarketplaceSkill };
 
 // Submit my private skill for listing on the skill marketplace (pending admin review).
 export async function submitSkillToMarketplace(input: {

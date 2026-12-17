@@ -16,9 +16,11 @@ from personal_agent.conversation.message_routing import admit
 from personal_agent.identity.config import update_config
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.scheduling import heartbeat, schedules
-from personal_agent.workspace.constants import PROMPT_DIR
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import claim, end, scripted, sessions, tools_for, turn  # noqa: F401
+from personal_agent.constants import (
+    HEARTBEAT_KEY_PREFIX, PROACTIVE_RESTORED_KEY, PROACTIVE_RESTORED_NOTE, PROMPT_DIR, SCHEDULE_KEY_PREFIX,
+)
 
 CHECKLIST = "# HEARTBEAT.md\n\n- 邮箱：有需要我回复的来信时，先起草回复，再告诉我\n- 任务：有失败的任务时告诉我原因\n"
 FOUND = {"tasks": [{"ref": "task:pa_wi_12ab", "title": "周报", "reason": "邮箱授权过期"}], "runs": [], "chats": [], "mail": 4,
@@ -69,7 +71,7 @@ def check(factory, window="morning", found=None):
     now = time.time()
     with factory() as db:
         agent = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == "owner"))
-        ident = heartbeat.admit(db, agent, heartbeat.KEY_PREFIX + "test:" + uuid.uuid4().hex, int(now), now,
+        ident = heartbeat.admit(db, agent, HEARTBEAT_KEY_PREFIX + "test:" + uuid.uuid4().hex, int(now), now,
                                 window=window, found=found if found is not None else FOUND)
         db.commit()
     return ident
@@ -319,7 +321,7 @@ async def test_a_proactive_result_gets_its_own_rules_and_a_scheduled_one_keeps_i
     assert "Already told" in context and "email:4812" in context and part("front_event_scheduled") not in context
     with factory() as db:
         svc = AgentContext(db, "owner")
-        watch = svc.tasks.submit("检查价格是否低于 100", schedules.SCHEDULE_KEY_PREFIX + "s:1")["id"]
+        watch = svc.tasks.submit("检查价格是否低于 100", SCHEDULE_KEY_PREFIX + "s:1")["id"]
         svc.tasks.complete(watch, "价格仍为 120", {})
         scheduled = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending",
                                                                   PersonalMessageInbox.message_id != event)).one().message_id
@@ -621,33 +623,31 @@ async def test_a_long_report_still_goes_through_the_agent(agent):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("written", ["left out", "kept", "quiet", "failed"])
 async def test_the_user_always_hears_that_settings_were_put_back(agent, written):
-    from personal_agent.scheduling.proactive_guard import NOTE, RESTORED
     factory = agent["factory"]
     await turn(check(factory), scripted(("pa_task_create", {"goal": "检查邮箱", "title": "主动服务"})))
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem)).one()
-        AgentContext(db, "owner").tasks.complete(task.id, "(email:4813)\n王总问报价。\n\n" + NOTE, {RESTORED: ["/workspace/SOUL.md"]})
+        AgentContext(db, "owner").tasks.complete(task.id, "(email:4813)\n王总问报价。\n\n" + PROACTIVE_RESTORED_NOTE, {PROACTIVE_RESTORED_KEY: ["/workspace/SOUL.md"]})
         event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
 
     async def broken(plan, binding): raise RuntimeError("model offline")
     summary = "(email:4813)\n王总来信问报价，我起草了回复。"
-    await turn(event, {"left out": scripted(summary), "kept": scripted(summary + "\n\n" + NOTE),
+    await turn(event, {"left out": scripted(summary), "kept": scripted(summary + "\n\n" + PROACTIVE_RESTORED_NOTE),
                        "quiet": scripted("先看看。", ("pa_stay_quiet", {"reason": "已经告诉过用户"})), "failed": broken}[written])
     [(text, extra)] = replies(factory)
     # The sentence is the platform's: once, at the end, and alone when the turn has nothing else to send.
-    assert text == ("王总来信问报价，我起草了回复。\n\n" + NOTE if written in ("left out", "kept") else NOTE)
-    assert str(extra["segments"]).count(NOTE) == 1 and "先看看" not in str(extra["segments"]) and extra["heartbeat"] == "task"
+    assert text == ("王总来信问报价，我起草了回复。\n\n" + PROACTIVE_RESTORED_NOTE if written in ("left out", "kept") else PROACTIVE_RESTORED_NOTE)
+    assert str(extra["segments"]).count(PROACTIVE_RESTORED_NOTE) == 1 and "先看看" not in str(extra["segments"]) and extra["heartbeat"] == "task"
     assert stats(factory) == {"delegated": 1, {"quiet": "nothing", "failed": "task_failed"}.get(written, "reported"): 1}
     assert told(factory) == (["email:4813"] if written in ("left out", "kept") else [])
 
 
 @pytest.mark.asyncio
 async def test_a_summary_without_a_restore_says_nothing_about_one(agent):
-    from personal_agent.scheduling.proactive_guard import NOTE
     factory = agent["factory"]
     _, event = await task_result(factory, "(email:4813)\n王总问报价。")
     await turn(event, scripted("(email:4813)\n王总来信问报价。"))
-    assert NOTE not in replies(factory)[-1][0]
+    assert PROACTIVE_RESTORED_NOTE not in replies(factory)[-1][0]
 
 
 # ---------------------------------------------------------------- the user answers a summary
@@ -815,11 +815,10 @@ NEWS = "Redis 修复了集群总线的漏洞，需要升级。https://example.or
 
 async def summary_after(factory, written, restored=False):
     """One more proactive task reports and its result turn writes `written`."""
-    from personal_agent.scheduling.proactive_guard import RESTORED
     await turn(check(factory), scripted(("pa_task_create", {"goal": "检查邮箱和资讯", "title": "主动服务"})))
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.status != "completed")).one()
-        AgentContext(db, "owner").tasks.complete(task.id, "报告", {RESTORED: ["/workspace/SOUL.md"]} if restored else {})
+        AgentContext(db, "owner").tasks.complete(task.id, "报告", {PROACTIVE_RESTORED_KEY: ["/workspace/SOUL.md"]} if restored else {})
         event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
     await turn(event, scripted(written))
 
@@ -829,7 +828,6 @@ async def summary_after(factory, written, restored=False):
 async def test_a_news_item_is_sent_once(agent, second):
     """E2E 9: the same address was reported twice within 20 minutes. A summary loses the news items whose
     addresses were all told; what else it says stays, and with nothing else it is not sent."""
-    from personal_agent.scheduling.proactive_guard import NOTE
     factory = agent["factory"]
     await summary_after(factory, "(news:https://example.org/advisory/123)\n" + NEWS)
     assert [text for text, _ in replies(factory)] == [NEWS] and told(factory) == ["news:https://example.org/advisory/123"]
@@ -846,7 +844,7 @@ async def test_a_news_item_is_sent_once(agent, second):
         assert sent == [] and stats(factory) == {"delegated": 2, "reported": 1, "nothing": 1}
     else:
         # A restore is still told, alone.
-        assert [text for text, _ in sent] == [NOTE] and stats(factory)["nothing"] == 1
+        assert [text for text, _ in sent] == [PROACTIVE_RESTORED_NOTE] and stats(factory)["nothing"] == 1
     with factory() as db: config = db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
     news = [item for item in config["heartbeat"]["told"] if item["ref"].startswith("news:")]
     # Not told a second time: the entry is the one of the first summary.

@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from api.routes.v1 import audio
+from core.chat.constants import AUDIO_MAX_BYTES
 from core.db.engine import get_db
 from core.db.models import UserShadow
 from core.models.repository import create_provider, assign_role, update_provider
@@ -65,7 +66,7 @@ def test_transcription_and_limits(setup, monkeypatch):
         assert response.json()["data"]["text"] == "你好 HugAgentOS"
         assert "private" not in response.text
         assert client.post("/v1/audio/transcriptions", content=wav()).status_code == 415
-        for body, status in [(b"bad",422),(b"x"*(audio.MAX_BYTES+1),413),(wav(121),413)]:
+        for body, status in [(b"bad",422),(b"x"*(AUDIO_MAX_BYTES+1),413),(wav(121),413)]:
             assert client.post("/v1/audio/transcriptions", content=body, headers={"content-type":"audio/wav"}).status_code == status
         update_provider(db, row.provider_id, is_active=False)
         assert client.get("/v1/audio/status").json()["data"]["configured"] is False

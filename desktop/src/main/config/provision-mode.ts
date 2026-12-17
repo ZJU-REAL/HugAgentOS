@@ -1,7 +1,6 @@
 // Run modes and their wire spelling (`/__desktop/provision?mode=`, the init page's preselection).
 import type { ProvisionMode } from '../contracts/index.ts';
-
-export const PROVISION_MODES: readonly ProvisionMode[] = ['local_only', 'cloud_only', 'dual'];
+import { PROVISION_MODES } from '../constants.ts';
 
 export type ProvisionModeWire = 'local' | 'cloud' | 'dual';
 

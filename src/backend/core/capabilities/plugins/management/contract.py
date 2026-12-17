@@ -1,28 +1,25 @@
 """Versioned plugin-owned management contract; presentation varies by execution plane."""
 import copy
-
-META_KEY = "org.hugagent/executor"
-VERSION = 1
-MANAGERS = {"skill-manager": "skill", "plugin-manager": "plugin"}
+from core.capabilities.constants import EXECUTOR_CONTRACT_VERSION, EXECUTOR_MANAGERS, EXECUTOR_META_KEY
 
 
 def metadata(manager):
-    return {META_KEY: {"id": manager, "version": VERSION}}
+    return {EXECUTOR_META_KEY: {"id": manager, "version": EXECUTOR_CONTRACT_VERSION}}
 
 
 def declared(raw, source_plugin):
-    contract = (raw.get("_meta") or raw.get("meta") or {}).get(META_KEY)
+    contract = (raw.get("_meta") or raw.get("meta") or {}).get(EXECUTOR_META_KEY)
     if contract is None:
         return None
-    if not isinstance(contract, dict) or contract.get("id") not in MANAGERS:
+    if not isinstance(contract, dict) or contract.get("id") not in EXECUTOR_MANAGERS:
         raise ValueError("unsupported plugin executor; upgrade required")
-    if contract.get("version") != VERSION or source_plugin != contract["id"]:
+    if contract.get("version") != EXECUTOR_CONTRACT_VERSION or source_plugin != contract["id"]:
         raise ValueError("plugin executor contract mismatch; upgrade required")
     return contract["id"]
 
 
 def tools(manager, plane):
-    kind = MANAGERS[manager]
+    kind = EXECUTOR_MANAGERS[manager]
     label = "技能" if kind == "skill" else "插件"
     local = plane == "local"
     source = ({"kind": {"const": "local_path"}, "path": {"type": "string", "description": "本机绝对目录或 ZIP/TGZ 路径"}}

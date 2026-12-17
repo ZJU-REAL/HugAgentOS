@@ -32,7 +32,6 @@ from pathlib import Path
 
 # 2026 年 AI 生成页面的聚类特征。出处：Anthropic 官方 frontend-design skill（2026）
 # https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md
-CREAM = (0xF4, 0xF1, 0xEA)
 CLAY = (0xD9, 0x77, 0x57)
 
 COLLECT_JS = r"""

@@ -5,22 +5,17 @@ import secrets
 import time
 import uuid
 from sqlalchemy import func, select
-from personal_agent.device_link import CAPABILITIES as LINK_CAPABILITIES
-from personal_agent.device_link.driver import COMMAND_SECONDS
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
 from personal_agent.computer import receipts
 from personal_agent.computer import steps as step_rules
 from personal_agent.models import PersonalDevice, PersonalDeviceCommand, PersonalWorkItem
+from personal_agent.constants import DEVICE_CAPABILITIES, DEVICE_COMMAND_SECONDS, DEVICE_ONLINE_WINDOW_S
 
-# A device that reported nothing for this long is offline. The desktop sends a heartbeat
-# every 5 s with requests capped at 10 s, so one lost or slow report never crosses it.
-ONLINE_WINDOW = 20
 COMMAND_KEEP_SECONDS = 24 * 3600
 MAX_DEVICES = 20
 # What a computer may report: the actions, sessions and element reading the device link knows.
-CAPABILITIES = LINK_CAPABILITIES
-# How long a command may take on the computer: read and steps by driver.COMMAND_SECONDS (a batch
+# How long a command may take on the computer: read and steps by DEVICE_COMMAND_SECONDS (a batch
 # includes its after-read), a single old action the old 30 s.
 LEGACY_DEADLINE = 30
 # A receipt that arrives just as its deadline passes is still being written; wait that long for it.
@@ -30,7 +25,7 @@ WAIT_SLICE = 5.0
 
 
 def deadline_for(action):
-    return COMMAND_SECONDS.get(action.get("type"), LEGACY_DEADLINE)
+    return DEVICE_COMMAND_SECONDS.get(action.get("type"), LEGACY_DEADLINE)
 
 
 def checked_capabilities(capabilities):
@@ -38,7 +33,7 @@ def checked_capabilities(capabilities):
     ignored, never a reason to refuse the report (a refused heartbeat leaves the device offline)."""
     if not isinstance(capabilities, (list, tuple, set, frozenset)):
         raise ValueError("Unsupported capability")
-    return sorted({item for item in capabilities if isinstance(item, str)} & CAPABILITIES)
+    return sorted({item for item in capabilities if isinstance(item, str)} & DEVICE_CAPABILITIES)
 
 
 # What a desktop says about itself with each heartbeat: its session contract (contract.contract_version)
@@ -55,7 +50,7 @@ def contract_matches(device):
 
 def is_online(device, now=None) -> bool:
     """The one liveness rule: every check of whether a device is here goes through it."""
-    return bool(device.last_seen and device.last_seen > (now or time.time()) - ONLINE_WINDOW)
+    return bool(device.last_seen and device.last_seen > (now or time.time()) - DEVICE_ONLINE_WINDOW_S)
 
 
 def announce_departures(interval):
@@ -65,8 +60,8 @@ def announce_departures(interval):
     with SessionLocal() as db:
         users = db.scalars(select(PersonalDevice.user_id).where(
             PersonalDevice.revoked == 0,
-            PersonalDevice.last_seen > now - ONLINE_WINDOW - interval,
-            PersonalDevice.last_seen <= now - ONLINE_WINDOW)).all()
+            PersonalDevice.last_seen > now - DEVICE_ONLINE_WINDOW_S - interval,
+            PersonalDevice.last_seen <= now - DEVICE_ONLINE_WINDOW_S)).all()
     announce(users)
 
 

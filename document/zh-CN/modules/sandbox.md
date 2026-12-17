@@ -149,7 +149,7 @@ artifact 送入沙盒、`Bash` 执行后 `/myspace` 写回同步；backend 与 s
 
 ## 技能目录只读挂载
 
-技能文件通过只读 bind mount 暴露在沙箱 `/workspace/skills/<id>`（`_make_skills_volumes`），挂的是**该用户自己的技能视图** `$HOST_STORAGE_PATH/sandbox_skills_u/<user_id>`：里面是他的私有技能加上指向公共技能的相对软链，公共技能库 `$HOST_STORAGE_PATH/sandbox_skills` 另挂到隐藏目录 `/workspace/.skills_shared` 供软链解析（模型只需要认 `/workspace/skills`）（内置技能启动时同步进来、DB 技能按需物化，见[技能系统](agent-skills.md)）。于是所有技能仍是同一个路径，但别人安装的私有技能（含其 `secrets.json`）根本不在挂载范围内。没有用户 id 的沙箱只挂公共技能库。read-only 保证沙箱内不可篡改技能；目录 bind 是实时的，新导入技能立即可见。`HOST_STORAGE_PATH` 未配置时退回只挂内置源码树并告警。
+技能文件在写入时就发布到对象存储（见[技能系统](agent-skills.md)），沙箱复用“我的空间”的挂载授权（`core/files/spaces/mounts.py::skill_grants`）：公共技能前缀只读挂到 `/workspace/.skills/shared`，该用户自己的私有技能前缀只读挂到 `/workspace/.skills/own`。`/workspace/skills` 是沙箱内的普通目录，里面是指向这两个挂载的链接 `<id> -> /workspace/.skills/{shared|own}/<id>`；每条命令前只在可见技能集合变化时重建链接（`opensandbox/skills.py::link_skill_view`），内容更新经挂载实时可见，不传输文件。别人安装的私有技能（含其 `secrets.json`）不在挂载范围内；只读挂载保证沙箱内不可篡改技能。K8s `sync` 模式和 API Key 沙箱没有挂载，仍在执行前把本地技能目录（`store/local.py`）复制进沙箱。
 
 ## 超长工具结果落盘
 

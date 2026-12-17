@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core.db.models import AdminSkill
+from core.capabilities.constants import DEP_KINDS
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ _APT_HEADER = (
 # Restoring (un-ignoring) removes it from the list, and the next rebuild picks it up again.
 # Reuses the existing key-value JSON storage ContentBlock (docs_updates / skill_icons etc. all use it), zero schema change.
 _IGNORE_BLOCK_ID = "sandbox_deps_ignore"
-_DEP_KINDS = ("pip", "npm", "apt")
 
 
 def get_ignored_deps(db: Session) -> Dict[str, List[str]]:
@@ -60,7 +60,7 @@ def get_ignored_deps(db: Session) -> Dict[str, List[str]]:
         data = row.payload if (row and isinstance(row.payload, dict)) else {}
     except Exception:  # noqa: BLE001
         data = {}
-    return {k: list(data.get(k) or []) for k in _DEP_KINDS}
+    return {k: list(data.get(k) or []) for k in DEP_KINDS}
 
 
 def set_ignored_deps(db: Session, ignored: Dict[str, List[str]]) -> Dict[str, List[str]]:
@@ -71,7 +71,7 @@ def set_ignored_deps(db: Session, ignored: Dict[str, List[str]]) -> Dict[str, Li
 
     clean = {
         k: sorted({str(n).strip() for n in (ignored.get(k) or []) if str(n).strip()}, key=str.lower)
-        for k in _DEP_KINDS
+        for k in DEP_KINDS
     }
     row = db.query(ContentBlock).filter(ContentBlock.id == _IGNORE_BLOCK_ID).first()
     if row is not None:
@@ -168,7 +168,7 @@ def aggregate_all(db: Session) -> Dict[str, Any]:
     that also need package names (the preview endpoint) needn't re-aggregate.
     """
     ignored = get_ignored_deps(db)
-    merged = {kind: _collect(db, kind, ignored=ignored) for kind in _DEP_KINDS}
+    merged = {kind: _collect(db, kind, ignored=ignored) for kind in DEP_KINDS}
     pip, npm, apt = _render_pip(merged["pip"]), _render_npm(merged["npm"]), _render_apt(merged["apt"])
     hasher = hashlib.sha256()
     hasher.update(pip.encode("utf-8"))
@@ -181,7 +181,7 @@ def aggregate_all(db: Session) -> Dict[str, Any]:
         "npm": npm,
         "apt": apt,
         "hash": hasher.hexdigest(),
-        "names": {kind: sorted(merged[kind].keys(), key=str.lower) for kind in _DEP_KINDS},
+        "names": {kind: sorted(merged[kind].keys(), key=str.lower) for kind in DEP_KINDS},
         "ignored": ignored,
     }
 

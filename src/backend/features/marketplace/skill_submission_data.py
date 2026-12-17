@@ -5,7 +5,9 @@ import re
 from typing import Any, Dict
 from features.marketplace.models import MarketplaceSubmission
 from sqlalchemy.orm import Session
-from features.marketplace import skills_state
+from features.marketplace import constants
+
+SECRETS_SECTION_HEADER = "## 🔑 凭据配置（由安装者提供）"
 
 def strip_injected_secrets(skill_content: str) -> str:
     """Strip the "credentials configuration" section appended by _inject_secrets (including its preceding --- separator).
@@ -14,7 +16,7 @@ def strip_injected_secrets(skill_content: str) -> str:
     reading secrets.json, which the snapshot has already excluded; the
     installer's own credentials get a fresh section re-injected at install time.
     """
-    idx = skill_content.find(skills_state.SECRETS_SECTION_HEADER)
+    idx = skill_content.find(SECRETS_SECTION_HEADER)
     if idx < 0:
         return skill_content
     sep = skill_content.rfind("\n---", 0, idx)
@@ -31,8 +33,8 @@ def existing_slugs(db: Session) -> set:
     outright.
     """
     slugs = set()
-    if skills_state.MARKETPLACE_DIR.is_dir():
-        slugs.update(c.name for c in skills_state.MARKETPLACE_DIR.iterdir() if c.is_dir())
+    if constants.MARKETPLACE_DIR.is_dir():
+        slugs.update(c.name for c in constants.MARKETPLACE_DIR.iterdir() if c.is_dir())
     rows = db.query(MarketplaceSubmission.slug).all()
     slugs.update(r[0] for r in rows)
     return slugs

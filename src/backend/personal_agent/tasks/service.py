@@ -6,10 +6,12 @@ import uuid
 import time
 from core.db.models import ChatMessage, Artifact
 
-from personal_agent.models import PersonalAgent, PersonalWorkItem, PersonalDeviceCommand, TITLE_LENGTH
-from personal_agent.identity.config import TERMINAL
+from personal_agent.models import PersonalAgent, PersonalWorkItem, PersonalDeviceCommand
 from personal_agent.scheduling import proactive_tasks
 from personal_agent.tasks.views import task_view
+from personal_agent.constants import (
+    FILE_MAX_BYTES, PROACTIVE_FAILED_NOTE, TASK_ACTIVE_STATUSES, TASK_TERMINAL_STATUSES, TASK_TITLE_MAX_CHARS,
+)
 
 class TaskService:
     def __init__(self, context):
@@ -36,7 +38,7 @@ class TaskService:
             row = self.db.get(Artifact, ident)
             if row is None or row.user_id != self.user_id or row.deleted_at or not is_personal_artifact(row):
                 raise LookupError("Attachment unavailable")
-            if row.size_bytes > 20 * 1024 * 1024: raise ValueError("Attachment exceeds 20 MiB")
+            if row.size_bytes > FILE_MAX_BYTES: raise ValueError("Attachment exceeds 20 MiB")
         return list(dict.fromkeys(ids))
 
     def submit(self, goal, request_key, artifact_ids=None, origin=None, title=None):
@@ -50,7 +52,7 @@ class TaskService:
             return task_view(old)
         if agent.status != "ready": raise ValueError("Personal Agent is paused")
         task = PersonalWorkItem(id="pa_task_" + uuid.uuid4().hex, agent_id=agent.id, goal=goal, request_key=request_key,
-            checkpoint={"source_chat_id": self.context.conversation.id(), "initial_artifact_ids": artifact_ids, "input_artifact_ids": artifact_ids, **({"title": title[:TITLE_LENGTH]} if title else {})})
+            checkpoint={"source_chat_id": self.context.conversation.id(), "initial_artifact_ids": artifact_ids, "input_artifact_ids": artifact_ids, **({"title": title[:TASK_TITLE_MAX_CHARS]} if title else {})})
         self.db.add(task)
         try:
             self.db.flush()
@@ -72,13 +74,13 @@ class TaskService:
             scope = self.context.conversation.id()
             if scope != agent.chat_id:
                 query = query.where(PersonalWorkItem.checkpoint["source_chat_id"].as_string() == scope)
-        rows = self.db.scalars(query.order_by(case((PersonalWorkItem.status.in_(["queued", "running", "waiting", "computer_wait"]), 0), else_=1), PersonalWorkItem.created_at.desc()).limit(limit))
+        rows = self.db.scalars(query.order_by(case((PersonalWorkItem.status.in_(TASK_ACTIVE_STATUSES), 0), else_=1), PersonalWorkItem.created_at.desc()).limit(limit))
         return [task_view(row) for row in rows]
 
     def cancel(self, ident):
         from personal_agent.scheduling.schedules import is_proactive
         row = self.get(ident, lock=True)
-        if row.status not in TERMINAL:
+        if row.status not in TASK_TERMINAL_STATUSES:
             proactive = is_proactive(row)
             row.status = "cancelled"
             self.db.execute(update(PersonalDeviceCommand).where(PersonalDeviceCommand.work_item_id == ident, PersonalDeviceCommand.status == "queued").values(status="revoked"))
@@ -92,7 +94,7 @@ class TaskService:
         if not text.strip() or len(text) > 4000: raise ValueError("Task update must contain 1 to 4000 characters; attach long updates as a file")
         artifact_ids = self.attachments(artifact_ids or [])
         row = self.get(ident, lock=True)
-        if row.status in TERMINAL: raise ValueError("Task already ended; send a new task")
+        if row.status in TASK_TERMINAL_STATUSES: raise ValueError("Task already ended; send a new task")
         agent = self.context.identity.agent()
         from personal_agent.conversation.conversations import task_chat
         messages = self.db.scalars(select(ChatMessage).where(ChatMessage.chat_id == task_chat(self.db, agent, row), ChatMessage.role == "user", ChatMessage.extra_data["request_key"].as_string() == request_key).limit(1)).all()
@@ -115,7 +117,7 @@ class TaskService:
 
     def complete(self, ident, result, checkpoint, owner=None):
         row = self.get(ident, lock=True)
-        if row.status in TERMINAL: return task_view(row)
+        if row.status in TASK_TERMINAL_STATUSES: return task_view(row)
         if owner is not None and (row.owner != owner or row.status != "running" or not row.lease_until or row.lease_until < time.time()): raise ValueError("Task lease lost")
         from personal_agent.worker.inputs import has_unread
         consumed = checkpoint.get("consumed_message_ids")
@@ -147,7 +149,7 @@ class TaskService:
     def drop_failed(self, row, reason):
         """A proactive task failed. Nobody asked for it: the task shows the
         failure, and there is no notice and no result turn, as for a dropped one. ``row`` is locked."""
-        row.status, row.waiting_reason = "failed", (reason.strip() or proactive_tasks.FAILED)[:300]
+        row.status, row.waiting_reason = "failed", (reason.strip() or PROACTIVE_FAILED_NOTE)[:300]
         row.checkpoint = {**(row.checkpoint or {}), "outcome": "dropped"}
         # Quiet about the failure, not about files that were put back.
         from personal_agent.scheduling import proactive_guard

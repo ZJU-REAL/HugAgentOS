@@ -1,6 +1,7 @@
 """Evolution implementation of the memory settlement boundary."""
 from core.db.models import ChatMessage, EvolutionEpisode
 from core.evolution.settlement import settlement, settlement_runner, settlement_store
+from core.evolution.constants import METADATA_KEY
 from core.memory.settlement_port import register_memory_settlement
 
 
@@ -31,7 +32,7 @@ class EvolutionMemorySettlement:
         if not isinstance(summary, dict):
             raise RuntimeError("settlement result is missing its durable summary")
         extra = dict(message.extra_data or {})
-        extra[settlement_store.METADATA_KEY] = summary
+        extra[METADATA_KEY] = summary
         message.extra_data = extra
 
 

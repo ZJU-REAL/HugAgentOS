@@ -1,7 +1,7 @@
 """The content-management console permission folds into system configuration."""
 
 import sqlalchemy as sa
-from core.auth.capabilities import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
+from core.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
 from core.db.data_repair import merge_permission_bit
 
 

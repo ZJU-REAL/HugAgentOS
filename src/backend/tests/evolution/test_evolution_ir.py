@@ -8,6 +8,7 @@ later in the pipeline.
 import pytest
 
 from core.evolution import ir as IR
+from core.evolution.constants import RISK_HIGH, RISK_LOW, RISK_MEDIUM
 
 
 def _credit(ok=True):
@@ -164,10 +165,10 @@ def test_checksum_ignores_creation_time():
 
 
 def test_risk_tier_determines_minimum_verification():
-    assert "human_approval" in IR.required_verification(IR.RISK_HIGH)
-    assert "shadow" in IR.required_verification(IR.RISK_MEDIUM)
+    assert "human_approval" in IR.required_verification(RISK_HIGH)
+    assert "shadow" in IR.required_verification(RISK_MEDIUM)
     # Low risk still requires replay — nothing ships purely on a model's opinion.
-    assert "replay" in IR.required_verification(IR.RISK_LOW)
+    assert "replay" in IR.required_verification(RISK_LOW)
 
 
 def test_unknown_risk_tier_is_rejected():
@@ -178,7 +179,7 @@ def test_unknown_risk_tier_is_rejected():
 
 def test_unknown_risk_tier_defaults_to_strictest_verification():
     # Defensive: if a tier ever slips through, it must get the strictest path.
-    assert IR.required_verification("nonsense") == IR.MIN_VERIFICATION[IR.RISK_HIGH]
+    assert IR.required_verification("nonsense") == IR.MIN_VERIFICATION[RISK_HIGH]
 
 
 # ── Round-trip ───────────────────────────────────────────────────────────────

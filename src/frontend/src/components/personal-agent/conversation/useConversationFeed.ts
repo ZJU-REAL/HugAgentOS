@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../../i18n';
 import { personalApi, errorText, type PersonalConversation, type PersonalMonitor, type PersonalMessage } from '../api';
-import { MESSAGE_PAGE } from '../shared/limits';
 import { signalScope, subscribePersonalChanges } from '../shared/liveFeed';
+import { MESSAGE_PAGE } from '../../../constants/personalAgent';
 
 interface Parts { monitor: boolean; messages: boolean; conversations: boolean }
 const ALL: Parts = { monitor: true, messages: true, conversations: true };

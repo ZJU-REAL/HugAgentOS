@@ -1,8 +1,7 @@
 import type { ServiceConfigGroup } from '../../api';
 import { t } from '../../i18n';
 import { getInternetSearchEngineMeta } from '../../utils/internetSearchConfig';
-
-export const PARSE_METHODS: Record<string, string> = { auto: t('自动'), ocr: 'OCR', txt: t('文本') };
+import { PARSE_METHODS } from '../../constants/settings';
 
 export const valueIn = (group: ServiceConfigGroup | undefined, key: string) => group?.items.find(item => item.config_key === key)?.config_value ?? '';
 

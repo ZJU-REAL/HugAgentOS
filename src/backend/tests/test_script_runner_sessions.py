@@ -10,7 +10,7 @@ from core.sandbox.runner import server
 
 
 def test_session_workspaces_are_stable_and_isolated(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
 
     first = server._session_workspace("chat-a", create=True)
     again = server._session_workspace("chat-a", create=True)
@@ -22,7 +22,7 @@ def test_session_workspaces_are_stable_and_isolated(monkeypatch, tmp_path):
 
 
 def test_file_endpoints_isolate_sessions(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     encoded = base64.b64encode(b"session-a").decode("ascii")
 
     asyncio.run(
@@ -58,7 +58,7 @@ def test_file_endpoints_isolate_sessions(monkeypatch, tmp_path):
 
 
 def test_execute_reuses_files_only_inside_the_same_session(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
 
     write_result = asyncio.run(
         run_runner(
@@ -100,7 +100,7 @@ def test_execute_reuses_files_only_inside_the_same_session(monkeypatch, tmp_path
 
 
 def test_close_session_removes_only_the_target_workspace(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     first = server._session_workspace("chat-a", create=True)
     second = server._session_workspace("chat-b", create=True)
     (first / "a.txt").write_text("a", encoding="utf-8")
@@ -114,7 +114,7 @@ def test_close_session_removes_only_the_target_workspace(monkeypatch, tmp_path):
 
 
 def test_concurrent_commands_keep_their_own_script_and_user_files(monkeypatch, tmp_path):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     workspace = server._session_workspace("concurrent", create=True)
     original = workspace / "_bash.sh"
     original.write_text("user-owned script", encoding="utf-8")
@@ -156,7 +156,7 @@ def test_concurrent_commands_keep_their_own_script_and_user_files(monkeypatch, t
 def test_container_skill_alias_is_private_and_executable(monkeypatch, tmp_path):
     monkeypatch.setenv("DEPLOY_PROFILE", "docker")
     monkeypatch.setattr(server, "_subprocess_nproc_limit", lambda cmd: None)
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     skills = tmp_path / ".skills_u" / "owner" / "demo"
     skills.mkdir(parents=True)
     (skills / "run.py").write_text("print('private-skill')")
@@ -199,7 +199,7 @@ def test_container_skill_alias_is_private_and_executable(monkeypatch, tmp_path):
 def test_container_shared_skill_link_is_read_only(monkeypatch, tmp_path):
     monkeypatch.setenv("DEPLOY_PROFILE", "docker")
     monkeypatch.delenv("SANDBOX_SKILLS_DIR", raising=False)
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     shared = tmp_path / "sandbox_skills" / "demo"
     shared.mkdir(parents=True)
     (shared / "SKILL.md").write_text("shared-skill")

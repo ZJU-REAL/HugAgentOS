@@ -10,6 +10,7 @@ from features.desktop.capabilities import skill_views
 import threading
 from features.desktop.capabilities import registry
 from features.desktop.capabilities.paths import capabilities_enabled
+from core.capabilities.constants import SKILL_MD_NAME
 
 _lock = threading.RLock()
 
@@ -68,7 +69,7 @@ def sync_local_skills() -> None:
                 owners.add(owner)
             extras = definition["extra_files"]
             files = {
-                "SKILL.md": definition["content"],
+                SKILL_MD_NAME: definition["content"],
                 **{
                     name: decode_binary(value) if is_binary_value(value) else str(value)
                     for name, value in extras.items()

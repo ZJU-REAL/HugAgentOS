@@ -11,7 +11,7 @@ from core.infra.time import utc_now
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from features.knowledge.models import KBWikiFolder, KBWikiPage
-from features.knowledge.models import WIKI_CATEGORY_MAX_DEPTH, WIKI_EDIT_SOURCE_PIPELINE, WIKI_PAGE_TYPE_ENTITY
+from features.knowledge.constants import WIKI_CATEGORY_MAX_DEPTH, WIKI_EDIT_SOURCE_PIPELINE, WIKI_PAGE_TYPE_ENTITY
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -27,8 +27,6 @@ _TYPE_LABELS = {
     "摘要",
     "页面",
 }
-
-
 
 
 def _new_id(prefix: str) -> str:

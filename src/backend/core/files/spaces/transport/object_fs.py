@@ -4,11 +4,13 @@ import os
 import httpx
 from fastapi import HTTPException
 
-from core.files.spaces.mounts import MOUNT_REVISION_TAG, volumes_for
+from core.files.spaces.mounts import volumes_for
+from core.files.constants import MOUNT_REVISION_TAG
 from core.files.spaces.transport.base import SpaceTransport
 from core.files.storage.entries import validate_key
 
 EPOCH_TAG = "hugagent-mount-epoch"
+SKILL_METADATA_TTL_S = 30
 
 
 class ObjectFsTransport(SpaceTransport):
@@ -30,8 +32,11 @@ class ObjectFsTransport(SpaceTransport):
         key_prefix = os.getenv("OSS_KEY_PREFIX", "").strip("/") if backend == "oss" else ""
         path = "/".join(part for part in (key_prefix, grant.prefix.rstrip("/")) if part)
         validate_key(path)
+        # Spaces are edited from both sides, so nothing is cached. Skills only change
+        # when republished: caching metadata briefly saves a round trip per open.
+        ttl = SKILL_METADATA_TTL_S if grant.kind == "skills" else 0
         options = ["hugagent_driver=s3fs", "allow_other", "uid=1000", "gid=1000",
-            "umask=0022", "stat_cache_expire=0", "attr_timeout=0", "entry_timeout=0",
+            "umask=0022", f"stat_cache_expire={ttl}", f"attr_timeout={ttl}", f"entry_timeout={ttl}",
             "negative_timeout=0"]
         if backend == "oss":
             options.append("sigv2")

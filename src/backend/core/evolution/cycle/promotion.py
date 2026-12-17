@@ -3,8 +3,15 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import logging
 from core.evolution.cycle import patterns
-from core.evolution.cycle import promotion_constants
+from core.evolution import constants as evolution_constants
+from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE, SKILL_MIN_SUCCESS_RATE
 from core.evolution.cycle import promotion_types
+
+MIN_TOOL_SEQUENCE_LEN = 3
+INTENT_COHESION_RATIO = 0.6
+PROCEDURAL_MIN_OCCURRENCES = 3
+PROCEDURAL_MIN_SUCCESS_RATE = 0.6
+
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +37,8 @@ def dominant_shared_intent(
     if len(supporting) < support_floor:
         return None
 
-    from core.evolution.assessment.similarity import METHOD_NONE, cluster_intents
+    from core.evolution.assessment.similarity import cluster_intents
+    from core.evolution.constants import METHOD_NONE
 
     clusters, method = cluster_intents(supporting, min_support=2)
     if method == METHOD_NONE or not clusters:
@@ -38,7 +46,7 @@ def dominant_shared_intent(
     top = clusters[0]
     if len(top.episode_ids) < support_floor:
         return None
-    if len(top.episode_ids) / len(supporting) < promotion_constants.INTENT_COHESION_RATIO:
+    if len(top.episode_ids) / len(supporting) < INTENT_COHESION_RATIO:
         return None
     # 复现必须跨会话：occasions 按 chat_id 去重，同一会话里反复跑同一套
     # 流程只算一次场合，不构成"这件事总在发生"。
@@ -92,10 +100,10 @@ def promote_tool_sequence_to_skill(
     skill here". Promoting in that case creates a skill with no independent
     content, which then has to be maintained forever.
     """
-    if pattern.kind != promotion_constants.PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
+    if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
         return None
-    support_floor = promotion_constants.MIN_SUPPORT if min_support is None else int(min_support)
-    if len(pattern.tool_sequence) < promotion_constants.MIN_TOOL_SEQUENCE_LEN:
+    support_floor = evolution_constants.MIN_SUPPORT if min_support is None else int(min_support)
+    if len(pattern.tool_sequence) < MIN_TOOL_SEQUENCE_LEN:
         logger.info(
             "[promotion] skipping %s: %d-step sequence is below the SOP floor",
             pattern.signature,
@@ -104,7 +112,7 @@ def promote_tool_sequence_to_skill(
         return None
     if pattern.support < support_floor:
         return None
-    if pattern.success_rate < promotion_constants.SKILL_MIN_SUCCESS_RATE:
+    if pattern.success_rate < SKILL_MIN_SUCCESS_RATE:
         return None
     if workflow_credit > skill_credit:
         logger.info(
@@ -189,9 +197,9 @@ def promote_procedural_memory_to_skill(
     ]
     if not procedural:
         return None
-    if occurrences < promotion_constants.PROCEDURAL_MIN_OCCURRENCES:
+    if occurrences < PROCEDURAL_MIN_OCCURRENCES:
         return None
-    if success_rate < promotion_constants.PROCEDURAL_MIN_SUCCESS_RATE:
+    if success_rate < PROCEDURAL_MIN_SUCCESS_RATE:
         return None
     if plan_variety < 2:
         return None

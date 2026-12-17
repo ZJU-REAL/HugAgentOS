@@ -3,13 +3,14 @@
 USER.md whole (as before), the pinned section of MEMORY.md, and the head of _index.md
 (Where to start plus the group headings). Pages are read on demand.
 """
-from personal_agent.memory import layout, page, versions
+from personal_agent.memory import page, versions
+from personal_agent.constants import INDEX_HEAD_MAX_CHARS, PINNED_HEADING, PINNED_MAX_CHARS, WHERE_TO_START_HEADING
 
 
 def pinned(memory_text):
     """The ## 置顶 section of MEMORY.md, heading included; "" when it is absent or empty."""
-    text = page.section(memory_text or "", layout.PINNED_HEADING)[: layout.PINNED_MAX_CHARS].strip()
-    return text if text.strip() != layout.PINNED_HEADING else ""
+    text = page.section(memory_text or "", PINNED_HEADING)[: PINNED_MAX_CHARS].strip()
+    return text if text.strip() != PINNED_HEADING else ""
 
 
 def trusted(db, agent_id, rel, text):
@@ -24,14 +25,14 @@ def trusted(db, agent_id, rel, text):
 def index_head(index_text):
     """Where to start, then each group heading with its page count; never the page lines."""
     text = index_text or ""
-    start = page.section(text, layout.WHERE_TO_START)
+    start = page.section(text, WHERE_TO_START_HEADING)
     groups, current, count = [], None, 0
     for line in text.splitlines():
         if line.startswith("## "):
-            if current and current != layout.WHERE_TO_START: groups.append(current + "（" + str(count) + " 页）")
+            if current and current != WHERE_TO_START_HEADING: groups.append(current + "（" + str(count) + " 页）")
             current, count = line.strip(), 0
         elif line.startswith("- [[") and current:
             count += 1
-    if current and current != layout.WHERE_TO_START: groups.append(current + "（" + str(count) + " 页）")
+    if current and current != WHERE_TO_START_HEADING: groups.append(current + "（" + str(count) + " 页）")
     body = "\n".join(part for part in (start, "\n".join(groups)) if part)
-    return body[: layout.INDEX_HEAD_MAX_CHARS].strip()
+    return body[: INDEX_HEAD_MAX_CHARS].strip()

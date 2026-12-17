@@ -11,6 +11,7 @@ import pytest
 from api.routes.v1 import chats
 from core.llm.tools import user_questions
 from fastapi import FastAPI
+from core.llm.constants import MAX_USER_QUESTIONS
 
 _QUESTION = {
     "id": "scope",
@@ -185,7 +186,7 @@ async def test_answer_body_rejects_more_answers_than_the_question_cap(api_app):
             json={
                 "answers": [
                     {"id": f"q{index}", "selected": []}
-                    for index in range(user_questions.MAX_QUESTIONS + 1)
+                    for index in range(MAX_USER_QUESTIONS + 1)
                 ],
             },
         )

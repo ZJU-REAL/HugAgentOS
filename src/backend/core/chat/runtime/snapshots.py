@@ -19,6 +19,7 @@ from core.infra.text_bounds import bound_result_for_history
 from core.infra.logging import get_logger
 from core.llm.runtime import workspace as _workspace_mod
 from core.files.artifacts.service import persist_artifacts as _persist_artifacts
+from core.chat.constants import IN_FLIGHT_KEY
 
 logger = get_logger(__name__)
 
@@ -70,7 +71,7 @@ def _write_inflight_row(turn, snapshot: Dict[str, Any]) -> bool:
             tool_calls=snapshot["tool_calls"],
             model_steps=snapshot["model_steps"],
             extra_data={
-                inflight.IN_FLIGHT_KEY: inflight.mark(
+                IN_FLIGHT_KEY: inflight.mark(
                     turn.run_id, "streaming", event_offset=snapshot["event_offset"]
                 ),
                 "message_id": snapshot["message_id"],

@@ -7,7 +7,8 @@ import { personalApi, errorText, type MemoryPage, type MemoryVersion, type Memor
 import { when } from '../shared/when';
 import { t } from '../../../i18n';
 import { lineDiff } from './memoryText';
-import { WRITER_KEYS, changeText, fileLabel, pageTitle, writerLabel } from './memoryLabels';
+import { changeText, fileLabel, pageTitle, writerLabel } from './memoryLabels';
+import { WRITER_KEYS } from '../../../constants/personalAgent';
 
 export interface ChangeFilter { path?: string; source_id?: string; writer?: string }
 

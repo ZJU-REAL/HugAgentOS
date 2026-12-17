@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import os
 
-from core.harness.registry.run_capabilities import has_run_capabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
 from core.db.threads import run_db
+from core.capabilities.skills.store.index import lists_from_metadata, runtime_loaders
 
 
 async def skill_registration(
@@ -35,38 +35,40 @@ async def skill_registration(
 
     allowed_skill_dirs: list[str] = []
     if not request.disable_tools and skill_ids_to_register:
-        n = loader.register_skills_to_toolkit(toolkit, skill_ids_to_register)
+        if _prepared_capabilities is None and lists_from_metadata(loader):
+            # Server: list the skills from metadata. Their files are published to
+            # object storage when written and mounted into the sandbox, so
+            # registering one reads and writes nothing.
+
+            registered = await asyncio.to_thread(runtime_loaders, loader, skill_ids_to_register)
+            toolkit.skill_loaders.extend(registered)
+            n = len(registered)
+            # The file tool reads /workspace/skills/<id> for these ids.
+            allowed_skill_dirs.extend(r.directory for r in registered)
+        else:
+            before = len(toolkit.skill_loaders)
+            n = await asyncio.to_thread(loader.register_skills_to_toolkit, toolkit, skill_ids_to_register)
+            # The folders the loaders were built on are this turn's allow-list.
+            for registered in toolkit.skill_loaders[before:]:
+                folder = getattr(registered, "directory", None)
+                if folder and folder not in allowed_skill_dirs:
+                    allowed_skill_dirs.append(folder)
         if n > 0:
             _log.info("Registered %d agent skills to toolkit", n)
-        for sid in skill_ids_to_register:
-            d = loader.get_skill_dir(sid)
-            if d:
-                allowed_skill_dirs.append(d)
 
     if (
         not request.disable_tools
-        and not has_run_capabilities()
+        and _prepared_capabilities is None
         and _api_scope is None
         and _eval_scope is None
         and request.project_environment is None
+        and lists_from_metadata(loader)
     ):
-        from core.capabilities.skills.config import get_enabled_skill_sources, get_sandbox_skills_dir, get_user_skills_dir
+        # An unscoped turn may read every skill its user may (shared and own), even
+        # with nothing registered yet, e.g. a skill of a plugin it loads later.
+        from core.capabilities.constants import SKILL_VIEW_ROOT
 
-        for src in get_enabled_skill_sources():
-            root = str(src.root_dir)
-            if os.path.isdir(root) and root not in allowed_skill_dirs:
-                allowed_skill_dirs.append(root)
-        # Shared skills dir + this user's own dir (see the layout note in
-        # agent_skills.config). Blanket-allow both so view_text_file can read any
-        # materialized skill the user is entitled to, even one not in
-        # skill_ids_to_register — and only those: another user's private skill
-        # files stay outside the allow-list.
-        _own_roots = [get_sandbox_skills_dir(), get_user_skills_dir(request.current_user_id)]
-        for _root in _own_roots:
-            if _root is None:
-                continue
-            if str(_root) not in allowed_skill_dirs:
-                allowed_skill_dirs.append(str(_root))
+        allowed_skill_dirs.append(SKILL_VIEW_ROOT)
 
     if _prepared_capabilities is not None:
         # File tools may read exactly this run's revisions, never the entire

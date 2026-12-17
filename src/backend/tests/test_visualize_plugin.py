@@ -10,6 +10,7 @@ from core.capabilities.plugins import management as plugins
 from core.capabilities.plugins.management.defaults import ensure_visualize_plugin_bootstrapped
 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 from tests.db_support import share_factory
+from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
 BUNDLE = Path(__file__).resolve().parents[1] / "extensions/plugins/default/visualize"
 SKILL = BUNDLE / "skills/visualize"
@@ -18,7 +19,7 @@ SKILL = BUNDLE / "skills/visualize"
 def test_existing_database_gets_visualize_without_restoring_removed_defaults(db_session):
     db_session.add(
         ContentBlock(
-            id=plugins.DEFAULT_BOOTSTRAP_MARKER_ID,
+            id=DEFAULT_BOOTSTRAP_MARKER_ID,
             payload={"version": 1, "plugins": ["automation", "skill-manager", "sites"]},
         )
     )

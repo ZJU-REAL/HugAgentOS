@@ -8,8 +8,8 @@ from core.db.models import Artifact
 from core.db.threads import run_in_session
 from integrations.channels.models import ChannelConnection
 import logging
+from integrations.channels.constants import MAX_INBOUND_FILE_BYTES
 logger = logging.getLogger(__name__)
-from integrations.channels import inbound_state
 
 def _store(db, owner_id, content, name, mime, chat_id, channel_id) -> str:
     from core.files.artifacts.service import store_bytes_as_artifact
@@ -38,7 +38,7 @@ async def ingest_attachments(
     for att in msg.attachments:
         try:
             content = await download(conn, msg, att)
-            if not content or len(content) > inbound_state.MAX_INBOUND_FILE_BYTES:
+            if not content or len(content) > MAX_INBOUND_FILE_BYTES:
                 continue
             name = att.get("name") or "file.bin"
             mime = mimetypes.guess_type(name)[0] or "application/octet-stream"

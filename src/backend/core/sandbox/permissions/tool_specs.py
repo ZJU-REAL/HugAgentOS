@@ -4,13 +4,19 @@ from __future__ import annotations
 import os
 import logging
 from typing import Sequence, Any, Mapping, Optional
-from core.sandbox.permissions.dispatch_models import PermissionRuntime, PermissionIntent, ToolPermissionSpec, DOMAIN_MYSPACE, DOMAIN_LOCAL_PATH, DOMAIN_LOCAL_COMMAND, READ, WRITE, EXECUTE, _canonical_path
+from core.sandbox.permissions.dispatch_models import PermissionRuntime, PermissionIntent, ToolPermissionSpec, _canonical_path
+from core.sandbox.constants import (
+    DEFAULT_JOB_INTERPRETER,
+    DOMAIN_LOCAL_COMMAND,
+    DOMAIN_LOCAL_PATH,
+    DOMAIN_MYSPACE,
+    EXECUTE,
+    JOB_LAUNCH_ACTIONS,
+    READ,
+    WRITE,
+)
 
 logger = logging.getLogger(__name__)
-
-# $PY_BIN is the bundled interpreter with the data libraries; plain python3 has none of them.
-DEFAULT_JOB_INTERPRETER = "${PY_BIN:-python3}"
-JOB_LAUNCH_ACTIONS = ("start", "resume")
 
 
 class ToolPermissionRegistry:
@@ -214,7 +220,7 @@ def job_tool() -> ToolPermissionSpec:
 
 def builtin_tool_permission(tool_name: str) -> Optional[ToolPermissionSpec]:
     """Return the rule for a governed native tool, otherwise pass through."""
-    from core.sandbox.permissions.vocabulary import OP_EDIT, OP_WRITE
+    from core.sandbox.constants import OP_EDIT, OP_WRITE
 
     governed: dict[str, ToolPermissionSpec] = {
         "Read": local_path_tool("file_path", READ, tool_name="Read"),

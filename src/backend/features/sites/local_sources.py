@@ -23,7 +23,7 @@ def prepare_project(user_id: str, title: str, project_id: str = "") -> dict:
     from core.db.engine import SessionLocal
     from core.projects.source import ProjectSourceService
     from core.projects.edition import ProjectService
-    from core.sandbox.workspace.resolution import WORKSPACE_ROOT
+    from core.sandbox.workspace.paths import WORKSPACE
 
     with SessionLocal() as db:
         if project_id:
@@ -34,7 +34,7 @@ def prepare_project(user_id: str, title: str, project_id: str = "") -> dict:
             if not root.is_absolute() or not root.is_dir():
                 raise HTTPException(409, "本地项目文件夹不存在")
         else:
-            root = Path(WORKSPACE_ROOT) / "projects" / ("site-" + uuid.uuid4().hex[:12])
+            root = Path(WORKSPACE) / "projects" / ("site-" + uuid.uuid4().hex[:12])
             root.mkdir(parents=True, exist_ok=False)
             project = ProjectService(db).create_local(
                 user_id,

@@ -16,6 +16,7 @@ import {
   type LocalSnapshotFile,
 } from '../../api';
 import { t } from '../../i18n';
+import { DESKTOP_GRANT_FOLDER_EVENT } from '../../constants/events';
 
 /** Desktop local-permissions panel (ticket #06): manage authorized folders and
  *  danger-command policy. Reachable from the deployment switcher. */
@@ -75,8 +76,8 @@ export default function LocalPermissionsModal({ open, onClose }: { open: boolean
         .then(refresh)
         .catch((err) => message.error(t('授权失败：{reason}', { reason: errorReason(err) })));
     };
-    window.addEventListener('hugagent:grant-folder', onGrant as EventListener);
-    return () => window.removeEventListener('hugagent:grant-folder', onGrant as EventListener);
+    window.addEventListener(DESKTOP_GRANT_FOLDER_EVENT, onGrant as EventListener);
+    return () => window.removeEventListener(DESKTOP_GRANT_FOLDER_EVENT, onGrant as EventListener);
   }, [open, refresh]);
 
   const changePolicy = (key: keyof LocalPolicy, value: LocalDisposition) => {

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from core.auth.backend import get_current_user, UserContext
-from core.files.content.file_formats import SUPPORTED_EXTENSIONS
+from core.files.constants import PARSER_SUPPORTED_EXTENSIONS
 from core.files.content.file_parser import parse_file
 
 router = APIRouter(prefix="/v1/file", tags=["file"])
@@ -36,7 +36,7 @@ async def parse_uploaded_file(
         raise HTTPException(status_code=422, detail=str(e))
 
     if content is None:
-        exts = "、".join(SUPPORTED_EXTENSIONS)
+        exts = "、".join(PARSER_SUPPORTED_EXTENSIONS)
         raise HTTPException(
             status_code=415,
             detail=f"不支持的文件格式，支持：{exts}",

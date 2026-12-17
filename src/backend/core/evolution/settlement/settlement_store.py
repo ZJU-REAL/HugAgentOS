@@ -22,10 +22,9 @@ from typing import Any, Dict, Optional
 
 from core.db.engine import SessionLocal
 from core.evolution.settlement.settlement import EvolutionSummary
+from core.evolution.constants import METADATA_KEY
 
 logger = logging.getLogger(__name__)
-
-METADATA_KEY = "evolution"
 
 
 def persist_summary(message_id: str, summary: EvolutionSummary) -> bool:

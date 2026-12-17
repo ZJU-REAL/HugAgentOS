@@ -12,8 +12,8 @@ export { usePersonalAgentNotifications } from './components/personal-agent/share
 import { BotMessageSquare } from 'lucide-react';
 import { lazy, useEffect } from 'react';
 import { useAuthStore } from './stores';
-import { DEFAULT_AGENT_NAME } from './components/personal-agent/shared/avatarPresets';
 import { useAgentNameStore } from './components/personal-agent/shared/agentName';
+import { DEFAULT_AGENT_NAME } from './constants/personalAgent';
 
 export function usePersonalAgentAvailable(): boolean {
   return useAuthStore(s => s.authUser?.can_use_personal_agent === true);

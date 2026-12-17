@@ -14,7 +14,7 @@ import pytest
 from core.capabilities.skills import config as skill_config
 from core.capabilities.skills.loader import MultiSourceSkillLoader
 from features.desktop.capabilities import registry, skills, store
-from core.capabilities.identity_rules import KIND_SKILL
+from core.capabilities.constants import KIND_SKILL
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.bridge import client as bridge
 
@@ -44,7 +44,6 @@ PROFILE = profile_id(STATE["cloud_base"], "u-1")
 def env(tmp_path, monkeypatch, index_db, caps_root):
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "ws" / "skills"))
     monkeypatch.setenv("HUGAGENT_DESKTOP_BRIDGE_SECRET", "s")
-    monkeypatch.setenv("HUGAGENT_DISABLE_PROJECT_SKILLS", "1")
     builtin = tmp_path / "builtin"
     (builtin / "ppt-design").mkdir(parents=True)
     (builtin / "ppt-design" / "SKILL.md").write_text(_md("ppt-design", "shipped"))

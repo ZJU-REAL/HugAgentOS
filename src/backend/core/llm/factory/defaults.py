@@ -1,9 +1,6 @@
-"""Factory defaults and HTTP connection cooldown state."""
+"""Factory prompt defaults."""
 
 from __future__ import annotations
-
-from dataclasses import dataclass, field
-from typing import Dict
 
 
 _WORKFLOW_MODE_HINT = (
@@ -101,15 +98,3 @@ _SKILL_INSTRUCTION_TEMPLATE = (
     "# 可用技能（技能名、说明文件、适用场景）：{% for skill in skills %}\n"
     "- `{{ skill.name }}`：`{{ skill.dir }}/SKILL.md` — {{ skill.description }}{% endfor %}"
 )
-
-
-@dataclass
-class DefaultsState:
-    HTTP_MCP_FAIL_AT: Dict[str, float] = field(default_factory=lambda: {})
-
-
-_STATE = DefaultsState()
-
-
-def process_state() -> DefaultsState:
-    return _STATE

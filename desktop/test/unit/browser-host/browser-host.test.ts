@@ -13,7 +13,7 @@ import { FrameReader } from '../../../src/main/util/ws.ts';
 import type {
   BackendContext, BackendPage, BrowserBackend, CdpMessage, CdpParams, ContextEvents, ContextOptions,
 } from '../../../src/main/browser-host/index.ts';
-import { DEFAULT_LIMITS } from '../../../src/main/browser-host/types.ts';
+import { BROWSER_HOST_DEFAULT_LIMITS } from '../../../src/main/constants.ts';
 
 class FakePage implements BackendPage {
   static next = 0;
@@ -93,7 +93,7 @@ function fakeBackend() {
   return { backend, contexts };
 }
 
-function client(backend: BrowserBackend, options: ConnectionOptions = { downloads: createPathGuard([os.tmpdir()]) }, limits = DEFAULT_LIMITS) {
+function client(backend: BrowserBackend, options: ConnectionOptions = { downloads: createPathGuard([os.tmpdir()]) }, limits = BROWSER_HOST_DEFAULT_LIMITS) {
   const out: CdpMessage[] = [];
   const connection = new CdpConnection(backend, (message) => out.push(message), limits, options);
   let id = 0;
@@ -253,7 +253,7 @@ test('a page that opens while its context is disposed is closed, not adopted', a
 
 test('the page limit holds for a burst of targets and for popups', async () => {
   const { backend, contexts } = fakeBackend();
-  const c = client(backend, {}, { ...DEFAULT_LIMITS, pagesPerConnection: 2 });
+  const c = client(backend, {}, { ...BROWSER_HOST_DEFAULT_LIMITS, pagesPerConnection: 2 });
   const burst = await Promise.allSettled(Array.from({ length: 20 }, () => c.call('Target.createTarget', {})));
   assert.equal(burst.filter((result) => result.status === 'fulfilled').length, 2);
   assert.equal(contexts[0]!.pages.length, 2);

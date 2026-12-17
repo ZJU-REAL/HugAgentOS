@@ -1,5 +1,7 @@
 """Framework-neutral context additions emitted by execution policies."""
 
+from core.llm.constants import KIND_REMINDER
+
 REMINDER_OPEN = "<system-reminder>"
 REMINDER_CLOSE = "</system-reminder>"
 
@@ -15,5 +17,5 @@ def wrap_reminder(content: str) -> str:
 
 def reminder_item(text, origin, *, priority=850, token_budget=4000):
     return dict(content=wrap_reminder(text),
-                kind="reminder", origin=origin, trust="system",
+                kind=KIND_REMINDER, origin=origin, trust="system",
                 priority=priority, token_budget=token_budget)

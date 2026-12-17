@@ -20,7 +20,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from typing import Literal, Any, Optional
@@ -29,20 +28,17 @@ from core.models.config import ModelConfigService, ResolvedModelConfig
 from core.models.vision.prompt import build_vision_prompt
 from core.models.vision.provider import VisionProvider
 from core.models.vision.schema import VisionEvidence, parse_evidence
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
 VISION_ROLE_KEY = "vision"
 
-# 图片字节上限。超限直接拒绝，不发给网关——base64 后体积再涨 1/3，
-# 大图既撑爆请求体又拖垮首字延迟。
-MAX_IMAGE_BYTES = int(os.getenv("VISION_MAX_IMAGE_BYTES", str(20 * 1024 * 1024)))
-# 证据缓存有效期（秒）
-CACHE_TTL_SECONDS = int(os.getenv("VISION_CACHE_TTL_SECONDS", str(7 * 24 * 3600)))
-# 同时在途的识别请求数上限
-MAX_CONCURRENCY = int(os.getenv("VISION_MAX_CONCURRENCY", "4"))
-# 单次识别超时（秒）
-CALL_TIMEOUT_SECONDS = float(os.getenv("VISION_CALL_TIMEOUT_SECONDS", "90"))
+# Limits read once from settings.vision (env VISION_*); module attributes so tests can patch them.
+MAX_IMAGE_BYTES = settings.vision.max_image_bytes
+CACHE_TTL_SECONDS = settings.vision.cache_ttl_seconds
+MAX_CONCURRENCY = settings.vision.max_concurrency
+CALL_TIMEOUT_SECONDS = settings.vision.call_timeout_seconds
 
 _CACHE_PREFIX = "vision:ev:v2:"
 

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.llm.runtime import streaming_constants
+from core.llm import constants as llm_constants
 from core.llm.runtime.delta_coalescer import DeltaCoalescer
 from core.llm.runtime.streaming import StreamingAgent
 
@@ -18,14 +18,14 @@ def test_first_delta_is_immediate_and_followers_merge_until_due():
     assert deltas.feed(("text_delta", "a"), now=10.0) == [("text_delta", "a")]
     assert deltas.feed(("text_delta", "b"), now=10.01) == []
     assert deltas.feed(("text_delta", "c"), now=10.02) == []
-    assert deltas.deadline() == pytest.approx(10.0 + streaming_constants.DELTA_FLUSH_INTERVAL_S)
+    assert deltas.deadline() == pytest.approx(10.0 + llm_constants.DELTA_FLUSH_INTERVAL_S)
     assert deltas.flush_due(now=10.03) == []
     assert deltas.flush_due(now=10.06) == [("text_delta", "bc")]
     assert deltas.deadline() is None
 
 
 def test_character_threshold_flushes_without_waiting(monkeypatch):
-    monkeypatch.setattr(streaming_constants, "DELTA_FLUSH_CHARS", 4)
+    monkeypatch.setattr(llm_constants, "DELTA_FLUSH_CHARS", 4)
     deltas = DeltaCoalescer()
     deltas.feed(("thinking_delta", "x"), now=0.0)
     assert deltas.feed(("thinking_delta", "ab"), now=0.01) == []
@@ -106,7 +106,7 @@ async def test_token_stream_becomes_few_events_with_identical_text():
 
 @pytest.mark.asyncio
 async def test_buffered_tail_is_flushed_on_deadline_while_the_model_is_silent(monkeypatch):
-    monkeypatch.setattr(streaming_constants, "QUEUE_POLL_INTERVAL_S", 5.0)
+    monkeypatch.setattr(llm_constants, "QUEUE_POLL_INTERVAL_S", 5.0)
     seen = []
     released = asyncio.Event()
 

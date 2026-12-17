@@ -18,11 +18,15 @@ assert.deepEqual(buildConversationTurns(messages), [
 assert.deepEqual(buildConversationTurns([]), []);
 assert.deepEqual(buildConversationTurns([
   { role: 'user', uid: 'm10', content: 'Pending question', ts: 10 },
-  { role: 'assistant', uid: 'm11', content: '<think>Private reasoning', ts: 11, isStreaming: true },
+  { role: 'assistant', uid: 'm11', content: '', ts: 11, isStreaming: true,
+    thinking: [{ content: 'Private reasoning' }], segments: [{ type: 'thinking', content: 'Private reasoning' }] },
 ]), [{ uid: 'm10', title: 'Pending question', preview: '' }]);
 assert.deepEqual(buildConversationTurns([
   { role: 'user', uid: 'm10', content: 'Pending question', ts: 10 },
-  { role: 'assistant', uid: 'm11', content: '<think>Private reasoning</think>**Visible** answer', ts: 11 },
+  { role: 'assistant', uid: 'm11', content: '**Visible** answer', ts: 11,
+    thinking: [{ content: 'Private reasoning' }], segments: [
+      { type: 'thinking', content: 'Private reasoning' }, { type: 'text', content: '**Visible** answer' },
+    ] },
 ]), [{ uid: 'm10', title: 'Pending question', preview: 'Visible answer' }]);
 const prepended = buildConversationTurns([
   { role: 'user', uid: 'm0', content: 'Earlier question', ts: 0 }, ...messages,

@@ -14,7 +14,7 @@ from core.runs.journal import RunJournal
 from tests.orchestration.recovery_test_support import recovery_env
 
 
-@pytest.mark.parametrize("mode", ["running", "completed", "two_writers", "steered", "controls", "phase", "replacement", "resolved_pick", "resolved_confirm", "checkpoint_tail"])
+@pytest.mark.parametrize("mode", ["running", "completed", "two_writers", "steered", "controls", "tool_done", "replacement", "resolved_pick", "resolved_confirm", "checkpoint_tail"])
 @pytest.mark.asyncio
 async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(recovery_env, monkeypatch, mode):
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
@@ -28,14 +28,14 @@ async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(r
     stream = run_event_stream.get_run_event_stream()
     for offset, event in enumerate([
         {"type": "run_started", "message_id": "msg-trimmed", "run_id": "run-trimmed", "started_at": 1000},
-        {"type": "thinking", "structured_reasoning": True, "delta": "准备下一批"},
+        {"type": "thinking", "delta": "准备下一批"},
         {"type": "content", "delta": "前 11 个批次完成。"},
         {"type": "tool_call", "tool_id": "child-26", "tool_name": "call_subagent"},
         {"type": "subagent_event", "parent_tool_id": "child-26", "sub_type": "content", "delta": "继续核对"},
     ], 1):
         await stream.append("run-trimmed", {**event, "_offset": offset, "server_ts": 1000 + offset})
     await redis.xtrim(run_event_stream.redis_stream_key("run-trimmed"), maxlen=1, approximate=False)
-    if mode == "phase":
+    if mode == "tool_done":
         await stream.append("run-trimmed", {"type": "tool_result", "tool_id": "child-26",
             "tool_name": "call_subagent", "result": "完成", "_offset": 6})
         await stream.append("run-trimmed", {"type": "plan_update", "steps": [], "_offset": 7})
@@ -67,7 +67,7 @@ async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(r
             "type": "steer_applied", "message_id": "user-steer", "next_assistant_message_id": "next-answer",
             "message": "改为三十家", "had_assistant_output": True, "_offset": 6,
         })
-        await stream.append("run-trimmed", {"type": "thinking", "structured_reasoning": True, "_offset": 7})
+        await stream.append("run-trimmed", {"type": "thinking", "delta": "重新规划", "_offset": 7})
         await stream.append("run-trimmed", {"type": "content", "delta": "已调整。", "_offset": 8})
     with recovery_env() as db:
         response = run_views.chat_run_subscription(
@@ -86,13 +86,13 @@ async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(r
     if mode == "resolved_confirm":
         assert not any(v["type"] == "file_confirm" for v in state["signals"].values())
         return
-    if mode == "phase":
-        assert state["blocks"][-2:] == [{"kind": "phase"}, {"kind": "phase"}]
+    if mode == "tool_done":
+        assert state["blocks"][-1] == {"kind": "tool", "index": 0}
+        assert state["tools"][0]["status"] == "success"
         return
     if mode == "replacement":
         assert state["blocks"][-1] == {"kind": "answer", "content": "修订答案。"}
-        assert state["blocks"][0]["kind"] == "protocol"
-        assert state["structured_reasoning"] is True
+        assert state["blocks"][0] == {"kind": "thinking", "content": "准备下一批"}
         return
     if mode == "resolved_pick":
         assert not any(v["type"] == "design_pick" for v in state["signals"].values())
@@ -100,7 +100,10 @@ async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(r
     if mode == "steered":
         assert snapshot["event_offset"] == 8
         assert state["message_id"] == "next-answer"
-        assert state["blocks"] == [{"kind": "protocol", "structured": True}, {"kind": "text", "content": "已调整。"}]
+        assert state["blocks"] == [
+            {"kind": "thinking", "content": "重新规划"},
+            {"kind": "text", "content": "已调整。"},
+        ]
         assert state["history"][0]["state"]["message_id"] == "msg-trimmed"
         assert state["history"][1]["content"] == "改为三十家"
         return
@@ -119,8 +122,7 @@ async def test_resume_restores_message_and_child_steps_after_prefix_is_trimmed(r
         assert state["tools"][0]["subSteps"][0]["text"] == "继续核对"
         return
     assert state["blocks"] == [
-        {"kind": "protocol", "structured": True},
-        {"kind": "thinking", "content": "准备下一批", "structured": True},
+        {"kind": "thinking", "content": "准备下一批"},
         {"kind": "text", "content": "前 11 个批次完成。"},
         {"kind": "tool", "index": 0},
     ]

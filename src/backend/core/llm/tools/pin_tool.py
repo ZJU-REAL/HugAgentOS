@@ -284,7 +284,8 @@ def register_pin_to_workspace(
             ]
         )
 
-    from core.sandbox.permissions.dispatch_models import READ, ToolPermissionSpec
+    from core.sandbox.permissions.dispatch_models import ToolPermissionSpec
+    from core.sandbox.constants import READ
     from core.sandbox.permissions.tool_specs import local_path_tool
 
     def resolve_pin_paths(args, runtime):

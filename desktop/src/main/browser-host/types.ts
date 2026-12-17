@@ -116,11 +116,3 @@ export interface BrowserHostLimits {
   /** Output a client has not read yet before it is disconnected. */
   unreadBytes: number;
 }
-
-export const DEFAULT_LIMITS: BrowserHostLimits = {
-  connections: 8,
-  contextsPerConnection: 8,
-  pagesPerConnection: 32,
-  messageBytes: 64 * 1024 * 1024,
-  unreadBytes: 256 * 1024 * 1024,
-};

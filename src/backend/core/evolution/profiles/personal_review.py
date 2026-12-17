@@ -4,7 +4,13 @@ from typing import Any, Dict, List, Optional
 from core.db.engine import SessionLocal
 import logging
 from core.evolution.profiles import change_preview
-from core.evolution.profiles import user_settings_constants
+from core.evolution.constants import (
+    DRAFT,
+    EV_MEMORY_RETRIEVED,
+    OWN_EVIDENCE_THRESHOLD,
+    PRIVACY_PRIVATE,
+    REPLAY_PASSED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +62,7 @@ def personal_action(candidate) -> Optional[Dict[str, str]]:
         # user — but only where the candidate has already passed replay, or its
         # tier owes nothing beyond replay. Listing a medium-risk draft here put
         # a button on screen that answered "force 只允许用于 low 风险候选".
-        from core.evolution.cycle.release import ACTIVE, REPLAY_PASSED
+        from core.evolution.constants import ACTIVE, REPLAY_PASSED
 
         replayed = str(candidate.status or "") in (REPLAY_PASSED, ACTIVE)
         if not replayed and risk != "low":
@@ -86,7 +92,7 @@ def personally_activated_ids(db, user_id: str, candidate_ids: List[str]) -> set:
     out = set()
     try:
         from core.db.models.evolution import EvolutionRelease
-        from core.evolution.cycle.release import TERMINAL_STAGES
+        from core.evolution.constants import TERMINAL_STAGES
 
         for release in (
             db.query(EvolutionRelease)
@@ -135,7 +141,7 @@ def pending_for_user(user_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
 
             candidates = (
                 db.query(EvolutionCandidate)
-                .filter(EvolutionCandidate.status.in_(("draft", "replay_passed")))
+                .filter(EvolutionCandidate.status.in_((DRAFT, REPLAY_PASSED)))
                 .order_by(EvolutionCandidate.created_at.desc())
                 .limit(200)
                 .all()
@@ -157,7 +163,7 @@ def pending_for_user(user_id: str, *, limit: int = 20) -> List[Dict[str, Any]]:
                     continue
                 mine = refs & own_ids
                 share = len(mine) / len(refs)
-                if share < user_settings_constants.OWN_EVIDENCE_THRESHOLD:
+                if share < OWN_EVIDENCE_THRESHOLD:
                     continue
                 action = personal_action(candidate)
                 if action is None:
@@ -289,7 +295,7 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
                 return empty
 
             episode_ids = {e.episode_id for e in episodes}
-            contributed = [e for e in episodes if e.privacy_class != user_settings_constants.PRIVACY_PRIVATE]
+            contributed = [e for e in episodes if e.privacy_class != PRIVACY_PRIVATE]
 
             memory_written = 0
             for event in (
@@ -297,7 +303,7 @@ def summarise_contributions(user_id: str) -> Dict[str, Any]:
                 .filter(EvolutionTraceEvent.episode_id.in_(list(episode_ids)))
                 .all()
             ):
-                if event.event_type == "memory.retrieved":
+                if event.event_type == EV_MEMORY_RETRIEVED:
                     memory_written += int((event.payload or {}).get("injected") or 0)
 
             # Candidates whose evidence includes any of this user's episodes.

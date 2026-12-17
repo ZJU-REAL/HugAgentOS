@@ -20,6 +20,7 @@ from features.workbench import catalog, external
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from sqlalchemy import delete
+from features.workbench.constants import AUDIT_PREFIX
 
 CONFIG = "workbench_external_auth:"
 TICKET = "workbench_external_ticket:"
@@ -129,7 +130,7 @@ def save(db, key, body, actor, trace):
     )
     db.add(
         ContentBlock(
-            id=external.AUDIT + uuid4().hex,
+            id=AUDIT_PREFIX + uuid4().hex,
             updated_by=actor,
             payload={
                 "applicationKey": key,

@@ -15,6 +15,14 @@ SESSION_DB_DIR = tempfile.mkdtemp(prefix=f"hugagent-tests-{os.getpid()}-")
 DATABASE_URL_PRESET = "DATABASE_URL" in os.environ
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{SESSION_DB_DIR}/hugagent.db")
 os.environ.setdefault("SQLITE_FALLBACK_URL", f"sqlite:///{SESSION_DB_DIR}/hugagent_dev.db")
+# Committed skill writes are published to object storage (local storage in tests):
+# keep that inside the session's temp dir, never the checkout's ./storage.
+os.environ.setdefault("STORAGE_PATH", f"{SESSION_DB_DIR}/storage")
+
+import core.capabilities.skills.store.hooks as _skill_store_hooks  # noqa: E402
+
+# Background skill publication is off unless a test turns it on (tests/skills/test_skill_store.py).
+_skill_store_hooks.RUNNING = False
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

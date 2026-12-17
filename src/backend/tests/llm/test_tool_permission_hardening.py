@@ -12,7 +12,8 @@ from unittest.mock import patch
 import pytest
 from agentscope.message import ToolCallBlock
 from core.llm.factory.runtime.evidence import _default_allow_builtin_tools
-from core.sandbox.permissions.dispatch_models import DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE, PermissionEnforcementError, PermissionRuntime
+from core.sandbox.permissions.dispatch_models import PermissionEnforcementError, PermissionRuntime
+from core.sandbox.constants import DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE
 from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
 from core.llm.tool_permissions import ToolPermissionService
 

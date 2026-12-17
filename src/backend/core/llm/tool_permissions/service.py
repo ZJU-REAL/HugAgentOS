@@ -4,9 +4,27 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any, Sequence, Optional
-from core.sandbox.permissions.approval import DESTRUCTIVE_OPS, _preset_answers
+from core.sandbox.permissions.approval import _preset_answers
+from core.sandbox.constants import (
+    DESTRUCTIVE_OPS,
+    DOMAIN_APPROVAL,
+    DOMAIN_DENY,
+    DOMAIN_LOCAL_COMMAND,
+    DOMAIN_LOCAL_PATH,
+    DOMAIN_MYSPACE,
+    FAIL_CLOSED_MODE,
+    FALLBACK_ALLOW,
+    KIND_LOCAL_CMD,
+    KIND_LOCAL_PATH_PREFIX,
+    KIND_TOOL_PERMISSION,
+    OP_LOCAL_EXEC,
+    OP_LOCAL_READ,
+    OP_LOCAL_WRITE,
+    READ,
+    UNCONFINED_APPROVAL_MODES,
+)
 from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, _one_shot_write_root
-from core.sandbox.permissions.dispatch_models import DOMAIN_APPROVAL, DOMAIN_DENY, DOMAIN_LOCAL_COMMAND, DOMAIN_LOCAL_PATH, DOMAIN_MYSPACE, FAIL_CLOSED_MODE, FALLBACK_ALLOW, LocalCommandAuthorization, PermissionIntent, PermissionOutcome, PermissionRuntime, PermissionTicket, READ, UNCONFINED_APPROVAL_MODES, _call_args, _json_hash
+from core.sandbox.permissions.dispatch_models import LocalCommandAuthorization, PermissionIntent, PermissionOutcome, PermissionRuntime, PermissionTicket, _call_args, _json_hash
 from core.db.threads import run_db
 
 logger = logging.getLogger(__name__)
@@ -163,10 +181,10 @@ class ToolPermissionService:
         桌面端不再另存一份权限档：粗档就是 ``runtime.approval_mode``，本机策略
         由它翻译而来，授权目录与分类处置仍来自本机存储。
         """
-        from core.sandbox.permissions.models import DELETE
-        from core.sandbox.permissions.models import NETWORK
-        from core.sandbox.permissions.models import PRIVILEGE
-        from core.sandbox.permissions.models import SYSTEM_WRITE
+        from core.sandbox.constants import DELETE
+        from core.sandbox.constants import NETWORK
+        from core.sandbox.constants import PRIVILEGE
+        from core.sandbox.constants import SYSTEM_WRITE
         from core.sandbox.permissions.models import Policy
 
         mode = self.runtime.approval_mode
@@ -255,7 +273,7 @@ class ToolPermissionService:
 
         from core.llm.tools import confirmation as confirm
 
-        op = confirm.OP_LOCAL_READ if intent.action == READ else confirm.OP_LOCAL_WRITE
+        op = OP_LOCAL_READ if intent.action == READ else OP_LOCAL_WRITE
         blocked = await confirm.gate(
             chat_id=self.runtime.chat_id,
             approval_user_id=self.runtime.account_approver,
@@ -263,7 +281,7 @@ class ToolPermissionService:
             logical_path=intent.target,
             interactive=bool(self.runtime.approval_available and self.runtime.chat_id),
             summary=intent.summary,
-            kind=f"{confirm.KIND_LOCAL_PATH_PREFIX}{intent.action}",
+            kind=f"{KIND_LOCAL_PATH_PREFIX}{intent.action}",
         )
         return (
             {"payload": blocked, "reasons": verdict.reasons}
@@ -314,12 +332,12 @@ class ToolPermissionService:
             blocked = await confirm.gate(
                 chat_id=self.runtime.chat_id,
                 approval_user_id=self.runtime.account_approver,
-                op=confirm.OP_LOCAL_EXEC,
+                op=OP_LOCAL_EXEC,
                 logical_path=intent.target[:160],
                 interactive=bool(self.runtime.approval_available and self.runtime.chat_id),
                 summary=intent.summary
                 + (f"（{'、'.join(verdict.reasons)}）" if verdict.reasons else ""),
-                kind=confirm.KIND_LOCAL_CMD,
+                kind=KIND_LOCAL_CMD,
             )
             if blocked is not None:
                 return {"payload": blocked, "reasons": verdict.reasons}
@@ -377,8 +395,8 @@ class ToolPermissionService:
         the asking, never the sandbox.
         """
         from core.sandbox.workspace.paths import WORKSPACE
-        from core.sandbox.permissions.models import NETWORK
-        from core.sandbox.permissions.models import SYSTEM_WRITE
+        from core.sandbox.constants import NETWORK
+        from core.sandbox.constants import SYSTEM_WRITE
         from core.sandbox.permissions.paths import intersects_system_write_area
         from core.sandbox.permissions.os_gate import LocalAccessDecision
 
@@ -480,6 +498,6 @@ class ToolPermissionService:
             logical_path=intent.target,
             interactive=bool(interactive and self.runtime.chat_id),
             summary=intent.summary,
-            kind=intent.kind or confirm.KIND_TOOL_PERMISSION,
+            kind=intent.kind or KIND_TOOL_PERMISSION,
         )
         return {"payload": blocked} if blocked is not None else {}

@@ -12,10 +12,11 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from core.capabilities.identity_rules import KIND_SKILL, KIND_PLUGIN, KIND_AGENT, safe_segment
+from core.capabilities.identity_rules import safe_segment
+from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from typing import Optional
 
-from core.config.runtime_env import CAPS_ROOT_ENV
+from core.config.constants import CAPS_ROOT_ENV
 
 
 _KIND_DIRS = {KIND_SKILL: "skills", KIND_PLUGIN: "plugins", KIND_AGENT: "agents"}

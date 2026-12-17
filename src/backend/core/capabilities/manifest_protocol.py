@@ -13,6 +13,7 @@ import copy
 import hashlib
 import json
 from typing import Any, Dict, List, Optional
+from core.capabilities.constants import SKILL_MD_NAME
 
 CAPABILITY_MANIFEST_VERSION = 2
 
@@ -81,10 +82,10 @@ def public_tool_schema(raw: Any) -> Optional[Dict[str, Any]]:
         "inputSchema": schema,
     }
     # Only the versioned execution declaration crosses the boundary; arbitrary metadata does not.
-    from core.capabilities.plugins.management.contract import META_KEY
+    from core.capabilities.constants import EXECUTOR_META_KEY
     meta = raw.get("_meta") or raw.get("meta") or {}
-    if isinstance(meta, dict) and META_KEY in meta:
-        public["_meta"] = {META_KEY: copy.deepcopy(meta[META_KEY])}
+    if isinstance(meta, dict) and EXECUTOR_META_KEY in meta:
+        public["_meta"] = {EXECUTOR_META_KEY: copy.deepcopy(meta[EXECUTOR_META_KEY])}
     for key in _PUBLIC_TOOL_KEYS:
         if key in {"name", "description", "inputSchema"}:
             continue
@@ -182,7 +183,7 @@ _SKILL_ENTRY_KEYS = frozenset(
 def skill_content_hash(skill_content: str, extra_files: Dict[str, Any]) -> str:
     """Hash one skill snapshot: SKILL.md plus every extra file, order-independent."""
     files = {str(k): str(v) for k, v in (extra_files or {}).items()}
-    files["SKILL.md"] = str(skill_content or "")
+    files[SKILL_MD_NAME] = str(skill_content or "")
     return canonical_hash(files)
 
 

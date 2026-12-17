@@ -9,7 +9,7 @@ import core.db.models as models
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.tasks as tasks
 from core.infra.logging import get_logger
 from core.runs.journal import RecoveryDecision
@@ -29,7 +29,7 @@ async def recover_orphan_runs() -> int:
         local_channel_runs = [
             (run.run_id, run.chat_id)
             for run in db.query(models.ChatRun)
-            .filter(models.ChatRun.status.in_(settings.LIVE_STATUSES))
+            .filter(models.ChatRun.status.in_(run_constants.LIVE_STATUSES))
             .all()
             if (run.request_payload or {}).get("source") == "desktop_channel"
             and run.run_id not in tasks.process_state().active_runs

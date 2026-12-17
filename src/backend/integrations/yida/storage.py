@@ -47,6 +47,3 @@ def yida_shared_workspace_dir() -> Path:
     backend uid 1000; cross-uid writes need wide-open permissions).
     """
     return settings.storage.root / "yida_cache" / "__shared__" / "workspace"
-
-
-YIDA_WORKSPACE_MOUNT = "/home/ubuntu/yida-workspace"

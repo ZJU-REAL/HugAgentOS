@@ -7,6 +7,7 @@ extensions/skills/.
 """
 import functools
 from pathlib import Path
+from core.capabilities.constants import SKILL_MD_NAME
 
 SKILLS_DIR = Path(__file__).resolve().parent
 
@@ -17,9 +18,9 @@ def builtin_skills():
     only change with a deploy."""
     from core.capabilities.skills.registry import split_frontmatter
     out = []
-    for base in sorted(p for p in SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file()):
+    for base in sorted(p for p in SKILLS_DIR.iterdir() if (p / SKILL_MD_NAME).is_file()):
         try:
-            frontmatter, _ = split_frontmatter((base / "SKILL.md").read_text(encoding="utf-8"))
+            frontmatter, _ = split_frontmatter((base / SKILL_MD_NAME).read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001 - without frontmatter the id still names the skill
             frontmatter = {}
         out.append({"id": base.name, "name": str(frontmatter.get("display_name") or base.name),

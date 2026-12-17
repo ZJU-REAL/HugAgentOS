@@ -11,7 +11,7 @@ from contextvars import copy_context
 from features.desktop.capabilities import registry, store
 from features.desktop.capabilities.dependency import Context, Inspector, allowed_model_ids, skill_definition
 from core.harness.capability_errors import CapabilityError
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE
 
 
 def context_for_user(user_id, *, available_mcp=()):
@@ -214,7 +214,7 @@ class _BindingInspector(Inspector):
                 parts = key.split(":", 2)
                 if len(parts) != 3 or parts[0] != kind:
                     return None, None, None
-                from core.capabilities.identity_rules import BUILTIN_PROFILE
+                from core.capabilities.constants import BUILTIN_PROFILE
 
                 if parts[1] not in (LOCAL_PROFILE, BUILTIN_PROFILE) and (
                     parts[1] != skill_account.current_account_profile()

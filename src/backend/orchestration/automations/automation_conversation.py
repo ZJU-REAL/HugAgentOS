@@ -9,7 +9,7 @@ import core.chat.runtime.handoff as handoff
 import core.runs.runtime as runtime
 import orchestration.loops.admission as _orchestration_loops_admission
 from core.chat.context import build_runtime_context, resolve_enabled_capabilities
-from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
+from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from core.db import engine as db_engine
 from core.db.models import ChatMessage, ChatRun
 from features.automation.models import ScheduledTaskRun
@@ -131,8 +131,7 @@ def _result(run):
         message = db.get(ChatMessage, message_id)
         if message is None:
             raise RuntimeError("会话执行结果未保存")
-        from core.infra.model_output import strip_think_blocks
-        result = strip_think_blocks(message.content or "") or "执行完成"
+        result = (message.content or "").strip() or "执行完成"
         return run.chat_id, result, dict(message.usage or {})
 
 

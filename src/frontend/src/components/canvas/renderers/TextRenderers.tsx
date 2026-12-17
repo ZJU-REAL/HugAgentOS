@@ -10,10 +10,10 @@ import { loadJsonPref, saveJsonPref } from '../../../storage';
 import { DockButton, DockGroup, DockSlot, ViewerLoading, ViewerMessage } from '../../file/viewer';
 import { previewErrorMessage } from './previewError';
 import './TextRenderers.css';
+import { WRAP_PREF_KEY } from '../../../constants/storage';
 
 // Highlighting multi-megabyte logs costs seconds of main-thread time for little value.
 const MAX_HIGHLIGHT_CHARS = 300_000;
-export const WRAP_PREF_KEY = 'jx_canvas_code_wrap';
 
 function useRemoteText(url: string, maxBytes: number) {
   const [content, setContent] = useState('');

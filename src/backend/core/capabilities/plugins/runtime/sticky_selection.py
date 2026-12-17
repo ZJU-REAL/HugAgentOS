@@ -19,7 +19,7 @@ def _cloud_sticky_selection(tokens, *, user_id, allow_aliases=False, unavailable
     from core.harness.registry.device_catalog import account_plugin_installations
     from core.harness.capability_errors import NameConflict, PermissionDenied
     from core.harness.registry.run_capabilities import has_run_capabilities
-    from core.capabilities.identity_rules import BUILTIN_PROFILE, LOCAL_PROFILE
+    from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 
     if not has_run_capabilities():
         return []

@@ -15,16 +15,14 @@ from core.db.models.command import CommandTask
 from core.infra.time import utc_now
 from personal_agent.computer import computer_wait
 from personal_agent.models import PersonalAgent
-from personal_agent.tasks.worker import AWAITING_APPROVAL, blocked, interrupt, notify, pause, wait_for_user, waits_only_on_its_question
+from personal_agent.tasks.worker import blocked, interrupt, notify, pause, wait_for_user, waits_only_on_its_question
+from core.sandbox.constants import COMMAND_LIVE_STATUSES
+from personal_agent.constants import AWAITING_APPROVAL, HANDOVER_STATUSES
 
 # 408 / 429 / 5xx and refused, reset or timed-out connections (§6.5).
 TRANSIENT = re.compile(r"\b(?:408|429|5\d\d)\b|rate.?limit|overloaded|timed? ?out|timeout|"
                        r"connection (?:refused|reset|aborted|error)|temporarily unavailable|server disconnected", re.I)
 RETRY_DELAYS = (15, 30, 60)
-# Report statuses that hand the task to the user: the slot is released even while
-# processes the Worker left for the user keep running.
-HANDOVER = {"ready", "dropped", "blocked", "failed"}
-LIVE_COMMANDS = ("starting", "running")
 BACKGROUND_STOPPED = "后台命令运行超过 30 分钟，已停止。"
 
 
@@ -45,13 +43,13 @@ def report_of(task, asg):
 def hands_over(task, asg):
     """True when the task now waits for the user, whatever the Worker still has running."""
     state = task.checkpoint or {}
-    return bool(report_of(task, asg).get("status") in HANDOVER or state.get("task_wait_reason")
+    return bool(report_of(task, asg).get("status") in HANDOVER_STATUSES or state.get("task_wait_reason")
                 or state.get("pending_approval") or task.unconfirmed())
 
 
 def detach(db, chat_id):
     """Processes left running for the user no longer wake the Worker when they end."""
-    db.execute(update(CommandTask).where(CommandTask.chat_id == chat_id, CommandTask.status.in_(LIVE_COMMANDS))
+    db.execute(update(CommandTask).where(CommandTask.chat_id == chat_id, CommandTask.status.in_(COMMAND_LIVE_STATUSES))
                .values(background=False))
 
 

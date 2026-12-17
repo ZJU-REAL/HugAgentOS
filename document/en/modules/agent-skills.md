@@ -31,18 +31,34 @@ Download integrity, path containment and account ownership checks remain enforce
 
 Parsing and data structures live in `core/capabilities/skills/registry.py`: `AgentSkillMetadata` (lightweight, for listings) and `AgentSkillSpec` (full instructions, for execution). When `_scripts.json` is missing, `loader._auto_detect_scripts` builds the whitelist from file extensions automatically.
 
-## Multi-source loading and priorities
+## Skill sources and storage
 
-`core/capabilities/skills/loader.py::MultiSourceSkillLoader` loads skills from several sources through a backend abstraction (`backends/`: filesystem / database / composite); on ID conflicts the higher-priority source wins (`core/capabilities/skills/config.py`):
+Skills have two sources; on an id clash the database wins (`core/capabilities/skills/config.py`):
 
-| Source | Directory | Priority | Notes |
+| Source | Location | Priority | Notes |
 |---|---|---|---|
-| built-in | `src/backend/extensions/skills/default/` | 0 | Ships with the repo, always on |
-| user | `~/.hugagent/skills/` (`HUGAGENT_USER_SKILLS_DIR`) | 50 | Filesystem user skills |
-| admin | `/app/storage/admin_skills/` (`HUGAGENT_ADMIN_SKILLS_DIR`) | 75 | Managed via the admin console (DB-stored + materialized) |
-| project | `.hugagent/skills/` (`HUGAGENT_PROJECT_SKILLS_DIR`) | 100 | Project-level overrides |
+| built-in | `src/backend/extensions/skills/default/` | 0 | Shipped with the code, always on |
+| admin | the `admin_skills` table | 75 | Every skill written through the product: admin console, marketplace, plugins, distillation, evolution, users' own |
 
-Each source can be disabled individually via `HUGAGENT_DISABLE_{ADMIN,USER,PROJECT}_SKILLS=1`.
+The desktop app adds a cloud source (its capability store, priority 150). The former user/project directory
+sources and `HUGAGENT_{ADMIN,USER,PROJECT}_SKILLS_DIR` / `HUGAGENT_DISABLE_{ADMIN,USER,PROJECT}_SKILLS` were removed.
+
+The database manages versions (`admin_skills` holds the current one, `admin_skill_versions` the history); object
+storage holds only the **latest version** of each skill's files (`core/capabilities/skills/store/`). On the server,
+every read and write goes through that one package:
+
+| Module | Role |
+|---|---|
+| `store/write.py` | The only way to write a skill row: `put` / `set_files` / `set_enabled` / `delete`; after the commit, `changed()` refreshes this process's caches |
+| `store/hooks.py` | After any committed ORM write to `admin_skills`, publishes the touched skills on a background thread; a rollback publishes nothing |
+| `store/publish.py` | Writes a skill to object storage: changed files first, `SKILL.md` last, then removals, then a marker (fingerprint plus per-file digests); `reconcile()` repairs anything missed at startup and every 10 minutes |
+| `store/index.py` | Registers a run's skills from metadata: name, description (SKILL.md frontmatter) and `/workspace/skills/<id>`, reading no file |
+| `store/read.py` | Reads one skill file for the backend (`view_text_file`, runtime hint), falling back to the database row while publication is pending |
+| `store/local.py` | Local folders for sandboxes without object-storage mounts, syncing only changed skills by fingerprint |
+
+Object-storage layout (`store/layout.py`): shared skills under `{ENVIRONMENT}/skills/shared/<id>/`, private ones
+under `{ENVIRONMENT}/skills/users/<uid>/<id>/`, markers at `{ENVIRONMENT}/skills/.markers/<id>.json` (never mounted).
+With `STORAGE_TYPE=local` the keys are directories under `STORAGE_PATH`. No new environment variables.
 
 ## extensions/skills layering: default vs marketplace
 
@@ -84,59 +100,55 @@ Each source can be disabled individually via `HUGAGENT_DISABLE_{ADMIN,USER,PROJE
 
 ## Injection: how skills enter the prompt
 
-Skill registration happens while `core/llm/factory/build.py` builds the agent. The enabled set comes from the [catalog](catalog.md) `skills` section plus the user/sub-agent configuration (private skills are filtered by `owner_user_id` to prevent cross-user leakage), then each skill is registered through AgentScope's `toolkit.register_agent_skill(skill_dir)`. AgentScope renders a skills section into the system prompt — name, description and the `{dir}` directory path per skill.
+Skills are registered when `core/llm/factory/build.py` builds the agent. The enabled set comes from the [catalog](catalog.md) `skills` section and the user/sub-agent configuration (private skills are filtered by `owner_user_id`). On the server, `store/index.py` builds one metadata-only loader per skill: the name, description and directory `/workspace/skills/<id>` in the prompt list come from the database's small columns and SKILL.md text, so **registering a skill reads no attachment, no disk and no object storage**. The desktop app still registers from its capability-store folders; local mode and draft runs register from local skill folders through `loader.register_skills_to_toolkit`.
 
-A crucial path redirection follows (`loader._repoint_skill_dir_to_sandbox`): the registered directory is a **backend physical path** (built-ins in the source tree, DB skills materialized under `/app/storage/sandbox_skills/<id>`), but scripts actually execute in the **sandbox**, where every skill lives at the unified path `/workspace/skills/<id>`. The prompt-facing `dir` is rewritten to that sandbox path immediately after registration — otherwise the model would feed backend paths to `bash` and be rejected by the path validator.
+The model reads SKILL.md through the restricted `view_text_file` tool (`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file`). On the server it parses `/workspace/skills/<id>/<path>` and fetches that one file from the copy the user may read (a shared skill or their own private one); another user's private skill is refused. An ordinary chat may read every skill its user can see; API, evaluation and project-environment runs may read only the skills registered or activated in that run. When SKILL.md is read the system:
 
-The model reads SKILL.md through the restricted `view_text_file` tool (`core/llm/tools/skill_tool.py::register_sandboxed_view_text_file` — reads are confined to skill directories; sandbox paths are mapped back to backend files automatically). On reading a SKILL.md the system:
-
-1. substitutes the `{baseDir}` placeholder in the body with the actual directory;
-2. appends a Runtime Hint telling the model the skill files are ready at `/workspace/skills/<id>/`, how to run scripts via `bash`, and how to exchange files via `sandbox_put_artifact` / `sandbox_get_artifact`.
+1. Replaces `{baseDir}` placeholders in the body with the actual directory;
+2. Appends a Runtime Hint telling the model the skill files are at `/workspace/skills/<id>/`, how to run scripts with `bash`, and how to exchange input/output files via `sandbox_put_artifact` / `sandbox_get_artifact`.
 
 Execution flow:
 
 ```
-user request ──▶ system prompt (skill name+description+/workspace/skills/<id>)
-                  │  model decides the skill applies
+User request ──▶ System prompt (skill name + description + /workspace/skills/<id>, metadata only)
+                  │  Model decides the skill is needed
                   ▼
-          view_text_file(SKILL.md)        ← {baseDir} substitution + Runtime Hint
-                  │  composes commands per the playbook
+           view_text_file(SKILL.md)     ← that one file from object storage + {baseDir} + Runtime Hint
+                  │  Builds the command per the manual
                   ▼
-          bash("cd /workspace/skills/<id> && python scripts/foo.py …")
-                  │  executes in the sandbox (skills dir mounted read-only)
+           bash("cd /workspace/skills/<id> && python scripts/foo.py …")
+                  │  Runs in the sandbox (skill dir is a read-only object-storage mount)
                   ▼
-          sandbox_get_artifact(output path) → downloadable for the user
+           sandbox_get_artifact(output path) → downloadable by the user
 ```
 
 ### How skill files reach the sandbox
 
-Cloud skill directories are derived views of the current skill sources, never the authority for which
-skills still exist. Shared skills come from current bundled sources and global database rows; private
-skills come only from the current user's rows. Existing source priorities resolve matching IDs.
+Skills are published to object storage when they are written; sandboxes have no loading step.
 
-- OpenSandbox reconciles the view before new creation, snapshot restoration, and delivery from a warm
-  pool to a new session. Script Runner does so before execution. Preparation fails if reconciliation
-  cannot complete; it does not continue with stale directories.
-- Cloud publishers use a cross-process lock and read current database payload and ownership inside it.
-  They stage a complete file tree before replacing the old tree. Removed files and empty directories
-  are not retained. Unchanged trees are reused after checking their contents and modes. Staging and
-  retired trees stay outside the sandbox skill mounts.
-- The shared root defaults to `$STORAGE_PATH/sandbox_skills`; private files live in the sibling
-  `sandbox_skills_u/<user_id>` tree. User views reference shared skills through relative links.
-  Sandbox mounts at `/workspace/skills` and `/workspace/.skills_shared` remain read-only.
-  The backend publishes and removes files through its writable source directory.
-- Web, admin, MCP and plugin deletion paths remove materialized files. New-session preparation also
-  removes historical orphans using current sources, independently of another worker's cache
-  invalidation. Startup uses the same source selection and publication flow.
-- Cube transfers content-addressed archives rather than host mounts. Archive identity includes paths,
-  bytes and file modes, not just the skill ID. Remote delivery extracts before replacing the complete
-  directory, with a lock serializing publication in the sandbox.
-- Desktop local mode continues using the capability store's revision and view mechanism.
+- **OpenSandbox (Docker, K8s CSI, K8s sidecar):** skills use the same mount grants as spaces
+  (`core/files/spaces/mounts.py::skill_grants`): the shared prefix is mounted read-only at `/workspace/.skills/shared`
+  and the user's private prefix at `/workspace/.skills/own`. `/workspace/skills` is a plain directory of links
+  `<id> -> /workspace/.skills/{shared|own}/<id>`. Before each command the digest of the visible skill set
+  (cached per capability revision, plus one Redis read) is compared; only an added or removed skill, or an
+  ownership change, runs a tiny relink script. An edited skill is current through the mount: nothing runs
+  and no file is transferred. Skill mounts cache file metadata for 30 seconds (Docker via the controller options, K8s sidecar
+  in `docker/space-mount.py`), saving an object-storage round trip per open: reading 2000 small files fell from about
+  20 s to about 1.5 s. Space mounts still cache nothing. The grants change on upgrade, so existing sandboxes are rebuilt once by the existing logic.
+- **K8s sidecar** injection now accepts read-only mounts of the `{PREFIX}/skills/` prefix at
+  `/workspace/.skills/(shared|own)` (`deploy_kit/kubernetes/space_mounts.py`); redeploy the OpenSandbox server image.
+- **Sandboxes without mounts** (Script Runner, Cube, K8s `sync` mode, API-key sandboxes) use local folders:
+  shared skills in `$STORAGE_PATH/sandbox_skills`, private ones in `sandbox_skills_u/<user_id>`, the user view linking
+  to shared skills. `store/local.py::materialize_local` compares each folder's fingerprint with one small query,
+  fetches only changed skills from object storage and prunes deleted ones; Script Runner calls it before every
+  execution, Cube and K8s `sync` before delivery.
+- Desktop local mode keeps using the capability store's revision publication and views.
 
-After successful deletion or replacement, newly opened sandboxes must expose only current skill files.
-Verification compares both relative paths and contents: missing files, extra files and changed bytes
-are all failures. This contract covers platform-managed skill directories, not files a user previously
-copied into other workspace directories.
+After a skill is deleted, loses dependency readiness or changes owner, its old copy is removed from object storage
+after the commit and the mounts and links stop offering it. A disabled skill keeps its published copy and link (as Docker
+deployments always did), because an explicitly selected disabled skill must still work; it is not listed in the prompt.
+A skill that cannot be published safely (invalid paths) is logged as `skill_store_publish_invalid` and its previous
+copy is withdrawn, without affecting other skills.
 
 ### Progressive Plugin Loading
 
@@ -281,8 +293,9 @@ only submission, never conversation or continued local editing.
 | Path | Description |
 |---|---|
 | `src/backend/core/capabilities/skills/registry.py` | SKILL.md parsing, metadata / full-spec dataclasses |
-| `src/backend/core/capabilities/skills/loader.py` | Multi-source loading, DB-skill materialization, sandbox path repointing |
-| `src/backend/core/capabilities/skills/config.py` | Source priorities, unified sandbox skills dir, built-in sync |
+| `src/backend/core/capabilities/skills/store/` | Skill publication, reads, metadata registration, unified writes, local folder sync |
+| `src/backend/core/capabilities/skills/loader.py` | Skill metadata and specs (plus capability-store publication on the desktop) |
+| `src/backend/core/capabilities/skills/config.py` | Skill sources, local skill folders and user views |
 | `src/backend/core/capabilities/skills/deps/detector.py` | Static pip/apt dependency detection for scripts |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite loading backends |
 | `src/backend/core/llm/tools/skill_tool.py` | Restricted view_text_file + {baseDir} substitution + Runtime Hint |
@@ -301,4 +314,4 @@ Related docs: [Sandbox execution](sandbox.md) · [MCP tool system](mcp-tools.md)
 
 ### Skill attachment path compatibility
 
-Skill ZIP and individual attachment uploads normalize Windows separators to /. Archives with absolute paths, traversal, normalized name collisions, or file/directory conflicts are rejected. Existing database skills receive the same path normalization during sandbox preparation without changing stored attachment content. Packages that cannot be published safely are excluded from the sandbox view and logged as skill_publication_invalid, so other skills and integration logins can proceed. Administrators can correct and re-upload the affected package.
+Skill ZIP and individual attachment uploads normalize Windows separators to /. Archives with absolute paths, traversal, normalized name collisions, or file/directory conflicts are rejected. Existing database skills receive the same path normalization when published, without changing stored attachment content. Packages that cannot be published safely are logged as skill_store_publish_invalid and their previous copy is withdrawn, without affecting other skills. Administrators can correct and re-upload the affected package.

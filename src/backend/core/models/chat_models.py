@@ -114,7 +114,6 @@ def _make_openai_compatible(
     reasoning_effort: str | int | None,
     stream: bool,
     context_size: int,
-    structured_reasoning: Optional[bool] = None,
     reasoning_effort_is_wire: bool = False,
 ) -> OpenAICompatChatModel:
     azure: dict | None = None
@@ -160,9 +159,6 @@ def _make_openai_compatible(
         provider_id=spec.id,
         extra_body=extra_body,
         azure=azure,
-        structured_reasoning=(
-            spec.structured_reasoning if structured_reasoning is None else structured_reasoning
-        ),
     )
 
 
@@ -180,7 +176,7 @@ def wants_responses(spec, api_protocol: Optional[str]) -> bool:
     ``protocol_probe`` and stored in ``extra_config.api_protocol``, never guessed here
     from the vendor name.
     """
-    from core.models.providers.protocol_probe import PROTOCOL_CHAT, PROTOCOL_RESPONSES
+    from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
 
     if not spec.speaks_responses:
         return False
@@ -265,7 +261,6 @@ def make_chat_model(
     reasoning_effort: str | int | None = None,
     stream: bool = False,
     context_size: Optional[int] = None,
-    structured_reasoning: Optional[bool] = None,
     api_protocol: Optional[str] = None,
     reasoning_effort_is_wire: bool = False,
 ) -> ChatModelBase:
@@ -344,7 +339,6 @@ def make_chat_model(
         reasoning_effort=reasoning_effort,
         stream=stream,
         context_size=context_size,
-        structured_reasoning=structured_reasoning,
         reasoning_effort_is_wire=reasoning_effort_is_wire,
     )
 
@@ -386,7 +380,6 @@ def build_model_for_mode(
         reasoning_effort=reasoning_effort,
         context_size=resolved.context_length or None,
         stream=stream,
-        structured_reasoning=(True if (resolved.extra or {}).get("structured_reasoning") else None),
         api_protocol=(resolved.extra or {}).get("api_protocol"),
         reasoning_effort_is_wire="reasoning_effort_levels" in (resolved.extra or {}),
     )

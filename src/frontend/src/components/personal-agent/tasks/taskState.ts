@@ -1,7 +1,7 @@
 import { type PersonalTask } from '../api';
+import { DAY } from '../../../constants/units';
 
 const TERMINAL = new Set(['failed', 'cancelled', 'completed']);
-const DAY = 24 * 3600 * 1000;
 
 /** True when the task will not run again on its own. */
 export function isTerminal(task: PersonalTask) {

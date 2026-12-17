@@ -9,6 +9,7 @@ from pathlib import Path
 import frontmatter
 from agentscope.skill import LocalSkillLoader, SkillLoaderBase, Skill
 from core.capabilities.skills.config import model_facing_skill_dir
+from core.capabilities.constants import SKILL_MD_NAME
 logger = logging.getLogger(__name__)
 
 def _parse_runtime_skill(text):
@@ -20,6 +21,11 @@ def _parse_runtime_skill(text):
 
 
 _cached_runtime_skill = lru_cache(maxsize=256)(_parse_runtime_skill)
+
+
+def parse_runtime_skill(text):
+    """``(name, description, body)`` from SKILL.md, or None without both fields."""
+    return _cached_runtime_skill(text) if len(text) <= 262144 else _parse_runtime_skill(text)
 
 
 class RuntimeNamedSkillLoader(SkillLoaderBase):
@@ -43,7 +49,7 @@ class RuntimeNamedSkillLoader(SkillLoaderBase):
             # 被撤销或改动过的单个技能只从枚举里消失，不牵连这一轮其它工具。
             return []
         try:
-            entry = Path(self.directory) / "SKILL.md"
+            entry = Path(self.directory) / SKILL_MD_NAME
             updated_at = entry.stat().st_mtime
             text = entry.read_text(encoding="utf-8")
             parsed = (

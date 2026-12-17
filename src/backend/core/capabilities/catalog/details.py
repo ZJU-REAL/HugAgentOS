@@ -78,24 +78,34 @@ def _skill_body_fallback(loader, sid: str) -> str:
     return skill_body_from_raw(raw)
 
 
+def _skill_card(loader, sid: str, metadata, admin_intro: str) -> Dict[str, Any]:
+    """One skill's card: the fields and detail priority both the catalog and load_skill show.
+
+    Detail: admin ``user_intro`` → built-in ``SKILL_USER_INTROS`` → SKILL.md body → "".
+    """
+    from core.config.user_intros import SKILL_USER_INTROS
+
+    detail = admin_intro or SKILL_USER_INTROS.get(sid, "") or _skill_body_fallback(loader, sid)
+    return {
+        "id": sid,
+        "name": metadata.name,
+        "description": metadata.description,
+        "version": metadata.version,
+        "tags": metadata.tags,
+        "detail": detail,
+    }
+
+
 def _load_dynamic_skill_specs() -> Dict[str, Dict[str, Any]]:
     """Load dynamic skill metadata + user-facing intro markdown.
 
-    The ``detail`` field returned here powers the capability-center detail
-    page. It is **not** the raw SKILL.md body — that content is for the agent.
-    Priority chain:
-
-      1. ``AdminSkill.user_intro``      (admin override, highest priority)
-      2. ``SKILL_USER_INTROS[sid]``     (built-in default in user_intros.py)
-      3. SKILL.md body fallback         (externally imported / no intro: show the full skill text directly)
-      4. ``""``                         (when even SKILL.md is unavailable, frontend shows "暂无详情")
+    The ``detail`` field powers the capability-center detail page; its priority
+    is ``_skill_card``'s. An empty detail makes the frontend show "暂无详情".
     """
     try:
         from core.capabilities.skills.loader_factory import get_skill_loader
 
         loader = get_skill_loader()
-        # Refresh metadata cache to support hot-reload for bind-mounted skill files.
-        loader.clear_cache()
         metadata_map = loader.load_all_metadata()
     except Exception as e:
         _LOGGER.warning(f"Failed to load dynamic skill specs: {e}")
@@ -118,94 +128,56 @@ def _load_dynamic_skill_specs() -> Dict[str, Dict[str, Any]]:
     except Exception as e:
         _LOGGER.debug("Could not load admin skill user_intros/icons from DB: %s", e)
 
-    try:
-        from core.config.user_intros import SKILL_USER_INTROS
-    except Exception:
-        SKILL_USER_INTROS = {}
-
     _private_ids = _private_skill_ids()
     result: Dict[str, Dict[str, Any]] = {}
     for sid, metadata in metadata_map.items():
         if sid in _private_ids:
             continue  # private skills don't enter the global catalog (injected per user by /v1/catalog)
-        detail = db_user_intros.get(sid) or SKILL_USER_INTROS.get(sid, "")
-        if not detail:
-            detail = _skill_body_fallback(loader, sid)
-        result[sid] = {
-            "id": sid,
-            "name": metadata.name,
-            "description": metadata.description,
-            "version": metadata.version,
-            "tags": metadata.tags,
-            "detail": detail,
-            "icon": skill_icons.get(sid, ""),
-        }
+        card = _skill_card(loader, sid, metadata, db_user_intros.get(sid, ""))
+        card["icon"] = skill_icons.get(sid, "")
+        result[sid] = card
     return result
 
 
 def get_skill_curated_detail(skill_id: str) -> Optional[Dict[str, Any]]:
-    """Return a single skill's "capability-center display" detail, structured like one item of _load_dynamic_skill_specs.
+    """One skill's card for the load_skill tool result, built for that skill alone.
 
-    For reuse by SSE/tool cards, avoiding stuffing the full SKILL.md into the frontend. Returns None if not found.
+    The same ``_skill_card`` as the catalog (minus the icon, which the card does
+    not show), but private skills are
+    included: the reader already loaded the skill. Metadata comes from the
+    loader's warm cache; the database is asked for this skill's intro, and for
+    its SKILL.md only when no intro exists. Blocking: call it off the event loop.
+    Returns None when the skill is unknown.
     """
     sid = (skill_id or "").strip()
     if not sid:
         return None
-    try:
-        specs = _load_dynamic_skill_specs()
-    except Exception as e:  # pragma: no cover - defensive
-        _LOGGER.debug("get_skill_curated_detail: load failed: %s", e)
-        return None
-    spec = specs.get(sid)
-    if spec:
-        return dict(spec)
-    # Not in the global catalog → most likely a private / marketplace-installed skill (excluded
-    # by _private_skill_ids). Resolve metadata by id directly + detail fallback, so the
-    # load_skill tool card can still display properly.
-    return _curated_detail_for_owned(sid)
-
-
-def _curated_detail_for_owned(sid: str) -> Optional[Dict[str, Any]]:
-    """Build a "capability-center display" detail for a private/marketplace skill (bypassing the global catalog).
-
-    detail prefers AdminSkill.user_intro, otherwise falls back to the SKILL.md body. Returns None if the skill is not found.
-    """
     try:
         from core.capabilities.skills.loader_factory import get_skill_loader
 
         loader = get_skill_loader()
         metadata = loader.load_all_metadata().get(sid)
     except Exception as e:  # pragma: no cover - defensive
-        _LOGGER.debug("_curated_detail_for_owned: metadata load failed for %s: %s", sid, e)
+        _LOGGER.debug("get_skill_curated_detail: metadata load failed for %s: %s", sid, e)
         return None
-    if not metadata:
+    if metadata is None:
         return None
 
-    user_intro = ""
-    icon = ""
+    return _skill_card(loader, sid, metadata, _admin_user_intro(sid))
+
+
+def _admin_user_intro(sid: str) -> str:
+    """The admin-written intro of one skill ("" when absent or unreadable)."""
     try:
         from core.db.engine import SessionLocal
         from core.db.models import AdminSkill
-        from core.capabilities.skills.icons import get_skill_icons
 
         with SessionLocal() as db:
-            row = db.query(AdminSkill.user_intro).filter(AdminSkill.skill_id == sid).first()
-            if row and row[0]:
-                user_intro = str(row[0]).strip()
-            icon = get_skill_icons(db).get(sid, "")
+            intro = db.query(AdminSkill.user_intro).filter(AdminSkill.skill_id == sid).scalar()
     except Exception as e:  # pragma: no cover - defensive
-        _LOGGER.debug("_curated_detail_for_owned: DB lookup failed for %s: %s", sid, e)
-
-    detail = user_intro or _skill_body_fallback(loader, sid)
-    return {
-        "id": sid,
-        "name": metadata.name,
-        "description": metadata.description,
-        "version": metadata.version,
-        "tags": metadata.tags,
-        "detail": detail,
-        "icon": icon,
-    }
+        _LOGGER.debug("get_skill_curated_detail: user_intro lookup failed for %s: %s", sid, e)
+        return ""
+    return str(intro or "").strip()
 
 
 def _load_dynamic_mcp_specs() -> Dict[str, Dict[str, str]]:

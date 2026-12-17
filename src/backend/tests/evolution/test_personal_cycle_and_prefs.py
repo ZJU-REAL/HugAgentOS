@@ -10,6 +10,7 @@ from core.db.engine import Base
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
 from core.evolution.profiles import personal as PE
 from core.evolution.profiles import prefs as PF
+from core.evolution.constants import ONTOLOGY_NONE, ONTOLOGY_SPECIFIC
 
 
 @pytest.fixture
@@ -74,7 +75,7 @@ def test_an_unknown_user_gets_nothing(db):
 
 
 def test_personal_support_threshold_is_lower_than_fleet_wide():
-    from core.evolution.cycle.promotion_constants import MIN_SUPPORT
+    from core.evolution.constants import MIN_SUPPORT
 
     # One person's blast radius is one person; demanding fleet-scale evidence
     # would mean personal evolution never fires.
@@ -138,13 +139,13 @@ def test_a_missing_licensing_module_reads_as_community(monkeypatch):
 
 def test_ontology_defaults_to_none_so_unconfigured_deployments_work():
     """Assuming a domain pack exists is what breaks deployments that have none."""
-    assert PF.normalise(None)["ontology_mode"] == PF.ONTOLOGY_NONE
+    assert PF.normalise(None)["ontology_mode"] == ONTOLOGY_NONE
 
 
 def test_specific_without_a_pack_id_degrades_to_none():
     prefs = PF.normalise({"ontology_mode": "specific", "ontology_pack_id": ""})
     # Otherwise every candidate would be rejected for an unresolvable reference.
-    assert prefs["ontology_mode"] == PF.ONTOLOGY_NONE
+    assert prefs["ontology_mode"] == ONTOLOGY_NONE
 
 
 def test_a_stale_pack_id_is_cleared_when_the_mode_changes():
@@ -153,12 +154,12 @@ def test_a_stale_pack_id_is_cleared_when_the_mode_changes():
 
 
 def test_an_unknown_mode_falls_back_rather_than_raising():
-    assert PF.normalise({"ontology_mode": "whatever"})["ontology_mode"] == PF.ONTOLOGY_NONE
+    assert PF.normalise({"ontology_mode": "whatever"})["ontology_mode"] == ONTOLOGY_NONE
 
 
 def test_specific_with_a_pack_id_is_honoured():
     prefs = PF.normalise({"ontology_mode": "specific", "ontology_pack_id": "enterprise"})
-    assert prefs["ontology_mode"] == PF.ONTOLOGY_SPECIFIC
+    assert prefs["ontology_mode"] == ONTOLOGY_SPECIFIC
     assert prefs["ontology_pack_id"] == "enterprise"
 
 
@@ -176,5 +177,5 @@ def test_min_support_is_clamped_to_a_sane_range():
 
 def test_no_ontology_configured_skips_the_concept_check():
     """A deployment with no domain pack must still be able to evolve."""
-    assert PE._known_concepts({"ontology_mode": PF.ONTOLOGY_NONE}) is None
-    assert PE._known_concepts({"ontology_mode": PF.ONTOLOGY_SPECIFIC}) is None
+    assert PE._known_concepts({"ontology_mode": ONTOLOGY_NONE}) is None
+    assert PE._known_concepts({"ontology_mode": ONTOLOGY_SPECIFIC}) is None

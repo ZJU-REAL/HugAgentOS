@@ -10,8 +10,7 @@ from sqlalchemy.orm import Session
 
 from core.db.models import ChatMessage, ChatReadState, ChatRun, ChatSession
 from core.db.reserved_chats import ordinary_chat_filter
-
-BACKGROUND_KINDS = ("automation_plan", "automation_prompt", "internal_job_agent", "legacy_chat_stream")
+from core.runs.constants import BACKGROUND_RUN_KINDS
 
 
 def sidebar_run_statuses(db: Session, user_id: str) -> list[dict]:
@@ -24,7 +23,7 @@ def sidebar_run_statuses(db: Session, user_id: str) -> list[dict]:
             order_by=(ChatRun.created_at.desc(), ChatRun.run_id.desc())).label("position"),
     ).join(ChatSession, ChatSession.chat_id == ChatRun.chat_id).where(
         ChatRun.user_id == user_id, ChatSession.user_id == user_id, ChatSession.deleted_at.is_(None),
-        ordinary_chat_filter(ChatRun.chat_id), kind.not_in(BACKGROUND_KINDS),
+        ordinary_chat_filter(ChatRun.chat_id), kind.not_in(BACKGROUND_RUN_KINDS),
         or_(ChatRun.updated_at >= since, ChatRun.status.in_(("pending", "running", "needs_attention"))),
     ).subquery()
     # The run's reply sequence decides read state. Runs written before the reply sequence

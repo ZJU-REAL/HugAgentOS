@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 from core.db.engine import Base
 from core.db.models import UserShadow
 from personal_agent.context import AgentContext
+from personal_agent.constants import MODULE_NAME
 
 @pytest.fixture(autouse=True)
 def personal_agent_on(monkeypatch):
@@ -13,7 +14,7 @@ def personal_agent_on(monkeypatch):
     from core.harness.registry import registry
     from personal_agent import access
 
-    monkeypatch.setattr(registry.registration_state(), 'enabled', {*registry.registration_state().enabled, access.NAME})
+    monkeypatch.setattr(registry.registration_state(), 'enabled', {*registry.registration_state().enabled, MODULE_NAME})
     monkeypatch.setattr(access, "user_has_capability", lambda db, user_id, flag: True)
 
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import core.capabilities.catalog.api as catalog
 from core.harness.registry.run_capabilities import has_run_capabilities
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
@@ -40,9 +39,9 @@ async def sticky_capabilities(
         from core.harness.registry.run_capabilities import plugin_skill_defaults
 
         request.enabled_skill_ids = await asyncio.to_thread(
-            plugin_skill_defaults,
-            request.current_user_id,
-            factory_capabilities.effective_main_available_skills(),
+            lambda: plugin_skill_defaults(
+                request.current_user_id, factory_capabilities.effective_main_available_skills()
+            )
         )
 
     _log.info("[factory] +%s default capabilities prepared", _elapsed())
@@ -53,27 +52,15 @@ async def sticky_capabilities(
     # and dependency readiness; merge only those components so the execution guard
     # below has a real surface to require.
     if required.plugin_id:
-        base_skill_ids = (
-            list(request.enabled_skill_ids)
-            if isinstance(request.enabled_skill_ids, list)
-            else factory_capabilities.effective_main_available_skills()
-        )
+        base_skill_ids = await factory_capabilities.skill_ids_or_defaults(request)
         request.enabled_skill_ids = list(
             dict.fromkeys([*base_skill_ids, *required.plugin_skill_ids])
         )
-        base_mcp_ids = (
-            list(request.enabled_mcp_ids)
-            if isinstance(request.enabled_mcp_ids, list)
-            else [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
-        )
+        base_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
         request.enabled_mcp_ids = list(dict.fromkeys([*base_mcp_ids, *required.plugin_mcp_ids]))
 
     if required.skill_id:
-        base_skill_ids = (
-            list(request.enabled_skill_ids)
-            if isinstance(request.enabled_skill_ids, list)
-            else factory_capabilities.effective_main_available_skills()
-        )
+        base_skill_ids = await factory_capabilities.skill_ids_or_defaults(request)
         request.enabled_skill_ids = list(dict.fromkeys([*base_skill_ids, required.skill_id]))
 
     # A direct connector selection is a stronger per-turn user instruction
@@ -81,11 +68,7 @@ async def sticky_capabilities(
     # add the selected connector; ownership/enabled-server filtering below is
     # still the final security boundary.
     if required.connector_ids:
-        base_mcp_ids = (
-            list(request.enabled_mcp_ids)
-            if isinstance(request.enabled_mcp_ids, list)
-            else [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
-        )
+        base_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
         request.enabled_mcp_ids = list(dict.fromkeys([*base_mcp_ids, *required.connector_ids]))
 
     # Successful explicit activation is a chat-level capability grant, not a
@@ -129,20 +112,12 @@ async def sticky_capabilities(
             )
             sticky_mcp_ids = list(dict.fromkeys([*sticky.plugin_mcp_ids, *sticky.direct_mcp_ids]))
             if sticky_skill_ids:
-                base_skill_ids = (
-                    list(request.enabled_skill_ids)
-                    if isinstance(request.enabled_skill_ids, list)
-                    else factory_capabilities.effective_main_available_skills()
-                )
+                base_skill_ids = await factory_capabilities.skill_ids_or_defaults(request)
                 request.enabled_skill_ids = list(
                     dict.fromkeys([*base_skill_ids, *sticky_skill_ids])
                 )
             if sticky_mcp_ids:
-                base_mcp_ids = (
-                    list(request.enabled_mcp_ids)
-                    if isinstance(request.enabled_mcp_ids, list)
-                    else [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
-                )
+                base_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
                 request.enabled_mcp_ids = list(dict.fromkeys([*base_mcp_ids, *sticky_mcp_ids]))
             if _sticky.install_ids or sticky_skill_ids or sticky_mcp_ids:
                 _log.info(

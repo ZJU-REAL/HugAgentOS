@@ -4,6 +4,13 @@ import hashlib
 from pathlib import Path
 from typing import Callable, Tuple
 from features.desktop.capabilities import skills_state
+from core.capabilities.constants import (
+    ARCHIVE_MAX_MEMBERS,
+    ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_TOTAL_BYTES,
+    INVENTORY_NAME,
+    SKILL_MD_NAME,
+)
 
 def dir_signature(path: Path) -> Tuple:
     from core.capabilities.archive import iter_file_stats
@@ -12,7 +19,7 @@ def dir_signature(path: Path) -> Tuple:
     return tuple(
         (rel, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino)
         for rel, _, metadata in iter_file_stats(path)
-        if rel != skills_state.INVENTORY_NAME
+        if rel != INVENTORY_NAME
     )
 
 
@@ -43,7 +50,7 @@ def skill_dir_hash(path: Path, *, fresh: bool = False) -> str:
     from core.capabilities.archive import iter_file_stats
 
     key = str(path.resolve())
-    entries = [item for item in iter_file_stats(path) if item[0] != skills_state.INVENTORY_NAME]
+    entries = [item for item in iter_file_stats(path) if item[0] != INVENTORY_NAME]
     sig = tuple(
         (rel, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns, metadata.st_ino)
         for rel, _, metadata in entries
@@ -70,14 +77,14 @@ def hash_skill_package(path: Path, *, entries=None) -> str:
     raw_files = {}
     total = 0
     for rel, file, metadata in archive.iter_file_stats(path) if entries is None else entries:
-        if rel == skills_state.INVENTORY_NAME:
+        if rel == INVENTORY_NAME:
             continue
         size = metadata.st_size
         total += size
         if (
-            size > archive.MAX_MEMBER_BYTES
-            or total > archive.MAX_TOTAL_BYTES
-            or len(raw_files) >= archive.MAX_MEMBERS
+            size > ARCHIVE_MAX_MEMBER_BYTES
+            or total > ARCHIVE_MAX_TOTAL_BYTES
+            or len(raw_files) >= ARCHIVE_MAX_MEMBERS
         ):
             raise IntegrityFailed("skill package exceeds content verification limits")
         # Scanning already supports extended Windows paths; byte reads must too.
@@ -92,7 +99,7 @@ def hash_skill_package(path: Path, *, entries=None) -> str:
             skills_state.content_hash_cache.move_to_end(content_key)
             return cached
     files = {rel: encode_upload(rel, raw) for rel, raw in raw_files.items()}
-    digest = skill_content_hash(files.pop("SKILL.md", ""), files)
+    digest = skill_content_hash(files.pop(SKILL_MD_NAME, ""), files)
     with skills_state.hash_lock:
         skills_state.content_hash_cache[content_key] = digest
         skills_state.content_hash_cache.move_to_end(content_key)

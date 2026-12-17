@@ -1,8 +1,8 @@
-"""Parsing an extractor reply that a reasoning model produced.
+"""Parsing an extractor reply that carries narration around the answer.
 
-A reasoning model narrates before it answers, and its narration quotes the
-prompt's own worked examples — JSON included. Every failure below was observed
-against a live reasoning endpoint, and each one is silent by construction: the
+A model may narrate before it answers (the ``reasoning_content`` fallback hands
+over the whole reasoning), and the narration quotes the prompt's own worked
+examples — JSON included. Each failure below is silent by construction: the
 extractor returns None, nothing is written, and the product reports that the
 turn had nothing worth remembering.
 """
@@ -23,25 +23,7 @@ def test_a_fenced_reply_still_parses():
     assert parse_json(raw, require_key="procedures") == {"procedures": []}
 
 
-def test_the_answer_after_a_closing_think_tag_wins():
-    # Observed shape: the model narrates immediately with no opening tag and
-    # emits only `</think>` before answering. Matching <think>…</think> pairs
-    # alone leaves the whole narration in place.
-    raw = (
-        '先分析一下，示例里给的是 {"facts": [{"field": "name"}]} 这种格式。'
-        '</think>{"facts": [{"field": "dept", "value": "研发中心"}]}'
-    )
-    assert parse_json(raw, require_key="facts") == {
-        "facts": [{"field": "dept", "value": "研发中心"}]
-    }
-
-
-def test_a_paired_think_block_is_removed():
-    raw = '<think>考虑 {"facts": []} 这个例子</think>\n{"facts": [{"field": "role"}]}'
-    assert parse_json(raw, require_key="facts") == {"facts": [{"field": "role"}]}
-
-
-def test_the_last_object_wins_over_examples_quoted_while_thinking():
+def test_the_last_object_wins_over_examples_quoted_in_narration():
     # A greedy `\\{.*\\}` spans from the first brace to the last and parses as
     # nothing; taking the first object returns the example the model was citing.
     raw = (

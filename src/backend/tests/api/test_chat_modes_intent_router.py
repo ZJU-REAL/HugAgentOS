@@ -66,7 +66,7 @@ def test_router_entry_needs_switch_and_capability(client, enabled, allowed):
 
 
 def test_capability_flag_is_served_and_off_by_default():
-    from core.auth.capabilities import BOOL_CAPABILITY_DEFAULTS
+    from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
 
     assert BOOL_CAPABILITY_DEFAULTS["can_use_intent_router"] is False
 
@@ -74,8 +74,8 @@ def test_capability_flag_is_served_and_off_by_default():
 def test_contract_registrations():
     from core.llm.prompt_kinds import KIND_SPECS
     from core.llm.prompt_files import read_fs_parts
-    from core.models.repository import ROLE_DEFINITIONS
-    from core.config.store.system_config_constants import SEED_CONFIGS
+    from core.models.constants import ROLE_DEFINITIONS
+    from core.config.constants import SEED_CONFIGS
 
     assert KIND_SPECS["intent_router"].layout == "single"
     assert KIND_SPECS["intent_router"].label == "用户意图识别"

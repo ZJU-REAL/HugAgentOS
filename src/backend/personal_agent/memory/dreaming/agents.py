@@ -7,6 +7,10 @@ from pathlib import Path
 from personal_agent.memory import layout, lifecycle as memory_lifecycle, lint, page, store
 from personal_agent.memory.dreaming import loop, runs
 from personal_agent.memory.dreaming.tools import Toolbox
+from personal_agent.constants import (
+    CURRENT_PICTURE_AFTER_CHARS, MEMORY_INDEX_FILE, MEMORY_SCHEMA_FILE, PENDING_HEADING, WIKI_MAX_BYTES,
+    WIKI_MAX_RATIO, WRITER_ANALYZER, WRITER_ORGANIZER,
+)
 
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 log = logging.getLogger(__name__)
@@ -34,7 +38,7 @@ async def analyze(sessions, ident, run_id, owner, model, source, today):
             + "。按系统提示词的方法核实、补全、整理 memory/，完成后只回复一行 JSON。")
     error = None
     for _attempt in range(2):
-        box = Toolbox(sessions, ident, run_id, owner, layout.ANALYZER, source_id=source["sid"],
+        box = Toolbox(sessions, ident, run_id, owner, WRITER_ANALYZER, source_id=source["sid"],
                       sources={source["path"]: source["text"]})
         try:
             result = loop.answer(await loop.run(model, system_prompt("analyzer"), task, box, renew=renew))
@@ -79,15 +83,15 @@ def brief(ident, source_bytes, today, analyzers, life=None):
     wiki = store.wiki(ident)
     pages = {rel: text for rel, text in wiki.items() if layout.is_page(rel)}
     total = sum(len(text.encode()) for text in pages.values())
-    limit = min(layout.WIKI_MAX_BYTES, int(source_bytes * layout.WIKI_MAX_RATIO)) if source_bytes else layout.WIKI_MAX_BYTES
+    limit = min(WIKI_MAX_BYTES, int(source_bytes * WIKI_MAX_RATIO)) if source_bytes else WIKI_MAX_BYTES
     large, archived = [], []
     for rel, text in sorted(pages.items()):
         if page.stub_target(text) is not None: continue
-        if len(text) > layout.CURRENT_PICTURE_AFTER_CHARS: large.append(rel + "（" + str(len(text)) + " 字符）")
+        if len(text) > CURRENT_PICTURE_AFTER_CHARS: large.append(rel + "（" + str(len(text)) + " 字符）")
         if page.parse(text).meta.get("status") == "archived": archived.append(layout.slug(rel))
     life = life or {}
-    pending = page.links(page.section(wiki.get(layout.INDEX, ""), layout.PENDING_HEADING))
-    findings = lint.check_wiki(wiki, wiki.get(layout.SCHEMA, ""), None, source_bytes=source_bytes or None)
+    pending = page.links(page.section(wiki.get(MEMORY_INDEX_FILE, ""), PENDING_HEADING))
+    findings = lint.check_wiki(wiki, wiki.get(MEMORY_SCHEMA_FILE, ""), None, source_bytes=source_bytes or None)
     blocking = lint.blocking(findings)
     warnings = [f for f in findings if f.level == lint.WARN]
     over = total > limit
@@ -107,7 +111,7 @@ def brief(ident, source_bytes, today, analyzers, life=None):
 
 async def organize(sessions, ident, run_id, owner, model, task):
     renew = _renewer(sessions, ident, run_id, owner)
-    box = Toolbox(sessions, ident, run_id, owner, layout.ORGANIZER)
+    box = Toolbox(sessions, ident, run_id, owner, WRITER_ORGANIZER)
     result = loop.answer(await loop.run(model, system_prompt("organizer"), task, box, renew=renew))
     changes = result.get("changes") if isinstance(result.get("changes"), list) else []
     return {"index_entries": _count(result.get("index_entries")),

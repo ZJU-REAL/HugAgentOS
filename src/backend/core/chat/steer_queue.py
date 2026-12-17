@@ -14,8 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatRun, ChatSteerQueueItem
-
-LIVE_RUN_STATUSES = ("pending", "running")
+from core.runs.constants import LIVE_STATUSES
 
 
 class SteerQueueError(RuntimeError):
@@ -207,7 +206,7 @@ class SteerQueue:
                         )
                         if run is None or run.chat_id != chat_id or run.user_id != user_id:
                             raise SteerQueueConflict("target run does not belong to this chat/user")
-                        if run.status not in LIVE_RUN_STATUSES:
+                        if run.status not in LIVE_STATUSES:
                             raise SteerQueueConflict("target run is no longer active")
                         target_operation_seq = int(run.operation_seq or 0) + 1
 

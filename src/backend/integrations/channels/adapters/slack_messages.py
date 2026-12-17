@@ -23,10 +23,6 @@ _CHANNEL_REF = re.compile(r"<#[A-Z0-9]+\|([^>]*)>")
 _SPECIAL = re.compile(r"<!(here|channel|everyone)(?:\|[^>]*)?>")
 _LINK = re.compile(r"<((?:https?|mailto):[^|>]+)(?:\|([^>]*))?>")
 
-# Message subtypes that are user-authored content; every other subtype (joins, edits,
-# deletions, bot messages, topic changes…) is ignored by the inbound parser.
-CONTENT_SUBTYPES = (None, "", "file_share", "thread_broadcast")
-
 
 def mentioned_ids(text: str) -> List[str]:
     return _MENTION.findall(text or "")

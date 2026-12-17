@@ -3,8 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import AbstractSet, Any, Dict, List, Optional, Set
 from features.desktop.capabilities import registry
-from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
-from features.desktop.capabilities.resolver import SOURCE_BUILTIN, SOURCE_CLOUD, SOURCE_LOCAL, Candidate, Resolution, resolve
+from core.capabilities.constants import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
+from features.desktop.capabilities.resolver import Candidate, Resolution, resolve
+from features.desktop.constants import SOURCE_BUILTIN, SOURCE_CLOUD, SOURCE_LOCAL
 import logging
 logger = logging.getLogger(__name__)
 from features.desktop.capabilities import skill_account

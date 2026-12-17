@@ -1,5 +1,6 @@
-import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../api';
+import { authFetch, getApiUrl } from '../../api';
 import { t } from '../../i18n';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 export async function desktopCapabilityRequest<T>(path: string, method = 'GET', signal?: AbortSignal): Promise<T> {
   const controller = new AbortController();

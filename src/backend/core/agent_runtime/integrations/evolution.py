@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional
 
@@ -43,7 +44,7 @@ def _runtime_evidence_agent(agent: Any) -> Any:
     return current
 
 
-def _assemble_episode_background(
+async def assemble_episode_after_turn(
     *,
     message_id: str,
     run_id: str,
@@ -52,23 +53,24 @@ def _assemble_episode_background(
     objective: str,
     agent: Any = None,
     memory_task: Any = None,
-    latency_ms: Optional[int] = None,
     memory_write_enabled: bool = False,
 ) -> None:
-    """Kick off Episode assembly after the stream closed.
+    """Assemble the finished turn's Episode and hand it to settlement.
 
-    Fire-and-forget by design: the user already has their answer, and evidence
-    assembly must never be able to delay or fail a turn. Every failure mode
-    here degrades to "no Episode for this run", which the console shows
-    honestly rather than papering over.
+    Runs in the post-turn background task: the user already has their answer,
+    and evidence assembly must never be able to delay or fail a turn. Every
+    failure mode here degrades to "no Episode for this run", which the console
+    shows honestly rather than papering over.
+
+    Only in-memory evidence is read on the event loop; every query and write
+    runs in a worker thread.
     """
     if not message_id:
         return
 
     try:
         from core.agent_runtime.integrations.memory import get_last_retrieval
-        from core.evolution.evidence.events import EV_MEMORY_RETRIEVED, TraceSink
-        from core.evolution.evidence.trace_assembler import assemble_episode
+        from core.db.threads import run_db
 
         evidence_agent = _runtime_evidence_agent(agent)
         bundle = (
@@ -80,81 +82,98 @@ def _assemble_episode_background(
             if evidence_agent is not None
             else None
         )
-
-        sink = TraceSink(run_id=run_id, message_id=message_id, chat_id=chat_id, user_id=user_id)
-        # The rendered memory block has already discarded ids, scores and ranks;
-        # this is the only place they still exist.
-        retrieval = get_last_retrieval(memory_task)
-        if retrieval is not None:
-            sink.append(
-                EV_MEMORY_RETRIEVED,
-                retrieval.to_event_payload(),
-                asset_kind="memory",
-            )
-
-        # Which skills were considered, chosen, and rejected — the rejects are
-        # the negative examples skill attribution is built on.
-        # Ordered tool calls, read back from the log this run already wrote.
-        # Without them an episode carries no tool sequence and the promotion
-        # chain has nothing to distil.
-        from core.evolution.evidence.trace_assembler import emit_tool_events
-
-        emit_tool_events(sink, message_id, chat_id)
-
         selection = (
             getattr(evidence_agent, "_jx_skill_selection", None)
             if evidence_agent is not None
             else None
         )
-        if selection is not None:
-            from core.evolution.evidence.events import EV_SKILL_SELECTED
+        # The rendered memory block has already discarded ids, scores and ranks;
+        # the retrieval task's recorded result is the only place they still exist.
+        retrieval = get_last_retrieval(memory_task)
+        # This coroutine outlives the turn: let go of the agent (history, toolkit,
+        # model) and the retrieval task before waiting on threads.
+        agent = evidence_agent = memory_task = None
 
-            sink.append(EV_SKILL_SELECTED, selection.to_event_payload(), asset_kind="skill")
-        sink.flush()
-
-        # Stamp the user's contribution choice onto the episode. Doing it at
-        # write time means the decision is fixed by what the user had agreed to
-        # *at that moment*, rather than being re-evaluated later against a
-        # setting they may since have changed.
-        from core.evolution.profiles.user_settings import resolve_for_user
-
-        privacy_class = resolve_for_user(user_id).get("privacy_class", "tenant")
-
-        episode_id = assemble_episode(
+        await run_db(
+            _record_episode,
             message_id=message_id,
             run_id=run_id,
             chat_id=chat_id,
             user_id=user_id,
             objective=objective,
             bundle=bundle,
-            latency_ms=latency_ms,
-            privacy_class=privacy_class,
+            retrieval_payload=retrieval.to_event_payload() if retrieval is not None else None,
+            selection_payload=selection.to_event_payload() if selection is not None else None,
+            memory_write_enabled=memory_write_enabled,
         )
 
-        # Hand the evidence side to the settlement runner. It settles once the
-        # memory write pipeline reports what it actually wrote — the only party
-        # that knows. Settling here instead would have to guess that number, and
-        # the guess it used to make (the *retrieval* count) described what the
-        # turn read, not what it learned.
-        from core.evolution.settlement.settlement_runner import register_turn
-
-        # Which skills the turn opened and which profile governed it stay on the
-        # episode, where the retirement engine reads them. They are not on the
-        # card: they describe the system doing its job, not learning anything.
-        register_turn(
-            message_id=message_id,
-            episode_id=episode_id or "",
-            expects_memory=memory_write_enabled,
-        )
-
-        # Consider running a cycle now that new evidence exists. The check is a
-        # single indexed count and almost always says no; when it says yes the
-        # cycle runs off-thread. The user already has their answer either way.
+        # Consider running a cycle now that new evidence exists. This user's own
+        # loop runs in every edition and dispatches itself to an executor; the
+        # fleet-wide check is one indexed count, run off the loop, and when it
+        # says yes that same worker thread runs the cycle.
         from core.evolution.cycle.trigger import schedule_if_due, schedule_personal
 
-        # This user's own loop runs in every edition; the fleet-wide one is
-        # enterprise-gated and no-ops elsewhere.
         schedule_personal(user_id)
-        schedule_if_due()
+        # The default executor, not run_db's request pool: when a cycle is due it
+        # runs in this thread for as long as it takes.
+        await asyncio.to_thread(schedule_if_due)
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug("[evolution] episode assembly skipped: %s", exc)
+
+
+def _record_episode(
+    *,
+    message_id: str,
+    run_id: str,
+    chat_id: str,
+    user_id: str,
+    objective: str,
+    bundle: Any,
+    retrieval_payload: Optional[Dict[str, Any]],
+    selection_payload: Optional[Dict[str, Any]],
+    memory_write_enabled: bool,
+) -> None:
+    from core.evolution.constants import EV_MEMORY_RETRIEVED, EV_SKILL_SELECTED, PRIVACY_TENANT
+    from core.evolution.evidence.events import TraceSink
+    from core.evolution.evidence.trace_assembler import assemble_episode, emit_tool_events
+    from core.evolution.profiles.user_settings import resolve_for_user
+    from core.evolution.settlement.settlement_runner import register_turn
+
+    sink = TraceSink(run_id=run_id, message_id=message_id, chat_id=chat_id, user_id=user_id)
+    if retrieval_payload is not None:
+        sink.append(EV_MEMORY_RETRIEVED, retrieval_payload, asset_kind="memory")
+    # Ordered tool calls, read back from the log this run already wrote.
+    # Without them an episode carries no tool sequence and the promotion chain
+    # has nothing to distil.
+    emit_tool_events(sink, message_id, chat_id)
+    # Which skills were considered, chosen, and rejected — the rejects are the
+    # negative examples skill attribution is built on.
+    if selection_payload is not None:
+        sink.append(EV_SKILL_SELECTED, selection_payload, asset_kind="skill")
+    sink.flush()
+
+    # Stamp the user's contribution choice onto the episode. Doing it at write
+    # time means the decision is fixed by what the user had agreed to *at that
+    # moment*, rather than being re-evaluated later against a setting they may
+    # since have changed.
+    privacy_class = resolve_for_user(user_id).get("privacy_class", PRIVACY_TENANT)
+    episode_id = assemble_episode(
+        message_id=message_id,
+        run_id=run_id,
+        chat_id=chat_id,
+        user_id=user_id,
+        objective=objective,
+        bundle=bundle,
+        privacy_class=privacy_class,
+    )
+
+    # Hand the evidence side to the settlement runner. It settles once the
+    # memory write pipeline reports what it actually wrote — the only party that
+    # knows. Which skills the turn opened and which profile governed it stay on
+    # the episode, where the retirement engine reads them; they are not on the
+    # card.
+    register_turn(
+        message_id=message_id,
+        episode_id=episode_id or "",
+        expects_memory=memory_write_enabled,
+    )

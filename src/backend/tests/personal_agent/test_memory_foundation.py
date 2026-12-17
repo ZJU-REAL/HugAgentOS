@@ -4,9 +4,13 @@ import pytest
 import personal_agent.workspace.files as _pa_files
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
-from personal_agent.memory import inject, layout, lint, page, search, seed, snapshots, state, store, versions
+from personal_agent.memory import inject, lint, page, search, seed, snapshots, state, store, versions
 from personal_agent.models import PersonalAgent
 from tests.test_personal_agent_routing import sessions  # noqa: F401
+from personal_agent.constants import (
+    MEMORY_INDEX_FILE, MEMORY_SCHEMA_FILE, PENDING_HEADING, WRITER_ANALYZER, WRITER_ONLINE, WRITER_ORGANIZER,
+    WRITER_USER,
+)
 
 
 def good_page(name="person-zhang-san", src="conv-x", extra=""):
@@ -56,17 +60,17 @@ def test_online_write_lints_versions_and_lists_new_page(agent, sessions):
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
         with pytest.raises(store.MemoryLintError):
-            store.write(db, row, "memory/person-zhang-san.md", good_page(src="conv-missing"), "", writer=layout.ONLINE, source_id=src)
-        saved = store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=layout.ONLINE, source_id=src)
+            store.write(db, row, "memory/person-zhang-san.md", good_page(src="conv-missing"), "", writer=WRITER_ONLINE, source_id=src)
+        saved = store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=WRITER_ONLINE, source_id=src)
         db.commit()
-        assert saved["version"].writer == layout.ONLINE
-        index = store.read(ident, layout.INDEX)
-        assert layout.PENDING_HEADING in index and "[[person-zhang-san]]" in index
-        assert {v.path for v in versions.listing(db, ident)} == {layout.INDEX, "memory/person-zhang-san.md"}
+        assert saved["version"].writer == WRITER_ONLINE
+        index = store.read(ident, MEMORY_INDEX_FILE)
+        assert PENDING_HEADING in index and "[[person-zhang-san]]" in index
+        assert {v.path for v in versions.listing(db, ident)} == {MEMORY_INDEX_FILE, "memory/person-zhang-san.md"}
         with pytest.raises(PermissionError):
-            store.write(db, row, layout.SCHEMA, "x", None, writer=layout.ONLINE, source_id=src)
+            store.write(db, row, MEMORY_SCHEMA_FILE, "x", None, writer=WRITER_ONLINE, source_id=src)
         with pytest.raises(PermissionError):
-            store.write(db, row, layout.INDEX, "x", None, writer=layout.ONLINE, source_id=src)
+            store.write(db, row, MEMORY_INDEX_FILE, "x", None, writer=WRITER_ONLINE, source_id=src)
 
 
 def test_lease_blocks_online_and_editor_writes(agent, sessions):
@@ -75,10 +79,10 @@ def test_lease_blocks_online_and_editor_writes(agent, sessions):
         row = db.get(PersonalAgent, ident)
         assert state.hold(row, "run-1")
         with pytest.raises(store.MemoryConflict):
-            store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=layout.ONLINE, source_id=src)
+            store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=WRITER_ONLINE, source_id=src)
         # Dreaming never writes USER.md or MEMORY.md: an owner's "记住" does not wait for it.
-        store.write(db, row, "MEMORY.md", "# MEMORY\n## 置顶\n- 周五下午不开会\n", None, writer=layout.ONLINE, source_id=src)
-        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), None, writer=layout.ANALYZER, source_id=src)
+        store.write(db, row, "MEMORY.md", "# MEMORY\n## 置顶\n- 周五下午不开会\n", None, writer=WRITER_ONLINE, source_id=src)
+        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), None, writer=WRITER_ANALYZER, source_id=src)
         state.release(row, "run-1")
         assert not state.busy(row)
 
@@ -87,9 +91,9 @@ def test_revert_one_change(agent, sessions):
     ident, src = agent
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
-        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=layout.ONLINE, source_id=src)
+        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=WRITER_ONLINE, source_id=src)
         changed = store.write(db, row, "memory/person-zhang-san.md", good_page(src=src, extra="- 爱喝茶 [src: " + src + " | as-of: 2026-10-03]\n"),
-                              None, writer=layout.USER_EDIT)
+                              None, writer=WRITER_USER)
         db.commit()
         store.revert(db, row, changed["version"].id)
         db.commit()
@@ -100,9 +104,9 @@ def test_snapshot_restore_and_search(agent, sessions):
     ident, src = agent
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
-        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=layout.ONLINE, source_id=src)
+        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src), "", writer=WRITER_ONLINE, source_id=src)
         snapshots.take(ident, "before")
-        store.write(db, row, "memory/project-q4-budget.md", good_page("project-q4-budget", src), "", writer=layout.ONLINE, source_id=src)
+        store.write(db, row, "memory/project-q4-budget.md", good_page("project-q4-budget", src), "", writer=WRITER_ONLINE, source_id=src)
         snapshots.restore(db, row, "before")
         db.commit()
     assert store.read(ident, "memory/project-q4-budget.md") is None
@@ -124,14 +128,14 @@ def test_a_model_write_may_not_duplicate_a_fact_line(agent, sessions):
     line = "- 爱喝茶 [src: " + src + " | as-of: 2026-10-03]\n"
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
-        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src, extra=line), "", writer=layout.ONLINE, source_id=src)
+        store.write(db, row, "memory/person-zhang-san.md", good_page(src=src, extra=line), "", writer=WRITER_ONLINE, source_id=src)
         with pytest.raises(store.MemoryLintError) as refused:
             store.write(db, row, "memory/person-zhang-san.md", good_page(src=src, extra=line + "## 其他\n" + line), None,
-                        writer=layout.ORGANIZER)
+                        writer=WRITER_ORGANIZER)
         assert refused.value.findings[0].rule == "duplicate-fact"
         # The owner's own edit is not judged.
         store.write(db, row, "memory/person-zhang-san.md", good_page(src=src, extra=line + "## 其他\n" + line), None,
-                    writer=layout.USER_EDIT)
+                    writer=WRITER_USER)
         db.commit()
     findings = lint.check_wiki(store.wiki(ident), seed.schema_text())
     assert "duplicate-fact" in {f.rule for f in findings if f.level == lint.WARN}

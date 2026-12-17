@@ -1,7 +1,8 @@
-import { isHybridDual, chatUploadTarget, uploadFile, authFetch, LOCAL_TARGET_HEADER } from '../api';
+import { isHybridDual, chatUploadTarget, uploadFile, authFetch } from '../api';
 import { t } from '../i18n';
 import type { UploadedAttachment } from './fileParser';
 import type { ImportedSpaceFile } from '../stores/composerStore';
+import { LOCAL_TARGET_HEADER } from '../constants/routes';
 
 export interface ChatAttachment extends UploadedAttachment {
   name: string;

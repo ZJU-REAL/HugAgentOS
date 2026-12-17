@@ -373,7 +373,7 @@ async def test_background_commands_past_the_limit_are_stopped_and_the_task_waits
     end_run(world, run_id)
     await world.executor.step(asg_id)
     with world.sessions() as db:
-        db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT - 1
+        db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT_S - 1
         db.commit()
     await world.executor.step(asg_id)
     task = get(world, PersonalWorkItem, task_id)
@@ -508,7 +508,7 @@ async def test_bash_runs_guarded_in_the_task_folder_with_redacted_credentials(wo
     assert secrets[0][0].startswith("pa_box_") and "HUGAGENT_API_KEY=pa_cli_" in secrets[0][1] and secrets[0][2] == "owner"
     await bash._func("sleep 30", yield_time_ms=60000)
     assert calls[1][1] == 5000  # A longer wait would keep new input from the Worker.
-    assert minted[0] == world.module.BACKGROUND_LIMIT + 60  # The credential outlives a background command.
+    assert minted[0] == world.module.BACKGROUND_LIMIT_S + 60  # The credential outlives a background command.
     assert "cd /workspace/work/" + task_id + "\nsleep 30; echo done" in script
     assert options["source_run_id"] == run_id and options["sandbox_session_id"] == "pa_box_1"
     assert "pa_cli_" not in result.content[0].text and "[task credential]" in result.content[0].text

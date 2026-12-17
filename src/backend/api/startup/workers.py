@@ -108,15 +108,21 @@ async def _startup_preload():
 
         await _run_sync("Skill metadata", _load_skill_metadata)
 
-        # 2.5 Sync built-in skills into the unified sandbox skills dir so the
-        #     single /workspace/skills bind mount exposes built-in + DB skills
-        #     at the same in-sandbox path. DB skills materialize into the same
-        #     dir on demand. Must run before sandboxes are created/used.
+        # 2.5 Server: publish every skill to object storage (built-ins after an
+        #     upgrade, and anything a crash left unpublished), in the background
+        #     and then periodically. Desktop: rebuild the capability store view.
         def _sync_builtin_skills() -> None:
-            from core.capabilities.skills.config import sync_builtin_skills_to_sandbox_dir
+            from core.capabilities.skills.store import hooks as skill_store_hooks
+            from core.capabilities.skills.store.publish import enabled as skill_store_enabled
 
-            n = sync_builtin_skills_to_sandbox_dir()
-            logger.info("[startup] Built-in skills synced to sandbox dir: %d", n)
+            if skill_store_enabled():
+                skill_store_hooks.start_reconciling()
+                logger.info("[startup] Skill store reconcile scheduled")
+            else:
+                from core.capabilities.skills.config import sync_builtin_skills_to_sandbox_dir
+
+                n = sync_builtin_skills_to_sandbox_dir()
+                logger.info("[startup] Built-in skills synced to sandbox dir: %d", n)
             # Pre-create the per-user skills root for the same reason as above:
             # script-runner bind-mounts it, and a dockerd-created one is root-owned.
             try:

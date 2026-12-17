@@ -9,10 +9,11 @@ import { bootAppAuth } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ChatItem,UpdateEntry } from '../types';
 import { preservedChatsOnRebuild } from '../utils/sessionRebuild';
-import { inflightMsgLoads,MSG_LOAD_MAX_RETRIES,msgLoadRetryCounts,reloadChatHistory,startHistoryPage } from './chatHistoryLoader';
+import { inflightMsgLoads, msgLoadRetryCounts, reloadChatHistory, startHistoryPage } from './chatHistoryLoader';
 import { isLocalSidebarChat,mergeLocalSessions,sessionToChatItem } from './chatSessionMapping';
 import { API_BASE } from '../utils/apiBase';
 import { subscribeChatStatusPoll } from './chatStatusPoll';
+import { MSG_LOAD_MAX_RETRIES } from '../constants/chat';
 
 export { ensureFullMessages,loadOlderMessages,reloadChatHistory } from './chatHistoryLoader';
 export { parseHistoryMessage } from './chatHistoryMessage';

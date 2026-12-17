@@ -19,12 +19,12 @@ from core.infra.responses import success_response
 from core.jobs.store import JobService
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from core.jobs.constants import LIVE
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/v1/jobs", tags=["Jobs"])
 
-_LIVE_STATUSES = ("pending", "running")
 
 
 def _view(svc: JobService, job: Job) -> dict:
@@ -65,7 +65,7 @@ def list_jobs(
     if chat_id:
         q = q.filter(Job.chat_id == chat_id)
     if live:
-        q = q.filter(Job.status.in_(_LIVE_STATUSES))
+        q = q.filter(Job.status.in_(LIVE))
     rows: List[Job] = q.order_by(Job.created_at.desc()).limit(limit).all()
     return success_response(data={"jobs": [_view(svc, r) for r in rows]})
 

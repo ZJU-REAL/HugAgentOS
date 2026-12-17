@@ -17,7 +17,7 @@ import core.runs.events.subscription as subscription
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.tasks as tasks
 import core.runs.watchdog as watchdog
 import fakeredis.aioredis
@@ -154,7 +154,7 @@ async def test_public_follow_after_recovery_resets_partial_stream_and_keeps_offs
     )
     decoded = [json.loads(fields["data"]) for _entry_id, fields in raw_entries]
     assert all("old partial" not in str(event) for event in decoded)
-    assert decoded[-1]["type"] == settings.TERMINAL_TYPE
+    assert decoded[-1]["type"] == run_constants.TERMINAL_TYPE
 
 
 @pytest.mark.asyncio
@@ -216,7 +216,7 @@ async def test_lease_heartbeat_fails_closed_when_renew_raises(monkeypatch):
             raise RuntimeError("database unavailable")
 
     monkeypatch.setattr(ownership, 'journal', lambda: ExplodingJournal())
-    monkeypatch.setattr(settings, "_RUN_LEASE_HEARTBEAT_SEC", 0.0)
+    monkeypatch.setattr(run_constants, "RUN_LEASE_HEARTBEAT_SEC", 0.0)
     lease_lost = asyncio.Event()
     worker = asyncio.create_task(asyncio.Event().wait())
     heartbeat = asyncio.create_task(
@@ -264,8 +264,8 @@ async def test_periodic_recovery_retries_a_lease_that_was_live_at_startup(
         registered.set()
 
     monkeypatch.setattr(runtime, 'register_run_task', register)
-    monkeypatch.setattr(settings, 'RUN_RECOVERY_INTERVAL_SEC', 0.01)
-    monkeypatch.setattr(settings, 'STALE_REAPER_INTERVAL_SEC', 60.0)
+    monkeypatch.setattr(run_constants, 'RUN_RECOVERY_INTERVAL_SEC', 0.01)
+    monkeypatch.setattr(run_constants, 'STALE_REAPER_INTERVAL_SEC', 60.0)
     loop_task = asyncio.create_task(_run_recovery.run_stale_reaper_loop())
     try:
         await asyncio.wait_for(registered.wait(), timeout=1)
@@ -303,7 +303,7 @@ async def test_reaper_terminal_cancels_worker_without_late_user_cancel_projectio
     await asyncio.wait_for(entered.wait(), timeout=1)
     worker = tasks.process_state().active_runs[run.run_id]
     hard_expired_at = datetime.now(timezone.utc) - timedelta(
-        seconds=settings._HARD_MAX_AGE_SEC + 60
+        seconds=run_constants.HARD_MAX_AGE_SEC + 60
     )
     with sessions() as db:
         db.query(ChatRun).filter(ChatRun.run_id == run.run_id).update(
@@ -315,7 +315,7 @@ async def test_reaper_terminal_cancels_worker_without_late_user_cancel_projectio
     await asyncio.wait_for(worker, timeout=1)
     entries = await redis.xrange(run_event_stream.redis_stream_key(run.run_id), min="-", max="+")
     events = [json.loads(fields["data"]) for _entry_id, fields in entries]
-    assert sum(event.get("type") == settings.TERMINAL_TYPE for event in events) == 1
+    assert sum(event.get("type") == run_constants.TERMINAL_TYPE for event in events) == 1
     assert not any(event.get("_cancelled") for event in events)
     assert any("长时间无响应" in str(event.get("error") or "") for event in events)
     with sessions() as db:

@@ -112,7 +112,7 @@ Resolution order:
 | `GET /v1/models/export`, `POST /v1/models/import` | Cross-environment model config migration; exports omit api_key and vendor credentials. Imports preserve existing credentials when omitted; new providers have an empty key and require separate credential setup |
 | `GET /v1/models/capabilities` | **Public endpoint**: exposes non-secret capabilities for the main and selectable models, including thinking levels, defaults, and context windows |
 
-Every model configuration write commits a database revision in the same transaction. Each worker checks that revision on its next lookup and reloads roles, providers, and failover candidates from one SQL snapshot. No TTL wait or restart is required. Model instances are isolated per event loop; running tasks retain their starting model.
+Every model configuration write commits a database revision in the same transaction. Each worker reads that revision at most once a second and, when it moved, reloads roles, providers, and failover candidates from one SQL snapshot. A change committed in the same process applies on the next lookup; one from another process within a second. No restart is required. Model instances are isolated per event loop; running tasks retain their starting model.
 
 ## Model factory (core/models/chat_models.py)
 

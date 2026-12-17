@@ -27,12 +27,10 @@ from features.sites.edition import resolve_site_scope, site_management_permissio
 from features.sites.management import SiteManagementMixin
 from core.files.storage import get_storage
 from sqlalchemy.orm import Session
+from features.sites.constants import MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES
 
 logger = logging.getLogger(__name__)
 
-# ── Quotas ───────────────────────────────────────────────────────
-MAX_SITE_TOTAL_BYTES = 30 * 1024 * 1024  # 30MB / site
-MAX_SITE_FILE_BYTES = 10 * 1024 * 1024  # 10MB / file
 MAX_SITES_PER_USER = 50
 KEEP_VERSIONS = (
     3  # number of historical versions kept after publishing a new one in local mode (incl. current)

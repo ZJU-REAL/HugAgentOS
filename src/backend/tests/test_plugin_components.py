@@ -393,7 +393,7 @@ def test_existing_builtin_installations_receive_default_presentation(db_session)
 def test_every_bundled_plugin_has_a_name_and_an_existing_icon():
     from pathlib import Path
 
-    from core.capabilities.plugins.packaging.definitions import BUILTIN_PLUGIN_MARKET_META
+    from core.capabilities.constants import BUILTIN_PLUGIN_MARKET_META
 
     public = Path(__file__).resolve().parents[2] / "frontend/public"
     for plugin_dir in plugin_sources.iter_plugin_dirs():

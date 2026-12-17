@@ -5,13 +5,6 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .primitives import (
-    _ID_RE,
-    _PROVIDER_RE,
-    _TOOL_RE,
-    BRIDGE_METHODS,
-    MAX_MODULE_GRANTS,
-    MODULE_SURFACES,
-    VIEW_KINDS,
     _actions,
     _child_spec,
     _clamp_int,
@@ -25,6 +18,7 @@ from .primitives import (
     _string_list,
     _text,
 )
+from features.workbench.constants import BRIDGE_METHODS, MAX_MODULE_GRANTS, MODULE_SURFACES, UI_ID_RE, UI_PROVIDER_RE, UI_TOOL_RE, VIEW_KINDS
 
 
 def _tool_meta(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
@@ -32,7 +26,7 @@ def _tool_meta(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         tool = _text(raw.get("tool"), max_len=128)
-        if not _TOOL_RE.match(tool or ""):
+        if not UI_TOOL_RE.match(tool or ""):
             dropper.drop("tool_meta", tool or "?", "tool 名称非法")
             continue
         item: Dict[str, Any] = {"tool": tool}
@@ -68,7 +62,7 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         tools = raw.get("tool")
-        tool_list = _string_list(tools if isinstance(tools, list) else [tools], pattern=_TOOL_RE)
+        tool_list = _string_list(tools if isinstance(tools, list) else [tools], pattern=UI_TOOL_RE)
         view = _text(raw.get("view"), max_len=32)
         label = ", ".join(tool_list) or "?"
         if not tool_list:
@@ -91,7 +85,7 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         primary = raw.get("primary_action")
         if isinstance(primary, dict):
             canvas_id = _text(primary.get("open_canvas"), max_len=64)
-            if _ID_RE.match(canvas_id or ""):
+            if UI_ID_RE.match(canvas_id or ""):
                 entry: Dict[str, Any] = {"open_canvas": canvas_id}
                 # 卡片文案由插件自己措辞：标题 / 副标题。
                 for key in ("label", "sublabel"):
@@ -109,7 +103,7 @@ def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
     for raw in _iter_entries(entries):
         view_id = _text(raw.get("id"), max_len=64)
         view = _text(raw.get("view"), max_len=32)
-        if not _ID_RE.match(view_id or ""):
+        if not UI_ID_RE.match(view_id or ""):
             dropper.drop("canvas_views", view_id or "?", "id 非法")
             continue
         if view not in VIEW_KINDS:
@@ -129,7 +123,7 @@ def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         icon = _text(raw.get("icon"), max_len=300)
         if icon:
             item["icon"] = icon
-        auto = _string_list(raw.get("auto_open_on_tools"), pattern=_TOOL_RE)
+        auto = _string_list(raw.get("auto_open_on_tools"), pattern=UI_TOOL_RE)
         if auto:
             item["auto_open_on_tools"] = auto
         raw_title_from = raw.get("title_from_input")
@@ -163,7 +157,7 @@ def _shortcuts(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         sid = _text(raw.get("id"), max_len=64)
-        if not _ID_RE.match(sid or ""):
+        if not UI_ID_RE.match(sid or ""):
             dropper.drop("shortcuts", sid or "?", "id 非法")
             continue
         label = _i18n_text(raw.get("label"))
@@ -204,11 +198,11 @@ def _data_sources(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         sid = _text(raw.get("id"), max_len=64)
         url = _text(raw.get("url"), max_len=800)
         provider = _text(raw.get("provider"), max_len=200)
-        if not _ID_RE.match(sid or ""):
+        if not UI_ID_RE.match(sid or ""):
             dropper.drop("data_sources", sid or "?", "id 非法")
             continue
         if provider:
-            if not _PROVIDER_RE.match(provider):
+            if not UI_PROVIDER_RE.match(provider):
                 dropper.drop("data_sources", sid, "provider 引用非法")
                 continue
             out.append(
@@ -275,7 +269,7 @@ def _modules(
     for raw in _iter_entries(entries):
         mid = _text(raw.get("id"), max_len=64)
         entry = _text(raw.get("entry"), max_len=300)
-        if not _ID_RE.match(mid or ""):
+        if not UI_ID_RE.match(mid or ""):
             dropper.drop("modules", mid or "?", "id 非法")
             continue
         normalized_entry = _safe_relpath(entry)
@@ -335,7 +329,7 @@ def _modules(
         module_unwrap = _string_list(raw.get("unwrap"), limit=8)
         if module_unwrap:
             item["unwrap"] = module_unwrap
-        for_tools = _string_list(raw.get("for_tools"), pattern=_TOOL_RE)
+        for_tools = _string_list(raw.get("for_tools"), pattern=UI_TOOL_RE)
         if for_tools:
             item["for_tools"] = for_tools
         height = raw.get("height")

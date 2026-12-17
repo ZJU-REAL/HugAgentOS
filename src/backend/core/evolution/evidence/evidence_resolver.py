@@ -20,7 +20,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
-from core.evolution.evidence.evidence_contract import LAYER_GRAPH, LAYER_PROCEDURE, CapabilityEvidencePackV2, EvidenceRef, role_for_predicate
+from core.evolution.evidence.evidence_contract import CapabilityEvidencePackV2, EvidenceRef, role_for_predicate
+from core.memory.constants import LAYER_GRAPH
+from core.evolution.constants import LAYER_PROCEDURE
 
 logger = logging.getLogger(__name__)
 

@@ -129,7 +129,7 @@ def test_zip_rejects_normalized_name_collision():
 
 
 def test_legacy_skill_paths_normalize_without_silent_overwrite():
-    from core.capabilities.skills.publication import decode_files
+    from core.capabilities.skills.store.files import decode_files
 
     assert decode_files("body", {"scripts\\run.py": "code"})["scripts/run.py"] == b"code"
     with pytest.raises(ValueError):
@@ -139,7 +139,7 @@ def test_legacy_skill_paths_normalize_without_silent_overwrite():
 
 
 def test_archive_and_legacy_db_reject_file_directory_conflicts():
-    from core.capabilities.skills.publication import decode_files
+    from core.capabilities.skills.store.files import decode_files
 
     with pytest.raises(ValueError):
         decode_files("body", {"scripts": "file", "scripts/run.py": "code"})

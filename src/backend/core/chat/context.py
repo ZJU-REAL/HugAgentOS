@@ -54,7 +54,7 @@ def resolve_db_user_id(
 def generate_smart_title(message: str) -> str:
     # 命令原文当标题等于没标题：历史列表里躺着一条叫「/init」的会话，看不出是哪个项目、
     # 干了什么。命令开头的会话按命令本身命名（与前端 seedChatTitle 一致）。
-    from core.chat.project_init import INIT_COMMANDS
+    from core.chat.constants import INIT_COMMANDS
 
     message = message.strip()
     if not message:
@@ -299,7 +299,8 @@ def collect_historical_attachments(
     try:
         from core.db.engine import SessionLocal
         from core.db.models import Artifact as ArtifactModel, ChatMessage
-        from core.files.artifacts.reader import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD, infer_source
+        from core.files.artifacts.reader import infer_source
+        from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
     except Exception:
         return []
 

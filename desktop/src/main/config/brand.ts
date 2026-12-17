@@ -8,7 +8,8 @@
 import type { Brand, ProvisionMode } from '../contracts/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
-import { isProvisionMode, PROVISION_MODES } from './provision-mode.ts';
+import { isProvisionMode } from './provision-mode.ts';
+import { PROVISION_MODES } from '../constants.ts';
 
 /** App identifier (names the data dirs). Brand builds override it through their config overlay. */
 export const DEFAULT_APP_IDENTIFIER = 'com.hugagent.desktop';

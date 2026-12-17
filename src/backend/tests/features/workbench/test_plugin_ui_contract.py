@@ -21,8 +21,9 @@ import pytest
 
 from core.infra.exceptions import BadRequestError
 from features.workbench.ui import data_proxy as proxy
-from features.workbench.ui.primitives import VIEW_KINDS
-from features.workbench.ui.contract import SUPPORTED_UI_VERSION, find_data_source, find_module, normalize_ui, public_contributions
+from features.workbench.constants import VIEW_KINDS
+from features.workbench.protocol import UI_VERSION
+from features.workbench.ui.contract import find_data_source, find_module, normalize_ui, public_contributions
 
 IKC_MANIFEST = (
     Path(__file__).resolve().parents[3]
@@ -42,7 +43,7 @@ def test_absent_block_is_not_an_error():
 
 
 def test_future_version_is_ignored_wholesale():
-    ui, dropped = normalize_ui({"version": SUPPORTED_UI_VERSION + 1, "contributes": {"tool_meta": []}})
+    ui, dropped = normalize_ui({"version": UI_VERSION + 1, "contributes": {"tool_meta": []}})
     assert ui is None
     assert any("契约版本" in d["reason"] for d in dropped)
 

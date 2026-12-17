@@ -1,7 +1,7 @@
 """Validate plugin icons and apply display metadata without marketplace storage."""
 from typing import Any, Dict
 from core.infra.exceptions import BadRequestError
-from core.capabilities.plugins.packaging import definitions as plugin_definitions
+from core.capabilities.constants import MAX_ICON_LEN, MAX_ICON_URL_LEN
 
 def validate_icon(icon: str) -> str:
     """Validate an icon value from the UI picker; returns the stripped value ('' = clear)."""
@@ -11,12 +11,12 @@ def validate_icon(icon: str) -> str:
     if icon.startswith("data:"):
         if not icon.startswith("data:image/"):
             raise BadRequestError(message="图标 data URI 必须是 image 类型")
-        if len(icon) > plugin_definitions.MAX_ICON_LEN:
+        if len(icon) > MAX_ICON_LEN:
             raise BadRequestError(message="图标过大（上传原图请控制在 80KB 以内）")
         return icon
     if not (icon.startswith("/") or icon.startswith("http://") or icon.startswith("https://")):
         raise BadRequestError(message="图标须从图标库选择或上传（不支持任意文本）")
-    if len(icon) > plugin_definitions.MAX_ICON_URL_LEN:
+    if len(icon) > MAX_ICON_URL_LEN:
         raise BadRequestError(message="图标地址过长")
     return icon
 

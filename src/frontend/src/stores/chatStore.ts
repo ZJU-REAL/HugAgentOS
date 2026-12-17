@@ -5,7 +5,7 @@ import { isHomePath, navigateTo, pathForChat, pathForProject, setChatPathResolve
 import { standaloneFromPath } from '../routing/standalone';
 import { isDraftChatId, isNewDraftChatId, setStreamingIdsProvider } from '../storage';
 import { usePluginStore } from './pluginStore';
-import { SITES_PLUGIN_SLUG, isAutomationEntry } from './chatSupport';
+import { isAutomationEntry } from './chatSupport';
 import type { ChatState } from './chatState';
 import { createChatInitialState } from './chatInitialState';
 import { createChatSelectionActions } from './chatSelectionActions';
@@ -13,6 +13,7 @@ import { createChatRunActions } from './chatRunActions';
 import { createChatLifecycleActions } from './chatLifecycleActions';
 import { createChatModeActions } from './chatModeActions';
 import { createChatProjectActions } from './chatProjectActions';
+import { SITES_PLUGIN_SLUG } from '../constants/chat';
 
 /** 这段对话只在浏览器里存在、服务端还没有：登记过是本地草稿、不在服务端会话列表里、
  *  本地也一条消息都没有。三条同时成立才算 —— 任何一条不成立都退回原来的行为（照常

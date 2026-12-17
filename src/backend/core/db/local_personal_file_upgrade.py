@@ -3,7 +3,7 @@ from pathlib import PurePosixPath
 
 import sqlalchemy as sa
 
-from core.db.personal_file_names import INDEX_NAMES
+from core.db.constants import PERSONAL_FILE_INDEX_NAMES
 
 JOURNAL = 'personal_filename_repairs'
 
@@ -12,9 +12,9 @@ def _create_indexes(connection, artifacts):
     existing = {row['name'] for row in sa.inspect(connection).get_indexes('artifacts')}
     scope = ''
     for name, columns, predicate in (
-        (INDEX_NAMES[0], ('user_id', 'user_folder_id', 'filename'),
+        (PERSONAL_FILE_INDEX_NAMES[0], ('user_id', 'user_folder_id', 'filename'),
          'user_folder_id IS NOT NULL AND deleted_at IS NULL'),
-        (INDEX_NAMES[1], ('user_id', 'filename'),
+        (PERSONAL_FILE_INDEX_NAMES[1], ('user_id', 'filename'),
          'user_folder_id IS NULL AND deleted_at IS NULL'),
     ):
         if name not in existing:

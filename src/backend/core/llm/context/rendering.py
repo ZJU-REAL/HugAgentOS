@@ -4,8 +4,8 @@ from core.llm.context import adapter
 from dataclasses import replace
 from typing import Any, Mapping, Sequence
 from agentscope.message import Msg, TextBlock
-from core.llm.context.ir_constants import CONTEXT_SEQUENCE_STRIDE, POLICY_HEAD_TAIL
 from core.llm.context.items import ContextItem, make_text_context_item
+from core.llm.constants import CONTEXT_SEQUENCE_STRIDE, POLICY_HEAD_TAIL
 
 def append_state_context_item(state: Any, item: ContextItem) -> Msg:
     """Render and append one explicitly-provenanced item to AgentScope state."""

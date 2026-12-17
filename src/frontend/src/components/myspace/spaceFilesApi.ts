@@ -1,6 +1,7 @@
-import { apiRequest, authFetch, getApiUrl, LOCAL_TARGET_HEADER, unwrapData } from '../../api';
+import { apiRequest, authFetch, getApiUrl, unwrapData } from '../../api';
 import { saveBlob } from '../../utils/download';
 import type { StorageUsage } from '../../types';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 export interface SpaceRoot {
   space_id: string;

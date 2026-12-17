@@ -6,8 +6,9 @@ import { t } from '../../i18n';
 import { copyToClipboard } from '../../utils/clipboard';
 import { AskCard, IconButton } from '../ui';
 import { LibraryDetail, useUnsavedGuard } from './library';
-import { OAUTH_CANCELLED, runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
+import { runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
 import { OAuthProgressCard } from './OAuthProgressCard';
+import { OAUTH_CANCELLED } from '../../constants/catalog';
 
 type AuthKind = 'none' | 'header' | 'oauth';
 

@@ -28,6 +28,7 @@ from core.llm.factory.tools.native import native_tools
 from core.llm.factory.tools.skill_registration import skill_registration
 from core.llm.factory.tools.tool_surface import tool_surface
 from core.llm.mcp import server_guidance
+from core.llm.constants import MCP_SERVER_GUIDANCE_SECTION_ID
 
 
 def _append_mcp_server_guidance(system_prompt, mcp_resources, tool_schemas, manifest_builder, log, elapsed):
@@ -41,7 +42,7 @@ def _append_mcp_server_guidance(system_prompt, mcp_resources, tool_schemas, mani
     if not section:
         return system_prompt
     manifest_builder.add_prompt_section(
-        server_guidance.SECTION_ID,
+        MCP_SERVER_GUIDANCE_SECTION_ID,
         section,
         origin="mcp:servers",
         trust="configured_service",
@@ -111,7 +112,9 @@ async def assemble_agent(request: AgentRequest):
     )
     if project_environment is not None:
         project_environment.restrict_sticky(sticky)
-        project_environment.restrict(request)
+        # The first restriction resolves the catalog defaults; later ones only
+        # filter lists and stay on the loop.
+        await asyncio.to_thread(project_environment.restrict, request)
     (
         _progressive,
         skill_bound_mcp_ids,

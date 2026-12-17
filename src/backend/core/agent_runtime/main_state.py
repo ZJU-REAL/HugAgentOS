@@ -23,6 +23,7 @@ class MainTurn:
     anchor_allocator: AnchorAllocator | None = None
     ctx_window: int = 0
     last_plan: dict[str, Any] | None = None
+    plan_wrapped_up: bool = False
     main_stream: AsyncIterator | None = None
     memory_enabled: bool = False
     memory_user_id: str = ""

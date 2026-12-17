@@ -3,7 +3,8 @@ from copy import deepcopy
 
 import pytest
 from features.workbench.migration import apply, inventory, rollback
-from features.workbench.migration_snapshot import RECEIPT, state
+from features.workbench.migration_snapshot import state
+from features.workbench.constants import RECEIPT
 from core.db.models import ContentBlock, UserShadow
 from tests.features.workbench.test_workbench_migration import http
 

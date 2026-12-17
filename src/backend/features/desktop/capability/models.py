@@ -34,7 +34,7 @@ def _upstream_model_path(provider: ModelProvider) -> Optional[str]:
     if provider_type != "chat":
         return _MODEL_PATHS.get(provider_type)
     from core.models.chat_models import wants_responses
-    from core.models.providers.protocol_probe import PROTOCOL_RESPONSES
+    from core.models.constants import PROTOCOL_RESPONSES
     from core.models.providers.registry import get_spec
 
     spec = get_spec(getattr(provider, "provider", None) or "openai_compatible")

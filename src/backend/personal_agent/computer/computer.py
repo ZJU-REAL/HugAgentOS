@@ -19,14 +19,14 @@ from opensandbox.models.execd import RunCommandOpts
 from core.db.threads import run_db
 from core.llm.factory.tools.definitions import function_tool
 from personal_agent.computer import steps as step_rules
-from personal_agent.computer.sandbox import DESKTOP_RUN, SANDBOX_PYTHON, get_personal_sandbox_provider
-from personal_agent.device_link.driver import COMMAND_SECONDS, KEYS
+from personal_agent.computer.sandbox import get_personal_sandbox_provider
 from personal_agent.tasks.approvals import authorize, fingerprint, receipt
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
+from personal_agent.constants import (
+    COMPUTER_LEASE_TTL_S, DESKTOP_RUN, DEVICE_COMMAND_SECONDS, DEVICE_KEYS, SANDBOX_PYTHON,
+)
 
-# One desktop, one user of it at a time: the agent and the owner share this lease.
-LEASE_TTL = 45
 # A batch can run longer than the lease; it is extended while the computer works.
 LEASE_RENEW_SECONDS = 15
 LOCK_WAIT_ATTEMPTS = 60
@@ -62,7 +62,7 @@ async def _cloud_run(state, uid, action):
     # The backend installs the trusted driver. Never execute model-supplied code as the desktop user.
     driver = await ensure_driver(provider, state["box"], uid, session=session)
     command = SANDBOX_PYTHON + " " + driver + " " + shlex.quote(json.dumps(action))
-    seconds = COMMAND_SECONDS.get(action.get("type"), 20)
+    seconds = DEVICE_COMMAND_SECONDS.get(action.get("type"), 20)
     try:
         execution = await session.sandbox.commands.run(command, opts=RunCommandOpts(**DESKTOP_RUN, timeout=timedelta(seconds=seconds)))
     except Exception:
@@ -140,7 +140,7 @@ def without_images(result):
 async def _renew(leases, key, token):
     while True:
         await asyncio.sleep(LEASE_RENEW_SECONDS)
-        if not await leases.hold(key, token, ttl=LEASE_TTL): return
+        if not await leases.hold(key, token, ttl=COMPUTER_LEASE_TTL_S): return
 
 
 async def _dispatch(ident, uid, state, target, command):
@@ -156,12 +156,12 @@ async def operate(ident, uid, target, command, *, identity=None):
     token, key = uuid.uuid4().hex, desktop_lease(state["agent_id"] if target == "cloud" else target)
     leases = _state()
     # Parallel calls from the same task, or a short user operation, release the lock quickly.
-    held = await leases.hold(key, token, ttl=LEASE_TTL)
+    held = await leases.hold(key, token, ttl=COMPUTER_LEASE_TTL_S)
     for _ in range(LOCK_WAIT_ATTEMPTS):
         if held: break
         await asyncio.sleep(LOCK_POLL_SECONDS)
         await run_db(owned_task, ident, uid)
-        held = await leases.hold(key, token, ttl=LEASE_TTL)
+        held = await leases.hold(key, token, ttl=COMPUTER_LEASE_TTL_S)
     if not held:
         await run_db(computer_wait.mark, ident, uid, key)
         await leases.put(computer_wait.flag(ident), key, ttl=WAIT_FLAG_TTL)
@@ -320,7 +320,7 @@ def register_computer_tools(toolkit, ident, uid):
             return response(result)
         return await _with_image(ident, uid, scope, result, after)
 
-    pa_computer_act.__doc__ = pa_computer_act.__doc__.replace("{keys}", ", ".join(sorted(KEYS)))
+    pa_computer_act.__doc__ = pa_computer_act.__doc__.replace("{keys}", ", ".join(sorted(DEVICE_KEYS)))
 
     async def pa_device_list():
         """List only this owner's paired computers and their online state. Your own cloud computer is never listed: use target "cloud"."""

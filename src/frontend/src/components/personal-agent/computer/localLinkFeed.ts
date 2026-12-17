@@ -1,5 +1,6 @@
-import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../../api';
+import { authFetch, getApiUrl } from '../../../api';
 import { parseSSE } from '../../../utils/sse';
+import { LOCAL_TARGET_HEADER } from '../../../constants/routes';
 
 type LinkSignal = { type: 'ready' } | { type: 'changed' };
 

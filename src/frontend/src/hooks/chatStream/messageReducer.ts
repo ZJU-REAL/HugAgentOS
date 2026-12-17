@@ -2,7 +2,7 @@ import { t } from '../../i18n';
 import { panelFromPath } from '../../routing/navigation';
 import { useCanvasStore,useChatStore } from '../../stores';
 import type { ChatMessage } from '../../types';
-import { stripMcpToolPrefix } from '../../utils/constants';
+import { stripMcpToolPrefix } from '../../utils/toolNames';
 import { normalizeArtifactOutput } from '../../utils/fileParser';
 import {
 appendStreamTextSegment,
@@ -25,32 +25,6 @@ export function ensureOntologyGovernance(s: ChatStreamState, eventObj?: Record<s
         s.ontologyGovernance = { ...s.ontologyGovernance, governance_run_id: eventObj.governance_run_id };
     }
     return s.ontologyGovernance;
-}
-export function reclassifyImplicitThinking(s: ChatStreamState): boolean {
-    if (s.sawThinkCloseTag || s.implicitThinkSegIdxs.size === 0)
-        return false;
-    for (const i of s.implicitThinkSegIdxs) {
-        const seg = s.segments[i];
-        if (seg?.type === 'thinking' && seg.content) {
-            s.segments[i] = { type: 'text', content: seg.content };
-        }
-    }
-    s.implicitThinkSegIdxs.clear();
-    // full 与 thinking 按重归类后的段重建（与 appendTextSeg 的顺序累加语义一致）
-    s.full = s.segments.filter((s) => s.type === 'text').map((s) => s.content || '').join('');
-    s.thinking.length = 0;
-    for (const segment of s.segments) {
-        if (segment.type === 'thinking' && segment.content)
-            s.thinking.push({ content: segment.content, timestamp: Date.now() });
-    }
-    return true;
-}
-function getPartialTagLen(_s: ChatStreamState, text: string, tag: string): number {
-    for (let len = Math.min(tag.length - 1, text.length); len >= 1; len--) {
-        if (tag.startsWith(text.slice(text.length - len)))
-            return len;
-    }
-    return 0;
 }
 export function ensureOntologyRevision(s: ChatStreamState, source?: string) {
     const governance = ensureOntologyGovernance(s);
@@ -112,7 +86,8 @@ export function appendThinkContent(s: ChatStreamState, content: string, isDelta:
         s.thinking.push({ content, timestamp: Date.now() });
     }
 }
-export function appendLateStructuredThinkContent(s: ChatStreamState, content: string) {
+/** Thinking delta that arrives after answer text: merge it into the preceding thinking block. */
+export function appendLateThinkContent(s: ChatStreamState, content: string) {
     if (!appendThinkingContentBeforeTrailingText(s.segments, content)) {
         appendThinkContent(s, content, true);
         return;
@@ -143,69 +118,6 @@ export function replaceAnswerText(s: ChatStreamState, text: string) {
     }
     if (text)
         s.segments.push({ type: 'text', content: text });
-}
-export function processTextChunk(s: ChatStreamState, chunk: string) {
-    s.parseBuffer += chunk;
-    while (s.parseBuffer.length > 0) {
-        if (s.thinkingPhaseActive) {
-            const openIdx = s.parseBuffer.indexOf('<think>');
-            const closeIdx = s.parseBuffer.indexOf('</think>');
-            // A redundant open tag while already in the thinking phase: drop the tag itself; text before it is still thinking.
-            if (openIdx >= 0 && (closeIdx === -1 || openIdx < closeIdx)) {
-                if (openIdx > 0)
-                    appendThinkContent(s, s.parseBuffer.slice(0, openIdx), true);
-                s.parseBuffer = s.parseBuffer.slice(openIdx + 7);
-                continue;
-            }
-            if (closeIdx === -1) {
-                const partialLen = getPartialTagLen(s, s.parseBuffer, '</think>');
-                const safeLen = s.parseBuffer.length - partialLen;
-                if (safeLen > 0) {
-                    appendThinkContent(s, s.parseBuffer.slice(0, safeLen), true);
-                    // 该思考内容是"假定"出来的（本轮还没见到任何 think 标签）——记录段索引
-                    if (!s.sawThinkCloseTag)
-                        s.implicitThinkSegIdxs.add(s.segments.length - 1);
-                    s.parseBuffer = s.parseBuffer.slice(safeLen);
-                }
-                break;
-            }
-            if (closeIdx > 0)
-                appendThinkContent(s, s.parseBuffer.slice(0, closeIdx), true);
-            s.parseBuffer = s.parseBuffer.slice(closeIdx + 8);
-            s.thinkingPhaseActive = false;
-            // 出现真实 </think>：假定成立，此前的隐式思考段确属思考
-            s.sawThinkCloseTag = true;
-            s.implicitThinkSegIdxs.clear();
-        }
-        else {
-            const openIdx = s.parseBuffer.indexOf('<think>');
-            const closeIdx = s.parseBuffer.indexOf('</think>');
-            // Orphan close tag (no paired <think>): the model omitted the open tag (common after
-            // tool calls, in fast mode, or after a structured reasoning event pinned the phase to
-            // body). Everything before the close tag is reasoning, not body text.
-            if (closeIdx >= 0 && (openIdx === -1 || closeIdx < openIdx)) {
-                if (closeIdx > 0)
-                    appendThinkContent(s, s.parseBuffer.slice(0, closeIdx), true);
-                s.parseBuffer = s.parseBuffer.slice(closeIdx + 8);
-                s.sawThinkCloseTag = true;
-                s.implicitThinkSegIdxs.clear();
-                continue;
-            }
-            if (openIdx === -1) {
-                const partialLen = Math.max(getPartialTagLen(s, s.parseBuffer, '<think>'), getPartialTagLen(s, s.parseBuffer, '</think>'));
-                const safeLen = s.parseBuffer.length - partialLen;
-                if (safeLen > 0) {
-                    appendTextSeg(s, s.parseBuffer.slice(0, safeLen));
-                    s.parseBuffer = s.parseBuffer.slice(safeLen);
-                }
-                break;
-            }
-            if (openIdx > 0)
-                appendTextSeg(s, s.parseBuffer.slice(0, openIdx));
-            s.parseBuffer = s.parseBuffer.slice(openIdx + 7);
-            s.thinkingPhaseActive = true;
-        }
-    }
 }
 export function getEventToolId(s: ChatStreamState, obj: Record<string, unknown>) { return s.normalizeToolId(obj.id) || s.normalizeToolId(obj.tool_call_id) || s.normalizeToolId(obj.call_id) || s.normalizeToolId(obj.tool_id); }
 export function getEventToolRawName(_s: ChatStreamState, obj: Record<string, unknown>) {
@@ -340,25 +252,4 @@ export function claimPersistedBubble(s: ChatStreamState) {
             return prev;
         return { ...prev, chats: { ...prev.chats, [s.chatId]: { ...c, messages: msgs } } };
     });
-}
-/** The model selected a separate reasoning channel, including an empty marker. */
-export function activateStructuredReasoning(s: ChatStreamState) {
-  s.structuredReasoning = true;
-  if (s.parseBuffer) {
-    appendTextSeg(s, s.parseBuffer);
-    s.parseBuffer = '';
-  }
-  s.thinkingPhaseActive = false;
-  reclassifyImplicitThinking(s);
-}
-
-/** A committed tool or plan boundary starts the next inline reasoning phase. */
-export function rearmInlineReasoning(s: ChatStreamState) {
-    if (!s.enableThinking || s.structuredReasoning) return;
-    if (s.parseBuffer) {
-        if (s.thinkingPhaseActive) appendThinkContent(s, s.parseBuffer, true);
-        else appendTextSeg(s, s.parseBuffer);
-        s.parseBuffer = '';
-    }
-    s.thinkingPhaseActive = true;
 }

@@ -17,6 +17,7 @@ from personal_agent.models import PersonalDevice, PersonalSessionOperation as Op
 from personal_agent.sessions import session_cloud, session_manager, session_queue, session_tool
 from personal_agent.tasks import approvals
 from tests.db_support import memory_engine, session_factory, share_factory
+from personal_agent.constants import RECONCILED, SESSION_RECEIPT_GRACE_S
 
 OLD_UNKNOWN = {"outcome_unknown": True, "error": "local_failure; check the result before retry"}
 
@@ -87,8 +88,10 @@ async def tool_call(make, device, receipts, operation, args, task_id=None, take=
 
 
 def short_deadline(monkeypatch):
-    monkeypatch.setattr(session_queue, "DEADLINE_SECONDS", 0.6)
-    monkeypatch.setattr(session_queue, "RECEIPT_GRACE", 0.2)
+    monkeypatch.setattr(session_queue, "SESSION_DEADLINE_S", 0.6)
+    monkeypatch.setattr(session_tool, "SESSION_DEADLINE_S", 0.6)
+    monkeypatch.setattr(session_queue, "SESSION_RECEIPT_GRACE_S", 0.2)
+    monkeypatch.setattr(session_manager, "SESSION_RECEIPT_GRACE_S", 0.2)
 
 
 # ── what one finished operation reads as ─────────────────────────────────────────────
@@ -126,7 +129,7 @@ def test_an_old_desktops_failed_read_is_retryable_not_unknown():
     ("revoked", "chat.send", False, "not_executed", "did not run"),
     ("revoked", "chat.send", True, "outcome_unknown", "may have taken effect"),
     ("revoked", "chat.list", True, "not_executed", "did not run"),
-    (session_queue.RECONCILED, "chat.send", True, "not_executed", "did not take effect"),
+    (RECONCILED, "chat.send", True, "not_executed", "did not take effect"),
 ])
 def test_queue_endings_say_what_happened(state, operation, claimed, status, words):
     report = session_tool.report(job(state, operation, claimed=claimed))
@@ -285,7 +288,7 @@ def test_a_receipt_just_past_the_deadline_still_lands(factory, monkeypatch):
         job = session_queue.submit(db, "owner", "device:" + device["id"], "chat.create", {"title": "A"}, "k")
         session_queue.poll(db, device["id"], device["token"])
         row = db.get(Operation, job["id"])
-        late = row.deadline + session_queue.RECEIPT_GRACE / 2
+        late = row.deadline + SESSION_RECEIPT_GRACE_S / 2
         monkeypatch.setattr(session_queue.time, "time", lambda: late)
         assert session_queue.check(db, device["id"], device["token"], job["id"]) == {"permitted": True}
         assert session_queue.view(db, "owner", job["id"])["status"] == "sent"
@@ -293,7 +296,7 @@ def test_a_receipt_just_past_the_deadline_still_lands(factory, monkeypatch):
         monkeypatch.setattr(session_queue.time, "time", real_time)
         job2 = session_queue.submit(db, "owner", "device:" + device["id"], "chat.create", {"title": "B"}, "k2")
         session_queue.poll(db, device["id"], device["token"])
-        too_late = db.get(Operation, job2["id"]).deadline + session_queue.RECEIPT_GRACE + 1
+        too_late = db.get(Operation, job2["id"]).deadline + SESSION_RECEIPT_GRACE_S + 1
         monkeypatch.setattr(session_queue.time, "time", lambda: too_late)
         with pytest.raises(ValueError):
             session_queue.acknowledge(db, device["id"], device["token"], job2["id"], {"chat_id": "c"})

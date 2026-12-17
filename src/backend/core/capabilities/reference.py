@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
 
-from core.capabilities.identity_rules import KINDS, safe_segment
+from core.capabilities.identity_rules import safe_segment
+from core.capabilities.constants import KINDS
 
 LOCAL_ISSUER = "local"
 LOCAL_NAMESPACE = "device"

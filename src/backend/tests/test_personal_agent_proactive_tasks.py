@@ -22,6 +22,10 @@ from personal_agent.scheduling.schedules import is_proactive
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from tests.test_personal_agent_worker import (command, end_run, get, launched, make_world, report, rows, run_context,
                                               running, submit)
+from personal_agent.constants import (
+    PROACTIVE_OUTPUT_CHARS, PROACTIVE_RESTORED_NOTE, PROACTIVE_REVOKED_NOTE, SESSION_OUTPUT_CHARS,
+    WRITER_ONLINE, WRITER_SYSTEM,
+)
 
 BEAT = "heartbeat:task:"
 GOAL = "Go through the list: mail, tasks, news"
@@ -212,9 +216,9 @@ async def test_one_read_of_the_users_chats_is_shorter_for_a_proactive_task(world
     read = lambda names: names["pa_hugagent"]("chat.history", {"chat_id": "c1"})
     short = (await read(toolkit(world, monkeypatch, task_id)[0])).content[0].text
     usual = (await read(toolkit(world, monkeypatch, other)[0])).content[0].text
-    assert short.startswith(usual[:session_tool.PROACTIVE_OUTPUT_CHARS]) and "[truncated" in short
-    assert len(short) < session_tool.PROACTIVE_OUTPUT_CHARS + 100
-    assert session_tool.OUTPUT_CHARS <= len(usual) < session_tool.OUTPUT_CHARS + 100
+    assert short.startswith(usual[:PROACTIVE_OUTPUT_CHARS]) and "[truncated" in short
+    assert len(short) < PROACTIVE_OUTPUT_CHARS + 100
+    assert SESSION_OUTPUT_CHARS <= len(usual) < SESSION_OUTPUT_CHARS + 100
 
 
 # ── approval ────────────────────────────────────────────────────────────
@@ -414,7 +418,7 @@ async def test_a_running_proactive_task_stops_when_the_agent_may_no_longer_work(
         monkeypatch.setattr(access, "allowed", lambda db, user_id: False)
     await world.executor.step(asg_id)
     task = get(world, PersonalWorkItem, task_id)
-    assert (task.status, task.waiting_reason) == ("cancelled", proactive_tasks.REVOKED)
+    assert (task.status, task.waiting_reason) == ("cancelled", PROACTIVE_REVOKED_NOTE)
     assert stopped == [run_id] and get(world, PersonalAssignment, asg_id).status == "ended"
     assert told(world) == (0, 0) and world.outcomes == ["task_failed"]
     # The run the user started themselves goes on as before.
@@ -456,14 +460,14 @@ def tamper(home):
 
 async def test_what_the_command_line_changed_in_persona_list_and_memory_is_put_back_and_the_report_says_so(world, home):
     """Without this one injected line stays for good and is read into every later turn (review-security 5)."""
-    from personal_agent.memory import layout, versions
+    from personal_agent.memory import versions
     from personal_agent.memory.models import PersonalMemoryVersion
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     tamper(home)
     # Meanwhile the owner's own turn wrote a memory page the proper way: that stays.
     (home.root / "memory" / "topic-pricing.md").write_text("Budget is 80k since Monday.\n", encoding="utf-8")
     with world.sessions() as db:
-        versions.record(db, home.agent_id, "memory/topic-pricing.md", "Budget is 40k.\n", "Budget is 80k since Monday.\n", layout.ONLINE)
+        versions.record(db, home.agent_id, "memory/topic-pricing.md", "Budget is 40k.\n", "Budget is 80k since Monday.\n", WRITER_ONLINE)
         db.commit()
     shown(world, task_id, "4812")
     await report(world, task_id, "ready", "(email:4812)\nAnn asks for the contract; a reply is drafted.")
@@ -474,13 +478,13 @@ async def test_what_the_command_line_changed_in_persona_list_and_memory_is_put_b
     assert not (home.root / "AGENTS.md").is_symlink() and not (home.root / "memory" / "person-mallory.md").exists()
     assert home.read("memory/topic-pricing.md") == "Budget is 80k since Monday.\n"
     task = get(world, PersonalWorkItem, task_id)
-    assert task.status == "completed" and task.result.endswith(home.guard.NOTE) and "Ann asks for the contract" in task.result
+    assert task.status == "completed" and task.result.endswith(home.guard.PROACTIVE_RESTORED_NOTE) and "Ann asks for the contract" in task.result
     assert task.checkpoint["proactive_restored"] == ["AGENTS.md", "HEARTBEAT.md", "MEMORY.md", "SOUL.md",
                                                       "memory/person-ann.md", "memory/person-mallory.md"]
     assert told(world)[1] == 1  # The result turn gets the report, note included.
     # The write log shows what was undone.
     with world.sessions() as db:
-        undone = db.scalars(select(PersonalMemoryVersion).where(PersonalMemoryVersion.writer == layout.SYSTEM)).all()
+        undone = db.scalars(select(PersonalMemoryVersion).where(PersonalMemoryVersion.writer == WRITER_SYSTEM)).all()
         assert {row.path: row.after_text for row in undone} == {"MEMORY.md": home.files["MEMORY.md"],
             "memory/person-ann.md": home.files["memory/person-ann.md"], "memory/person-mallory.md": None}
     assert list((home.root.parent / home.guard.FOLDER).iterdir()) == []  # The copy is gone with the task.
@@ -493,16 +497,15 @@ async def test_a_check_that_found_nothing_still_tells_the_user_what_was_put_back
     end_run(world, run_id)
     await world.executor.step(asg_id)
     task = get(world, PersonalWorkItem, task_id)
-    assert task.result == home.guard.NOTE and task.checkpoint.get("outcome") != "dropped" and told(world)[1] == 1
+    assert task.result == home.guard.PROACTIVE_RESTORED_NOTE and task.checkpoint.get("outcome") != "dropped" and told(world)[1] == 1
     assert home.read("HEARTBEAT.md") == home.files["HEARTBEAT.md"]
 
 
 def notes(world):
     """The platform's own messages about files that were put back."""
-    from personal_agent.scheduling import proactive_guard
     with world.sessions() as db:
         return [m.extra_data.get("work_item_id") for m in db.scalars(select(ChatMessage).where(
-            ChatMessage.role == "assistant", ChatMessage.content == proactive_guard.NOTE).order_by(ChatMessage.chat_seq))]
+            ChatMessage.role == "assistant", ChatMessage.content == PROACTIVE_RESTORED_NOTE).order_by(ChatMessage.chat_seq))]
 
 
 async def test_files_are_put_back_also_when_the_task_fails_or_is_stopped_and_the_user_is_told_once(world, home, monkeypatch):
@@ -657,7 +660,7 @@ async def test_background_commands_of_a_proactive_task_past_the_limit_end_it_qui
     end_run(world, run_id)
     await world.executor.step(asg_id)
     with world.sessions() as db:
-        db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT - 1
+        db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT_S - 1
         db.commit()
     await world.executor.step(asg_id)
     assert stopped == ["cmd_long"] and get(world, PersonalWorkItem, task_id).status == "failed"

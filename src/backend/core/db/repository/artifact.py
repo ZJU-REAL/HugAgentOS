@@ -4,7 +4,8 @@ from core.infra.time import utc_now
 from typing import Any, Dict, List, Optional
 
 from core.db.models import Artifact, ChatSession
-from core.db.paging import DEFAULT_PAGE_SIZE, apply_page
+from core.db.paging import apply_page
+from core.db.constants import DEFAULT_PAGE_SIZE
 from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import Session, defer
 

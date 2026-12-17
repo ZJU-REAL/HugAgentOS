@@ -2,7 +2,6 @@
 from core.llm import prompt_files as prompt_files_module
 from core.llm import prompt_kinds as prompt_kinds_module
 from core.llm import prompt_rendering as prompt_rendering_module
-import personal_agent.workspace.constants as _pa_constants
 import personal_agent.workspace.files as _pa_files
 import personal_agent.workspace.prompting as _pa_prompting
 import os
@@ -10,6 +9,7 @@ import os
 import pytest
 
 from personal_agent.workspace import persona
+from personal_agent.constants import PROMPT_KIND, TEMPLATE_PARTS, USER_FILE_MAX_CHARS
 
 IDENT = "pa_test"
 
@@ -88,7 +88,7 @@ def test_prompt_puts_platform_rules_first_and_files_in_order(workspace):
     assert "## Available skills\n- `s1`: /workspace/skills/s1/SKILL.md — First skill" in text
     assert "[MISSING] Expected at /workspace/IDENTITY.md" in text
     user = next(i for i in items if i.get("path") == "/workspace/USER.md")
-    assert user["truncated"] and len(user["content"]) < _pa_constants.USER_MAX_CHARS + 100
+    assert user["truncated"] and len(user["content"]) < USER_FILE_MAX_CHARS + 100
 
 
 def test_prompt_reports_missing_volume(monkeypatch):
@@ -110,7 +110,7 @@ def test_prompts_come_from_the_version_pool(workspace, monkeypatch):
     from core.llm import prompt_versions as pvs
     from tests.personal_agent_capability_files import skill
     edited = {"platform_rules": "# Rules\nTask {task_id}.", "template_soul": "# SOUL.md - edited"}
-    monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt_part', lambda kind, part_id, db=None: edited.get(part_id) if kind == _pa_constants.PROMPT_KIND else None)
+    monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt_part', lambda kind, part_id, db=None: edited.get(part_id) if kind == PROMPT_KIND else None)
     skill(workspace, "skills/a", "A")
     skill(workspace, "skills/b", "B")
     text = _pa_prompting.render(_pa_prompting.sections(IDENT, task_id="t9", seed_missing=False))
@@ -125,12 +125,12 @@ def test_prompts_come_from_the_version_pool(workspace, monkeypatch):
 
 def test_prompt_kind_ships_every_part():
     from core.llm import prompt_versions as pvs
-    prompt_kinds_module.register_kind(_pa_constants.PROMPT_KIND, _pa_prompting.prompt_spec())
+    prompt_kinds_module.register_kind(PROMPT_KIND, _pa_prompting.prompt_spec())
     try:
-        parts = {p["part_id"] for p in prompt_files_module.read_fs_parts(_pa_constants.PROMPT_KIND)}
+        parts = {p["part_id"] for p in prompt_files_module.read_fs_parts(PROMPT_KIND)}
     finally:
-        prompt_kinds_module.KIND_SPECS.pop(_pa_constants.PROMPT_KIND)
-    assert {"platform_rules", "platform_workspace_files", *_pa_constants.TEMPLATE_PARTS.values()} <= parts
+        prompt_kinds_module.KIND_SPECS.pop(PROMPT_KIND)
+    assert {"platform_rules", "platform_workspace_files", *TEMPLATE_PARTS.values()} <= parts
 
 
 def test_first_run_is_pending_until_the_profile_changes(workspace):

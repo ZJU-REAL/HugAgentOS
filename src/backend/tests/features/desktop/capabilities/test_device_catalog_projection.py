@@ -13,7 +13,7 @@ import json
 
 import pytest
 from features.desktop.capabilities import device_catalog, registry
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
+from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.bridge import client as bridge
 

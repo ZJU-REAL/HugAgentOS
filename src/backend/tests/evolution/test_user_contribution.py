@@ -8,7 +8,8 @@ would be a promise the code could not keep.
 from core.evolution.cycle import episode_views as episode_views_module
 from core.evolution.profiles import personal_review as personal_review_module
 from core.evolution.profiles import user_settings as user_settings_module
-from core.evolution.profiles import user_settings_constants as user_settings_state_module
+from core.evolution.profiles.user_settings import SETTING_KEY
+from core.evolution.constants import PRIVACY_PRIVATE, PRIVACY_TENANT
 
 import pytest
 from sqlalchemy import create_engine
@@ -62,19 +63,19 @@ def test_participation_defaults_to_off_until_evolution_is_enabled():
 
 
 def test_legacy_contribution_key_no_longer_overrides_the_switch():
-    metadata = {user_settings_state_module.SETTING_KEY: True}  # stale value from the two-switch era
+    metadata = {SETTING_KEY: True}  # stale value from the two-switch era
     assert user_settings_module.is_contribution_enabled(metadata) is False
 
 
 def test_opting_out_marks_episodes_private():
-    assert user_settings_module.privacy_class_for({"evolution_prefs": {"enabled": False}}) == user_settings_state_module.PRIVACY_PRIVATE
-    assert user_settings_module.privacy_class_for({"evolution_prefs": {"enabled": True}}) == user_settings_state_module.PRIVACY_TENANT
+    assert user_settings_module.privacy_class_for({"evolution_prefs": {"enabled": False}}) == PRIVACY_PRIVATE
+    assert user_settings_module.privacy_class_for({"evolution_prefs": {"enabled": True}}) == PRIVACY_TENANT
 
 
 def test_missing_user_resolves_to_the_default_rather_than_failing():
     resolved = user_settings_module.resolve_for_user("")
-    assert resolved[user_settings_state_module.SETTING_KEY] is False
-    assert resolved["privacy_class"] == user_settings_state_module.PRIVACY_PRIVATE
+    assert resolved[SETTING_KEY] is False
+    assert resolved["privacy_class"] == PRIVACY_PRIVATE
 
 
 # ── Enforcement: the part that makes the promise real ────────────────────────
@@ -96,8 +97,8 @@ def test_private_episodes_are_excluded_from_pattern_mining(monkeypatch, db):
     """An opted-out user's traces must not feed cross-user learning."""
     from core.evolution.cycle import loop as L
 
-    _episode(db, episode_id="pub-1", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
-    _episode(db, episode_id="priv-1", user="u2", privacy=user_settings_state_module.PRIVACY_PRIVATE)
+    _episode(db, episode_id="pub-1", user="u1", privacy=PRIVACY_TENANT)
+    _episode(db, episode_id="priv-1", user="u2", privacy=PRIVACY_PRIVATE)
     db.commit()
 
     factory = sessionmaker(bind=db.get_bind())
@@ -111,7 +112,7 @@ def test_private_episodes_are_excluded_from_pattern_mining(monkeypatch, db):
 
 def test_opted_out_episodes_are_still_recorded_for_their_owner(db):
     """Opting out is not deletion — the user keeps their own card and history."""
-    _episode(db, episode_id="priv-1", user="u2", privacy=user_settings_state_module.PRIVACY_PRIVATE)
+    _episode(db, episode_id="priv-1", user="u2", privacy=PRIVACY_PRIVATE)
     db.commit()
     assert db.query(EvolutionEpisode).filter_by(episode_id="priv-1").first() is not None
 
@@ -119,12 +120,12 @@ def test_opted_out_episodes_are_still_recorded_for_their_owner(db):
 def test_turning_it_off_does_not_retroactively_withdraw_evidence(db, monkeypatch):
     """Silently rewriting history other candidates were derived from would make
     those candidates unexplainable."""
-    _episode(db, episode_id="old-1", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
+    _episode(db, episode_id="old-1", user="u1", privacy=PRIVACY_TENANT)
     db.commit()
 
     # Simulate the user switching off afterwards.
     row = db.query(EvolutionEpisode).filter_by(episode_id="old-1").first()
-    assert row.privacy_class == user_settings_state_module.PRIVACY_TENANT  # unchanged by the toggle
+    assert row.privacy_class == PRIVACY_TENANT  # unchanged by the toggle
 
 
 # ── Contribution summary ─────────────────────────────────────────────────────
@@ -134,9 +135,9 @@ def test_summary_separates_contributed_from_private(db, monkeypatch):
     monkeypatch.setattr(US, "SessionLocal", sessionmaker(bind=db.get_bind()))
     from core.evolution.profiles import personal_review
     monkeypatch.setattr(personal_review, "SessionLocal", sessionmaker(bind=db.get_bind()))
-    _episode(db, episode_id="a", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
-    _episode(db, episode_id="b", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
-    _episode(db, episode_id="c", user="u1", privacy=user_settings_state_module.PRIVACY_PRIVATE)
+    _episode(db, episode_id="a", user="u1", privacy=PRIVACY_TENANT)
+    _episode(db, episode_id="b", user="u1", privacy=PRIVACY_TENANT)
+    _episode(db, episode_id="c", user="u1", privacy=PRIVACY_PRIVATE)
     db.commit()
 
     summary = personal_review_module.summarise_contributions("u1")
@@ -149,7 +150,7 @@ def test_summary_links_candidates_back_to_the_users_own_episodes(db, monkeypatch
     monkeypatch.setattr(US, "SessionLocal", sessionmaker(bind=db.get_bind()))
     from core.evolution.profiles import personal_review
     monkeypatch.setattr(personal_review, "SessionLocal", sessionmaker(bind=db.get_bind()))
-    _episode(db, episode_id="a", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
+    _episode(db, episode_id="a", user="u1", privacy=PRIVACY_TENANT)
     db.add(
         EvolutionCandidate(
             candidate_id="c1",
@@ -179,7 +180,7 @@ def test_candidates_with_no_shared_evidence_are_not_claimed(db, monkeypatch):
     monkeypatch.setattr(US, "SessionLocal", sessionmaker(bind=db.get_bind()))
     from core.evolution.profiles import personal_review
     monkeypatch.setattr(personal_review, "SessionLocal", sessionmaker(bind=db.get_bind()))
-    _episode(db, episode_id="a", user="u1", privacy=user_settings_state_module.PRIVACY_TENANT)
+    _episode(db, episode_id="a", user="u1", privacy=PRIVACY_TENANT)
     db.add(
         EvolutionCandidate(
             candidate_id="c2",

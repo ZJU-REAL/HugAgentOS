@@ -46,7 +46,8 @@ class ContextTool(SessionTool):
         client = self.resource.session.client
         if self.kind in {"resource", "resource_template"}:
             uri = str(self.descriptor.uri) if self.kind == "resource" else self.template.expand(kwargs)
-            # An explicit read wants current content; only listings are cached.
+            # An explicit read wants current content, whatever freshness the server
+            # advertises to the SDK's per-client response cache.
             result = await client.read_resource(uri, cache_mode="bypass")
             blocks = [TextBlock(text=item.model_dump_json(by_alias=True, exclude_none=True)) for item in result.contents]
         else:

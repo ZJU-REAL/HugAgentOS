@@ -42,7 +42,6 @@ def _settings(**overrides):
 
 
 def _restore_provider(monkeypatch, *, snapshot_id):
-    monkeypatch.setattr('core.capabilities.skills.publication.prepare_skill_view', lambda uid: None)
     patch_open_settings(monkeypatch, _settings())
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
     provider._lookup_snapshot = AsyncMock(return_value=snapshot_id)

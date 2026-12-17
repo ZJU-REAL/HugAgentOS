@@ -9,16 +9,13 @@ import type { SessionSnapshot } from '../contracts/index.ts';
 import { sessionCookie } from '../session/cookie.ts';
 import { proxyStrings } from '../strings/proxy.ts';
 import {
-  BRIDGE_SECRET_HEADER,
-  BRIDGE_USER_HEADER,
-  TARGET_HEADER,
-  WORKBENCH_KEY_HEADER,
   sendJson,
   sendText,
   type ProxyContext,
 } from './context.ts';
 import { DeadlineError, UploadWatch, responseHeaders } from './deadline.ts';
 import { isCloudSitePath, isModuleAssetRequest, isSameOrigin, queryTargetsLocal } from './origin.ts';
+import { BRIDGE_SECRET_HEADER, BRIDGE_USER_HEADER, TARGET_HEADER, WORKBENCH_KEY_HEADER } from '../constants.ts';
 
 /** Request headers never forwarded: rewritten by us, routing markers, forgeable bridge headers. */
 const DROP_REQUEST = new Set([
@@ -42,7 +39,7 @@ const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive'])
 
 /** Documents that run scripts when navigated to: HTML, and XML types such as SVG and XHTML. */
 const ACTIVE_DOCUMENT = /^\s*(?:text\/html|image\/svg\+xml|application\/xhtml\+xml|(?:text|application)\/xml)\b/i;
-export const HTML_SANDBOX = 'sandbox allow-scripts allow-forms allow-popups';
+const HTML_SANDBOX = 'sandbox allow-scripts allow-forms allow-popups';
 const SESSION_CHANGED = 'Desktop session changed';
 
 /** Whether the request is routed to the local execution plane (Dual mode only). */

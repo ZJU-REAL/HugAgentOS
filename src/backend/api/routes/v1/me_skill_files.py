@@ -1,5 +1,4 @@
 from __future__ import annotations
-from core.infra.time import utc_now
 
 import logging
 
@@ -9,11 +8,12 @@ from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.infra.responses import success_response
-from core.capabilities.skills.management import refresh_skill_caches, validate_skill_file_path
+from core.capabilities.skills.management import validate_skill_file_path
+from core.capabilities.skills.store import write as skill_store
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.attributes import flag_modified
+from core.capabilities.constants import SKILL_MD_NAME
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -68,20 +68,16 @@ def save_my_skill_file(
     _require_flag(str(user.user_id), db, "can_add_skill", "自助添加技能")
 
     filename = validate_skill_file_path(filename)
-    if filename == "SKILL.md":
+    if filename == SKILL_MD_NAME:
         raise BadRequestError(message="SKILL.md 请在「编辑技能」表单中修改")
     if len(body.content.encode("utf-8")) > USER_SKILL_FILE_MAX_BYTES:
         raise BadRequestError(
             message=f"文件过大（上限 {USER_SKILL_FILE_MAX_BYTES // (1024 * 1024)}MB）"
         )
     row = _get_own_skill(db, str(user.user_id), skill_id)
-    extra = dict(row.extra_files or {})
-    extra[filename] = body.content
-    row.extra_files = extra
-    row.updated_at = utc_now()
-    flag_modified(row, "extra_files")
+    skill_store.set_files(row, write={filename: body.content})
     db.commit()
-    refresh_skill_caches()
+    skill_store.changed()
     return success_response(data={"filename": filename, "message": "File saved"})
 
 
@@ -97,16 +93,12 @@ def delete_my_skill_file(
         return success_response(data=local_editor.file_change(str(user.user_id), skill_id, filename))
     _require_flag(str(user.user_id), db, "can_add_skill", "自助添加技能")
     row = _get_own_skill(db, str(user.user_id), skill_id)
-    extra = dict(row.extra_files or {})
-    if filename not in extra:
+    if filename not in (row.extra_files or {}):
         raise ResourceNotFoundError("skill_file", filename)
-    del extra[filename]
-    row.extra_files = extra
-    row.updated_at = utc_now()
-    flag_modified(row, "extra_files")
+    skill_store.set_files(row, remove=[filename])
     db.commit()
 
-    refresh_skill_caches()
+    skill_store.changed()
     return success_response(data={"filename": filename, "message": "File deleted"})
 
 
@@ -126,7 +118,7 @@ def upload_my_skill_file(
     from core.capabilities.skills.binary_files import encode_upload
 
     filename = validate_skill_file_path(path or file.filename or "")
-    if filename == "SKILL.md":
+    if filename == SKILL_MD_NAME:
         raise BadRequestError(message="SKILL.md 请在「编辑技能」表单中修改")
     raw = file.file.read()
     if len(raw) > USER_SKILL_FILE_MAX_BYTES:
@@ -134,13 +126,9 @@ def upload_my_skill_file(
             message=f"文件过大（上限 {USER_SKILL_FILE_MAX_BYTES // (1024 * 1024)}MB）"
         )
     row = _get_own_skill(db, str(user.user_id), skill_id)
-    extra = dict(row.extra_files or {})
-    extra[filename] = encode_upload(filename, raw)
-    row.extra_files = extra
-    row.updated_at = utc_now()
-    flag_modified(row, "extra_files")
+    skill_store.set_files(row, write={filename: encode_upload(filename, raw)})
     db.commit()
-    refresh_skill_caches()
+    skill_store.changed()
     return success_response(
         data={"filename": filename, "size": len(raw), "message": "File uploaded"}
     )

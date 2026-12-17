@@ -22,7 +22,7 @@ function previewText(message: ChatMessage): string {
 function computePreviewText(message: ChatMessage): string {
   const text = message.segments?.filter((segment) => segment.type === 'text')
     .map((segment) => segment.content || '').join('\n') || message.content;
-  return stripMarkdown(text.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '').slice(0, 4000)).slice(0, 280);
+  return stripMarkdown(text.slice(0, 4000)).slice(0, 280);
 }
 
 /** Preserve display order and anchor to the user message's identity, including after history prepends. */

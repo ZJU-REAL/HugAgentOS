@@ -1,5 +1,6 @@
 import type { WeixinBindStart, WeixinBindStatus } from '../../api';
 import { t } from '../../i18n';
+import { INITIAL_WEIXIN_BINDING } from '../../constants/channels';
 
 export interface WeixinBindingState {
   open: boolean;
@@ -7,10 +8,6 @@ export interface WeixinBindingState {
   image: string;
   tip: string;
 }
-
-export const INITIAL_WEIXIN_BINDING: WeixinBindingState = {
-  open: false, phase: 'idle', image: '', tip: '',
-};
 
 interface BindingActions {
   start: () => Promise<WeixinBindStart>;

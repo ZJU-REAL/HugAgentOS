@@ -36,6 +36,8 @@ import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import { useProjectStore } from '../stores/projectStore';
 import type { ChatItem, PanelKey } from '../types';
 import { isImeKey } from '../utils/ime';
+import { DESKTOP_OPEN_PROJECT_FOLDER_EVENT } from '../constants/events';
+import { PENDING_PROJECT_FOLDER_KEY } from '../constants/storage';
 
 
 export function useAppController() {
@@ -274,10 +276,10 @@ export function useAppController() {
       panelFromPath(),
       useProjectStore.getState().currentProjectId,
     ]));
-    const pending = sessionStorage.getItem('hugagent:pending-project-folder');
+    const pending = sessionStorage.getItem(PENDING_PROJECT_FOLDER_KEY);
     if (pending) {
-      sessionStorage.removeItem('hugagent:pending-project-folder');
-      window.dispatchEvent(new CustomEvent('hugagent:open-project-folder', { detail: pending, cancelable: true }));
+      sessionStorage.removeItem(PENDING_PROJECT_FOLDER_KEY);
+      window.dispatchEvent(new CustomEvent(DESKTOP_OPEN_PROJECT_FOLDER_EVENT, { detail: pending, cancelable: true }));
     }
     return stop;
   }, [isDesktopShell, desktopProvisionMode, bootstrapUserId]);

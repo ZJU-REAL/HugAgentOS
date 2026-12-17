@@ -22,6 +22,20 @@ import { resolveSiteModeActive } from '../src/utils/chatMode';
 import { markResolvedPlanPreviews } from '../src/utils/planHistory';
 import type { ChatItem, ChatMessage, ChatStore } from '../src/types';
 
+import { skillRowName } from '../src/utils/skillToolLabel';
+
+// ── 读 SKILL.md 加载技能时，"激活技能：" 后面要有技能名 ──
+{
+  const card = { kind: 'skill_detail', skill_id: 'html5-mini-game', name: '网页小游戏' };
+  // 显式调用带名字：沿用入参
+  assert.equal(skillRowName({ skill_name: 'docx' }, card), 'docx');
+  assert.equal(skillRowName({ name: 'pdf' }, card), 'pdf');
+  // 用文件工具读 SKILL.md：入参只有路径，取技能卡片里的名称
+  assert.equal(skillRowName({ file_path: '/workspace/skills/html5-mini-game/SKILL.md' }, card), '网页小游戏');
+  assert.equal(skillRowName(undefined, { skill_id: 'html5-mini-game' }), 'html5-mini-game');
+  assert.equal(skillRowName({}, null), '');
+}
+
 // ── 流式输出中往上滚，界面不许被强制拉回底部 ──
 {
   // 一次滚轮往上只挪了 40px：只要离开底部就保持脱离跟随。

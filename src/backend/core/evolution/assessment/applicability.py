@@ -17,10 +17,9 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any, Callable, Dict, Optional, Tuple
+from core.evolution.constants import MANIFEST_FILE
 
 logger = logging.getLogger(__name__)
-
-MANIFEST_FILE = "evolution_manifest.json"
 
 
 def load_manifest(extra_files: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:

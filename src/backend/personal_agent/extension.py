@@ -6,14 +6,17 @@ worker, no channel routing, no dedicated agent profile and no prompt kind.
 """
 
 import asyncio
-import os
 
+from core.config.personal_agent_settings import personal_agent_settings
 from core.harness.registry import AgentProfile, register_agent_profile, register_channel_route, register_lifecycle, register_router, register_sandbox_route
 
-from personal_agent.access import NAME
+from personal_agent.constants import FRONT_PROFILE, MODULE_NAME, PROMPT_KIND
+
+# The extension registry reads module.NAME (core.harness.registry.load_extensions).
+NAME = MODULE_NAME
 
 def env_enabled() -> bool:
-    return os.getenv("PERSONAL_AGENT_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
+    return personal_agent_settings().enabled
 
 async def _system_prompt(request) -> str:
     # Fixed platform rules plus the agent's workspace persona files (SOUL.md, USER.md, ...).
@@ -99,12 +102,10 @@ def setup() -> bool:
     from personal_agent.api.agent import router as agent_router
     from personal_agent.api.sessions import router as sessions_router
 
-    from personal_agent.conversation.router.turn import PROFILE as FRONT_PROFILE
-    from personal_agent.workspace.constants import PROMPT_KIND
     from personal_agent.workspace.prompting import prompt_spec
 
     register_agent_profile(
-        NAME,
+        MODULE_NAME,
         AgentProfile(
             system_prompt=_system_prompt,
             register_tools=_register_tools,

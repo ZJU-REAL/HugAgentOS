@@ -3,8 +3,6 @@ import { t } from '../../i18n';
 /** Expiry choice for a new API-Key; 'never' is sent to the backend as null. */
 export type ApiKeyExpiry = number | 'never';
 
-export const DEFAULT_API_KEY_EXPIRY: ApiKeyExpiry = 30;
-
 /** Shared by personal, sub-agent and project keys; matches the backend's ALLOWED_EXPIRY_DAYS. */
 export function apiKeyExpiryOptions(): { label: string; value: ApiKeyExpiry }[] {
   return [

@@ -18,6 +18,7 @@ from core.chat.service import ChatService
 from core.chat.compaction_types import CompactionCASConflict
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
+from core.llm.constants import KIND_COMPACTION
 
 CHAT_ID = "chat_compaction_watermark"
 
@@ -167,7 +168,7 @@ def test_legacy_checkpoint_without_watermark_is_invalidated_and_rebuilt(db_sessi
             "role": "system",
             "content": C.format_summary_text("unsafe legacy summary"),
             "extra_data": {
-                "kind": C.COMPACTION_CHECKPOINT_KIND,
+                "kind": KIND_COMPACTION,
                 "replacement_history": [
                     {
                         "role": "user",
@@ -249,7 +250,7 @@ def test_same_base_checkpoint_has_exactly_one_cas_winner(db_session):
         for row in db_session.query(ChatMessage)
         .filter(ChatMessage.chat_id == CHAT_ID)
         .all()
-        if (row.extra_data or {}).get("kind") == C.COMPACTION_CHECKPOINT_KIND
+        if (row.extra_data or {}).get("kind") == KIND_COMPACTION
     ]
     assert len(checkpoints) == 1
     assert checkpoints[0].extra_data["checkpoint_version"] == 1
@@ -284,7 +285,7 @@ def test_two_compactors_overlap_but_only_lease_holder_publishes(
         for row in db_session.query(ChatMessage)
         .filter(ChatMessage.chat_id == CHAT_ID)
         .all()
-        if (row.extra_data or {}).get("kind") == C.COMPACTION_CHECKPOINT_KIND
+        if (row.extra_data or {}).get("kind") == KIND_COMPACTION
     ]
     assert len(checkpoints) == 1
 
@@ -520,7 +521,7 @@ def test_rolling_compaction_keeps_one_lineage_without_duplicate_or_loss(
         for row in db_session.query(ChatMessage)
         .filter(ChatMessage.chat_id == CHAT_ID)
         .all()
-        if (row.extra_data or {}).get("kind") == C.COMPACTION_CHECKPOINT_KIND
+        if (row.extra_data or {}).get("kind") == KIND_COMPACTION
     ]
     assert len(checkpoints) == 2
     assert sum(bool((row.extra_data or {}).get("active")) for row in checkpoints) == 1

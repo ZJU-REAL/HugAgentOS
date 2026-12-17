@@ -8,8 +8,9 @@ import { when } from '../shared/when';
 import { t } from '../../../i18n';
 import type { ChangeFilter } from './MemoryChanges';
 import { MemoryPageView } from './MemoryPageView';
-import { PAGE_TYPES, changeText, fileLabel, pageTitle } from './memoryLabels';
+import { changeText, fileLabel, pageTitle } from './memoryLabels';
 import { blocks, inline } from './memoryText';
+import { PAGE_TYPES } from '../../../constants/personalAgent';
 
 interface MemoryWikiProps {
   data: MemoryPages;

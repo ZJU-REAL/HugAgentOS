@@ -3,7 +3,7 @@ import type { CompactionProgress } from '../../utils/compactionProgress';
 import { reduceLifecycleAndTools } from './lifecycleAndTools';
 import type { CitationItem,ToolCall } from '../../types';
 import { reduceControls } from './controls';
-import { activateStructuredReasoning,appendLateStructuredThinkContent,appendThinkContent,claimPersistedBubble,finalizeRunningTools,processTextChunk,rearmInlineReasoning } from './messageReducer';
+import { appendLateThinkContent,appendTextSeg,claimPersistedBubble,finalizeRunningTools } from './messageReducer';
 import { appendOrUpdate,cancelStreamingUpdate } from './messageStore';
 import { installRunControls } from './snapshotControls';
 import type { ChatStreamState } from './state';
@@ -14,7 +14,7 @@ interface RunProjection {
   started_at: number | null;
   event_offset: number;
   last_event_ts?: number;
-  blocks: Array<{ kind: 'text' | 'thinking' | 'tool' | 'protocol' | 'phase' | 'answer' | 'compaction'; progress?: CompactionProgress; content?: string; structured?: boolean; index?: number }>;
+  blocks: Array<{ kind: 'text' | 'thinking' | 'tool' | 'answer' | 'compaction'; progress?: CompactionProgress; content?: string; index?: number }>;
   tools: ToolCall[];
   signals: Record<string, Record<string, unknown>>;
   citations?: CitationItem[];
@@ -50,33 +50,21 @@ export function installRunSnapshot(state: ChatStreamState, value: unknown) {
   state.bubbleStartedAt = projection.started_at ?? state.bubbleStartedAt;
   state.lastEventTs = projection.last_event_ts ?? state.lastEventTs;
   state.full = '';
-  state.parseBuffer = '';
   state.thinking.length = 0;
   state.segments.length = 0;
   state.toolCalls = projection.tools;
-  state.thinkingPhaseActive = state.enableThinking;
-  state.structuredReasoning = false;
-  state.sawThinkCloseTag = false;
-  state.implicitThinkSegIdxs.clear();
   state.deferredThinkingText = undefined;
   claimPersistedBubble(state);
   for (const block of projection.blocks) {
-    if (block.kind === 'text') processTextChunk(state, block.content ?? '');
+    if (block.kind === 'text') appendTextSeg(state, block.content ?? '');
     else if (block.kind === 'compaction' && block.progress) {
       reduceLifecycleAndTools(state, block.progress as unknown as Record<string, unknown>,
         block.progress as unknown as Record<string, unknown>, 'compaction_progress', false);
     }
-    else if (block.kind === 'phase') rearmInlineReasoning(state);
     else if (block.kind === 'answer') reduceControls(state, { content: block.content }, { content: block.content }, 'content_replace');
-    else if (block.kind === 'protocol') activateStructuredReasoning(state);
-    else if (block.kind === 'thinking') {
-      if (block.structured) {
-        if (!state.structuredReasoning) activateStructuredReasoning(state);
-        appendLateStructuredThinkContent(state, block.content ?? '');
-      } else appendThinkContent(state, block.content ?? '', true);
-    } else if (block.index != null) {
+    else if (block.kind === 'thinking') appendLateThinkContent(state, block.content ?? '');
+    else if (block.index != null) {
       state.segments.push({ type: 'tool', toolIndex: block.index });
-
     }
   }
   state.textSnapshotOffset = projection.event_offset;

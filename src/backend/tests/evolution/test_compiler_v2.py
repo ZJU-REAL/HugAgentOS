@@ -30,10 +30,18 @@ from core.db.models.evolution import (
 )
 from core.evolution.evidence import evidence_contract as EC
 from core.evolution.generators import graph_scan as GS
+from core.evolution.generators.graph_scan import OP_REWEIGHT_RELATION, OP_SUPERSEDE_RELATION
 from core.evolution.evidence import lineage as LN
+from core.evolution.constants import (
+    REL_COMPILED_FROM,
+    REL_CONSTRAINED_BY,
+    REL_VALIDATED_BY,
+    STATUS_CREATED,
+    STATUS_REJECTED,
+)
 from core.evolution.assessment.applicability import load_manifest, manifest_permits
 from core.evolution.evidence.evidence_resolver import resolve_capability_pack
-from core.evolution.generators.skill_candidate_engine import STATUS_CREATED, STATUS_REJECTED, SkillCandidateSpec, create_skill_candidate
+from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
 
 _TABLES = [
     EvolutionEpisode.__table__,
@@ -418,12 +426,12 @@ def test_materialisation_writes_the_manifest_and_the_lineage(db, monkeypatch):
 
     links = db.query(EvolutionPromotionLink).all()
     relations = {link.relation for link in links}
-    assert LN.REL_CONSTRAINED_BY in relations   # L3 → skill
-    assert LN.REL_VALIDATED_BY in relations     # episode → skill
-    assert LN.REL_COMPILED_FROM in relations    # L2 → skill
+    assert REL_CONSTRAINED_BY in relations   # L3 → skill
+    assert REL_VALIDATED_BY in relations     # episode → skill
+    assert REL_COMPILED_FROM in relations    # L2 → skill
     assert result["lineage_links"] == len(links)
     # 图谱证据可以通过 relation_id 反查。
-    graph_links = [l for l in links if l.relation == LN.REL_CONSTRAINED_BY]
+    graph_links = [l for l in links if l.relation == REL_CONSTRAINED_BY]
     assert graph_links[0].source_id == "grel_dep1"
 
 
@@ -541,7 +549,7 @@ def test_an_observed_relation_is_reinforced_automatically():
 def test_a_stale_relation_is_down_weighted_never_deleted():
     old = datetime.now(timezone.utc) - timedelta(days=120)
     ops = GS.scan_graph_relations([_relation_row("r1", last_seen=old)])
-    assert [op.operation for op in ops] == [GS.OP_REWEIGHT]
+    assert [op.operation for op in ops] == [OP_REWEIGHT_RELATION]
     assert ops[0].auto is True
     assert ops[0].payload["weight"] == pytest.approx(0.5)
 
@@ -570,7 +578,7 @@ def test_a_clearly_superseded_relation_is_proposed_not_applied():
             _relation_row("r-new", target="新系统", seen=5),
         ]
     )
-    supersedes = [op for op in ops if op.operation == GS.OP_SUPERSEDE]
+    supersedes = [op for op in ops if op.operation == OP_SUPERSEDE_RELATION]
     assert supersedes and supersedes[0].auto is False
     assert supersedes[0].payload["superseded_by"] == "r-new"
 
@@ -597,7 +605,7 @@ def test_apply_never_writes_manual_operations(monkeypatch):
     ops = [
         GS.GraphOp(operation=GS.OP_REINFORCE, relation_id="r1", payload={"weight": 0.9}),
         GS.GraphOp(operation=GS.OP_FLAG_CONTRADICTION, relation_id="r2"),
-        GS.GraphOp(operation=GS.OP_SUPERSEDE, relation_id="r3"),
+        GS.GraphOp(operation=OP_SUPERSEDE_RELATION, relation_id="r3"),
     ]
     outcome = GS.apply_graph_ops(ops, scope_user_id="u1")
     assert [c[0] for c in calls] == ["r1"]
@@ -608,7 +616,7 @@ def test_apply_never_writes_manual_operations(monkeypatch):
 
 
 def test_lineage_edges_are_idempotent(db):
-    edge = ("memory", "mref-1", LN.REL_COMPILED_FROM, "skill", "evo-x@1.0.0")
+    edge = ("memory", "mref-1", REL_COMPILED_FROM, "skill", "evo-x@1.0.0")
     assert len(LN.record_links([edge])) == 1
     assert len(LN.record_links([edge])) == 1
     assert db.query(EvolutionPromotionLink).count() == 1

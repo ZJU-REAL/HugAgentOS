@@ -39,7 +39,7 @@ def invalidate_compaction_lineage_for_rewrite(
     state.lease_expires_at = None
     state.updated_at = utc_now()
 
-    from core.llm.context.compaction import COMPACTION_CHECKPOINT_KIND
+    from core.llm.constants import KIND_COMPACTION
 
     checkpoints = (
         self.db.query(ChatMessage)
@@ -48,7 +48,7 @@ def invalidate_compaction_lineage_for_rewrite(
     )
     for checkpoint in checkpoints:
         extra = dict(checkpoint.extra_data or {})
-        if extra.get("kind") != COMPACTION_CHECKPOINT_KIND:
+        if extra.get("kind") != KIND_COMPACTION:
             continue
         extra["active"] = False
         extra["notice_pending"] = False
@@ -100,7 +100,7 @@ def latest_compaction_checkpoint_fallback(
     self, chat_id: str
 ) -> Optional[ChatMessage]:
     """Find the newest checkpoint without timestamps (legacy-state fallback)."""
-    from core.llm.context.compaction import COMPACTION_CHECKPOINT_KIND
+    from core.llm.constants import KIND_COMPACTION
 
     from sqlalchemy.orm import defer
 
@@ -115,7 +115,7 @@ def latest_compaction_checkpoint_fallback(
         (
             row
             for row in rows
-            if (row.extra_data or {}).get("kind") == COMPACTION_CHECKPOINT_KIND
+            if (row.extra_data or {}).get("kind") == KIND_COMPACTION
         ),
         None,
     )
@@ -151,7 +151,7 @@ def commit_compaction_checkpoint(
     replacement_manifest: Dict[str, Any],
 ) -> ChatMessage:
     """Atomically publish one successor from ``snapshot`` using CAS."""
-    from core.llm.context.compaction import COMPACTION_CHECKPOINT_KIND
+    from core.llm.constants import KIND_COMPACTION
 
     if owner != snapshot.owner:
         raise compaction_types.CompactionCASConflict("snapshot owner mismatch")
@@ -173,7 +173,7 @@ def commit_compaction_checkpoint(
             "role": "system",
             "content": summary_text,
             "extra_data": {
-                "kind": COMPACTION_CHECKPOINT_KIND,
+                "kind": KIND_COMPACTION,
                 "replacement_history": replacement_history,
                 "covered_seq": snapshot.covered_seq,
                 "covers_up_to_chat_seq": snapshot.covered_seq,

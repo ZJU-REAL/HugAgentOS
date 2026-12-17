@@ -31,25 +31,10 @@ from core.infra.responses import success_response
 from features.workbench.ui import data_proxy as proxy
 from features.workbench.ui import contributions as plugin_ui
 from features.workbench.ui.contract import find_data_source
+from features.workbench.constants import MODULE_CSP
 
 router = APIRouter(prefix="/v1/plugins", tags=["Plugin UI"])
 logger = logging.getLogger(__name__)
-
-# Static assets shipped inside a plugin package run in a null-origin iframe and
-# must never be able to reach back out on their own: everything they need comes
-# through the postMessage bridge.
-_MODULE_CSP = (
-    "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; "
-    "font-src 'self' data:; "
-    "connect-src 'none'; "
-    "form-action 'none'; "
-    "base-uri 'none'; "
-    "frame-ancestors *"
-)
-
 
 
 @router.get("/ui-contributions", summary="已安装插件贡献的界面声明")
@@ -139,7 +124,7 @@ def web_asset_response(db, slug, user_id, asset_path, install_id=None, *, _insta
         target,
         media_type=media_type,
         headers={
-            "Content-Security-Policy": _MODULE_CSP,
+            "Content-Security-Policy": MODULE_CSP,
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-cache",
         },

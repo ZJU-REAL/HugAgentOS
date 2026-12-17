@@ -18,6 +18,7 @@ from personal_agent.scheduling.schedules import update_timed as update_config
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import claim, end, prepared, result, scripted, sessions, tools_for, turn  # noqa: F401
 from tests.db_support import share_factory
+from personal_agent.constants import HEARTBEAT_KEY_PREFIX, MODULE_NAME, SCHEDULE_KEY_PREFIX
 
 CHECKLIST = "# HEARTBEAT.md\n\n- 有等待批准超过 2 小时的任务时提醒我\n"
 # The untouched template of the older heartbeat: a heading and a comment, no items.
@@ -496,7 +497,7 @@ def test_skips_make_no_check_and_say_why(beats, reason, monkeypatch):
     if reason == "daily_limit":
         with factory() as db: update_config(db, "owner", lambda c: c.update(heartbeat={**c["heartbeat"], "day": {"date": "2026-11-10", "beats": heartbeat.daily_max()}}))
     if reason == "proactive_running":
-        with factory() as db: AgentContext(db, "owner").tasks.submit("上一次主动服务", heartbeat.KEY_PREFIX + "task:x")
+        with factory() as db: AgentContext(db, "owner").tasks.submit("上一次主动服务", HEARTBEAT_KEY_PREFIX + "task:x")
     if reason == "no_permission":
         from personal_agent import access
         monkeypatch.setattr(access, "allowed", lambda db, user_id: False)
@@ -519,7 +520,7 @@ def test_a_task_that_waits_for_the_user_does_not_hold_the_next_check_back(beats)
     factory = beats["factory"]
     beats["seed"]()
     with factory() as db:
-        task = AgentContext(db, "owner").tasks.submit("上一次主动服务", heartbeat.KEY_PREFIX + "task:x")["id"]
+        task = AgentContext(db, "owner").tasks.submit("上一次主动服务", HEARTBEAT_KEY_PREFIX + "task:x")["id"]
         row = db.get(PersonalWorkItem, task)
         row.status, row.checkpoint = "waiting", {"pending_approval": {"id": "p1", "action": {"kind": "chat.send"}}}
         db.commit()
@@ -631,7 +632,7 @@ def test_agents_that_may_not_run_are_not_scheduled(beats, why, monkeypatch):
         db.get(PersonalAgent, beats["agent_id"]).status = "ready"; db.commit()
         from core.harness.registry import registry
         from personal_agent import access
-        monkeypatch.setattr(registry.registration_state(), "enabled", {*registry.registration_state().enabled, access.NAME})
+        monkeypatch.setattr(registry.registration_state(), "enabled", {*registry.registration_state().enabled, MODULE_NAME})
         monkeypatch.setattr(access, "user_has_capability", lambda db, user_id, flag: True)
         AgentContext(db, "owner").identity.ensure()
     assert proactive(factory)["seeded"] is True and due_column(factory) is not None
@@ -725,7 +726,7 @@ def test_the_probe_names_what_is_new_since_the_last_check(beats):
     with factory() as db:
         svc = AgentContext(db, "owner")
         new, old, own = (svc.tasks.submit(goal, key)["id"] for goal, key in
-                         (("周报", "a"), ("旧任务", "b"), ("主动服务", heartbeat.KEY_PREFIX + "task:1")))
+                         (("周报", "a"), ("旧任务", "b"), ("主动服务", HEARTBEAT_KEY_PREFIX + "task:1")))
         for ident, stamp in ((new, at(14)), (old, at(8)), (own, at(15))):
             row = db.get(PersonalWorkItem, ident)
             row.status, row.waiting_reason = "failed", "邮箱授权过期"
@@ -1066,7 +1067,7 @@ def test_the_weekly_audit_takes_one_evening_and_counts_what_the_leads_missed(bea
     monkeypatch.setattr(proactive_probe, "mail_account", lambda db, agent: None)
     from core.harness.registry import registry
     from personal_agent import access
-    monkeypatch.setattr(registry.registration_state(), "enabled", {*registry.registration_state().enabled, access.NAME})
+    monkeypatch.setattr(registry.registration_state(), "enabled", {*registry.registration_state().enabled, MODULE_NAME})
     monkeypatch.setattr(access, "user_has_capability", lambda db, user_id, flag: True)
     # DAY is a Tuesday (weekday 1).
     monkeypatch.setattr(heartbeat, "audit_day", lambda agent_id: 1)
@@ -1318,7 +1319,7 @@ def test_an_approval_a_proactive_task_asked_for_is_not_a_lead(beats):
     with factory() as db:
         svc = AgentContext(db, "owner")
         ids = {name: svc.tasks.submit(name, key)["id"] for name, key in
-               (("用户的任务", "a"), ("主动服务任务", heartbeat.KEY_PREFIX + "task:1"), ("接手后的任务", heartbeat.KEY_PREFIX + "task:2"))}
+               (("用户的任务", "a"), ("主动服务任务", HEARTBEAT_KEY_PREFIX + "task:1"), ("接手后的任务", HEARTBEAT_KEY_PREFIX + "task:2"))}
         for name, ident in ids.items():
             row = db.get(PersonalWorkItem, ident)
             row.status = "waiting"
@@ -1450,7 +1451,7 @@ def test_a_chat_in_which_the_user_refused_an_action_is_not_named_again(beats):
         for ident in ("c_ask", "c_other"):
             chat(db, ident, last=at(18, day=-2))
             say(db, ident, "assistant", "需要我继续吗？")
-        task = AgentContext(db, "owner").tasks.submit("补发追问", heartbeat.KEY_PREFIX + "task:1")["id"]
+        task = AgentContext(db, "owner").tasks.submit("补发追问", HEARTBEAT_KEY_PREFIX + "task:1")["id"]
         row = db.get(PersonalWorkItem, task)
         # As proactive_tasks.expire leaves it after 24 hours without an answer (approvals.approve for a "拒绝" too).
         row.status, row.checkpoint = "cancelled", {"rejected_actions": [{"action": action}], "outcome": "dropped"}
@@ -1734,7 +1735,6 @@ async def test_summaries_and_scheduled_results_go_to_the_owners_direct_chat_only
         reply = db.scalars(select(ChatMessage).where(ChatMessage.role == "assistant")).one()
         assert reply.extra_data["channel_delivery"]["origin"] == direct
         # A scheduled result has no IM message of its own; it goes home too.
-        from personal_agent.scheduling.schedules import SCHEDULE_KEY_PREFIX
         svc = AgentContext(db, "owner")
         task = svc.tasks.submit("x" * 9000, SCHEDULE_KEY_PREFIX + "s:1")["id"]
         svc.tasks.complete(task, "长结果" * 3000, {})

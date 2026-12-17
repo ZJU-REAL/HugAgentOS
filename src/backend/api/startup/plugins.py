@@ -152,7 +152,8 @@ def _seed_default_plugins():
 
     from core.db.engine import SessionLocal
     from orchestration.workers.edition_startup import bootstrap_edition_plugins
-    from core.capabilities.plugins.management import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS, ensure_default_plugins_bootstrapped
+    from core.capabilities.plugins.management import ensure_default_plugins_bootstrapped
+    from core.capabilities.constants import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
     from features.workbench.ui.contributions import refresh_builtin_ui_contributions
     from core.capabilities.plugins.management.defaults import backfill_builtin_plugin_presentation, ensure_visualize_plugin_bootstrapped
 

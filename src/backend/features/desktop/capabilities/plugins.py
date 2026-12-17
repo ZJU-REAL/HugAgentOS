@@ -15,10 +15,11 @@ import logging
 from typing import Any, Dict, Iterable, List, Optional
 
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL, LOCAL_PROFILE, safe_segment
+from core.capabilities.identity_rules import safe_segment
+from core.capabilities.constants import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
-from features.desktop.capabilities.resolver import SOURCE_LOCAL
+from features.desktop.constants import SOURCE_LOCAL
 
 logger = logging.getLogger(__name__)
 

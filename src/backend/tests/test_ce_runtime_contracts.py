@@ -10,6 +10,7 @@ from api.routes.v1.auth import router as auth_router
 from api.routes.v1.users import router as users_router
 from cli import DEFAULT_LOCAL_CONTEXT_LENGTH, build_parser, configure_model
 from core.models import repository as model_repository
+from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
 
 def test_ce_has_no_commercial_license_package():
@@ -217,7 +218,7 @@ def test_ce_fresh_database_bootstraps_default_plugins(db_session):
         .filter(AdminMcpServer.source_plugin.is_not(None))
         .all()
     } == {"automation", "skill-manager", "sites"}
-    marker = db_session.get(ContentBlock, plugin_service.DEFAULT_BOOTSTRAP_MARKER_ID)
+    marker = db_session.get(ContentBlock, DEFAULT_BOOTSTRAP_MARKER_ID)
     assert marker.payload["plugins"] == ["automation", "skill-manager", "sites", "visualize"]
     assert plugin_service.ensure_default_plugins_bootstrapped(db_session) is False
 
@@ -375,7 +376,7 @@ def test_ce_opensandbox_provider_is_shared_runtime(monkeypatch):
     assert issubclass(PersistentSandboxProvider, OpenSandboxProvider)
     assert issubclass(PersistentSandboxProvider, SpaceSandboxMixin)
     assert PersistentSandboxProvider.workspace_mount_names == SpaceSandboxMixin.workspace_mount_names
-    assert OpenSandboxProvider.workspace_mount_names == ("myspace", "skills")
+    assert OpenSandboxProvider.workspace_mount_names == ("myspace", "skills", ".skills")
 
 
 def test_ce_factory_selects_opensandbox_without_enterprise_code(monkeypatch):
@@ -407,7 +408,7 @@ def _personal_name_migration():
 def test_ce_personal_name_migration_after_current_baseline(monkeypatch):
     import sqlalchemy as sa
     from core.db.edition import ce_create_all
-    from core.db.personal_file_names import INDEX_NAMES
+    from core.db.constants import PERSONAL_FILE_INDEX_NAMES
 
     migration = _personal_name_migration()
     engine = sa.create_engine("sqlite://")
@@ -416,14 +417,14 @@ def test_ce_personal_name_migration_after_current_baseline(monkeypatch):
         monkeypatch.setattr(migration.op, "get_bind", lambda: connection)
         migration.upgrade()
         indexes = {item["name"]: item for item in sa.inspect(connection).get_indexes("artifacts")}
-        assert all(indexes[name]["unique"] for name in INDEX_NAMES)
+        assert all(indexes[name]["unique"] for name in PERSONAL_FILE_INDEX_NAMES)
     engine.dispose()
 
 
 def test_ce_personal_name_migration_builds_indexes_and_rejects_duplicates(monkeypatch):
     import pytest
     import sqlalchemy as sa
-    from core.db.personal_file_names import INDEX_NAMES
+    from core.db.constants import PERSONAL_FILE_INDEX_NAMES
 
     migration = _personal_name_migration()
     engine = sa.create_engine("sqlite://")
@@ -434,8 +435,8 @@ def test_ce_personal_name_migration_builds_indexes_and_rejects_duplicates(monkey
         monkeypatch.setattr(migration.op, "get_bind", lambda: connection)
         migration.upgrade()
         indexes = {item["name"] for item in sa.inspect(connection).get_indexes("artifacts")}
-        assert set(INDEX_NAMES) <= indexes
-        for name in INDEX_NAMES:
+        assert set(PERSONAL_FILE_INDEX_NAMES) <= indexes
+        for name in PERSONAL_FILE_INDEX_NAMES:
             connection.exec_driver_sql("DROP INDEX " + name)
         connection.exec_driver_sql(
             "INSERT INTO artifacts (user_id,filename) VALUES ('u','same.txt'),('u','same.txt')"

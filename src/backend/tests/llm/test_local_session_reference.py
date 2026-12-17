@@ -17,7 +17,7 @@ def session_file(tmp_path, monkeypatch):
     from core.sandbox.workspace import resolution as _paths
     from features.desktop.local.grants import add_grant
 
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(root))
@@ -89,6 +89,9 @@ def test_session_access_revalidates_source(local_project, db_session, tmp_path, 
         source.unlink()
         source.symlink_to(private)
     else:
+        # Keep the permission side at the container root, as before the workspace root was
+        # unified: a non-default root is itself granted, which would mask the revoked grant.
+        monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
         remove_grant(str(source.parent))
     token = CURRENT_PERMISSION_TICKET.set(None)
     try:

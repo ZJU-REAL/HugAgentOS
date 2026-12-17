@@ -23,8 +23,6 @@ from agentscope.message import TextBlock
 logger = logging.getLogger(__name__)
 
 _VALID_STATUSES = ("pending", "in_progress", "completed")
-#: Tools whose result carries the resolved checklist (``metadata["plan"]``); they never get a tool card.
-PLAN_TOOLS = ("update_plan", "wrap_up")
 
 
 def _parse_plan(raw: Any) -> Optional[Dict[str, Any]]:
@@ -182,6 +180,27 @@ def apply_wrap_up(prev: Optional[Dict[str, Any]], tool_args: Any) -> Dict[str, A
         elif step["status"] == "in_progress":
             step["status"] = "pending"
     return prev_plan
+
+
+def close_plan_at_turn_end(
+    plan: Optional[Dict[str, Any]], *, wrapped_up: bool, job_live: bool
+) -> Optional[Dict[str, Any]]:
+    """回合正常结束、模型已给出最终回答时，替忘了 ``wrap_up`` 的模型收尾；不用收尾返回 None。
+
+    - 模型最后一次计划调用就是 ``wrap_up``：它的 ``not_done`` 是有意留下的，不覆盖。
+    - 本会话没有活着的后台作业：回答已经写完，按无 ``not_done`` 的 ``wrap_up`` 全部标完成
+      （包括"梳理/输出结论"这类只靠写回答完成、推进不了的步骤）。
+    - 还有活着的作业：后面的步骤可能在等它，只收"没有待办、只剩进行中"那一步。
+    """
+    steps = (plan or {}).get("steps") or []
+    if wrapped_up or not steps or all(s.get("status") == "completed" for s in steps):
+        return None
+    if job_live and (
+        any(s.get("status") == "pending" for s in steps)
+        or not any(s.get("status") == "in_progress" for s in steps)
+    ):
+        return None
+    return apply_wrap_up(plan, {})
 
 
 _APPLY = {"update_plan": apply_plan_update, "wrap_up": apply_wrap_up}

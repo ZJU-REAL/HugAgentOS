@@ -6,10 +6,11 @@ import pytest
 import personal_agent.workspace.files as _pa_files
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
-from personal_agent.memory import layout, lifecycle, search, seed, store, usage, versions
+from personal_agent.memory import lifecycle, search, seed, store, usage, versions
 from personal_agent.memory.models import PersonalMemoryUsage
 from personal_agent.models import PersonalAgent
 from tests.test_personal_agent_routing import sessions  # noqa: F401
+from personal_agent.constants import MEMORY_INDEX_FILE, WRITER_ONLINE
 
 START = datetime(2026, 11, 10, 3, 0, tzinfo=timezone.utc)
 REL = "memory/topic-lark-cli.md"
@@ -30,7 +31,7 @@ def agent(sessions, monkeypatch, tmp_path):
     seed.seed(view["id"])
     src = "conv-" + message["message_id"]
     with sessions() as db:
-        store.write(db, db.get(PersonalAgent, view["id"]), REL, body("topic-lark-cli", src), "", writer=layout.ONLINE, source_id=src)
+        store.write(db, db.get(PersonalAgent, view["id"]), REL, body("topic-lark-cli", src), "", writer=WRITER_ONLINE, source_id=src)
         db.commit()
     return view["id"], src
 
@@ -62,7 +63,7 @@ def test_unused_page_is_archived_then_deleted_and_can_be_restored(agent, session
         assert gone.after_text is None and store.revertable(gone, None)
         store.revert(db, db.get(PersonalAgent, ident), gone.id)
         db.commit()
-    assert status(ident) == "archived" and "[[topic-lark-cli]]" in store.read(ident, layout.INDEX)
+    assert status(ident) == "archived" and "[[topic-lark-cli]]" in store.read(ident, MEMORY_INDEX_FILE)
 
 
 def test_use_keeps_a_page_alive_and_brings_an_archived_one_back(agent, sessions):
@@ -85,7 +86,7 @@ def test_search_ranks_archived_pages_last_and_marks_hits_used(agent, sessions):
     ident, src = agent
     with sessions() as db:
         store.write(db, db.get(PersonalAgent, ident), "memory/topic-a-old.md",
-                    body("topic-a-old", src, status="archived"), "", writer=layout.ONLINE, source_id=src)
+                    body("topic-a-old", src, status="archived"), "", writer=WRITER_ONLINE, source_id=src)
         db.commit()
     found = search.search(ident, "已安装", used=True)
     assert [hit["path"] for hit in found["lines"]] == ["/workspace/" + REL, "/workspace/memory/topic-a-old.md"]

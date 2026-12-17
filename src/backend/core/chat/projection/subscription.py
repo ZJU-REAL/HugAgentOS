@@ -7,9 +7,9 @@ import time
 
 import core.runs.clock as clock
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 from core.llm.runtime import interaction_store
-from core.runs.events.store import START, sort_key, get_run_event_stream
+from core.runs.events.store import sort_key, get_run_event_stream
 
 
 async def subscribe_run(run_id):
@@ -38,7 +38,7 @@ async def subscribe_run(run_id):
         run = await asyncio.to_thread(runtime.get_run, run_id)
         if run is None:
             raise RuntimeError("run no longer exists")
-        if state is None and cursor == START and not run.last_event_offset:
+        if state is None and cursor == run_constants.EVENT_CURSOR_START and not run.last_event_offset:
             # Admission already owns an empty assistant row, before event 1.
             # This is the empty event prefix, not a reconstructed history row.
             from core.chat.projection.reducer import new_projection
@@ -48,7 +48,7 @@ async def subscribe_run(run_id):
             state["started_at"] = clock._epoch_ms(run.started_at)
         if state is None or not state.get("message_id"):
             raise RuntimeError("run projection unavailable")
-        if run.status in settings._TERMINAL_STATUSES:
+        if run.status in run_constants.TERMINAL_STATUSES:
             state, cursor = await stream.capture(run_id)
             if state is None:
                 raise RuntimeError("run projection expired")
@@ -60,14 +60,14 @@ async def subscribe_run(run_id):
             batch = await stream.wait(run_id, after=cursor, limit=100, timeout_ms=5000)
             if not batch:
                 run = await asyncio.to_thread(runtime.get_run, run_id)
-                if run and run.status in settings._TERMINAL_STATUSES:
+                if run and run.status in run_constants.TERMINAL_STATUSES:
                     state, _ = await stream.capture(run_id)
                     if state is not None:
                         state["terminal"] = True
                         yield await snapshot_frame(state, run)
                     return
             first = await stream.read(run_id, limit=1)
-            if cursor != START and first and sort_key(first[0][0]) > sort_key(cursor):
+            if cursor != run_constants.EVENT_CURSOR_START and first and sort_key(first[0][0]) > sort_key(cursor):
                 state, cursor = await stream.capture(run_id)
                 if state is None:
                     raise RuntimeError("run projection expired")

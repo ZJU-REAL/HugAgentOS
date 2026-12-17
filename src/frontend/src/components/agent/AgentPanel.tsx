@@ -12,9 +12,7 @@ import { useAgentStore, type UserAgentItem } from '../../stores/agentStore';
 import { useAuthStore } from '../../stores/authStore';
 import type { AgentMarketSubmission, AgentMarketplaceFetchers } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
-import { AGENT_MARKETPLACE_CATEGORIES } from '../../utils/constants';
 import { saveBlob } from '../../utils/download';
-import { ABILITY_TAB_TITLE } from '../catalog/abilityTabs';
 import { CapabilityChanges } from '../catalog/CapabilityChanges';
 import { CapabilityLibrary, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from '../catalog/library';
 import { LibraryEmpty } from '../catalog/LibraryEmpty';
@@ -31,6 +29,7 @@ import { AgentHistory } from './AgentHistory';
 import { AgentIcon } from './AgentIcon';
 import { useAgentMarket } from './useAgentMarket';
 import { searchGroups } from '../catalog/library/selection';
+import { ABILITY_TAB_TITLE, AGENT_MARKETPLACE_CATEGORIES } from '../../constants/catalog';
 
 const NEW = '__new__';
 const MARKET: AgentMarketplaceFetchers = { loadList: getMarketplaceAgents, loadDetail: getMarketplaceAgentDetail, install: installMarketplaceAgent };

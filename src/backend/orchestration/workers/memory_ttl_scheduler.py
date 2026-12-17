@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Optional
 
 from orchestration.workers._worker_base import (
@@ -19,21 +18,16 @@ from orchestration.workers._worker_base import (
     interruptible_sleep,
     seconds_until_next_cron,
 )
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
 _REDIS_LOCK_PREFIX = "memory:ttl_sweep:"
-_LOCK_TTL_S = 3600
 
-# After the evolution window (03:45) so the two nightly passes don't contend.
-CRON_EXPRESSION = os.getenv("MEMORY_TTL_SWEEP_CRON", "15 4 * * *")
-CRON_TIMEZONE = os.getenv("MEMORY_TTL_SWEEP_TZ", "Asia/Shanghai")
-ENABLED = (os.getenv("MEMORY_TTL_SWEEP_ENABLED", "true") or "").lower() not in (
-    "0",
-    "false",
-    "no",
-    "off",
-)
+# Schedule and switch: settings.schedulers (env MEMORY_TTL_SWEEP_*).
+CRON_EXPRESSION = settings.schedulers.memory_ttl_cron
+CRON_TIMEZONE = settings.schedulers.memory_ttl_timezone
+ENABLED = settings.schedulers.memory_ttl_enabled
 
 
 class MemoryTtlScheduler:
@@ -74,7 +68,6 @@ class MemoryTtlScheduler:
         acquired = await acquire_day_lock(
             _REDIS_LOCK_PREFIX,
             timezone=CRON_TIMEZONE,
-            ttl_s=_LOCK_TTL_S,
             log_tag="memory-ttl-cron",
         )
         if not acquired:

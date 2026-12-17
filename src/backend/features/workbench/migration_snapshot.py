@@ -15,8 +15,7 @@ from core.db.models import (
     UserShadow,
 )
 from sqlalchemy import or_
-
-RECEIPT = "workbench_migration:v1"
+from features.workbench.constants import RECEIPT
 
 
 def digest(value):

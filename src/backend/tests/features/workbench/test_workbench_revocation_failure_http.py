@@ -160,7 +160,7 @@ def setup_workers(client):
 
 def credentials_revoked():
     from features.workbench import activity
-    from features.workbench.revocation import EXTERNAL_PREFIXES
+    from features.workbench.constants import EXTERNAL_PREFIXES
 
     with SessionLocal() as db:
         value = activity.read(db, USER)

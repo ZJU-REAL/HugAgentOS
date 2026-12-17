@@ -1,7 +1,8 @@
 import { useSyntaxHighlighting } from '../../../utils/syntaxHighlighting';
 import { useMemo, type ReactNode } from 'react';
-import { LANG_LABELS, highlightCode } from '../../../utils/codeExecUtils';
+import { highlightCode } from '../../../utils/codeExecUtils';
 import { t } from '../../../i18n';
+import { LANG_LABELS } from '../../../constants/tools';
 
 interface CodeViewProps {
   code: string;

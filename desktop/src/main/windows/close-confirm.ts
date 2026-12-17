@@ -3,9 +3,9 @@ import { BrowserWindow } from 'electron';
 import type { Shell } from '../app/types.ts';
 import { decideCloseConfirmNavigation } from '../navigation/policy.ts';
 import { hideWindow } from './hide.ts';
-import { CLOSE_CONFIRM } from './labels.ts';
 import { dialogWebPreferences } from './web-prefs.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
+import { CLOSE_CONFIRM } from '../constants.ts';
 
 
 export function openCloseConfirm(shell: Shell, targetLabel: string, windows: Map<string, BrowserWindow>): void {

@@ -1,0 +1,141 @@
+{
+  "main_chat": {
+    "tools": [
+      "Edit",
+      "Glob",
+      "Grep",
+      "Read",
+      "Write",
+      "ask_user_question",
+      "list_related_chats",
+      "pin_to_workspace",
+      "read_artifact",
+      "read_chat",
+      "update_plan",
+      "view_text_file",
+      "wrap_up"
+    ],
+    "skills": [
+      "capability-guide-brief",
+      "morph-ppt",
+      "morph-ppt-3d",
+      "officecli-academic-paper",
+      "officecli-data-dashboard",
+      "officecli-docx",
+      "officecli-financial-model",
+      "officecli-pitch-deck",
+      "officecli-pptx",
+      "officecli-word-form",
+      "officecli-xlsx",
+      "pdf-editing"
+    ],
+    "skill_instructions_sha256": "014dec9a01e7c176030fb81aaf4dec6e612765c349429f29962c4313c5c8cee4",
+    "prompt_sha256": "e0f1920f996b4c793cbc2f0326293ab5141a3f4abb54c482c3c696159d4a689f"
+  },
+  "selected_model": {
+    "tools": [
+      "Edit",
+      "Glob",
+      "Grep",
+      "Read",
+      "Write",
+      "list_related_chats",
+      "pin_to_workspace",
+      "read_artifact",
+      "read_chat",
+      "read_image",
+      "view_text_file"
+    ],
+    "skills": [
+      "capability-guide-brief",
+      "morph-ppt",
+      "morph-ppt-3d",
+      "officecli-academic-paper",
+      "officecli-data-dashboard",
+      "officecli-docx",
+      "officecli-financial-model",
+      "officecli-pitch-deck",
+      "officecli-pptx",
+      "officecli-word-form",
+      "officecli-xlsx",
+      "pdf-editing"
+    ],
+    "skill_instructions_sha256": "014dec9a01e7c176030fb81aaf4dec6e612765c349429f29962c4313c5c8cee4",
+    "prompt_sha256": "254876e53c12d00a4b74825c0f4e57d66ce4923b145b967eee15912dc2687616"
+  },
+  "plan_mode": {
+    "tools": [
+      "Edit",
+      "Glob",
+      "Grep",
+      "Read",
+      "Write",
+      "list_related_chats",
+      "pin_to_workspace",
+      "read_artifact",
+      "read_chat",
+      "view_text_file"
+    ],
+    "skills": [
+      "capability-guide-brief",
+      "morph-ppt",
+      "morph-ppt-3d",
+      "officecli-academic-paper",
+      "officecli-data-dashboard",
+      "officecli-docx",
+      "officecli-financial-model",
+      "officecli-pitch-deck",
+      "officecli-pptx",
+      "officecli-word-form",
+      "officecli-xlsx",
+      "pdf-editing"
+    ],
+    "skill_instructions_sha256": "014dec9a01e7c176030fb81aaf4dec6e612765c349429f29962c4313c5c8cee4",
+    "prompt_sha256": "254876e53c12d00a4b74825c0f4e57d66ce4923b145b967eee15912dc2687616"
+  },
+  "project_chat": {
+    "tools": [
+      "Edit",
+      "Glob",
+      "Grep",
+      "Read",
+      "Write",
+      "ask_user_question",
+      "list_related_chats",
+      "pin_to_workspace",
+      "read_artifact",
+      "read_chat",
+      "read_project_instructions",
+      "update_plan",
+      "view_text_file",
+      "wrap_up"
+    ],
+    "skills": [
+      "bench-skill-01",
+      "bench-skill-02"
+    ],
+    "skill_instructions_sha256": "46d0a2d9eef6959c0214f1fb8fb3be31554b8074d572980debcaaccbb7a63c93",
+    "prompt_sha256": "452264997887ca754c00b02578b1efbaf4a0bef66a21a840e0d87a7da415c45d"
+  },
+  "subagent": {
+    "tools": [
+      "Edit",
+      "Glob",
+      "Grep",
+      "Read",
+      "Write",
+      "list_related_chats",
+      "pin_to_workspace",
+      "read_artifact",
+      "read_chat",
+      "view_text_file"
+    ],
+    "skills": [
+      "bench-skill-00",
+      "bench-skill-01",
+      "bench-skill-02"
+    ],
+    "skill_instructions_sha256": "2d80bab42d693ba7d29e132deee6806cfb9c42f1bb5bd55d705803c9cfa2d4a7",
+    "prompt_sha256": "979ab94b60c68940308e461d98aa2c8dcd692461746a46753108bd17f8448dea"
+  }
+}

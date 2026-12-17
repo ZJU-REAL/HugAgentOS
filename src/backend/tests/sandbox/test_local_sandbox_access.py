@@ -143,7 +143,7 @@ def test_a_preset_that_forbids_writing_still_runs_commands(install):
 @pytest.fixture
 async def runner(tmp_path, monkeypatch):
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     transport = httpx.ASGITransport(app=server.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://runner") as client:

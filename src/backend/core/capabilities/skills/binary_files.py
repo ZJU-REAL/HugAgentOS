@@ -18,24 +18,16 @@ import base64
 import os
 from pathlib import Path
 from typing import Dict, Iterable
+from core.capabilities.constants import (
+    BINARY_EXTENSIONS,
+    JUNK_BASENAMES,
+    SKILL_EXTRA_FILES_MAX_TOTAL_BYTES,
+    SKILL_EXTRA_FILE_MAX_BYTES,
+)
 
 # Prefix that flags an extra_files value as base64-encoded binary. Chosen to be
 # vanishingly unlikely to appear at the start of a genuine text file.
 BINARY_MARKER = "__JX_BINARY_BASE64__:"
-
-# Shared storage policy for skill/plugin ``extra_files`` packing (single source —
-# imported by marketplace_service, plugin_importer, admin upload).
-MAX_SINGLE_FILE = 100 * 1024 * 1024
-MAX_TOTAL = 150 * 1024 * 1024
-BINARY_EXTENSIONS = {
-    ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".webp", ".tiff", ".tif",
-    ".pdf", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar",
-    ".woff", ".woff2", ".ttf", ".otf", ".eot",
-    ".mp3", ".wav", ".flac", ".ogg", ".mp4", ".mov", ".avi", ".webm", ".mkv",
-    ".pptx", ".docx", ".xlsx", ".doc", ".xls", ".ppt",
-    ".pyc", ".pyo", ".so", ".dll", ".dylib", ".bin", ".exe", ".o", ".a", ".class",
-}
-JUNK_BASENAMES = {".DS_Store", "Thumbs.db"}
 
 
 def encode_binary(raw: bytes) -> str:
@@ -84,7 +76,7 @@ def pack_directory(root, *, skip_names: Iterable[str] = ()) -> Dict[str, str]:
         if not p.is_file() or p.name in skip:
             continue
         rel = p.relative_to(root).as_posix()
-        if p.stat().st_size > MAX_SINGLE_FILE:
+        if p.stat().st_size > SKILL_EXTRA_FILE_MAX_BYTES:
             continue
         raw = p.read_bytes()
         _, ext = os.path.splitext(rel)
@@ -96,7 +88,7 @@ def pack_directory(root, *, skip_names: Iterable[str] = ()) -> Dict[str, str]:
             except UnicodeDecodeError:
                 stored = encode_binary(raw)
         stored_size = len(stored.encode("utf-8"))
-        if total + stored_size > MAX_TOTAL:
+        if total + stored_size > SKILL_EXTRA_FILES_MAX_TOTAL_BYTES:
             continue
         total += stored_size
         extra[rel] = stored

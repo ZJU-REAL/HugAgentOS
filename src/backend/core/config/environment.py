@@ -15,6 +15,16 @@ from dotenv import dotenv_values
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
+def deployment_environment(default: str = "dev") -> str:
+    """Deployment environment name: ``ENVIRONMENT`` first, ``ENV`` as its alias.
+
+    It prefixes object-storage keys (uploads, avatars, KB files, spaces,
+    skills) and picks the ``.env.<name>`` file, so every caller must resolve
+    it the same way. Read at call time so tests can monkeypatch the variables.
+    """
+    return os.getenv("ENVIRONMENT") or os.getenv("ENV") or default
+
+
 def _load_env_files() -> None:
     """Load repo-level env files without overriding real process env vars.
 
@@ -30,10 +40,9 @@ def _load_env_files() -> None:
 
     resolved_env = (
         (
-            os.getenv("ENV")
-            or os.getenv("ENVIRONMENT")
-            or str(base_values.get("ENV") or "")
+            deployment_environment("")
             or str(base_values.get("ENVIRONMENT") or "")
+            or str(base_values.get("ENV") or "")
         )
         .strip()
         .lower()
@@ -80,10 +89,3 @@ def _float(val: str, default: float = 0.0) -> float:
         return float(val)
     except (ValueError, TypeError):
         return default
-
-
-# Legacy frontend model alias, stamped on runs/requests when no explicit model
-# name is resolved. Runtime model selection is DB-driven (model providers /
-# role assignments); this is only the last-resort label. Single source of
-# truth — do not inline "qwen" elsewhere.
-DEFAULT_CHAT_MODEL_ALIAS = "qwen"

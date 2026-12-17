@@ -14,8 +14,8 @@ from core.files.content.archive_limits import check_zip_directory, open_bounded_
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
+from core.files.constants import MAX_ARCHIVE_BYTES
 
-MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_MEMBER_BYTES = 30 * 1024 * 1024
 MAX_SCAN_BYTES = 256 * 1024 * 1024
 MAX_ENTRIES = 5000

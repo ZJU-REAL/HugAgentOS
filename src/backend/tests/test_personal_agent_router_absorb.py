@@ -13,6 +13,7 @@ from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_router_batching import assistant_rows, counting, run, say, statuses, unattended_result
 from tests.test_personal_agent_routing import claim, expire, prepared, sessions  # noqa: F401
+from personal_agent.constants import BOOTSTRAP_EVENT
 
 
 def arrive(factory, *texts, **options):
@@ -137,7 +138,6 @@ def test_heartbeats_and_other_conversations_are_not_absorbed(sessions):
 
 
 def test_a_hatch_stops_absorption_and_a_heartbeat_turn_takes_nothing_in(sessions):
-    from personal_agent.conversation.router.kinds import BOOTSTRAP_EVENT
     from personal_agent.scheduling import heartbeat
     [first] = say(sessions, "第一")
     turn_id, _ = claim()

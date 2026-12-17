@@ -4,11 +4,11 @@ from core.harness.events import thaw_value
 from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 from core.llm.citations.allocator import CITATION_ALLOCATOR
 from core.llm.citations.anchor import annotate_tool_result
-from core.llm.citations.anchor_state import SKIP_TOOLS
+from core.llm.constants import CITATION_SKIP_TOOLS
 
 
 def citation_candidate(name):
-    return bool(name and name not in SKIP_TOOLS)
+    return bool(name and name not in CITATION_SKIP_TOOLS)
 
 
 def annotate_result(invocation):

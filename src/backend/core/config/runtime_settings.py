@@ -3,6 +3,21 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from .environment import _env, _bool, _int, _float
+from .constants import DEFAULT_CRON_TIMEZONE, SWITCH_OFF_VALUES
+
+
+def _enabled_unless_off(name: str) -> bool:
+    """On unless the variable says 0/false/no/off; unset means on (nightly schedulers)."""
+    return (_env(name, "true") or "").lower() not in SWITCH_OFF_VALUES
+
+
+def _positive_int(name: str, default: int) -> int:
+    """A positive integer; unset, blank, invalid or non-positive values read as ``default``."""
+    raw = (_env(name) or "").strip()
+    if not raw:
+        return default
+    value = _int(raw, default)
+    return value if value > 0 else default
 
 @dataclass(frozen=True)
 class LLMSettings:
@@ -117,6 +132,107 @@ class KnowledgeBaseSettings:
     reranker_url: str = field(default_factory=lambda: _env("RERANKER_URL", "").rstrip("/"))
     reranker_model: str = field(default_factory=lambda: _env("RERANKER_MODEL", ""))
     reranker_api_key: str = field(default_factory=lambda: _env("RERANKER_API_KEY", ""))
+    # Embedding request batch size and timeout (s) for core/models/embedding.
+    embed_batch_size: int = field(
+        default_factory=lambda: max(1, _int(_env("KB_EMBED_BATCH_SIZE", "32"), 32))
+    )
+    embed_timeout_seconds: int = field(
+        default_factory=lambda: max(1, _int(_env("KB_EMBED_TIMEOUT", "120"), 120))
+    )
+    # External knowledge-base retrieval limits (edition_ee/kb/retrieval).
+    retrieve_token_limit: int = field(
+        default_factory=lambda: _positive_int("RETRIEVE_DATASET_TOKEN_LIMIT", 50_000)
+    )
+    retrieve_request_timeout_seconds: int = field(
+        default_factory=lambda: _positive_int("RETRIEVE_DATASET_REQUEST_TIMEOUT_SECONDS", 10)
+    )
+    retrieve_total_timeout_seconds: int = field(
+        default_factory=lambda: _positive_int("RETRIEVE_DATASET_TOTAL_TIMEOUT_SECONDS", 60)
+    )
+    retrieve_max_concurrency: int = field(
+        default_factory=lambda: _positive_int("RETRIEVE_DATASET_MAX_CONCURRENCY", 3)
+    )
+
+
+@dataclass(frozen=True)
+class VisionSettings:
+    """Image understanding limits (core/models/vision/service)."""
+
+    # 图片字节上限。超限直接拒绝，不发给网关——base64 后体积再涨 1/3，
+    # 大图既撑爆请求体又拖垮首字延迟。
+    max_image_bytes: int = field(
+        default_factory=lambda: _int(_env("VISION_MAX_IMAGE_BYTES", str(20 * 1024 * 1024)), 20 * 1024 * 1024)
+    )
+    # 证据缓存有效期（秒）
+    cache_ttl_seconds: int = field(
+        default_factory=lambda: _int(_env("VISION_CACHE_TTL_SECONDS", str(7 * 24 * 3600)), 7 * 24 * 3600)
+    )
+    # 同时在途的识别请求数上限
+    max_concurrency: int = field(default_factory=lambda: _int(_env("VISION_MAX_CONCURRENCY", "4"), 4))
+    # 单次识别超时（秒）
+    call_timeout_seconds: float = field(
+        default_factory=lambda: _float(_env("VISION_CALL_TIMEOUT_SECONDS", "90"), 90.0)
+    )
+
+
+@dataclass(frozen=True)
+class ChannelSettings:
+    """IM channel API endpoints (integrations/channels/adapters)."""
+
+    lark_api_base: str = field(
+        default_factory=lambda: _env("LARK_API_BASE", "https://open.feishu.cn").rstrip("/")
+    )
+    slack_api_base: str = field(
+        default_factory=lambda: _env("SLACK_API_BASE", "https://slack.com/api").rstrip("/")
+    )
+
+
+@dataclass(frozen=True)
+class SchedulerSettings:
+    """Nightly schedulers in orchestration/workers: cron, timezone, switch and limits."""
+
+    # Runs after the distillation window so a night's distilled drafts are already
+    # in place when the cycle looks for patterns.
+    evolution_cron: str = field(default_factory=lambda: _env("EVOLUTION_CRON", "45 3 * * *"))
+    evolution_timezone: str = field(
+        default_factory=lambda: _env("EVOLUTION_CRON_TZ", DEFAULT_CRON_TIMEZONE)
+    )
+    evolution_enabled: bool = field(
+        default_factory=lambda: _enabled_unless_off("EVOLUTION_SCHEDULER_ENABLED")
+    )
+    # How far back the nightly harvest looks. Wide by default because the whole
+    # argument for a backfill is that it makes the evidence corpus large enough to
+    # mine on day one instead of after weeks of waiting — and the support threshold
+    # stays where it is, so a bigger corpus is the only honest way to reach it.
+    evolution_backfill_days: int = field(
+        default_factory=lambda: _int(_env("EVOLUTION_BACKFILL_DAYS", "180") or "180", 180)
+    )
+    # Bounded per night so a first pass over a long history cannot monopolise the
+    # database. Already-harvested turns are skipped, so it resumes rather than repeats.
+    evolution_backfill_max_batches: int = field(
+        default_factory=lambda: _int(_env("EVOLUTION_BACKFILL_MAX_BATCHES", "25") or "25", 25)
+    )
+    # After the evolution window (03:45) so the two nightly passes don't contend.
+    memory_ttl_cron: str = field(default_factory=lambda: _env("MEMORY_TTL_SWEEP_CRON", "15 4 * * *"))
+    memory_ttl_timezone: str = field(
+        default_factory=lambda: _env("MEMORY_TTL_SWEEP_TZ", DEFAULT_CRON_TIMEZONE)
+    )
+    memory_ttl_enabled: bool = field(
+        default_factory=lambda: _enabled_unless_off("MEMORY_TTL_SWEEP_ENABLED")
+    )
+    # After the evolution (03:45) and memory-TTL (04:15) passes.
+    home_suggestions_cron: str = field(
+        default_factory=lambda: _env("HOME_SUGGESTIONS_CRON", "45 4 * * *")
+    )
+    home_suggestions_timezone: str = field(
+        default_factory=lambda: _env("HOME_SUGGESTIONS_TZ", DEFAULT_CRON_TIMEZONE)
+    )
+    home_suggestions_enabled: bool = field(
+        default_factory=lambda: _enabled_unless_off("HOME_SUGGESTIONS_ENABLED")
+    )
+    home_suggestions_max_users: int = field(
+        default_factory=lambda: _int(_env("HOME_SUGGESTIONS_MAX_USERS", "500") or "500", 500)
+    )
 
 @dataclass(frozen=True)
 class RedisSettings:

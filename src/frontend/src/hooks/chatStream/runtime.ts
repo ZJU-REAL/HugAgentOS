@@ -9,7 +9,7 @@ import { writeLocal } from '../../storage';
 import { useAgentStore,useCatalogStore,useChatStore,usePluginStore,useUIStore } from '../../stores';
 import { usePluginUiStore,type CanvasTarget } from '../../stores/pluginUiStore';
 import type { ChatMessage,SubagentStep,ToolCall } from '../../types';
-import { stripMcpToolPrefix } from '../../utils/constants';
+import { stripMcpToolPrefix } from '../../utils/toolNames';
 import {
 isCompactionCheckpointForRun,
 parseContextCompactionState,
@@ -223,7 +223,7 @@ export interface ChatStreamOptions {
   /** Target chat — the stream writes into the assistant bubble at this chat's tail (a snapshot; switching chats has no effect) */
   chatId: string;
   signal?: AbortSignal;
-  /** Thinking mode (chatMode !== 'fast'): determines the <think> stripper's initial phase and re-arming after tools */
+  /** Thinking mode (chatMode !== 'fast'): lets a stray one-character answer fragment wait until after the next tool card */
   enableThinking: boolean;
   /** Placeholder notice shown until the first real event arrives (confirm-then-continue scenarios etc.), never persisted */
   pendingNotice?: string;

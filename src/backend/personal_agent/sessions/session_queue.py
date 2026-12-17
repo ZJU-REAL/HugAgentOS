@@ -21,24 +21,18 @@ from hugagent_cli.contract import (
 )
 from personal_agent.computer.devices import authenticate, is_online
 from personal_agent.models import PersonalDevice, PersonalSessionOperation as Operation, PersonalWorkItem
+from personal_agent.constants import RECONCILED, SESSION_DEADLINE_S, SESSION_RECEIPT_GRACE_S
 
 REDELIVER_AFTER = 15
 # Finished reads are kept this long, then removed.
 KEEP_SECONDS = 24 * 3600
-# How long an operation may take on the device.
-DEADLINE_SECONDS = 60
-# A receipt that arrives just as the deadline passes is still accepted: the desktop's own
-# timeout receipt is written at its deadline and needs a moment to travel.
-RECEIPT_GRACE = 5.0
-# The user checked an uncertain write and said it did not happen.
-RECONCILED = "reconciled"
 
 def public(row, now=None):
     now = now or time.time()
     status = row.status
     if status == "queued" and row.deadline < now:
         status = "expired"  # no device took it before the deadline
-    elif status == "sent" and row.deadline + RECEIPT_GRACE < now:
+    elif status == "sent" and row.deadline + SESSION_RECEIPT_GRACE_S < now:
         status = "outcome_unknown"  # taken, but no receipt came back in time
     return {
         "id": row.id,
@@ -179,7 +173,7 @@ def submit(
         work_item_id=task_id,
         run_id=run_id,
         task_owner=task.owner if task else None,
-        deadline=time.time() + DEADLINE_SECONDS,
+        deadline=time.time() + SESSION_DEADLINE_S,
     )
     db.add(row)
     try:
@@ -292,7 +286,7 @@ def acknowledge(db, ident, token, operation_id, result):
         if row.result != result:
             raise ValueError("Receipt cannot change")
         return {"accepted": True}
-    if row.status != "sent" or row.deadline + RECEIPT_GRACE < time.time() or not active_task(db, row):
+    if row.status != "sent" or row.deadline + SESSION_RECEIPT_GRACE_S < time.time() or not active_task(db, row):
         raise ValueError("Operation expired or revoked")
     # Measured as UTF-8, as the device measures it: escaped CJK would count double.
     if len(json.dumps(result, ensure_ascii=False).encode()) > 2 * 1024 * 1024:
@@ -321,7 +315,7 @@ def check(db, ident, token, operation_id):
         or row.epoch != device.session_epoch
         or not device.sessions_enabled
         or row.status != "sent"
-        or row.deadline + RECEIPT_GRACE < time.time()
+        or row.deadline + SESSION_RECEIPT_GRACE_S < time.time()
         or not active_task(db, row)
     ):
         raise LookupError("Operation revoked")

@@ -4,8 +4,9 @@ import { t } from '../i18n';
 import { IconButton } from '../components/ui';
 import { HostButton, HostNotice } from './ui';
 import type { useActivityGrants } from './useActivityGrants';
-import { type ActivityPermission, PERMISSION_LABELS } from './activityApi';
+import { type ActivityPermission } from './activityApi';
 import './activity.css';
+import { PERMISSION_LABELS } from '../constants/workbench';
 
 /** What this application may do outside its own page. Each switch takes effect at once. */
 export function ActivityControls({ permissions, grants, resourceId }: {

@@ -4,8 +4,12 @@ from core.evolution.cycle import promotion
 from core.evolution.cycle import retirement
 import hashlib
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-from core.evolution.cycle import cycle_extras_constants
 from core.evolution.cycle import usage_evidence
+
+MIN_INTENT_OCCASIONS = 3
+INTENT_MIN_SUCCESS_RATE = 0.6
+MIN_PLAN_VARIETY = 2
+
 
 def asset_id(prefix: str, seed: str) -> str:
     return f"{prefix}-" + hashlib.sha256(seed.encode("utf-8")).hexdigest()[:12]
@@ -21,18 +25,18 @@ def intent_findings(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """
     from core.evolution.assessment.similarity import cluster_intents
 
-    clusters, method = cluster_intents(views, min_support=cycle_extras_constants.MIN_INTENT_OCCASIONS)
+    clusters, method = cluster_intents(views, min_support=MIN_INTENT_OCCASIONS)
     findings: List[Dict[str, Any]] = []
     for cluster in clusters:
-        if cluster.occasions < cycle_extras_constants.MIN_INTENT_OCCASIONS:
+        if cluster.occasions < MIN_INTENT_OCCASIONS:
             # Recurrence inside one conversation is a user rephrasing after a
             # bad answer, which is evidence about that answer, not about demand.
             continue
-        if cluster.plan_variety < cycle_extras_constants.MIN_PLAN_VARIETY:
+        if cluster.plan_variety < MIN_PLAN_VARIETY:
             # Same question, same plan, every time. Already effectively a skill;
             # writing one down adds an asset to maintain and changes nothing.
             continue
-        if cluster.success_rate < cycle_extras_constants.INTENT_MIN_SUCCESS_RATE:
+        if cluster.success_rate < INTENT_MIN_SUCCESS_RATE:
             # Recurring *and* failing. Distilling the current plan would encode
             # the failure. This belongs to attribution, not to promotion.
             findings.append(

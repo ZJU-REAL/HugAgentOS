@@ -3,10 +3,10 @@ import { Button } from 'antd';
 import { Monitor } from 'lucide-react';
 import { registerCanvasRenderer } from '../../canvas/customCanvasRegistry';
 import { useAgentNameStore } from '../shared/agentName';
-import { COMPUTER_CANVAS } from './canvasIds';
 import { LiveScreen } from './LiveScreen';
 import { personalApi, errorText } from '../api';
 import { t } from '../../../i18n';
+import { COMPUTER_CANVAS } from '../../../constants/personalAgent';
 
 /** The cloud computer screen in the canvas. Watching never blocks the agent; control is explicit. */
 export function ComputerCanvas() {

@@ -10,6 +10,14 @@ pseudo-evolution.
 import pytest
 
 from core.evolution.evidence import credit as C
+from core.evolution.constants import (
+    ASSET_MEMORY,
+    ASSET_MODEL,
+    ASSET_ONTOLOGY,
+    ASSET_PROMPT,
+    ASSET_SKILL,
+    T_ORCHESTRATION,
+)
 
 
 def F(**kw) -> C.CreditFeatures:
@@ -42,7 +50,7 @@ def test_repeated_tool_outages_are_environment_not_skill():
 
 def test_model_capability_miss_does_not_patch_an_asset():
     decision = C.assign_credit(F(model_capability_miss=True))
-    assert decision.selected == C.T_MODEL
+    assert decision.selected == ASSET_MODEL
     assert decision.may_produce_candidate is False
 
 
@@ -59,29 +67,29 @@ def test_kb_gap_outranks_a_weak_skill_signal():
 
 def test_memory_conflict_attributes_to_memory():
     decision = C.assign_credit(F(memory_conflicts_current_request=True, memory_injected=3))
-    assert decision.selected == C.T_MEMORY
+    assert decision.selected == ASSET_MEMORY
     assert decision.may_produce_candidate is True
     # The prompt confound is named rather than silently ignored.
-    assert C.T_PROMPT in decision.also_implicated
+    assert ASSET_PROMPT in decision.also_implicated
 
 
 def test_repeated_subsequence_attributes_to_skill_with_workflow_noted():
     decision = C.assign_credit(F(repeated_tool_subsequence=True, skill_selected_count=1))
-    assert decision.selected == C.T_SKILL
-    assert C.T_ORCHESTRATION in decision.also_implicated
+    assert decision.selected == ASSET_SKILL
+    assert T_ORCHESTRATION in decision.also_implicated
 
 
 def test_stagnation_attributes_to_workflow():
     decision = C.assign_credit(
         F(loop_stagnation=True, no_diff_iterations=3, step_order_suspect=True)
     )
-    assert decision.selected == C.T_ORCHESTRATION
+    assert decision.selected == T_ORCHESTRATION
     assert decision.may_produce_candidate is True
 
 
 def test_repeated_denials_with_false_positive_evidence_attribute_to_ontology():
     decision = C.assign_credit(F(gate_denied_count=4, gate_false_positive_evidence=True))
-    assert decision.selected == C.T_ONTOLOGY
+    assert decision.selected == ASSET_ONTOLOGY
 
 
 # ── No-update and unidentifiable ─────────────────────────────────────────────
@@ -120,7 +128,7 @@ def test_tied_targets_report_unidentifiable_rather_than_forcing_a_winner():
 
 def test_unidentifiable_never_produces_a_candidate():
     decision = C.CreditDecision(
-        selected=C.T_SKILL, confidence=0.9, verdict=C.VERDICT_UNIDENTIFIABLE
+        selected=ASSET_SKILL, confidence=0.9, verdict=C.VERDICT_UNIDENTIFIABLE
     )
     assert decision.may_produce_candidate is False
 
@@ -154,7 +162,7 @@ def test_non_asset_targets_are_explicitly_enumerated():
     # Guards against someone quietly making the environment bucket mutable.
     assert C.NON_ASSET_TARGETS == {
         C.T_RETRIEVAL,
-        C.T_MODEL,
+        ASSET_MODEL,
         C.T_ENVIRONMENT,
         C.T_NO_UPDATE,
     }

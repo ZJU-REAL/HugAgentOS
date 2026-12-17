@@ -18,10 +18,9 @@ from core.auth.api_keys import ApiKeyService
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from core.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
 
 router = APIRouter(prefix="/v1/me/api-keys", tags=["API Keys"])
-
-ALLOWED_EXPIRY_DAYS = {7, 30, 90, 180, 365}
 
 
 class CreateApiKeyRequest(BaseModel):
@@ -75,10 +74,10 @@ def create_api_key(
     db: Session = Depends(get_db),
 ):
     _require_api_key_permission(str(user.user_id), db)
-    if body.expires_in_days is not None and body.expires_in_days not in ALLOWED_EXPIRY_DAYS:
+    if body.expires_in_days is not None and body.expires_in_days not in API_KEY_ALLOWED_EXPIRY_DAYS:
         raise BadRequestError(
             message="无效的过期天数",
-            data={"allowed": sorted(ALLOWED_EXPIRY_DAYS)},
+            data={"allowed": sorted(API_KEY_ALLOWED_EXPIRY_DAYS)},
         )
 
     row, raw = ApiKeyService(db).create_key(

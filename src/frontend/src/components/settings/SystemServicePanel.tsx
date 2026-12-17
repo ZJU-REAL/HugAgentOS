@@ -3,9 +3,10 @@ import { Button, Input, Segmented, Select, Switch, message } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { getMyServiceConfigs, testMyServiceConfig, updateMyServiceConfigs, type ServiceConfigGroup, type ServiceConfigItem } from '../../api';
 import { t } from '../../i18n';
-import { INTERNET_SEARCH_ENGINES, isInternetSearchConfigVisible } from '../../utils/internetSearchConfig';
+import { isInternetSearchConfigVisible } from '../../utils/internetSearchConfig';
 import { Blank, IconButton, Page } from '../ui';
 import { SetRow } from './SetRow';
+import { INTERNET_SEARCH_ENGINES } from '../../constants/settings';
 
 const PARSE_METHODS = [{ value: 'auto', label: t('自动') }, { value: 'ocr', label: 'OCR' }, { value: 'txt', label: t('文本') }];
 const BOOLEAN_KEYS = new Set(['file_parser.formula_enable', 'file_parser.table_enable', 'sandbox.code_capability_enable']);

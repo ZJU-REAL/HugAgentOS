@@ -10,6 +10,7 @@ from personal_agent import access
 from personal_agent import extension
 from personal_agent.context import AgentContext
 from tests.test_personal_agent import sessions  # noqa: F401  (shared fixture)
+from personal_agent.constants import MODULE_NAME
 
 
 @pytest.fixture
@@ -31,13 +32,13 @@ def test_disabled_module_registers_nothing(empty_registry, monkeypatch):
     assert registry.routers() == () and registry.lifecycle_hooks() == () and registry.channel_routes() == ()
     assert registry.sandbox_route("pa_box_x") is None
     with pytest.raises(ValueError):
-        registry.agent_profile(access.NAME)
+        registry.agent_profile(MODULE_NAME)
 
 
 def test_enabled_module_registers_every_hook(empty_registry, monkeypatch):
     monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "true")
     assert extension.setup() is True
-    profile = registry.agent_profile(access.NAME)
+    profile = registry.agent_profile(MODULE_NAME)
     assert profile.tool_filter("pa_report") and profile.tool_filter("Bash") and not profile.tool_filter("bash")
     assert not profile.tool_filter("Read") and not profile.tool_filter("background_process")
     assert profile.inherit_default_mcps is False
@@ -50,7 +51,7 @@ def test_access_needs_module_and_capability(sessions, empty_registry, monkeypatc
     _edition(monkeypatch, "ee")
     with sessions() as db:
         assert access.allowed(db, "owner") is False  # module off
-        registry.mark_enabled(access.NAME)
+        registry.mark_enabled(MODULE_NAME)
         assert access.allowed(db, "owner") is False  # no permission
         grant(db, "owner")
         assert access.allowed(db, "owner") is True
@@ -65,7 +66,7 @@ def test_revoked_user_stops_background_work(sessions, empty_registry, monkeypatc
     from personal_agent.scheduling import schedules
     from personal_agent.worker import executor as module
 
-    registry.mark_enabled(access.NAME)
+    registry.mark_enabled(MODULE_NAME)
     monkeypatch.setattr(module, "SessionLocal", sessions)
     monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
     with sessions() as db:
@@ -132,7 +133,7 @@ def test_community_access_requires_existing_user_and_enabled_module(sessions, em
     _edition(monkeypatch, "ce")
     with sessions() as db:
         assert not access.allowed(db, "owner")
-        registry.mark_enabled(access.NAME)
+        registry.mark_enabled(MODULE_NAME)
         assert access.allowed(db, "owner")
         assert not access.allowed(db, "missing")
         assert not access.allowed(db, "")

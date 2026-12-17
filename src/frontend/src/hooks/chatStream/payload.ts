@@ -3,7 +3,7 @@ import type { ChatStreamState } from './state';
 
 import { reduceControls } from './controls';
 import { reduceLifecycleAndTools } from './lifecycleAndTools';
-import { finalizeRunningTools,processTextChunk } from './messageReducer';
+import { appendTextSeg,finalizeRunningTools } from './messageReducer';
 import { appendOrUpdate } from './messageStore';
 import { reduceToolResultsAndMeta } from './toolResultsAndMeta';
 export function handleSsePayload(s: ChatStreamState, payload: string) {
@@ -58,7 +58,7 @@ if (eventType === 'content' || eventType === 'ai_message' || eventType === 'text
         textChunk = trimmedPayload;
     }
     if (textChunk) {
-        processTextChunk(s, textChunk);
+        appendTextSeg(s, textChunk);
         appendOrUpdate(s, true);
     }
 }

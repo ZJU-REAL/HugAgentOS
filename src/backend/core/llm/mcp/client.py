@@ -1,15 +1,10 @@
 """SDK-native connections; project authorization is attached at the transport boundary."""
-import asyncio
-import hashlib
-import json
 import math
 import os
-import weakref
 from contextlib import asynccontextmanager
 from typing import Any
 import httpx2
 from mcp import Client, StdioServerParameters
-from mcp.client.caching import CacheConfig, InMemoryResponseCacheStore
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
@@ -53,12 +48,19 @@ def is_http_cfg(cfg: dict) -> bool:
     return cfg.get("transport") in HTTP_TRANSPORTS
 
 
+def discovery_timeout(cfg: dict) -> float:
+    """Handshake + listing deadline; agent assembly may set a shorter one per server
+    (core.llm.mcp.discovery), probes a longer one."""
+    return _positive_timeout(cfg.get("discovery_timeout"), 30.0)
+
+
 @asynccontextmanager
 async def authorized_transport(name, cfg):
-    from core.llm.mcp.invocation import HEADER, PLUGIN_HEADER, for_url
+    from core.llm.mcp.invocation import for_url
+    from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
     provider = cfg.get("oauth_provider")
     headers = cfg.get("headers") or {}
-    signed = any(key.lower() == HEADER.lower() for key in headers)
+    signed = any(key.lower() == MCP_INVOCATION_HEADER.lower() for key in headers)
 
     async def authorize(request):
         from core.llm.mcp.callbacks import CURRENT_CALL
@@ -72,7 +74,7 @@ async def authorized_transport(name, cfg):
         if signed:
             request.headers.update(for_url(
                 cfg["url"], request.headers.get("x-current-user-id"),
-                request.headers.get("x-chat-id"), request.headers.get(PLUGIN_HEADER, ""),
+                request.headers.get("x-chat-id"), request.headers.get(MCP_PLUGIN_HEADER, ""),
             ))
 
     timeout = _http_transport_timeout(name, cfg, _execution_timeout(name, cfg))
@@ -93,31 +95,6 @@ async def authorized_transport(name, cfg):
                 yield streams
 
 
-# Listings outlive a run: each run opens its own HTTP client, so discovery results
-# are shared through one store per event loop, partitioned by authorization context.
-FIRST_PARTY_LISTING_TTL_MS = 60_000
-_VOLATILE_HEADERS = frozenset({"x-chat-id", "x-conversation-id", "x-hugagent-invocation"})
-_listing_stores = weakref.WeakKeyDictionary()
-
-
-def listing_cache(cfg: dict):
-    """Cache config for an HTTP server, or None to keep the SDK's per-client default."""
-    if not is_http_cfg(cfg) or cfg.get("oauth_provider") is not None:
-        return None
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return None
-    from core.llm.mcp.invocation import audience_for
-    headers = {str(k).lower(): str(v) for k, v in (cfg.get("headers") or {}).items()
-               if str(k).lower() not in _VOLATILE_HEADERS}
-    partition = hashlib.sha256(json.dumps(headers, sort_keys=True).encode()).hexdigest()
-    store = _listing_stores.setdefault(loop, InMemoryResponseCacheStore())
-    # Built-in servers send no freshness hints; their listings change only on deploy.
-    ttl = FIRST_PARTY_LISTING_TTL_MS if audience_for(cfg["url"]) else 0
-    return CacheConfig(store=store, partition=partition, target_id=cfg["url"], default_ttl_ms=ttl)
-
-
 class AuthorizedClient(Client):
     """Reject schema changes within a frozen run instead of replaying an old permission."""
     def freeze(self, descriptors):
@@ -134,16 +111,17 @@ class AuthorizedClient(Client):
 
 
 def make_client(name: str, cfg: dict, *, sampling_callback=None, elicitation_callback=None) -> Client:
-    """One native client per authorized lifetime; negotiation and caches belong to the SDK."""
+    """One native client per authorized lifetime; negotiation belongs to the SDK.
+
+    Cross-run listing reuse lives in core.llm.mcp.discovery, which can verify a reused
+    listing against the live server before any call; an SDK response cache cannot."""
     transport = (authorized_transport(name, cfg) if is_http_cfg(cfg) else
                  StdioServerParameters(command=cfg.get("command", "python"),
                                        args=cfg.get("args", []), env=cfg.get("env") or None,
                                        cwd=cfg.get("cwd")))
-    cache = listing_cache(cfg)
     # Interactive sessions also serve resources/prompts, whose SDK methods expose
     # no per-request timeout. Session.open bounds discovery, and SessionTool
     # bounds each invocation; never mutate a shared SDK timer during a callback.
     sdk_timeout = math.inf if elicitation_callback is not None else _execution_timeout(name, cfg)
     return AuthorizedClient(transport, mode="auto", read_timeout_seconds=sdk_timeout,
-                            sampling_callback=sampling_callback, elicitation_callback=elicitation_callback,
-                            **({"cache": cache} if cache is not None else {}))
+                            sampling_callback=sampling_callback, elicitation_callback=elicitation_callback)

@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from core.sandbox.processes.sessions import ProcessSessionError, ProcessSessions
+from core.sandbox.workspace import paths
 from fastapi import HTTPException
 from pydantic import BaseModel
 
@@ -82,7 +83,7 @@ def install(server):
                 prefix=".__process_script_",
                 suffix=suffix,
                 dir=server._workspace_rules().script_directory(
-                    root, server.WORKSPACE_ROOT, req.language
+                    root, paths.WORKSPACE, req.language
                 ),
             )
             script = Path(name)

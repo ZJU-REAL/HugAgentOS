@@ -1,4 +1,5 @@
 from features.marketplace import plugin_market
+from integrations.yida.execution import _NO_WS_MARKER
 """Shared Yida plugin, connection service, path, and SKILL.md regression tests.
 
 No dependency on real Yida or a real sandbox. EE persistent-sandbox state tests
@@ -302,7 +303,7 @@ async def test_yida_run_in_sandbox_heals_stale_sandbox(monkeypatch):
                 req.session_id == "yida-connect-u1"
             )  # must carry the synthetic session → persistent sandbox
             if calls["exec"] == 1:
-                return completed(f"{ys._NO_WS_MARKER}\n", 97)  # stale: no mount
+                return completed(f"{_NO_WS_MARKER}\n", 97)  # stale: no mount
             return completed(
                 '{"status":"need_qr_scan","qr_url":"https://q",' '"session_file":".cache/qr.json"}',
                 0,

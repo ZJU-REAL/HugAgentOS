@@ -11,31 +11,7 @@ from core.infra.time import as_utc
 from features.workbench.installation_binding import exact as resolve, device_records
 from fastapi import HTTPException
 from sqlalchemy import or_
-
-WORKSPACE_CAPABILITIES = {
-    "background",
-    "resource.attach",
-    "resource.close",
-    "data.query",
-    "file.pick",
-    "host.info",
-    "platform.runtimeCapabilities",
-    "badge.update",
-    "state.save",
-    "resource.command",
-    "platform.openExternal",
-    "applications",
-    "state.load",
-    "resource.open",
-    "navigation.open",
-    "file.save",
-    "chat.compose",
-    "notification.show",
-    "workspace.navigate",
-    "resource.lease",
-    "workspace",
-    "lifecycle.setDirty",
-}
+from features.workbench.constants import WORKSPACE_CAPABILITIES
 
 
 def application_key(row, app_id, source):

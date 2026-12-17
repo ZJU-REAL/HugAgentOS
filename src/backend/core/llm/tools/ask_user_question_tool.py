@@ -12,6 +12,7 @@ from core.llm.tools import user_questions
 from core.llm.tools._common import resp_json
 from pydantic import ConfigDict, Field
 from typing_extensions import NotRequired, TypedDict
+from core.sandbox.constants import STATUS_BLOCKED
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def _error_response(status: str) -> ToolChunk:
             "ask_user_question timed out before the user answered; do not repeat the same "
             "question and continue with the safest reasonable default",
         ),
-        user_questions.STATUS_BLOCKED: (
+        STATUS_BLOCKED: (
             "NO_PROVIDER",
             "no user-questions provider is registered",
         ),

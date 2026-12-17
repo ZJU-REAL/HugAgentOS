@@ -26,10 +26,10 @@ from __future__ import annotations
 
 import os
 import secrets
+from core.infra.constants import SANDBOX_RUNNER_TOKEN_ENV
 
-ENV_VAR = "SANDBOX_RUNNER_TOKEN"
 
-_token = (os.getenv(ENV_VAR) or "").strip()
+_token = (os.getenv(SANDBOX_RUNNER_TOKEN_ENV) or "").strip()
 
 
 def token() -> str:
@@ -55,4 +55,4 @@ def auth_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {_token}"} if _token else {}
 
 
-__all__ = ["ENV_VAR", "auth_headers", "ensure_token", "token"]
+__all__ = ["SANDBOX_RUNNER_TOKEN_ENV", "auth_headers", "ensure_token", "token"]

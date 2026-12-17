@@ -1,7 +1,6 @@
 """User management API routes (v1)."""
 
 import logging
-import os
 import re
 import time
 import uuid
@@ -18,6 +17,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Path, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from core.config.environment import deployment_environment
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +192,7 @@ def complete_my_onboarding(
     final, idempotent checkpoint that unlocks the normal application shell.
     """
     from core.db.models import ModelProvider, ModelRoleAssignment
-    from core.auth.local_users_constants import CE_ONBOARDING_VERSION
+    from core.auth.constants import CE_ONBOARDING_VERSION
 
     if settings.edition.edition != "ce":
         raise AccessDeniedError(
@@ -321,7 +321,7 @@ def upload_my_avatar(
     if not user_shadow:
         raise ResourceNotFoundError(resource_type="user", resource_id=user.user_id)
 
-    env = os.getenv("ENVIRONMENT", "dev")
+    env = deployment_environment()
     storage_key = f"{env}/avatars/{user.user_id}/{uuid.uuid4().hex}.{ext}"
     try:
         get_storage().upload_bytes(file_bytes, storage_key)

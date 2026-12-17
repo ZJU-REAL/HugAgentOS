@@ -11,19 +11,15 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple
+from core.evolution.constants import SCOPE_USER
+from core.memory.constants import OP_REWEIGHT
 
 logger = logging.getLogger(__name__)
-
-OP_MERGE = "merge"
-OP_DELETE = "delete"
-OP_REWEIGHT = "reweight"
 
 # Operations safe to apply without review. Everything else escalates — the
 # asymmetry is deliberate: a wrong reweight is recoverable, a wrong deletion or
 # a cross-user leak is not.
 AUTO_APPLICABLE = frozenset({OP_REWEIGHT})
-
-SCOPE_USER = "user"
 
 
 @dataclass

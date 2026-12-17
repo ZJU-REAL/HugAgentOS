@@ -10,8 +10,9 @@ import re
 import shutil
 import time
 
-from personal_agent.memory import layout, store, versions
+from personal_agent.memory import store, versions
 from personal_agent.workspace import files
+from personal_agent.constants import MEMORY_DIR, MEMORY_SCHEMA_FILE, WRITER_SYSTEM
 
 KEEP = 14
 SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -59,19 +60,19 @@ def restore(db, agent, snapshot_id, *, run_id=None):
     source = _root(agent.id) / snapshot_id
     if not (source / "manifest.json").is_file(): raise LookupError("Snapshot not found")
     # _schema.md is the platform's, never an old copy of it (seed keeps it current).
-    wanted = {layout.DIR + "/" + p.name: p.read_text(encoding="utf-8") for p in source.iterdir()
-              if p.name.endswith(".md") and layout.DIR + "/" + p.name != layout.SCHEMA}
-    current = {rel: text for rel, text in store.wiki(agent.id).items() if rel != layout.SCHEMA}
+    wanted = {MEMORY_DIR + "/" + p.name: p.read_text(encoding="utf-8") for p in source.iterdir()
+              if p.name.endswith(".md") and MEMORY_DIR + "/" + p.name != MEMORY_SCHEMA_FILE}
+    current = {rel: text for rel, text in store.wiki(agent.id).items() if rel != MEMORY_SCHEMA_FILE}
     # Writes first, deletions last: a failure part way never leaves pages deleted and unversioned.
     for rel, text in wanted.items():
         if current.get(rel) == text: continue
         files._write_file(agent.id, rel, text, None)
-        versions.record(db, agent.id, rel, current.get(rel), text, layout.SYSTEM, run_id=run_id)
-    fd = files._open_dir(files.local_workspace(agent.id), [layout.DIR], create=True)
+        versions.record(db, agent.id, rel, current.get(rel), text, WRITER_SYSTEM, run_id=run_id)
+    fd = files._open_dir(files.local_workspace(agent.id), [MEMORY_DIR], create=True)
     try:
         for rel in sorted(set(current) - set(wanted)):
             os.unlink(rel.split("/", 1)[1], dir_fd=fd)
-            versions.record(db, agent.id, rel, current[rel], None, layout.SYSTEM, run_id=run_id)
+            versions.record(db, agent.id, rel, current[rel], None, WRITER_SYSTEM, run_id=run_id)
         os.fsync(fd)
     finally:
         os.close(fd)

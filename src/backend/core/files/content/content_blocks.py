@@ -5,7 +5,14 @@ from typing import Any, Mapping
 from core.db.models import ContentBlock
 from sqlalchemy.orm import Session
 from core.files.content import branding
-from core.files.content import content_blocks_constants
+from core.files.constants import (
+    DICT_PAYLOAD_BLOCKS,
+    DOCS_BLOCK_MAP,
+    PROMPT_BLOCK_MAP,
+    PROMPT_VERSIONS_ALIAS,
+    RETIRED_BLOCK_ALIASES,
+    SNAPSHOT_SCHEMA_VERSION,
+)
 
 class ContentSnapshotError(ValueError):
     """Raised when a docs content snapshot is invalid."""
@@ -21,7 +28,7 @@ def serialize_block(row: ContentBlock | None, alias: str | None = None) -> dict[
 
 def build_docs_snapshot(
     db: Session,
-    block_map: Mapping[str, str] = content_blocks_constants.DOCS_BLOCK_MAP,
+    block_map: Mapping[str, str] = DOCS_BLOCK_MAP,
 ) -> dict[str, Any]:
     """Build a portable JSON snapshot for content blocks.
 
@@ -32,7 +39,7 @@ def build_docs_snapshot(
     row_map = {row.id: row for row in rows}
 
     return {
-        "schema_version": content_blocks_constants.SNAPSHOT_SCHEMA_VERSION,
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "blocks": {
             alias: serialize_block(row_map.get(db_id), alias) for alias, db_id in block_map.items()
@@ -53,23 +60,23 @@ def parse_snapshot_datetime(value: Any) -> datetime | None:
 
 def normalize_docs_snapshot(
     snapshot: Mapping[str, Any],
-    block_map: Mapping[str, str] = content_blocks_constants.DOCS_BLOCK_MAP,
+    block_map: Mapping[str, str] = DOCS_BLOCK_MAP,
 ) -> dict[str, Any]:
     """Validate and normalize an incoming content snapshot."""
     if not isinstance(snapshot, Mapping):
         raise ContentSnapshotError("Snapshot body must be a JSON object")
 
-    schema_version = snapshot.get("schema_version", content_blocks_constants.SNAPSHOT_SCHEMA_VERSION)
-    if schema_version != content_blocks_constants.SNAPSHOT_SCHEMA_VERSION:
+    schema_version = snapshot.get("schema_version", SNAPSHOT_SCHEMA_VERSION)
+    if schema_version != SNAPSHOT_SCHEMA_VERSION:
         raise ContentSnapshotError(
-            f"Unsupported schema_version: {schema_version}. Expected {content_blocks_constants.SNAPSHOT_SCHEMA_VERSION}"
+            f"Unsupported schema_version: {schema_version}. Expected {SNAPSHOT_SCHEMA_VERSION}"
         )
 
     raw_blocks = snapshot.get("blocks")
     if not isinstance(raw_blocks, Mapping):
         raise ContentSnapshotError("Snapshot.blocks must be an object")
 
-    unknown_blocks = set(raw_blocks.keys()) - set(block_map.keys()) - content_blocks_constants.RETIRED_BLOCK_ALIASES
+    unknown_blocks = set(raw_blocks.keys()) - set(block_map.keys()) - RETIRED_BLOCK_ALIASES
     if unknown_blocks:
         raise ContentSnapshotError(
             f"Unknown blocks in snapshot: {', '.join(sorted(unknown_blocks))}"
@@ -84,7 +91,7 @@ def normalize_docs_snapshot(
             raise ContentSnapshotError(f"Snapshot block '{alias}' must be an object")
 
         payload = raw_block.get("payload", branding.default_payload(alias))
-        expected_type = dict if alias in content_blocks_constants.DICT_PAYLOAD_BLOCKS else list
+        expected_type = dict if alias in DICT_PAYLOAD_BLOCKS else list
         if not isinstance(payload, expected_type):
             kind = "object" if expected_type is dict else "list"
             raise ContentSnapshotError(f"Snapshot block '{alias}'.payload must be a {kind}")
@@ -103,7 +110,7 @@ def normalize_docs_snapshot(
         raise ContentSnapshotError("Snapshot.exported_at must be a string")
 
     return {
-        "schema_version": content_blocks_constants.SNAPSHOT_SCHEMA_VERSION,
+        "schema_version": SNAPSHOT_SCHEMA_VERSION,
         "exported_at": exported_at,
         "blocks": normalized_blocks,
     }
@@ -115,7 +122,7 @@ def import_docs_snapshot(
     *,
     overwrite: bool = True,
     default_updated_by: str | None = None,
-    block_map: Mapping[str, str] = content_blocks_constants.DOCS_BLOCK_MAP,
+    block_map: Mapping[str, str] = DOCS_BLOCK_MAP,
 ) -> dict[str, Any]:
     """Import a content snapshot into the current database."""
     normalized = normalize_docs_snapshot(snapshot, block_map=block_map)
@@ -160,8 +167,8 @@ def import_docs_snapshot(
 def _prompt_hub_map() -> dict[str, str]:
     return {
         alias: db_id
-        for alias, db_id in content_blocks_constants.PROMPT_BLOCK_MAP.items()
-        if alias != content_blocks_constants.PROMPT_VERSIONS_ALIAS
+        for alias, db_id in PROMPT_BLOCK_MAP.items()
+        if alias != PROMPT_VERSIONS_ALIAS
     }
 
 
@@ -178,7 +185,7 @@ def build_prompt_snapshot(db: Session) -> dict[str, Any]:
     pool = prompt_storage.export_pool(db)
     updated = [v["updated_at"] for v in pool["versions"] if v.get("updated_at")]
     snapshot["blocks"] = {
-        content_blocks_constants.PROMPT_VERSIONS_ALIAS: {
+        PROMPT_VERSIONS_ALIAS: {
             "payload": pool,
             "updated_at": max(updated) if updated else None,
             "updated_by": None,
@@ -202,20 +209,20 @@ def import_prompt_snapshot(
     """
     from core.llm import prompt_storage
 
-    normalized = normalize_docs_snapshot(snapshot, block_map=content_blocks_constants.PROMPT_BLOCK_MAP)
-    pool_block = normalized["blocks"].pop(content_blocks_constants.PROMPT_VERSIONS_ALIAS, None)
+    normalized = normalize_docs_snapshot(snapshot, block_map=PROMPT_BLOCK_MAP)
+    pool_block = normalized["blocks"].pop(PROMPT_VERSIONS_ALIAS, None)
     imported: list[str] = []
     skipped: list[str] = []
     if pool_block is not None:
         if not overwrite and prompt_storage.list_versions(db=db):
-            skipped.append(content_blocks_constants.PROMPT_VERSIONS_ALIAS)
+            skipped.append(PROMPT_VERSIONS_ALIAS)
         else:
             prompt_storage.replace_pool(
                 pool_block["payload"],
                 db=db,
                 updated_by=pool_block["updated_by"] or default_updated_by or "admin_import",
             )
-            imported.append(content_blocks_constants.PROMPT_VERSIONS_ALIAS)
+            imported.append(PROMPT_VERSIONS_ALIAS)
     if normalized["blocks"]:
         hub = import_docs_snapshot(
             db,

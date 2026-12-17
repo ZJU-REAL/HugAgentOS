@@ -12,13 +12,14 @@ from typing import Optional
 
 from core.auth.backend import UserContext, get_current_user
 from features.desktop.auth.bridge import bridge_enabled
-from personal_agent.device_link import ACTIONS, SESSIONS, UI_ELEMENTS, store
+from personal_agent.device_link import store
 from personal_agent.device_link.dispatch import run_driver
 from personal_agent.device_link.runner import current_account, current_link, runner
 from personal_agent.device_link.ui_host import host as ui_host
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from personal_agent.constants import CAPABILITY_SESSIONS, CAPABILITY_UI_ELEMENTS, DEVICE_ACTIONS
 
 router = APIRouter(prefix="/v1/device-link", tags=["Device Link"])
 
@@ -64,13 +65,13 @@ async def _status(owner, fresh: bool = False):
     probe = await _probe(fresh)
     control = bool(probe.get("control"))
     # The accessibility host adds element reads and actions on a Mac that allows them.
-    actions = ACTIONS | ({UI_ELEMENTS} if control and await ui_host.available() else frozenset())
+    actions = DEVICE_ACTIONS | ({CAPABILITY_UI_ELEMENTS} if control and await ui_host.available() else frozenset())
     link = current_link(owner)
     link_state = runner.snapshot() if link else {"state": "unlinked", "error": None, "last_contact": None, "activity": None}
     return {
         "platform": PLATFORMS.get(platform.system(), "linux"),
         "default_name": platform.node(),
-        "capabilities": sorted((actions if control else frozenset()) | {SESSIONS}),
+        "capabilities": sorted((actions if control else frozenset()) | {CAPABILITY_SESSIONS}),
         "control_supported": control,
         "permissions": probe.get("permissions"),
         "link": _view(link),

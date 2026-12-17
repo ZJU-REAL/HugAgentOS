@@ -159,12 +159,14 @@ async def download_resource(resource_id: str, download_id: str, user: UserContex
         await response.aclose()
         await client.aclose()
         raise HTTPException(response.status_code, "download_unavailable")
+    from core.config.settings import settings
+    limit = settings.sandbox.artifact_max_bytes
     async def content():
         try:
             total = 0
             async for chunk in response.aiter_bytes():
                 total += len(chunk)
-                if total > 100 * 1024 * 1024:
+                if total > limit:
                     raise ValueError("download_limit")
                 yield chunk
         finally:

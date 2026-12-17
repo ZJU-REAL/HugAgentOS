@@ -6,8 +6,13 @@ from typing import Iterable, Optional, Sequence
 from features.knowledge.parser_types import RawAsset
 from features.knowledge.parser_extract import image_extension_for_mime
 import logging
+from core.config.environment import deployment_environment
 logger = logging.getLogger(__name__)
-from features.knowledge import kb_assets_state
+from features.knowledge.constants import ASSET_ROW_PREFIX
+
+MIN_ASSET_EDGE_PX = int(os.getenv("KB_ASSET_MIN_EDGE_PX", "64"))
+
+MIN_ASSET_BYTES = int(os.getenv("KB_ASSET_MIN_BYTES", "4096"))
 
 def multimodal_indexing_enabled(indexing_config: Optional[dict]) -> bool:
     """Whether to extract and index media for this document.
@@ -39,7 +44,7 @@ def asset_public_url(asset_id: str) -> str:
 
 def is_worth_indexing(asset: RawAsset) -> bool:
     """Filter out layout noise (rules, bullets, logos) before it costs a vision call."""
-    if len(asset.data) < kb_assets_state.MIN_ASSET_BYTES:
+    if len(asset.data) < MIN_ASSET_BYTES:
         return False
     try:
         import io
@@ -48,7 +53,7 @@ def is_worth_indexing(asset: RawAsset) -> bool:
 
         with Image.open(io.BytesIO(asset.data)) as im:
             width, height = im.size
-        if min(width, height) < kb_assets_state.MIN_ASSET_EDGE_PX:
+        if min(width, height) < MIN_ASSET_EDGE_PX:
             return False
     except Exception:
         # Pillow missing or the bytes are not a decodable image — the byte-size floor
@@ -107,7 +112,7 @@ def persist_assets(
     if not assets:
         return []
 
-    env = os.getenv("ENVIRONMENT", "dev")
+    env = deployment_environment()
     storage = get_storage()
     created: list = []
 
@@ -193,8 +198,8 @@ def fetch_assets_for_chunks(chunk_ids: Iterable[str], *, max_per_chunk: int = 4)
     if not ids:
         return {}
 
-    direct = [c for c in ids if not c.startswith(kb_assets_state.ASSET_ROW_PREFIX)]
-    orphan_asset_ids = [c[len(kb_assets_state.ASSET_ROW_PREFIX) :] for c in ids if c.startswith(kb_assets_state.ASSET_ROW_PREFIX)]
+    direct = [c for c in ids if not c.startswith(ASSET_ROW_PREFIX)]
+    orphan_asset_ids = [c[len(ASSET_ROW_PREFIX) :] for c in ids if c.startswith(ASSET_ROW_PREFIX)]
 
     try:
         from core.db.engine import SessionLocal
@@ -212,7 +217,7 @@ def fetch_assets_for_chunks(chunk_ids: Iterable[str], *, max_per_chunk: int = 4)
             rows = db.query(KBAsset).filter(or_(*clauses)).order_by(KBAsset.asset_index).all()
             grouped: dict[str, list[dict]] = {}
             for row in rows:
-                key = row.chunk_id or f"{kb_assets_state.ASSET_ROW_PREFIX}{row.asset_id}"
+                key = row.chunk_id or f"{ASSET_ROW_PREFIX}{row.asset_id}"
                 bucket = grouped.setdefault(key, [])
                 if len(bucket) >= max_per_chunk:
                     continue

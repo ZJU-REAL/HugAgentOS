@@ -9,7 +9,7 @@ from typing import Any, AsyncIterator, Callable, Dict, Optional
 
 import core.runs.events.subscription as subscription
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 from core.infra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -57,7 +57,7 @@ async def follow_run_as_sse(
         while True:
             try:
                 kind, payload = await asyncio.wait_for(
-                    queue.get(), timeout=settings.HEARTBEAT_INTERVAL_SEC
+                    queue.get(), timeout=run_constants.HEARTBEAT_INTERVAL_SEC
                 )
             except asyncio.TimeoutError:
                 yield ": heartbeat\n\n"

@@ -1,9 +1,10 @@
 """Seed values for the built-in turbo chat mode."""
 from __future__ import annotations
 from typing import Any, Dict
-from core.db.models.chat_mode import TOOL_SCOPE_RESTRICTED
+from core.db.constants import TOOL_SCOPE_RESTRICTED
 import logging
-from core.chat import mode_types
+from core.chat.constants import SLUG_TURBO
+from core.config.constants import DEFAULT_TURBO_MAX_ITERS, DEFAULT_TURBO_MCP_SERVER_IDS
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +24,12 @@ def turbo_seed_fields() -> Dict[str, Any]:
         iters = turbo_max_iters()
     except Exception:  # noqa: BLE001 — 配置层不可用时用内置检索三件套兜底
         logger.warning("[chat_mode] 读 turbo.* 配置失败，极速模式按内置默认播种", exc_info=True)
-        mcp_ids = ["internet_search", "retrieve_dataset_content", "web_fetch"]
-        skill_ids, plugin_ids, manual, iters = [], [], True, 4
+        mcp_ids = sorted(DEFAULT_TURBO_MCP_SERVER_IDS)
+        skill_ids, plugin_ids, manual, iters = [], [], True, DEFAULT_TURBO_MAX_ITERS
 
     return {
         "id": "mode_builtin_turbo",
-        "slug": mode_types.SLUG_TURBO,
+        "slug": SLUG_TURBO,
         "name": "极速模式",
         "description": "只留检索类工具、不思考，秒级直达结果",
         "owner_user_id": None,

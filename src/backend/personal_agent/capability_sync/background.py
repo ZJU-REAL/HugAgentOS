@@ -9,11 +9,11 @@ without the Personal Agent extension, or a test that never installs it, never sy
 import logging
 import threading
 import time
+from personal_agent.constants import SYNC_ALL_OWNERS
 
 logger = logging.getLogger(__name__)
 
 DEBOUNCE_SECONDS = 1.0
-ALL = object()
 
 
 class Queue:
@@ -34,7 +34,7 @@ class Queue:
         """user_id, or ALL for every owner whose binding names a platform skill or plugin."""
         with self.cond:
             if not self.started: return False
-            if user_id is ALL: self.everyone = True
+            if user_id is SYNC_ALL_OWNERS: self.everyone = True
             else: self.pending.add(str(user_id))
             self.cond.notify()
             return True

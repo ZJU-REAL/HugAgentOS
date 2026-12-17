@@ -3,14 +3,17 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from core.evolution.cycle import patterns
-from core.evolution.cycle import promotion_constants
+from core.evolution import constants as evolution_constants
 from core.evolution.cycle import promotion_types
+
+MIN_CONSTRAINT_CONTEXTS = 2
+
 
 def extract_ordering_constraints(
     episodes: Sequence[Dict[str, Any]],
     *,
-    min_support: int = promotion_constants.MIN_SUPPORT,
-    min_contexts: int = promotion_constants.MIN_CONSTRAINT_CONTEXTS,
+    min_support: int = evolution_constants.MIN_SUPPORT,
+    min_contexts: int = MIN_CONSTRAINT_CONTEXTS,
 ) -> List[promotion_types.OrderingConstraint]:
     """Find orderings that hold *invariantly* across successful episodes.
 

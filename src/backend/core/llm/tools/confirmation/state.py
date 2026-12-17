@@ -1,20 +1,19 @@
 """Local confirmation state, deduplication and session-scoped decisions."""
 
 from __future__ import annotations
-from core.sandbox.permissions.vocabulary import (
-    KIND_MYSPACE,
+from core.sandbox.constants import (
+    DECISION_ALLOW,
+    DECISION_ALLOW_SESSION,
+    DECISION_CHOICE,
+    DECISION_DENY,
+    DECISION_SKIP,
     KIND_AUTOMATION,
     KIND_DESIGN_PICK,
     KIND_LOCAL_CMD,
     KIND_LOCAL_PATH_PREFIX,
+    KIND_MYSPACE,
     KIND_TOOL_PERMISSION,
     KIND_TOOL_PREFIX,
-    DECISION_ALLOW,
-    DECISION_ALLOW_SESSION,
-    DECISION_DENY,
-    DECISION_CHOICE,
-    DECISION_SKIP,
-    STATUS_BLOCKED,  # read as state.STATUS_BLOCKED by gate.py
 )
 
 import asyncio
@@ -25,14 +24,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
-from core.llm.runtime.human_interaction import MAX_WAIT_SECONDS
+from core.llm.constants import HUMAN_INTERACTION_IDLE_TTL_S
 
 logger = logging.getLogger(__name__)
 _DECISIONS = (DECISION_ALLOW, DECISION_ALLOW_SESSION, DECISION_DENY)
 _DECISION_TIMEOUT = "_timeout"
 _DESIGN_DECISIONS = (DECISION_CHOICE, DECISION_SKIP)
-_TTL_S = 1800
-_DEFAULT_WAIT_S = MAX_WAIT_SECONDS
 
 
 @dataclass
@@ -99,7 +96,7 @@ def _scope_covers(kind: str, granted: str, logical_path: str) -> bool:
 
 def _gc(now: float) -> None:
     """Lazily clean up expired chat state (call while holding the lock). Chats with pending items / suspended waiters are not cleaned."""
-    dead = [c for c, st in process_state().CHATS.items() if now - st.last_ts > _TTL_S and (not st.pending)]
+    dead = [c for c, st in process_state().CHATS.items() if now - st.last_ts > HUMAN_INTERACTION_IDLE_TTL_S and (not st.pending)]
     for c in dead:
         process_state().CHATS.pop(c, None)
 

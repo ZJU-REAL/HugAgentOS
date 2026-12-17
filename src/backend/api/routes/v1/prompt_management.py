@@ -858,7 +858,7 @@ async def desktop_preview(request: DesktopPreviewRequest, _=Depends(require_conf
     """Render a saved desktop version without activating it or launching an agent."""
     from core.config.local_mode import local_mode_enabled
     from prompts.desktop_templates import desktop_version, render_desktop_part
-    from prompts.desktop_workspace import SKIP_PARTS
+    from prompts.constants import SKIP_PARTS
     from prompts.prompt_runtime import build_system_prompt
     version = await run_in_session(
         lambda db: prompt_versions_module.get_version("desktop", request.version_id, db=db)

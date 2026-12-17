@@ -11,6 +11,7 @@ from . import state
 
 from .shared import _load_session_grants, _save_session_grant
 from core.llm.tool_permissions.pending import approve_current_policy
+from core.sandbox.constants import DECISION_ALLOW_SESSION, KIND_DESIGN_PICK
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ async def _wait_pending(
     cancelled = False
     wait_error = None
     try:
-        if cid_key != "_nochat_" and p.kind != state.KIND_DESIGN_PICK:
+        if cid_key != "_nochat_" and p.kind != KIND_DESIGN_PICK:
             for grant_kind, scope, authority in await _load_session_grants(cid_key):
                 if (
                     authority == (p.approval_user_id or "")
@@ -100,7 +101,7 @@ async def _wait_pending(
                     and state._scope_covers(p.kind, scope, p.logical_path)
                 ):
                     await interaction_store.decide(
-                        "confirm", cid_key, cid, {"decision": state.DECISION_ALLOW_SESSION}
+                        "confirm", cid_key, cid, {"decision": DECISION_ALLOW_SESSION}
                     )
         remote = await interaction_store.wait(
             "confirm", cid_key, cid, p.event, timeout, policy=approve_current_policy
@@ -109,7 +110,7 @@ async def _wait_pending(
             state.set_decision(
                 cid_key, cid, remote["decision"], remote.get("option_id"), cascade=False
             )
-            if remote["decision"] == state.DECISION_ALLOW_SESSION:
+            if remote["decision"] == DECISION_ALLOW_SESSION:
                 await _save_session_grant(
                     cid_key,
                     p.kind,
@@ -135,7 +136,7 @@ async def _wait_pending(
                 st2.pending.pop(cid, None)
                 if st2.key_index.get(key) == cid:
                     st2.key_index.pop(key, None)
-                if st2.ui_signals is not None and (p.kind != state.KIND_DESIGN_PICK or cancelled):
+                if st2.ui_signals is not None and (p.kind != KIND_DESIGN_PICK or cancelled):
                     expire_q = st2.ui_signals
                     expire_payload = {
                         "confirm_id": cid,

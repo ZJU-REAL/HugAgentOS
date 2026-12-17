@@ -16,34 +16,14 @@ from tests.integrations.channels.bot_support import (
     subscription,
 )
 
-def test_markdown_strip_inline_thinking():
-    """Inline chain of thought must never reach the channel as message text.
-    Semantics mirror the web frontend (segments.ts): body = whatever follows the LAST </think>."""
-    from integrations.channels.markdown import strip_inline_thinking
-
-    # Full tag pair
-    assert strip_inline_thinking("<think>推理过程</think>\n最终回复") == "最终回复"
-    # Multi-round tool loop: one thinking block per round, opening <think> often absent
-    # (server-side template pre-fill) — only the text after the last close tag survives
-    assert strip_inline_thinking("先想想A</think>再想想B</think>正式答复") == "正式答复"
-    # Dangling opener (stream cut mid-thinking) → drop the unclosed tail
-    assert strip_inline_thinking("正文<think>没写完的思考") == "正文"
-    # All-thinking reply collapses to empty (caller then sends the no-text receipt)
-    assert strip_inline_thinking("<think>只有思考") == ""
-    # No tags → untouched
-    assert strip_inline_thinking("普通回复") == "普通回复"
-    assert strip_inline_thinking("") == ""
-
-
-def test_collect_reply_strips_inline_thinking(monkeypatch):
-    """_collect_reply: content deltas carrying inline <think> spans (channel runs use
-    enable_thinking=True, so the streaming layer forwards them raw) must be stripped
-    before delivery; thinking events stay ignored as before."""
+def test_collect_reply_ignores_thinking_events(monkeypatch):
+    """_collect_reply: channel runs use enable_thinking=True; thinking arrives as its own
+    events and must never reach the channel as message text."""
 
     events = [
         {"type": "thinking", "delta": "结构化思考,本就不进正文"},
-        {"type": "content", "delta": "<think>内联思"},
-        {"type": "content", "delta": "考跨 delta</think>你好,"},
+        {"type": "content", "delta": "你好,"},
+        {"type": "thinking", "delta": "第二段思考"},
         {"type": "content", "delta": "这是答复"},
         {"type": "meta", "artifacts": [{"file_id": "f1"}]},
     ]
@@ -349,7 +329,7 @@ def test_resolve_addressed_fails_open(db_session):
 
 def test_observe_buffer_accumulates_caps_and_drains(db_session):
     """旁听消息进缓冲区、有水位上限、被 @ 时一次性排空。"""
-    from integrations.channels.inbound_state import OBSERVE_MAX as _OBSERVE_MAX
+    from integrations.channels.constants import OBSERVE_MAX as _OBSERVE_MAX
     from integrations.channels.inbound_observation import drain_observed as _drain_observed, observe_message as _observe_message
     from integrations.channels.inbound_sessions import find_or_create_session as _find_or_create_session
 

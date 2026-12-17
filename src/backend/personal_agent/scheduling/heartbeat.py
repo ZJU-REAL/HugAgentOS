@@ -20,20 +20,22 @@ from datetime import datetime, timedelta, timezone as utc_zone
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from core.config.personal_agent_settings import personal_agent_settings
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from core.db.repository.chat import ChatMessageRepository
 from core.infra.time import utc_now
 from personal_agent import access
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
-from personal_agent.workspace.constants import HEARTBEAT_FILE as CHECKLIST
+from personal_agent.constants import (
+    DEFAULT_NAME, HEARTBEAT_FILE, HEARTBEAT_KEY_PREFIX, RETELL_SEC, TAG_ID, TAG_KINDS, TAG_LINE,
+    TRIGGER_OPEN_STATUSES,
+)
 
 log = logging.getLogger(__name__)
-KEY_PREFIX = "heartbeat:"
 EVENT = "heartbeat"
 CHECKLIST_MAX_CHARS = 4000
 DEFAULT_HOURS = {"start": "08:30", "end": "20:00"}
-DEFAULT_IDLE_MINUTES = 120
 MAX_IDLE_MINUTES = 720
 # One default time must not start every check in the same minute: each agent has a fixed offset below this.
 JITTER_SEC = 1800
@@ -79,8 +81,6 @@ SKIP_REASONS = {
 }
 # How a check's own turn can end; a turn outcome closes the admitted check (settle_proactive).
 TURN_OUTCOMES = {"quiet", "alert", "delegated", "duplicate", "failed", "stale"}
-# What the task of a check can add later: a summary was sent, nothing was found, the task failed.
-TASK_OUTCOMES = {"reported", "nothing", "task_failed"}
 # The heading of the untouched empty template of the older heartbeat.
 LEGACY_HEADING = "# HEARTBEAT.md - 心跳清单"
 TOLD_KEEP_SEC = 14 * 86400
@@ -88,8 +88,6 @@ TOLD_MAX = 100
 # News has its own share: web addresses never push the other matters out.
 NEWS_MAX = 40
 TOLD_SHOWN = 40
-# A matter told is not raised again for this long; after it, once more while it is still there.
-RETELL_SEC = 3 * 86400
 MAX_TIMES = 3
 # Refs the probe named, kept a week for the weekly audit to compare with.
 LEADS_KEEP_SEC = 7 * 86400
@@ -113,43 +111,38 @@ FOCUS = {
 }
 
 def server_enabled():
-    return os.getenv("PERSONAL_AGENT_HEARTBEAT", "on").strip().lower() not in ("off", "false", "0", "no")
-
-def _int_env(name, default, low):
-    try: return max(low, int(os.getenv(name, str(default))))
-    except ValueError: return default
+    return personal_agent_settings().heartbeat_enabled
 
 def daily_max():
     """A backstop: no agent is admitted more often than this in one day."""
-    return _int_env("PERSONAL_AGENT_HEARTBEAT_DAILY_MAX", 48, 1)
+    return personal_agent_settings().heartbeat_daily_max
 
 def idle_minutes():
     """Minutes without a check and without the user before an idle check. 0 turns idle checks off."""
-    return min(MAX_IDLE_MINUTES, _int_env("PERSONAL_AGENT_PROACTIVE_IDLE_MINUTES", DEFAULT_IDLE_MINUTES, 0))
+    return min(MAX_IDLE_MINUTES, personal_agent_settings().proactive_idle_minutes)
 
 def idle_daily_max():
-    return _int_env("PERSONAL_AGENT_PROACTIVE_IDLE_DAILY_MAX", 2, 0)
+    return personal_agent_settings().proactive_idle_daily_max
 
 def admit_per_cycle():
     """Checks one backend process admits in one sweep of the scheduler (every 15 seconds)."""
-    return _int_env("PERSONAL_AGENT_PROACTIVE_ADMIT_PER_CYCLE", 15, 1)
+    return personal_agent_settings().proactive_admit_per_cycle
 
 def max_waiting():
     """Checks that may wait for the Router at one time, over all agents and all backend processes.
     Each process admits on its own; this is what they share. More than the Router ends within the
     ten minutes a check may wait (STALE_SEC) would only be dropped and tried again."""
-    return _int_env("PERSONAL_AGENT_PROACTIVE_MAX_WAITING", 40, 1)
+    return personal_agent_settings().proactive_max_waiting
 
 def admit_budget(db):
     """How many checks this sweep may admit: its own share, less when checks already wait for the Router."""
-    from personal_agent.conversation.router.triggers import OPEN
     waiting = db.scalar(select(func.count()).select_from(PersonalMessageInbox).where(
-        PersonalMessageInbox.kind == EVENT, PersonalMessageInbox.status.in_(OPEN))) or 0
+        PersonalMessageInbox.kind == EVENT, PersonalMessageInbox.status.in_(TRIGGER_OPEN_STATUSES))) or 0
     return max(0, min(admit_per_cycle(), max_waiting() - waiting))
 
 
 def is_beat_key(key):
-    return (key or "").startswith(KEY_PREFIX)
+    return (key or "").startswith(HEARTBEAT_KEY_PREFIX)
 
 def _store(agent, config):
     """Every write of config["heartbeat"] goes through schedules.store: next_run moves the agent's next_due_at."""
@@ -324,7 +317,7 @@ def checklist_items(text):
 def read_checklist(agent_id):
     from personal_agent.workspace.files import WorkspaceUnavailable
     from personal_agent.workspace.files import read_text
-    try: return read_text(agent_id, CHECKLIST)
+    try: return read_text(agent_id, HEARTBEAT_FILE)
     except (WorkspaceUnavailable, OSError): return None
 
 def ensure_checklist(agent_id, name=None, first=False):
@@ -334,7 +327,6 @@ def ensure_checklist(agent_id, name=None, first=False):
 
     Called once, when the scheduler first looks at the agent (_before_lock): an empty list is how the user stops
     the checks, so it must not be filled again later. It opens its own sessions: call it without a row lock."""
-    from personal_agent.workspace.constants import DEFAULT_NAME
     from personal_agent.workspace.files import WorkspaceUnavailable
     from personal_agent.workspace.persona import ensure_seeded
     from personal_agent.workspace.prompting import prompt_part
@@ -344,15 +336,15 @@ def ensure_checklist(agent_id, name=None, first=False):
         ensure_seeded(agent_id)
         template = prompt_part("template_heartbeat").replace("{name}", name or DEFAULT_NAME) + "\n"
         # read_file raises LookupError for a missing file.
-        try: current = read_file(agent_id, CHECKLIST)
+        try: current = read_file(agent_id, HEARTBEAT_FILE)
         except LookupError: current = None
         if current is None:
-            write_file(agent_id, CHECKLIST, template, expected="")
+            write_file(agent_id, HEARTBEAT_FILE, template, expected="")
             return True
         if not first: return False
         body = re.sub(r"<!--.*?-->", "", current["content"] or "", flags=re.DOTALL).strip()
         if body != LEGACY_HEADING: return False
-        write_file(agent_id, CHECKLIST, template, expected=current["etag"])
+        write_file(agent_id, HEARTBEAT_FILE, template, expected=current["etag"])
         return True
     except ValueError:
         # The file changed while it was looked at (another worker seeding it, or the user saving): nothing is
@@ -380,7 +372,6 @@ def last_active_at(db, agent, now=None):
 
 def check(db, agent, hb, now, manual=False):
     """The reason to skip this check, or None. No model call is made here. The time is not judged here: due() does."""
-    from personal_agent.conversation.message_routing import OPEN
     from personal_agent.scheduling.schedules import user_zone
     timezone = user_zone(agent.config)
     if agent.status != "ready": return "paused"
@@ -388,11 +379,11 @@ def check(db, agent, hb, now, manual=False):
     day = hb.get("day") or {}
     if not manual and day.get("date") == local_day(timezone, now) and day.get("beats", 0) >= daily_max(): return "daily_limit"
     if db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == agent.id,
-            PersonalMessageInbox.status.in_(OPEN)).limit(1)): return "busy"
+            PersonalMessageInbox.status.in_(TRIGGER_OPEN_STATUSES)).limit(1)): return "busy"
     # The task of the previous check is still at work. One that waits for the user (an approval) does not
     # hold the next check back: it may wait for days, and the wait itself is a lead (proactive_probe).
     if db.scalar(select(PersonalWorkItem.id).where(PersonalWorkItem.agent_id == agent.id,
-            PersonalWorkItem.request_key.like(KEY_PREFIX + "%"),
+            PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"),
             PersonalWorkItem.status.in_(("queued", "running", "computer_wait"))).limit(1)): return "proactive_running"
     if not checklist_items(read_checklist(agent.id)): return "empty_checklist"
     return None
@@ -624,7 +615,7 @@ def fire_one(db, uid, now, hold=None):
     attempt = attempts.get(slot, 0) + 1
     count = state.get("idle", 0) + 1 if window == "idle" else 0
     # The same day, window and attempt build the same key on every worker: one admission each.
-    key = KEY_PREFIX + ":".join([state["day"], window, str(count), str(attempt)])
+    key = HEARTBEAT_KEY_PREFIX + ":".join([state["day"], window, str(count), str(attempt)])
     try:
         admit(db, agent, key, int(now), now, window=window, found=found)
     except IntegrityError:
@@ -739,7 +730,7 @@ def run_now(db, uid, now=None):
     if too_soon(hb):
         db.rollback()
         raise ValueError("Wait a minute before the next proactive check")
-    ident = admit(db, agent, KEY_PREFIX + "manual:" + str(int(now * 1000)), int(now), now, manual=True, window="manual", found=found)
+    ident = admit(db, agent, HEARTBEAT_KEY_PREFIX + "manual:" + str(int(now * 1000)), int(now), now, manual=True, window="manual", found=found)
     state = dict(hb.get("proactive") or {})
     state["pending"] = {"window": "manual", "attempt": 1, "at": now}
     state.pop("audit_at", None)
@@ -769,7 +760,7 @@ def settle_proactive(hb, outcome, now):
 
 def record(agent_id, outcome, now=None):
     """Store how a check ended. outcome is how its own turn ended (TURN_OUTCOMES; this closes the admitted
-    check), or what its task added later (TASK_OUTCOMES)."""
+    check), or what its task added later (reported, nothing or task_failed)."""
     now = now or time.time()
     with SessionLocal() as db:
         agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update())
@@ -798,19 +789,10 @@ def record(agent_id, outcome, now=None):
 
 # ---------------------------------------------------------------- what the user was told
 
-# A tag that names a matter, as models really write them: "(chat:c_1:179)", "(ref: chat_1)", "（run_7f）".
-# An id is ASCII; without "ref" in front it carries a digit, or after "kind:" also "_" or "/".
-_ID = r"[!-'*-~]{1,300}"
-_KINDS = r"(?:task|approval|run|chat|email|news|pa|msg)"
-KNOWN_TAG = re.compile(r"^[ \t]*[(（][ \t]*(?:ref[ \t]*[:：]?[ \t]*(" + _KINDS + "[:_]" + _ID + ")"
-                       r"|((?:task|approval|run|chat|email|news):(?=[!-'*-~]*[\d_/])" + _ID + ")"
-                       r"|(" + _KINDS + r"_(?=[!-'*-~]*\d)" + _ID + r"))[ \t]*[)）][ \t]*$", re.MULTILINE)
-# A line that is only a tag, whatever it names. Models make tags up ("(ref: drafts)", "(ref: device:dev_1)",
-# "(security:mail)"): every line that is "(ref ...)" or "(word:id)" with an ASCII id is taken out of what
-# the user reads, and only a KNOWN_TAG is a matter that was told. "(run_once)", "（task:清理）" and an
-# address in brackets stay: they are text.
-TAG_LINE = re.compile(r"^[ \t]*[(（][ \t]*(?:ref\b[^()（）\n]{0,300}|(?!https?[:：])[a-z][a-z_]{1,19}[:：]" + _ID
-                      + "|" + _KINDS + r"_(?=[!-'*-~]*\d)" + _ID + r")[ \t]*[)）][ \t]*$", re.MULTILINE)
+# A tag that names a matter (constants.TAG_ID, TAG_KINDS say how models really write them).
+KNOWN_TAG = re.compile(r"^[ \t]*[(（][ \t]*(?:ref[ \t]*[:：]?[ \t]*(" + TAG_KINDS + "[:_]" + TAG_ID + ")"
+                       r"|((?:task|approval|run|chat|email|news):(?=[!-'*-~]*[\d_/])" + TAG_ID + ")"
+                       r"|(" + TAG_KINDS + r"_(?=[!-'*-~]*\d)" + TAG_ID + r"))[ \t]*[)）][ \t]*$", re.MULTILINE)
 # "(ref: ...)" inside a sentence is a tag too. Other brackets inside a sentence are the model's prose.
 INLINE_TAG = re.compile(r"[ \t]*[(（][ \t]*ref[ \t]*[:：][^()（）\n]{0,300}[)）]")
 

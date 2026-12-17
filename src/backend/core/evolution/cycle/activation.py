@@ -5,9 +5,12 @@ from typing import Any, Dict, List, Optional
 from core.db.engine import SessionLocal
 import logging
 from core.evolution.cycle import activation_policy
-from core.evolution.cycle import activation_constants
+from core.evolution.constants import EVOLUTION_PREFIX, MANIFEST_FILE
 from core.evolution.cycle import activation_types
 from core.evolution.cycle import skill_document
+
+EVOLUTION_TAG = "evolved"
+
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +41,9 @@ def materialise_skill_candidate(
     user accept a capability distilled from their own conversations without an
     administrator standing in the way.
     """
-    from core.db.models import AdminSkill
     from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
-    from core.evolution.cycle.release import ACTIVE, IN_FLIGHT_STAGES, REPLAY_PASSED, new_release_id
+    from core.evolution.cycle.release import new_release_id
+    from core.evolution.constants import ACTIVE, IN_FLIGHT_STAGES, REPLAY_PASSED
 
     with SessionLocal() as db:
         candidate = db.get(EvolutionCandidate, candidate_id)
@@ -103,8 +106,8 @@ def materialise_skill_candidate(
             )
 
         skill_id = candidate.target_asset_id
-        if not skill_id.startswith(activation_constants.EVOLUTION_PREFIX):
-            skill_id = activation_constants.EVOLUTION_PREFIX + skill_id.replace("auto-", "")
+        if not skill_id.startswith(EVOLUTION_PREFIX):
+            skill_id = EVOLUTION_PREFIX + skill_id.replace("auto-", "")
         if owner_user_id:
             # Distinct id per owner: a personal activation must never overwrite
             # the global asset, nor another user's copy of the same candidate.
@@ -188,17 +191,17 @@ def materialise_skill_candidate(
                 f"该资产已有进行中的发布 {conflicting.release_id}（{conflicting.stage}）",
             )
 
-        row = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
-        if row is None:
-            row = AdminSkill(skill_id=skill_id, created_by=f"evolution:{approver}")
-            db.add(row)
-        row.owner_user_id = owner_user_id or None
+        from core.capabilities.skills.store import write as skill_store
 
-        row.skill_content = content
-        row.display_name = display_name
-        row.description = description
-        row.version = activation_policy.next_version(previous)
-        row.tags = sorted(set((previous or {}).get("tags", [])) | {activation_constants.EVOLUTION_TAG})
+        fields: Dict[str, Any] = {
+            "skill_content": content,
+            "display_name": display_name,
+            "description": description,
+            "version": activation_policy.next_version(previous),
+            "tags": sorted(set((previous or {}).get("tags", [])) | {EVOLUTION_TAG}),
+        }
+        if skill_store.get_row(db, skill_id) is None:
+            fields["created_by"] = f"evolution:{approver}"
         # The distilled ordering, in the shape the runtime reads.
         extra_files = {
             **(previous or {}).get("extra_files", {}),
@@ -210,7 +213,7 @@ def materialise_skill_candidate(
         if manifest:
             # 机器读 manifest（边界/依赖/证据引用），Agent 读 SKILL.md —— 两者
             # 职责分离。作用域以本次激活实际发生的为准，而不是候选申报的。
-            extra_files["evolution_manifest.json"] = activation_policy.json(
+            extra_files[MANIFEST_FILE] = activation_policy.json(
                 {
                     **manifest,
                     "scope": "personal" if owner_user_id else str(
@@ -218,9 +221,9 @@ def materialise_skill_candidate(
                     ),
                 }
             )
-        row.extra_files = extra_files
-        row.allowed_tools = tools
-        row.is_enabled = True
+        fields.update(extra_files=extra_files, allowed_tools=tools, is_enabled=True)
+        # The activation decides the owner (personal or global), so no conflict check.
+        row, _ = skill_store.put(db, skill_id, owner=owner_user_id or None, fields=fields, check=False)
 
         # The scope the IR asked for, now actually enforced at load time by
         # core.evolution.evidence.exposure. Recording it here rather than deriving it
@@ -272,6 +275,7 @@ def materialise_skill_candidate(
             db, source="evolution", actor=f"evolution:{approver}", source_ref=release.release_id
         ):
             db.commit()
+        skill_store.changed()
 
         release_id = release.release_id
         new_version = row.version

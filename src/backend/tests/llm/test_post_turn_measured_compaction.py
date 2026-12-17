@@ -15,6 +15,7 @@ from core.llm.context import budget as budget
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.service import ChatService
 from tests.db_support import share_factory
+from core.chat.constants import IN_FLIGHT_KEY
 
 INPUTS = {
     "system_prompt": "",
@@ -131,7 +132,7 @@ def test_finalizing_covered_assistant_fences_only_mid_turn_checkpoint(
             "chat_id": chat,
             "role": "assistant",
             "content": "before",
-            "extra_data": {inflight.IN_FLIGHT_KEY: inflight.mark("growth-run", "running")},
+            "extra_data": {IN_FLIGHT_KEY: inflight.mark("growth-run", "running")},
         }
     )
     checkpoint = svc.add_compaction_checkpoint(

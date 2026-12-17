@@ -1,7 +1,7 @@
 import { t } from '../../i18n';
-import { APP_ICON_LIBRARY, DEFAULT_PLUGIN_ICON, PLUGIN_ICON_LIBRARY } from '../../utils/iconLibrary';
 import { CapabilityIcon } from './CapabilityIcon';
 import { IconPicker } from './IconPicker';
+import { APP_ICON_LIBRARY, DEFAULT_PLUGIN_ICON, PLUGIN_ICON_LIBRARY } from '../../constants/catalog';
 
 /** 插件图标：配置的图标或标志；没有配置时用默认插件图标。 */
 export function PluginAvatar({ icon, name, size = 18 }: { icon?: string | null; name?: string; size?: number }) {

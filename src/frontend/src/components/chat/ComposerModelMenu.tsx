@@ -4,10 +4,11 @@ import { ChevronDown, Lock, Sparkles } from 'lucide-react';
 import { useChatStore, useChatModeStore, useModelCapabilitiesStore } from '../../stores';
 import { defaultChatMode, isRouterMode } from '../../stores/chatModeStore';
 import { projectOverviewId, type ThinkingEffort } from '../../stores/chatStore';
-import { selectedReasoningPolicy, thinkingLevels, normalizeThinkingEffort, effortLabels } from '../../utils/reasoningEffort';
+import { selectedReasoningPolicy, thinkingLevels, normalizeThinkingEffort } from '../../utils/reasoningEffort';
 import { t } from '../../i18n';
 import { useModelMenuBounds } from './useModelMenuBounds';
 import { Menu, MenuGroup, MenuItem } from './menu';
+import { effortLabels } from '../../constants/models';
 
 /**
  * 模型、思考强度、模式合在一个菜单里。

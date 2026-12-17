@@ -2,7 +2,6 @@
 
 import asyncio
 import mimetypes
-import os
 import tempfile
 from pathlib import Path
 
@@ -14,7 +13,9 @@ from core.capabilities.plugins.resources import store
 
 async def retain(row, download_id):
     target = store.descriptor(row)
-    limit = int(os.getenv("SANDBOX_ARTIFACT_MAX_BYTES", str(100 * 1024 * 1024)))
+    from core.config.settings import settings
+
+    limit = settings.sandbox.artifact_max_bytes
     with tempfile.TemporaryDirectory(prefix="resource-download-") as folder:
         path = Path(folder) / "download"
         async with httpx.AsyncClient(

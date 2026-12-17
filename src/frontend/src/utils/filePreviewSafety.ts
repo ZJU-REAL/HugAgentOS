@@ -1,6 +1,5 @@
 import type { FilePreviewKind } from './filePreviewKind';
-
-const MB = 1024 * 1024;
+import { MB } from '../constants/units';
 
 /**
  * Per-format limits for browser-side previews.

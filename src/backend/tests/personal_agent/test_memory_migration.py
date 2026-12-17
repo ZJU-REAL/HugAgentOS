@@ -8,9 +8,12 @@ import pytest
 
 import personal_agent.workspace.files as _pa_files
 from personal_agent.context import AgentContext
-from personal_agent.memory import layout, migration, seed, state, versions
+from personal_agent.memory import migration, seed, state, versions
 from personal_agent.models import PersonalAgent
 from tests.test_personal_agent_routing import sessions  # noqa: F401
+from personal_agent.constants import (
+    MEMORY_FILE, MEMORY_INDEX_FILE, MEMORY_LAYOUT_MARK, MEMORY_LAYOUT_VERSION, PINNED_HEADING, WRITER_SYSTEM,
+)
 
 
 def entry(message_id, text):
@@ -48,16 +51,16 @@ def test_fresh_workspace_is_marked_without_changes(workspace, sessions):
     (root / "MEMORY.md").write_text("# MEMORY.md - 长期记忆\n\n精选的长期事实、决定和经验教训。详细日志写在 `memory/YYYY-MM-DD.md`。\n\n（暂无内容）\n")
     seed.seed(ident)
     cfg = config(sessions, ident)
-    assert cfg[migration.MARK] == migration.VERSION
+    assert cfg[MEMORY_LAYOUT_MARK] == MEMORY_LAYOUT_VERSION
     assert state.GENESIS not in cfg
     assert not (root / "journal").exists()
     # The untouched old template becomes the new one; nothing is moved to legacy.
     text = (root / "MEMORY.md").read_text()
-    assert layout.PINNED_HEADING in text and "memory/YYYY-MM-DD.md" not in text
+    assert PINNED_HEADING in text and "memory/YYYY-MM-DD.md" not in text
     with sessions() as db:
         # Only baselines and the template swap: every injected file has a version to check against.
-        assert {v.path for v in versions.listing(db, ident)} == {layout.MEMORY, layout.INDEX}
-        assert versions.latest(db, ident, layout.MEMORY).after_text == text
+        assert {v.path for v in versions.listing(db, ident)} == {MEMORY_FILE, MEMORY_INDEX_FILE}
+        assert versions.latest(db, ident, MEMORY_FILE).after_text == text
 
 
 def test_missing_volume_and_unknown_agent_are_quiet(sessions, monkeypatch, tmp_path):
@@ -86,20 +89,20 @@ def test_old_workspace_moves_journals_and_splits_memory(workspace, sessions):
 
     memory = (root / "MEMORY.md").read_text()
     assert memory.startswith("# MEMORY.md")
-    assert layout.PINNED_HEADING + "\n- " + quote + "\n" in memory
+    assert PINNED_HEADING + "\n- " + quote + "\n" in memory
     assert "memory/_index.md" in memory and "dream-key" not in memory and "Q4" not in memory
     legacy = (root / "journal" / "legacy-memory.md").read_text()
     assert "## 项目\n- Q4 预算 182 万" in legacy and "随手记一句。" in legacy and quote not in legacy
 
     cfg = config(sessions, ident)
-    assert cfg[migration.MARK] == migration.VERSION
+    assert cfg[MEMORY_LAYOUT_MARK] == MEMORY_LAYOUT_VERSION
     genesis = cfg[state.GENESIS]
     assert genesis["status"] == "requested"
     assert datetime.fromisoformat(genesis["since"]).date().isoformat() == old_day
     with sessions() as db:
         rows = versions.listing(db, ident)
     paths = {(r.path, r.writer, r.after_text is None) for r in rows}
-    assert (layout.MEMORY, layout.SYSTEM, False) in paths
+    assert (MEMORY_FILE, WRITER_SYSTEM, False) in paths
     # Journal moves are history, logged but not versioned (they are not memory files).
     assert not [r for r in rows if r.path.startswith(("journal/", "memory/" + old_day))]
 
@@ -167,7 +170,7 @@ def test_memory_dir_link_and_journal_link_do_not_escape(workspace, sessions, tmp
     os.symlink(outside, root / "memory")
     assert migration.migrate(ident) is False
     assert (outside / (recent(1) + ".md")).exists()
-    assert config(sessions, ident)[migration.MARK] == migration.VERSION
+    assert config(sessions, ident)[MEMORY_LAYOUT_MARK] == MEMORY_LAYOUT_VERSION
 
 
 def test_held_lock_defers_without_marking(workspace, sessions, monkeypatch):
@@ -190,7 +193,7 @@ def test_held_lock_defers_without_marking(workspace, sessions, monkeypatch):
     finally:
         done.set()
         thread.join()
-    assert migration.MARK not in config(sessions, ident)
+    assert MEMORY_LAYOUT_MARK not in config(sessions, ident)
     assert migration.migrate(ident) is True
 
 

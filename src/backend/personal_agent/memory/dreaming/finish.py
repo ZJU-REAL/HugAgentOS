@@ -16,6 +16,9 @@ from personal_agent.memory import layout, lint, page, seed, snapshots, sources, 
 from personal_agent.memory.dreaming import report, runs
 from personal_agent.scheduling.schedules import user_zone, zone
 from personal_agent.workspace import files
+from personal_agent.constants import (
+    DREAMING_MAX_ATTEMPTS, FILE_MEMORY_KEY, JOURNAL_DIR, MEMORY_DIR, MEMORY_LEASE_KEY, WRITER_ORGANIZER,
+)
 
 FAILURES_BEFORE_SKIP = 3
 log = logging.getLogger(__name__)
@@ -40,8 +43,8 @@ def clear_stubs(db, agent, run_id):
     for rel, text in wiki.items():
         target = page.stub_target(text) if layout.is_page(rel) else None
         if target and target in live:
-            store.remove(db, agent, rel, text, writer=layout.ORGANIZER, run_id=run_id)
-            usage.move(db, agent.id, rel, layout.DIR + "/" + target + ".md")
+            store.remove(db, agent, rel, text, writer=WRITER_ORGANIZER, run_id=run_id)
+            usage.move(db, agent.id, rel, MEMORY_DIR + "/" + target + ".md")
             merged.append(layout.slug(rel) + " → " + target)
     return merged
 
@@ -75,7 +78,7 @@ def _pages(db, agent, run_id, merged):
 
 def _receipt(db, message_id):
     row = db.get(ChatMessage, message_id)
-    return (row, dict((row.extra_data or {}).get(runs.RECEIPT) or {})) if row is not None else (None, None)
+    return (row, dict((row.extra_data or {}).get(FILE_MEMORY_KEY) or {})) if row is not None else (None, None)
 
 
 def _count_failure(row, receipt, genesis):
@@ -83,7 +86,7 @@ def _count_failure(row, receipt, genesis):
     receipt["dream_failures"] = receipt.get("dream_failures", 0) + 1
     if receipt["dream_failures"] >= FAILURES_BEFORE_SKIP and not genesis:
         receipt.update(dreamed=True, dream_skipped="analyzer failed " + str(FAILURES_BEFORE_SKIP) + " times")
-    row.extra_data = {**row.extra_data, runs.RECEIPT: receipt}
+    row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
 
 
 def _acknowledge(db, batch, results):
@@ -96,15 +99,15 @@ def _acknowledge(db, batch, results):
             _count_failure(row, receipt, batch.genesis)
             continue
         receipt.update(dreamed=True, dream_failures=0)
-        row.extra_data = {**row.extra_data, runs.RECEIPT: receipt}
+        row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
 
 
 def journal_orphans(db, agent, since):
     """Journal entries since genesis began whose message no longer exists (not replayable)."""
     known = {hashlib.sha256(ident.encode()).hexdigest() for ident in db.scalars(select(ChatMessage.message_id).where(
-        ChatMessage.extra_data[runs.RECEIPT]["agent_id"].as_string() == agent.id))}
+        ChatMessage.extra_data[FILE_MEMORY_KEY]["agent_id"].as_string() == agent.id))}
     day = str(since or "")[:10]
-    root = files.local_workspace(agent.id) / layout.JOURNAL_DIR
+    root = files.local_workspace(agent.id) / JOURNAL_DIR
     count = 0
     if not root.is_dir(): return 0
     for path in sorted(root.glob("*.md")):
@@ -198,7 +201,7 @@ def abort(sessions, ident, run_id, owner, snapshot_id, exc, now, failed_receipts
         if data.get("owner") != owner: return
         # Ours even when it expired (a slow step): it still names us, so no one else wrote
         # under it, and only online writes after the expiry can be lost by the rollback.
-        ours = ((agent.config or {}).get(memory_state.LEASE) or {}).get("owner") == owner
+        ours = ((agent.config or {}).get(MEMORY_LEASE_KEY) or {}).get("owner") == owner
         for message_id in failed_receipts:
             receipt_row, receipt = _receipt(db, message_id)
             if receipt_row is not None: _count_failure(receipt_row, receipt, False)
@@ -211,7 +214,7 @@ def abort(sessions, ident, run_id, owner, snapshot_id, exc, now, failed_receipts
                 log.warning("Dreaming rollback failed (%s)", type(error).__name__)
         error = type(exc).__name__ + (": " + str(exc)[:300] if isinstance(exc, LintBlocked) else "")
         attempts = data.get("attempts", 1)
-        data.update(status="failed" if attempts >= runs.MAX_ATTEMPTS else "retry", error=error,
+        data.update(status="failed" if attempts >= DREAMING_MAX_ATTEMPTS else "retry", error=error,
                     next_retry=now + min(3600, 60 * 2 ** (attempts - 1)), rolled_back=restored)
         runs.save(row, data)
         memory_state.release(agent, owner)

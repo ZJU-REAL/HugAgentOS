@@ -16,6 +16,7 @@ from core.infra.responses import success_response
 from core.infra.time import utc_now
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from core.chat.constants import ADOPT, EVALUATION_COMMENT_MAX
 
 router = APIRouter()
 
@@ -37,8 +38,8 @@ def submit_feedback(
     verdict = evaluation.normalize_verdict(body.rating)
     if verdict is None:
         raise HTTPException(status_code=400, detail="rating must be one of adopt / revise / reject")
-    reasons = [] if verdict == evaluation.ADOPT else evaluation.clean_reasons(body.reasons)
-    comment = (body.comment or "").strip()[: evaluation.COMMENT_MAX] or None
+    reasons = [] if verdict == ADOPT else evaluation.clean_reasons(body.reasons)
+    comment = (body.comment or "").strip()[: EVALUATION_COMMENT_MAX] or None
 
     db_user_id = chat_session_context.authenticated_user_id(user)
     message = (

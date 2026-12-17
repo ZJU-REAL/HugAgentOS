@@ -1,12 +1,10 @@
 """思考过程与正文分列存储。
 
-生产事故：deepseek 系模型的 reasoning 走独立通道，后端却把它包成 <think>…</think>
-拼进正文一起落库。「迟到思考并回前一块」的规则没有轮次边界，正文一出现就永远成立，
-于是每一轮的思考都被塞进同一个块无限膨胀，把正文挤出 content 的 10 万字上限；截断
-又切掉了闭合标签，刷新后整段思考被当正文渲染到页面上。
+生产事故：思考曾被拼进正文一起落库，长思考把正文挤出 content 的 10 万字上限，
+截断后整段思考被当正文渲染到页面上。
 
-现在思考落进 chat_messages.thinking 独立一列，每块带 offset（出现时的正文字符
-位置），刷新后由前端按该位置原样插回——存储分开，展示位置不变。
+现在思考落进 chat_messages.thinking 独立一列，展示顺序记在 metadata.segments，
+刷新后照着渲染——存储分开，展示位置不变。
 """
 
 from __future__ import annotations
@@ -21,9 +19,10 @@ import core.runs.tasks as tasks
 import fakeredis.aioredis
 import pytest
 from core.db.models import ChatMessage, ChatSession
-from core.chat.limits import CONTENT_MAX as _CONTENT_MAX, THINKING_MAX as _THINKING_MAX
-from core.chat.limits import clamp_thinking
+from core.chat.limits import THINKING_MAX as _THINKING_MAX
+from core.chat.limits import TRUNC_NOTE, clamp_message_content, clamp_thinking
 from tests.db_support import file_engine, session_factory, share_factory
+from core.chat.constants import MESSAGE_CONTENT_MAX
 
 
 @pytest.fixture()
@@ -81,7 +80,7 @@ def _shape(stored: ChatMessage) -> list:
 
 @pytest.mark.asyncio
 async def test_reasoning_is_stored_out_of_the_body(run_env, monkeypatch):
-    """多轮「思考 → 工具 → 正文」：正文一个思考标记都不许有，思考各自成块。"""
+    """多轮「思考 → 工具 → 正文」：正文里没有任何思考，思考各自成块。"""
 
     async def multi_round_workflow(**_kwargs):
         for i in range(4):
@@ -99,7 +98,6 @@ async def test_reasoning_is_stored_out_of_the_body(run_env, monkeypatch):
     message_id = await _run_to_completion(multi_round_workflow, monkeypatch)
     stored = _stored(run_env, message_id)
 
-    assert "<think>" not in stored.content and "</think>" not in stored.content
     assert stored.content == "".join(f"第{i}轮的正文。" for i in range(4))
     assert [b["content"] for b in stored.thinking] == [f"第{i}轮在想" for i in range(4)]
 
@@ -195,7 +193,7 @@ async def test_runaway_reasoning_no_longer_evicts_the_answer(run_env, monkeypatc
     """事故复现：思考超过 content 上限时，正文必须完好无损。"""
 
     async def runaway_workflow(**_kwargs):
-        yield {"type": "thinking", "delta": "想" * (_CONTENT_MAX + 5000)}
+        yield {"type": "thinking", "delta": "想" * (MESSAGE_CONTENT_MAX + 5000)}
         yield {
             "type": "tool_call",
             "tool_name": "bash",
@@ -210,7 +208,7 @@ async def test_runaway_reasoning_no_longer_evicts_the_answer(run_env, monkeypatc
     stored = _stored(run_env, message_id)
 
     assert stored.content == "最终答案"
-    assert "<think>" not in stored.content
+    assert stored.thinking and "想" not in stored.content
 
 
 def test_thinking_has_its_own_budget_and_keeps_the_latest_rounds():
@@ -250,3 +248,13 @@ def test_clamp_thinking_passes_small_payloads_through():
     assert clamp_thinking(blocks) == (blocks, None)
     assert clamp_thinking([]) == (None, None)
     assert clamp_thinking(None) == (None, None)
+
+
+def test_clamp_message_content_cuts_plain_text_at_the_limit():
+    short = "答案"
+    assert clamp_message_content(short) == short
+    assert clamp_message_content(None) == ""
+
+    stored = clamp_message_content("字" * (MESSAGE_CONTENT_MAX + 10))
+    assert len(stored) == MESSAGE_CONTENT_MAX
+    assert stored == "字" * (MESSAGE_CONTENT_MAX - len(TRUNC_NOTE)) + TRUNC_NOTE

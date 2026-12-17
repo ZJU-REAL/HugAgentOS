@@ -86,7 +86,7 @@ export async function waitRenewalOrRestart(
   }
 }
 
-export const LOCAL_READY_REPROBE_MS = 30_000;
+const LOCAL_READY_REPROBE_MS = 30_000;
 export const READINESS_POLL_BASE_MS = 500;
 export const READINESS_POLL_MAX_MS = 15_000;
 

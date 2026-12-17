@@ -31,14 +31,10 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
+from core.memory.constants import OP_REWEIGHT, OP_SUPERSEDE, STATUS_APPLIED
 
 logger = logging.getLogger(__name__)
 
-OP_REWEIGHT = "reweight"
-OP_SUPERSEDE = "supersede"
-
-STATUS_APPLIED = "applied"
-STATUS_REVERTED = "reverted"
 
 # Below this the memory is effectively withheld. Kept as a floor rather than
 # allowing zero so "suppressed" stays a separate, explicit operation: a weight
@@ -130,7 +126,8 @@ def apply_overlay(
         return list(items)
 
     from core.memory.ref_shadow import build_ref_id
-    from core.memory.retrieval_types import LAYER_FACT, content_hash
+    from core.memory.retrieval_types import content_hash
+    from core.memory.constants import LAYER_FACT
 
     kept = []
     for item in items:

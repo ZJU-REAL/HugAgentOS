@@ -23,6 +23,7 @@ import { isAddressableChat, useChatStore, withoutChatUrlSync } from './chatStore
 import { navigateTo, pathForPanel, setProjectOpener } from '../routing/navigation';
 
 import { t } from '../i18n';
+import { SORT_MAP } from '../constants/workspace';
 
 let projectSelectionGeneration = 0;
 let projectGeneration = 0;
@@ -30,12 +31,6 @@ let projectListGeneration = 0;
 let pendingProject: { id: string; generation: number; promise: Promise<void> } | null = null;
 
 type SortKey = 'activity' | 'name' | 'created';
-
-const SORT_MAP: Record<SortKey, string> = {
-  activity: '-last_activity_at',
-  name: 'name',
-  created: 'created',
-};
 
 interface ProjectStoreState {
   // List state

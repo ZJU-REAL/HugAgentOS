@@ -7,7 +7,8 @@ from sqlalchemy import or_
 from core.db import engine as db_engine
 from core.db.models import ChatSession
 from features.automation.models import ScheduledTask, ScheduledTaskRun
-from features.automation.service import SUMMARY_LIMIT_BRIEF, AutomationService, truncate_summary
+from features.automation.service import AutomationService, truncate_summary
+from features.automation.constants import SUMMARY_LIMIT_BRIEF
 
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 100

@@ -22,10 +22,10 @@ from typing import Iterable, List, Optional
 from core.db.engine import SessionLocal
 from core.db.models import MemoryRefShadow
 from core.memory.retrieval_types import (
-    LAYER_GRAPH,
     MemoryRetrievalResult,
     RetrievedMemory,
 )
+from core.memory.constants import LAYER_GRAPH
 
 logger = logging.getLogger(__name__)
 

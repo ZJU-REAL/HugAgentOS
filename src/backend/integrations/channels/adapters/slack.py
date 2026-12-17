@@ -31,7 +31,6 @@ import httpx
 
 from core.infra.crypto import decrypt_secret
 from integrations.channels.adapters import slack_messages as sm
-from integrations.channels.adapters.slack_settings import SLACK_API_BASE
 from integrations.channels.protocol import (
     ChannelCaps,
     ChannelResourceError,
@@ -40,6 +39,8 @@ from integrations.channels.protocol import (
     SendResult,
     chunk_text,
 )
+from integrations.channels.constants import CONTENT_SUBTYPES
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
@@ -100,9 +101,9 @@ class SlackAdapter:
         headers = {"Authorization": f"Bearer {self._bot_token(conn)}"}
         async with httpx.AsyncClient(timeout=15) as client:
             if json is None and data is None:
-                resp = await client.get(f"{SLACK_API_BASE}/{method}", params=params, headers=headers)
+                resp = await client.get(f"{settings.channels.slack_api_base}/{method}", params=params, headers=headers)
             else:
-                resp = await client.post(f"{SLACK_API_BASE}/{method}", json=json, data=data, headers=headers)
+                resp = await client.post(f"{settings.channels.slack_api_base}/{method}", json=json, data=data, headers=headers)
         body = resp.json() if resp.content else {}
         body.setdefault("_status", resp.status_code)
         return body
@@ -172,7 +173,7 @@ class SlackAdapter:
             return None
         # Our own replies come back as events too; any bot-authored message is skipped so
         # two bots in one channel cannot talk to each other forever.
-        if event.get("bot_id") or event.get("subtype") not in sm.CONTENT_SUBTYPES:
+        if event.get("bot_id") or event.get("subtype") not in CONTENT_SUBTYPES:
             return None
         user = event.get("user") or ""
         channel = event.get("channel") or ""
@@ -299,7 +300,7 @@ class SlackAdapter:
             return []
         items = []
         for msg in body.get("messages") or []:
-            if msg.get("bot_id") or msg.get("subtype") not in sm.CONTENT_SUBTYPES:
+            if msg.get("bot_id") or msg.get("subtype") not in CONTENT_SUBTYPES:
                 continue
             ts = str(msg.get("ts") or "")
             text = sm.inbound_text(msg.get("text") or "")
@@ -323,7 +324,7 @@ class SlackAdapter:
     def _trusted_file_url(url: str) -> bool:
         """Only send the bot token to Slack's own file host (or the configured API origin)."""
         parts = urlsplit(url or "")
-        api = urlsplit(SLACK_API_BASE)
+        api = urlsplit(settings.channels.slack_api_base)
         return (parts.scheme == "https" and parts.hostname == "files.slack.com") or (
             parts.scheme == api.scheme and parts.netloc == api.netloc
         )

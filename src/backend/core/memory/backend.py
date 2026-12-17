@@ -7,13 +7,10 @@ import threading
 from dataclasses import dataclass, field
 from typing import Optional
 from core.config.settings import settings
+from core.memory.constants import MEMORY_COLLECTION_NAME
 
 logger = logging.getLogger(__name__)
 
-# Migration scripts and runtime share this collection name.
-MEMORY_COLLECTION_NAME = "hugagent_memories"
-# L2 stores procedures; fact extraction belongs to the layered pipeline.
-MEMORY_TYPE_PROCEDURAL = "procedural"
 # One lock and instance per process; account epoch changes invalidate the cache.
 
 

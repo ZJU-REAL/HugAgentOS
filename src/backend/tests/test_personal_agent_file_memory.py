@@ -4,7 +4,6 @@ The platform journals completed conversations and task results into journal/YYYY
 the agent writes topic pages under memory/ through the memory store, citing its turn's
 source id; the editor saves memory files through the same store.
 """
-import personal_agent.workspace.constants as _pa_constants
 import personal_agent.workspace.files as _pa_files
 import personal_agent.workspace.prompting as _pa_prompting
 import asyncio
@@ -17,12 +16,13 @@ from personal_agent.models import PersonalAgent
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from tests.test_personal_agent_routing import sessions, personal_agent_on, turn, scripted
+from personal_agent.constants import FILE_MEMORY_KEY, PROMPT_DIR, READ_MAX_BYTES
 
 
 @pytest.fixture
 def workspace(sessions, monkeypatch, tmp_path):
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
-    monkeypatch.setattr(_pa_prompting, "prompt_part", lambda part: (_pa_constants.PROMPT_DIR / (part + ".system.md")).read_text().strip())
+    monkeypatch.setattr(_pa_prompting, "prompt_part", lambda part: (PROMPT_DIR / (part + ".system.md")).read_text().strip())
     with sessions() as db:
         agent = AgentContext(db, "owner").identity.ensure()
     persona.seed(agent["id"])
@@ -119,7 +119,7 @@ def test_journal_uses_completion_timezone_and_redacts_secrets(workspace, session
         owner.config = {**owner.config, "timezone": "Asia/Shanghai"}
         file_memory.admit(row, owner, "conversation", input_text="api_key=hidden-credential", at=datetime(2026, 10, 15, 23, tzinfo=ZoneInfo("UTC")))
         db.commit()
-        receipt = db.get(ChatMessage, "tz-journal").extra_data[file_memory.KEY]
+        receipt = db.get(ChatMessage, "tz-journal").extra_data[FILE_MEMORY_KEY]
     assert receipt["day"] == "2026-10-16"
     file_memory.drain(sessions)
     text = (root / "journal" / "2026-10-16.md").read_text()
@@ -182,7 +182,7 @@ def test_large_journal_keeps_latest_records_readable_and_is_read_only(workspace,
     agent, root = workspace
     (root / "journal").mkdir()
     path = "journal/2026-10-16.md"
-    (root / path).write_text("x" * (_pa_constants.READ_MAX_BYTES + 100) + "\nLatest decision")
+    (root / path).write_text("x" * (READ_MAX_BYTES + 100) + "\nLatest decision")
     assert "Latest decision" in _pa_files.read_text(agent["id"], path)
     result = _pa_files.read_file(agent["id"], path)
     assert result["truncated"] and not result["editable"]

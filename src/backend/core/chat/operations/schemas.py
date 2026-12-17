@@ -2,10 +2,11 @@
 
 from typing import List, Optional
 
-from core.chat.schemas import USER_MESSAGE_MAX, ChatMode
+from core.chat.schemas import ChatMode
 
-from core.llm.tools.user_questions import MAX_QUESTIONS as USER_QUESTION_MAX
 from pydantic import BaseModel, Field
+from core.llm.constants import MAX_USER_QUESTIONS
+from core.chat.constants import MESSAGE_CONTENT_MAX
 
 
 class CreateChatRequest(BaseModel):
@@ -55,7 +56,7 @@ class UserQuestionAnswerBody(BaseModel):
     # The ceiling is the domain's own question cap, imported rather than
     # restated: an answer set must match the pending questions one-for-one, so
     # a locally-invented bound here silently rejects otherwise valid rounds.
-    answers: List[UserQuestionAnswerItem] = Field(..., min_length=1, max_length=USER_QUESTION_MAX)
+    answers: List[UserQuestionAnswerItem] = Field(..., min_length=1, max_length=MAX_USER_QUESTIONS)
 
 
 class RerunOptions(BaseModel):
@@ -81,7 +82,7 @@ class EditAndResendRequest(RerunOptions):
     new_content: str = Field(
         ...,
         min_length=1,
-        max_length=USER_MESSAGE_MAX,
+        max_length=MESSAGE_CONTENT_MAX,
         description="New content for the user message",
     )
 

@@ -293,6 +293,7 @@ def configure_model(
     import asyncio
 
     from core.models import repository as mr
+    from core.models.constants import ROLE_DEFINITIONS
     from core.db.engine import SessionLocal
 
     if test:
@@ -331,7 +332,7 @@ def configure_model(
         # Assign the onboarded model to every role of its type — derive the set
         # from the single source of truth (ROLE_DEFINITIONS) so a new chat role
         # is picked up automatically.
-        roles = [k for k, v in mr.ROLE_DEFINITIONS.items() if v["type"] == provider_type]
+        roles = [k for k, v in ROLE_DEFINITIONS.items() if v["type"] == provider_type]
         for role in roles:
             mr.assign_role(db, role, provider.provider_id, updated_by="onboard")
     finally:
@@ -340,7 +341,7 @@ def configure_model(
 def mark_web_onboarding_complete(user_id: str) -> None:
     """Avoid repeating the browser setup after the terminal wizard succeeds."""
     from core.db.engine import SessionLocal
-    from core.auth.local_users_constants import CE_ONBOARDING_VERSION
+    from core.auth.constants import CE_ONBOARDING_VERSION
     from core.auth.users import UserService
 
     db = SessionLocal()
@@ -364,12 +365,12 @@ _DEFAULT_PLUGIN_BOOTSTRAP_ENV = "HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS"
 
 def _default_plugins() -> list:
     """推荐的默认插件集合，与库里的引导保持同一份来源。"""
-    from core.capabilities.plugins.management import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
+    from core.capabilities.constants import DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
 
     return list(DEFAULT_BOOTSTRAP_PLUGIN_SLUGS)
 
 def _default_plugins_marker() -> Path:
-    from core.capabilities.plugins.management import LOCAL_BOOTSTRAP_MARKER_NAME
+    from core.capabilities.constants import LOCAL_BOOTSTRAP_MARKER_NAME
 
     return data_dir() / LOCAL_BOOTSTRAP_MARKER_NAME
 

@@ -1,7 +1,8 @@
 // One bounded JSON call to the cloud (or the local backend): request → status → JSON →
 // `{ data: {…} }` envelope, each failure phrased by the caller.
 import { errorText } from '../util/errors.ts';
-import { CLOUD_REQUEST_TIMEOUT_MS, formatStatus, type HttpClient, type HttpRequestOptions, type HttpResponse } from './http-client.ts';
+import { formatStatus, type HttpClient, type HttpRequestOptions, type HttpResponse } from './http-client.ts';
+import { CLOUD_REQUEST_TIMEOUT_MS } from '../constants.ts';
 
 /** How one call site words its failures. */
 export interface CloudErrors {

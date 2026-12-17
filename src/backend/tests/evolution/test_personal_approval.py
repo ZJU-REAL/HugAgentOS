@@ -8,7 +8,7 @@ hole regardless of how convenient it is.
 """
 from core.evolution.cycle import activation as activation_module
 from core.evolution.profiles import personal_review as personal_review_module
-from core.evolution.profiles import user_settings_constants as user_settings_state_module
+from core.evolution.constants import OWN_EVIDENCE_THRESHOLD
 
 import pytest
 from sqlalchemy import create_engine
@@ -120,7 +120,7 @@ def test_the_threshold_is_explicit_not_incidental(db):
 
     pending = personal_review_module.pending_for_user("alice")
     assert pending and pending[0]["own_share"] == pytest.approx(0.6)
-    assert user_settings_state_module.OWN_EVIDENCE_THRESHOLD == 0.6
+    assert OWN_EVIDENCE_THRESHOLD == 0.6
 
 
 def test_another_users_candidate_never_appears(db):

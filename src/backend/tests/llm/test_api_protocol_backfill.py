@@ -12,7 +12,7 @@ import pytest
 
 from core.models import repository as model_repository
 from core.models.providers import protocol_probe
-from core.models.providers.protocol_probe import PROTOCOL_CHAT, PROTOCOL_RESPONSES
+from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
 from core.models.api_protocol_backfill import backfill_missing_api_protocol
 from tests.db_support import share_factory
 

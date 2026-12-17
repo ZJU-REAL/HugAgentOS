@@ -6,14 +6,13 @@ from typing import Any, Dict, List, Mapping
 
 from core.chat import inflight
 from core.chat.context import build_effective_user_message
-from core.llm.context import compaction as C
-from core.llm.context.ir_constants import SESSION_CONTEXT_META_KEY
 from core.llm.runtime.model_steps import (
     assistant_row_replay,
     record_assistant_step,
     split_before_input,
 )
 from core.chat.references import render_reference_block
+from core.llm.constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
 
 
 def _cancelled_steps(steps: Any, content: str) -> Any:
@@ -66,7 +65,7 @@ def normalize_rows(rows: List[Any], live_run_ids: frozenset = frozenset()) -> Li
     for msg in rows:
         role = getattr(msg, "role", None)
         extra = getattr(msg, "extra_data", None) or {}
-        if role == "system" and extra.get("kind") == C.COMPACTION_CHECKPOINT_KIND:
+        if role == "system" and extra.get("kind") == KIND_COMPACTION:
             continue
         owner = inflight.marker(extra)
         if owner and owner["run_id"] in live_run_ids:

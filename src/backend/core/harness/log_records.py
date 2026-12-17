@@ -9,18 +9,18 @@ from core.db.models.chat_runs import subtask_number
 from core.infra.data_masking import mask_sensitive_data
 from core.infra.logging import get_logger
 from core.harness import log_context
-from core.harness import log_writer_constants
+from core.harness import constants as harness_constants
 
 logger = get_logger(__name__)
 
 def write_tool_call_sync(record: Dict[str, Any]) -> None:
-    if not log_writer_constants.TOOL_LOG_ENABLED:
+    if not harness_constants.TOOL_LOG_ENABLED:
         return
     db: Session = SessionLocal()
     try:
         args_safe = log_context.sanitize_tool_args(record.get("tool_args"))
-        args_safe, _ = log_context.truncate_json(args_safe, log_writer_constants.MAX_RESULT_BYTES)
-        result_safe, result_trunc = log_context.truncate_json(record.get("tool_result"), log_writer_constants.MAX_RESULT_BYTES)
+        args_safe, _ = log_context.truncate_json(args_safe, harness_constants.MAX_RESULT_BYTES)
+        result_safe, result_trunc = log_context.truncate_json(record.get("tool_result"), harness_constants.MAX_RESULT_BYTES)
         username = log_context.fetch_username(db, record.get("user_id", ""))
         effect = None
         effect_id = str(record.get("effect_id") or "")
@@ -126,11 +126,11 @@ def _reserve_subtask_no(db: Session, record: Dict[str, Any]) -> Optional[str]:
 
 
 def write_subagent_create_sync(record: Dict[str, Any]) -> None:
-    if not log_writer_constants.SUBAGENT_LOG_ENABLED:
+    if not harness_constants.SUBAGENT_LOG_ENABLED:
         return
     db: Session = SessionLocal()
     try:
-        input_safe, _ = log_context.truncate_json(record.get("input_messages"), log_writer_constants.MAX_RESULT_BYTES)
+        input_safe, _ = log_context.truncate_json(record.get("input_messages"), harness_constants.MAX_RESULT_BYTES)
         username = log_context.fetch_username(db, record.get("user_id", ""))
         row = SubAgentCallLog(
             id=record["id"],
@@ -170,7 +170,7 @@ def write_subagent_finish_sync(
     status: str,
     updates: Dict[str, Any],
 ) -> None:
-    if not log_writer_constants.SUBAGENT_LOG_ENABLED:
+    if not harness_constants.SUBAGENT_LOG_ENABLED:
         return
     db: Session = SessionLocal()
     try:
@@ -179,10 +179,10 @@ def write_subagent_finish_sync(
             return
         row.status = status
         if "output_content" in updates:
-            output, _ = log_context.truncate_log_text(updates.get("output_content"), log_writer_constants.MAX_RESULT_BYTES)
+            output, _ = log_context.truncate_log_text(updates.get("output_content"), harness_constants.MAX_RESULT_BYTES)
             row.output_content = output
         if "intermediate_steps" in updates:
-            steps_safe, _ = log_context.truncate_json(updates.get("intermediate_steps"), log_writer_constants.MAX_RESULT_BYTES)
+            steps_safe, _ = log_context.truncate_json(updates.get("intermediate_steps"), harness_constants.MAX_RESULT_BYTES)
             row.intermediate_steps = steps_safe
         if "token_usage" in updates:
             row.token_usage = updates.get("token_usage")
@@ -204,15 +204,15 @@ def write_subagent_finish_sync(
 
 
 def write_skill_call_sync(record: Dict[str, Any]) -> None:
-    if not log_writer_constants.SKILL_LOG_ENABLED:
+    if not harness_constants.SKILL_LOG_ENABLED:
         return
     db: Session = SessionLocal()
     try:
-        args_safe = mask_sensitive_data(record.get("script_args"), field_patterns=log_context.REDACT_FIELDS)
-        args_safe, _ = log_context.truncate_json(args_safe, log_writer_constants.MAX_RESULT_BYTES)
-        stdout_safe, trunc_out = log_context.truncate_log_text(record.get("script_stdout"), log_writer_constants.MAX_STDOUT_BYTES)
-        stderr_safe, trunc_err = log_context.truncate_log_text(record.get("script_stderr"), log_writer_constants.MAX_STDOUT_BYTES)
-        stdin_safe, _ = log_context.truncate_log_text(record.get("script_stdin"), log_writer_constants.MAX_STDOUT_BYTES)
+        args_safe = mask_sensitive_data(record.get("script_args"), field_patterns=harness_constants.REDACT_FIELDS)
+        args_safe, _ = log_context.truncate_json(args_safe, harness_constants.MAX_RESULT_BYTES)
+        stdout_safe, trunc_out = log_context.truncate_log_text(record.get("script_stdout"), harness_constants.MAX_STDOUT_BYTES)
+        stderr_safe, trunc_err = log_context.truncate_log_text(record.get("script_stderr"), harness_constants.MAX_STDOUT_BYTES)
+        stdin_safe, _ = log_context.truncate_log_text(record.get("script_stdin"), harness_constants.MAX_STDOUT_BYTES)
         username = log_context.fetch_username(db, record.get("user_id", ""))
         row = SkillCallLog(
             id=record.get("id") or log_context.new_id(),

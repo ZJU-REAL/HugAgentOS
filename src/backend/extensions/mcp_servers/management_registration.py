@@ -4,7 +4,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from mcp.server.mcpserver import Context
 from mcp.types import ToolAnnotations
-from core.capabilities.plugins.management.contract import MANAGERS, tools
+from core.capabilities.plugins.management.contract import tools
+from core.capabilities.constants import EXECUTOR_MANAGERS
 from core.capabilities.plugins.management.errors import management_error
 
 
@@ -15,7 +16,7 @@ class ArtifactSource(BaseModel):
 
 
 def register(mcp, manager, user_from_context):
-    kind = MANAGERS[manager]
+    kind = EXECUTOR_MANAGERS[manager]
 
     async def call(action, ctx, **arguments):
         from core.capabilities.plugins.management import cloud as service

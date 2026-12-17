@@ -12,9 +12,7 @@ from features.workbench.coordination import configuration
 from core.db.models import ContentBlock, InstalledPlugin
 from core.infra.time import as_utc, utc_now
 from core.capabilities.plugins.packaging.runtime_assets import materialize, retain, pack
-
-PREFIX = "workbench_plugin_upgrade:"
-HISTORY = "workbench_plugin_revision:"
+from features.workbench.constants import PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 
 
 def binding_token(row):
@@ -24,7 +22,7 @@ def binding_token(row):
 
 def history_id(row, revision):
     # ContentBlock IDs are capped at 128 characters in PostgreSQL.
-    return HISTORY + sha256((binding_token(row) + ":" + revision).encode()).hexdigest()
+    return PLUGIN_REVISION_PREFIX + sha256((binding_token(row) + ":" + revision).encode()).hexdigest()
 
 
 def current_revision(row):
@@ -39,7 +37,7 @@ def owned(db, install_id, owner_user_id):
 
 
 def record_id(row):
-    return PREFIX + binding_token(row)
+    return PLUGIN_UPGRADE_PREFIX + binding_token(row)
 
 
 def permission_set(ui):
@@ -83,7 +81,7 @@ def verify_package(np):
         fail(409, "host_incompatible")
     if ui.get("version") != 3:
         return
-    from features.workbench.plugin_catalog import WORKSPACE_CAPABILITIES
+    from features.workbench.constants import WORKSPACE_CAPABILITIES
     from core.capabilities.plugins.resources.installation import safe_path
 
     for app in ui.get("contributes", {}).get("applications", []):

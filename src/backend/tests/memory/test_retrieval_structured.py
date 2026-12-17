@@ -9,14 +9,13 @@ byte.  Everything else in the ticket is additive.
 import pytest
 
 from core.memory.retrieval_types import (
-    LAYER_FACT,
-    LAYER_GRAPH,
     MemoryRetrievalResult,
     RetrievedMemory,
     RetrievedRelation,
     build_memory_item,
     content_hash,
 )
+from core.memory.constants import LAYER_FACT, LAYER_GRAPH
 
 
 def _legacy_render(filtered_items, relations):

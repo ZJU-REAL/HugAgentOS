@@ -8,7 +8,8 @@ import { useCatalogStore } from '../../stores/catalogStore';
 import { useChatStore } from '../../stores/chatStore';
 import { usePluginStore } from '../../stores/pluginStore';
 import { useProjectStore } from '../../stores/projectStore';
-import { AUTOMATION_CHAT_TEMPLATE, resolveAutomationPluginReference } from '../../utils/automationConversation';
+import { resolveAutomationPluginReference } from '../../utils/automationConversation';
+import { AUTOMATION_CHAT_TEMPLATE } from '../../constants/automation';
 /** Persist a setup conversation under Scheduled Tasks and reference its creation plugin. */
 export async function startAutomationCreationInChat() {
   await usePluginStore.getState().fetchInstalled(true).catch(() => { });

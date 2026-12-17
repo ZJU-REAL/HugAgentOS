@@ -12,13 +12,11 @@ import os
 from core.llm import prompt_versions as prompt_versions_module
 
 from prompts.prompt_runtime import _load_db_prompt_parts  # noqa: E402 (cycle-safe)
+from prompts.constants import PROJECT_MODE_PART_ID
 
 
-# part_id of the project-mode section in AdminPromptPart. Editable/versionable in
-# the Config console; falls back to _PROJECT_MODE_DEFAULT_TEMPLATE below when
-# missing from the DB.
-PROJECT_MODE_PART_ID = "project_mode"
-PROJECT_MODE_DISPLAY_NAME = "项目模式段（动态附加）"
+# The project-mode part (constants.PROJECT_MODE_PART_ID) falls back to
+# _PROJECT_MODE_DEFAULT_TEMPLATE below when missing from the DB.
 
 # Default template. {var} placeholders go through prompts.provider.render_template
 # (str.format_map).

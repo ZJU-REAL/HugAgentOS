@@ -89,9 +89,8 @@ def _admit_run(db, msg: InboundMsg, chat_id: str, user_text: str, uploaded_files
     # Enable thinking: same as the web client's default in non-fast mode. With thinking off,
     # models (Qwen family especially) tend to emit shallow filler like "I'll get right on X"
     # without actually landing on tool calls, idling repeatedly across turns. Thinking never
-    # leaks into the channel reply: structured-reasoning models emit separate thinking events
-    # (ignored by _collect_reply, which only accumulates content/meta), and inline-thinking
-    # models' <think>…</think> spans inside content are stripped by _collect_reply.
+    # leaks into the channel reply: it arrives as separate thinking events, which
+    # _collect_reply ignores (it only accumulates content/meta).
     context = build_runtime_context(
         model_name=None, user_id=owner_id, chat_id=chat_id, enable_thinking=True,
         uploaded_files=uploaded_files,

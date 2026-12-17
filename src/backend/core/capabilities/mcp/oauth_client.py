@@ -24,10 +24,10 @@ from mcp.client.auth.utils import (
 )
 from mcp.shared.auth import OAuthMetadata, ProtectedResourceMetadata
 from pydantic import ValidationError
+from core.capabilities.constants import MCP_OAUTH_CLIENT_NAME
 
 CALLBACK_PATH = "/v1/mcp-market/oauth/callback"
 CLIENT_METADATA_PATH = "/v1/mcp-market/oauth/client-metadata.json"
-CLIENT_NAME = "HugAgentOS MCP Client"
 _INSPECT_TIMEOUT_S = 10.0
 
 
@@ -90,7 +90,7 @@ def client_metadata_document() -> Optional[Dict[str, Any]]:
         return None
     return {
         "client_id": client_id,
-        "client_name": CLIENT_NAME,
+        "client_name": MCP_OAUTH_CLIENT_NAME,
         "redirect_uris": [callback_url(configured_public_base())],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],

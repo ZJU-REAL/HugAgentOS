@@ -13,13 +13,14 @@ from core.infra.exceptions import ResourceNotFoundError
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
+from core.chat.constants import EVALUATION_REMINDER_LIMIT
 
 router = APIRouter()
 
 
 @router.get("/evaluations/pending", summary="待评价对话（温馨提醒）")
 def list_pending_evaluations(
-    limit: int = Query(evaluation.REMINDER_LIMIT, ge=1, le=20),
+    limit: int = Query(EVALUATION_REMINDER_LIMIT, ge=1, le=20),
     user: UserContext = Depends(auth_backend.get_current_user),
     db: Session = Depends(db_engine.get_db),
 ):

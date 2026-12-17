@@ -27,20 +27,21 @@ from typing import Any, Callable, Dict, List, Optional
 from core.evolution.evidence.evidence_contract import CapabilityEvidencePackV2, build_manifest, validate_candidate_structure
 from core.evolution.evidence.evidence_resolver import resolve_capability_pack
 from core.evolution.ir import (
-    RISK_HIGH,
     EvolutionIR,
     InvariantViolation,
     Rollback,
     new_candidate_id,
     validate_ir,
 )
+from core.evolution.constants import (
+    RISK_HIGH,
+    STATUS_CREATED,
+    STATUS_DRY_RUN,
+    STATUS_NOT_WRITTEN,
+    STATUS_REJECTED,
+)
 
 logger = logging.getLogger(__name__)
-
-STATUS_CREATED = "created"
-STATUS_DRY_RUN = "dry_run"
-STATUS_NOT_WRITTEN = "not_written"
-STATUS_REJECTED = "rejected"
 
 
 @dataclass
@@ -237,7 +238,7 @@ def _persist(
     from core.db.engine import SessionLocal
     from core.db.models.evolution import EvolutionCandidate
     from core.evolution.evidence import lineage
-    from core.evolution.cycle.release import DRAFT
+    from core.evolution.constants import DRAFT
 
     pack_outcome = lineage.persist_evidence_pack(pack)
     decision_id = lineage.record_credit_decision(

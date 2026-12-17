@@ -13,9 +13,9 @@ from redis.exceptions import WatchError
 
 from core.config.settings import settings
 from core.infra.redis import get_redis
+from features.desktop.constants import POLL_INTERVAL
 
 TTL_SECONDS = 300
-POLL_INTERVAL = 2
 _PREFIX = "jx:desktop_login:"
 _memory: dict[str, dict] = {}
 _rates: dict[str, tuple[int, float]] = {}

@@ -31,9 +31,9 @@ from core.config.settings import settings
 from core.infra.ephemeral import get_ephemeral_state
 from core.infra.failures import record_best_effort_failure
 from fastapi import HTTPException
+from core.auth.constants import MOCK_TOKEN
 
 VERIFIED_TOKEN_TTL_SECONDS = 60
-MOCK_TOKEN = "mock_token"
 _CACHE_PREFIX = "auth:bearer:"
 # The fields the backend reads. Only these are cached, so whatever else the user
 # center returns never lands in the shared store.

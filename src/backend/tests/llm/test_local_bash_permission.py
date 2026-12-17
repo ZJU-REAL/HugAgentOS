@@ -16,8 +16,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from agentscope.message import ToolCallBlock
-from core.sandbox.permissions.approval import APPROVAL_ASK
-from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, FAIL_CLOSED_MODE, PermissionRuntime
+from core.sandbox.constants import (
+    APPROVAL_ASK,
+    FAIL_CLOSED_MODE,
+)
+from core.sandbox.permissions.dispatch_models import CURRENT_PERMISSION_TICKET, PermissionRuntime
 from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, builtin_tool_permission
 from core.llm.tool_permissions import ToolPermissionService
 from core.llm.tools.sandbox_tool import register_bash

@@ -6,7 +6,7 @@ XxxRepository``) keep working.
 """
 
 from core.db.edition import UserAgentRepository
-from core.db.repository.artifact import ROOT_FOLDER_SENTINEL, ArtifactRepository
+from core.db.repository.artifact import ArtifactRepository
 from core.db.edition import AuditLogRepository
 from core.db.repository.catalog import CatalogRepository
 
@@ -25,7 +25,6 @@ __all__ = [
     "ChatMessageRepository",
     "CatalogRepository",
     "ArtifactRepository",
-    "ROOT_FOLDER_SENTINEL",
     "AuditLogRepository",
     "UserAgentRepository",
 ]

@@ -11,7 +11,8 @@ import { createServer, type Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { CdpConnection, parseMessage } from './connection.ts';
-import { DEFAULT_LIMITS, type BrowserBackend, type BrowserHostLimits, type RelayRequest, type RelayResponse } from './types.ts';
+import { type BrowserBackend, type BrowserHostLimits, type RelayRequest, type RelayResponse } from './types.ts';
+import { BROWSER_HOST_DEFAULT_LIMITS } from '../constants.ts';
 
 /** A page asks for all its images at once; each waiting load is only its request. */
 const MAX_PENDING_LOADS = 4096;
@@ -137,7 +138,7 @@ function serve(socket: Socket, options: RenderHostOptions, limits: BrowserHostLi
 }
 
 export async function startRenderHost(options: RenderHostOptions): Promise<RenderHost> {
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+  const limits = { ...BROWSER_HOST_DEFAULT_LIMITS, ...options.limits };
   // mkdtemp creates the directory 0700: only this user can reach the socket inside it.
   const dir = mkdtempSync(path.join(os.tmpdir(), 'hugagent-render-'));
   const socketPath = path.join(dir, 'render.sock');

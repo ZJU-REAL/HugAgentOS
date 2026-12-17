@@ -9,7 +9,6 @@ import type { MCPItem, McpMarketSubmission } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { stripMarkdown } from '../../utils/markdown';
 import { confirmDanger } from '../ui';
-import { ABILITY_TAB_TITLE } from './abilityTabs';
 import { CapabilityChanges } from './CapabilityChanges';
 import { CapabilityComposer } from './CapabilityComposer';
 import { CapabilityLibrary, LibraryDetail, LibraryFacts, LibraryProse, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
@@ -22,6 +21,7 @@ import { useLibraryPage, type LibraryTab } from './useLibraryPage';
 import { useListings } from './useListings';
 import { searchGroups } from './library/selection';
 import { useMcpMarket } from './useMcpMarket';
+import { ABILITY_TAB_TITLE } from '../../constants/catalog';
 
 const NEW = '__new__';
 const MARKET_CATEGORIES = ['信息检索', '数据分析', '内容创作', '办公协作', '研发工具', '业务系统', '自动化', '通用工具'];

@@ -9,7 +9,9 @@ import { zoomDelta } from '../windows/zoom-steps.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 import { shellMenuFlags } from './app-menu.ts';
 
-/** Open folder: the picked path goes to the SPA, which may take over; otherwise reload home. */
+/** Open folder: the picked path goes to the SPA, which may take over; otherwise reload home.
+ *  The event name and sessionStorage key are a contract with the SPA: src/frontend/src/constants/events.ts
+ *  (DESKTOP_OPEN_PROJECT_FOLDER_EVENT) and src/frontend/src/constants/storage.ts (PENDING_PROJECT_FOLDER_KEY). */
 function openFolderScript(folder: string): string {
   const detail = JSON.stringify(folder);
   return `if(window.dispatchEvent(new CustomEvent('hugagent:open-project-folder',{detail:${detail},cancelable:true}))){sessionStorage.setItem('hugagent:pending-project-folder',${detail});window.location.replace('/');}`;

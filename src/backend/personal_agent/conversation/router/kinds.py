@@ -10,17 +10,12 @@ from dataclasses import dataclass
 
 from core.db.models import ChatMessage
 from personal_agent.models import PersonalWorkItem
+from personal_agent.constants import (
+    BOOTSTRAP_EVENT, CONTEXT_ONLY, EVENT_ROLE, PROACTIVE_RESTORED_KEY, SESSION_RUN_EVENT, TURN_FAILED_REPLY,
+)
 
-# Events for the agent (a finished task) are system messages: the user's view lists only user and assistant.
-EVENT_ROLE = "system"
 HISTORY_CHARS = 4000
 EVENT_CHARS = 20000
-BOOTSTRAP_EVENT = "bootstrap"
-SESSION_RUN_EVENT = "session_run_finished"
-# Sent when a turn produced no answer; it also reaches IM, so it is text, not a UI key.
-FAILED = "抱歉，这条消息没有处理成功。可以在 Personal Agent 网页的「需要你处理」中重新处理，或稍后再发一次。"
-# A user row written only as context, for example a group member who is not the owner. It is never a Trigger.
-CONTEXT_ONLY = "context_only"
 
 
 @dataclass(frozen=True)
@@ -112,8 +107,7 @@ def proactive_result(db, trigger):
 def restored(db, trigger):
     """True for the result of a proactive task that tried to change the persona, the list or memory and
     was put back (scheduling/proactive_guard). The user is told, whatever the summary says."""
-    from personal_agent.scheduling.proactive_guard import RESTORED
-    return proactive_result(db, trigger) and bool((_task(db, trigger).checkpoint or {}).get(RESTORED))
+    return proactive_result(db, trigger) and bool((_task(db, trigger).checkpoint or {}).get(PROACTIVE_RESTORED_KEY))
 
 
 NO_NEWS = ("No news this time: do not search the web for news, put no news line in a task's goal, and write no news "
@@ -320,7 +314,7 @@ class TaskResult(TriggerKind):
         task = _task(db, trigger)
         # A proactive task's report is written for the agent: it is never sent in place of the summary.
         if _proactive(task): return None
-        return (task.result or "") if task else FAILED
+        return (task.result or "") if task else TURN_FAILED_REPLY
 
     def settle(self, db, trigger, reply, task_ids):
         from personal_agent.tasks import task_ops
@@ -348,7 +342,7 @@ class SessionRun(TaskResult):
 
     def fallback(self, db, trigger):
         # The event itself describes the run; the task's own result was reported before.
-        return trigger.message.content if trigger.message else FAILED
+        return trigger.message.content if trigger.message else TURN_FAILED_REPLY
 
     def source(self, trigger):
         return "chat run"

@@ -18,11 +18,10 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from extensions.mcp_servers._manager_common import invalidate_user_cache, no_user, require_cap
+from core.capabilities.constants import BUILTIN_AGENT_PREFIX, KIND_AGENT
 
 logger = logging.getLogger(__name__)
 
-# 平台内置角色（探索员/执行员/审查员）不是 UserAgent 行，前缀固定；"我的智能体"要滤掉它们。
-_BUILTIN_PREFIX = "builtin."
 
 # system_prompt 上限：这是智能体的行事准则正文，给足空间但别让单条记录失控。
 _MAX_PROMPT_BYTES = 200 * 1024
@@ -41,7 +40,7 @@ def valid_categories() -> List[str]:
     从单一真相源读，别在工具描述里硬写一份——分类调整时两边会漂移，
     模型照着过期的列表猜，每次上架都要失败一轮。
     """
-    from features.marketplace.agent_categories import AGENT_MARKETPLACE_CATEGORIES
+    from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 
     return list(AGENT_MARKETPLACE_CATEGORIES)
 
@@ -122,7 +121,7 @@ def _my_agents(db, user_id: str) -> List[Dict[str, Any]]:
         for a in rows
         if a.get("owner_type") == "user"
         and str(a.get("user_id") or "") == str(user_id)
-        and not str(a.get("agent_id") or "").startswith(_BUILTIN_PREFIX)
+        and not str(a.get("agent_id") or "").startswith(BUILTIN_AGENT_PREFIX)
     ]
 
 def _resolve_agent(db, user_id: str, ref: str) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -210,9 +209,8 @@ def install_market_agent(*, user_id: str, slug: str) -> Dict[str, Any]:
         # 可见范围守卫：对该用户不可见的 scoped 条目按不存在处理（与用户端安装接口一致）。
         # 不要包 try——守卫出错就该报错，静默跳过等于对不可见条目失败开放。
         from features.marketplace.edition import is_item_visible
-        from features.marketplace import edition as ml
 
-        if not is_item_visible(db, ml.KIND_AGENT, slug, user_id):
+        if not is_item_visible(db, KIND_AGENT, slug, user_id):
             return {"ok": False, "message": f"❌ 子智能体市场里找不到「{slug}」。"}
         try:
             res = agent_installation.install_marketplace_agent(

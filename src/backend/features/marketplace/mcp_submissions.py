@@ -14,6 +14,7 @@ from core.db.threads import run_in_session
 from features.marketplace import mcp_oauth_clients
 from features.marketplace import mcp_validation
 from features.marketplace import mcp_versions
+from core.capabilities.constants import KIND_MCP
 
 def _store_tools(db: Session, server_id: str, tools) -> None:
     """Keep the probed tool list on the source server, as a live probe of it would."""
@@ -324,12 +325,12 @@ def _record_review(db: Session, submission_id, approve, tools, review_note, cate
         if item:
             item.deleted_at = now
             item.updated_at = now
-            ml.set_listing_enabled(db, ml.KIND_MCP, row.slug, False, updated_by=reviewed_by)
+            ml.set_listing_enabled(db, KIND_MCP, row.slug, False, updated_by=reviewed_by)
     row.review_note = (review_note or "").strip()
     row.reviewed_by = reviewed_by
     row.reviewed_at = now
     row.updated_at = now
     db.commit()
     if approve:
-        ml.set_listing_enabled(db, ml.KIND_MCP, row.slug, True, updated_by=reviewed_by)
+        ml.set_listing_enabled(db, KIND_MCP, row.slug, True, updated_by=reviewed_by)
     return submission_dict(row, detail=True)

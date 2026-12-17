@@ -8,14 +8,14 @@ import core.sandbox.sessions.registry as session_registry
 from core.sandbox.providers.opensandbox.runtime import (
     logger,
 )
-from core.sandbox.providers.opensandbox.volumes import (
-    _METADATA_OWNER_KEY,
-    _METADATA_OWNER_VALUE,
-    _METADATA_POOL_KIND_KEY,
-    _METADATA_SKILLS_LAYOUT_KEY,
-    _METADATA_SKILLS_LAYOUT_VALUE,
-    _METADATA_USER_ID_KEY,
+from core.sandbox.constants import (
+    METADATA_OWNER_KEY,
+    METADATA_OWNER_VALUE,
+    METADATA_POOL_KIND_KEY,
+    METADATA_SKILLS_LAYOUT_KEY,
+    METADATA_SKILLS_LAYOUT_VALUE,
 )
+from core.sandbox.sessions.metadata import USER_ID_METADATA_KEY
 
 
 class _OpenSandboxAdoptionMixin:
@@ -55,15 +55,15 @@ class _OpenSandboxAdoptionMixin:
         try:
             state = (getattr(info.status, "state", None) or "").lower()
             metadata = info.metadata or {}
-            owner_tag = metadata.get(_METADATA_OWNER_KEY)
-            if owner_tag != _METADATA_OWNER_VALUE:
+            owner_tag = metadata.get(METADATA_OWNER_KEY)
+            if owner_tag != METADATA_OWNER_VALUE:
                 # Another owner's sandbox (another deployment, or a module's own
                 # controller-managed computers) is never adopted or reaped here.
                 return
             creation_token = metadata.get("hugagent-creation-token")
             if creation_token and await session_registry.creation_pending(creation_token):
                 return  # The creator has not yet delivered this instance.
-            kind_tag = metadata.get(_METADATA_POOL_KIND_KEY)
+            kind_tag = metadata.get(METADATA_POOL_KIND_KEY)
 
             # 1. Dead owned sandbox → guarded cleanup
             if state != "running":
@@ -88,7 +88,7 @@ class _OpenSandboxAdoptionMixin:
 
             # Persistent sandboxes require an explicit user owner so adoption
             # cannot assign private mounts to another account.
-            user_tag = metadata.get(_METADATA_USER_ID_KEY)
+            user_tag = metadata.get(USER_ID_METADATA_KEY)
             if not user_tag:
                 if await self._kill_by_id(
                     mgr,
@@ -101,7 +101,7 @@ class _OpenSandboxAdoptionMixin:
             # /workspace/skills, or the shared dir at the old /workspace/skills_shared):
             # its mounts no longer match the views. Mounts can't be changed after
             # creation, so drop it.
-            if metadata.get(_METADATA_SKILLS_LAYOUT_KEY) != _METADATA_SKILLS_LAYOUT_VALUE:
+            if metadata.get(METADATA_SKILLS_LAYOUT_KEY) != METADATA_SKILLS_LAYOUT_VALUE:
                 if await self._kill_by_id(
                     mgr, info.id, reason="jupyter sandbox uses an outdated skill layout"
                 ):

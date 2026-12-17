@@ -1,4 +1,5 @@
 import { EDITION_API_CATEGORY_RULES } from '../../toolEdition';
+import { METHOD_OPTIONS } from '../../constants/routes';
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 export interface SchemaDefinition {
@@ -99,7 +100,6 @@ const GROUP_ORDER: Map<string, number> = (() => {
   return m;
 })();
 
-export const METHOD_OPTIONS: HttpMethod[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 
 // ===== Helpers =====

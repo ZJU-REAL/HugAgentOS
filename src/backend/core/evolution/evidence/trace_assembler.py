@@ -28,6 +28,7 @@ from typing import Any, Dict, Optional
 
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
+from core.evolution.constants import PRIVACY_TENANT
 from core.evolution.contract import AssetBundle
 from core.evolution.evidence.trace_store import attach_episode
 
@@ -177,7 +178,7 @@ def emit_tool_events(sink, message_id: str, chat_id: str = "") -> int:
     if not message_id:
         return 0
     try:
-        from core.evolution.evidence.events import EV_SKILL_OPENED, EV_TOOL_CALLED
+        from core.evolution.constants import EV_SKILL_OPENED, EV_TOOL_CALLED
 
         with SessionLocal() as db:
             rows = _tool_rows_for(db, message_id, chat_id)
@@ -242,7 +243,7 @@ def assemble_episode(
     started_at: Optional[datetime] = None,
     completed_at: Optional[datetime] = None,
     latency_ms: Optional[int] = None,
-    privacy_class: str = "tenant",
+    privacy_class: str = PRIVACY_TENANT,
     backfilled: bool = False,
 ) -> Optional[str]:
     """Build (or return the existing) Episode for a run.

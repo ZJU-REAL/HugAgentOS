@@ -150,7 +150,8 @@ class GatewayMCPTool(ToolBase):
         )
         channel = None
         if captured is not None:
-            from core.harness.registry.transfer_channels import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER, upload_channel
+            from core.harness.registry.transfer_channels import upload_channel
+            from core.harness.constants import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
 
             channel = upload_channel(self._source_plugin, self.name)
         if channel is not None:

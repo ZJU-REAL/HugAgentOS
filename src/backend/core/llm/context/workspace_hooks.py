@@ -5,10 +5,10 @@ from collections.abc import Mapping
 from core.harness.events import thaw_value
 from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
 from core.harness.context_items import reminder_item
-from core.llm.runtime.hooks_constants import FILE_ID_RE, PIN_HINT_SKIP_TOOLS
 from core.llm.runtime.message_compat import flatten_tool_output
 from core.chat.plan_progress import plan_is_unfinished
-from core.llm.tools.plan_update import PLAN_TOOLS, replay_plan_calls
+from core.llm.tools.plan_update import replay_plan_calls
+from core.llm.constants import FILE_ID_RE, PIN_HINT_SKIP_TOOLS, PLAN_TOOLS
 
 logger = logging.getLogger(__name__)
 

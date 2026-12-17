@@ -19,7 +19,6 @@ async def test_kubernetes_creation_preserves_space_mounts_env_and_resource(monke
     monkeypatch.setenv("DEPLOY_PROFILE", "kubernetes")
     monkeypatch.setattr(creation, "settings", replace(
         creation.settings, sandbox=replace(creation.settings.sandbox, cpu="750m", memory="1536Mi")))
-    monkeypatch.setattr(creation, "_make_skills_volumes", lambda _: pytest.fail("host skill bind requested"))
     monkeypatch.setattr(creation, "credential_mounts", lambda _: [])
     host = creation._OpenSandboxCreationMixin()
     host._make_config = lambda: "native-config"
@@ -95,13 +94,14 @@ def _sandbox(sandbox_id="sbx-1", write_file=None):
 
 @pytest.fixture
 def publication(tmp_path, monkeypatch, shared_state):
-    from core.capabilities.skills import publication
+    from core.capabilities.skills.store import local as publication
     from core.capabilities.catalog import api
     view = tmp_path / "alice"
     view.mkdir()
     monkeypatch.setattr(skills, "_database_visible", lambda names, user: set(names))
     monkeypatch.setattr(publication, "publication_lock", nullcontext)
-    monkeypatch.setattr(publication, "prepare_skill_view", lambda user: view if user == "alice" else tmp_path / "other")
+    monkeypatch.setattr(publication, "_synced", {})
+    monkeypatch.setattr(publication, "materialize_local", lambda user: view if user == "alice" else tmp_path / "other")
     monkeypatch.setattr(api, "get_catalog", lambda **kw: {"skills": [{"id": "disabled", "enabled": False}]})
     package = view / "selected"
     package.mkdir()
@@ -215,26 +215,34 @@ async def test_concurrent_staging_is_serialized_per_sandbox(publication):
 
 
 @pytest.mark.asyncio
-async def test_command_staging_keeps_api_packages_and_docker_mounts(monkeypatch):
+async def test_command_routes_skills_by_mount_mode(monkeypatch):
+    """Mounted deployments only relink the view; Kubernetes ``sync`` copies; API keys get neither."""
     from core.sandbox.providers.opensandbox.execution import _OpenSandboxExecMixin
-    stage = AsyncMock()
+    stage, link = AsyncMock(), AsyncMock()
     monkeypatch.setattr(skills, "stage_skill_view", stage)
+    monkeypatch.setattr(skills, "link_skill_view", link)
+    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
+    from core.files.spaces import transport
+    monkeypatch.setattr(transport, "get_space_transport", lambda: SimpleNamespace(before_use=AsyncMock()))
     host = _OpenSandboxExecMixin()
     host._persistent_setup = AsyncMock()
     host._sync_inputs_to_sandbox = AsyncMock()
     session = SimpleNamespace(sandbox=object())
     request = ProcessRequest(script_content="echo test", script_name="test", user_id="alice")
     monkeypatch.setenv("DEPLOY_PROFILE", "kubernetes")
+    monkeypatch.setenv("HUGAGENT_SPACE_MOUNT_MODE", "sync")
     await host._sync_inputs(session, request)
     stage.assert_awaited_once_with(session.sandbox, request)
+    monkeypatch.setenv("HUGAGENT_SPACE_MOUNT_MODE", "csi")
+    await host._sync_inputs(session, request)
+    link.assert_awaited_once_with(session.sandbox, request)
     request.user_id = "api_ak_123"
     await host._sync_inputs(session, request)
-    assert stage.await_count == 1
     monkeypatch.delenv("DEPLOY_PROFILE")
     request.user_id = "alice"
     await host._sync_inputs(session, request)
-    assert stage.await_count == 1
-    assert host._sync_inputs_to_sandbox.await_count == 3
+    assert (stage.await_count, link.await_count) == (1, 2)
+    assert host._sync_inputs_to_sandbox.await_count == 4
 
 
 def test_relative_execution_and_revocation_preserve_unchanged_cwd(publication, tmp_path, monkeypatch):

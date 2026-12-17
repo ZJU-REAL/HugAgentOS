@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from core.config.settings import settings
+from core.harness.constants import SOURCE_FOLLOWUP
 from core.models.completions.single_turn import Endpoint, complete
 
 _LOGGER = logging.getLogger(__name__)
@@ -164,7 +165,7 @@ class FollowUpGenerator:
                                     response_usage.get("cache_write_tokens") or 0
                                 ),
                             ),
-                            metadata={"source": "followup"},
+                            metadata={"source": SOURCE_FOLLOWUP},
                         ),
                     )
                 except Exception:

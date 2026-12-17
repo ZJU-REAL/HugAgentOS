@@ -15,8 +15,7 @@ from core.db.engine import get_db
 from core.infra.exceptions import AccessDeniedError
 from fastapi import Depends
 from sqlalchemy.orm import Session
-
-DENIED_MESSAGE = "站点功能未对当前账号开放"
+from features.sites.constants import DENIED_MESSAGE
 
 
 def sites_enabled(db: Session, user_id: str) -> bool:

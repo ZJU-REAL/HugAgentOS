@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from typing import Any, Dict, Optional
-from integrations.lark import state as lark_state
+from integrations.lark.constants import AUTH_FAIL_MARKERS, PENDING_MARKERS
 
 def loads(s: str) -> Any:
     try:
@@ -133,9 +133,9 @@ def classify_login_result(stdout: str, stderr: str, rc: int) -> str:
     blob = ((stdout or "") + "\n" + (stderr or "")).lower()
     if rc == 0 and is_authenticated(stdout):
         return "ok"
-    if any(m in blob for m in lark_state.PENDING_MARKERS):
+    if any(m in blob for m in PENDING_MARKERS):
         return "pending"
-    if any(m in blob for m in lark_state.AUTH_FAIL_MARKERS):
+    if any(m in blob for m in AUTH_FAIL_MARKERS):
         return "error"
     # rc==0 but no definite identity: the caller decides whether to probe status again; here conservatively treat as pending (not yet terminal)
     return "ok" if rc == 0 else "pending"

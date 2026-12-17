@@ -6,8 +6,8 @@ import re
 from typing import Any, Dict, List, Optional
 from core.capabilities.skills.registry import split_frontmatter
 from core.infra.exceptions import BadRequestError
+from core.capabilities.constants import SECRETS_FILENAME
 
-SECRETS_FILENAME = "secrets.json"
 
 def strip_frontmatter(raw: str) -> str:
     try:

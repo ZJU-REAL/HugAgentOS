@@ -18,11 +18,10 @@ from core.infra.ephemeral import LocalEphemeralState, RedisEphemeralState
 from core.sandbox.errors import SandboxCapacityExhausted
 from core.sandbox.providers.opensandbox.admission import SandboxAdmission, background
 from core.sandbox.providers.opensandbox.ledger import (
-    ADMISSION_TOKEN_KEY,
-    BOUND_TTL_S,
     bound_value,
     orphan_value,
 )
+from core.sandbox.constants import ADMISSION_TOKEN_KEY, BOUND_TTL_S
 
 
 @pytest.fixture(params=["local", "redis"])

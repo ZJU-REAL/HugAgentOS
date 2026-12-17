@@ -32,17 +32,19 @@ from __future__ import annotations
 from typing import List, Optional
 
 from core.sandbox.permissions.models import (
-    _DISPOSITION_TO_DECISION,
-    _SEVERITY,
+    EvalResult,
+    Grant,
+    Policy,
+)
+from core.sandbox.constants import (
     ALLOW,
+    CONFIRM,
     DANGER_REASON_PREFIX,
+    DENY,
     OUT_OF_SCOPE_WRITE,
     READ,
     SYSTEM_WRITE,
     WRITE,
-    EvalResult,
-    Grant,
-    Policy,
 )
 from core.sandbox.permissions.paths import _canonical, _is_system_write_path, _is_under
 from core.sandbox.permissions.shell import (
@@ -52,6 +54,11 @@ from core.sandbox.permissions.shell import (
     _extract_write_target_paths,
     _has_write_intent,
 )
+
+# Severity ordering — the most restrictive triggered rule wins.
+_SEVERITY = {ALLOW: 0, CONFIRM: 1, DENY: 2}
+# Policy dispositions (what the user configures per category) → decision.
+_DISPOSITION_TO_DECISION = {"block": DENY, "confirm": CONFIRM, "allow": ALLOW}
 
 
 def evaluate_local_path(

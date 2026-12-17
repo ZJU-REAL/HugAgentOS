@@ -7,7 +7,8 @@ import { useWeixinBinding } from '../../hooks/useWeixinBinding';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { BrandLogo } from '../ui';
-import { CHANNELS, fieldLabel, isSecretField } from './channels';
+import { BOT_CHANNELS } from '../../constants/channels';
+import { fieldLabel, isSecretField } from './channels';
 
 interface BindValues { display_name?: string; transport?: 'long_conn' | 'webhook'; [field: string]: string | undefined }
 
@@ -20,9 +21,9 @@ const STEPS: Record<string, string> = {
 
 export function ChannelTiles({ adapters, value, onPick }: { adapters: ChannelAdapterInfo[]; value?: string; onPick: (channel: string) => void }) {
   return <div className="jx-channelTiles" role="group" aria-label={t('渠道')}>
-    {Object.keys(CHANNELS).filter(type => adapters.some(adapter => adapter.channel_type === type)).map(type =>
+    {Object.keys(BOT_CHANNELS).filter(type => adapters.some(adapter => adapter.channel_type === type)).map(type =>
       <Button key={type} aria-pressed={type === value} className={type === value ? 'is-on' : ''} onClick={() => onPick(type)}>
-        <BrandLogo name={CHANNELS[type].logo} size={28} />{CHANNELS[type].label}
+        <BrandLogo name={BOT_CHANNELS[type].logo} size={28} />{BOT_CHANNELS[type].label}
       </Button>)}
   </div>;
 }

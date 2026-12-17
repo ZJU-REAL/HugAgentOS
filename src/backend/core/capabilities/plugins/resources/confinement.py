@@ -12,7 +12,7 @@ def launch_policy(provider, user_id, chat_id):
     from core.harness.registry.local_files import policy_for_gate
     from core.sandbox.permissions.os_gate import LocalAccessDecision
     from core.sandbox.permissions.os_gate import protected_read_paths
-    from core.sandbox.permissions.models import NETWORK
+    from core.sandbox.constants import NETWORK
     from core.sandbox.workspace.resolution import workspace_directory
     # A client-session lease, not the account, governs work in a leased chat.
     mode = resolve_work_approval_mode(user_id, chat_id)

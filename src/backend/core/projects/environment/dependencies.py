@@ -1,19 +1,19 @@
 """Pure authorized dependency closure; no catalog or database access."""
 
-from core.projects.environment.config import FIELDS
+from core.projects.constants import ENVIRONMENT_FIELDS
 
 
 def expand_environment(config, graph):
     """Resolve cycles safely; never grant a dependency absent from the user's graph."""
     selected = {
         field: list(config.get(field) or []) if config["mode"] == "custom" else list(graph[field])
-        for field in FIELDS
+        for field in ENVIRONMENT_FIELDS
     }
-    effective = {field: [] for field in FIELDS}
+    effective = {field: [] for field in ENVIRONMENT_FIELDS}
     dependencies, unavailable = [], []
     visited = set()
 
-    pending = [(field, ident, None) for field in FIELDS for ident in selected[field]][::-1]
+    pending = [(field, ident, None) for field in ENVIRONMENT_FIELDS for ident in selected[field]][::-1]
     while pending:
         field, ident, parent = pending.pop()
         key = (field, ident)

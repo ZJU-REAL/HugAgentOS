@@ -3,15 +3,16 @@ import asyncio
 
 from fastapi import HTTPException
 from core.sandbox.processes.dispatch import _on_service_loop
-from core.files.spaces.mounts import MOUNT_REVISION_TAG, authorized_grants
+from core.files.spaces.mounts import authorized_grants
+from core.files.constants import MOUNT_REVISION_TAG
 
 
 class SpaceSandboxMixin:
     from core.files.edition import workspace_mount_names
-    from core.files.spaces.transport.sync.sandbox_io import STATE_DIR_NAME
+    from core.files.constants import SYNC_STATE_DIR_NAME
     # A synchronized space copy keeps its baseline across a reset for reuse.
-    workspace_mount_names = (*workspace_mount_names, STATE_DIR_NAME)
-    del STATE_DIR_NAME
+    workspace_mount_names = (*workspace_mount_names, SYNC_STATE_DIR_NAME)
+    del SYNC_STATE_DIR_NAME
 
     def _session_entrypoint(self, user_id):
         from core.files.edition import session_entrypoint

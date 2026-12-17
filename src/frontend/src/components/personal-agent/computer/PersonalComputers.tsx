@@ -7,11 +7,11 @@ import { useCanLinkThisComputer } from './useCanLinkThisComputer';
 import { t } from '../../../i18n';
 import { useCanvasStore } from '../../../stores/canvasStore';
 import { MoreMenu, Row, Section, confirmDanger } from '../../ui';
-import { COMPUTER_CANVAS } from './canvasIds';
 import './ComputerCanvas';
 import { PairingCard } from './PairingCard';
 import { followLocalLink } from './localLinkFeed';
 import { subscribePersonalChanges } from '../shared/liveFeed';
+import { COMPUTER_CANVAS } from '../../../constants/personalAgent';
 
 /** The change-feed topic for a changed cloud screen (personal_agent/conversation/live.py). */
 const COMPUTER_TOPIC = 'computer';

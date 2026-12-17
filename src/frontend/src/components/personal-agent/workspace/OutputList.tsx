@@ -7,8 +7,7 @@ import { formatDateKey } from '../../../utils/date';
 import { personalApi, errorText, type OutputPage, type PersonalOutput } from '../api';
 import { when } from '../shared/when';
 import { t } from '../../../i18n';
-
-const WEEK = 7 * 24 * 3600 * 1000;
+import { WEEK } from '../../../constants/units';
 
 /** An output as the canvas takes it. */
 function artifact(file: PersonalOutput): CanvasArtifact {

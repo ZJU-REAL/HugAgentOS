@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.capabilities.skills.backends.filesystem import FilesystemBackend
 from core.capabilities.skills.backends.protocol import SkillFileInfo
+from core.capabilities.constants import SKILL_MD_NAME
 
 
 class CapabilityStoreBackend:
@@ -43,7 +44,7 @@ class CapabilityStoreBackend:
 
     def _installations(self):
         from features.desktop.capabilities import registry
-        from core.capabilities.identity_rules import KIND_SKILL
+        from core.capabilities.constants import KIND_SKILL
 
         profile = self._profile()
         if not profile:
@@ -63,7 +64,7 @@ class CapabilityStoreBackend:
         the registry answers "did anything move" with one aggregate.
         """
         from features.desktop.capabilities import registry
-        from core.capabilities.identity_rules import KIND_SKILL
+        from core.capabilities.constants import KIND_SKILL
 
         profile = self._profile()
         if not profile:
@@ -72,7 +73,7 @@ class CapabilityStoreBackend:
 
     def _dir_for(self, inst) -> Optional[Path]:
         from features.desktop.capabilities import store
-        from core.capabilities.identity_rules import KIND_SKILL
+        from core.capabilities.constants import KIND_SKILL
 
         comp = store.get(KIND_SKILL, inst.profile_id, inst.key, inst.resolved_revision or "")
         return comp.path if comp else None
@@ -86,7 +87,7 @@ class CapabilityStoreBackend:
             result.append(
                 SkillFileInfo(
                     skill_id=str(inst.payload.get("runtime_name") or inst.key),
-                    file_path=path / "SKILL.md",
+                    file_path=path / SKILL_MD_NAME,
                     source_name=self.source_name,
                     priority=self._priority,
                     origin={
@@ -109,7 +110,7 @@ class CapabilityStoreBackend:
         path = self._find(skill_id)
         if path is None:
             raise FileNotFoundError(f"cloud skill not installed: {skill_id}")
-        return (path / "SKILL.md").read_text(encoding="utf-8")
+        return (path / SKILL_MD_NAME).read_text(encoding="utf-8")
 
     def get_extra_files(self, skill_id: str) -> Dict[str, str]:
         path = self._find(skill_id)

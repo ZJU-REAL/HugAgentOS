@@ -1,4 +1,3 @@
-import {PROTOCOL_VERSION} from './protocolVersion';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ModuleContribution} from '../plugin-ui/types';
 import {attachWorkspaceBridge,type WorkspaceInfo,type WorkspaceExtension,type WorkspaceRoute} from './workspaceBridge';
@@ -16,6 +15,7 @@ import './workspace.css';
 import {applicationText} from './externalApi';
 import {packageAssetPath,sourceLabel,type WorkbenchOrigin,type WorkbenchSource} from './sourceIdentity';
 import { API_BASE } from '../utils/apiBase';
+import { PROTOCOL_VERSION } from '../constants/workbench';
 export interface WorkspaceLaunch {
  applicationKey:string;revision:string;target:{kind:'plugin';moduleId:string};
  binding:{installId:string;packageRevision:string;slug:string;origin:WorkbenchOrigin;executionScope:WorkbenchSource};

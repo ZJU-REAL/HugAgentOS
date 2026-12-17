@@ -6,9 +6,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from typing import Dict, List, Optional, Tuple
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE, SKILL_MD_NAME
 from core.capabilities.reference import builtin_ref
-from features.desktop.capabilities.resolver import SOURCE_BUILTIN, Candidate
+from features.desktop.capabilities.resolver import Candidate
+from features.desktop.constants import SOURCE_BUILTIN
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_hashes
 from features.desktop.capabilities import skill_paths
@@ -25,7 +26,7 @@ def builtin_candidates() -> List[Candidate]:
     if not root.is_dir():
         return out
     for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        if not (d / "SKILL.md").is_file():
+        if not (d / SKILL_MD_NAME).is_file():
             continue
         out.append(
             Candidate(

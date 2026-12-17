@@ -50,8 +50,9 @@ def live_bindings(db):
 
 def protected(db):
     """Existing authoritative references win over candidate cleanup."""
-    from features.workbench.plugin_upgrades import PREFIX as UPGRADES, HISTORY
-    from features.workbench.plugin_revisions import LEASE
+    from features.workbench.constants import PLUGIN_REVISION_PREFIX
+    from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
+    from features.workbench.constants import PLUGIN_LEASE_PREFIX
 
     active_bindings = live_bindings(db)
     keep = {
@@ -68,18 +69,18 @@ def protected(db):
         for r in db.query(PluginResource).filter(PluginResource.expires_at > time.time()).all()
     )
     for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(LEASE, autoescape=True)).all()
+        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_LEASE_PREFIX, autoescape=True)).all()
     ):
         if row.payload["expiresAt"] > time.time():
             keep.add(row.payload["revision"])
     for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(HISTORY, autoescape=True)).all()
+        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_REVISION_PREFIX, autoescape=True)).all()
     ):
         keep.add(row.payload["revision"])
     for row in (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(UPGRADES, autoescape=True)).all()
+        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_UPGRADE_PREFIX, autoescape=True)).all()
     ):
-        if row.payload.get("status") == "pending" and row.id[len(UPGRADES) :] in active_bindings:
+        if row.payload.get("status") == "pending" and row.id[len(PLUGIN_UPGRADE_PREFIX) :] in active_bindings:
             keep.add(row.payload.get("candidateRevision"))
     for row in records(db):
         if row.payload["binding"] not in active_bindings:
@@ -103,9 +104,9 @@ def collect(db, binding=None, owner_scope=None):
         if value["binding"] not in active_bindings:
             value = {**value, "status": "discarded"}
             row.payload = value
-            from features.workbench.plugin_upgrades import PREFIX as UPGRADES
+            from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
 
-            orphan = db.get(ContentBlock, UPGRADES + value["binding"])
+            orphan = db.get(ContentBlock, PLUGIN_UPGRADE_PREFIX + value["binding"])
             if orphan is not None:
                 db.delete(orphan)
         eligible = value["status"] == "discarded" or (

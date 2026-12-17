@@ -65,6 +65,12 @@ def _table_name(obj) -> Optional[str]:
     return getattr(getattr(obj, "__table__", None), "name", None)
 
 
+def bump_in(session) -> None:
+    """Move the revision in ``session``'s transaction, for writes the listeners
+    below cannot see (Core statements on a watched table)."""
+    _bump_once(session)
+
+
 def _bump_once(session) -> None:
     if session.info.get(_FLAG):
         return

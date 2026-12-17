@@ -435,9 +435,12 @@ def prune_removed_builtin_mcp_servers(db) -> List[str]:
     never touched.
     """
     from extensions.mcp_servers._ports import PORTS
+    from core.capabilities.skills.store import write as skill_store
     from core.db.retire_chart_mcp import retire_chart_mcp
 
-    if retire_chart_mcp(db.connection()):
+    rebound_skills: set[str] = set()
+    if retire_chart_mcp(db.connection(), skill_ids=rebound_skills):
+        skill_store.rewritten(db, rebound_skills)
         db.commit()
         McpServerConfigService.get_instance().invalidate_cache()
 

@@ -5,7 +5,8 @@ import {
   getPluginMcpAuthorization, revokePluginMcpOAuth, startPluginMcpOAuth, type PluginMcpAuthorization,
 } from '../../api/plugins';
 import { t } from '../../i18n';
-import { OAUTH_CANCELLED, runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
+import { runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
+import { OAUTH_CANCELLED } from '../../constants/catalog';
 
 export interface OAuthAppValues {
   client_id?: string;

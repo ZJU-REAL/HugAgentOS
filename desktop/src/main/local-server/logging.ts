@@ -7,7 +7,7 @@ import { open, rename, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import { Writable } from 'node:stream';
 
-export const MAX_LOG_BYTES = 32 * 1024 * 1024;
+const MAX_LOG_BYTES = 32 * 1024 * 1024;
 
 export class RotatingLog extends Writable {
   readonly path: string;

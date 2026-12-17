@@ -11,6 +11,7 @@ from core.db.models.plugin_resource import PluginResource, PluginResourceTicket,
 from core.capabilities.plugins.resources import store
 from core.llm.mcp import invocation as proof
 from tests.db_support import share_factory
+from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
 
 def test_invocation_proof_rejects_impersonation_expiry_and_wrong_audience(monkeypatch):
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "isolated-test-signing-key")
@@ -19,7 +20,7 @@ def test_invocation_proof_rejects_impersonation_expiry_and_wrong_audience(monkey
     for overrides, audience in [
         ({"x-current-user-id": "other"}, "browser_runtime"),
         ({"x-chat-id": "other-chat"}, "browser_runtime"),
-        ({proof.HEADER: headers[proof.HEADER] + "0"}, "browser_runtime"),
+        ({MCP_INVOCATION_HEADER: headers[MCP_INVOCATION_HEADER] + "0"}, "browser_runtime"),
         ({}, "another-tool"),
     ]:
         with pytest.raises(ValueError, match="not_authorized"):
@@ -124,32 +125,13 @@ async def test_opensandbox_endpoint_auth_is_confined_to_control_plane_origin():
     assert headers == {"X-Endpoint-Route": "public"}
 
 
-def test_opensandbox_template_allows_the_actual_skill_mount(monkeypatch, tmp_path):
-    import tomllib
-    from pathlib import Path
-    import core.sandbox.providers.opensandbox.volumes as volumes
-    from core.capabilities.skills import config, publication
-    root = Path(__file__).resolve().parents[3]
-    monkeypatch.setenv("HOST_REPO_PATH", str(root))
-    from types import SimpleNamespace
-    monkeypatch.setattr(volumes, "settings", SimpleNamespace(sandbox=SimpleNamespace(
-        opensandbox_host_storage_path=str(tmp_path))))
-    monkeypatch.setattr(config, "get_sandbox_skills_dir", lambda: tmp_path / "sandbox_skills")
-    monkeypatch.setattr(publication, "prepare_skill_view", lambda user_id: None)
-    source = Path(volumes._make_skills_volumes()[0].host.path)
-    rendered = (root / "docker/opensandbox-server/opensandbox-config.toml.tpl").read_text().replace(
-        "@@HOST_REPO_PATH@@", str(root)).replace("@@HOST_STORAGE_PATH@@", str(tmp_path))
-    allowed = tomllib.loads(rendered)["storage"]["allowed_host_paths"]
-    assert any(source == Path(path) or source.is_relative_to(path) for path in allowed)
-
-
 def test_invocation_proof_binds_exact_plugin_installation(monkeypatch):
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "isolated-test-signing-key")
     plugin = "plugin:local:browser-user-owned"
     headers = {**proof.issue("browser_runtime", "owner", "chat", plugin),
-        proof.PLUGIN_HEADER: plugin, "x-current-user-id": "owner", "x-chat-id": "chat"}
+        MCP_PLUGIN_HEADER: plugin, "x-current-user-id": "owner", "x-chat-id": "chat"}
     assert proof.verify(headers, "browser_runtime")["plugin"] == plugin
-    headers[proof.PLUGIN_HEADER] = "plugin:local:different-source"
+    headers[MCP_PLUGIN_HEADER] = "plugin:local:different-source"
     with pytest.raises(ValueError, match="not_authorized"):
         proof.verify(headers, "browser_runtime")
 
@@ -163,7 +145,7 @@ async def test_resource_callback_rejects_changed_signed_installation(monkeypatch
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "isolated-test-signing-key")
     source = "plugin:local:installation-a"
     headers = {**proof.issue("browser_runtime", "owner", "chat", source),
-        proof.PLUGIN_HEADER: source, "x-current-user-id": "owner", "x-chat-id": "chat",
+        MCP_PLUGIN_HEADER: source, "x-current-user-id": "owner", "x-chat-id": "chat",
         "x-internal-token": "isolated-test-signing-key", "x-hugagent-mcp-audience": "browser_runtime"}
     request = Request({"type":"http", "headers":[(k.lower().encode(), v.encode()) for k,v in headers.items()]})
     body = plugin_resources.ToolRequest(chat_id="chat", slug="fixture", module_id="browser",

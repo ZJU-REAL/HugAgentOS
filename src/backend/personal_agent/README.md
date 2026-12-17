@@ -30,6 +30,8 @@ authenticated users; EE additionally applies its account capability policy.
 - context.py: request-scoped AgentContext composed from identity, conversation and tasks.
 - background.py: lifecycle of the periodic loops, separate from task leases.
 - models.py: the shared tables, registered even with the runtime module off.
+- constants.py: every constant read by more than one module (stdlib imports only). The
+  PERSONAL_AGENT_* environment variables are read in core/config/personal_agent_settings.py.
 
 HTTP routers call the domain services. Model tools use the same services. Session
 operations reuse core/chat/operations; neither path calls HTTP route

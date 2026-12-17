@@ -28,6 +28,7 @@ from core.config.store.system_config import SystemConfigService
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from core.config.constants import CONFIG_GROUP_LABELS
 
 router = APIRouter(prefix="/v1/me/system", tags=["My System Settings"])
 logger = logging.getLogger(__name__)
@@ -35,11 +36,8 @@ logger = logging.getLogger(__name__)
 # Whitelist of service-config groups related to personal use (key → display name).
 # Enterprise workbench (dingtalk/lark), login session (auth), and EE industry services (industry) are not delegated.
 PERSONAL_GROUPS: Dict[str, str] = {
-    "internet_search": "互联网搜索",
-    "file_parser": "文件解析服务",
-    "knowledge_base": "知识库服务",
-    "sandbox": "沙箱 / 代码执行",
-    "context": "对话上下文压缩",
+    key: CONFIG_GROUP_LABELS[key]
+    for key in ("internet_search", "file_parser", "knowledge_base", "sandbox", "context")
 }
 
 # Whitelist groups that support connectivity testing (sandbox/context are pure switches, no external service to test)

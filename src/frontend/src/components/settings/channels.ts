@@ -1,15 +1,5 @@
 import { getApiUrl, type ChannelBot } from '../../api';
-import { t } from '../../i18n';
 import { stablePublicOrigin } from '../../stores/deploymentModeStore';
-
-/** 渠道的名称和标志，顺序就是选择时的顺序。 */
-export const CHANNELS: Record<string, { label: string; logo: string }> = {
-  lark: { label: t('飞书'), logo: 'feishu' },
-  dingtalk: { label: t('钉钉'), logo: 'dingtalk' },
-  wecom: { label: t('企业微信'), logo: 'wecom' },
-  weixin: { label: t('微信'), logo: 'wechat' },
-  slack: { label: 'Slack', logo: 'slack' },
-};
 
 /** 各渠道自己后台里的叫法；没写的用通用名称。 */
 const FIELD_LABELS: Record<string, Record<string, string>> = {

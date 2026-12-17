@@ -28,10 +28,10 @@ from typing import Any, Dict, Optional
 from core.infra.logging import get_logger
 from fastapi import Request
 from sqlalchemy.orm import Session
+from features.desktop.constants import BRIDGE_SECRET_ENV
 
 logger = get_logger(__name__)
 
-BRIDGE_SECRET_ENV = "HUGAGENT_DESKTOP_BRIDGE_SECRET"
 BRIDGE_SECRET_HEADER = "x-desktop-bridge"
 BRIDGE_USER_HEADER = "x-desktop-bridge-user"
 
@@ -85,7 +85,7 @@ def _ensure_bridge_capabilities(db: Session, shadow) -> None:
     meta = dict(shadow.extra_data or {})
     if meta.get(_BRIDGE_META_FLAG):
         return
-    from core.auth.local_users_constants import CE_DEFAULT_ADMIN_CAPABILITIES
+    from core.auth.constants import CE_DEFAULT_ADMIN_CAPABILITIES
 
     meta.update(CE_DEFAULT_ADMIN_CAPABILITIES)
     meta["auth_source"] = "desktop_bridge"

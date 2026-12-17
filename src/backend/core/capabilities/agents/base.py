@@ -9,9 +9,13 @@ from core.db.repository import AuditLogRepository, UserAgentRepository
 from core.harness.registry.build_governance import ensure_ontology_build_valid
 from sqlalchemy.orm import Session
 import logging
-from core.capabilities.agents import base_constants
+from core.capabilities.constants import DEFAULT_AGENT_VERSION, VERSIONED_FIELDS
 
 logger = logging.getLogger(__name__)
+
+MAX_USER_AGENTS = 20
+MAX_CHANGE_HISTORY = 30
+NON_VERSIONED_FIELDS = {"is_enabled"}
 
 
 def desktop_store() -> bool:
@@ -183,7 +187,7 @@ class UserAgentBaseService:
         created_at = self._now_iso()
         creation_history = [
             {
-                "version": base_constants.DEFAULT_AGENT_VERSION,
+                "version": DEFAULT_AGENT_VERSION,
                 "timestamp": created_at,
                 "content": "创建了子智能体",
                 "operator_name": operator_name or user_id or "未知用户",
@@ -193,7 +197,7 @@ class UserAgentBaseService:
         extra_config = self._merge_extra_config(
             current_extra=None,
             incoming_extra=incoming_extra,
-            version=base_constants.DEFAULT_AGENT_VERSION,
+            version=DEFAULT_AGENT_VERSION,
             change_history=creation_history,
         )
 
@@ -256,8 +260,8 @@ class UserAgentBaseService:
         )
 
         changed_fields = self._collect_changed_fields(agent, data)
-        versioned_fields = [field for field in changed_fields if field not in base_constants.NON_VERSIONED_FIELDS]
-        changed_labels = [base_constants.VERSIONED_FIELDS[field] for field in changed_fields]
+        versioned_fields = [field for field in changed_fields if field not in NON_VERSIONED_FIELDS]
+        changed_labels = [VERSIONED_FIELDS[field] for field in changed_fields]
         next_version = self._read_version(current_extra)
         change_history = self._read_change_history(current_extra)
 
@@ -277,7 +281,7 @@ class UserAgentBaseService:
                     "details": change_details,
                 }
             )
-            change_history = change_history[-base_constants.MAX_CHANGE_HISTORY:]
+            change_history = change_history[-MAX_CHANGE_HISTORY:]
 
         payload = dict(data)
         payload["extra_config"] = self._merge_extra_config(
@@ -341,8 +345,8 @@ class UserAgentBaseService:
         if owner_type == "user":
             if not user_id:
                 raise ValueError("user_id required for user agents")
-            if self.repo.count_user_agents(user_id) >= base_constants.MAX_USER_AGENTS:
-                raise ValueError(f"Maximum {base_constants.MAX_USER_AGENTS} agents per user reached")
+            if self.repo.count_user_agents(user_id) >= MAX_USER_AGENTS:
+                raise ValueError(f"Maximum {MAX_USER_AGENTS} agents per user reached")
             return
         if owner_type == "admin":
             return

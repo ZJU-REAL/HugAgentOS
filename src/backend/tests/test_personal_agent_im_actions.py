@@ -12,6 +12,7 @@ from personal_agent.context import AgentContext
 from personal_agent.models import PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from tests.test_personal_agent_routing import sessions  # noqa: F401
 from tests.test_personal_agent import personal_agent_on  # noqa: F401
+from personal_agent.constants import ACK_PLACEHOLDER
 
 CONN = SimpleNamespace(channel_id="bot", channel_type="lark", owner_user_id="owner", agent_id=None)
 
@@ -109,7 +110,7 @@ def settle_run(db, task_id, fallback=""):
 
 async def test_reply_edits_the_placeholder_and_remembers_its_message_id(im):
     user = await receive(im, "帮我查天气", "m1")
-    assert im.adapter.calls == [("text", im_actions.PLACEHOLDER)]
+    assert im.adapter.calls == [("text", ACK_PLACEHOLDER)]
     with im.sessions() as db:
         svc = AgentContext(db, "owner")
         reply = svc.conversation.append(svc.identity.agent(), "assistant", "晴天", None, reply_to=user.message_id)

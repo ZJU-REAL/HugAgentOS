@@ -13,6 +13,10 @@ from core.memory.ttl_sweeper import memory_entry_expired
 
 from . import backend
 
+# L2 stores procedures; fact extraction belongs to the layered pipeline.
+MEMORY_TYPE_PROCEDURAL = "procedural"
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -338,7 +342,7 @@ async def save_procedure_entry(
         # chain and the retrieval filter both key on it, and because entries
         # written before this change still carry other values — they are read
         # as legacy and never written again.
-        "memory_type": backend.MEMORY_TYPE_PROCEDURAL,
+        "memory_type": MEMORY_TYPE_PROCEDURAL,
         # Extra structure the type carries (a procedure's reason and the task
         # family it was stated for). Kept on the memory rather than in a side
         # table so it survives the store's own merges.

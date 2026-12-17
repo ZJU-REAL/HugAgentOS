@@ -13,6 +13,7 @@ from features.marketplace import mcp_credentials
 from features.marketplace import mcp_oauth_clients
 from features.marketplace import mcp_validation
 from features.marketplace import mcp_versions
+from core.capabilities.constants import KIND_MCP
 
 def set_market_enabled(
     db: Session, slug: str, enabled: bool, *, updated_by: Optional[str] = None
@@ -24,7 +25,7 @@ def set_market_enabled(
     )
     if not item:
         raise ResourceNotFoundError("mcp_market_item", slug)
-    return ml.set_listing_enabled(db, ml.KIND_MCP, slug, enabled, updated_by=updated_by)
+    return ml.set_listing_enabled(db, KIND_MCP, slug, enabled, updated_by=updated_by)
 
 
 def _default_token_contract(credential_mode: Optional[str]):
@@ -287,7 +288,7 @@ def delete_market_item(
     item.deleted_at = utc_now()
     item.updated_at = utc_now()
     db.commit()
-    ml.set_listing_enabled(db, ml.KIND_MCP, slug, False, updated_by=updated_by)
+    ml.set_listing_enabled(db, KIND_MCP, slug, False, updated_by=updated_by)
     return {"slug": slug, "deleted": True}
 
 

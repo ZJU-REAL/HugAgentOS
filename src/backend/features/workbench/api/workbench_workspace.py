@@ -1,6 +1,6 @@
 """Authenticated workspace package assets. Every fetch rechecks the exact binding."""
 
-from features.workbench.api.plugin_ui import _MODULE_CSP
+from features.workbench.constants import MODULE_CSP
 from features.workbench import catalog
 from features.workbench.plugin_revisions import resolve_revision
 from features.workbench.workspace_page import render
@@ -34,7 +34,7 @@ def asset(
     if not target.is_file():
         raise HTTPException(404, detail={"code": "package_asset_missing"})
     headers = {
-        "Content-Security-Policy": _MODULE_CSP,
+        "Content-Security-Policy": MODULE_CSP,
         "X-Content-Type-Options": "nosniff",
         "Access-Control-Allow-Origin": "null",
         "Cache-Control": "private, no-store",

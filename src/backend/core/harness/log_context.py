@@ -1,7 +1,6 @@
 """Shared helpers for call logs: ids, truncation and the current log scope."""
 from __future__ import annotations
 import json
-import os
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -9,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Iterator, Optional
 from sqlalchemy.orm import Session
 from core.db.models import LocalUser, UserShadow
+from core.harness.constants import REDACT_FIELDS
 from core.infra.data_masking import mask_sensitive_data
 from core.infra.logging import chat_id_var, trace_id_var, user_id_var
 from core.infra.logging import get_logger
@@ -140,16 +140,6 @@ subagent_log_id_var: ContextVar[Optional[str]] = ContextVar(
 
 
 current_message_id: ContextVar[str] = ContextVar("log_current_message", default="")
-
-
-REDACT_FIELDS = [
-    s.strip()
-    for s in os.getenv(
-        "LOG_REDACT_FIELDS",
-        "password,token,api_key,apikey,authorization,secret,access_key",
-    ).split(",")
-    if s.strip()
-]
 
 
 # Shared request correlation survives model gateway token rotation.

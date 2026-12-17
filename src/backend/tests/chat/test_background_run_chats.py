@@ -9,7 +9,7 @@ own runtime reads its chat (approval policy, history) like any other.
 from core.chat.service import ChatService
 from core.db.models import ChatSession, UserShadow
 from core.db.repository.chat import ChatSessionRepository
-from core.db.reserved_chats import BACKGROUND_CHAT_PREFIX
+from core.db.constants import BACKGROUND_CHAT_PREFIX
 
 OWNER = "background-owner"
 

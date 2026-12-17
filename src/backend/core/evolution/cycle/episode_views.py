@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Any, Dict, List, Optional
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
-from core.evolution.profiles.user_settings_constants import PRIVACY_PRIVATE
+from core.evolution.constants import PRIVACY_PRIVATE
 from core.infra.time import utc_now
 import logging
 logger = logging.getLogger(__name__)
@@ -26,9 +26,14 @@ def view_for(episode, events) -> Dict[str, Any]:
     everything loaded. Counting those as selections is what made every skill's
     offer count identical, and therefore useless.
     """
-    from core.evolution.evidence.events import EV_MEMORY_RETRIEVED, EV_SKILL_OPENED, EV_SKILL_SELECTED, EV_TOOL_CALLED
+    from core.evolution.constants import (
+        EV_MEMORY_RETRIEVED,
+        EV_SKILL_OPENED,
+        EV_SKILL_SELECTED,
+        EV_TOOL_CALLED,
+    )
     from core.memory.ref_shadow import build_ref_id
-    from core.memory.retrieval_types import LAYER_FACT, LAYER_GRAPH
+    from core.memory.constants import LAYER_FACT, LAYER_GRAPH
 
     tools: List[str] = []
     skills: List[str] = []

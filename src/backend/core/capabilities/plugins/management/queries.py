@@ -11,6 +11,7 @@ from core.capabilities.plugins.management import admin_config as plugin_admin_co
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.skills.installation import strip_frontmatter as _strip_frontmatter
 from sqlalchemy.orm import Session
+from core.capabilities.constants import SECRETS_FILENAME
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +229,7 @@ def get_installed_detail(
         for s in db.query(AdminSkill).filter(AdminSkill.skill_id.in_(skill_ids)).all():
             extra = s.extra_files or {}
             # secrets.json is not shown as an ordinary file
-            files = sorted(k for k in extra.keys() if k != "secrets.json")
+            files = sorted(k for k in extra.keys() if k != SECRETS_FILENAME)
             sk_enabled = (
                 (s.skill_id in eff_skills) if eff_skills is not None else bool(s.is_enabled)
             )
@@ -242,7 +243,7 @@ def get_installed_detail(
                     "enabled": sk_enabled,
                     "instructions": _strip_frontmatter(s.skill_content),
                     "files": files,
-                    "has_secrets": "secrets.json" in extra,
+                    "has_secrets": SECRETS_FILENAME in extra,
                 }
             )
 

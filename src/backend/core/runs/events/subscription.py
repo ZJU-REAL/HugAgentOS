@@ -6,10 +6,9 @@ import asyncio
 from typing import Any, AsyncIterator, Dict
 
 import core.chat.runtime.followups as followups
-import core.runs.events.store as store
 import core.runs.events.writer as writer
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import redis.exceptions as _redis_exceptions
 from core.db.threads import run_db
 from core.infra.logging import get_logger
@@ -37,7 +36,7 @@ async def follow_run(run_id: str, *, from_offset: int = 0) -> AsyncIterator[Dict
         # The route layer has already authorized the run; this is a second line of defense
         raise runtime.ChatRunNotFound(f"chat run {run_id} not found")
 
-    cursor = store.START
+    cursor = run_constants.EVENT_CURSOR_START
 
     # ── Phase 1: replay historical events ──
     try:
@@ -56,7 +55,7 @@ async def follow_run(run_id: str, *, from_offset: int = 0) -> AsyncIterator[Dict
     while True:
         try:
             batch = await events.wait(
-                run_id, after=cursor, limit=100, timeout_ms=settings._XREAD_BLOCK_MS
+                run_id, after=cursor, limit=100, timeout_ms=run_constants.XREAD_BLOCK_MS
             )
         except _redis_exceptions.TimeoutError:
             # Benign: the block window elapsed with no new events — semantically
@@ -74,7 +73,7 @@ async def follow_run(run_id: str, *, from_offset: int = 0) -> AsyncIterator[Dict
         if not batch:
             # Nothing arrived: check whether the run reached a terminal state
             current = await run_db(runtime.get_run, run_id)
-            if current is not None and current.status in settings._TERMINAL_STATUSES:
+            if current is not None and current.status in run_constants.TERMINAL_STATUSES:
                 # After the terminal state, read the latest events once more (covers the race)
                 try:
                     tail = await events.read(run_id, after=cursor, limit=200)

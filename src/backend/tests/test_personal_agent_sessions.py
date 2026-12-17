@@ -6,6 +6,7 @@ from core.db.models import UserShadow
 from personal_agent.computer.devices import pair
 from personal_agent.sessions.session_queue import submit, poll, acknowledge, consent, view
 from tests.db_support import memory_engine, session_factory, share_factory
+from personal_agent.constants import SANDBOX_PYTHON
 
 
 @pytest.fixture
@@ -153,7 +154,6 @@ async def test_task_grants_are_bound_to_run_owner_and_running_lease(db, monkeypa
 
 
 def test_trusted_cloud_installer_script_is_valid_python():
-    from personal_agent.computer.sandbox import SANDBOX_PYTHON
     from personal_agent.sessions.session_cli_install import SCRIPT
 
     compile(SCRIPT.replace("{python}", SANDBOX_PYTHON), "trusted-cli-installer", "exec")

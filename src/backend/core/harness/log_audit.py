@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from core.db.engine import SessionLocal
 from core.infra.logging import get_logger
 from core.harness import log_context
+from core.harness.constants import SANDBOX_AUDIT_ACTIONS
 
 logger = get_logger(__name__)
 
@@ -127,18 +128,6 @@ def write_skill_sandbox_audit_sync(record: Dict[str, Any]) -> None:
         status=audit_status(record.get("status")),
         created_at=record.get("created_at"),
     )
-
-
-SANDBOX_AUDIT_ACTIONS = {
-    "Bash": "sandbox.bash.exec",
-    "sandbox_put_artifact": "sandbox.artifact.put",
-    "sandbox_get_artifact": "sandbox.artifact.get",
-    "Write": "sandbox.file.write",
-    "Edit": "sandbox.file.edit",
-    "Read": "sandbox.file.read",
-    "Grep": "sandbox.file.grep",
-    "Glob": "sandbox.file.glob",
-}
 
 
 AUDIT_STATUS_MAP = {"success": "success", "error": "error"}

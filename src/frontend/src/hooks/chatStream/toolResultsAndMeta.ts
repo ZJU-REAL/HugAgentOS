@@ -1,12 +1,11 @@
 import { t } from '../../i18n';
 import { useCanvasStore,useChatStore,useUIStore } from '../../stores';
 import type { CitationItem,ToolCall } from '../../types';
-import { activateStructuredReasoning,rearmInlineReasoning } from './messageReducer';
 import { applySubagentEvent,canOpenPluginCanvasForChat,canvasTabTitle,findAutoCanvas,maybeRefreshCatalogAfterTool } from './runtime';
 import type { ChatStreamState } from './state';
 import { isJobToolName,notifyJobActivity } from '../../utils/jobActivity';
 
-import { appendLateStructuredThinkContent,appendThinkContent,autoOpenOntologySidebar,ensureOntologyGovernance,ensureOntologyRevision,findToolCallIndex,getEventToolDisplayName,getEventToolId,getEventToolRawName,toolStartedAt } from './messageReducer';
+import { appendLateThinkContent,appendThinkContent,autoOpenOntologySidebar,ensureOntologyGovernance,ensureOntologyRevision,findToolCallIndex,getEventToolDisplayName,getEventToolId,getEventToolRawName,toolStartedAt } from './messageReducer';
 import { appendOrUpdate } from './messageStore';
 export function reduceToolResultsAndMeta(s: ChatStreamState,eventObj: Record<string, unknown>,obj: Record<string, unknown>, eventType: string): boolean {
 if (eventType === 'tool_result' || eventType === 'tool_end') {
@@ -76,7 +75,6 @@ if (eventType === 'tool_result' || eventType === 'tool_end') {
     }
     if (Array.isArray(eventObj.citations))
         s.allCitations = [...s.allCitations, ...(eventObj.citations as CitationItem[])];
-    rearmInlineReasoning(s);
     appendOrUpdate(s, true, s.allCitations);
     return true;
 }
@@ -92,12 +90,6 @@ if (eventType === 'plan_update') {
     // The main agent updated its lightweight plan checklist (update_plan tool).
     // Full-state replace of the plan bar above the input; the agent keeps
     // executing in this same turn, so nothing changes in the message flow.
-    //
-    // update_plan suppresses its tool_call/tool_result events (no tool card),
-    // so the <think> stripper's usual "re-arm after tool result" never fires
-    // here — re-arm it now, or the next model iteration's opener-less
-    // reasoning (hybrid models omit <think> after tools) leaks into body text.
-    rearmInlineReasoning(s);
     const rawSteps = Array.isArray(eventObj.steps) ? eventObj.steps : [];
     const steps = rawSteps
         .map((s) => {
@@ -213,29 +205,12 @@ if (eventType === 'ontology_review') {
     return true;
 }
 if (eventType === 'thinking' || eventType === 'thought') {
-    // Structured reasoning channel (e.g. DeepSeek v4
-    // `reasoning_content`): thinking is delivered via this SSE
-    // event, not embedded in `content` as <think>...</think>.
-    // Disable the embed-tag parser so subsequent content chunks
-    // are not treated as buffered thinking.
-    if (eventObj.structured_reasoning === true) activateStructuredReasoning(s);
-    if (obj.delta) {
-        s.structuredReasoning = true;
-        if (s.thinkingPhaseActive && s.parseBuffer) {
-            // Buffered during the thinking phase → it is reasoning, not
-            // body text. Keep it in the thinking channel. (Previously this
-            // flushed to text, leaking reasoning for models that mix the
-            // structured channel with inline <think> content.)
-            appendThinkContent(s, s.parseBuffer, true);
-            s.parseBuffer = '';
-        }
-        s.thinkingPhaseActive = false;
-    }
+    // Thinking arrives only on its own channel; `content` is always answer text.
     const followsVisibleAnswerText = s.segments[s.segments.length - 1]?.type === 'text';
     const thinkContent = (obj.content || obj.text || obj.delta || '') as string;
     if (thinkContent) {
         if (followsVisibleAnswerText)
-            appendLateStructuredThinkContent(s, thinkContent);
+            appendLateThinkContent(s, thinkContent);
         else
             appendThinkContent(s, thinkContent, !!obj.delta);
         appendOrUpdate(s, true);

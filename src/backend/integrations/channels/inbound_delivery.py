@@ -13,13 +13,8 @@ class ChannelRunError(RuntimeError):
 async def collect_reply(run_id: str):
     """Follow the run's event stream, accumulating assistant text + capturing artifact files generated this turn (meta.artifacts).
 
-    Structured-reasoning models emit thinking as separate ``thinking`` events (ignored
-    here), but inline-thinking models embed ``<think>…</think>`` in the content deltas
-    themselves — strip those before handing the text to the channel, or the raw chain
-    of thought goes out as message text (the web UI parses the tags; IM cannot).
+    Thinking arrives as separate ``thinking`` events and is ignored here.
     """
-    from integrations.channels.markdown import strip_inline_thinking
-    pass
 
     full = ""
     artifacts: List[Dict[str, Any]] = []
@@ -41,7 +36,7 @@ async def collect_reply(run_id: str):
         elif et == "error":
             detail = str(event.get("error") or event.get("delta") or "").strip()
             raise ChannelRunError(detail or "请求处理失败，请稍后重试")
-    return strip_inline_thinking(full).strip(), artifacts
+    return full.strip(), artifacts
 
 
 async def recall_placeholder(adapter, conn, msg: InboundMsg, placeholder_id: str) -> None:

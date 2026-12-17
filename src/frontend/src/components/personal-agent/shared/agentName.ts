@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { personalRequest, type PersonalAgent } from '../api';
 import { useAuthStore } from '../../../stores/authStore';
-import { DEFAULT_AGENT_NAME } from './avatarPresets';
+import { DEFAULT_AGENT_NAME } from '../../../constants/personalAgent';
 
 interface AgentNameState {
   owner?: string;

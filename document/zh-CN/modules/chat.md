@@ -210,9 +210,10 @@ data: [DONE]
 该快照随助手消息持久化，并可通过
 `GET /v1/chats/{chat_id}/context-usage` 单独读取。
 
-历史回放先识别两种思考协议：内联思考模型可能只输出
-`reasoning</think>正文`，结构化 reasoning 字段则由后端归一化为
-`<think>reasoning</think>正文`。前端把思考与工具调用放入统一过程区，并把全部可见正文合并为一个连续的 Markdown 块；历史渲染不再按正文字符位置切分。
+思考只走独立通道：OpenAI 兼容接口的 `reasoning_content` 字段、Responses 的
+reasoning 条目在运行时都是独立的思考块，流式发 `thinking` 事件（关闭思考时丢弃），
+落库到 `thinking` 列；`content` 只有正文，后端和前端都不再解析正文里的
+`<think>` 标签。前端把思考与工具调用放入统一过程区，并把全部可见正文合并为一个连续的 Markdown 块；历史渲染不再按正文字符位置切分。
 
 发给模型的历史与界面展示分开存。助手消息除了 `content` / `thinking` / `tool_calls`
 这三个展示列，还带一列 `model_steps`：按发生顺序记录每一次模型响应（思考、正文、
@@ -260,7 +261,7 @@ data: [DONE]
 
 - **生成**（`astream_generate_plan` / `POST /v1/plans/generate`）：以 `disable_tools=True` 的"裸模型"产出结构化 JSON 计划。系统提示词解析顺序：版本池 `plan_mode` 激活版本 → 旧版 `system/90_plan_mode` 分段 → 文件兜底 `prompts/prompt_text/plan_mode/plan_mode.system.md` → 硬编码最小提示。
 - **执行**（`astream_execute_plan` / `POST /v1/plans/{plan_id}/execute`）：每个步骤独立建 agent 顺序执行，支持步骤级 MCP/技能/子智能体绑定、取消（`is_run_cancelled` 轮询）；执行同样走 ChatRun + Redis Stream，可断线续播。
-- **前端呈现与标题**：手动计划模式的预览和执行进度统一显示在对话内的计划卡片。普通对话中模型 `update_plan` 维护的清单显示在最新一条回复里、该回复的工具调用上方（`components/chat/AgentPlanCard.tsx`），以始终展开的步骤清单呈现；输入框上方和右侧运行监控栏都不再显示计划。模型在本轮第一个工具调用时并行用 `steps` 建清单，推进只发 `advance`（不按顺序用 `done`/`start`，改计划重传 `steps`），做完后、写最终回复前调用一次 `wrap_up` 收尾（没做完的步骤用 `not_done` 列出）；后端把增量解析成全量清单后再推送 `plan_update`，前端不变。本轮迟迟未建计划（≥3 次工具调用或 ≥60 秒）时，harness 注入一次 `<system-reminder>` 提醒。运行监控栏的「能力绑定」卡片列出本轮用户指定的技能、插件、连接器，以及智能体本轮加载或调用的技能、插件、连接器；计划预览生成后即触发会话标题自动摘要，摘要完成前由首条任务生成临时标题。
+- **前端呈现与标题**：手动计划模式的预览和执行进度统一显示在对话内的计划卡片。普通对话中模型 `update_plan` 维护的清单显示在最新一条回复里、该回复的工具调用上方（`components/chat/AgentPlanCard.tsx`），以始终展开的步骤清单呈现；输入框上方和右侧运行监控栏都不再显示计划。模型在本轮第一个工具调用时并行用 `steps` 建清单，推进只发 `advance`（不按顺序用 `done`/`start`，改计划重传 `steps`），做完后、写最终回复前调用一次 `wrap_up` 收尾（没做完的步骤用 `not_done` 列出）；后端把增量解析成全量清单后再推送 `plan_update`，前端不变。本轮迟迟未建计划（≥3 次工具调用或 ≥60 秒）时，harness 注入一次 `<system-reminder>` 提醒。运行监控栏的「能力绑定」卡片列出本轮用户指定的技能、插件、连接器，以及智能体本轮加载或调用的技能、插件、连接器（用 `Bash`、`Read` 或个人助理的读文件/读技能工具读取目录内技能的 `SKILL.md`，也算加载该技能）；计划预览生成后即触发会话标题自动摘要，摘要完成前由首条任务生成临时标题。
 - **历史与当前模式解耦**：会话的 `planChat` 标记和 `plan_snapshot` 仅用于保留侧边栏类型及历史计划卡片；输入框是否继续走计划模式由独立的逐会话状态控制。用户关闭计划模式后仍能查看已有计划和报告，但后续消息（例如基于报告生成 PPT）按普通对话执行，刷新或重新进入会话也不会被历史计划自动重新开启。
 - **模型角色**：计划模式优先解析 `plan_agent` 角色，未配置降级 `main_agent`（`factory/runtime/model_selection.py` 的角色选择分支）。
 

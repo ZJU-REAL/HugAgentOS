@@ -59,7 +59,7 @@ async def test_stream_to_file_rejects_one_byte_over_and_removes_partial(tmp_path
 
 @pytest.mark.asyncio
 async def test_script_runner_raw_endpoint_enforces_limit(monkeypatch, tmp_path):
-    monkeypatch.setattr(runner_server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     workspace = runner_server._session_workspace("chat-1", create=True)
     within = workspace / "within.pdf"
     within.write_bytes(b"12345678")

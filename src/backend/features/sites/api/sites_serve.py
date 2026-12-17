@@ -26,7 +26,8 @@ from typing import Optional
 
 from features.sites.api.site_gate import render_site_gate
 from features.sites.repository import SiteRepository
-from features.sites.password import ACCESS_COOKIE_NAME, access_cookie_params, check_access_password, issue_access_token, site_base_path, verify_access_token
+from features.sites.password import access_cookie_params, check_access_password, issue_access_token, site_base_path, verify_access_token
+from features.sites.constants import ACCESS_COOKIE_NAME
 from features.sites.service import SiteService
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response

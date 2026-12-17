@@ -5,7 +5,7 @@ import logging
 from typing import Any, Dict, Optional
 import httpx
 from integrations.channels.protocol import InboundMsg, SendResult
-from integrations.channels.adapters.lark_settings import LARK_API_BASE
+from core.config.settings import settings
 logger = logging.getLogger(__name__)
 
 class LarkDelivery:
@@ -19,7 +19,7 @@ class LarkDelivery:
             token = await self._tenant_token(conn.app_id, self._app_secret(conn))
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
-        url = f"{LARK_API_BASE}/open-apis/im/v1/messages?receive_id_type=chat_id"
+        url = f"{settings.channels.lark_api_base}/open-apis/im/v1/messages?receive_id_type=chat_id"
         payload = {"receive_id": chat_id, "msg_type": msg_type,
                    "content": json.dumps(content, ensure_ascii=False)}
         try:
@@ -64,7 +64,7 @@ class LarkDelivery:
             token = await self._tenant_token(conn.app_id, self._app_secret(conn))
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))
-        url = f"{LARK_API_BASE}/open-apis/im/v1/messages/{message_id}"
+        url = f"{settings.channels.lark_api_base}/open-apis/im/v1/messages/{message_id}"
         payload = {"msg_type": "text", "content": json.dumps({"text": text}, ensure_ascii=False)}
         try:
             async with httpx.AsyncClient(timeout=15) as client:
@@ -83,7 +83,7 @@ class LarkDelivery:
         try:
             token = await self._tenant_token(conn.app_id, self._app_secret(conn))
             async with httpx.AsyncClient(timeout=15) as client:
-                resp = await client.delete(f"{LARK_API_BASE}/open-apis/im/v1/messages/{message_id}",
+                resp = await client.delete(f"{settings.channels.lark_api_base}/open-apis/im/v1/messages/{message_id}",
                                            headers={"Authorization": f"Bearer {token}"})
             data = resp.json()
         except Exception as exc:  # noqa: BLE001
@@ -106,7 +106,7 @@ class LarkDelivery:
             return None
         try:
             token = await self._tenant_token(conn.app_id, self._app_secret(conn))
-            url = f"{LARK_API_BASE}/open-apis/im/v1/messages/{msg_id}/resources/{key}?type={res_type}"
+            url = f"{settings.channels.lark_api_base}/open-apis/im/v1/messages/{msg_id}/resources/{key}?type={res_type}"
             async with httpx.AsyncClient(timeout=30) as client:
                 resp = await client.get(url, headers={"Authorization": f"Bearer {token}"})
             if resp.status_code == 200 and not resp.headers.get("content-type", "").startswith("application/json"):
@@ -142,7 +142,7 @@ class LarkDelivery:
         return await self._post_message(conn, chat_id, msg_type, msg_content)
 
     async def _upload_image(self, token: str, content: bytes) -> Optional[str]:
-        url = f"{LARK_API_BASE}/open-apis/im/v1/images"
+        url = f"{settings.channels.lark_api_base}/open-apis/im/v1/images"
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(
                 url, headers={"Authorization": f"Bearer {token}"},
@@ -157,7 +157,7 @@ class LarkDelivery:
         ext = (filename.rsplit(".", 1)[-1] if "." in filename else "").lower()
         known = {"opus", "mp4", "pdf", "doc", "xls", "ppt"}
         file_type = ext if ext in known else "stream"
-        url = f"{LARK_API_BASE}/open-apis/im/v1/files"
+        url = f"{settings.channels.lark_api_base}/open-apis/im/v1/files"
         async with httpx.AsyncClient(timeout=60) as client:
             resp = await client.post(
                 url, headers={"Authorization": f"Bearer {token}"},

@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from features.desktop.capabilities import registry, store
 from core.harness.capability_errors import CapabilityError, IntegrityFailed, PermissionDenied
-from core.capabilities.identity_rules import BUILTIN_PROFILE, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime
 
 

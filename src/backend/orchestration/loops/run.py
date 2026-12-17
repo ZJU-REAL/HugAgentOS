@@ -15,12 +15,13 @@ from core.db.threads import run_db, run_in_session
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
 import core.runs.tool_effects.journal as tool_effect_ledger
 import orchestration.loops.presentation as _orchestration_loops_presentation
 from core.infra.logging import get_logger
+from orchestration.loops.constants import LOOP_STATUS_ZH
 
 logger = get_logger(__name__)
 
@@ -67,7 +68,7 @@ async def _run_autonomous_loop_workflow(
         journal.claim,
         run_id,
         owner=owner,
-        lease_seconds=settings.RUN_LEASE_SECONDS,
+        lease_seconds=run_constants.RUN_LEASE_SECONDS,
         pending_only=True,
     ):
         logger.info("autonomous_loop_claim_skipped", run_id=run_id, owner=owner)
@@ -81,8 +82,8 @@ async def _run_autonomous_loop_workflow(
     # Accumulate the worker's streamed body text + tool cards, and persist them
     # as an assistant message when the stream ends — exactly the same as a
     # normal conversation: the body only accumulates content deltas (thinking
-    # goes through separate thinking events, is not stuffed into the body, and
-    # no fake </think> is fabricated), and tools are persisted as tool_calls.
+    # goes through separate thinking events and is not stuffed into the body),
+    # and tools are persisted as tool_calls.
     # After a refresh, buildHistorySegments reconstructs identically to a normal
     # conversation.
     content_buf: _typing.List[str] = []
@@ -367,7 +368,7 @@ async def _run_autonomous_loop_workflow(
         if conversational:
             # Prefer storing the streamed body (matches what the frontend saw); fall back to the trace table when the worker produced no body at all.
             _body = "".join(content_buf).strip()
-            _status_zh = _orchestration_loops_presentation._LOOP_STATUS_ZH.get(
+            _status_zh = LOOP_STATUS_ZH.get(
                 result.status, result.status
             )
             if _body:
@@ -423,7 +424,7 @@ async def _run_autonomous_loop_workflow(
             },
         )
         if completed:
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
         else:
             logger.warning("autonomous_loop_terminal_cas_lost", run_id=run_id, owner=owner)
     except asyncio.CancelledError:
@@ -463,7 +464,7 @@ async def _run_autonomous_loop_workflow(
                 terminal=True,
             )
             await _emit(
-                {"type": settings.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
+                {"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
                 terminal=True,
             )
     except Exception as exc:  # noqa: BLE001
@@ -482,7 +483,7 @@ async def _run_autonomous_loop_workflow(
                     },
                     terminal=True,
                 )
-                await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+                await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
             return
         logger.exception("autonomous_loop_run_failed", run_id=run_id)
         partial_effect = _loop_message_effect("failed")
@@ -510,7 +511,7 @@ async def _run_autonomous_loop_workflow(
                 {"type": "loop_error", "error": str(exc)[:500]},
                 terminal=True,
             )
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
     finally:
         heartbeat.cancel()
         try:

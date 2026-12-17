@@ -2,11 +2,11 @@ import { useRef, useState } from 'react';
 import { Button, Input, Popover, message } from 'antd';
 import { Image, Pencil } from 'lucide-react';
 import { IconButton } from '../../ui';
-import { AVATAR_PRESETS, DEFAULT_AGENT_NAME, presetOf, resizeAvatar } from '../shared/avatarPresets';
+import { AVATAR_PRESETS, presetOf, resizeAvatar } from '../shared/avatarPresets';
 import { PersonalAvatar } from '../shared/PersonalAvatar';
-import { MAX_NAME_LENGTH } from '../shared/limits';
 import { type PersonalAgent } from '../api';
 import { t } from '../../../i18n';
+import { DEFAULT_AGENT_NAME, MAX_NAME_LENGTH } from '../../../constants/personalAgent';
 
 /** Name and avatar, changed in place. Uploads are cropped and shrunk in the browser. */
 export function AgentIdentity({ agent, save }: { agent: PersonalAgent; save: (patch: Record<string, unknown>) => Promise<void> }) {

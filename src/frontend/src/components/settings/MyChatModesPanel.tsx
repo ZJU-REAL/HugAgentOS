@@ -7,8 +7,9 @@ import {
 import { t } from '../../i18n';
 import { useChatModeStore } from '../../stores';
 import { ChatModeCapabilityFields } from '../common/ChatModeFormFields';
-import { CHAT_MODE_DEFAULTS, chatModeEffortLabel, useChatModeCapabilities, type ChatModeCapabilityOptions } from '../common/chatModeForm';
+import { chatModeEffortLabel, useChatModeCapabilities, type ChatModeCapabilityOptions } from '../common/chatModeForm';
 import { Blank, IconButton, Page, confirmDanger } from '../ui';
+import { CHAT_MODE_DEFAULTS } from '../../constants/chat';
 
 const loadCapabilities = async () => (unwrapData<ChatModeCapabilityOptions | null>(await apiRequest<unknown>('/v1/chat-modes/options/mine')) ?? {}) as ChatModeCapabilityOptions;
 

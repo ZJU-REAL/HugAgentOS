@@ -8,6 +8,7 @@ from core.db.threads import AsyncRepository
 from integrations.lark.repository import LarkConnectionRepository
 from integrations.dingtalk.parsing import make_qr_data_uri
 import logging
+from integrations.lark.constants import CLEAR_LOGIN, DEFAULT_LOGIN_ARGS, EXPIRED_ERROR
 logger = logging.getLogger(__name__)
 from integrations.lark import configuration as lark_configuration
 from integrations.lark import login as lark_login
@@ -54,7 +55,7 @@ class LarkService:
         if verdict == "valid" and record.status != "connected":
             await self.repo.update(user_id, {"status": "connected", "last_error": None})
         elif verdict == "invalid" and record.status == "connected":
-            await self.repo.update(user_id, {"status": "disconnected", "last_error": lark_state.EXPIRED_ERROR})
+            await self.repo.update(user_id, {"status": "disconnected", "last_error": EXPIRED_ERROR})
         return self.status_dict(await self.repo.get(user_id))
 
     # ── Device-flow login (scan-to-bind) ─────────────────────────────────
@@ -71,15 +72,15 @@ class LarkService:
 
         cfg_err = await lark_configuration.ensure_app_config(user_id)
         if cfg_err:
-            await self.repo.update(user_id, {"status": "error", **lark_state.CLEAR_LOGIN, "last_error": cfg_err})
+            await self.repo.update(user_id, {"status": "error", **CLEAR_LOGIN, "last_error": cfg_err})
             return self.status_dict(await self.repo.get(user_id))
 
-        out, err, rc = await lark_process.run_lark(user_id, lark_state.DEFAULT_LOGIN_ARGS, timeout=40)
+        out, err, rc = await lark_process.run_lark(user_id, DEFAULT_LOGIN_ARGS, timeout=40)
         dev = lark_parsing.parse_device_login(out)
         if rc != 0 or not (dev.get("verification_url") or dev.get("verification_url_complete")):
             tail = ((err or out or "").strip())[-200:]
             await self.repo.update(user_id, {
-                "status": "error", **lark_state.CLEAR_LOGIN,
+                "status": "error", **CLEAR_LOGIN,
                 "last_error": f"发起扫码登录失败，请重试。{('详情: ' + tail) if tail else ''}",
             })
             return self.status_dict(await self.repo.get(user_id))
@@ -141,7 +142,7 @@ class LarkService:
                 "lark_name": None,
                 "tenant_key": None,
                 "granted_scopes": [],
-                **lark_state.CLEAR_LOGIN,
+                **CLEAR_LOGIN,
                 "auth_bundle": None,
                 "last_error": None,
             },

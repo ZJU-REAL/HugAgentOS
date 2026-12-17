@@ -6,6 +6,7 @@ from core.db.engine import SessionLocal
 import logging
 from core.evolution.cycle import activation_policy
 from core.evolution.cycle import activation_types
+from core.capabilities.skills.store import write as skill_store
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,8 @@ def advance_skill_release(
     the release is unacceptable.
     """
     from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
-    from core.evolution.cycle.release import ACTIVE, CANARY, CANARY_STEPS, SHADOW, can_promote, evaluate_guardrails, next_traffic, should_auto_rollback
+    from core.evolution.cycle.release import can_promote, evaluate_guardrails, next_traffic, should_auto_rollback
+    from core.evolution.constants import ACTIVE, CANARY, CANARY_STEPS, ROLLBACK_GUARDRAIL, ROLLED_BACK, SHADOW
 
     if not actor:
         raise activation_types.ActivationError("actor_required", "推进发布必须署名")
@@ -57,11 +59,11 @@ def advance_skill_release(
                     release_id,
                     actor=actor,
                     reason=f"guardrail breach: {detail}",
-                    kind="guardrail",
+                    kind=ROLLBACK_GUARDRAIL,
                 )
                 return {
                     "release_id": release_id,
-                    "stage": "rolled_back",
+                    "stage": ROLLED_BACK,
                     "guardrail_breaches": [b.to_dict() for b in breaches],
                 }
 
@@ -159,7 +161,7 @@ def rollback_skill_activation(
         EvolutionCandidate,
         EvolutionRelease,
     )
-    from core.evolution.cycle.release import ROLLBACK_GUARDRAIL, ROLLBACK_MANUAL, ROLLED_BACK
+    from core.evolution.constants import ROLLBACK_GUARDRAIL, ROLLBACK_MANUAL, ROLLED_BACK
 
     if not actor or not reason:
         raise activation_types.ActivationError("audit_required", "回滚必须署名并填写理由")
@@ -189,7 +191,7 @@ def rollback_skill_activation(
                 row.extra_files = files
                 row.is_enabled = previous["is_enabled"]
             else:
-                row.is_enabled = False
+                skill_store.set_enabled([row], False)
                 # No prior version means the skill just stopped being loadable,
                 # so a profile assembled on top of it is now promising a
                 # capability that fails silently — same cross-layer rule as
@@ -209,7 +211,7 @@ def rollback_skill_activation(
         release.rolled_back_at = datetime.now(timezone.utc)
         release.rollback_reason = reason
         release.rollback_kind = (
-            ROLLBACK_GUARDRAIL if kind == "guardrail" else ROLLBACK_MANUAL
+            ROLLBACK_GUARDRAIL if kind == ROLLBACK_GUARDRAIL else ROLLBACK_MANUAL
         )
 
         candidate = db.get(EvolutionCandidate, release.candidate_id)
@@ -222,6 +224,8 @@ def rollback_skill_activation(
         # release; the version it restores keeps its own row.
         with version_context(db, source="rollback", actor=actor, source_ref=release_id):
             db.commit()
+        if row is not None:
+            skill_store.changed()
 
     # The reverse edge of the promotion chain. Materialisation down-weighted the
     # memories this skill was compiled from; rolling the skill back must restore
@@ -235,6 +239,7 @@ def rollback_skill_activation(
     # 血缘：这一版回滚到了哪一版。审计问「技能 v2 后来怎么了」时，答案在链上。
     try:
         from core.evolution.evidence import lineage
+        from core.evolution.constants import REL_ROLLED_BACK_TO
 
         current_version = str((previous or {}).get("version") or "")
         lineage.record_links(
@@ -242,7 +247,7 @@ def rollback_skill_activation(
                 (
                     "skill",
                     f"{skill_id}@rolled_back",
-                    lineage.REL_ROLLED_BACK_TO,
+                    REL_ROLLED_BACK_TO,
                     "skill",
                     f"{skill_id}@{current_version or 'disabled'}",
                 )
@@ -301,7 +306,8 @@ def retire_skill_candidate(candidate_id: str, *, approver: str) -> Dict[str, Any
 
     from core.db.models import AdminSkill
     from core.db.models.evolution import EvolutionAgentProfile
-    from core.evolution.cycle.release import RETIRED, new_release_id
+    from core.evolution.cycle.release import new_release_id
+    from core.evolution.constants import ACTIVE, RETIRED
 
     if not approver:
         raise activation_types.ActivationError("approver_required", "退役必须署名")
@@ -321,7 +327,7 @@ def retire_skill_candidate(candidate_id: str, *, approver: str) -> Dict[str, Any
             raise activation_types.ActivationError("skill_not_found", f"技能不存在: {skill_id}")
 
         previous_enabled = bool(row.is_enabled)
-        row.is_enabled = False
+        skill_store.set_enabled([row], False)
 
         # Cross-layer: anything assembled on top of this skill stops being
         # applied. Leaving them active would leave a profile promising a
@@ -355,10 +361,11 @@ def retire_skill_candidate(candidate_id: str, *, approver: str) -> Dict[str, Any
         )
         db.add(release)
 
-        candidate.status = "active"
+        candidate.status = ACTIVE
         candidate.approved_by = approver
         candidate.approved_at = datetime.now(timezone.utc)
         db.commit()
+        skill_store.changed()
 
         # Restore the memories this skill was compiled from: the knowledge lost
         # its cheaper carrier, so it goes back to being paid for by retrieval.

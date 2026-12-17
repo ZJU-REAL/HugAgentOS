@@ -11,7 +11,9 @@ import core.jobs.state as state
 import core.jobs.supervisor as supervisor
 from core.jobs.store import JobService
 from core.db.threads import run_in_session
-from core.sandbox.permissions.tool_specs import DEFAULT_JOB_INTERPRETER
+from core.sandbox.constants import DEFAULT_JOB_INTERPRETER
+from core.jobs.constants import LIVE, TERMINAL
+from core.jobs import constants as job_constants
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +27,7 @@ async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
         )
         entry = supervisor.attach(execution)
         # Confirmation is a runner callback, or a verified terminal receipt.
-        await asyncio.wait_for(entry.ready.wait(), timeout=supervisor.STARTUP_SECONDS + 20)
+        await asyncio.wait_for(entry.ready.wait(), timeout=job_constants.STARTUP_SECONDS + 20)
         row = state.snapshot(jid)
         if row["status"] not in ("running", "completed"):
             raise RuntimeError(row["error"] or "作业未能启动")
@@ -37,7 +39,7 @@ async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
             state.save_execution(jid, attempt, phase="not_started")
         elif phase in ("launching", "launched"):
             state.save_execution(jid, attempt, phase="unknown")
-        if row["status"] in state.LIVE:
+        if row["status"] in LIVE:
             state.finish(jid, attempt, "failed", f"作业启动失败：{type(exc).__name__}: {exc}")
         raise
     finally:
@@ -121,7 +123,7 @@ async def cancel_job(job_row_id, *, user_id):
 @owner.owned
 async def resume_job(job_row_id, *, user_id, chat_id=None, sandbox_launch=None):
     try:
-        if state.snapshot(job_row_id)["status"] in state.TERMINAL:
+        if state.snapshot(job_row_id)["status"] in TERMINAL:
             await supervisor.wait(job_row_id)
         await _launch(job_row_id, user_id, resume=True, sandbox_launch=sandbox_launch)
         return {"ok": True, "job_id": job_row_id}

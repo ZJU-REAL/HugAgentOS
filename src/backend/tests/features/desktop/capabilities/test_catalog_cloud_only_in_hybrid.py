@@ -15,7 +15,7 @@ from features.desktop.capabilities import skill_publication
 import pytest
 
 from features.desktop.capabilities import registry, skills
-from core.capabilities.identity_rules import KIND_SKILL
+from core.capabilities.constants import KIND_SKILL
 from core.capabilities.reference import cloud_ref, profile_id
 from tests.features.desktop.capabilities._cloud_identity import CLOUD_BASE, CLOUD_USER, cloud_token
 

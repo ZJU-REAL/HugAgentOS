@@ -5,16 +5,9 @@ import asyncio
 import logging
 from dataclasses import replace
 from typing import Any, Optional
+from core.sandbox.constants import APPROVAL_ASK, APPROVAL_AUTO, APPROVAL_FULL, APPROVAL_MODES
 
 logger = logging.getLogger(__name__)
-
-APPROVAL_ASK = "ask"
-APPROVAL_AUTO = "auto"
-APPROVAL_FULL = "full"
-APPROVAL_MODES = (APPROVAL_ASK, APPROVAL_AUTO, APPROVAL_FULL)
-
-# 「替我批准」档下仍要停下来问的操作：删掉的东西找不回来，值得多按一次。
-DESTRUCTIVE_OPS = frozenset({"delete", "cron_delete"})
 
 
 def normalize_approval_mode(raw: Any) -> str:

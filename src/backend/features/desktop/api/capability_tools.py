@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 import logging
 logger = logging.getLogger(__name__)
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
+from features.desktop.constants import RUNTIME_CONTEXT_HEADERS
 
 class GatewayToolCallBody(BaseModel):
     tool_name: str = Field(..., min_length=1, max_length=200)
@@ -31,7 +31,8 @@ async def gateway_site_publish(
     from core.infra.exceptions import AppException
     from features.desktop.capability.service import resolve_gateway_tool
     from core.capabilities.manifest_protocol import CapabilityManifestStaleError
-    from core.harness.registry.transfer_channels import MAX_UPLOAD_OPTIONS_CHARS, UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER, endpoint_plugin
+    from core.harness.registry.transfer_channels import endpoint_plugin
+    from core.harness.constants import MAX_UPLOAD_OPTIONS_CHARS, UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
     from core.harness.registry.transfer_channels import upload_receiver
     receiver = upload_receiver("site-publish")
     from pydantic import ValidationError
@@ -99,7 +100,7 @@ async def gateway_mcp_call(
         raise HTTPException(status_code=404, detail="tool not available")
 
     runtime_headers = {
-        k: v for k, v in request.headers.items() if k.lower() in desktop_capability_state.RUNTIME_CONTEXT_HEADERS
+        k: v for k, v in request.headers.items() if k.lower() in RUNTIME_CONTEXT_HEADERS
     }
     from core.harness.registry.tool_operations import RemoteOperationConflict
     started = time.monotonic()

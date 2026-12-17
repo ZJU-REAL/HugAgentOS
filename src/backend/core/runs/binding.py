@@ -9,7 +9,7 @@ from typing import Any, Mapping, Optional
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatRun, ChatSession
-from core.db.reserved_chats import BACKGROUND_CHAT_PREFIX
+from core.db.constants import BACKGROUND_CHAT_PREFIX
 from core.db.threads import run_db
 from core.harness.log_context import current_message_id
 from core.infra.logging import run_id_var

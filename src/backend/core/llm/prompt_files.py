@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from core.llm import prompt_kinds
 from core.llm import prompt_storage
 from core.llm import prompt_versions_state
+from core.llm.constants import DEFAULT_PROMPT_VERSION_ID
 
 def backend_root() -> Path:
     # src/backend
@@ -128,7 +129,7 @@ def default_version_for_kind(kind: str, version_id: Optional[str] = None) -> Dic
 
     now = datetime.now(timezone.utc).isoformat()
     return {
-        "id": version_id or prompt_versions_state.DEFAULT_VERSION_ID,
+        "id": version_id or DEFAULT_PROMPT_VERSION_ID,
         "kind": kind,
         "name": spec.name,
         "description": spec.desc,

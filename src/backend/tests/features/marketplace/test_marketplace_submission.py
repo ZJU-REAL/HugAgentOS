@@ -9,7 +9,6 @@ from features.marketplace import skill_versions
 from features.marketplace import skill_catalog
 from features.marketplace import skill_installation
 from features.marketplace import skill_submissions
-from features.marketplace import skills_state
 
 from core.capabilities.skills import installation as package_installation
 
@@ -22,13 +21,14 @@ from core.db.engine import Base
 from core.db.models import AdminSkill
 from features.marketplace.models import MarketplaceSubmission
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-
+from features.marketplace.constants import MARKETPLACE_CATEGORIES
 
 
 @pytest.fixture(autouse=True)
 def _no_cache_refresh(monkeypatch):
-    monkeypatch.setattr(skill_versions, 'refresh_skill_caches', lambda: None)
-    monkeypatch.setattr(skill_installation, 'refresh_skill_caches', lambda: None)
+    from core.capabilities.skills.store import write as skill_store
+
+    monkeypatch.setattr(skill_store, 'changed', lambda deleted=(): None)
 
 
 @pytest.fixture
@@ -104,7 +104,7 @@ def test_submit_category_must_be_in_fixed_set(db):
 
 def test_categories_fixed_order(db):
     cats = skill_catalog.list_categories(db)
-    assert cats[:8] == skills_state.MARKETPLACE_CATEGORIES
+    assert cats[:8] == MARKETPLACE_CATEGORIES
 
 
 def test_submit_requires_ownership(db):

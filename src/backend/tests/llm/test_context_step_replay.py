@@ -14,13 +14,13 @@ import pytest
 from agentscope.message import Msg, TextBlock, ThinkingBlock, ToolCallBlock, ToolResultBlock
 
 from core.chat.compaction.history import normalize_rows
-from core.llm.context.ir_constants import KIND_USER_INPUT, POLICY_NEVER
 from core.llm.context.items import ContextItem
 from core.llm.context.rendering import next_request_sequence, render_context_item
 from core.llm.runtime.context_hook_adapter import append_hook_context, record_hook_context
 from core.llm.runtime.message_compat import session_to_msgs
 from core.llm.runtime.model_steps import record_assistant_step, record_tool_result_step
 from core.models.chat_models import ReasoningEchoChatFormatter
+from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER
 
 ATTACHMENT = "[file name]: - sales.csv  (file_id: ua_1)\n[file content begin]\n| 区域 | 销售额 |\n[file content end]"
 

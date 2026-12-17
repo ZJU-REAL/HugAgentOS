@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 import logging
 logger = logging.getLogger(__name__)
 from features.knowledge.api import kb_helpers
-from features.knowledge.api import kb_state
+from features.knowledge.constants import MAX_PREVIEW_SIZE
 
 @router.get("/assets/{asset_id}", summary="读取知识库媒体资产")
 def get_kb_asset(
@@ -78,8 +78,8 @@ async def preview_chunks(
 ):
     """预览文档的分块效果，不落库、不写入向量库。上传文件并按指定分块方法（structured/recursive/embedding_semantic/laws/qa）与父子分块参数解析，返回父块及其子块预览，用于创建知识库前调参。文件大小受 MAX_PREVIEW_SIZE（20MB）限制。"""
     content = await file.read()
-    if len(content) > kb_state.MAX_PREVIEW_SIZE:
-        raise FileTooLargeError(max_size=kb_state.MAX_PREVIEW_SIZE, actual_size=len(content))
+    if len(content) > MAX_PREVIEW_SIZE:
+        raise FileTooLargeError(max_size=MAX_PREVIEW_SIZE, actual_size=len(content))
     if len(content) == 0:
         raise BadRequestError(message="File is empty", data={"filename": file.filename})
 

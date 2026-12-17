@@ -3,6 +3,7 @@ import re
 from core.capabilities import archive as archive
 from core.harness.capability_errors import CapabilityError
 from features.desktop.capabilities.paths import capabilities_enabled, kind_root, assert_managed_path
+from core.capabilities.constants import SKILL_MD_NAME
 
 
 def scan(user_id):
@@ -23,7 +24,7 @@ def scan(user_id):
                 if parent == root and (folder.name in ("local", "builtin")
                         or re.fullmatch(r"p_[0-9a-f]{10,32}", folder.name)):
                     continue
-                if not folder.is_dir() or not (folder / "SKILL.md").is_file():
+                if not folder.is_dir() or not (folder / SKILL_MD_NAME).is_file():
                     continue
                 assert_managed_path(folder)
                 list(archive.iter_files(folder))

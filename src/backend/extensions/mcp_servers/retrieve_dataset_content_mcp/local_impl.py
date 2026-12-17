@@ -10,6 +10,7 @@ from typing import Any
 
 from features.knowledge.edition import get_accessible_local_kb_ids, is_shared_visibility
 from orchestration.configuration import register_configuration
+from core.config.constants import KB_DETAIL_MAX_CHARS_DEFAULT
 register_configuration()
 from core.config.store.runtime_env import get_runtime_value
 
@@ -38,11 +39,11 @@ _local_kb_logger = logging.getLogger(__name__ + ".local_kb")
 
 def _get_kb_detail_max_chars() -> int:
     """Admin-panel managed via knowledge_base.detail_max_chars; resolved DB→env per call."""
-    raw = (get_runtime_value("KB_DETAIL_CONTENT_MAX_CHARS") or "50000").strip()
+    raw = (get_runtime_value("KB_DETAIL_CONTENT_MAX_CHARS") or str(KB_DETAIL_MAX_CHARS_DEFAULT)).strip()
     try:
         return int(raw)
     except ValueError:
-        return 50000
+        return KB_DETAIL_MAX_CHARS_DEFAULT
 
 
 def _get_allowed_kb_ids() -> set[str]:

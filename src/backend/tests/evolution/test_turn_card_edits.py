@@ -13,7 +13,9 @@ from sqlalchemy.orm import sessionmaker
 from core.db.engine import Base
 from core.db.models.chat import ChatMessage, ChatSession
 from core.evolution.settlement import settlement_store as SS
-from core.evolution.settlement.settlement import LAYER_PROCEDURE, settle_turn
+from core.evolution.constants import METADATA_KEY
+from core.evolution.settlement.settlement import settle_turn
+from core.memory.extractors.writers import LAYER_PROCEDURE
 
 
 @pytest.fixture
@@ -37,7 +39,7 @@ def _message(Session, message_id="m1"):
 def _card(Session, message_id="m1"):
     with Session() as session:
         row = session.query(ChatMessage).filter_by(message_id=message_id).first()
-        return (row.extra_data or {}).get(SS.METADATA_KEY) or {}
+        return (row.extra_data or {}).get(METADATA_KEY) or {}
 
 
 def _entry(handle, text="先核验主体"):

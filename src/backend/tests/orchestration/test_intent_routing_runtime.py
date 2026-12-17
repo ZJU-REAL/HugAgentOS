@@ -236,7 +236,10 @@ def runtime(monkeypatch):
         monkeypatch.setattr(catalog_resolver, name, lambda *_: [])
     monkeypatch.setattr(budget, "_resolve_agent_model_runtime", lambda *_: ("test", 32000))
     monkeypatch.setattr(budget, "_compaction_budget_inputs", lambda *_: {})
-    monkeypatch.setattr(evolution, "_assemble_episode_background", lambda **_: None)
+    async def no_episode(**_kwargs):
+        return None
+
+    monkeypatch.setattr(evolution, "assemble_episode_after_turn", no_episode)
     monkeypatch.setattr(mode_router, "persist_route",
                         lambda run_id, owner, result, tool_id: observed.persisted.append(result))
     return observed

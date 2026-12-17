@@ -32,6 +32,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from core.evolution.constants import METHOD_EMBEDDING, METHOD_LEXICAL, METHOD_NONE
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +65,6 @@ EMBED_THRESHOLD = 0.70
 LEXICAL_THRESHOLD = 0.28
 # Below this many characters a request carries too little signal to cluster on.
 MIN_TEXT_LEN = 6
-
-METHOD_EMBEDDING = "embedding"
-METHOD_LEXICAL = "lexical_ngram"
-METHOD_NONE = "unavailable"
 
 
 @dataclass

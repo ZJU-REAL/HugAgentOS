@@ -9,6 +9,7 @@ from core.files.artifacts.refs import infer_artifact_type, require_artifact_stor
 from core.db.models import Artifact as ArtifactModel
 from core.files.edition import artifact_name_target, artifact_scope_fields
 from sqlalchemy.orm import Session
+from core.config.environment import deployment_environment
 
 if TYPE_CHECKING:
     from core.projects.edition import ProjectScope
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 def artifact_upload_key(user_id: str, artifact_id: str, filename: str) -> str:
     """Canonical storage location, also used for safe compensation before SQL commit."""
-    env = os.getenv("ENVIRONMENT", "dev")
+    env = deployment_environment()
     return f"{env}/{user_id}/user_uploads/{artifact_id}/{filename}"
 
 

@@ -14,7 +14,6 @@ User-created items have ``owner_user_id`` = current user, visible and usable onl
 """
 
 from __future__ import annotations
-from core.infra.time import utc_now
 
 import logging
 from typing import Dict, List, Optional
@@ -22,7 +21,8 @@ from typing import Dict, List, Optional
 from core.harness.registry.run_capabilities import has_run_capabilities
 from features.desktop.local.skills import editor as local_editor
 from core.auth.backend import UserContext, get_current_user
-from core.auth.capabilities import OWN_FLAG, can_manage_owned, resolve_user_capabilities
+from core.auth.capabilities import can_manage_owned, resolve_user_capabilities
+from core.auth.constants import OWN_FLAG
 from core.config.settings import settings
 from core.db.engine import get_db
 from core.db.threads import run_in_session
@@ -33,7 +33,8 @@ from core.capabilities.mcp import oauth as mcp_oauth
 from core.capabilities.mcp import oauth_client, private_servers
 from core.capabilities.mcp.management import probe_mcp_connectivity, refresh_mcp_caches, validate_remote_mcp_url
 from core.capabilities.skills.management import build_skill_content, extract_instructions, extract_mcp_server_ids, parse_and_upsert_skill_zip, refresh_skill_caches, resolve_mcp_bindings, resolve_ontology_workflows
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from core.capabilities.skills.store import write as skill_store
+from fastapi import APIRouter, Depends, File, Request, UploadFile
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -274,13 +275,8 @@ def create_my_skill(
     _require_flag(str(user.user_id), db, "can_add_skill", "自助添加技能")
 
     skill_id = body.name
-    existing = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
-    if existing is not None and existing.owner_user_id != str(user.user_id):
-        if existing.owner_user_id is None:
-            raise HTTPException(
-                status_code=409, detail=f"技能 id 「{skill_id}」与公共技能冲突，请改名"
-            )
-        raise HTTPException(status_code=409, detail=f"技能 id 「{skill_id}」已被占用")
+    existing = skill_store.get_row(db, skill_id)
+    skill_store.check_owner(existing, str(user.user_id), rename_hint=True)
 
     # Preserve the version of a zip-uploaded skill. MCP-derived tools are rebuilt from the
     # selected servers, while unrelated tool declarations from an imported skill remain intact.
@@ -331,39 +327,24 @@ def create_my_skill(
         mcp_server_ids=mcp_server_ids,
         ontology_tags=list(body.tags),
     )
-    now = utc_now()
-    if existing is not None:
-        existing.skill_content = content
-        existing.display_name = body.display_name
-        existing.description = body.description
-        existing.user_intro = body.user_intro
-        existing.tags = body.tags
-        existing.allowed_tools = allowed_tools
-        existing.is_enabled = True
-        existing.updated_at = now
-    else:
-        db.add(
-            AdminSkill(
-                skill_id=skill_id,
-                skill_content=content,
-                display_name=body.display_name,
-                description=body.description,
-                user_intro=body.user_intro,
-                version=version,
-                tags=body.tags,
-                allowed_tools=allowed_tools,
-                is_enabled=True,
-                owner_user_id=str(user.user_id),
-                created_at=now,
-                updated_at=now,
-            )
-        )
+    fields = {
+        "skill_content": content,
+        "display_name": body.display_name,
+        "description": body.description,
+        "user_intro": body.user_intro,
+        "tags": body.tags,
+        "allowed_tools": allowed_tools,
+        "is_enabled": True,
+    }
+    if existing is None:
+        fields["version"] = version
+    skill_store.put(db, skill_id, owner=str(user.user_id), fields=fields, check=False)
     db.commit()
     if body.icon is not None:
         from core.capabilities.skills.icons import set_skill_icon
 
         set_skill_icon(db, skill_id, body.icon)
-    refresh_skill_caches()
+    skill_store.changed()
     return created_response(
         data={
             "id": skill_id,
@@ -455,18 +436,13 @@ def delete_my_skill(
     )
     if not row:
         raise ResourceNotFoundError("skill", skill_id)
-    db.delete(row)
+    skill_store.delete(db, [row])
     db.commit()
 
     from core.capabilities.skills.icons import delete_skill_icon
 
     delete_skill_icon(db, skill_id)
-    from core.capabilities.skills.config import purge_skill_sandbox_files
-
-    # Desktop reconciliation retains immutable revisions and a removed tombstone.
-    if not has_run_capabilities():
-        purge_skill_sandbox_files(skill_id)
-    refresh_skill_caches()
+    skill_store.changed(deleted=[skill_id])
     return success_response(data={"skill_id": skill_id, "deleted": True})
 
 

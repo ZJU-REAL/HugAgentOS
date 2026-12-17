@@ -14,7 +14,7 @@ import httpx
 
 from core.models.providers.protocol_probe import detect_api_protocol
 from core.models.providers.registry import get_spec
-from core.models.reasoning_effort import EFFORT_KEYS
+from core.models.constants import EFFORT_KEYS
 
 
 def _result(

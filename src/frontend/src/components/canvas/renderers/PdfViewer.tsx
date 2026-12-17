@@ -7,12 +7,13 @@ import {
   type CanvasDocument, type FindHit, type OutlineNode,
 } from '../canvasDocument';
 import { PdfThumbnails } from './PdfThumbnails';
-import { findOffsets, findTextMatches, lineAt, MAX_FIND_HITS } from '../find/textSearch';
+import { findOffsets, findTextMatches, lineAt } from '../find/textSearch';
 import { openPdfDocument, type PdfDocument, type PdfJsModule } from './pdfjs';
 import { ViewerLoading } from '../../file/viewer';
 import { useCanvasPane } from '../useCanvasPane';
 import { previewErrorMessage } from './previewError';
 import './PdfViewer.css';
+import { MAX_FIND_HITS } from '../../../constants/chat';
 
 const CSS_UNITS = 96 / 72;
 // Keep one page's backing store well below browser canvas limits.

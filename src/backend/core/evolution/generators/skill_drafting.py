@@ -3,7 +3,88 @@ from __future__ import annotations
 import re
 from typing import Any, List, Sequence, Tuple
 from core.evolution.generators import skill_evidence
-from core.evolution.generators import skill_gen_constants
+from core.evolution.constants import REJECT_CODE_BLOCK, REJECT_EMPTY
+
+MAX_BODY_CHARS = 4000
+
+MIN_BODY_CHARS = 120
+
+CODE_FENCE = re.compile(r"```(?:\w+)?\s*\n", re.MULTILINE)
+
+URL = re.compile(r"https?://", re.IGNORECASE)
+
+FRONTMATTER_NAME = re.compile(r"^[a-z0-9_-]+$")
+
+TOOL_MENTION = re.compile(r"`([A-Za-z_][A-Za-z0-9_.-]*)`")
+
+REJECT_NO_FRONTMATTER = "missing_frontmatter"
+
+REJECT_BAD_NAME = "invalid_skill_id"
+
+REJECT_UNKNOWN_TOOL = "tool_not_in_evidence"
+
+REJECT_EXTERNAL_URL = "contains_external_url"
+
+REJECT_TOO_LONG = "body_too_long"
+
+REJECT_TOO_SHORT = "body_too_short"
+
+REJECT_NO_SCOPE = "missing_scope_section"
+
+REJECT_NO_CHECKPOINTS = "missing_checkpoints"
+
+DRAFT_PROMPT = """你在为一个 AI 助手撰写一份「技能文档」(SKILL.md)。这份文档会被模型在遇到同类任务时读取并遵照执行。
+
+# 你拿到的证据
+
+## 用户实际提出过的请求（{objective_count} 条）
+{objectives}
+
+## 成功执行时用过的工具
+{tools}
+
+## 成功的调用顺序
+{sequences}
+
+## 失败的执行（这些是最宝贵的部分，说明坑在哪）
+{failures}
+
+## 已验证的顺序约束
+{constraints}
+
+## 这些任务里沉淀下来的做法/口径
+{procedures}
+
+# 硬性要求（违反任何一条，文档会被机器校验打回）
+
+1. **只能引用上面「成功执行时用过的工具」里出现过的工具名**，一个都不能新增、不能猜。
+2. **开头第一段必须是「## 不适用范围」**，写明本技能不适用于哪些场景。{exclusion_hint}
+3. 必须有「## 适用条件」，写清楚**遇到什么样的请求才该用本技能**——要具体到能和别的任务区分开，不能写"当需要用到这些工具时"这种同义反复。
+4. 必须有「## 步骤」，每一步都要写清楚：做什么、**关键参数怎么给**、**怎么判断这一步做对了**（检查点）。
+5. 必须有「## 常见失败与处理」，基于上面的失败证据写。
+6. **禁止**出现任何代码块（``` 包裹的内容）、禁止出现外部链接（http/https）。
+7. 全文不超过 {max_chars} 字符。
+8. 用中文撰写，语气是给同事写操作手册，不要写"本技能由AI生成"之类的话。
+
+{retry_hint}
+
+# 输出格式
+
+严格按下面结构输出，不要加任何额外说明，不要用代码块包裹整篇文档：
+
+DISPLAY_NAME: <一行技能名，≤20字，说明这个技能干什么>
+DESCRIPTION: <一行描述，≤80字，说明什么时候该用它——模型只看这一行决定要不要打开本技能>
+BODY:
+## 不适用范围
+...
+## 适用条件
+...
+## 步骤
+...
+## 常见失败与处理
+...
+"""
+
 
 def format_list(items: Sequence[Any], empty: str = "（无）") -> str:
     if not items:
@@ -32,7 +113,7 @@ def build_prompt(pack: skill_evidence.EvidencePack, violations: Sequence[str]) -
             + "\n".join(f"- {v}" for v in violations)
             + "\n"
         )
-    return skill_gen_constants.DRAFT_PROMPT.format(
+    return DRAFT_PROMPT.format(
         objective_count=len(pack.objectives),
         objectives=format_list(pack.objectives[:10]),
         tools=format_list([f"`{t}`" for t in pack.tools]),
@@ -57,7 +138,7 @@ def build_prompt(pack: skill_evidence.EvidencePack, violations: Sequence[str]) -
             ]
         ),
         exclusion_hint=exclusion_hint,
-        max_chars=skill_gen_constants.MAX_BODY_CHARS,
+        max_chars=MAX_BODY_CHARS,
         retry_hint=retry_hint,
     )
 
@@ -99,28 +180,28 @@ def validate_draft(
     violations: List[str] = []
 
     if not body.strip():
-        return [skill_gen_constants.REJECT_EMPTY]
+        return [REJECT_EMPTY]
     if not display_name.strip() or not description.strip():
-        violations.append(skill_gen_constants.REJECT_NO_FRONTMATTER)
-    if not skill_gen_constants.FRONTMATTER_NAME.match(skill_id or ""):
+        violations.append(REJECT_NO_FRONTMATTER)
+    if not FRONTMATTER_NAME.match(skill_id or ""):
         # The loader treats ``name`` as the id and rejects anything outside
         # ``[a-z0-9_-]``. A skill that fails this still appears in the capability
         # list — that metadata comes from table columns — while loading returns
         # nothing, so it is present and inert, which is the hardest failure of
         # all to notice.
-        violations.append(skill_gen_constants.REJECT_BAD_NAME)
+        violations.append(REJECT_BAD_NAME)
 
-    if skill_gen_constants.CODE_FENCE.search(body):
-        violations.append(skill_gen_constants.REJECT_CODE_BLOCK)
-    if skill_gen_constants.URL.search(body):
-        violations.append(skill_gen_constants.REJECT_EXTERNAL_URL)
-    if len(body) > skill_gen_constants.MAX_BODY_CHARS:
-        violations.append(skill_gen_constants.REJECT_TOO_LONG)
-    if len(body) < skill_gen_constants.MIN_BODY_CHARS:
-        violations.append(skill_gen_constants.REJECT_TOO_SHORT)
+    if CODE_FENCE.search(body):
+        violations.append(REJECT_CODE_BLOCK)
+    if URL.search(body):
+        violations.append(REJECT_EXTERNAL_URL)
+    if len(body) > MAX_BODY_CHARS:
+        violations.append(REJECT_TOO_LONG)
+    if len(body) < MIN_BODY_CHARS:
+        violations.append(REJECT_TOO_SHORT)
 
     if "## 不适用范围" not in body:
-        violations.append(skill_gen_constants.REJECT_NO_SCOPE)
+        violations.append(REJECT_NO_SCOPE)
     else:
         # The exclusion has to precede anything the model could copy: measured,
         # withholding a contradicted rule was not enough, because the step list
@@ -128,12 +209,12 @@ def validate_draft(
         scope_at = body.index("## 不适用范围")
         earlier_section = re.search(r"^## ", body[:scope_at], re.MULTILINE)
         if earlier_section:
-            violations.append(skill_gen_constants.REJECT_NO_SCOPE)
+            violations.append(REJECT_NO_SCOPE)
     if "## 常见失败与处理" not in body and "## 步骤" not in body:
-        violations.append(skill_gen_constants.REJECT_NO_CHECKPOINTS)
+        violations.append(REJECT_NO_CHECKPOINTS)
 
     allowed = {str(t) for t in allowed_tools}
-    mentioned = {m for m in skill_gen_constants.TOOL_MENTION.findall(body)}
+    mentioned = {m for m in TOOL_MENTION.findall(body)}
     # Only identifiers that look like tool names are checked: prose in backticks
     # (a field name, a value) must not be mistaken for a tool grant, and a real
     # tool name always appears verbatim in the evidence.
@@ -143,7 +224,7 @@ def validate_draft(
         if name not in allowed and "_" in name and name.islower()
     )
     if unknown:
-        violations.append(f"{skill_gen_constants.REJECT_UNKNOWN_TOOL}: {unknown}")
+        violations.append(f"{REJECT_UNKNOWN_TOOL}: {unknown}")
 
     return violations
 

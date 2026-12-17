@@ -3,11 +3,6 @@ from __future__ import annotations
 import threading
 from typing import Any, Dict, Optional, Tuple
 
-BRIDGE_BLOCK_ID = "desktop_cloud_bridge"
-
-
-MANIFEST_NEG_TTL_S = 30.0
-MANIFEST_NEG_TTL_MAX_S = 600.0
 
 # Current retry delay after a failed sync: 30 s doubling to 10 min, reset on success
 # or account switch. Every ``get_cached_manifest`` call can start a retry, so a fixed

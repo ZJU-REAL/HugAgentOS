@@ -15,10 +15,11 @@ import { CitationMarkdownBlock } from '../citation';
 import { useChatStore } from '../../stores';
 import { quoteSourceLabel } from '../../utils/quotedFollowUp';
 import { useActivityAge } from '../../hooks/useActivityAge';
-import { ACTIVITY_THRESHOLDS, TAIL_WAIT_MS, agentStateForPhase, runPhase, waitLabel } from '../../utils/turnActivity';
+import { agentStateForPhase, runPhase, waitLabel } from '../../utils/turnActivity';
 import { useMessageCitation } from './useMessageCitation';
 import type { ChatMessage } from '../../types';
 import { t } from '../../i18n';
+import { ACTIVITY_THRESHOLDS, TAIL_WAIT_MS } from '../../constants/chat';
 interface MessageBodyProps {
   m: ChatMessage;
   messageIndex: number;

@@ -22,7 +22,7 @@ from core.infra import directory_links as junction
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import skills
 from features.desktop.capabilities import store
-from core.capabilities.identity_rules import KIND_SKILL
+from core.capabilities.constants import KIND_SKILL
 from core.capabilities.reference import profile_id
 from features.desktop.bridge import client as bridge
 from features.desktop.bridge import skills as cloud_skills
@@ -358,10 +358,10 @@ def test_account_switch_keeps_files_isolated_per_profile(dirs, monkeypatch):
 
 def test_cloud_source_registered_only_with_store(dirs, monkeypatch):
     names = [s.name for s in skill_config.get_default_skill_sources()]
-    assert names[-1] == "cloud" and "user" not in names
+    assert names == ["built-in", "admin", "cloud"]
     monkeypatch.delenv("HUGAGENT_CAPS_ROOT")
     names = [s.name for s in skill_config.get_default_skill_sources()]
-    assert "cloud" not in names and "user" in names
+    assert "cloud" not in names
 
 
 def test_local_fork_takes_the_name_by_preference(dirs, monkeypatch):

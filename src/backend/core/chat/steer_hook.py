@@ -2,6 +2,7 @@
 import asyncio
 from core.harness.events import thaw_value
 from core.harness.hooks import Decision, DecisionKind, HookSpec, HookStage
+from core.llm.constants import POLICY_NEVER
 
 
 def render_steer(messages, *, interrupted):
@@ -94,7 +95,7 @@ class SteeringHook:
                 return Decision()
             item = dict(content=self.render(messages, interrupted=self.interrupted),
                         kind="steer", origin="user:steer", trust="user", priority=950,
-                        token_budget=4000, truncation_policy="never")
+                        token_budget=4000, truncation_policy=POLICY_NEVER)
             return Decision.modify({"context_items": [*invocation.data.get("context_items", ()), item],
                                     "steer_delivery": delivery})
 

@@ -15,10 +15,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # AgentScope 2.0: tool functions must return ToolChunk (call_tool rejects ToolResponse).
 from core.llm.context.rendering import next_request_sequence, render_context_item
-from core.llm.context.ir_constants import KIND_USER_INPUT, POLICY_NEVER
 from core.llm.context.items import make_text_context_item
 from core.llm.tools._common import resolve_sandbox_session
 from core.db.threads import run_db, run_in_session
+from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER
 
 logger = logging.getLogger(__name__)
 
@@ -66,110 +66,62 @@ def _shared_ontology_runtime(agent_ref: Optional[Dict[str, Any]]) -> Optional[Di
     return runtime if isinstance(runtime, dict) else None
 
 
-class _SubMapper:
-    """Adapt the main stream's normalized events to sidebar sub-steps."""
-
-    def __init__(self) -> None:
-        self._structured = False
-        self._think_buf = ""
-        self._closed = False
-
-    def _flush_pending(self) -> List[Dict[str, Any]]:
-        text = self._think_buf
-        self._think_buf = ""
-        return [{"sub_type": "content", "delta": text}] if text else []
-
-    def finish_turn(self) -> List[Dict[str, Any]]:
-        out = self._flush_pending()
-        self._closed = self._structured
-        return out
-
-    def feed(self, kind: str, payload: Any) -> List[Dict[str, Any]]:
-        if kind == "reasoning_protocol":
-            self._structured = bool(payload.get("structured_reasoning"))
-            self._closed = self._structured
-            return self._flush_pending() if self._structured else []
-        if kind == "text_delta":
-            delta = payload or ""
-            if not delta:
-                return []
-            if self._closed:
-                delta = delta.replace("<think>", "").replace("</think>", "")
-                return [{"sub_type": "content", "delta": delta}] if delta else []
-            self._think_buf += delta
-            close_i = self._think_buf.find("</think>")
-            if close_i < 0:
-                return []
-            thinking = self._think_buf[:close_i].replace("<think>", "")
-            rest = self._think_buf[close_i + len("</think>") :]
-            self._think_buf = ""
-            self._closed = True
-            out = []
-            if thinking.strip():
-                out.append({"sub_type": "thinking", "delta": thinking})
-            if rest:
-                out.append({"sub_type": "content", "delta": rest})
-            return out
-        if kind == "thinking_delta":
-            self._closed = True
-            return [{"sub_type": "thinking", "delta": payload}] if payload else []
-        if kind == "tool_call_start":
-            return [
-                {
-                    "sub_type": "tool_call",
-                    "tool_id": payload["id"],
-                    "tool_name": payload["name"],
-                    "input": None,
-                    "status": "running",
-                }
-            ]
-        if kind == "tool_call_delta":
-            return [
-                {
-                    "sub_type": "tool_call_delta",
-                    "tool_id": payload["id"],
-                    "tool_name": payload["name"],
-                    "arguments_delta": payload["delta"],
-                }
-            ]
-        if kind == "tool_call":
-            return [
-                {
-                    "sub_type": "tool_call",
-                    "tool_id": payload["id"],
-                    "tool_name": payload["name"],
-                    "input": payload["args"],
-                    "status": "running",
-                }
-            ]
-        if kind == "tool_result":
-            return [
-                {
-                    "sub_type": "tool_result",
-                    "tool_id": payload["id"],
-                    "tool_name": payload["name"],
-                    "output": payload["content"],
-                    "status": (
-                        "error"
-                        if payload["status"] in {"error", "denied", "interrupted"}
-                        else "success"
-                    ),
-                }
-            ]
-        return []
+def _sub_steps(kind: str, payload: Any) -> List[Dict[str, Any]]:
+    """Adapt one of the main stream's normalized events to sidebar sub-steps."""
+    if kind == "text_delta":
+        return [{"sub_type": "content", "delta": payload}] if payload else []
+    if kind == "thinking_delta":
+        return [{"sub_type": "thinking", "delta": payload}] if payload else []
+    if kind == "tool_call_start":
+        return [
+            {
+                "sub_type": "tool_call",
+                "tool_id": payload["id"],
+                "tool_name": payload["name"],
+                "input": None,
+                "status": "running",
+            }
+        ]
+    if kind == "tool_call_delta":
+        return [
+            {
+                "sub_type": "tool_call_delta",
+                "tool_id": payload["id"],
+                "tool_name": payload["name"],
+                "arguments_delta": payload["delta"],
+            }
+        ]
+    if kind == "tool_call":
+        return [
+            {
+                "sub_type": "tool_call",
+                "tool_id": payload["id"],
+                "tool_name": payload["name"],
+                "input": payload["args"],
+                "status": "running",
+            }
+        ]
+    if kind == "tool_result":
+        return [
+            {
+                "sub_type": "tool_result",
+                "tool_id": payload["id"],
+                "tool_name": payload["name"],
+                "output": payload["content"],
+                "status": (
+                    "error"
+                    if payload["status"] in {"error", "denied", "interrupted"}
+                    else "success"
+                ),
+            }
+        ]
+    return []
 
 
-async def _map_subagent_event(
-    stream_mapper: Any, mapper: _SubMapper, chunk: Any
-) -> List[Dict[str, Any]]:
+async def _map_subagent_event(stream_mapper: Any, chunk: Any) -> List[Dict[str, Any]]:
     subs: List[Dict[str, Any]] = []
-    protocol = stream_mapper._take_reasoning_protocol()
-    if protocol:
-        subs.extend(mapper.feed("reasoning_protocol", protocol))
     async for kind, payload in stream_mapper._map_event(chunk):
-        subs.extend(mapper.feed(kind, payload))
-    if type(chunk).__name__ == "ModelCallEndEvent":
-        subs.extend(mapper.finish_turn())
+        subs.extend(_sub_steps(kind, payload))
     return subs
 
 
@@ -318,7 +270,6 @@ def _run_subagent_in_thread(
 
             # Public stream includes the final message for child result extraction.
             final_msg = None
-            mapper = _SubMapper()
             stream_mapper = StreamingAgent(agent, mcp_clients)
             stream_mapper._enable_thinking = True
             _last_progress = time.monotonic()
@@ -327,7 +278,7 @@ def _run_subagent_in_thread(
                     final_msg = chunk
                     continue
                 try:
-                    subs = await _map_subagent_event(stream_mapper, mapper, chunk)
+                    subs = await _map_subagent_event(stream_mapper, chunk)
                     for sub in subs:
                         emit(sub)
                     if subs:
@@ -342,7 +293,7 @@ def _run_subagent_in_thread(
                 ):  # noqa: BLE001 — bypass mapping must never take down the sub-agent
                     logger.debug("subagent event map failed (ignored)", exc_info=True)
             for kind, payload in stream_mapper._deltas.drain():
-                for sub in mapper.feed(kind, payload):
+                for sub in _sub_steps(kind, payload):
                     emit(sub)
             response_text = (final_msg.get_text_content() if final_msg else "") or ""
             return (

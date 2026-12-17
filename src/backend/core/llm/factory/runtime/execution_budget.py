@@ -5,7 +5,7 @@ from __future__ import annotations
 from agentscope.agent import ContextConfig
 from core.config.settings import settings as _settings
 from core.llm.context.compaction import SUMMARIZATION_PROMPT
-from core.models.context_window import AUTO_COMPACT_MAX_RATIO
+from core.models.constants import AUTO_COMPACT_MAX_RATIO
 from core.llm.factory.prompts import policy as factory_prompt_policy
 from core.llm.factory.request import AgentRequest
 
@@ -103,7 +103,7 @@ async def execution_budget(
     # budget, and the CHAT_MAIN_MAX_ITERS opt-in for operators who do want the
     # main agent fenced.
     _UNBOUNDED_ITERS = 100_000
-    from core.db.models.agent import DEFAULT_AGENT_MAX_ITERS as _DEFAULT_SUBAGENT_ITERS
+    from core.db.constants import DEFAULT_AGENT_MAX_ITERS as _DEFAULT_SUBAGENT_ITERS
 
     _agent_name = "hugagent_agent"
     _max_iters = _UNBOUNDED_ITERS

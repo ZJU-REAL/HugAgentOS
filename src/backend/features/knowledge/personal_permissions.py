@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Set
+from typing import Dict, List, Set
 
 from sqlalchemy.orm import Session
+from core.auth.constants import PERMISSION_RANK, PermissionLevel
 
-KBLevel = Literal["none", "view", "edit", "admin"]
-_RANK = {"none": 0, "view": 1, "edit": 2, "admin": 3}
+KBLevel = PermissionLevel
 
 
 def has_kb_permission(current: str, required: str) -> bool:
-    return _RANK.get(current, 0) >= _RANK.get(required, 0)
+    return PERMISSION_RANK.get(current, 0) >= PERMISSION_RANK.get(required, 0)
 
 
 def is_shared_visibility(visibility: str) -> bool:

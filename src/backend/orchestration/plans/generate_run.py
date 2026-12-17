@@ -13,7 +13,7 @@ from core.db.threads import run_db
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
 import core.runs.tool_effects.journal as tool_effect_ledger
@@ -43,7 +43,7 @@ async def _run_plan_generate_workflow(
 
     owner = journal_owner or ownership.new_worker_owner(run_id)
     journal = ownership.journal()
-    if not await run_db(journal.claim, run_id, owner=owner, lease_seconds=settings.RUN_LEASE_SECONDS):
+    if not await run_db(journal.claim, run_id, owner=owner, lease_seconds=run_constants.RUN_LEASE_SECONDS):
         logger.info("plan_generate_claim_skipped", run_id=run_id, owner=owner)
         return
     try:
@@ -198,7 +198,7 @@ async def _run_plan_generate_workflow(
             },
         )
         if completed:
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
         else:
             logger.warning("plan_generate_terminal_cas_lost", run_id=run_id, owner=owner)
 
@@ -233,7 +233,7 @@ async def _run_plan_generate_workflow(
                 terminal=True,
             )
             await _emit(
-                {"type": settings.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
+                {"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
                 terminal=True,
             )
 
@@ -253,7 +253,7 @@ async def _run_plan_generate_workflow(
                     },
                     terminal=True,
                 )
-                await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+                await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
             return
         logger.error("plan_generate_run_failed", run_id=run_id, error=str(exc), exc_info=True)
         failed = await run_db(
@@ -269,7 +269,7 @@ async def _run_plan_generate_workflow(
                 {"type": "plan_error", "error": str(exc)[:200]},
                 terminal=True,
             )
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
 
     finally:
         heartbeat.cancel()

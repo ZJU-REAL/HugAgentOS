@@ -12,7 +12,3 @@ export function isDesktopWindow(label: string): boolean {
 export function isSessionWindow(label: string): boolean {
   return isDesktopWindow(label) || label === 'quickask';
 }
-
-export const QUICKASK = 'quickask';
-export const CLOSE_CONFIRM = 'close-confirm';
-export const UPDATE_PROGRESS = 'hug_updater_progress';

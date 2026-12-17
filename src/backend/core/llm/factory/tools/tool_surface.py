@@ -68,7 +68,8 @@ async def tool_surface(
     _ontology_runtime = (
         request.ontology_runtime if isinstance(request.ontology_runtime, dict) else {}
     )
-    skill_metadata = loader.load_all_metadata()
+    # Cached, but rescanned after any skill change: never on the event loop.
+    skill_metadata = await asyncio.to_thread(loader.load_all_metadata)
     _log.info(
         "[factory] +%s skill metadata loaded (%d)",
         _elapsed(),
@@ -163,10 +164,15 @@ async def tool_surface(
         ]
         if not _required_connector_tool_names:
             _note_unavailable("所选连接器当前没有可调用工具。")
+    # A skill is registered exactly when skill_registration resolved its directory
+    # and gave it a loader; asking the loader again would re-read the database.
+    _registered_skill_ids = {
+        getattr(skill_loader, "runtime_name", None) for skill_loader in toolkit.skill_loaders
+    }
     _required_skill_registered = bool(
         required.skill_id
         and required.skill_id in (skill_ids_to_register or [])
-        and loader.get_skill_dir(required.skill_id)
+        and required.skill_id in _registered_skill_ids
         and "view_text_file" in visible_tool_names
     )
     if required.skill_id and not _required_skill_registered:
@@ -178,7 +184,7 @@ async def tool_surface(
         skill_id
         for skill_id in required.plugin_skill_ids
         if skill_id in (skill_ids_to_register or [])
-        and loader.get_skill_dir(skill_id)
+        and skill_id in _registered_skill_ids
         and "view_text_file" in visible_tool_names
     ]
     if required.plugin_id and not (

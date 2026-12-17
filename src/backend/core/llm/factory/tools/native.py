@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from core.harness.registry import NativeToolContext, install_tools
 
 from core.llm.factory.request import AgentRequest
@@ -67,10 +69,9 @@ async def native_tools(
         register_read_case(toolkit, user_id=str(request.current_user_id or ""))
 
         # ── Phase 3.5: Register sandbox tools (Bash + artifact in/out) ──
-        # Skill files reach the sandbox via the unified /workspace/skills bind
-        # mount (built-in synced at startup, DB skills materialized on demand —
-        # see agent_skills.config.get_sandbox_skills_dir), so Bash needs no
-        # per-call sync.
+        # Skill files are already in the sandbox at /workspace/skills (object-storage
+        # mounts, or local folders where nothing is mounted; see skills.store), so
+        # Bash needs no per-call skill sync.
         if request.allow_bash:
             register_bash(
                 toolkit,
@@ -123,10 +124,12 @@ async def native_tools(
 
         # Decided once per build from the model this run will actually use: a
         # pinned subagent model wins over the request's provider (mirrors the
-        # sub-agent override below and DynamicModelMiddleware).
+        # sub-agent override below and DynamicModelMiddleware). Model lookups
+        # may read the configuration revision, so this runs in a worker thread.
         from core.models.vision import resolve_vision_mode
 
-        _vision_mode = resolve_vision_mode(
+        _vision_mode = await asyncio.to_thread(
+            resolve_vision_mode,
             (_shared_subagent_cfg.provider_id if _shared_subagent_cfg else None)
             or getattr(request.user_agent, "model_provider_id", None)
             or request.model_provider_id
@@ -245,7 +248,9 @@ async def native_tools(
             _eval_scope,
             read_only=request.read_only,
             allow_bash=request.allow_bash,
-            vision_mode=resolve_vision_mode(request.model_provider_id or ""),
+            vision_mode=await asyncio.to_thread(
+                resolve_vision_mode, request.model_provider_id or ""
+            ),
         )
 
     if not request.disable_tools and _api_scope is not None:

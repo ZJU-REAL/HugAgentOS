@@ -1,8 +1,8 @@
-import { BUILTIN_APPS } from './stores/pageConfigStore';
 import { useApplicationDirectory, type CatalogItem } from './workbench/catalog';
 import { applicationText } from './workbench/externalApi';
 import {sourceLabel} from './workbench/sourceIdentity';
 import { t } from './i18n';
+import { BUILTIN_APPS } from './constants/pageConfig';
 
 export interface ApplicationEntry {
   key: string; title: string; description: string; group: string; source: string;

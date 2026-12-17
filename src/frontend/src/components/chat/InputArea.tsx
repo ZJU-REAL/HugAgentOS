@@ -7,7 +7,6 @@ import type { ReferencableChat } from '../../types';
 import { SuggestionPopup, type SuggestionRow } from './SuggestionPopup';
 import LoopPlanBar from '../loop/LoopPlanBar';
 import { useFileDropZone } from '../../hooks/useFileDropZone';
-import { CHAT_REFERENCE_MIME } from '../../utils/constants';
 import { QueuedMessageCard } from './QueuedMessageCard';
 import { ComposerContext } from './ComposerContext';
 import { useCatalogStore } from '../../stores/catalogStore';
@@ -31,6 +30,7 @@ import type { MentionCandidate } from './useAgentMention';
 import { useChatLocalPlane } from './useChatLocalPlane';
 import { localPlaneBlocked } from '../desktop/hybrid/localPlane';
 import { LocalPlaneCenter } from '../desktop/hybrid/LocalPlaneNotice';
+import { CHAT_REFERENCE_MIME } from '../../constants/chat';
 
 const ACTION_ICON = { files: <FolderOpen />, plan: <ListChecks />, workflow: <Layers />, loop: <Repeat /> };
 

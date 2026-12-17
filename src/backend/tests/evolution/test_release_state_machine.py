@@ -8,42 +8,52 @@ paths are the easy half; the reason this module exists is the negative half.
 import pytest
 
 from core.evolution.cycle import release as R
+from core.evolution.constants import (
+    ACTIVE,
+    CANARY,
+    DRAFT,
+    REPLAY_PASSED,
+    RETIRED,
+    ROLLED_BACK,
+    SHADOW,
+    TERMINAL_STAGES,
+)
 
 
 # ── State machine ────────────────────────────────────────────────────────────
 
 
 def test_the_happy_path_is_legal_end_to_end():
-    chain = [R.DRAFT, R.REPLAY_PASSED, R.SHADOW, R.CANARY, R.ACTIVE, R.RETIRED]
+    chain = [DRAFT, REPLAY_PASSED, SHADOW, CANARY, ACTIVE, RETIRED]
     for current, target in zip(chain, chain[1:]):
         assert R.is_legal_transition(current, target)
 
 
 def test_draft_cannot_jump_straight_to_active():
     """The jump that would put an unverified change into production."""
-    assert R.is_legal_transition(R.DRAFT, R.ACTIVE) is False
+    assert R.is_legal_transition(DRAFT, ACTIVE) is False
     with pytest.raises(R.ReleaseError) as e:
-        R.assert_transition(R.DRAFT, R.ACTIVE)
+        R.assert_transition(DRAFT, ACTIVE)
     assert e.value.code == "illegal_transition"
 
 
 def test_shadow_cannot_skip_canary():
-    assert R.is_legal_transition(R.SHADOW, R.ACTIVE) is False
+    assert R.is_legal_transition(SHADOW, ACTIVE) is False
 
 
 def test_terminal_stages_have_no_exits():
-    for stage in R.TERMINAL_STAGES:
+    for stage in TERMINAL_STAGES:
         assert R.TRANSITIONS[stage] == ()
 
 
 def test_rollback_is_reachable_from_every_live_stage():
-    for stage in (R.SHADOW, R.CANARY, R.ACTIVE):
-        assert R.is_legal_transition(stage, R.ROLLED_BACK)
+    for stage in (SHADOW, CANARY, ACTIVE):
+        assert R.is_legal_transition(stage, ROLLED_BACK)
 
 
 def test_a_rolled_back_release_cannot_be_resurrected():
-    for target in (R.ACTIVE, R.CANARY, R.SHADOW):
-        assert R.is_legal_transition(R.ROLLED_BACK, target) is False
+    for target in (ACTIVE, CANARY, SHADOW):
+        assert R.is_legal_transition(ROLLED_BACK, target) is False
 
 
 # ── Verification gates ───────────────────────────────────────────────────────
@@ -51,8 +61,8 @@ def test_a_rolled_back_release_cannot_be_resurrected():
 
 def test_high_risk_requires_the_full_chain_before_active():
     ok, reason = R.can_promote(
-        current_stage=R.CANARY,
-        target_stage=R.ACTIVE,
+        current_stage=CANARY,
+        target_stage=ACTIVE,
         risk_tier="high",
         completed_verification=["replay", "shadow"],
         proposer="distiller",
@@ -64,8 +74,8 @@ def test_high_risk_requires_the_full_chain_before_active():
 
 def test_promotion_to_canary_requires_shadow_first():
     ok, reason = R.can_promote(
-        current_stage=R.REPLAY_PASSED,
-        target_stage=R.CANARY,
+        current_stage=REPLAY_PASSED,
+        target_stage=CANARY,
         risk_tier="medium",
         completed_verification=["replay"],
         proposer="distiller",
@@ -77,8 +87,8 @@ def test_promotion_to_canary_requires_shadow_first():
 def test_low_risk_still_requires_replay():
     """Nothing ships on a model's opinion alone, however low the risk."""
     ok, reason = R.can_promote(
-        current_stage=R.CANARY,
-        target_stage=R.ACTIVE,
+        current_stage=CANARY,
+        target_stage=ACTIVE,
         risk_tier="low",
         completed_verification=[],
         proposer="p",
@@ -89,8 +99,8 @@ def test_low_risk_still_requires_replay():
 
 def test_fully_verified_candidate_may_go_active():
     ok, reason = R.can_promote(
-        current_stage=R.CANARY,
-        target_stage=R.ACTIVE,
+        current_stage=CANARY,
+        target_stage=ACTIVE,
         risk_tier="high",
         completed_verification=["replay", "shadow", "canary", "human_approval"],
         proposer="distiller",
@@ -104,8 +114,8 @@ def test_fully_verified_candidate_may_go_active():
 
 def test_a_generator_cannot_approve_its_own_candidate():
     ok, reason = R.can_promote(
-        current_stage=R.CANARY,
-        target_stage=R.ACTIVE,
+        current_stage=CANARY,
+        target_stage=ACTIVE,
         risk_tier="low",
         completed_verification=["replay"],
         proposer="skill_distiller",
@@ -117,8 +127,8 @@ def test_a_generator_cannot_approve_its_own_candidate():
 
 def test_activation_without_an_approver_is_refused():
     ok, reason = R.can_promote(
-        current_stage=R.CANARY,
-        target_stage=R.ACTIVE,
+        current_stage=CANARY,
+        target_stage=ACTIVE,
         risk_tier="low",
         completed_verification=["replay"],
         proposer="p",

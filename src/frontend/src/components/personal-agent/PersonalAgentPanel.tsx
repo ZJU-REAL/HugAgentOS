@@ -20,12 +20,12 @@ import { usePersonalResultRead } from './conversation/usePersonalResultRead';
 import { DeviceConversation } from './computer/DeviceSessions';
 import { useCanLinkThisComputer } from './computer/useCanLinkThisComputer';
 import { useDeviceSessions } from './computer/useDeviceSessions';
-import { CHANNELS } from './channels/channelMeta';
-import { DEFAULT_AGENT_NAME } from './shared/avatarPresets';
+import { CHANNELS } from '../../constants/channels';
 import { useAgentNameStore } from './shared/agentName';
 import { t } from '../../i18n';
 import { personalApi, errorText, type ChannelType, type PersonalDevice, type PersonalMessage, type PersonalMonitor } from './api';
 import './personal-agent.css';
+import { DEFAULT_AGENT_NAME } from '../../constants/personalAgent';
 
 interface ConversationDraft { text: string; attachments: ComposerFile[]; requestKey?: string }
 type SaveDraft = (id: string, update: (draft: ConversationDraft) => ConversationDraft) => void;

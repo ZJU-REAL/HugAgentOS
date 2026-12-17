@@ -1,7 +1,7 @@
 """Plugin catalog views over authorized device installations."""
 from typing import Any, Dict, List, Optional
 from features.desktop.capabilities.local_plugin_runtime import enabled_for
-from core.capabilities.identity_rules import KIND_PLUGIN, KIND_SKILL
+from core.capabilities.constants import KIND_PLUGIN, KIND_SKILL
 from features.desktop.capabilities.paths import capabilities_enabled
 
 # ── 插件 ──────────────────────────────────────────────────────────────
@@ -9,7 +9,7 @@ from features.desktop.capabilities.paths import capabilities_enabled
 
 def _presentation(inst) -> Dict[str, Any]:
     """名称、分类和图标：用户设置 → 安装记录 → 内置默认值。"""
-    from core.capabilities.plugins.packaging.definitions import BUILTIN_PLUGIN_MARKET_META
+    from core.capabilities.constants import BUILTIN_PLUGIN_MARKET_META
 
     custom = inst.payload.get("presentation") or {}
     default = BUILTIN_PLUGIN_MARKET_META.get(inst.key) or {}

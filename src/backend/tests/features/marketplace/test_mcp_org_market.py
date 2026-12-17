@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.catalog.overrides import OVERRIDE_MARKET_INSTALLED, CatalogService
+from core.capabilities.catalog.overrides import CatalogService
+from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
 from core.capabilities.catalog.resolver import _merge_kind
 from core.db.models import AdminMcpServer
 from core.infra.exceptions import ResourceNotFoundError

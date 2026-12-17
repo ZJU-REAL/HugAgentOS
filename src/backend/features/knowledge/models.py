@@ -15,6 +15,7 @@ from sqlalchemy import (
 )
 from core.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
+from features.knowledge.constants import WIKI_EDIT_SOURCE_PIPELINE, WIKI_PAGE_TYPE_SUMMARY
 
 
 class KBSpace(Base):
@@ -182,39 +183,6 @@ class KBAsset(Base):
         Index("idx_kb_assets_document_id", "document_id"),
         Index("idx_kb_assets_chunk_id", "chunk_id"),
     )
-
-WIKI_CATEGORY_MAX_DEPTH = 3
-
-WIKI_PAGE_TYPE_SUMMARY = "summary"
-
-WIKI_PAGE_TYPE_ENTITY = "entity"
-
-WIKI_PAGE_TYPE_CONCEPT = "concept"
-
-WIKI_PAGE_TYPE_INDEX = "index"
-
-WIKI_PAGE_TYPE_SYNTHESIS = "synthesis"
-
-WIKI_PAGE_TYPE_COMPARISON = "comparison"
-
-
-WIKI_KNOWLEDGE_PAGE_TYPES = (
-    WIKI_PAGE_TYPE_ENTITY,
-    WIKI_PAGE_TYPE_CONCEPT,
-    WIKI_PAGE_TYPE_SYNTHESIS,
-    WIKI_PAGE_TYPE_COMPARISON,
-)
-
-WIKI_PAGE_TYPE_LABELS = {
-    WIKI_PAGE_TYPE_CONCEPT: "概念",
-    WIKI_PAGE_TYPE_ENTITY: "实体",
-    WIKI_PAGE_TYPE_SYNTHESIS: "综述",
-    WIKI_PAGE_TYPE_COMPARISON: "对比",
-    WIKI_PAGE_TYPE_SUMMARY: "文档摘要",
-    WIKI_PAGE_TYPE_INDEX: "总索引",
-}
-
-WIKI_EDIT_SOURCE_PIPELINE = "pipeline"
 
 
 class KBWikiFolder(Base):

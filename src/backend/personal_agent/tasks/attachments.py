@@ -4,6 +4,7 @@ import posixpath
 from core.db.models import Artifact
 from core.db.artifact_scope import is_personal_artifact
 from core.db.threads import run_in_session
+from personal_agent.constants import FILE_MAX_BYTES
 
 
 async def stage_inputs(task_id, uid, box, artifact_ids):
@@ -21,7 +22,7 @@ async def stage_inputs(task_id, uid, box, artifact_ids):
             filename, key, size = artifact.filename, artifact.storage_key, artifact.size_bytes
             return size, key, filename
         size, key, filename = await run_in_session(_attachment)
-        if size > 20 * 1024 * 1024:
+        if size > FILE_MAX_BYTES:
             raise ValueError("Attachment exceeds 20 MiB")
         path = "/workspace/work/" + task_id + "/inputs/" + artifact_id + "/" + posixpath.basename(filename)
         content = await asyncio.to_thread(get_storage().download_bytes, key)

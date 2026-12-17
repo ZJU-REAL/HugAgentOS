@@ -10,9 +10,10 @@ import json
 import re
 
 from core.infra.exceptions import AppException
-from personal_agent.memory import layout, store
+from personal_agent.memory import store
 from personal_agent.memory.dreaming import runs
 from personal_agent.workspace import files
+from personal_agent.constants import MEMORY_DIR
 
 READ_LINES = 2000
 GREP_MAX = 200
@@ -97,7 +98,7 @@ class Toolbox:
 
     def _memory_path(self, path):
         rel = files.relative(path)
-        if rel.split("/")[0] != layout.DIR or "/" in rel[len(layout.DIR) + 1:]:
+        if rel.split("/")[0] != MEMORY_DIR or "/" in rel[len(MEMORY_DIR) + 1:]:
             raise ToolError("只能访问 memory/ 下的文件")
         return rel
 

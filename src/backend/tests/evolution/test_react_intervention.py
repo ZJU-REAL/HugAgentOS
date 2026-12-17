@@ -16,7 +16,13 @@ import pytest
 import json
 
 from agentscope.message import TextBlock, ToolResultState
-from core.evolution.profiles.agent_profile_constants import ACTION_CHANGE_STRATEGY, ACTION_NARROW_SCOPE, SIGNAL_NO_PROGRESS, SIGNAL_REPEATED_ACTIONS, SIGNAL_TOOL_ERROR_STREAK
+from core.evolution.constants import (
+    ACTION_CHANGE_STRATEGY,
+    ACTION_NARROW_SCOPE,
+    SIGNAL_NO_PROGRESS,
+    SIGNAL_REPEATED_ACTIONS,
+    SIGNAL_TOOL_ERROR_STREAK,
+)
 from core.evolution.profiles.agent_profile import InterventionRule
 from core.evolution.profiles.stall_hook import stall_hooks
 from tests.orchestration.hook_support import make_adapter

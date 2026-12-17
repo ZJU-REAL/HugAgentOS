@@ -34,11 +34,21 @@ async def device_bindings(
     _log.info("[factory] +%s capability snapshot prepared", _elapsed())
 
     # A connector picked by the copy of a marketplace MCP that was not loaded
-    # resolves to the copy that was.
-    _copy_aliases = factory_mcp_config.market_copy_aliases(
-        enabled_mcp_keys,
-        owned_servers=owned_mcp_servers,
-        bridge_servers=bridge_mcp_servers,
+    # resolves to the copy that was. Both lookups read the server configuration
+    # cache, which refreshes from the database.
+    _copy_aliases, enabled_servers = await asyncio.to_thread(
+        lambda: (
+            factory_mcp_config.market_copy_aliases(
+                enabled_mcp_keys,
+                owned_servers=owned_mcp_servers,
+                bridge_servers=bridge_mcp_servers,
+            ),
+            factory_mcp_config._filter_mcp_servers_by_keys(
+                enabled_mcp_keys,
+                owned_servers=owned_mcp_servers,
+                bridge_servers=bridge_mcp_servers,
+            ),
+        )
     )
     _required_connector_server_keys = factory_mcp_config._required_mcp_server_keys(
         required.connector_ids,
@@ -59,11 +69,6 @@ async def device_bindings(
         and not required.plugin_skill_ids
     ):
         _note_unavailable(f"所选插件「{required.plugin_name}」的连接器当前不可用。")
-    enabled_servers = factory_mcp_config._filter_mcp_servers_by_keys(
-        enabled_mcp_keys,
-        owned_servers=owned_mcp_servers,
-        bridge_servers=bridge_mcp_servers,
-    )
     if _prepared_capabilities is not None:
         enabled_servers = await asyncio.to_thread(
             _prepared_capabilities.bind_mcp,

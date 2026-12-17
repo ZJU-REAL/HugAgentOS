@@ -34,7 +34,9 @@ from core.db.models.evolution import (
 )
 from core.evolution.assessment import similarity as S
 from core.evolution.evidence import trace_assembler as TA
-from core.evolution.generators.memory_ops import OP_MERGE, OP_REWEIGHT, MemoryOp
+from core.evolution.generators.memory_ops import MemoryOp
+from core.evolution.constants import OP_MERGE
+from core.memory.constants import OP_REWEIGHT
 
 _TABLES = [
     EvolutionEpisode.__table__,
@@ -319,9 +321,11 @@ def _rollback_fixture(db, monkeypatch, *, guardrails):
     """A materialised skill, its demoted source memory, and a dependent profile."""
     from sqlalchemy.orm import sessionmaker
 
-    from core.db.models import AdminSkill
+    from core.db.models import AdminSkill, AdminSkillVersion, ContentBlock
 
-    AdminSkill.__table__.create(db.get_bind(), checkfirst=True)
+    # A skill write moves the capability revision (content_blocks) and records a version.
+    for model in (AdminSkill, AdminSkillVersion, ContentBlock):
+        model.__table__.create(db.get_bind(), checkfirst=True)
     factory = sessionmaker(bind=db.get_bind())
     monkeypatch.setattr(skill_release_module, "SessionLocal", factory)
 
@@ -432,6 +436,51 @@ def test_release_rollback_to_a_prior_version_keeps_dependent_profiles(db, monkey
     row = db.query(AdminSkill).one()
     assert row.is_enabled is True and row.skill_content == "old"
     assert db.query(EvolutionAgentProfile).one().is_active is True
+
+
+def _record_skill_refreshes(monkeypatch):
+    from core.capabilities.skills.store import write as skill_store
+
+    calls = []
+    monkeypatch.setattr(skill_store, "changed", lambda deleted=(): calls.append(list(deleted)))
+    return calls
+
+
+def test_release_rollback_refreshes_skill_caches(db, monkeypatch):
+    """The restored (or disabled) skill reaches running agents without waiting for a TTL."""
+    calls = _record_skill_refreshes(monkeypatch)
+    _rollback_fixture(db, monkeypatch, guardrails={})
+
+    skill_release_module.rollback_skill_activation("rel-9", actor="admin", reason="人工回滚")
+
+    assert calls == [[]]
+
+
+def test_retiring_a_skill_refreshes_skill_caches(db, monkeypatch):
+    from core.db.models import AdminSkill
+
+    calls = _record_skill_refreshes(monkeypatch)
+    _rollback_fixture(db, monkeypatch, guardrails={})
+    db.add(
+        EvolutionCandidate(
+            candidate_id="cand-retire",
+            target_kind="skill",
+            target_asset_id="evo-fin",
+            operation="deprecate",
+            ir={"changes": []},
+            change_checksum="cand-retire",
+            evidence_refs=[],
+            status="replay_passed",
+            proposer="engine",
+        )
+    )
+    db.commit()
+
+    skill_release_module.retire_skill_candidate("cand-retire", approver="admin")
+
+    assert calls == [[]]
+    db.expire_all()
+    assert db.get(AdminSkill, "evo-fin").is_enabled is False
 
 
 # ── Orchestration governs the next run ───────────────────────────────────────

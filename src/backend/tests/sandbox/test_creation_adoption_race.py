@@ -37,7 +37,6 @@ def test_adopter_skips_container_while_creator_is_still_delivering_it(monkeypatc
         return sandbox
     monkeypatch.setattr(Sandbox, "create", create)
     monkeypatch.setattr(Sandbox, "connect", AsyncMock(return_value=sandbox))
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.creation._make_skills_volumes", lambda *args: [])
     asyncio.run(a._create_jupyter_sandbox(user_id="u1"))
     b._jupyter_user_pool.adopt.assert_not_awaited()
     manager.kill_sandbox.assert_not_awaited()
@@ -48,7 +47,6 @@ def test_creator_refuses_delivery_when_tracking_ownership_is_elsewhere(monkeypat
     a._track_sandbox = AsyncMock(return_value=False)
     sandbox = SimpleNamespace(id="new")
     monkeypatch.setattr(Sandbox, "create", AsyncMock(return_value=sandbox))
-    monkeypatch.setattr("core.sandbox.providers.opensandbox.creation._make_skills_volumes", lambda *args: [])
     with pytest.raises(SandboxConnectError, match="ownership"):
         asyncio.run(a._create_jupyter_sandbox(user_id="api_ak_test"))
 

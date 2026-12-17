@@ -1,7 +1,10 @@
 """Reorganisation proposals for the memory layer."""
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence
-from core.evolution.cycle import cycle_extras_constants
+
+DEMOTE_MIN_HITS = 4
+DEMOTE_SUCCESS_CEILING = 0.34
+
 
 def memory_findings(
     views: Sequence[Dict[str, Any]],
@@ -22,8 +25,15 @@ def memory_findings(
     memory injected repeatedly is either helping or not, and the difference is
     the outcome of the turns it landed in — never the count on its own.
     """
-    from core.evolution.generators.memory_ops import OP_MERGE, OP_REWEIGHT, SCOPE_USER, MemoryOp, partition_by_approval
-    from core.evolution.generators.memory_scan import FINDING_CONTRADICTION, FINDING_DUPLICATE, FINDING_STALE
+    from core.evolution.generators.memory_ops import MemoryOp, partition_by_approval
+    from core.evolution.constants import (
+        FINDING_CONTRADICTION,
+        FINDING_DUPLICATE,
+        FINDING_STALE,
+        OP_MERGE,
+        SCOPE_USER,
+    )
+    from core.memory.constants import OP_REWEIGHT
 
     retrieved: Dict[str, int] = {}
     helped: Dict[str, int] = {}
@@ -76,10 +86,10 @@ def memory_findings(
     #    never deleted — a wrong reweight is recoverable and a wrong deletion is
     #    not.
     for ref, count in retrieved.items():
-        if count < cycle_extras_constants.DEMOTE_MIN_HITS:
+        if count < DEMOTE_MIN_HITS:
             continue
         rate = helped.get(ref, 0) / count
-        if rate <= cycle_extras_constants.DEMOTE_SUCCESS_CEILING:
+        if rate <= DEMOTE_SUCCESS_CEILING:
             ops.append(
                 MemoryOp(
                     operation=OP_REWEIGHT,

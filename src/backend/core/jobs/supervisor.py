@@ -9,9 +9,10 @@ from datetime import datetime
 
 from . import state
 from core.jobs.notifications import emit_progress as _emit_progress, _emit_ui_progress, _maybe_wake, _maybe_wake_progress
+from core.jobs.constants import TERMINAL
+from core.jobs import constants as job_constants
 
 logger = logging.getLogger(__name__)
-STARTUP_SECONDS = 30.0
 PROGRESS_WAKE_SECONDS = 300.0
 
 
@@ -79,7 +80,7 @@ async def _settle_exit(execution, row, result):
         )
         return
     state.save_execution(row["job_id"], execution.attempt_id, phase="exited")
-    if row["status"] in state.TERMINAL:
+    if row["status"] in TERMINAL:
         return
     receipt = await asyncio.wait_for(execution.receipt(), timeout=10)
     if receipt:
@@ -118,11 +119,11 @@ async def _monitor(entry):
             if result.get("status") == "exited" or result.get("error"):
                 await _settle_exit(execution, row, result)
                 break
-            if row["status"] in state.TERMINAL:
+            if row["status"] in TERMINAL:
                 await execution.stop()
                 break
             current = time.monotonic()
-            if row["status"] == "pending" and current - first > STARTUP_SECONDS:
+            if row["status"] == "pending" and current - first > job_constants.STARTUP_SECONDS:
                 await execution.stop()
                 state.finish(
                     jid, attempt, "failed", "作业启动超时：未收到运行回执，已停止该执行实例"

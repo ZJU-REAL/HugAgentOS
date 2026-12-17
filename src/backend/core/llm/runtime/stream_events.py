@@ -1,6 +1,6 @@
 """Map AgentScope reply events to SSE events."""
 from __future__ import annotations
-from core.llm.runtime.stream_text import looks_like_tool_error as _looks_like_tool_error, strip_thinking_answer as _strip_thinking_answer
+from core.llm.runtime.stream_text import looks_like_tool_error as _looks_like_tool_error
 from core.harness import log_writer
 import time
 from datetime import datetime, timezone
@@ -15,34 +15,15 @@ async def map_event(
     nm = type(ev).__name__
 
     if nm == "TextBlockDeltaEvent":
+        # Answer text goes out as-is; reasoning only ever arrives on the
+        # separate thinking channel below.
         delta = getattr(ev, "delta", "") or ""
-        if not delta:
-            return
-        # Normal state (enable_thinking): 2.0 events are already incremental — forward
-        # directly, no accumulate+recompute needed (the frontend parses <think> itself),
-        # avoiding an O(n) scan of the full answer on every delta.
-        if self._enable_thinking:
-            if self._round_index == 0:
-                self._first_round_text += delta
+        if delta:
             yield ("text_delta", delta)
-            return
-        # Suppression state: <think> may span multiple deltas — accumulate, then strip out the answer after the closing tag.
-        self._raw_text += delta
-        answer, self._in_thinking = _strip_thinking_answer(
-            self._raw_text, self._enable_thinking, self._in_thinking
-        )
-        if answer and answer != self._emitted_answer:
-            out = (
-                answer[len(self._emitted_answer) :]
-                if answer.startswith(self._emitted_answer)
-                else answer
-            )
-            if out:
-                yield ("text_delta", out)
-            self._emitted_answer = answer
         return
 
     if nm == "ThinkingBlockDeltaEvent":
+        # Thinking off: the model may still reason; the user asked not to see it.
         if self._enable_thinking:
             d = getattr(ev, "delta", "") or ""
             if d:
@@ -53,7 +34,7 @@ async def map_event(
         tid = getattr(ev, "tool_call_id", "") or ""
         name = getattr(ev, "tool_call_name", "") or "unknown"
         self._tool_name_buf[tid] = name
-        self._tool_args_buf[tid] = ""
+        self._tool_args_buf[tid] = []
         self._pending_tool_calls[tid] = {
             "tool_name": name,
             "tool_args": None,
@@ -68,7 +49,7 @@ async def map_event(
         delta = getattr(ev, "delta", "") or ""
         if not delta:
             return
-        self._tool_args_buf[tid] = self._tool_args_buf.get(tid, "") + delta
+        self._tool_args_buf.setdefault(tid, []).append(delta)
         yield (
             "tool_call_delta",
             {"name": self._tool_name_buf.get(tid, "unknown"), "id": tid, "delta": delta},
@@ -78,7 +59,7 @@ async def map_event(
     if nm == "ToolCallEndEvent":
         tid = getattr(ev, "tool_call_id", "") or ""
         name = self._tool_name_buf.pop(tid, "unknown")
-        args_str = self._tool_args_buf.pop(tid, "")
+        args_str = "".join(self._tool_args_buf.pop(tid, ()))
         import json
 
         try:
@@ -100,14 +81,14 @@ async def map_event(
 
     if nm == "ToolResultTextDeltaEvent":
         tid = getattr(ev, "tool_call_id", "") or ""
-        self._tool_result_buf[tid] = self._tool_result_buf.get(tid, "") + (
-            getattr(ev, "delta", "") or ""
-        )
+        delta = getattr(ev, "delta", "") or ""
+        if delta:
+            self._tool_result_buf.setdefault(tid, []).append(delta)
         return
 
     if nm == "ToolResultEndEvent":
         tid = getattr(ev, "tool_call_id", "") or ""
-        content = self._tool_result_buf.pop(tid, "")
+        content = "".join(self._tool_result_buf.pop(tid, ()))
         if result_step is None:
             result_step = await self._tool_result_step(tid)
         if result_step is None:
@@ -203,26 +184,7 @@ async def map_event(
         # Compaction usage is anchored by CompactingAgent._save_to_context
         # after the response is saved. AgentScope emits this event first;
         # observing here would count that response again as new content.
-        # 首轮权威判定：思考模式下整轮正文没有出现 </think> → 该模型不内联思考
-        # （结构化 reasoning 通道，或本轮确实没思考）。补发协议标记，前端据此
-        # 把误当思考缓冲/展示的正文重归正文区（bug：无思考时正文进思考块）。
-        # 只看首轮——混合形态模型工具后省略 <think> 属既有启发式管辖，不在此误判。
-        if (
-            self._enable_thinking
-            and self._round_index == 0
-            and not self._structured_marker_sent
-            and self._first_round_text
-            and "</think>" not in self._first_round_text
-        ):
-            self._structured_marker_sent = True
-            yield ("reasoning_protocol", {"structured_reasoning": True})
         yield ("context_usage", dict(self._context_usage))
-        self._round_index += 1
-        self._first_round_text = ""
-        # New model call round → reset answer accumulation (the next text segment computes deltas from scratch)
-        self._raw_text = ""
-        self._emitted_answer = ""
-        self._in_thinking = False
         return
 
     if nm == "RequireUserConfirmEvent":

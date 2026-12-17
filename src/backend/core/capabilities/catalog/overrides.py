@@ -4,12 +4,7 @@ from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
 
 from core.db.repository import CatalogRepository, AuditLogRepository
-
-
-# Marks a connector override written by installing it from the market. Only such
-# an override may turn on a connector the administrator left disabled; the
-# PATCH route never lets a client write it.
-OVERRIDE_MARKET_INSTALLED = "market_installed"
+from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
 
 
 def market_installed(override: Optional[Dict[str, Any]]) -> bool:

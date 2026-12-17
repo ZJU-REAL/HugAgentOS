@@ -1,10 +1,11 @@
 // Transient-failure retry shared by every cloud call.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { trimTrailingSlashes } from '../util/url.ts';
-import { CLOUD_REQUEST_TIMEOUT_MS, type HttpClient } from './http-client.ts';
+import { type HttpClient } from './http-client.ts';
+import { CLOUD_REQUEST_TIMEOUT_MS } from '../constants.ts';
 
 const ATTEMPTS = 3;
-export const RETRY_DELAY_MS = 2_000;
+const RETRY_DELAY_MS = 2_000;
 
 export interface RetryOptions {
   delayMs?: number;

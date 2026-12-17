@@ -9,8 +9,8 @@ present, pins ``users_shadow.email`` so the next SSO login does not overwrite it
 from __future__ import annotations
 
 from typing import Any, Dict, Optional
+from core.auth.constants import ADMIN_PROFILE_KEY
 
-ADMIN_PROFILE_KEY = "admin_profile"
 PROFILE_FIELDS = ("nickname", "real_name", "phone")
 
 

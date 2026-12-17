@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.capabilities.constants import KIND_MCP
 from tests.features.marketplace.mcp_marketplace_support import (
     AdminMcpServer,
     BadRequestError,
@@ -364,7 +365,7 @@ def test_mcp_visibility_uses_shared_marketplace_scope(db):
     item, _ = _approved_market(db)
     listing.set_listing_visibility(
         db,
-        listing.KIND_MCP,
+        KIND_MCP,
         item.slug,
         visibility="scoped",
         grants=[{"principal_type": "user", "principal_id": "u2"}],
@@ -387,7 +388,7 @@ def test_mcp_visibility_uses_shared_marketplace_scope(db):
 async def test_delisted_item_blocks_user_install_but_not_admin_install(db, monkeypatch):
     item, _ = _approved_market(db)
     _patch_probe(monkeypatch)
-    listing.set_listing_enabled(db, listing.KIND_MCP, item.slug, False)
+    listing.set_listing_enabled(db, KIND_MCP, item.slug, False)
 
     with pytest.raises(ResourceNotFoundError):
         await mcp_installation.install_market_item(

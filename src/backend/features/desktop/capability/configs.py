@@ -7,13 +7,11 @@ import time
 from typing import Dict, List, Tuple
 
 from core.db.engine import SessionLocal
+from features.desktop.constants import EFFECTIVE_CONFIG_TTL_S
 
 # ── 用户有效能力解析（manifest 与网关共用，30s per-user 缓存） ──────────
 
 
-# 网关每次工具调用都要做归属校验；底层 get_owned_servers 不带缓存（防跨用户
-# 泄漏的设计），这里按用户加同节奏的 30s TTL，命中后校验退化为纯内存查找。
-_EFFECTIVE_TTL_S = 30.0
 _effective_cache: Dict[str, Tuple[float, List[str], List[str], Dict[str, dict]]] = {}
 _effective_lock = threading.Lock()
 
@@ -24,7 +22,7 @@ def _ttl_put(cache: dict, key, entry: tuple, now: float) -> None:
     Call with ``_effective_lock`` held. Expiry is otherwise only checked on read,
     so without this sweep entries of users who stop calling would stay forever.
     """
-    for stale in [k for k, v in cache.items() if (now - v[0]) >= _EFFECTIVE_TTL_S]:
+    for stale in [k for k, v in cache.items() if (now - v[0]) >= EFFECTIVE_CONFIG_TTL_S]:
         del cache[stale]
     cache[key] = entry
 
@@ -50,7 +48,7 @@ def _user_capability_configs(
     if use_cache:
         with _effective_lock:
             hit = _effective_cache.get(uid)
-            if hit and (now - hit[0]) < _EFFECTIVE_TTL_S:
+            if hit and (now - hit[0]) < EFFECTIVE_CONFIG_TTL_S:
                 return list(hit[1]), list(hit[2]), dict(hit[3])
 
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled

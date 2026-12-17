@@ -1,51 +1,94 @@
-"""enable_thinking=False 时的思考链抑制。
+"""Reasoning travels only on the thinking channel; answer text is never filtered.
 
-这条路径只有"模型照常思考、正文里不该出现思考"的场景会走到 —— 主要是定时任务
-（automation_scheduler 把 enable_thinking 置 False，但没有把 chat_mode 降到 fast，
-所以模型仍然产出思考链）。抑制一旦漏，思考过程就直接落进自动化任务的输出正文。
+enable_thinking=False 时模型可能照常思考（例如定时任务把 enable_thinking 置 False，
+但没有把 chat_mode 降到 fast）。思考只经 ThinkingBlock 到达，关闭时整段丢弃；
+正文增量无论开关如何都原样转发，不再按 ``<think>`` 标签解析。
 """
 
-from core.llm.runtime.stream_text import strip_thinking_answer as _strip_thinking_answer
+from types import SimpleNamespace
+
+import pytest
+
+from core.chat.tool_log import build_thinking_event
+from core.llm.runtime.streaming import StreamingAgent
 
 
-def strip(raw: str, in_thinking: bool = False):
-    return _strip_thinking_answer(raw, False, in_thinking)
+class TextBlockDeltaEvent:
+    def __init__(self, delta):
+        self.delta = delta
 
 
-def test_closed_block_is_dropped():
-    assert strip("<think>推理</think>正文") == ("正文", False)
+class ThinkingBlockDeltaEvent:
+    def __init__(self, delta):
+        self.delta = delta
 
 
-def test_second_unclosed_block_does_not_leak():
-    """ReAct 模型会在工具调用前再想一轮。
-
-    旧实现取"最后一个 </think> 之后的内容"，第二段思考刚开标签还没闭合时命中的
-    是第一段的闭标签，于是还在生成的思考链被整段当成正文吐出去。
-    """
-    assert strip("<think>推理一</think>正文一<think>推理二还没写完") == ("正文一", True)
+class ModelCallEndEvent:
+    input_tokens = 0
+    output_tokens = 0
 
 
-def test_multiple_closed_blocks_keep_all_visible_text():
-    assert strip("<think>一</think>正文一<think>二</think>正文二") == ("正文一正文二", False)
+def _streaming(*, enable_thinking: bool) -> StreamingAgent:
+    agent = SimpleNamespace(
+        model=SimpleNamespace(context_size=1_000, model="m"),
+        state=SimpleNamespace(model_name="m", model_provider_id="p"),
+    )
+    s = StreamingAgent(agent, mcp_clients=[])
+    s._enable_thinking = enable_thinking
+    return s
 
 
-def test_orphan_closing_tag_keeps_only_the_answer():
-    """有的服务端把开标签吃进 chat template，补全从裸思考开始。"""
-    assert strip("裸思考</think>正文") == ("正文", False)
+async def _events(s: StreamingAgent, *events) -> list:
+    from core.llm.runtime import stream_events
+
+    out = []
+    for ev in events:
+        async for item in stream_events.map_event(s, ev):
+            out.append(item)
+    return out
 
 
-def test_unclosed_first_block_emits_nothing():
-    assert strip("<think>只写了一半") == ("", True)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("enable_thinking", [False, True])
+async def test_answer_text_is_forwarded_verbatim(enable_thinking):
+    s = _streaming(enable_thinking=enable_thinking)
+    deltas = ["正文里提到 <think> 标签", "</think> 也照样保留", "<"]
+    events = await _events(s, *(TextBlockDeltaEvent(d) for d in deltas))
+    assert events == [("text_delta", d) for d in deltas]
 
 
-def test_untagged_text_passes_through():
-    assert strip("普通回答") == ("普通回答", False)
+@pytest.mark.asyncio
+async def test_thinking_channel_is_dropped_when_thinking_is_off():
+    s = _streaming(enable_thinking=False)
+    events = await _events(
+        s,
+        ThinkingBlockDeltaEvent("推理过程"),
+        TextBlockDeltaEvent("答案"),
+    )
+    assert events == [("text_delta", "答案")]
 
 
-def test_untagged_continuation_stays_suppressed_while_in_thinking():
-    assert strip("还在想", in_thinking=True) == ("", True)
+@pytest.mark.asyncio
+async def test_thinking_channel_is_emitted_when_thinking_is_on():
+    s = _streaming(enable_thinking=True)
+    events = await _events(
+        s,
+        ThinkingBlockDeltaEvent("推理过程"),
+        TextBlockDeltaEvent("答案"),
+    )
+    assert events == [("thinking_delta", "推理过程"), ("text_delta", "答案")]
 
 
-def test_enable_thinking_passes_raw_through():
-    raw = "<think>推理</think>正文"
-    assert _strip_thinking_answer(raw, True, False) == (raw, False)
+@pytest.mark.asyncio
+async def test_model_call_end_reports_usage_without_a_reasoning_marker(monkeypatch):
+    from core.llm.context import usage
+
+    monkeypatch.setattr(usage, "build_context_usage_snapshot", lambda *a, **k: {"used": 1})
+    s = _streaming(enable_thinking=True)
+    events = await _events(s, TextBlockDeltaEvent("无思考的首轮"), ModelCallEndEvent())
+    assert events == [("text_delta", "无思考的首轮"), ("context_usage", {"used": 1})]
+
+
+def test_thinking_event_carries_only_the_delta():
+    event = build_thinking_event({"type": "thinking", "delta": "想一想"}, "chat_test")
+    assert event == {"type": "thinking", "chat_id": "chat_test", "delta": "想一想"}

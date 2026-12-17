@@ -9,9 +9,7 @@ import { STATUS_CODES } from 'node:http';
 import { sessionStrings } from '../strings/session.ts';
 
 /** TCP + TLS establishment. */
-export const CONNECT_TIMEOUT_MS = 10_000;
-/** One bounded cloud request/response. */
-export const CLOUD_REQUEST_TIMEOUT_MS = 15_000;
+const CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
 export type HttpErrorKind = 'connect-timeout' | 'timeout' | 'network' | 'too-large' | 'aborted';

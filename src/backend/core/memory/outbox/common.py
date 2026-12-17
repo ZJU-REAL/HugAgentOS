@@ -16,7 +16,6 @@ from core.infra.time import utc_now as _utcnow  # noqa: F401 - used as common._u
 
 logger = logging.getLogger(__name__)
 
-_TERMINAL = {"succeeded", "quarantined"}
 _LAYER_BY_EXTRACTOR = {
     ExtractorType.IDENTITY: "L1:identity",
     ExtractorType.PREFERENCE: "L1:preference",

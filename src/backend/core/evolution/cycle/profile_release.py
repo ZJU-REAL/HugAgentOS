@@ -28,8 +28,8 @@ def materialise_profile_candidate(
 
     from core.db.models.evolution import EvolutionAgentProfile
     from core.evolution.profiles.agent_profile import AgentProfile, validate_profile
-    from core.evolution.profiles.agent_profile_constants import TARGET_KIND
-    from core.evolution.cycle.release import ACTIVE as _ACTIVE, new_release_id
+    from core.evolution.constants import ACTIVE as _ACTIVE, TARGET_KIND
+    from core.evolution.cycle.release import new_release_id
 
     if not approver:
         raise activation_types.ActivationError("approver_required", "激活必须署名")
@@ -121,13 +121,14 @@ def materialise_profile_candidate(
         # 血缘：哪些技能被装配进了这个 profile。
         try:
             from core.evolution.evidence import lineage
+            from core.evolution.constants import REL_ASSEMBLED_INTO
 
             lineage.record_links(
                 [
                     (
                         "skill",
                         str(skill_id),
-                        lineage.REL_ASSEMBLED_INTO,
+                        REL_ASSEMBLED_INTO,
                         "agent_profile",
                         f"{profile.profile_id}@{profile.version}",
                     )
@@ -174,7 +175,8 @@ def materialise_subagent_candidate(
     from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
 
     from core.db.models import UserAgent
-    from core.evolution.cycle.release import SHADOW, new_release_id
+    from core.evolution.cycle.release import new_release_id
+    from core.evolution.constants import SHADOW
 
     if not approver:
         raise activation_types.ActivationError("approver_required", "激活必须署名")

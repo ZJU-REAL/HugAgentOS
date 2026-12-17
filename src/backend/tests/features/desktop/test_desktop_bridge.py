@@ -12,6 +12,7 @@ import base64
 import json
 
 from features.desktop.auth import bridge as desktop_bridge
+from features.desktop.constants import BRIDGE_SECRET_ENV
 
 
 class _Req:
@@ -27,13 +28,13 @@ def _user_header(**overrides) -> str:
 
 
 def test_disabled_without_env(db_session, monkeypatch):
-    monkeypatch.delenv(desktop_bridge.BRIDGE_SECRET_ENV, raising=False)
+    monkeypatch.delenv(BRIDGE_SECRET_ENV, raising=False)
     req = _Req({desktop_bridge.BRIDGE_SECRET_HEADER: "whatever"})
     assert desktop_bridge.resolve_bridge_user(req, db_session) is None
 
 
 def test_secret_mismatch_falls_through(db_session, monkeypatch):
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "wrong",
@@ -45,7 +46,7 @@ def test_secret_mismatch_falls_through(db_session, monkeypatch):
 
 def test_non_ascii_secret_is_refused_not_an_error(db_session, monkeypatch):
     # Header bytes arrive latin-1 decoded; comparing such a str raises TypeError.
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "s3cr\u00e9t",
@@ -56,7 +57,7 @@ def test_non_ascii_secret_is_refused_not_an_error(db_session, monkeypatch):
 
 
 def test_malformed_user_header_falls_through(db_session, monkeypatch):
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "s3cret",
@@ -67,7 +68,7 @@ def test_malformed_user_header_falls_through(db_session, monkeypatch):
 
 
 def test_bridge_seeds_cloud_user_with_admin_caps(db_session, monkeypatch):
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "s3cret",
@@ -97,7 +98,7 @@ def test_bridge_seeds_cloud_user_with_admin_caps(db_session, monkeypatch):
 
 
 def test_bridge_is_idempotent_same_identity(db_session, monkeypatch):
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "s3cret",
@@ -121,7 +122,7 @@ def test_bridge_is_idempotent_same_identity(db_session, monkeypatch):
 
 def test_expired_cloud_authorization_preserves_shell_verified_local_identity(db_session, monkeypatch, tmp_path):
     from features.desktop.bridge import client as cloud
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(tmp_path / "caps"))
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: None)
     monkeypatch.setattr(
@@ -147,7 +148,7 @@ def test_bridge_user_must_match_the_namespaced_identity(db_session, monkeypatch,
     """壳送来的标识带云端命名空间；本机只认与当前凭据身份推出的同一标识。"""
     from features.desktop.bridge import client as cloud
 
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(tmp_path / "caps"))
     monkeypatch.setattr(bridge_identity, 'get_state', lambda: None)
     monkeypatch.setattr(
@@ -170,7 +171,7 @@ def test_bridge_user_must_match_the_namespaced_identity(db_session, monkeypatch,
 def test_unchanged_bridge_authentication_does_not_write(db_session, monkeypatch):
     from sqlalchemy import event
 
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
     req = _Req(
         {
             desktop_bridge.BRIDGE_SECRET_HEADER: "s3cret",
@@ -194,7 +195,7 @@ def test_unchanged_bridge_authentication_does_not_write(db_session, monkeypatch)
 
 
 def test_bridge_profile_changes_still_refresh(db_session, monkeypatch):
-    monkeypatch.setenv(desktop_bridge.BRIDGE_SECRET_ENV, "s3cret")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
 
     def req(**values):
         return _Req(

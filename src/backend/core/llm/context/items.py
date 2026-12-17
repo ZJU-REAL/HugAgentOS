@@ -5,7 +5,7 @@ from typing import Any, Mapping, Optional
 from core.infra.immutable import FrozenDict, freeze_json, thaw_json
 from core.harness.execution_manifest import stable_hash
 from core.llm.context.content import estimate_context_tokens, normalize_context_content
-from core.llm.context import ir_constants
+from core.llm.constants import POLICY_DROP, POLICY_HEAD_TAIL, VISIBILITY_MODEL
 
 @dataclass(frozen=True)
 class ContextItem:
@@ -66,7 +66,7 @@ class ContextItem:
             isinstance(normalized_content, Mapping)
             and str(normalized_content.get("type") or "") == "data"
         ):
-            truncation_policy = ir_constants.POLICY_DROP
+            truncation_policy = POLICY_DROP
         computed_hash = stable_hash(normalized_content)
         supplied_hash = str(content_hash or "")
         external_reference = normalized_content is None and bool(supplied_hash)
@@ -149,7 +149,7 @@ def make_text_context_item(
     created_seq: int,
     priority: int = 700,
     token_budget: int = 4_000,
-    truncation_policy: str = ir_constants.POLICY_HEAD_TAIL,
+    truncation_policy: str = POLICY_HEAD_TAIL,
     render_role: str = "user",
     cache_class: str = "dynamic",
 ) -> ContextItem:
@@ -159,7 +159,7 @@ def make_text_context_item(
         kind=kind,
         origin=origin,
         trust=trust,
-        visibility=ir_constants.VISIBILITY_MODEL,
+        visibility=VISIBILITY_MODEL,
         priority=priority,
         token_budget=token_budget,
         truncation_policy=truncation_policy,

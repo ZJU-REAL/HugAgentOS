@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import List
 
 from core.capabilities.skills.backends.protocol import SkillFileInfo
+from core.capabilities.constants import SKILL_MD_NAME
 
 
 class FilesystemBackend:
@@ -60,7 +61,7 @@ class FilesystemBackend:
             return result
 
         # Scan for */SKILL.md pattern
-        for skill_file in sorted(self._root_dir.glob("*/SKILL.md")):
+        for skill_file in sorted(self._root_dir.glob(f"*/{SKILL_MD_NAME}")):
             if skill_file.is_file():
                 skill_id = skill_file.parent.name
                 result.append(
@@ -86,7 +87,7 @@ class FilesystemBackend:
         Raises:
             FileNotFoundError: If skill_id does not exist.
         """
-        skill_path = self._root_dir / skill_id / "SKILL.md"
+        skill_path = self._root_dir / skill_id / SKILL_MD_NAME
         if not skill_path.exists():
             raise FileNotFoundError(f"Skill not found: {skill_id} at {skill_path}")
 
@@ -112,7 +113,7 @@ class FilesystemBackend:
         for path in sorted(skill_dir.rglob("*")):
             if not path.is_file():
                 continue
-            if path.name == "SKILL.md":
+            if path.name == SKILL_MD_NAME:
                 continue
             suffix = path.suffix.lower()
             # Handle dotfiles like ".rels" where Python sees empty suffix
@@ -137,5 +138,5 @@ class FilesystemBackend:
         Returns:
             True if skill exists, False otherwise.
         """
-        skill_path = self._root_dir / skill_id / "SKILL.md"
+        skill_path = self._root_dir / skill_id / SKILL_MD_NAME
         return skill_path.exists() and skill_path.is_file()

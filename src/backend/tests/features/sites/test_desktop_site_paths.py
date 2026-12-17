@@ -57,8 +57,7 @@ def test_paths_are_used_as_given(tmp_path, monkeypatch):
     from core.config import local_mode
     from core.sandbox.runner import server
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path))
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     real = str(server._session_workspace("chat-site") / "site" / "index.html")
     assert _paths.to_physical_path(real, None, session_id="chat-site") == real
     # 逻辑写法不再被搬到别处
@@ -70,8 +69,7 @@ def test_publish_uses_real_runner_and_same_session_files(tmp_path, monkeypatch):
     import base64
     from core.sandbox.runner import server
     from features.sites import packaging as site_packaging
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
-    monkeypatch.setattr("core.sandbox.workspace.resolution.WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     workspace = server._session_workspace("site-chat",create=True)
@@ -94,7 +92,6 @@ def test_publish_uses_real_runner_and_same_session_files(tmp_path, monkeypatch):
     assert not list(workspace.glob(".__site_pack_*"))
 
 async def test_write_permission_and_bash_share_the_same_file(tmp_path, monkeypatch):
-    from core.sandbox.workspace import resolution as _paths
     from core.config import local_mode
     from core.sandbox.runner import server
     from core.llm.tools.write_tool import register_write
@@ -103,8 +100,7 @@ async def test_write_permission_and_bash_share_the_same_file(tmp_path, monkeypat
     from core.sandbox.permissions.models import Policy
     from tests.llm.test_local_file_permission import _Toolkit, _service, _call, _payload
     monkeypatch.setattr(local_mode,"local_mode_enabled",lambda:True)
-    monkeypatch.setattr(_paths,"WORKSPACE_ROOT",str(tmp_path))
-    monkeypatch.setattr(server,"WORKSPACE_ROOT",str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr('features.desktop.local.grants.grants_for_gate',lambda:[Grant(str(tmp_path),"readwrite")])
     monkeypatch.setattr('features.desktop.local.grants.policy_for_gate',lambda *args:Policy())
     monkeypatch.setattr('features.desktop.local.snapshots.maybe_snapshot_local',lambda path:None)

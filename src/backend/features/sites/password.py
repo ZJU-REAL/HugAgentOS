@@ -17,15 +17,14 @@ from typing import Optional
 from core.auth.password import hash_password, verify_password
 from core.config.settings import settings
 from core.infra.exceptions import BadRequestError
+from features.sites.constants import ACCESS_COOKIE_NAME, MAX_PASSWORD_LENGTH
 
 # 访问凭据有效期：过期后访客需重新输入密码。
 ACCESS_TTL_SECONDS = 12 * 3600
 
-ACCESS_COOKIE_NAME = "jx_site_access"
 
 # 站点密码是对外分享用的口令，不套用登录账号的强度要求（settings.auth.password_min_length）。
 MIN_PASSWORD_LENGTH = 4
-MAX_PASSWORD_LENGTH = 128
 
 
 def site_base_path(slug: str) -> str:

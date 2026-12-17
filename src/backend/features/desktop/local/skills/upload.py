@@ -5,7 +5,7 @@ import hashlib
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
 from core.capabilities import archive as archive
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import INVENTORY_NAME, LOCAL_PROFILE, SKILL_MD_NAME
 from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities.plugins.management.package import serialized
 from features.desktop.local.skills.service import _owned
@@ -28,11 +28,11 @@ def upload(user_id, install_id, expected_revision, expected_cloud_revision=None)
     if comp is None:
         raise ValueError("installed skill files missing")
     files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(comp.path)
-             if n != ".inventory.json"}
+             if n != INVENTORY_NAME}
     target = link.get("key") or ("device-" + hashlib.sha256((profile + install_id).encode()).hexdigest()[:32])
     # Rewrite identity once to the stable cloud destination, never derive a target from a display name.
     from core.capabilities.skills.installation import rewrite_frontmatter_name as _rewrite_frontmatter_name
-    files["SKILL.md"] = _rewrite_frontmatter_name(files["SKILL.md"], target)
+    files[SKILL_MD_NAME] = _rewrite_frontmatter_name(files[SKILL_MD_NAME], target)
     identity = hashlib.sha256((profile + install_id + expected_revision + str(expected_cloud_revision)).encode()).hexdigest()
     if link.get("local_revision") == expected_revision and link.get("revision"):
         remote = cloud_request(state, "GET", "skill", target)

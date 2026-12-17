@@ -1,12 +1,12 @@
 """Sub-agent sidebar events reuse the main streaming event mapper."""
-from core.llm.runtime import streaming_constants as streaming_state_module
+from core.llm import constants as llm_constants
 
 from types import SimpleNamespace
 
 import core.llm.runtime.streaming as streaming_mod
 import pytest
 from core.llm.runtime.streaming import StreamingAgent
-from core.llm.subagents.tool import _map_subagent_event, _SubMapper
+from core.llm.subagents.tool import _map_subagent_event, _sub_steps
 
 
 class TextBlockDeltaEvent:
@@ -31,44 +31,41 @@ class ToolCallEndEvent:
         self.tool_call_id = tid
 
 
-async def _map(stream, mapper, event):
-    return await _map_subagent_event(stream, mapper, event)
+async def _map(stream, event):
+    return await _map_subagent_event(stream, event)
 
 
-def _stream(structured=False):
-    agent = SimpleNamespace(model=SimpleNamespace(structured_reasoning=structured))
+def _stream():
+    agent = SimpleNamespace(model=SimpleNamespace())
     stream = StreamingAgent(agent, mcp_clients=[])
     stream._enable_thinking = True
     return stream
 
 
 @pytest.mark.asyncio
-async def test_structured_subagent_content_streams_before_model_call_end():
-    stream = _stream(structured=True)
-    mapper = _SubMapper()
+async def test_subagent_content_streams_before_model_call_end():
+    stream = _stream()
 
-    first = await _map(stream, mapper, TextBlockDeltaEvent("hello"))
+    first = await _map(stream, TextBlockDeltaEvent("hello"))
     # Within the flush interval the next delta is merged, not sent on its own.
-    second = await _map(stream, mapper, TextBlockDeltaEvent(" world"))
-    tail = [sub for kind, payload in stream._deltas.drain() for sub in mapper.feed(kind, payload)]
+    second = await _map(stream, TextBlockDeltaEvent(" world"))
+    tail = [sub for kind, payload in stream._deltas.drain() for sub in _sub_steps(kind, payload)]
 
     assert first == [{"sub_type": "content", "delta": "hello"}]
     assert second == []
     assert tail == [{"sub_type": "content", "delta": " world"}]
-    assert mapper.finish_turn() == []
 
 
 @pytest.mark.asyncio
 async def test_subagent_tool_arguments_use_main_mapper(monkeypatch):
-    monkeypatch.setattr(streaming_state_module, 'DELTA_FLUSH_CHARS', 8)
-    monkeypatch.setattr(streaming_state_module, 'DELTA_FLUSH_INTERVAL_S', 999.0)
-    stream = _stream(structured=True)
-    mapper = _SubMapper()
+    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_CHARS', 8)
+    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_INTERVAL_S', 999.0)
+    stream = _stream()
 
-    output = await _map(stream, mapper, ToolCallStartEvent())
-    output += await _map(stream, mapper, ToolCallDeltaEvent('{"command"'))
-    output += await _map(stream, mapper, ToolCallDeltaEvent(':"echo ok"}'))
-    output += await _map(stream, mapper, ToolCallEndEvent())
+    output = await _map(stream, ToolCallStartEvent())
+    output += await _map(stream, ToolCallDeltaEvent('{"command"'))
+    output += await _map(stream, ToolCallDeltaEvent(':"echo ok"}'))
+    output += await _map(stream, ToolCallEndEvent())
 
     assert [item for item in output if item["sub_type"] == "tool_call"] == [
         {
@@ -90,25 +87,11 @@ async def test_subagent_tool_arguments_use_main_mapper(monkeypatch):
     assert "".join(deltas) == '{"command":"echo ok"}'
 
 
-def test_legacy_inline_thinking_still_splits():
-    mapper = _SubMapper()
-    assert mapper.feed("text_delta", "<think>reason") == []
-    assert mapper.feed("text_delta", "</think>answer") == [
-        {"sub_type": "thinking", "delta": "reason"},
-        {"sub_type": "content", "delta": "answer"},
-    ]
-    assert mapper.feed("text_delta", " continues") == [
-        {"sub_type": "content", "delta": " continues"},
-    ]
-    assert mapper.finish_turn() == []
-
-
-def test_structured_thinking_remains_separate():
-    mapper = _SubMapper()
-    mapper.feed("reasoning_protocol", {"structured_reasoning": True})
-    assert mapper.feed("thinking_delta", "reason") == [
+def test_thinking_and_content_stay_separate():
+    assert _sub_steps("thinking_delta", "reason") == [
         {"sub_type": "thinking", "delta": "reason"},
     ]
-    assert mapper.feed("text_delta", "answer") == [
-        {"sub_type": "content", "delta": "answer"},
+    # Answer text is never parsed for inline reasoning tags.
+    assert _sub_steps("text_delta", "<think>answer</think>") == [
+        {"sub_type": "content", "delta": "<think>answer</think>"},
     ]

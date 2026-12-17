@@ -4,12 +4,13 @@ import { ArrowLeft, ChevronDown, Maximize2, RefreshCw, Search, X } from 'lucide-
 import { useResetOnChange } from '../../hooks/useResetOnChange';
 import { getWikiGraph, getWikiPage, getWikiStats, searchWikiPages } from '../../api';
 import { t, tCtx } from '../../i18n';
-import { WIKI_KNOWLEDGE_TYPES, type KBItem, type WikiGraphData, type WikiGraphNode, type WikiPageBrief, type WikiPageDetail, type WikiStats } from '../../types';
+import { type KBItem, type WikiGraphData, type WikiGraphNode, type WikiPageBrief, type WikiPageDetail, type WikiStats } from '../../types';
 import { Blank, FrameTop, IconButton, List, Page, Row, Section, Split } from '../ui';
 import { ConceptGraph, type ConceptGraphHandle } from './ConceptGraph';
 import { WikiArticle, WikiOverview, WikiSummaries } from './WikiReader';
 import { WikiTree } from './WikiTree';
 import { wikiTypeLabel } from './kbModel';
+import { WIKI_KNOWLEDGE_TYPES } from '../../constants/knowledge';
 
 const KNOWLEDGE_TYPES = WIKI_KNOWLEDGE_TYPES.join(',');
 // 默认 40：这个量级标签还读得出；再多就只适合看整体形态了

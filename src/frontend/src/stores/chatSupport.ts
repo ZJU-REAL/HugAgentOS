@@ -5,10 +5,11 @@ import { defaultThinkingEffort, selectedReasoningPolicy } from '../utils/reasoni
 import { useModelCapabilitiesStore } from './modelCapabilitiesStore';
 import type { StoreApi } from 'zustand';
 import type { ChatState, ChatMode, QueuedChatMessage, ThinkingEffort } from './chatState';
+import { REASONING_KEYS } from '../constants/models';
+import { PENDING_SCROLL_MESSAGE_TS_KEY } from '../constants/storage';
 
-export const SITES_PLUGIN_SLUG = 'sites';
-
-const VALID_CHAT_MODES: readonly ChatMode[] = ['turbo', 'fast', 'low', 'medium', 'high', 'xhigh', 'max'];
+/** 本地存的对话模式里认得的取值：两档快速模式加上各推理强度（后端对应 core/chat/schemas.py 的 ChatMode）。 */
+const VALID_CHAT_MODES: readonly ChatMode[] = ['turbo', 'fast', ...REASONING_KEYS];
 
 /** New chats start at the selected model's default thinking level (Config → models → default level). */
 function modelDefaultChatMode(): ThinkingEffort {
@@ -24,8 +25,6 @@ export function applyDefaultChatMode(): { chatMode: ChatMode; lastStandardMode: 
 export function isThinkingMode(mode: ChatMode): boolean {
   return mode !== 'fast' && mode !== 'turbo';
 }
-
-const PENDING_SCROLL_MESSAGE_TS_KEY = 'hugagent_pending_scroll_message_ts';
 
 export function isAutomationEntry(chatId: string): boolean {
   return chatId.startsWith('automation:');

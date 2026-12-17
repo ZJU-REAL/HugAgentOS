@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 from core.infra.proc import no_window_kwargs
 from integrations.dingtalk.parsing import make_qr_data_uri
 import logging
+from integrations.lark.constants import APP_CFG_SUB, APP_STORE_SUB, LARK_BIN, NO_APP_ERROR
 logger = logging.getLogger(__name__)
 from integrations.lark import process as lark_process
 from integrations.lark import state as lark_state
@@ -30,7 +31,7 @@ def app_configured() -> Optional[str]:
     """Whether the shared app has been initialized (the admin's one-click config init --new completed). Returns the app_id or None."""
     from integrations.lark.storage import lark_app_home_dir
 
-    cfg = lark_app_home_dir() / lark_state.APP_CFG_SUB
+    cfg = lark_app_home_dir() / APP_CFG_SUB
     try:
         data = json.loads(cfg.read_text(encoding="utf-8"))
         apps = data.get("apps") or []
@@ -56,17 +57,17 @@ def seed_user_from_shared_app(user_id: str) -> bool:
 
     app_home = lark_app_home_dir()
     user_home = lark_home_dir(user_id)
-    user_cfg = user_home / lark_state.APP_CFG_SUB
+    user_cfg = user_home / APP_CFG_SUB
     if user_cfg.exists():
         return True  # base already present
-    src_cfg = app_home / lark_state.APP_CFG_SUB
+    src_cfg = app_home / APP_CFG_SUB
     if not src_cfg.exists():
         return False
     try:
         user_cfg.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_cfg, user_cfg)
-        src_store = app_home / lark_state.APP_STORE_SUB
-        dst_store = user_home / lark_state.APP_STORE_SUB
+        src_store = app_home / APP_STORE_SUB
+        dst_store = user_home / APP_STORE_SUB
         dst_store.mkdir(parents=True, exist_ok=True)
         for name in os.listdir(src_store):
             if name == "master.key" or name.startswith("appsecret_"):
@@ -106,7 +107,7 @@ async def ensure_app_config(user_id: str) -> Optional[str]:
             logger.warning("[lark] config init failed user=%s rc=%s err=%s", user_id, rc, (err or "")[:200])
             return f"飞书应用配置初始化失败：{(err or '').strip()[:160] or '未知错误'}"
         return None
-    return lark_state.NO_APP_ERROR
+    return NO_APP_ERROR
 
 
 def app_env() -> Dict[str, str]:
@@ -132,7 +133,7 @@ async def app_init_flow() -> None:
     the app base lands in the shared HOME. Manages its own exceptions."""
     try:
         proc = await asyncio.create_subprocess_exec(
-            lark_state.LARK_BIN, "config", "init", "--new", "--lang", "zh",
+            LARK_BIN, "config", "init", "--new", "--lang", "zh",
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,

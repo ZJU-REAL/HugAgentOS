@@ -17,7 +17,7 @@ import {markRunCancelledByUser} from './src/hooks/chatStream';
 import {createStreamFollowing} from './src/hooks/streamFollowing';
 import './src/styles/variables.css';
 const scenario=${JSON.stringify(scenario)};
-const inline=scenario==='inline-phase';
+const phased=scenario==='thinking-phase';
 const ac=new AbortController();
 window.cancel=()=>{markRunCancelledByUser('run-1');ac.abort();};
 const enc=new TextEncoder();
@@ -57,7 +57,7 @@ window.fetch=async input=>{
       'plan_update::':{type:'plan_update',title:'核对企业',steps:[{title:'下一批',status:'in_progress'}]}
     }:{},
 
-      blocks:inline?[{kind:'text',content:'</think>前 11 个批次完成。继续核对。'},{kind:'tool',index:0},{kind:'phase'}]:[{kind:'protocol',structured:true},...(scenario==='no-reasoning'?[]:[{kind:'thinking',content:'准备下一批',structured:true}]),
+      blocks:[...(scenario==='no-reasoning'?[]:[{kind:'thinking',content:'准备下一批'}]),
               {kind:scenario==='replacement'?'answer':'text',content:'前 11 个批次完成。继续核对。'},{kind:'tool',index:0}],
       tools:[{id:'child',name:'call_subagent',status:'running',timestamp:1000,input:{}}]
     }})));
@@ -70,8 +70,8 @@ window.fetch=async input=>{
 const following=createStreamFollowing({generateSummary:async()=>{},syncManualTitleToBackend:()=>{}});
 const response=new Response(new ReadableStream({start(c){
  c.enqueue(enc.encode(frame({type:'run_started',run_id:'run-1',message_id:'answer',started_at:1000,event_offset:1})
- +frame({type:'thinking',structured_reasoning:!inline,delta:scenario==='no-reasoning'?'':'准备下一批',event_offset:2})
- +frame({type:'content',delta:(inline?'</think>':'')+'前 11 个批次完成。',event_offset:3})
+ +frame({type:'thinking',delta:scenario==='no-reasoning'?'':'准备下一批',event_offset:2})
+ +frame({type:'content',delta:'前 11 个批次完成。',event_offset:3})
  +frame({type:'tool_call',tool_id:'child',tool_name:'call_subagent',started_at:1000,event_offset:3})));
  c.close();
 }}),{headers:{'Content-Type':'text/event-stream'}});
@@ -80,8 +80,9 @@ following.processRegenerateStream(response,'c',{enableThinking:true,signal:ac.si
 window.snapshot=()=>({questions:useUIStore.getState().pendingUserQuestions.c,plan:useChatStore.getState().planProgress.c,messages:useChatStore.getState().store.chats.c.messages,completed:window.completed,follows:window.followCount,offsets:window.offsets,failure:window.failure,aborted:window.aborted,settled:window.settled});
 window.finish=()=>{
  window.live=false;
- finalController.enqueue(enc.encode((inline?frame({type:'content',delta:'内部推理</think>下一批完成。',event_offset:5}):'')+frame({type:'tool_result',tool_id:'child',tool_name:'call_subagent',result:'完成',status:'success',event_offset:5})
- +frame({type:'meta',message_id:'answer',duration_ms:60000,event_offset:6})+'data: [DONE]\\n\\n'));
+ finalController.enqueue(enc.encode(frame({type:'tool_result',tool_id:'child',tool_name:'call_subagent',result:'完成',status:'success',event_offset:5})
+ +(phased?frame({type:'thinking',delta:'内部推理',event_offset:6})+frame({type:'content',delta:'下一批完成。',event_offset:7}):'')
+ +frame({type:'meta',message_id:'answer',duration_ms:60000,event_offset:8})+'data: [DONE]\\n\\n'));
  finalController.close();
 };
 window.ready=true;
@@ -110,7 +111,7 @@ try{
  assert.equal(answer[0].messageId,'answer');
  assert.equal(answer[0].content,'前 11 个批次完成。继续核对。');
  assert.equal(answer[0].isStreaming,true);
- if(scenario==='no-reasoning')assert.equal(answer[0].thinking,undefined,'empty protocol marker must keep answer text out of thinking');
+ if(scenario==='no-reasoning')assert.equal(answer[0].thinking,undefined,'an empty thinking delta must keep answer text out of thinking');
  assert.equal(answer[0].durationMs,undefined);
  assert.equal(answer[0].toolCalls[0].status,'running');
  assert.equal(await page.locator('.jx-msg').count(),2);
@@ -142,9 +143,13 @@ try{
  assert.equal(done.messages.filter(m=>m.role==='assistant').length,1);
  assert.equal(!!done.messages.at(-1).isStreaming,false);
  assert.equal(done.settled,true,'task terminal must permit completion follow-ups');
- if(scenario==='inline-phase'){
-  assert.equal(done.messages.at(-1).content,'前 11 个批次完成。继续核对。下一批完成。');
-  assert.ok(done.messages.at(-1).thinking.some(t=>t.content.includes('内部推理')));
+ if(scenario==='thinking-phase'){
+  // Resumed snapshot + live tail: thinking and answer keep their own blocks, interleaved in arrival order.
+  const last=done.messages.at(-1);
+  assert.equal(last.content,'前 11 个批次完成。继续核对。下一批完成。');
+  assert.deepEqual(last.thinking.map(t=>t.content),['准备下一批','内部推理']);
+  assert.deepEqual(last.segments.map(s=>s.type==='tool'?'tool':s.type+':'+s.content),
+   ['thinking:准备下一批','text:前 11 个批次完成。继续核对。','tool','thinking:内部推理','text:下一批完成。']);
  }
  if(scenario!=='gap')assert.equal(done.messages.at(-1).durationMs,60000);
  assert.equal(done.messages.at(-1).toolCalls[0].status,'success');

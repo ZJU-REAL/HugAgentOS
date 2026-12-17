@@ -44,7 +44,7 @@ def test_history_pull_is_incremental_and_dedupes(db_session, monkeypatch):
 
 def test_history_pull_respects_budget_and_truncation(db_session, monkeypatch):
     """总字数预算与单条截断都要生效——活跃群不能把提示词撑爆。"""
-    from integrations.channels.inbound_state import HISTORY_MAX_TOTAL_CHARS as _HISTORY_MAX_TOTAL_CHARS, OBSERVE_TEXT_MAX as _OBSERVE_TEXT_MAX
+    from integrations.channels.constants import HISTORY_MAX_TOTAL_CHARS as _HISTORY_MAX_TOTAL_CHARS, OBSERVE_TEXT_MAX as _OBSERVE_TEXT_MAX
     from integrations.channels.inbound_sessions import find_or_create_session as _find_or_create_session
     from integrations.channels.inbound_history import pull_history as _pull_history
 
@@ -91,7 +91,7 @@ def test_history_pull_records_attachment_handles(db_session, monkeypatch):
 
 def test_history_pull_degrades_and_stops_retrying(db_session, monkeypatch):
     """拉取失败绝不能影响回复；连续失败到上限后不再重试，避免每条消息都白等一次超时。"""
-    from integrations.channels.inbound_state import HISTORY_MAX_FAILURES as _HISTORY_MAX_FAILURES
+    from integrations.channels.constants import HISTORY_MAX_FAILURES as _HISTORY_MAX_FAILURES
     from integrations.channels.inbound_sessions import find_or_create_session as _find_or_create_session
     from integrations.channels.inbound_history import pull_history as _pull_history
 
@@ -264,7 +264,7 @@ def test_history_coldstart_takes_newest_end(db_session, monkeypatch):
     把一周前的闲聊塞进来、而最近几天反而看不到。截断也必须砍旧的那头。"""
     import time as _t
 
-    from integrations.channels.inbound_state import HISTORY_COLDSTART_WINDOW_H as _HISTORY_COLDSTART_WINDOW_H
+    from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H as _HISTORY_COLDSTART_WINDOW_H
     from integrations.channels.inbound_sessions import find_or_create_session as _find_or_create_session
     from integrations.channels.inbound_history import pull_history as _pull_history
 

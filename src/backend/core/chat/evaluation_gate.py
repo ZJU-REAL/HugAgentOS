@@ -32,24 +32,12 @@ from core.chat import evaluation
 from core.db.models import ChatMessage, ChatRun, MessageFeedback
 from core.infra.model_output import parse_strict_json
 from core.infra.time import as_utc, utc_now
-from core.llm.runtime.one_shot import (  # noqa: F401 — the gate's causes and outcome are the shared ones
-    CAUSE_MODEL_ERROR,
-    CAUSE_TIMEOUT,
-    CAUSE_TOOL_CALL,
-    ModelOutcome,
-)
-
-STORAGE_KEY = "evaluation_gate"
-#: 完成本轮时写在消息上的「判定中」标记：只有带它的回答才会出现在 ``gating`` 里。
-PENDING_KEY = "evaluation_gate_pending"
-PROMPT_KIND = "evaluation_gate"
-ROLE_KEY = "evaluation_gate"
-USAGE_SOURCE = "evaluation_gate"
+from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_PARSE_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
+from core.llm.runtime.one_shot import ModelOutcome  # noqa: F401 — the gate's outcome is the shared one
+from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY, VERDICT_LABELS
 
 SOURCE_MODEL = "model"
 SOURCE_FALLBACK = "fallback"
-
-CAUSE_PARSE_ERROR = "parse_error"
 
 REASON_MAX = 20
 #: 判定结果在交付后这么久之内还可能落库（超时之外再留的余量，覆盖写库与调度延迟）。
@@ -166,7 +154,7 @@ def _clip(text: str, limit: int) -> str:
 
 def _note(verdict: Optional[str], gate: Optional[Dict[str, Any]]) -> str:
     if verdict:
-        return f"用户已评价：{evaluation.VERDICT_LABELS.get(verdict, verdict)}"
+        return f"用户已评价：{VERDICT_LABELS.get(verdict, verdict)}"
     if gate is not None and gate.get("source") == SOURCE_MODEL:
         return "已判定：需要评价" if gate["need_evaluation"] else "已判定：无需评价"
     return ""
@@ -185,7 +173,7 @@ def load_transcript(db: Session, chat_id: str, message_id: str) -> List[Transcri
     head = func.substr(ChatMessage.content, 1, _TARGET_CHARS + 1)
     rows = (
         db.query(ChatMessage.message_id, ChatMessage.role, head,
-                 ChatMessage.extra_data[STORAGE_KEY])
+                 ChatMessage.extra_data[EVALUATION_GATE_STORAGE_KEY])
         .filter(
             ChatMessage.chat_id == chat_id,
             ChatMessage.role.in_(("user", "assistant")),
@@ -317,8 +305,8 @@ def _gates(db: Session, message_ids: Iterable[str]) -> Dict[str, GateState]:
     return {
         mid: gate_state(gate, pending)
         for mid, gate, pending in db.query(
-            ChatMessage.message_id, ChatMessage.extra_data[STORAGE_KEY],
-            ChatMessage.extra_data[PENDING_KEY],
+            ChatMessage.message_id, ChatMessage.extra_data[EVALUATION_GATE_STORAGE_KEY],
+            ChatMessage.extra_data[EVALUATION_GATE_PENDING_KEY],
         ).filter(ChatMessage.message_id.in_(ids))
     }
 

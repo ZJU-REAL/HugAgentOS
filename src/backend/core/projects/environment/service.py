@@ -5,7 +5,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from uuid import uuid4
 
-from core.projects.environment.config import FIELDS, ProjectEnvironment
+from core.projects.environment.config import ProjectEnvironment
+from core.projects.constants import ENVIRONMENT_FIELDS
 from fastapi import HTTPException
 
 
@@ -21,14 +22,14 @@ class ProjectEnvironmentService:
     @staticmethod
     def _validate_bindings(config, graph):
         if config["mode"] == "custom":
-            for field in FIELDS:
+            for field in ENVIRONMENT_FIELDS:
                 if set(config[field]) - set(graph[field]):
                     raise HTTPException(422, "所选资源不可用或未获授权，请刷新资源列表")
         return config
 
     def validate(self, user_id, data):
         config = ProjectEnvironment.model_validate(data).model_dump()
-        if config["mode"] == "custom" and any(config[field] for field in FIELDS):
+        if config["mode"] == "custom" and any(config[field] for field in ENVIRONMENT_FIELDS):
             from core.projects.environment_resources import environment_resources
 
             self._validate_bindings(config, environment_resources(self.db, user_id))

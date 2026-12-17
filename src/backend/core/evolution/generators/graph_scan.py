@@ -28,14 +28,14 @@ logger = logging.getLogger(__name__)
 
 OP_REINFORCE = "reinforce_relation"
 OP_MERGE_ALIAS = "merge_alias"
-OP_REWEIGHT = "reweight_relation"
-OP_SUPERSEDE = "supersede_relation"
+OP_REWEIGHT_RELATION = "reweight_relation"
+OP_SUPERSEDE_RELATION = "supersede_relation"
 OP_DEACTIVATE = "deactivate_relation"
 OP_FLAG_CONTRADICTION = "flag_contradiction"
 OP_SUGGEST_MISSING = "suggest_missing_relation"
 
 # 只有这两类可以自动执行；其余全部生成人工候选。
-AUTO_OPS = frozenset({OP_REINFORCE, OP_REWEIGHT})
+AUTO_OPS = frozenset({OP_REINFORCE, OP_REWEIGHT_RELATION})
 
 # 谓词的「功能型」子集：同一主体在这些谓词上通常只有一个真值，
 # 出现两个 target 即为冲突信号（而不是多值事实）。
@@ -142,7 +142,7 @@ def scan_graph_relations(
             if weight > WEIGHT_FLOOR:
                 ops.append(
                     GraphOp(
-                        operation=OP_REWEIGHT,
+                        operation=OP_REWEIGHT_RELATION,
                         relation_id=relation_id,
                         reason=f"超过 {STALE_DAYS} 天未再观察到，降权而非删除",
                         payload={"weight": max(WEIGHT_FLOOR, weight * DECAY_FACTOR)},
@@ -192,7 +192,7 @@ def scan_graph_relations(
             # 新关系明显接管：建议替代（人工）。旧边保留、可回滚。
             ops.append(
                 GraphOp(
-                    operation=OP_SUPERSEDE,
+                    operation=OP_SUPERSEDE_RELATION,
                     relation_id=str(oldest.get("relation_id") or ""),
                     reason=(
                         f"「{source} {predicate}」的目标疑似由"

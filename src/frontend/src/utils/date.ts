@@ -1,12 +1,10 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
+import { APP_TIMEZONE } from '../constants/units';
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
-
-// Backend timestamps are UTC; all application displays use this timezone.
-export const APP_TIMEZONE = 'Asia/Shanghai';
 
 /** Parse server instants; legacy ISO datetimes without an offset mean UTC. */
 export function parseServerTime(value?: string | number | Date | null): number {

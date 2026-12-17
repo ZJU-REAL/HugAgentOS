@@ -5,9 +5,9 @@ import { useAgentMention, type MentionAction } from './useAgentMention';
 import type { SlashEntry } from './composerTypes';
 import { useSkillSlash } from './useComposerSlash';
 import { t } from '../../i18n';
-import { PROJECT_INIT_COMMAND_ID, PROJECT_INIT_COMMAND_MESSAGE } from '../../utils/projectCommands';
 import type { ComposerState } from './useComposerState';
 import type { ComposerOptions } from './composerTypes';
+import { PROJECT_INIT_COMMAND_ID, PROJECT_INIT_COMMAND_MESSAGE } from '../../constants/chat';
 
 export function useComposerSuggestions(state: ComposerState, {
   disableMention,

@@ -257,44 +257,6 @@ class ToolLine implements Component {
   }
 }
 
-// ── Inline <think> splitting ────────────────────────────────────────────────
-
-/** Splits `<think>…</think>` out of streamed content; holds back a possibly split tag. */
-export class ThinkSplitter {
-  private inThink = false;
-  private carry = '';
-  feed(delta: string): { kind: 'text' | 'thinking'; text: string }[] {
-    let buf = this.carry + delta;
-    this.carry = '';
-    const out: { kind: 'text' | 'thinking'; text: string }[] = [];
-    while (buf) {
-      const tag = this.inThink ? '</think>' : '<think>';
-      const at = buf.indexOf(tag);
-      if (at >= 0) {
-        if (at > 0) out.push({ kind: this.inThink ? 'thinking' : 'text', text: buf.slice(0, at) });
-        buf = buf.slice(at + tag.length);
-        this.inThink = !this.inThink;
-        continue;
-      }
-      // Hold back a trailing prefix of the tag ("<thi") until the next delta decides it.
-      let hold = 0;
-      for (let n = Math.min(tag.length - 1, buf.length); n > 0; n--) {
-        if (tag.startsWith(buf.slice(-n))) { hold = n; break; }
-      }
-      const emit = buf.slice(0, buf.length - hold);
-      if (emit) out.push({ kind: this.inThink ? 'thinking' : 'text', text: emit });
-      this.carry = buf.slice(buf.length - hold);
-      buf = '';
-    }
-    return out;
-  }
-  flush(): { kind: 'text' | 'thinking'; text: string }[] {
-    const rest = this.carry;
-    this.carry = '';
-    return rest ? [{ kind: this.inThink ? 'thinking' : 'text', text: rest }] : [];
-  }
-}
-
 // ── Assistant turn ──────────────────────────────────────────────────────────
 
 type Segment = TextBlock | ThinkingBlock | ToolLine | Notice;
@@ -303,7 +265,6 @@ type Segment = TextBlock | ThinkingBlock | ToolLine | Notice;
 class AssistantTurn implements Component {
   segments: Segment[] = [];
   private compactions = new Map<string, Notice>();
-  private splitter = new ThinkSplitter();
   /** `tools` is shared by every turn of one run: a call may finish after a steer split the reply. */
   constructor(private view: ViewState, private tools = new Map<string, ToolLine>()) {}
 
@@ -320,13 +281,6 @@ class AssistantTurn implements Component {
   }
 
   appendText(delta: string): void {
-    for (const part of this.splitter.feed(delta)) {
-      if (part.kind === 'thinking') this.appendThinking(part.text);
-      else this.appendPlain(part.text);
-    }
-  }
-
-  private appendPlain(delta: string): void {
     if (!delta) return;
     const last = this.last();
     if (last instanceof TextBlock) return last.append(delta);
@@ -395,10 +349,6 @@ class AssistantTurn implements Component {
    * `interrupted` settle them too.
    */
   finish(mode: 'boundary' | 'end' | 'interrupted' = 'end'): void {
-    for (const part of this.splitter.flush()) {
-      if (part.kind === 'thinking') this.appendThinking(part.text);
-      else this.appendPlain(part.text);
-    }
     for (const seg of this.segments) {
       if (seg instanceof ThinkingBlock) seg.end();
       if (mode !== 'boundary' && seg instanceof ToolLine && seg.status === 'running') seg.finish(mode === 'interrupted' ? 'interrupted' : 'success');
@@ -675,8 +625,7 @@ export class Transcript {
         if (line.durationMs === undefined || line.durationMs < 5) line.durationMs = undefined;
       };
       const appendText = (text: string) => {
-        const clean = text.replace(/<think>[\s\S]*?<\/think>/g, '');
-        if (clean.trim()) turn.appendText(clean);
+        if (text.trim()) turn.appendText(text);
       };
       // metadata.segments keeps text and tool calls in the order they streamed;
       // without it, fall back to all tools first, then the whole answer.

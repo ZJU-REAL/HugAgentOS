@@ -3,16 +3,9 @@
 from __future__ import annotations
 
 from core.infra.logging import get_logger
+from orchestration.loops.constants import LOOP_STATUS_ZH
 
 logger = get_logger(__name__)
-
-_LOOP_STATUS_ZH = {
-    "completed": "✅ 已达成",
-    "budget_exhausted": "⏳ 预算耗尽",
-    "cancelled": "⛔ 已取消",
-    "awaiting_human": "🙋 等待人工",
-    "failed": "❌ 失败",
-}
 
 
 def _loop_transcript_md(objective: str, result) -> str:
@@ -33,7 +26,7 @@ def _loop_transcript_md(objective: str, result) -> str:
             f"| {r.get('seq')} | {r.get('requirement_id', '')} | {r.get('verdict')} | "
             f"{r.get('tool_calls', 0)} | {reason} |"
         )
-    status_zh = _LOOP_STATUS_ZH.get(result.status, result.status)
+    status_zh = LOOP_STATUS_ZH.get(result.status, result.status)
     # final_score is now the requirement pass ratio (0~1) — no script-based numeric score.
     final = "—" if result.final_score is None else f"{result.final_score:.0%}"
     lines += [

@@ -7,9 +7,9 @@ import time
 from collections import deque
 
 from core.infra.redis import get_redis, redis_configured
+from core.sandbox.constants import COMMAND_EVENTS_MAX
 
 TTL_SECONDS = 3600
-MAX_EVENTS = 512
 
 
 def topic(user_id, chat_id):
@@ -29,7 +29,7 @@ class MemoryCommandEvents:
         for stale, (expires, _) in list(self.logs.items()):
             if expires <= now:
                 self.logs.pop(stale)
-        return self.logs.get(key, (0, deque(maxlen=MAX_EVENTS)))[1]
+        return self.logs.get(key, (0, deque(maxlen=COMMAND_EVENTS_MAX)))[1]
 
     async def tail(self, user_id, chat_id):
         with self.lock:
@@ -68,7 +68,7 @@ class MemoryCommandEvents:
             batch = [item for item in log if item[0] > cursor]
             if batch:
                 # Any trimming is repaired from the authoritative DB snapshot.
-                return batch[-1][0], [run for _, run in batch], len(log) == MAX_EVENTS
+                return batch[-1][0], [run for _, run in batch], len(log) == COMMAND_EVENTS_MAX
             self.waiters.setdefault(key, set()).add(entry)
         try:
             await asyncio.wait_for(future, timeout)
@@ -87,7 +87,7 @@ class MemoryCommandEvents:
             return (
                 batch[-1][0] if batch else cursor,
                 [run for _, run in batch],
-                len(log) == MAX_EVENTS,
+                len(log) == COMMAND_EVENTS_MAX,
             )
 
 
@@ -104,21 +104,21 @@ class RedisCommandEvents:
     async def publish(self, user_id, chat_id, run_id):
         key = topic(user_id, chat_id)
         async with get_redis().pipeline(transaction=True) as pipe:
-            pipe.xadd(key, {"run_id": run_id}, maxlen=MAX_EVENTS, approximate=False)
+            pipe.xadd(key, {"run_id": run_id}, maxlen=COMMAND_EVENTS_MAX, approximate=False)
             pipe.expire(key, TTL_SECONDS)
             await pipe.execute()
 
     async def wait(self, user_id, chat_id, cursor, timeout=15):
         key = topic(user_id, chat_id)
         rows = await get_redis(blocking=True).xread(
-            {key: cursor}, count=MAX_EVENTS, block=max(1, int(timeout * 1000))
+            {key: cursor}, count=COMMAND_EVENTS_MAX, block=max(1, int(timeout * 1000))
         )
         if not rows:
             return cursor, [], False
         batch = rows[0][1]
         # A saturated stream can have evicted the captured prefix.
         size = await get_redis().xlen(key)
-        return batch[-1][0], [fields["run_id"] for _, fields in batch], size >= MAX_EVENTS
+        return batch[-1][0], [fields["run_id"] for _, fields in batch], size >= COMMAND_EVENTS_MAX
 
 
 _memory = MemoryCommandEvents()

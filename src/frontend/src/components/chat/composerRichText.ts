@@ -4,7 +4,7 @@ import { closeHistory } from '@tiptap/pm/history';
 import { DOMSerializer } from '@tiptap/pm/model';
 import { composerExtensions } from './composerExtensions';
 import { insertClipboardContent } from './composerClipboard';
-import { CHAT_REFERENCE_MIME } from '../../utils/constants';
+import { CHAT_REFERENCE_MIME } from '../../constants/chat';
 
 const editors = new WeakMap<HTMLElement, Editor>();
 export function richEditor(element: HTMLElement): Editor | undefined { return editors.get(element); }

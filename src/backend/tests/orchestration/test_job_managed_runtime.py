@@ -18,6 +18,7 @@ import pytest
 from core.jobs.store import JobService
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import memory_engine, share_factory
+from core.jobs import constants as job_constants
 
 
 class Sandbox:
@@ -142,7 +143,7 @@ async def test_start_failure_is_reported_and_process_exit_confirmed(sandbox):
 @pytest.mark.asyncio
 async def test_missing_handshake_stops_exact_command(sandbox, monkeypatch):
     sandbox.handshake = False
-    monkeypatch.setattr(jobs_supervisor, "STARTUP_SECONDS", 0.01)
+    monkeypatch.setattr(job_constants, "STARTUP_SECONDS", 0.01)
     with pytest.raises(RuntimeError, match="启动超时"):
         await start()
     row = state.snapshot(next(iter(sandbox.commands)))

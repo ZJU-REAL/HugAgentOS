@@ -5,18 +5,21 @@ from typing import Any, Dict, List, Optional
 from features.marketplace.models import AgentMarketSubmission
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import edition as ml
-from features.marketplace.agent_categories import AGENT_MARKETPLACE_CATEGORIES
+from features.marketplace import constants
+from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 from sqlalchemy.orm import Session
 import logging
+from core.capabilities.constants import KIND_AGENT
 logger = logging.getLogger(__name__)
 from features.marketplace import agent_metadata
-from features.marketplace import agents_state
+
+AGENT_JSON = "agent.json"
 
 def read_bundle(slug: str) -> Optional[Dict[str, Any]]:
     """Read and validate a single preset sub-agent's ``agent.json`` (fault-tolerant; returns None if broken)."""
     if not slug or "/" in slug or ".." in slug:
         return None
-    path = agents_state.AGENT_MARKET_DIR / slug / agents_state.AGENT_JSON
+    path = constants.AGENT_MARKET_DIR / slug / AGENT_JSON
     if not path.is_file():
         return None
     try:
@@ -55,8 +58,8 @@ def list_marketplace_agents(
 ) -> List[Dict[str, Any]]:
     """List all marketplace sub-agents: presets (featured first) + community listings, layered with the enable/disable switch and visibility-scope filtering."""
     items: List[Dict[str, Any]] = []
-    if agents_state.AGENT_MARKET_DIR.is_dir():
-        for child in sorted(agents_state.AGENT_MARKET_DIR.iterdir()):
+    if constants.AGENT_MARKET_DIR.is_dir():
+        for child in sorted(constants.AGENT_MARKET_DIR.iterdir()):
             if not child.is_dir():
                 continue
             b = read_bundle(child.name)
@@ -66,7 +69,7 @@ def list_marketplace_agents(
     items.extend(agent_metadata.submission_public_meta(s) for s in approved_submissions(db))
     items = ml.annotate_and_filter(
         db,
-        ml.KIND_AGENT,
+        KIND_AGENT,
         items,
         id_key="slug",
         include_disabled=include_disabled,

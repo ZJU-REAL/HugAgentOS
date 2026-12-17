@@ -17,7 +17,6 @@ from tests.features.knowledge.kb_multimodal_assets_support import (
     file_parser,
     json,
     kb_assets,
-    kb_assets_state,
     parser_extract,
     parser_types,
     vector_embedding,
@@ -126,7 +125,7 @@ def test_with_assets_false_keeps_legacy_path(monkeypatch):
 
 def test_asset_lands_on_the_chunk_that_contains_it(fake_storage, monkeypatch):
     """挂错父块的后果是检索命中后回溯到别处的正文——比丢图严重得多。"""
-    monkeypatch.setattr(kb_assets_state, 'MIN_ASSET_BYTES', 0)
+    monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
     parents = [
         _parent("p_first", "第一段没有图。"),
         _parent("p_second", "第二段：![](images/x.jpg) 见上图。"),
@@ -147,7 +146,7 @@ def test_asset_lands_on_the_chunk_that_contains_it(fake_storage, monkeypatch):
 
 def test_placeholder_rewritten_in_both_parent_and_child(fake_storage, monkeypatch):
     """入库正文与被向量化的子块文本必须是同一份；只改父块会让两者分叉。"""
-    monkeypatch.setattr(kb_assets_state, 'MIN_ASSET_BYTES', 0)
+    monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
     parents = [_parent("p1", "见 ![](images/x.jpg) 图。")]
     assets = [
         parser_types.RawAsset(data=b"x" * 100, placeholder="images/x.jpg", mime_type="image/jpeg")
@@ -180,7 +179,7 @@ def test_tiny_assets_are_dropped(fake_storage):
 
 
 def test_storage_failure_skips_one_asset_not_the_document(monkeypatch):
-    monkeypatch.setattr(kb_assets_state, 'MIN_ASSET_BYTES', 0)
+    monkeypatch.setattr(kb_assets, 'MIN_ASSET_BYTES', 0)
 
     class _BrokenStorage(_FakeStorage):
         def upload_bytes(self, content, storage_key):
@@ -247,7 +246,7 @@ def test_ocr_identical_to_caption_is_not_duplicated(fake_storage, monkeypatch):
 def test_text_content_is_capped(fake_storage, monkeypatch):
     """满是文字的扫描件能吐出几万字，直接入库会把行和向量文本一起撑爆。"""
     fake_storage.objects["k1"] = b"x" * 100
-    monkeypatch.setattr(kb_assets_state, 'MAX_TEXT_CONTENT_CHARS', 50)
+    monkeypatch.setattr(asset_captions, 'MAX_TEXT_CONTENT_CHARS', 50)
     _install_bridge(monkeypatch, [_vision_result(_evidence(ocr="字" * 500))])
     rows = [_asset_row()]
 
@@ -290,7 +289,7 @@ def test_kb_never_saturates_the_shared_vision_lane(fake_storage, monkeypatch):
         fake_storage.objects[f"k{i}"] = b"x" * 100
     calls: list = []
     _install_bridge(monkeypatch, [], calls=calls)
-    monkeypatch.setattr(kb_assets_state, 'CAPTION_BATCH', 2)
+    monkeypatch.setattr(asset_captions, 'CAPTION_BATCH', 2)
     rows = [_asset_row(asset_id=f"a{i}", storage_key=f"k{i}") for i in range(7)]
 
     asset_captions.generate_captions(_FakeSession(), rows)
@@ -304,7 +303,7 @@ def test_unreadable_asset_is_skipped_without_calling_vision(fake_storage, monkey
     fake_storage.objects["k2"] = b"x" * 100
     calls: list = []
     _install_bridge(monkeypatch, [_vision_result()], calls=calls)
-    monkeypatch.setattr(kb_assets_state, 'CAPTION_BATCH', 5)
+    monkeypatch.setattr(asset_captions, 'CAPTION_BATCH', 5)
     rows = [_asset_row(asset_id="a1", storage_key="missing"), _asset_row(asset_id="a2", storage_key="k2")]
 
     done = asset_captions.generate_captions(_FakeSession(), rows)
@@ -319,7 +318,7 @@ def test_per_document_cap_marks_the_rest_explicitly(fake_storage, monkeypatch):
     for i in range(4):
         fake_storage.objects[f"k{i}"] = b"x" * 100
     _install_bridge(monkeypatch, [])
-    monkeypatch.setattr(kb_assets_state, 'MAX_CAPTIONS_PER_DOC', 2)
+    monkeypatch.setattr(asset_captions, 'MAX_CAPTIONS_PER_DOC', 2)
     rows = [_asset_row(asset_id=f"a{i}", storage_key=f"k{i}") for i in range(4)]
 
     asset_captions.generate_captions(_FakeSession(), rows)

@@ -12,7 +12,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from core.db.models import ModelProvider, ModelRoleAssignment
-from core.models.repository import ROLE_DEFINITIONS, list_role_assignments, provider_is_referenced
+from core.models.repository import list_role_assignments, provider_is_referenced
+from core.models.constants import ROLE_DEFINITIONS
 
 
 @pytest.fixture

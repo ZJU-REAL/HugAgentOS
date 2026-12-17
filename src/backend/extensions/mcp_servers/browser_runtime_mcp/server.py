@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from extensions.mcp_servers._backend import backend_url, internal_token
+from extensions.mcp_servers.constants import HDR_CHAT, HDR_CONV, HDR_USER
 from extensions.mcp_servers._ports import PORTS
 from extensions.mcp_servers._serve import run
 
@@ -18,8 +19,8 @@ async def call(ctx, action, resource_id=None, params=None, checkpoint_id=None):
     claims = verify(headers, "browser_runtime")
     plugin_id = claims.get("plugin", "")
     slug = plugin_id.split(":", 2)[2] if plugin_id else "browser-automation"
-    user_id = headers.get("x-current-user-id", "")
-    chat_id = headers.get("x-chat-id") or headers.get("x-conversation-id", "")
+    user_id = headers.get(HDR_USER, "")
+    chat_id = headers.get(HDR_CHAT) or headers.get(HDR_CONV, "")
     if not user_id or not chat_id:
         raise ValueError("conversation_identity_required")
     async with httpx.AsyncClient(timeout=120, trust_env=False) as client:

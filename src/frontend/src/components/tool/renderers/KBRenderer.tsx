@@ -1,10 +1,11 @@
 import React from 'react';
 import { authFetch } from '../../../api';
-import { PREVIEW_LEN, citeTag, preview } from './utils';
+import { citeTag, preview } from './utils';
 import { t } from '../../../i18n';
 import { KBAssetThumbs } from '../../kb/KBAssetThumbs';
 import { extractAssetRefs, type KBAssetRef } from '../../kb/kbAssets';
 import { API_BASE } from '../../../utils/apiBase';
+import { PREVIEW_LEN } from '../../../constants/tools';
 
 
 type SetDetailModal = (modal: { title: string; body: React.ReactNode } | null) => void;

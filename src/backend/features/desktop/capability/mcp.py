@@ -22,7 +22,7 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
     MCP streamable-http 协议调用；stdio / sse 传输的（本就极少）不进桌面清单。
     凭据（URL 内嵌密钥、headers、OAuth）一律留在云端连接层，manifest 不携带任何密钥。
     """
-    from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS as _DEFAULT_MCP_ICONS
+    from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS
     from features.desktop.capability import manifest_cache
 
     built_at = time.monotonic()
@@ -65,7 +65,7 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
                 "enabled": sid in enabled,
                 # 图标随条目走：本机没有云端那张内置图标表，也读不到库里的自定义图标，
                 # 不带下去就是网页端有图、桌面端一片空白。
-                "icon": (row.icon if row else "") or _DEFAULT_MCP_ICONS.get(sid, ""),
+                "icon": (row.icon if row else "") or DEFAULT_MCP_ICONS.get(sid, ""),
             }
         )
     from extensions.mcp_servers.registry import gateway_manifests, gateway_server
@@ -190,10 +190,11 @@ async def invoke_gateway_tool(
     upstream_headers["accept-encoding"] = "identity"
     # The authenticated cloud gateway is a new invocation hop. Never forward
     # a device-issued proof to an internal MCP that trusts the cloud key.
-    from core.llm.mcp.invocation import HEADER, PLUGIN_HEADER, for_url
+    from core.llm.mcp.invocation import for_url
+    from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
 
-    upstream_headers.pop(HEADER.lower(), None)
-    upstream_headers.pop(PLUGIN_HEADER.lower(), None)
+    upstream_headers.pop(MCP_INVOCATION_HEADER.lower(), None)
+    upstream_headers.pop(MCP_PLUGIN_HEADER.lower(), None)
     upstream_headers.update(for_url(
         target.get("url"), str(resolved["user_id"]), upstream_headers.get("x-chat-id", "")
     ))

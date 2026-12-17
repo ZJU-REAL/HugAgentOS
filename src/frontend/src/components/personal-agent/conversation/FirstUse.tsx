@@ -3,7 +3,7 @@ import { Button } from 'antd';
 import { CalendarClock, Laptop, Mail } from 'lucide-react';
 import { BrandLogo } from '../../ui';
 import { personalApi, type ChannelType } from '../api';
-import { CHANNELS } from '../channels/channelMeta';
+import { CHANNELS } from '../../../constants/channels';
 import { t } from '../../../i18n';
 
 const OFFERED: ChannelType[] = ['lark', 'dingtalk', 'wecom'];

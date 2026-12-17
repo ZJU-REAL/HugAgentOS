@@ -10,10 +10,10 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.db.engine import SessionLocal
 from features.desktop.capability import manifest_cache
 from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
+from core.capabilities.constants import SKILL_MD_NAME, ZIP_SKIP_DIR_PARTS
 
 # ── 技能清单 / 技能包（云端为真源，本机只缓存文件快照） ───────────────────
 
-_SKILL_SKIP_PARTS = {"__pycache__", ".git", ".svn", ".hg", "__MACOSX"}
 
 # skill_id -> (input fingerprint, content_hash). Rebuilding a manifest used to
 # read and hash every visible skill; the hash is reused while its inputs are
@@ -47,9 +47,9 @@ def _skill_snapshot(
         files = {
             rel: body
             for rel, body in pack_directory(skill_dir).items()
-            if not _SKILL_SKIP_PARTS.intersection(rel.split("/")) and not rel.endswith(".pyc")
+            if not ZIP_SKIP_DIR_PARTS.intersection(rel.split("/")) and not rel.endswith(".pyc")
         }
-        return files.pop("SKILL.md", ""), files, skill_dir
+        return files.pop(SKILL_MD_NAME, ""), files, skill_dir
     content = loader._backend.read_skill_file(skill_id) if info.is_database else info.content
     return str(content or ""), dict(loader.get_extra_files(skill_id) or {}), None
 

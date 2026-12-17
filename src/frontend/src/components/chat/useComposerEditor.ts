@@ -16,12 +16,12 @@ import { createRichEditor, disposeRichEditor, richEditor } from './composerRichT
 import '../../styles/composer-rich.css';
 import { t } from '../../i18n';
 import {
-  moveCaretToEnd, removeChipsOfType,
-  insertChipAtCursor, removeQueryAtCursor, CHAT_CHIP_ICON,
+  moveCaretToEnd, removeChipsOfType, insertChipAtCursor, removeQueryAtCursor,
 } from './composerEditorDom';
 import type { ComposerState } from './useComposerState';
 import type { ComposerSuggestions } from './useComposerSuggestions';
 import type { InputAreaProps, SlashEntry } from './composerTypes';
+import { CHAT_CHIP_ICON } from '../../constants/chat';
 
 export function useComposerEditor(state: ComposerState, suggestions: ComposerSuggestions, {
   inputRef, fileInputRef, send,

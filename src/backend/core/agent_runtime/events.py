@@ -1,4 +1,4 @@
-"""Helpers for the agent event stream: synthesized tool calls, scoped log context, live-job checks."""
+"""Helpers for the agent event stream: synthesized tool calls and scoped log context."""
 
 from __future__ import annotations
 from core.harness import log_context
@@ -52,20 +52,3 @@ async def _anext_in_subagent_log_scope(iterator, subagent_log_id: str):  # noqa:
 
     with log_context.subagent_scope(subagent_log_id, source="subagent"):
         return await anext(iterator)
-
-
-def _chat_has_live_job(chat_id: str) -> bool:
-    """这个会话还有在跑（或待启动）的后台作业吗 —— 决定计划栏本轮该不该收尾。"""
-    try:
-        from core.db.engine import SessionLocal as _JobSession
-        from core.db.models import Job as _Job
-
-        with _JobSession() as _db:
-            return (
-                _db.query(_Job.job_id)
-                .filter(_Job.chat_id == chat_id, _Job.status.in_(("pending", "running")))
-                .first()
-                is not None
-            )
-    except Exception:  # noqa: BLE001 —— 查不到就当没有作业，照常收尾，别把计划栏永远挂着
-        return False

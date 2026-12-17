@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Optional
 
 from core.chat import home_suggestions
@@ -18,22 +17,17 @@ from orchestration.workers._worker_base import (
     interruptible_sleep,
     seconds_until_next_cron,
 )
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
 _REDIS_LOCK_PREFIX = "home_suggestions:"
-_LOCK_TTL_S = 3600
 
-# After the evolution (03:45) and memory-TTL (04:15) passes.
-CRON_EXPRESSION = os.getenv("HOME_SUGGESTIONS_CRON", "45 4 * * *")
-CRON_TIMEZONE = os.getenv("HOME_SUGGESTIONS_TZ", "Asia/Shanghai")
-ENABLED = (os.getenv("HOME_SUGGESTIONS_ENABLED", "true") or "").lower() not in (
-    "0",
-    "false",
-    "no",
-    "off",
-)
-MAX_USERS = int(os.getenv("HOME_SUGGESTIONS_MAX_USERS", "500") or 500)
+# Schedule, switch and user cap: settings.schedulers (env HOME_SUGGESTIONS_*).
+CRON_EXPRESSION = settings.schedulers.home_suggestions_cron
+CRON_TIMEZONE = settings.schedulers.home_suggestions_timezone
+ENABLED = settings.schedulers.home_suggestions_enabled
+MAX_USERS = settings.schedulers.home_suggestions_max_users
 CONCURRENCY = 3
 
 
@@ -78,7 +72,6 @@ class HomeSuggestionsScheduler:
         acquired = await acquire_day_lock(
             _REDIS_LOCK_PREFIX,
             timezone=CRON_TIMEZONE,
-            ttl_s=_LOCK_TTL_S,
             log_tag="home-suggestions-cron",
         )
         if not acquired:

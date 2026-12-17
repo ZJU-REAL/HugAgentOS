@@ -1,5 +1,6 @@
 import { createLocalProject } from '../api';
 import type { ProjectDetail } from '../types';
+import { DESKTOP_OPEN_PROJECT_FOLDER_EVENT } from '../constants/events';
 
 /** The menu owns a separate event so page-level folder pickers cannot also create a project. */
 export function listenForFolderProjects(
@@ -26,9 +27,9 @@ export function listenForFolderProjects(
       pending = false;
     }
   };
-  target.addEventListener('hugagent:open-project-folder', onFolder);
+  target.addEventListener(DESKTOP_OPEN_PROJECT_FOLDER_EVENT, onFolder);
   return () => {
     active = false;
-    target.removeEventListener('hugagent:open-project-folder', onFolder);
+    target.removeEventListener(DESKTOP_OPEN_PROJECT_FOLDER_EVENT, onFolder);
   };
 }

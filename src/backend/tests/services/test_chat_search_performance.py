@@ -1,4 +1,4 @@
-"""Search contracts: visible text, tenant boundaries and bounded query count."""
+"""Search contracts: message text, tenant boundaries and bounded query count."""
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
@@ -23,14 +23,14 @@ def test_search_pages_in_database_without_n_plus_one(tmp_path):
                 )
             )
         db.add(ChatSession(chat_id="private", user_id="other", title="needle private"))
-        db.add(ChatSession(chat_id="hidden", user_id="owner", title="reasoning only"))
+        db.add(ChatSession(chat_id="unrelated", user_id="owner", title="other topic"))
         db.add(
             ChatMessage(
                 message_id="h",
-                chat_id="hidden",
+                chat_id="unrelated",
                 role="assistant",
                 chat_seq=1,
-                content="needle</think>public answer",
+                content="public answer",
             )
         )
         db.commit()
@@ -48,12 +48,12 @@ def test_search_pages_in_database_without_n_plus_one(tmp_path):
     engine.dispose()
 
 
-def test_search_finds_visible_match_after_many_reasoning_matches(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+def test_search_snippet_comes_from_the_first_matching_message(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'snippet.db'}")
     ChatSession.__table__.create(engine)
     ChatMessage.__table__.create(engine)
     with Session(engine) as db:
-        db.add(ChatSession(chat_id="c", user_id="owner", title="Legacy"))
+        db.add(ChatSession(chat_id="c", user_id="owner", title="Ordinary"))
         for i in range(22):
             db.add(
                 ChatMessage(
@@ -61,7 +61,7 @@ def test_search_finds_visible_match_after_many_reasoning_matches(tmp_path):
                     chat_id="c",
                     role="assistant",
                     chat_seq=i + 1,
-                    content="needle</think>nothing visible" if i < 21 else "visible needle",
+                    content="nothing here" if i < 21 else "visible needle",
                 )
             )
         db.commit()

@@ -6,7 +6,7 @@ import re
 from typing import Any, Dict
 from urllib.parse import unquote, unquote_plus, urlsplit
 
-from core.models.reasoning_effort import EFFORT_KEYS
+from core.models.constants import EFFORT_KEYS
 
 
 class CapabilityContentRejected(ValueError):

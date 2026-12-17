@@ -1,5 +1,8 @@
-from personal_agent.workspace.constants import DEFAULT_NAME
 from personal_agent.identity.capabilities import default_capabilities
+from personal_agent.constants import (
+    APPROVAL_MODES, CAPABILITY_SELECTION_KEYS, DEFAULTS_VERSION, DEFAULT_CONCURRENCY, DEFAULT_NAME,
+    MAX_CONCURRENCY, NAME_MAX_CHARS,
+)
 """Owner-scoped identity operations."""
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -8,7 +11,7 @@ import uuid
 from core.db.models import ChatSession
 
 from personal_agent.models import PersonalAgent
-from personal_agent.identity.config import DEFAULT_CONCURRENCY, DEFAULTS_VERSION, MAX_CONCURRENCY, MAX_NAME_LENGTH, update_config, validate_avatar
+from personal_agent.identity.config import update_config, validate_avatar
 
 class IdentityService:
     def __init__(self, context):
@@ -108,7 +111,7 @@ class IdentityService:
         from personal_agent.workspace.files import read_text
         try: name = identity_name(read_text(ident, "IDENTITY.md"))
         except WorkspaceUnavailable: name = None
-        return name if name and name != "Personal Agent" and len(name) <= MAX_NAME_LENGTH else DEFAULT_NAME
+        return name if name and name != "Personal Agent" and len(name) <= NAME_MAX_CHARS else DEFAULT_NAME
 
     def view(self, row=None):
         row = row or self.agent()
@@ -122,15 +125,14 @@ class IdentityService:
         allowed = {"concurrency", "email_enabled", "timezone", "name", "avatar", "heartbeat", "dreaming", "model_provider_id", "thinking_effort", "approval_mode", "skill_ids", "mcp_ids", "plugin_ids"}
         if set(patch) - allowed: raise ValueError("Unknown Personal Agent setting")
         if "approval_mode" in patch:
-            from personal_agent.tasks.approvals import APPROVAL_MODES
             if patch["approval_mode"] not in APPROVAL_MODES: raise ValueError("Unknown approval mode")
         if "concurrency" in patch and (type(patch["concurrency"]) is not int or not 1 <= patch["concurrency"] <= MAX_CONCURRENCY):
             raise ValueError("Concurrency must be from 1 to " + str(MAX_CONCURRENCY))
         if "timezone" in patch:
             from personal_agent.scheduling.schedules import zone
             zone(patch["timezone"])
-        if "name" in patch and (not isinstance(patch["name"], str) or not 1 <= len(patch["name"].strip()) <= MAX_NAME_LENGTH):
-            raise ValueError("Name must contain 1 to " + str(MAX_NAME_LENGTH) + " characters")
+        if "name" in patch and (not isinstance(patch["name"], str) or not 1 <= len(patch["name"].strip()) <= NAME_MAX_CHARS):
+            raise ValueError("Name must contain 1 to " + str(NAME_MAX_CHARS) + " characters")
         if "name" in patch: patch["name"] = patch["name"].strip()
         if "avatar" in patch: validate_avatar(patch["avatar"])
         if "thinking_effort" in patch and patch["thinking_effort"] not in {"fast", "low", "medium", "high", "xhigh", "max"}:
@@ -141,8 +143,8 @@ class IdentityService:
             wanted = (patch["model_provider_id"] or "").strip()
             patch["model_provider_id"] = resolve_user_model_provider_id(self.db, wanted, user_id=self.user_id) if wanted else None
             if wanted and patch["model_provider_id"] is None: raise ValueError("Model switching is not available to this user")
-        from personal_agent.identity.capabilities import SELECTION_KEYS, validate_selection, selection, reconcile
-        choices = {key: patch.pop(key) for key in SELECTION_KEYS if key in patch}
+        from personal_agent.identity.capabilities import validate_selection, selection, reconcile
+        choices = {key: patch.pop(key) for key in CAPABILITY_SELECTION_KEYS if key in patch}
         available = self.capability_options() if choices else None
         beat = patch.pop("heartbeat", None)
         dream = patch.pop("dreaming", None)
@@ -203,6 +205,6 @@ class IdentityService:
         """IDENTITY.md was edited by hand: its name line becomes the agent name. Settings is not rewritten back."""
         from personal_agent.workspace.persona import identity_name
         name = identity_name(content)
-        if not name or len(name) > MAX_NAME_LENGTH or name == (self.agent().config or {}).get("name"): return
+        if not name or len(name) > NAME_MAX_CHARS or name == (self.agent().config or {}).get("name"): return
         update_config(self.db, self.user_id, lambda config: config.update(name=name))
         self._title(name)

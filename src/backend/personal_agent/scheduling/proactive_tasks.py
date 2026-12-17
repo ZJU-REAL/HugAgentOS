@@ -12,15 +12,10 @@ from sqlalchemy import select, update
 
 from personal_agent.models import PersonalAgent, PersonalDeviceCommand, PersonalWorkItem
 from personal_agent.workspace.paths import workspace_path
+from personal_agent.constants import HEARTBEAT_KEY_PREFIX, PROACTIVE_DRAFTS
 
 log = logging.getLogger(__name__)
-# The only folder the file tools of a proactive task may write to.
-DRAFTS = "/workspace/drafts/"
-LIVE = ("queued", "running", "waiting", "computer_wait")
-FAILED = "主动服务未完成"
-INTERRUPTED = "主动服务被中断"
 APPROVAL_EXPIRED = "批准请求超过 24 小时没有答复，已作废"
-REVOKED = "智能体已暂停或权限已收回，主动服务已停止"
 # An approval a proactive task asked for is void after this long: an action nobody asked for must not stay
 # one "同意" away for days.
 PENDING_MAX_SEC = 86400
@@ -111,8 +106,8 @@ def known_mail_only(task, summary):
 def draft_path(path):
     """The normalized path, when it is inside the drafts folder."""
     target = workspace_path(path)
-    if not target.startswith(DRAFTS):
-        raise PermissionError("A proactive check can write only under " + DRAFTS + ". Save the draft there and report its path.")
+    if not target.startswith(PROACTIVE_DRAFTS):
+        raise PermissionError("A proactive check can write only under " + PROACTIVE_DRAFTS + ". Save the draft there and report its path.")
     return target
 
 def settled(agent_id, outcome):
@@ -156,10 +151,9 @@ def expire(db, now=None):
     """Reject the approvals a proactive task asked for that nobody answered for PENDING_MAX_SEC, and end
     those tasks; the number ended. A proactive task has no time limit of its own: it runs as long as
     any other task."""
-    from personal_agent.scheduling.heartbeat import KEY_PREFIX
     from personal_agent.scheduling.schedules import is_proactive
     now = now or time.time()
-    rows = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.request_key.like(KEY_PREFIX + "%"),
+    rows = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"),
         PersonalWorkItem.status == "waiting")
         .with_for_update(skip_locked=True)).all()
     cancelled = []

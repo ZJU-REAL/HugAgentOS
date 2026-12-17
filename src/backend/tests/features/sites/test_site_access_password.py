@@ -12,6 +12,7 @@ from features.sites.service import SiteService
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tests.db_support import share_session
+from features.sites.constants import ACCESS_COOKIE_NAME
 
 FILES = [("index.html", b"<h1>secret</h1>"), ("app.js", b"console.log(1)")]
 
@@ -141,7 +142,7 @@ def test_visitor_gets_the_gate_page_then_the_site(svc, owner, client):
     assert client.post(f"/site/{site.slug}/__api/access", json={"password": "nope"}).status_code == 401
     unlocked = client.post(f"/site/{site.slug}/__api/access", json={"password": "open-sesame"})
     assert unlocked.status_code == 200
-    assert site_password.ACCESS_COOKIE_NAME in unlocked.cookies
+    assert ACCESS_COOKIE_NAME in unlocked.cookies
 
     opened = client.get(f"/site/{site.slug}/")
     assert opened.status_code == 200
@@ -190,7 +191,7 @@ def test_manager_is_handed_a_credential_so_assets_skip_the_lookup(
     opened = client.get(f"/site/{site.slug}/")
     assert opened.status_code == 200
     assert "secret" in opened.text
-    assert site_password.ACCESS_COOKIE_NAME in opened.cookies
+    assert ACCESS_COOKIE_NAME in opened.cookies
 
 
 def test_manager_skips_the_gate_but_visitors_do_not(svc, owner, db_session):

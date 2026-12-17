@@ -125,7 +125,7 @@ def make_workflow(scenario):
                 },
             }
             yield {"type": "tool_result", "tool_id": "call-1", "content": RESULT}
-        yield {"type": "thinking", "delta": PRIVATE, "structured_reasoning": True}
+        yield {"type": "thinking", "delta": PRIVATE}
         if scenario != "thinking_only":
             yield {"type": "ai_message", "delta": PARTIAL}
         ready.set()

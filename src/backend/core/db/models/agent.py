@@ -19,9 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from core.db.models.column_types import JSONType
-
-# Rounds an agent gets per task when it sets none (sub-agent runs; the agent's own chat).
-DEFAULT_AGENT_MAX_ITERS = 50
+from core.db.constants import DEFAULT_AGENT_MAX_ITERS
 
 
 class UserAgent(UserAgentEditionFields, Base):

@@ -17,21 +17,20 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage
-from personal_agent.memory.layout import JOURNAL_DIR
 from personal_agent.memory.redact import redact
 from personal_agent.models import PersonalAgent
+from personal_agent.constants import FILE_MEMORY_KEY, JOURNAL_DIR
 
-KEY = "personal_file_memory"
 JOURNAL_MAX_BYTES = 16 * 1024 * 1024
 log = logging.getLogger(__name__)
 
 def admit(message, agent, source, *, input_text="", at=None):
     """Attach a journal receipt before the caller commits the completed message."""
     from personal_agent.scheduling.schedules import user_zone, zone
-    if KEY in (message.extra_data or {}): return
+    if FILE_MEMORY_KEY in (message.extra_data or {}): return
     now = at or datetime.now(timezone.utc)
     local = now.astimezone(zone(user_zone(agent.config)))
-    message.extra_data = {**(message.extra_data or {}), KEY: {
+    message.extra_data = {**(message.extra_data or {}), FILE_MEMORY_KEY: {
         "agent_id": agent.id, "status": "pending", "day": local.date().isoformat(),
         "at": local.isoformat(), "source": source, "input": redact(input_text),
         "attempts": 0, "next_attempt": 0,
@@ -87,21 +86,21 @@ def drain(sessions=None, limit=50):
     sessions = sessions or SessionLocal
     with sessions() as db:
         ids = list(db.scalars(select(ChatMessage.message_id).where(
-            ChatMessage.extra_data[KEY]["status"].as_string() == "pending",
-            ChatMessage.extra_data[KEY]["next_attempt"].as_float() <= time.time(),
+            ChatMessage.extra_data[FILE_MEMORY_KEY]["status"].as_string() == "pending",
+            ChatMessage.extra_data[FILE_MEMORY_KEY]["next_attempt"].as_float() <= time.time(),
         ).order_by(ChatMessage.created_at, ChatMessage.message_id).limit(limit)))
     for ident in ids:
         with sessions() as db:
             row = db.scalar(select(ChatMessage).where(ChatMessage.message_id == ident).with_for_update(skip_locked=True))
             if row is None: continue
-            receipt = dict((row.extra_data or {}).get(KEY) or {})
+            receipt = dict((row.extra_data or {}).get(FILE_MEMORY_KEY) or {})
             if receipt.get("status") != "pending" or receipt.get("next_attempt", 0) > time.time(): continue
             agent = db.get(PersonalAgent, receipt["agent_id"])
             from personal_agent.conversation.conversations import require_session
             try: require_session(db, agent, row.chat_id)
             except LookupError:
                 receipt.update(status="skipped", error="Conversation unavailable")
-                row.extra_data = {**row.extra_data, KEY: receipt}
+                row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
                 db.commit()
                 continue
             try:
@@ -112,7 +111,7 @@ def drain(sessions=None, limit=50):
                 receipt.update(attempts=attempts, error=type(exc).__name__,
                                next_attempt=time.time() + min(300, 2 ** min(attempts, 8)))
                 log.warning("Personal journal write pending (%s)", type(exc).__name__)
-            row.extra_data = {**row.extra_data, KEY: receipt}
+            row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
             db.commit()
 
 def record_task(db, task, agent):
@@ -131,8 +130,8 @@ def status(db, agent):
     try: available = _pa_files.local_workspace(agent.id).is_dir()
     except _pa_files.WorkspaceUnavailable: available = False
     receipts = db.scalars(select(ChatMessage.extra_data).where(
-        ChatMessage.extra_data[KEY]["agent_id"].as_string() == agent.id,
-        ChatMessage.extra_data[KEY]["status"].as_string() == "pending",
+        ChatMessage.extra_data[FILE_MEMORY_KEY]["agent_id"].as_string() == agent.id,
+        ChatMessage.extra_data[FILE_MEMORY_KEY]["status"].as_string() == "pending",
     )).all()
     return {"available": available, "pending": len(receipts),
-            "retrying": sum(bool(item[KEY].get("error")) for item in receipts)}
+            "retrying": sum(bool(item[FILE_MEMORY_KEY].get("error")) for item in receipts)}

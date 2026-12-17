@@ -19,8 +19,8 @@ from core.db.engine import SessionLocal
 from core.db.models import Artifact, ChatMessage
 from personal_agent import access
 from personal_agent.models import PersonalAgent, PersonalWorkItem
+from personal_agent.constants import FILE_MAX_BYTES, IMAGE_EXTENSIONS
 
-MAX_BYTES = 20 * 1024 * 1024
 log = logging.getLogger(__name__)
 
 def discard_unpublished(key):
@@ -176,15 +176,14 @@ def build(ident, uid):
         if previous: return _pa_responses.response(previous)
         if resource_ref:
             from personal_agent.delivery.delivery_resources import resolve
-            from personal_agent.delivery.delivery_resources import EXTENSIONS
             content, mime = await resolve(ident, uid, state, resource_ref)
-            if not filename: filename = "screenshot" + EXTENSIONS[mime][0]
-            elif not filename.lower().endswith(EXTENSIONS[mime]):
-                raise ValueError("This screenshot is " + mime + "; name it with " + " or ".join(EXTENSIONS[mime]))
+            if not filename: filename = "screenshot" + IMAGE_EXTENSIONS[mime][0]
+            elif not filename.lower().endswith(IMAGE_EXTENSIONS[mime]):
+                raise ValueError("This screenshot is " + mime + "; name it with " + " or ".join(IMAGE_EXTENSIONS[mime]))
         else:
             content = await tools.get_personal_sandbox_provider().get_file(state["box"], path, user_id=uid)
             mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        if len(content) > MAX_BYTES: raise ValueError("Delivery exceeds 20 MiB")
+        if len(content) > FILE_MAX_BYTES: raise ValueError("Delivery exceeds 20 MiB")
         receipt = await asyncio.to_thread(_publish, ident, uid, state, message_id, artifact_id,
                                          request_hash, content, filename, mime, caption)
         return _pa_responses.response(receipt)

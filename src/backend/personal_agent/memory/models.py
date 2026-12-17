@@ -15,8 +15,8 @@ class PersonalMemoryVersion(Base):
     id = Column(String(64), primary_key=True)
     agent_id = Column(String(64), ForeignKey("personal_agents.id", ondelete="CASCADE"), nullable=False)
     path = Column(String(255), nullable=False)          # workspace-relative, e.g. memory/person-zhang-san.md
-    writer = Column(String(16), nullable=False)         # layout.WRITERS
-    source_id = Column(String(160))                     # sources.SOURCE_ID; None for user and system writes
+    writer = Column(String(16), nullable=False)         # constants.MEMORY_WRITERS
+    source_id = Column(String(160))                     # constants.SOURCE_ID; None for user and system writes
     run_id = Column(String(64))                         # the Dreaming run of an analyzer or organizer write
     before_hash = Column(String(64))                    # None: the file did not exist
     after_hash = Column(String(64))                     # None: the file was deleted

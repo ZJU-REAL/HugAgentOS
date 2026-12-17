@@ -7,7 +7,7 @@ import time
 from features.workbench import catalog
 from features.workbench.external import fail
 from features.workbench.coordination import configuration, runtime
-from features.workbench.plugin_upgrades import HISTORY, history_id, binding_token, current_revision, permission_set
+from features.workbench.plugin_upgrades import history_id, binding_token, current_revision, permission_set
 from core.db.models import ContentBlock, InstalledPlugin
 from core.infra.time import utc_now
 from core.capabilities.plugins.packaging.runtime_assets import materialize
@@ -15,14 +15,14 @@ from sqlalchemy import or_
 
 from core.capabilities.plugins.resources.installation import Installation
 from features.workbench.installation_binding import exact as resolve
+from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PREFIX
 
-LEASE = "workbench_plugin_lease:"
 LEASE_SECONDS = 90
 
 
 def lease_id(user_id, key, revision, instance_id):
     return (
-        LEASE
+        PLUGIN_LEASE_PREFIX
         + sha256((user_id + ":" + key + ":" + revision + ":" + instance_id).encode()).hexdigest()
     )
 
@@ -60,7 +60,7 @@ def create(db, user_id, key, revision, instance_id):
     active = (
         db.query(ContentBlock)
         .filter(
-            ContentBlock.id.startswith(LEASE, autoescape=True),
+            ContentBlock.id.startswith(PLUGIN_LEASE_PREFIX, autoescape=True),
             ContentBlock.payload["userId"].as_string() == user_id,
         )
         .all()
@@ -188,7 +188,7 @@ def collect(db):
     from core.db.models.plugin_resource import PluginResource, PluginResourcePackage
 
     configuration(db)
-    leases = db.query(ContentBlock).filter(ContentBlock.id.startswith(LEASE, autoescape=True)).all()
+    leases = db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_LEASE_PREFIX, autoescape=True)).all()
     retained = {r.payload["revision"] for r in leases if r.payload["expiresAt"] > time.time()}
     retained.update(current_revision(r) for r in db.query(InstalledPlugin).all())
     from features.desktop.models import DeviceCapabilityInstallation
@@ -205,10 +205,10 @@ def collect(db):
         .filter(or_(PluginResource.expires_at > time.time(), PluginResource.status != "closed"))
         .all()
     )
-    from features.workbench.plugin_upgrades import PREFIX
+    from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
 
     pending = (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(PREFIX, autoescape=True)).all()
+        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_UPGRADE_PREFIX, autoescape=True)).all()
     )
     retained.update(
         r.payload.get("candidateRevision") for r in pending if r.payload.get("status") == "pending"
@@ -222,7 +222,7 @@ def collect(db):
         or (r.payload["status"] == "reserved" and r.payload["expiresAt"] > time.time())
     )
     histories = (
-        db.query(ContentBlock).filter(ContentBlock.id.startswith(HISTORY, autoescape=True)).all()
+        db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_REVISION_PREFIX, autoescape=True)).all()
     )
     candidates = {r.payload["revision"] for r in histories} - retained
     for history in histories:

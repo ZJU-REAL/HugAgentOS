@@ -1,6 +1,6 @@
 """How skill files reach a sandbox: per-user isolation, and cleanup on delete.
 
-The skill dir mounted at /workspace/skills is the caller's own view — shared
+For sandboxes without object-storage mounts, the local skill dir at /workspace/skills is the caller's own view — shared
 skills plus that user's private ones — so a market skill installed with
 credentials (its secrets.json) is never readable from another user's sandbox.
 Deleting a skill must take its files with it; nothing used to remove them.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.skills.config import LEGACY_SHARED_LINK_NAME, SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, purge_skill_sandbox_files, skill_files_dir, sync_user_skill_view
+from core.capabilities.skills.config import SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, purge_skill_sandbox_files, sync_user_skill_view
 
 
 def _a_builtin_skill_id() -> str:
@@ -34,13 +34,6 @@ def _make(root, skill_id: str) -> None:
 
 
 # ── 隔离 ──────────────────────────────────────────────────────────────────
-def test_private_skills_land_in_their_owners_dir(skills_dir) -> None:
-    assert skill_files_dir("global-skill").parent == skills_dir
-    mine = skill_files_dir("market-skill-6533a8", "alice")
-    assert mine.parent == get_user_skills_dir("alice")
-    assert mine.parent != skill_files_dir("market-skill-991dc1", "bob").parent
-
-
 def test_view_shows_shared_skills_plus_only_my_private_ones(skills_dir) -> None:
     _make(skills_dir, "cn-web-search")
     _make(get_user_skills_dir("alice"), "market-skill-alice")
@@ -72,28 +65,6 @@ def test_shared_hop_is_hidden_from_a_workspace_listing() -> None:
     assert SHARED_LINK_NAME.startswith(".")
 
 
-def test_legacy_view_links_are_repointed_to_the_hidden_hop(skills_dir) -> None:
-    import os
-
-    _make(skills_dir, "cn-web-search")
-    root = get_user_skills_root()
-    # A view written by the old layout: a visible hop plus links through it.
-    os.symlink(f"../{skills_dir.name}", root / LEGACY_SHARED_LINK_NAME, target_is_directory=True)
-    (root / "alice").mkdir()
-    os.symlink(f"../{LEGACY_SHARED_LINK_NAME}/cn-web-search", root / "alice" / "cn-web-search",
-               target_is_directory=True)
-    (root / "alice" / "mine").mkdir()
-
-    root = get_user_skills_root()
-
-    link = root / "alice" / "cn-web-search"
-    assert str(link.readlink()) == f"../{SHARED_LINK_NAME}/cn-web-search"
-    assert (link / "SKILL.md").read_text(encoding="utf-8") == "# skill"
-    assert (root / "alice" / "mine").is_dir()
-    assert not (root / LEGACY_SHARED_LINK_NAME).is_symlink()
-    assert {e.name for e in (root / "alice").iterdir()} == {"cn-web-search", "mine"}
-
-
 def test_sync_repairs_a_link_with_a_stale_target(skills_dir) -> None:
     _make(skills_dir, "cn-web-search")
     view = sync_user_skill_view("alice")
@@ -122,7 +93,6 @@ def test_no_view_without_a_usable_user_id(skills_dir) -> None:
     assert sync_user_skill_view("") is None
     assert get_user_skills_dir("..") is None
     assert get_user_skills_dir(SHARED_LINK_NAME) is None
-    assert get_user_skills_dir(LEGACY_SHARED_LINK_NAME) is None
 
 
 # ── 删除清理 ──────────────────────────────────────────────────────────────
@@ -146,54 +116,3 @@ def test_purge_keeps_builtin_skills(skills_dir) -> None:
     _make(skills_dir, builtin)
     assert purge_skill_sandbox_files(builtin) is False
     assert (skills_dir / builtin).is_dir()
-
-
-def test_loader_materializes_a_private_skill_into_its_owners_dir(skills_dir) -> None:
-    """The owner recorded on the row picks the dir, which is what keeps views correct."""
-    from pathlib import Path
-
-    from core.capabilities.skills.backends.composite import CompositeBackend
-    from core.capabilities.skills.backends.protocol import SkillFileInfo
-    from core.capabilities.skills.loader import MultiSourceSkillLoader
-
-    def _info(skill_id: str, owner):
-        return SkillFileInfo(
-            skill_id=skill_id,
-            file_path=Path(f"/db/admin_skills/{skill_id}/SKILL.md"),
-            source_name="admin",
-            priority=75,
-            metadata={
-                "id": skill_id,
-                "name": skill_id,
-                "description": "",
-                "version": "1.0.0",
-                "tags": [],
-                "allowed_tools": [],
-                "mcp_server_ids": [],
-                "owner_user_id": owner,
-            },
-            is_database=True,
-        )
-
-    class Backend:
-        source_name = "admin"
-        priority = 75
-
-        def list_skill_files(self):
-            return [_info("global-one", None), _info("market-one", "alice")]
-
-        def read_skill_file(self, skill_id):
-            return f"---\nname: {skill_id}\ndescription: x\n---\n\n## Instructions\n\nrun\n"
-
-        def get_extra_files(self, skill_id):
-            return {"secrets.json": '{"API_KEY": "x"}'}
-
-        def exists(self, skill_id):
-            return skill_id in ("global-one", "market-one")
-
-    loader = MultiSourceSkillLoader(CompositeBackend([Backend()]))
-
-    assert Path(loader.get_skill_base_dir("global-one")).parent == skills_dir
-    assert Path(loader.get_skill_base_dir("market-one")).parent == get_user_skills_dir("alice")
-    # A private skill's credentials are only ever written under its owner.
-    assert not (skills_dir / "market-one").exists()

@@ -1,13 +1,12 @@
 """Persist candidates and derive their attribution features."""
 from __future__ import annotations
 from core.evolution.cycle import patterns
-from core.evolution.cycle import promotion_constants
+from core.evolution.constants import DRAFT, PATTERN_REPEATED_FAILURE
 from typing import Any, Dict, List, Optional
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionCandidate
 from core.evolution.evidence.credit import CreditFeatures
 from core.evolution.ir import EvolutionIR, new_candidate_id
-from core.evolution.cycle.release import DRAFT
 import logging
 logger = logging.getLogger(__name__)
 
@@ -19,7 +18,7 @@ def features_for(pattern: patterns.Pattern) -> CreditFeatures:
     verdict to route them through the failure attributor is the exact move
     :func:`core.evolution.evidence.credit.aggregate_finding` exists to replace.
     """
-    if pattern.kind == promotion_constants.PATTERN_REPEATED_FAILURE:
+    if pattern.kind == PATTERN_REPEATED_FAILURE:
         return CreditFeatures(
             outcome_verdict="failed",
             outcome_confidence=0.8,

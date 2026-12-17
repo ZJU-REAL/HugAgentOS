@@ -6,10 +6,10 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Dict, List, Tuple
 
-from core.llm.context.ir_constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
 from core.llm.context.items import make_text_context_item
 from core.llm.context.content import image_token_reserve
 from core.llm.runtime.model_steps import explode_history_rows
+from core.llm.constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -32,8 +32,6 @@ class CompactionPhase(str, Enum):
 # Token estimation: roughly 1 token per 4 utf-8 bytes
 APPROX_BYTES_PER_TOKEN = 4
 
-# Marker stored on internal checkpoint messages.
-COMPACTION_CHECKPOINT_KIND = "compaction_summary"
 
 # Shared handoff instruction. The final line preserves the conversation language.
 SUMMARIZATION_PROMPT = (

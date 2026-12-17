@@ -14,6 +14,7 @@ from features.marketplace import mcp_copies
 from features.marketplace import mcp_credentials
 from features.marketplace import mcp_validation
 from features.marketplace import mcp_versions
+from core.capabilities.constants import KIND_MCP
 
 def _plan_installation(
     db: Session,
@@ -37,9 +38,9 @@ def _plan_installation(
     if not item:
         raise ResourceNotFoundError("mcp_market_item", slug)
     if owner_user_id is not None:
-        if slug in ml.get_disabled_ids(db, ml.KIND_MCP):
+        if slug in ml.get_disabled_ids(db, KIND_MCP):
             raise ResourceNotFoundError("mcp_market_item", slug)
-        ml.ensure_item_visible(db, ml.KIND_MCP, slug, owner_user_id, resource="mcp_market_item")
+        ml.ensure_item_visible(db, KIND_MCP, slug, owner_user_id, resource="mcp_market_item")
     version = mcp_versions.version_for_item(db, item)
     auth_config = mcp_validation.normalize_auth_config(version.auth_config, list(version.auth_schema or []))
     selected_method = str(auth_method or auth_config["default_method"])

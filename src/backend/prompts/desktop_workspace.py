@@ -76,8 +76,3 @@ def build_local_mode_guidance() -> str:
     if platform.system() == "Windows":
         parts.append(render_desktop_part("windows"))
     return "\n".join(p for p in parts if p)
-
-
-SKIP_PARTS = {
-    "code_exec": {"system/00_sandbox_environment", "system/10_tools_and_capabilities"},
-}

@@ -5,7 +5,7 @@ still wrong — the class of defect that survives both code review and a green
 suite, because the code runs and produces output nobody checks against reality.
 """
 from core.evolution.cycle import cycle_extras as cycle_extras_module
-from core.evolution.cycle import cycle_extras_constants as cycle_extras_state_module
+from core.evolution.cycle.extra_findings import MIN_PLAN_VARIETY
 from core.evolution.cycle import extra_findings as extra_findings_module
 from core.evolution.cycle import memory_findings as memory_findings_module
 from core.evolution.cycle import usage_evidence as usage_evidence_module
@@ -14,6 +14,7 @@ import pytest
 
 from core.evolution.cycle import cycle_extras as X
 from core.evolution.generators import memory_scan as MS
+from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, METHOD_LEXICAL
 from core.evolution.assessment import similarity as S
 
 
@@ -61,7 +62,7 @@ def test_clustering_reports_which_method_it_used():
         for i in range(4)
     ]
     clusters, method = S.cluster_intents(episodes, min_support=2, prefer_embeddings=False)
-    assert method == S.METHOD_LEXICAL
+    assert method == METHOD_LEXICAL
     assert clusters and clusters[0].support == 4
 
 
@@ -104,7 +105,7 @@ def test_a_recurring_intent_replanned_every_time_does_yield_a_candidate(monkeypa
     result = extra_findings_module.intent_findings(_intent_episodes(4))
     findings = [f for f in result["findings"] if f["action"] == "skill_candidate"]
     assert findings, result
-    assert findings[0]["cluster"]["plan_variety"] >= cycle_extras_state_module.MIN_PLAN_VARIETY
+    assert findings[0]["cluster"]["plan_variety"] >= MIN_PLAN_VARIETY
 
 
 def test_a_recurring_intent_that_keeps_failing_is_not_distilled(monkeypatch):
@@ -337,7 +338,7 @@ def test_frequent_retrieval_is_never_treated_as_duplication():
 
 def test_duplication_comes_from_scanning_the_store():
     finding = MS.ScanFinding(
-        kind=MS.FINDING_DUPLICATE,
+        kind=FINDING_DUPLICATE,
         refs=["mref-keep", "mref-dup"],
         memory_ids=["m1", "m2"],
         reason="两条记忆语义重复",
@@ -364,7 +365,7 @@ def test_a_memory_retrieved_into_failures_is_down_weighted_not_deleted():
 def test_contradictions_are_reported_for_a_human_not_resolved_by_recency():
     """The newer statement is not automatically right."""
     finding = MS.ScanFinding(
-        kind=MS.FINDING_CONTRADICTION,
+        kind=FINDING_CONTRADICTION,
         refs=["mref-a", "mref-b"],
         memory_ids=["m1", "m2"],
         reason="方向相反",
@@ -375,7 +376,7 @@ def test_contradictions_are_reported_for_a_human_not_resolved_by_recency():
 
 def test_content_changing_memory_ops_require_review():
     finding = MS.ScanFinding(
-        kind=MS.FINDING_DUPLICATE, refs=["a", "b"], memory_ids=["1", "2"], reason=""
+        kind=FINDING_DUPLICATE, refs=["a", "b"], memory_ids=["1", "2"], reason=""
     )
     result = memory_findings_module.memory_findings([], scan_findings=[finding])
     assert all(op["operation"] != "merge" for op in result["auto_applicable"])
@@ -408,7 +409,7 @@ def test_near_duplicates_are_found_in_the_store():
     # they cannot manufacture findings of their own.
     vectors = _orthogonal(8) + [[0.0] * 8 + [1.0, 0.0], [0.0] * 8 + [1.0, 0.02]]
     findings = MS.scan_records(records, user_id="u1", vectors=vectors)
-    assert any(f.kind == MS.FINDING_DUPLICATE for f in findings)
+    assert any(f.kind == FINDING_DUPLICATE for f in findings)
 
 
 def test_a_negation_of_the_same_statement_is_a_contradiction_not_a_duplicate():
@@ -417,8 +418,8 @@ def test_a_negation_of_the_same_statement_is_a_contradiction_not_a_duplicate():
     vectors = _orthogonal(8) + [[0.0] * 8 + [1.0, 0.0], [0.0] * 8 + [1.0, 0.02]]
     findings = MS.scan_records(records, user_id="u1", vectors=vectors)
     kinds = {f.kind for f in findings}
-    assert MS.FINDING_CONTRADICTION in kinds
-    assert MS.FINDING_DUPLICATE not in kinds
+    assert FINDING_CONTRADICTION in kinds
+    assert FINDING_DUPLICATE not in kinds
 
 
 def test_only_procedural_records_are_eligible_for_compilation():

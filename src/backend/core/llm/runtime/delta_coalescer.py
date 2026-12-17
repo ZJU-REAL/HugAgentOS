@@ -8,7 +8,7 @@ mapper and the consumer and merges a run of same-stream deltas into one event:
 * a delta goes out at once when nothing was flushed for
   ``DELTA_FLUSH_INTERVAL_S`` (so the first token is never delayed), otherwise
   it waits in the buffer until that interval has passed or
-  ``DELTA_FLUSH_CHARS`` have accumulated (see :mod:`streaming_constants`);
+  ``DELTA_FLUSH_CHARS`` have accumulated (see :mod:`core.llm.constants`);
 * only one stream is buffered at a time — a delta for a different stream, or
   any other event (tool start/end, results, errors, the end of the stream),
   flushes the buffer first, so the merged stream is the original stream in the
@@ -22,7 +22,7 @@ from __future__ import annotations
 import time
 from typing import Any, Hashable, List, Optional, Tuple
 
-from core.llm.runtime import streaming_constants
+from core.llm import constants as llm_constants
 
 Event = Tuple[str, Any]
 
@@ -71,8 +71,8 @@ class DeltaCoalescer:
         self._parts.append(text)
         self._size += len(text)
         if (
-            self._size >= streaming_constants.DELTA_FLUSH_CHARS
-            or now - self._last_flush >= streaming_constants.DELTA_FLUSH_INTERVAL_S
+            self._size >= llm_constants.DELTA_FLUSH_CHARS
+            or now - self._last_flush >= llm_constants.DELTA_FLUSH_INTERVAL_S
         ):
             out.extend(self.drain(now))
         return out
@@ -91,7 +91,7 @@ class DeltaCoalescer:
         """Monotonic time the buffered delta is due, or None when nothing waits."""
         if self._key is None:
             return None
-        return self._last_flush + streaming_constants.DELTA_FLUSH_INTERVAL_S
+        return self._last_flush + llm_constants.DELTA_FLUSH_INTERVAL_S
 
     def flush_due(self, now: Optional[float] = None) -> List[Event]:
         """Flush the buffer if its deadline has passed."""

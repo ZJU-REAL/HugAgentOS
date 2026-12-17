@@ -32,12 +32,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
+from core.models.constants import PROTOCOL_CHAT, PROTOCOL_RESPONSES
 
 logger = logging.getLogger(__name__)
 
-# The two values ``extra_config.api_protocol`` may hold.
-PROTOCOL_RESPONSES = "responses"
-PROTOCOL_CHAT = "chat_completions"
 
 PROTOCOL_LABELS = {
     PROTOCOL_RESPONSES: "Responses API",
@@ -49,10 +47,6 @@ PROTOCOL_LABELS = {
 # handler ran and blew up on the missing field) — proves the route is there.
 _NO_ROUTE_STATUSES = frozenset({404, 405, 501})
 
-# Bumped whenever the probe starts checking something it did not check before, so the
-# startup backfill knows which recorded answers predate the stricter test and re-runs
-# them. Version 1 only proved the route existed.
-PROBE_VERSION = 2
 
 # The tool-result round trip. The token is arbitrary and unguessable so that "the model
 # repeated it" cannot happen by chance, and the tool takes no arguments so a re-issued

@@ -24,8 +24,9 @@ from core.infra.logging import get_logger
 from hugagent_cli import contract
 from hugagent_cli.contract import validate
 
-from personal_agent.device_link import chat_changes, ACTIONS, SESSIONS, dispatch, local_api, store
+from personal_agent.device_link import chat_changes, dispatch, local_api, store
 from personal_agent.device_link.ui_host import host as ui_host
+from personal_agent.constants import CAPABILITY_SESSIONS, DEVICE_ACTIONS, LOCAL_FAILURE
 
 logger = get_logger(__name__)
 
@@ -58,7 +59,6 @@ STALLED_AFTER = 30
 SEVERITY = ("connected", "connecting", "offline", "error", "unavailable")
 TIMED_OUT = {"outcome_unknown": True, "error": "timed_out; check the result before retry"}
 # Screen commands only; session operations build receipts with contract.failure.
-FAILED = dispatch.FAILED
 
 
 class DeviceUnavailable(Exception):
@@ -129,7 +129,7 @@ async def bounded(action, seconds: float, what: str, failed=None):
         if failed:
             return failed("local_failure", exc)
         logger.exception("[device-link] %s failed", what)
-        return {**FAILED, "exception": type(exc).__name__}
+        return {**LOCAL_FAILURE, "exception": type(exc).__name__}
 
 
 class Mailbox:
@@ -234,7 +234,7 @@ class Mailbox:
         except Exception as exc:
             # Without an answer from the accessibility host, report what needs none.
             logger.warning("[device-link] capability check failed: %s", type(exc).__name__)
-            return sorted(ACTIONS | {SESSIONS})
+            return sorted(DEVICE_ACTIONS | {CAPABILITY_SESSIONS})
 
     async def report(self, body: dict):
         """POST /heartbeat, dropping what an older cloud refuses (409/422) rather than going offline."""
@@ -408,7 +408,7 @@ class Mailbox:
             result = {"error": "expired before it ran", "not_executed": True}
         elif not self.latest().control_enabled:
             result = {"waiting": True, "message": "Control is turned off on this computer", "not_executed": True}
-        elif action.get("type") not in ACTIONS:
+        elif action.get("type") not in DEVICE_ACTIONS:
             result = {"error": "Capability disabled locally", "not_executed": True}
         else:
             self.journal.start("command", ident)

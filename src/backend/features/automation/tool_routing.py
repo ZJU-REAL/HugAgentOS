@@ -3,13 +3,7 @@ from __future__ import annotations
 from features.desktop.bridge import identity as bridge_identity
 import asyncio
 import json
-
-TOOLS = {
-    "create_scheduled_task": "create_task", "list_scheduled_tasks": "list_tasks",
-    "get_scheduled_task": "get_task", "update_scheduled_task": "update_task",
-    "pause_scheduled_task": "pause_task", "resume_scheduled_task": "resume_task",
-    "delete_scheduled_task": "delete_task",
-}
+from features.automation.constants import TOOLS
 
 
 def creation_arguments(arguments, user_id, chat_id):

@@ -22,47 +22,32 @@ from typing import Any, Dict, Iterable, List, Optional
 from sqlalchemy import and_, func, not_, select
 from sqlalchemy.orm import Session
 
-from core.chat.sidebar_status import BACKGROUND_KINDS
+from core.runs.constants import BACKGROUND_RUN_KINDS
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback
 from core.db.reserved_chats import ordinary_chat_filter
 from core.infra.time import as_utc, utc_now
+from core.chat.constants import (
+    ADOPT,
+    EVALUATION_DEFAULT_ADOPT,
+    EVALUATION_GATE_PENDING_KEY,
+    EVALUATION_GATE_STORAGE_KEY,
+    EVALUATION_NOT_NEEDED,
+    EVALUATION_PENDING,
+    EVALUATION_REASONS,
+    EVALUATION_REASON_LABELS,
+    EVALUATION_REMINDER_LIMIT,
+    EVALUATION_SPOT_CHECK,
+    REJECT,
+    VERDICTS,
+)
 
-ADOPT, REVISE, REJECT = "adopt", "revise", "reject"
-VERDICTS: tuple[str, ...] = (ADOPT, REVISE, REJECT)
-VERDICT_LABELS: Dict[str, str] = {ADOPT: "满意", REVISE: "需修改", REJECT: "不满意"}
-
-# Preset reasons offered for revise / reject, in display order. ``accuracy`` and ``efficiency``
-# keep their keys from the first version (same meaning), so earlier records still read right.
-REASONS: Dict[str, str] = {
-    "accuracy": "模型回答不准确",
-    "source": "数据获取来源不准确",
-    "calculation": "数据统计计算错误",
-    "definition": "数据口径出错",
-    "intent": "模型误解用户意图",
-    "efficiency": "模型回答效率低",
-}
-# Retired reasons: no longer offered, but records that carry them still display.
-LEGACY_REASONS: Dict[str, str] = {
-    "completeness": "完整性",
-    "actionability": "可操作性",
-}
-REASON_LABELS: Dict[str, str] = {**REASONS, **LEGACY_REASONS}
-
-# Derived states for answers nobody rated.
-DEFAULT_ADOPT = "default_adopt"  # simple task, reminder window passed
-SPOT_CHECK = "spot_check"        # complex task, reminder window passed
-PENDING = "pending"              # still inside the reminder window
-NOT_NEEDED = "not_needed"        # the evaluation gate judged it not worth rating (switch on only)
 
 REMINDER_WORKING_DAYS = 3
-REMINDER_LIMIT = 5
-COMMENT_MAX = 2000
-
 
 
 # Scheduled and loop tasks run as chat turns, but nobody asked in person and nobody waits on the
 # answer: they have no evaluation (no card, no reminder, no satisfaction statistics).
-NOT_EVALUATED_KINDS = (*BACKGROUND_KINDS, "autonomous_loop")
+NOT_EVALUATED_KINDS = (*BACKGROUND_RUN_KINDS, "autonomous_loop")
 
 
 def is_evaluable(payload: Optional[Dict[str, Any]]) -> bool:
@@ -123,13 +108,13 @@ def effective_verdict(rating: Optional[str], verdict: Optional[str]) -> Optional
 def clean_reasons(values: Optional[Iterable[str]]) -> List[str]:
     """Reasons a user may pick now, in display order; duplicates and unknown keys dropped."""
     picked = set(values or ())
-    return [key for key in REASONS if key in picked]
+    return [key for key in EVALUATION_REASONS if key in picked]
 
 
 def stored_reasons(values: Optional[Iterable[str]]) -> List[str]:
     """Reasons on a saved record, retired ones included, in display order."""
     picked = set(values or ())
-    return [key for key in REASON_LABELS if key in picked]
+    return [key for key in EVALUATION_REASON_LABELS if key in picked]
 
 
 def _local_date(value: datetime) -> date:
@@ -176,12 +161,12 @@ def unrated_state(delivered_at: Optional[datetime], *, complex_task: bool,
     reminded, never adopted by default, never sent to the spot check pool.
     """
     if not need_evaluation:
-        return NOT_NEEDED
+        return EVALUATION_NOT_NEEDED
     if delivered_at is None:
-        return PENDING
+        return EVALUATION_PENDING
     if working_days_between(delivered_at, now or utc_now()) <= REMINDER_WORKING_DAYS:
-        return PENDING
-    return SPOT_CHECK if complex_task else DEFAULT_ADOPT
+        return EVALUATION_PENDING
+    return EVALUATION_SPOT_CHECK if complex_task else EVALUATION_DEFAULT_ADOPT
 
 
 def feedback_to_dict(row: MessageFeedback) -> Dict[str, Any]:
@@ -203,7 +188,7 @@ def chat_feedback(db: Session, chat_id: str, user_id: str) -> Dict[str, Dict[str
     return {row.message_id: feedback_to_dict(row) for row in rows}
 
 
-def pending_evaluations(db: Session, user_id: str, *, limit: int = REMINDER_LIMIT,
+def pending_evaluations(db: Session, user_id: str, *, limit: int = EVALUATION_REMINDER_LIMIT,
                         now: Optional[datetime] = None) -> Dict[str, Any]:
     """Unrated answers of the user's own chats that are still inside the reminder window.
 
@@ -222,8 +207,8 @@ def pending_evaluations(db: Session, user_id: str, *, limit: int = REMINDER_LIMI
     columns = [ChatRun.chat_id, ChatRun.message_id, delivered.label("delivered_at"),
                ChatSession.title]
     if gate.enabled:  # the gate's JSON is only worth extracting when it is applied
-        columns += [ChatMessage.extra_data[evaluation_gate.STORAGE_KEY].label("gate"),
-                    ChatMessage.extra_data[evaluation_gate.PENDING_KEY].label("gate_pending")]
+        columns += [ChatMessage.extra_data[EVALUATION_GATE_STORAGE_KEY].label("gate"),
+                    ChatMessage.extra_data[EVALUATION_GATE_PENDING_KEY].label("gate_pending")]
     rows = db.execute(
         select(*columns)
         .join(ChatSession, ChatSession.chat_id == ChatRun.chat_id)

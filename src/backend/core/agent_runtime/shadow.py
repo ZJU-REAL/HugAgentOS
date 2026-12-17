@@ -351,7 +351,7 @@ def _shadow_context(
     db: Session, *, user_id: str, skill_ids: list[str], base_context: Optional[dict]
 ) -> dict[str, Any]:
     from core.chat.context import build_runtime_context, resolve_enabled_capabilities
-    from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
+    from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
     from core.models import selection as user_model_selection
 
     if base_context:
@@ -415,7 +415,6 @@ async def run_shadow(
     from core.agent_runtime.runner import astream_chat_workflow
     from core.db.threads import run_in_session
     from core.harness.run_overrides import RunOverrides, use_run_overrides
-    from core.infra.model_output import strip_think_blocks
 
     started = time.monotonic()
     policy = ShadowToolPolicy(list(recorded_calls or []), overridden_skills=list(skill_overrides or {}))
@@ -458,7 +457,7 @@ async def run_shadow(
                     if isinstance(event, dict) and event.get("type") == "content":
                         pieces.append(str(event.get("delta") or ""))
     except TimeoutError:
-        return result("failed", strip_think_blocks("".join(pieces)), f"复跑超过 {timeout_s} 秒未完成")
+        return result("failed", "".join(pieces), f"复跑超过 {timeout_s} 秒未完成")
     except BaseException as exc:  # noqa: BLE001 - a shadow run reports, it never raises
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
@@ -466,14 +465,14 @@ async def run_shadow(
             raise
         paused = find_hook_paused(exc)
         if paused is not None:
-            return result("unverifiable", strip_think_blocks("".join(pieces)), f"复跑需要人工确认：{paused}")
+            return result("unverifiable", "".join(pieces), f"复跑需要人工确认：{paused}")
         logger.warning("shadow run failed: %s", exc, exc_info=True)
-        return result("failed", strip_think_blocks("".join(pieces)), f"复跑出错：{type(exc).__name__}: {exc}")
+        return result("failed", "".join(pieces), f"复跑出错：{type(exc).__name__}: {exc}")
     finally:
         loader = overrides.cache.get("skill_loader")
         if loader is not None:
             loader.cleanup()
-    answer = strip_think_blocks("".join(pieces)).strip()
+    answer = "".join(pieces).strip()
     if not answer:
         return result("failed", "", "复跑没有产生回答")
     return result("completed", answer, None)

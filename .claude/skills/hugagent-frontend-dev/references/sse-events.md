@@ -48,8 +48,8 @@ data: [DONE]          # 流终止
 
 | 事件 | 处理 |
 |---|---|
-| `content`（别名 `ai_message` / `text` / `delta`） | 取 `delta || content || text` 追加；内嵌 `<think>` 的模型由 parseBuffer 拆出思考 |
-| `thinking`（别名 `thought`） | 带 `delta` 时按增量追加到最近的 thinking 段，并标记 structuredReasoning |
+| `content`（别名 `ai_message` / `text` / `delta`） | 取 `delta || content || text` 原样追加为正文；正文不解析 `<think>` 标签 |
+| `thinking`（别名 `thought`） | 思考的唯一通道：带 `delta` 时按增量追加到最近的 thinking 段；不带 `delta` 的是状态提示 |
 | `content_replace` | **整体替换**当前正文 |
 
 ## 工具

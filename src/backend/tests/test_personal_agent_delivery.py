@@ -18,6 +18,7 @@ from personal_agent.computer import computer
 from personal_agent.tasks.execution import current_execution
 from personal_agent.models import PersonalWorkItem
 from personal_agent.context import AgentContext
+from personal_agent.constants import FILE_MAX_BYTES
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from tests.db_support import session_factory
 
@@ -381,8 +382,7 @@ async def test_permission_loss_after_upload_compensates_the_object(sessions, set
 
 
 async def test_oversized_file_and_invalid_screenshot_are_not_delivered(sessions, setup, monkeypatch):
-    from personal_agent.delivery.delivery import MAX_BYTES
-    setup.files["/workspace/work/big"] = b"x" * (MAX_BYTES + 1)
+    setup.files["/workspace/work/big"] = b"x" * (FILE_MAX_BYTES + 1)
     with pytest.raises(ValueError, match="20 MiB"):
         await setup.functions["pa_deliver"](request_key="oversized", path="/workspace/work/big")
     async def invalid(*args):

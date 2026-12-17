@@ -13,14 +13,6 @@ from __future__ import annotations
 # headroom allowance covering model output and protocol overhead.
 EFFECTIVE_CONTEXT_WINDOW_RATIO = 0.95
 
-# Ceiling for the auto-compaction trigger. Whatever ratio or explicit token
-# limit is configured, compaction never waits past this share of the window.
-AUTO_COMPACT_MAX_RATIO = 0.90
-
-# Window assumed for a model that declares none. Deliberately small: assembling
-# against a window wider than the model's would overflow the request outright.
-FALLBACK_CONTEXT_WINDOW = 32_768
-
 
 def usable_context_window(context_window: int) -> int:
     """Input tokens a request may occupy in ``context_window``."""

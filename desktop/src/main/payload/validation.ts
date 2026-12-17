@@ -6,7 +6,8 @@ import type { PayloadTarget } from '../contracts/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attempt, attemptAsync } from '../util/errors.ts';
 import { safeRelative, validateIdentifier } from './archive.ts';
-import { type Layout, RUNTIME_ARCHIVE, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+import { type Layout, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+import { RUNTIME_ARCHIVE, SPACE_MARGIN_BYTES } from '../constants.ts';
 
 export interface ServerBundleManifest {
   schema: number;
@@ -73,9 +74,6 @@ export function readRuntimeManifestSync(file: string): RuntimeBundleManifest {
   const raw = attempt(S.readRuntimeManifestFailed, () => readFileSync(file, 'utf8'));
   return attempt(S.parseRuntimeManifestFailed, () => JSON.parse(raw) as RuntimeBundleManifest);
 }
-
-/** Headroom kept free on top of what an install or download writes. */
-export const SPACE_MARGIN_BYTES = 256 * 1024 * 1024;
 
 export async function availableSpace(dir: string): Promise<number> {
   const disk = await attemptAsync(S.diskSpaceCheckFailed, () => statfs(dir));

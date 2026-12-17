@@ -8,7 +8,6 @@ from typing import Optional
 
 from fastapi import HTTPException
 
-WORKSPACE_ROOT = os.getenv("SCRIPT_RUNNER_WORKSPACE", "/workspace")
 SHARED_SKILLS_DIR = "sandbox_skills"
 USER_SKILLS_DIR = ".skills_u"
 

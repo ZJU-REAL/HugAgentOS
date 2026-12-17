@@ -234,7 +234,16 @@ def load_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -
     Results are cached in-memory for up to ``_CATALOG_CACHE_TTL`` seconds to
     avoid repeated disk I/O and dynamic source loading on every request.
     ``fresh`` skips the cached copy (and refreshes it) for callers that must
-    observe the latest administrator choices.
+    observe the latest administrator choices. The caller owns the returned copy.
+    """
+    return copy.deepcopy(shared_catalog(include_runtime_details=include_runtime_details, fresh=fresh))
+
+
+def shared_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -> Dict[str, Any]:
+    """The cached catalog itself, for readers that never modify it.
+
+    Lookups made several times per agent assembly read ids from it without
+    copying the whole document each time.
     """
     from core.capabilities.catalog.migration import _migrate_legacy_shape
 
@@ -242,7 +251,7 @@ def load_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -
     cached_time = process_state().CATALOG_CACHE_TIME.get(include_runtime_details, 0.0)
     if (not fresh and include_runtime_details in process_state().CATALOG_CACHE
             and (now - cached_time) < _CATALOG_CACHE_TTL):
-        return copy.deepcopy(process_state().CATALOG_CACHE[include_runtime_details])
+        return process_state().CATALOG_CACHE[include_runtime_details]
 
     if catalog_common.CATALOG_PATH.exists():
         try:
@@ -273,7 +282,7 @@ def load_catalog(*, include_runtime_details: bool = True, fresh: bool = False) -
 
         _attach_runtime_details(data)
 
-    process_state().CATALOG_CACHE[include_runtime_details] = copy.deepcopy(data)
+    process_state().CATALOG_CACHE[include_runtime_details] = data
     process_state().CATALOG_CACHE_TIME[include_runtime_details] = monotonic()
     return data
 

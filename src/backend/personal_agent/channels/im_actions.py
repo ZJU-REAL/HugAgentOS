@@ -17,9 +17,9 @@ from sqlalchemy import select
 
 from core.db.models import ChatMessage
 from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
+from personal_agent.constants import COMPUTER_APPROVAL_KINDS
 
 log = logging.getLogger(__name__)
-PLACEHOLDER = "收到，我看一下…"
 # Only explicit words: everyday replies such as "好的" or "ok" must never approve an action.
 APPROVE_ONCE = {"同意", "批准", "允许", "approve", "yes"}
 APPROVE_TASK = {"全部同意", "同意全部", "都同意", "全部允许", "都允许", "approveall"}
@@ -176,7 +176,6 @@ SESSION_OPERATIONS = {"chat.create": "新建会话", "chat.update": "修改会�
 COMPUTER_ACTIONS = {"click": "点击", "double_click": "双击", "right_click": "右键点击", "move": "移动鼠标",
                     "type": "输入文字", "set_value": "填写", "key": "按键", "hotkey": "按组合键", "scroll": "滚动",
                     "open_browser": "打开网页", "menu": "选择菜单"}
-COMPUTER_KINDS = ("computer.action", "computer.steps")
 # Typed text a step shows; the whole text goes in the notice body (see explain).
 STEP_TEXT_CHARS = 80
 SCROLL_WAYS = {"up": "向上", "down": "向下", "left": "向左", "right": "向右"}
@@ -277,7 +276,7 @@ def describe(action, db=None, agent=None):
         args = action.get("args") or {}
         subject = str(args.get("title") or args.get("message") or "")[:80]
         return SESSION_OPERATIONS.get(str(action.get("operation")), "会话操作") + ("「" + subject + "」" if subject else "")
-    if kind in COMPUTER_KINDS:
+    if kind in COMPUTER_APPROVAL_KINDS:
         return describe_computer(action, db, agent)
     return str(kind or "一项操作")
 
@@ -325,7 +324,7 @@ def explain(db, agent, action):
         if chat: lines.append("对话：「" + chat[:120] + "」")
         if args.get("title"): lines.append("新标题：「" + str(args["title"]) + "」")
         return lines, str(args.get("message") or "")
-    if kind in COMPUTER_KINDS:
+    if kind in COMPUTER_APPROVAL_KINDS:
         return explain_computer(db, agent, action)
     return ["操作：" + describe(action)], ""
 
@@ -376,7 +375,7 @@ def approval_notice(db, task):
     if not origin: return
     group, web_only = (origin.get("msg") or {}).get("chat_type") == "group", False
     action = pending.get("action") or {}
-    if action.get("kind") in COMPUTER_KINDS:
+    if action.get("kind") in COMPUTER_APPROVAL_KINDS:
         # A phone screen reads a list better than one long line: device, application, then each step.
         head = "「" + _label(task) + "」需要你批准一项电脑操作。\n" + "\n".join(explain_computer(db, agent, action)[0]) + "\n"
     else:

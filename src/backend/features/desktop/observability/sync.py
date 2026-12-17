@@ -21,7 +21,8 @@ from core.db.models import (
     UserShadow,
 )
 from features.desktop.models import DesktopOutbox, utc_now_iso
-from features.desktop.observability.projection import FIELDS, insert_for, key, public_payload
+from features.desktop.observability.projection import insert_for, key, public_payload
+from features.desktop.constants import FIELDS
 from sqlalchemy import event, func, or_, select, update
 
 logger = logging.getLogger(__name__)

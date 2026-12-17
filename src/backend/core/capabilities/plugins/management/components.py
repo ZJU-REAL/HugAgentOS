@@ -9,8 +9,9 @@ from typing import Any, Dict, List, Optional
 from core.capabilities.skills.binary_files import is_binary_value
 from core.capabilities.skills.deps.detector import detect_dependencies
 from core.capabilities.skills.registry import load_skill_metadata_from_str
+from core.capabilities.skills.store import write as skill_store
 from core.capabilities.mcp import user_grants
-from core.db.models import AdminMcpServer, AdminSkill
+from core.db.models import AdminMcpServer
 from core.infra.exceptions import BadRequestError
 from core.infra.time import utc_now
 from core.harness.registry.build_governance import ensure_ontology_build_valid
@@ -151,8 +152,6 @@ def apply_skill(
             tool_names=list(meta.allowed_tools or []),
             ontology_tags=list(meta.tags or []),
         )
-    now = utc_now()
-    existing = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
     fields = dict(
         skill_content=content,
         display_name=_display_name or sk.name or skill_id,
@@ -163,17 +162,10 @@ def apply_skill(
         extra_files=extra_files,
         dependencies=deps,
         is_enabled=enabled,
-        owner_user_id=owner_user_id,
         source_plugin=slug,
-        updated_at=now,
     )
-    if existing is not None:
-        for key, val in fields.items():
-            setattr(existing, key, val)
-        for col in ("tags", "extra_files", "dependencies"):
-            flag_modified(existing, col)
-    else:
-        db.add(AdminSkill(skill_id=skill_id, created_at=now, **fields))
+    # The skill id is namespaced by plugin and owner, so the row is the plugin's own.
+    skill_store.put(db, skill_id, owner=owner_user_id, fields=fields, check=False)
     return skill_id
 
 

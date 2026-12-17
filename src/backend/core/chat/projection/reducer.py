@@ -20,18 +20,14 @@ def new_projection(run_id):
     }
 
 
-def _text(state, kind, content, **fields):
+def _text(state, kind, content):
     if not content:
         return
     blocks = state["blocks"]
-    if (
-        blocks
-        and blocks[-1]["kind"] == kind
-        and all(blocks[-1].get(k) == v for k, v in fields.items())
-    ):
+    if blocks and blocks[-1]["kind"] == kind:
         blocks[-1]["content"] += content
     else:
-        blocks.append({"kind": kind, "content": content, **fields})
+        blocks.append({"kind": kind, "content": content})
 
 
 def _tool(state, event):
@@ -181,20 +177,11 @@ def fold_projection(previous, event):
         else:
             state["blocks"].append(block)
     elif kind == "thinking":
-        if event.get("structured_reasoning") is True and not state.get("structured_reasoning"):
-            state["blocks"].append({"kind": "protocol", "structured": True})
-            state["structured_reasoning"] = True
-        _text(
-            state,
-            "thinking",
-            str(event.get("delta") or event.get("message") or ""),
-            structured=event.get("structured_reasoning") is True,
-        )
+        _text(state, "thinking", str(event.get("delta") or event.get("message") or ""))
     elif kind == "content_replace":
         state["blocks"].append(
             {"kind": "answer", "content": str(event.get("content") or event.get("text") or "")}
         )
-        state["structured_reasoning"] = True
     elif event.get("scope") == "ontology_revision":
         _signal(state, event)
     elif kind in {"tool_call_start", "tool_call_delta", "tool_call", "tool_result"}:
@@ -210,7 +197,6 @@ def fold_projection(previous, event):
                 status=event.get("status") or "success",
                 durationMs=event.get("duration_ms"),
             )
-            state["blocks"].append({"kind": "phase"})
             if tool["name"] == "choose_design":
                 state["signals"] = {
                     k: v for k, v in state["signals"].items() if v.get("type") != "design_pick"
@@ -225,7 +211,6 @@ def fold_projection(previous, event):
             parent["subSteps"] = [dict(step) for step in parent.get("subSteps", [])]
             _child(parent, event)
     elif kind == "plan_update":
-        state["blocks"].append({"kind": "phase"})
         _signal(state, event)
     elif kind == "__terminal__":
         state["terminal"] = True

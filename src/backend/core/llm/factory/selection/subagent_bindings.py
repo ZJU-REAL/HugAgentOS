@@ -31,7 +31,9 @@ async def subagent_bindings(request: AgentRequest, *, _api_scope, _elapsed, _log
     if request.user_agent is not None:
         # Override capability bindings from user_agent config
         request.enabled_mcp_ids = list(request.user_agent.mcp_server_ids or [])
-        request.enabled_skill_ids = factory_capabilities._device_available_skill_ids(
+        # On a desktop this may download the account's cloud skills first.
+        request.enabled_skill_ids = await asyncio.to_thread(
+            factory_capabilities._device_available_skill_ids,
             list(request.user_agent.skill_ids or []),
             plugin_ids=list(request.user_agent.plugin_ids or []),
             user_id=request.current_user_id,

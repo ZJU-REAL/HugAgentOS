@@ -9,14 +9,10 @@ from features.hosted_apps.schema import ApplicationPayload, ToolDefinition
 from pydantic import BaseModel
 
 from mcp.server.mcpserver import Context, MCPServer
+from extensions.mcp_servers.constants import HDR_CHAT, HDR_CONV, HDR_USER
 from extensions.mcp_servers.site_publish_mcp import impl
 
 mcp = MCPServer("hugagent-site-publish")
-
-_HDR_USER = "x-current-user-id"
-_HDR_CHAT = "x-chat-id"
-_HDR_CONV = "x-conversation-id"
-
 
 def _hdr(ctx: Optional[Context], name: str) -> Optional[str]:
     if ctx is None:
@@ -31,8 +27,8 @@ def _hdr(ctx: Optional[Context], name: str) -> Optional[str]:
 def _identity(ctx: Optional[Context]) -> Dict[str, str]:
     """Identity/session come from the runtime headers agent_factory injects."""
     return {
-        "user_id": _hdr(ctx, _HDR_USER) or "",
-        "chat_id": _hdr(ctx, _HDR_CHAT) or _hdr(ctx, _HDR_CONV) or "",
+        "user_id": _hdr(ctx, HDR_USER) or "",
+        "chat_id": _hdr(ctx, HDR_CHAT) or _hdr(ctx, HDR_CONV) or "",
     }
 
 

@@ -10,7 +10,6 @@ import pytest
 from agentscope.message import TextBlock, ToolCallBlock
 
 from core.agent_runtime import evaluation_gating
-from core.chat import evaluation_gate as gate
 from core.config.store import evaluation_gate_options as gate_options
 from core.db.engine import Base
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
@@ -18,6 +17,7 @@ from core.infra.time import utc_now
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
 
 
 class FakeModel:
@@ -114,7 +114,7 @@ def models(monkeypatch):
 
 def _stored(db):
     db.expire_all()
-    return (db.get(ChatMessage, "a2").extra_data or {}).get(gate.STORAGE_KEY)
+    return (db.get(ChatMessage, "a2").extra_data or {}).get(EVALUATION_GATE_STORAGE_KEY)
 
 
 @pytest.mark.asyncio
@@ -285,7 +285,7 @@ async def test_complete_turn_marks_and_spawns_from_one_decision(monkeypatch, chu
         user_id="u1", current_chat_seq=4, metadata={},
     )
     await completion.complete_turn(turn, chunk)
-    marked = written.get(gate_module.PENDING_KEY) is True
+    marked = written.get(EVALUATION_GATE_PENDING_KEY) is True
     assert marked is spawns and bool(spawned) is spawns
     if spawns:
         assert spawned == [{"run_id": "r2", "chat_id": "c1", "message_id": "a2",

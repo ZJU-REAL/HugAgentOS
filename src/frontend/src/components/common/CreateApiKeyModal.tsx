@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Checkbox, Input, Modal, Select } from 'antd';
 import { t } from '../../i18n';
-import { DEFAULT_API_KEY_EXPIRY, apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from './apiKeyExpiry';
+import { apiKeyExpiryOptions, expiryToDays, type ApiKeyExpiry } from './apiKeyExpiry';
+import { DEFAULT_API_KEY_EXPIRY } from '../../constants/settings';
 
 export interface CreateApiKeyInput {
   name: string;

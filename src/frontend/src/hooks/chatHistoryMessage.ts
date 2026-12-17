@@ -2,7 +2,7 @@ import { parseServerTime } from '../utils/date';
 import { t } from '../i18n';
 import { buildHistorySegments } from '../utils/segments';
 import { attachArtifactsToToolCalls } from '../utils/fileParser';
-import { stripMcpToolPrefix } from '../utils/constants';
+import { stripMcpToolPrefix } from '../utils/toolNames';
 import { quoteFromWire } from '../utils/quotedFollowUp';
 import type { ForkedHistoryMessage } from '../utils/forkHistory';
 import type { CitationItem, EvolutionSummary, OntologyGovernanceSummary, StoredSegment, ThinkingBlock, ToolCall, ReferencedChatCard } from '../types';

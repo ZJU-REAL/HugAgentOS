@@ -3,6 +3,7 @@ from sqlalchemy import Column, String, Text, Integer, Float, JSON, ForeignKey, U
 from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
+from personal_agent.constants import TASK_TITLE_MAX_CHARS
 
 class PersonalAgent(Base):
     __tablename__ = "personal_agents"
@@ -31,8 +32,6 @@ def _keep_due_time(agent, config, old, initiator):
     from personal_agent.scheduling.schedules import due_at
     agent.next_due_at = due_at(config)
 
-# A task's short name: the title the agent gave it, or the start of its goal.
-TITLE_LENGTH = 80
 
 class PersonalWorkItem(Base):
     __tablename__ = "personal_work_items"
@@ -63,7 +62,7 @@ class PersonalWorkItem(Base):
     @property
     def label_text(self):
         """The short name the agent gave the task, or the start of its goal."""
-        return ((self.checkpoint or {}).get("title") or self.goal)[:TITLE_LENGTH]
+        return ((self.checkpoint or {}).get("title") or self.goal)[:TASK_TITLE_MAX_CHARS]
 
     @property
     def label(self):

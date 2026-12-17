@@ -6,7 +6,7 @@ import { visibleWidth } from '@mariozechner/pi-tui';
 
 // Colours on even when stdout is not a TTY; theme colours are built at import, so import after.
 chalk.level = 3;
-const { Transcript, ThinkSplitter } = await import('../dist/tui/transcript.js');
+const { Transcript } = await import('../dist/tui/transcript.js');
 const { Footer } = await import('../dist/tui/footer.js');
 const { contextPercent, summarizeArgs, resultSize, parseArgs } = await import('../dist/tui/format.js');
 const { QuestionPrompt } = await import('../dist/tui/prompts/question.js');
@@ -45,12 +45,6 @@ test('thinking collapses to one line and expands with the view toggle', () => {
   t.view.expandThinking = true;
   out = screen(t.container);
   assert.match(out, /先想一想再想一想/);
-});
-
-test('inline <think> tags are split out even when cut across deltas', () => {
-  const s = new ThinkSplitter();
-  const parts = [...s.feed('<thi'), ...s.feed('nk>推理</th'), ...s.feed('ink>正文'), ...s.flush()];
-  assert.deepEqual(parts.filter((p) => p.text), [{ kind: 'thinking', text: '推理' }, { kind: 'text', text: '正文' }]);
 });
 
 test('tool call is one quiet line: name · args · size · duration', () => {
@@ -140,12 +134,16 @@ test('history renders as finished turns', () => {
   const t = fresh();
   t.renderHistory([
     { message_id: '1', role: 'user', content: '你好' },
-    { message_id: '2', role: 'assistant', content: '<think>想</think>你好！', tool_calls: [{ id: 'x', name: 'ls', input: { path: '.' }, status: 'success', output: 'a' }] },
+    { message_id: '2', role: 'assistant', content: '你好！', thinking: [{ content: '想' }], tool_calls: [{ id: 'x', name: 'ls', input: { path: '.' }, status: 'success', output: 'a' }] },
   ]);
   const out = screen(t.container);
   assert.match(out, /^ 你好\s*$/m);
   assert.match(out, /✓ ls · \./);
   assert.match(out, /你好！/);
+  assert.match(out, /思考/);
+  assert.doesNotMatch(out, /想/);
+  t.view.expandThinking = true;
+  assert.match(screen(t.container), /想/);
   assert.equal(t.lastAnswer, '你好！');
 });
 

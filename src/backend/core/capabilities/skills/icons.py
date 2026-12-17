@@ -20,11 +20,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from core.db.models import ContentBlock
+from core.capabilities.constants import MAX_ICON_LEN
 
 logger = logging.getLogger(__name__)
 
 ICON_BLOCK_ID = "skill_icons"
-MAX_ICON_LEN = 200_000  # data-URI limit (~150KB original image), prevents stuffing an oversized image into the catalog
 
 # category → built-in icon preset key (gives a meaningful default icon by category when a marketplace skill is installed).
 # Key names must match the PRESET keys in the frontend's skillIcons.tsx.

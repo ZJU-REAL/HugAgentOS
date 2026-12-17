@@ -1,6 +1,8 @@
 """Agent assembly: capabilities. """
 
 from __future__ import annotations
+
+
 from core.capabilities.skills import loader_factory
 from core.harness.registry import execution_account as skill_account
 from core.harness.registry import run_capabilities as skills
@@ -8,6 +10,7 @@ from core.harness.registry import run_capabilities as skills
 from typing import Optional
 
 import core.capabilities.catalog.api as catalog
+from core.db.threads import run_db
 
 
 def _device_available_skill_ids(
@@ -190,6 +193,30 @@ def effective_main_available_skills() -> list[str]:
         record_best_effort_failure('core.llm.factory.selection.capabilities:_effective_main_available_skills', fallback_error)
 
     return []
+
+
+def default_mcp_ids() -> list[str]:
+    """The catalog's enabled MCPs: the ambient set for a request that names none."""
+    return [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
+
+
+async def skill_ids_or_defaults(request) -> list[str]:
+    """A copy of the request's skill list, or the main agent's ambient skills.
+
+    The catalog behind both defaults refreshes from disk (and, with object
+    storage, the database) when its cache expires, so they resolve through
+    ``run_db``.
+    """
+    if isinstance(request.enabled_skill_ids, list):
+        return list(request.enabled_skill_ids)
+    return await run_db(effective_main_available_skills)
+
+
+async def mcp_ids_or_defaults(request) -> list[str]:
+    """A copy of the request's MCP list, or the catalog's enabled MCPs."""
+    if isinstance(request.enabled_mcp_ids, list):
+        return list(request.enabled_mcp_ids)
+    return await run_db(default_mcp_ids)
 
 
 def _mcp_ids_bound_to_skills(skill_ids: list[str]) -> list[str]:

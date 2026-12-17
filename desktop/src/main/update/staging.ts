@@ -11,13 +11,13 @@ import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 import { setTimeout as delay } from 'node:timers/promises';
 import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
-import { MAX_BYTES, verifyFile } from './minisign.ts';
+import { verifyFile } from './minisign.ts';
+import { MINISIGN_MAX_BYTES, UPDATE_USER_AGENT } from '../constants.ts';
 
 /** Background transfers leave most of the user's and the release source's bandwidth free. */
-export const BACKGROUND_BYTES_PER_SECOND = 4 * 1024 * 1024;
+const BACKGROUND_BYTES_PER_SECOND = 4 * 1024 * 1024;
 /** The release source admits a bounded number of requests carrying this header. */
-export const MODE_HEADER = 'x-desktop-update-mode';
-export const USER_AGENT = 'hugagent-desktop-updater';
+const MODE_HEADER = 'x-desktop-update-mode';
 const CONNECT_TIMEOUT_MS = 10_000;
 const READ_TIMEOUT_MS = 45_000;
 const FOREGROUND_TIMEOUT_MS = 30 * 60_000;
@@ -104,7 +104,7 @@ export async function fetchPackage(
   const cancelled = () => new FetchError('cancelled');
   mkdirSync(dir, { recursive: true });
   const part = join(dir, `${key}.part`);
-  const headers: Record<string, string> = { 'user-agent': USER_AGENT, ...source.headers };
+  const headers: Record<string, string> = { 'user-agent': UPDATE_USER_AGENT, ...source.headers };
   if (!Object.keys(headers).some((name) => name.toLowerCase() === 'accept')) headers.accept = 'application/octet-stream';
   if (background) headers[MODE_HEADER] = 'background';
   const deadline = background ? Infinity : Date.now() + FOREGROUND_TIMEOUT_MS;
@@ -162,7 +162,7 @@ export async function fetchPackage(
         const length = response.headers.get('content-length');
         total = length !== null && /^\d+$/.test(length) ? Number(length) : null;
       }
-      if (total !== null && total > MAX_BYTES) throw new FetchError('failed', t.tooLarge);
+      if (total !== null && total > MINISIGN_MAX_BYTES) throw new FetchError('failed', t.tooLarge);
       const file = await open(part, offset > 0 || start > 0 ? 'r+' : 'w+').catch(() => open(part, 'w+'));
       let received = start;
       try {
@@ -181,7 +181,7 @@ export async function fetchPackage(
               try {
                 idle.refresh();
                 received += chunk.byteLength;
-                if (received > MAX_BYTES) throw new FetchError('failed', t.tooLarge);
+                if (received > MINISIGN_MAX_BYTES) throw new FetchError('failed', t.tooLarge);
                 this.push(chunk);
                 progress(received, total);
                 if (background) {

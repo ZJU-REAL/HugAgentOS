@@ -2,7 +2,7 @@
 
 Covers: list/detail reads, id namespacing of a user's private install, independent copies per user,
 same-user reinstall upsert, admin global install, credential injection (secrets.json + SKILL.md
-credentials section), the installed flag, cross-owner conflict 409. ``refresh_skill_caches`` goes
+credentials section), the installed flag, cross-owner conflict 409. ``skill_store.changed`` goes
 through the global loader/engine, unrelated to this test's in-memory DB, so it is uniformly
 monkeypatched into a no-op.
 """
@@ -31,8 +31,9 @@ from core.db.models import AdminSkill
 
 @pytest.fixture(autouse=True)
 def _no_cache_refresh(monkeypatch):
-    monkeypatch.setattr(skill_versions, 'refresh_skill_caches', lambda: None)
-    monkeypatch.setattr(skill_installation, 'refresh_skill_caches', lambda: None)
+    from core.capabilities.skills.store import write as skill_store
+
+    monkeypatch.setattr(skill_store, 'changed', lambda deleted=(): None)
 
 
 @pytest.fixture

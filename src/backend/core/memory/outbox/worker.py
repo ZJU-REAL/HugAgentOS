@@ -15,6 +15,7 @@ from core.db.threads import run_db, run_in_session
 from core.memory.effect_lane import EffectLaneDeferred, ordered_l2_effect
 
 from core.memory.outbox import common
+from core.memory.constants import OUTBOX_TERMINAL_STATUSES
 from core.memory.outbox import jobs
 from core.memory.outbox import leases
 from core.memory.outbox import settlement
@@ -119,7 +120,7 @@ async def consume_outbox_job(job_id: str, *, wait_s: float = 5.0) -> dict[str, A
         snapshot = await run_db(leases.get_outbox_job, job_id)
         if snapshot is None:
             raise RuntimeError(f"outbox job disappeared: {job_id}")
-        if snapshot["status"] in common._TERMINAL or snapshot["status"] == "retry":
+        if snapshot["status"] in OUTBOX_TERMINAL_STATUSES or snapshot["status"] == "retry":
             return snapshot
         if asyncio.get_running_loop().time() >= deadline:
             return snapshot
@@ -139,6 +140,7 @@ class MemoryOutboxWorker:
         self._task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
+        self._owner_loop: Optional[asyncio.AbstractEventLoop] = None
         self.worker_id = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
 
     async def start(self) -> None:
@@ -146,6 +148,7 @@ class MemoryOutboxWorker:
             self._stop.clear()
             self._wake.clear()
             await run_db(settlement.reconcile_settlement_jobs)
+            self._owner_loop = asyncio.get_running_loop()
             process_state().active_worker = self
             self._task = asyncio.create_task(self._loop(), name="memory-outbox-worker")
 
@@ -165,7 +168,21 @@ class MemoryOutboxWorker:
         self._task = None
 
     def wake(self) -> None:
-        self._wake.set()
+        """Wake the drain loop; callable from the loop or from a worker thread.
+
+        Post-response admission commits its outbox row in a worker thread, so
+        the wake-up may come from there; an ``asyncio.Event`` may only be set on
+        its own loop.
+        """
+        loop = self._owner_loop
+        try:
+            on_loop = loop is None or asyncio.get_running_loop() is loop
+        except RuntimeError:
+            on_loop = False
+        if on_loop:
+            self._wake.set()
+        else:
+            loop.call_soon_threadsafe(self._wake.set)
 
     async def _loop(self) -> None:
         while not self._stop.is_set():

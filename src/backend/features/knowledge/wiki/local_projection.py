@@ -2,8 +2,8 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Sequence
 from features.knowledge.models import KBDocument, KBWikiPage
+from features.knowledge.constants import WIKI_PAGE_TYPE_LABELS
 from sqlalchemy.orm import Session
-from features.knowledge.wiki import local_provider_state
 
 def split_types(raw: str) -> List[str]:
     return [t.strip() for t in str(raw or "").split(",") if t.strip()]
@@ -19,7 +19,7 @@ def slim_page(page: KBWikiPage, *, with_content: bool = False) -> Dict[str, Any]
         "slug": page.slug,
         "title": page.title,
         "page_type": page.page_type,
-        "type_label": local_provider_state.PAGE_TYPE_LABELS.get(page.page_type or "", ""),
+        "type_label": WIKI_PAGE_TYPE_LABELS.get(page.page_type or "", ""),
         "summary": page.summary or "",
         "aliases": list(page.aliases or []),
         "category_path": list(page.category_path or []),

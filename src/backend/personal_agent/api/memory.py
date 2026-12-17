@@ -13,7 +13,10 @@ from personal_agent.memory import inject, layout, lint, page, seed, snapshots, s
 from personal_agent.memory.dreaming.runs import locked as locked_agent
 from personal_agent.memory.models import PersonalMemoryVersion
 from personal_agent.workspace import files
-from personal_agent.workspace.constants import WORKSPACE
+from personal_agent.constants import (
+    DREAMS_FILE, MEMORY_INDEX_FILE, MEMORY_LOCKED_MESSAGE, MEMORY_SCHEMA_FILE, MEMORY_TYPES,
+    MEMORY_TYPE_LABELS, MEMORY_WRITERS, PENDING_HEADING, WHERE_TO_START_HEADING, WORKSPACE,
+)
 
 router = APIRouter()
 
@@ -33,7 +36,7 @@ def _call(fn):
     except files.WorkspaceUnavailable:
         return success_response(data={"available": False})
     except BlockingIOError:
-        raise store.MemoryConflict(store.LOCKED) from None
+        raise store.MemoryConflict(MEMORY_LOCKED_MESSAGE) from None
 
 
 def _workspace_path(rel):
@@ -42,7 +45,7 @@ def _workspace_path(rel):
 
 def _seed(ident):
     """Make sure _schema.md and _index.md exist; never blocks on a held lock."""
-    if store.read(ident, layout.SCHEMA) is not None and store.read(ident, layout.INDEX) is not None: return
+    if store.read(ident, MEMORY_SCHEMA_FILE) is not None and store.read(ident, MEMORY_INDEX_FILE) is not None: return
     try:
         seed.seed(ident)
     except BlockingIOError:
@@ -69,16 +72,16 @@ def memory_pages(svc=Depends(service)):
     def run():
         _seed(agent.id)
         wiki = store.wiki(agent.id)
-        index = wiki.get(layout.INDEX, "")
-        pending = set(page.links(page.section(index, layout.PENDING_HEADING)))
+        index = wiki.get(MEMORY_INDEX_FILE, "")
+        pending = set(page.links(page.section(index, PENDING_HEADING)))
         pages = [_page_entry(rel, text, pending) for rel, text in wiki.items() if layout.is_page(rel)]
-        start = page.section(index, layout.WHERE_TO_START)
+        start = page.section(index, WHERE_TO_START_HEADING)
         return {"available": True, "pages": pages,
                 "index_head": inject.index_head(index),
                 "where_to_start": "\n".join(start.splitlines()[1:]).strip(),
-                "index_path": _workspace_path(layout.INDEX), "schema_path": _workspace_path(layout.SCHEMA),
-                "report_path": _workspace_path(layout.REPORT),
-                "types": [{"key": key, "label": layout.TYPE_LABELS[key]} for key in layout.TYPES],
+                "index_path": _workspace_path(MEMORY_INDEX_FILE), "schema_path": _workspace_path(MEMORY_SCHEMA_FILE),
+                "report_path": _workspace_path(DREAMS_FILE),
+                "types": [{"key": key, "label": MEMORY_TYPE_LABELS[key]} for key in MEMORY_TYPES],
                 "busy": _busy(agent)}
 
     return _call(run)
@@ -120,7 +123,7 @@ def memory_versions(
 ):
 
     agent = _agent(svc)
-    if writer and writer not in layout.WRITERS: raise BadRequestError("writer 只能是 " + "、".join(layout.WRITERS))
+    if writer and writer not in MEMORY_WRITERS: raise BadRequestError("writer 只能是 " + "、".join(MEMORY_WRITERS))
     rel = _rel(path) if path else None
 
     def run():

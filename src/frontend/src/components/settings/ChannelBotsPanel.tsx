@@ -9,9 +9,10 @@ import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { copyToClipboard } from '../../utils/clipboard';
 import { AskCard, Blank, BrandLogo, IconButton, MoreMenu, Page, confirmDanger } from '../ui';
 import { ChannelBindForm, ChannelTiles } from './ChannelBindForm';
-import { CHANNELS, webhookUrl } from './channels';
+import { BOT_CHANNELS } from '../../constants/channels';
+import { webhookUrl } from './channels';
 
-const channelOf = (bot: ChannelBot) => CHANNELS[bot.channel_type] ?? { label: bot.channel_type, logo: '' };
+const channelOf = (bot: ChannelBot) => BOT_CHANNELS[bot.channel_type] ?? { label: bot.channel_type, logo: '' };
 
 function CallbackAddress({ bot }: { bot: ChannelBot }) {
   const url = webhookUrl(bot);

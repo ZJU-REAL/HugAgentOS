@@ -6,10 +6,11 @@ import { useAgentStore } from '../../stores/agentStore';
 import { useAuthStore } from '../../stores/authStore';
 import { useHomeSuggestionsStore } from '../../stores/homeSuggestionsStore';
 import { usePageConfig, usePageConfigAll } from '../../hooks/usePageConfig';
-import { DEFAULT_PAGE_CONFIG, homeHero } from '../../utils/pageConfigDefaults';
+import { homeHero } from '../../utils/pageConfigDefaults';
 import { projectOverviewId } from '../../stores/chatStore';
 import { t } from '../../i18n';
 import type { ChatItem } from '../../types';
+import { DEFAULT_PAGE_CONFIG } from '../../constants/pageConfig';
 
 const DEFAULT_PLACEHOLDER = DEFAULT_PAGE_CONFIG.texts.input_placeholder;
 const HOME_SUGGESTIONS_PER_PAGE = 4;

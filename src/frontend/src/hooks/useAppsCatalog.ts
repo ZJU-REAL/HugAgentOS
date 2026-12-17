@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { CONFIG_STORAGE_KEY, configFetch } from '../utils/adminApi';
-import { BUILTIN_APPS, type AppItem } from '../stores/pageConfigStore';
+import { configFetch } from '../utils/adminApi';
+import { type AppItem } from '../stores/pageConfigStore';
 import { applicationText } from '../workbench/externalApi';
 import type { CatalogItem } from '../workbench/catalog';
+import { CONFIG_STORAGE_KEY } from '../constants/storage';
+import { BUILTIN_APPS } from '../constants/pageConfig';
 
 /** Permission selectors use the protected administrative catalog, not the user's projection.
  * Existing permission-only entries such as prompt_hub retain their original IDs and behavior.

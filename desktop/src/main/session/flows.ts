@@ -1,7 +1,8 @@
 // Session flows: logout, startup probe, LocalOnly session restore, deep links and device-login
 // cancellation. Navigation goes through ShellHost.navigateMain.
 import type { ConfigView, LocalServerManager, ShellHost, TokenStore } from '../contracts/index.ts';
-import { CLOUD_REQUEST_TIMEOUT_MS, cloudReachable, retryTransient, type HttpClient, type RetryOptions } from '../net/index.ts';
+import { CLOUD_REQUEST_TIMEOUT_MS } from '../constants.ts';
+import { cloudReachable, retryTransient, type HttpClient, type RetryOptions } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { sessionCookie } from './cookie.ts';

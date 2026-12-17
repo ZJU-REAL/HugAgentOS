@@ -1,5 +1,5 @@
 /** Host-only adapters. Never include the native bootstrap in bridge context. */
-export const PLATFORM_FILE_LIMIT = 8 * 1024 * 1024;
+import { PLATFORM_FILE_LIMIT } from '../constants/workbench';
 export interface RuntimeCapabilities {
  platform: 'web'|'electron'|'unsupported';
  mode: 'local'|'cloud'|'dual'|'unsupported';

@@ -1,8 +1,8 @@
 // Zoom ladder. Pure: no electron import.
+import { DEFAULT_ZOOM } from '../constants.ts';
 
 /** View → Zoom In / Out presets, same as mainstream browsers. */
 export const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] as const;
-export const DEFAULT_ZOOM = 1.0;
 const ZOOM_MIN = ZOOM_STEPS[0];
 const ZOOM_MAX = ZOOM_STEPS[ZOOM_STEPS.length - 1]!;
 

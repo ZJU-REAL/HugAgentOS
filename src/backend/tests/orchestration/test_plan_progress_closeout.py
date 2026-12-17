@@ -93,9 +93,9 @@ def test_new_user_turn_clears_the_plan(db_session):
 
 def test_live_job_blocks_settling(db_session):
     """作业还在后台跑 → 本轮结束不收尾（交付轮还会来更新它）。"""
-    from core.agent_runtime.events import _chat_has_live_job
+    from core.chat.plan_progress import chat_has_live_job
 
-    assert _chat_has_live_job("chat_1") is False
+    assert chat_has_live_job("chat_1") is False
     with db_session() as db:
         db.add(
             Job(
@@ -110,12 +110,12 @@ def test_live_job_blocks_settling(db_session):
             )
         )
         db.commit()
-    assert _chat_has_live_job("chat_1") is True
+    assert chat_has_live_job("chat_1") is True
 
     with db_session() as db:
         db.query(Job).filter(Job.job_id == "job_1").update({"status": "completed"})
         db.commit()
-    assert _chat_has_live_job("chat_1") is False
+    assert chat_has_live_job("chat_1") is False
 
 
 def test_finish_wake_prompt_reads_the_checklist_back(db_session):

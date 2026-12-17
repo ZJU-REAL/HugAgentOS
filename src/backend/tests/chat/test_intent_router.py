@@ -6,13 +6,13 @@ import pytest
 
 from core.chat import mode_route_decision as decision
 from core.chat import mode_router
-from core.chat.mode_types import SLUG_AUTO, SLUG_STANDARD, SLUG_TURBO
 from core.chat.modes import ChatModeService
 from core.config.store import intent_router_options as options_module
 from core.config.store.intent_router_options import IntentRouterOptions
 from core.db.models import ChatMessage, ChatSession, UserShadow
 from core.db.models.chat_mode import ChatMode
 from core.infra.exceptions import BadRequestError
+from core.chat.constants import SLUG_AUTO, SLUG_STANDARD, SLUG_TURBO
 
 
 def _mode(db, slug, *, scope="restricted", owner=None, enabled=True, manual=True, sort=10, desc=""):
@@ -206,7 +206,6 @@ def test_every_failure_falls_back(modes, router_env, outcome, cause):
     [
         '{"mode_slug": "turbo", "reason": "r", "confidence": 0.7}',
         '```json\n{"mode_slug": "turbo", "reason": "r", "confidence": "0.7"}\n```',
-        '<think>先想想 {"mode_slug":"standard"}</think>结论：{"mode_slug": "turbo", "reason": "r"}',
         '好的，判断如下 {"slug": "`turbo`", "confidence": 7} 以上',
     ],
 )

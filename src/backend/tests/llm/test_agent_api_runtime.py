@@ -308,11 +308,7 @@ async def test_api_sandbox_never_uses_general_pool_or_host_mounts(monkeypatch):
     def reject_mount(*args):
         raise AssertionError("API container tried to mount host data")
 
-    for name in (
-        "_make_skills_volumes",
-        "credential_mounts",
-    ):
-        monkeypatch.setattr(sessions, name, reject_mount)
+    monkeypatch.setattr(sessions, "credential_mounts", reject_mount)
     create = AsyncMock(return_value=SimpleNamespace(id="new-container"))
     monkeypatch.setitem(
         sys.modules, "opensandbox", SimpleNamespace(Sandbox=SimpleNamespace(create=create))

@@ -1,7 +1,8 @@
 import { t } from '../../i18n';
 // constants, not toolMeta: the public share page loads no plugin registry or stores.
-import { stripMcpToolPrefix, TOOL_NAME_OVERRIDES } from '../../utils/constants';
+import { stripMcpToolPrefix } from '../../utils/toolNames';
 import type { SharedToolCall } from './shareTypes';
+import { TOOL_NAME_OVERRIDES } from '../../constants/tools';
 
 function pretty(value: unknown): string {
   if (value === undefined || value === null || value === '') return '';

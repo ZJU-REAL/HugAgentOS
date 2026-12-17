@@ -2,11 +2,9 @@
  * 智能路由（mode_slug=auto）的「用户意图识别」结果。
  *
  * 后端在每轮模型输出之前合成一对工具事件：`tool_call`（tool_name=intent_recognition，
- * tool_args={question}）和 `tool_result`（result 即下面这份结构）。同一份结构也落在
- * 助手消息元数据 `intent_route` 上；历史记录里这张卡按普通工具记录返回。
+ * 见 constants/tools.ts 的 INTENT_RECOGNITION_TOOL，tool_args={question}）和 `tool_result`（result 即下面这份结构）。
+ * 同一份结构也落在助手消息元数据 `intent_route` 上；历史记录里这张卡按普通工具记录返回。
  */
-export const INTENT_RECOGNITION_TOOL = 'intent_recognition';
-
 export type IntentRouteSource = 'llm' | 'kept' | 'single_candidate' | 'first_turn_sticky' | 'fallback';
 
 export interface IntentRouteCandidate {

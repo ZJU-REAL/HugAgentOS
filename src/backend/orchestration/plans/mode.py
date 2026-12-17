@@ -23,11 +23,10 @@ from core.agent_runtime.plugin_visibility import (
     all_plugin_component_ids as _all_plugin_component_ids,
 )
 from core.agent_runtime.plugin_visibility import load_enabled_plugins as _load_enabled_plugins
-from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
+from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from core.infra.logging import LogContext
 from core.infra.time import utc_now
 from core.llm.context.rendering import append_context_text, next_request_sequence, render_context_item
-from core.llm.context.ir_constants import KIND_ATTACHMENT, KIND_REMINDER, KIND_SYSTEM_RULE, POLICY_HEAD_TAIL, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 from core.llm.context.items import make_text_context_item, session_context_metadata
 from core.llm.factory import create_agent_executor
 from core.llm.mcp.manager import close_clients
@@ -35,6 +34,14 @@ from core.llm.runtime.streaming import StreamingAgent
 from core.runs.runtime import is_run_cancelled
 from core.chat.plans import PlanService
 from sqlalchemy.orm import Session
+from core.llm.constants import (
+    KIND_ATTACHMENT,
+    KIND_REMINDER,
+    KIND_SYSTEM_RULE,
+    POLICY_HEAD_TAIL,
+    POLICY_NEVER,
+    SESSION_CONTEXT_META_KEY,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1159,17 +1166,7 @@ async def astream_execute_plan(
                     else:
                         step_text = str(reply)
 
-                    # Strip <think>...</think> tags
-                    import re
-
-                    step_text = re.sub(
-                        r"<think>.*?</think>", "", step_text, flags=re.DOTALL
-                    ).strip()
-                    # Orphan closing tag (server pre-fills the opening <think>, so the
-                    # completion starts with bare reasoning): everything before the
-                    # last </think> is reasoning, keep only the answer after it.
-                    if "</think>" in step_text:
-                        step_text = step_text.rsplit("</think>", 1)[-1].strip()
+                    step_text = step_text.strip()
 
                     from core.ontology.output_review_state import requires_output_review
 

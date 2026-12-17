@@ -2,21 +2,75 @@
 
 Replaces all os.getenv() calls for model URLs / API keys / model names.
 Thread-safe snapshots validated against a transactional database revision.
-Every worker observes committed changes on its next lookup without a restart.
+A commit in this process is seen on the next lookup; one in another worker or
+process within ``_CHECK_INTERVAL_S``, without a restart.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from core.db.engine import SessionLocal
 from core.db.models import ContentBlock, ModelProvider, ModelRoleAssignment
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
+
+# One agent assembly resolves models several times (selection, failover chain,
+# vision mode, the MCP env overlay of every owned server), and the chat
+# middleware asks for ``version`` on every model call. Comparing the revision
+# at most once a second keeps those lookups in memory.
+_CHECK_INTERVAL_S = 1.0
+_WATCHED_TABLES = frozenset({ModelProvider.__tablename__, ModelRoleAssignment.__tablename__})
+_FLAG = "_model_config_written"
+
+
+class _LocalWrites:
+    """Moves when a transaction in this process commits a model configuration change."""
+
+    generation = 0
+
+
+def _table_name(obj) -> Optional[str]:
+    return getattr(getattr(obj, "__table__", None), "name", None)
+
+
+@event.listens_for(Session, "before_flush")
+def _note_flush(session, _flush_context, _instances) -> None:
+    if session.info.get(_FLAG):
+        return
+    if (
+        any(_table_name(o) in _WATCHED_TABLES for o in session.new)
+        or any(_table_name(o) in _WATCHED_TABLES for o in session.deleted)
+        or any(_table_name(o) in _WATCHED_TABLES and session.is_modified(o) for o in session.dirty)
+    ):
+        session.info[_FLAG] = True
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _note_bulk(state) -> None:
+    mapper = state.bind_mapper
+    if (state.is_update or state.is_delete) and mapper is not None:
+        if mapper.local_table.name in _WATCHED_TABLES:
+            state.session.info[_FLAG] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _after_commit(session) -> None:
+    # This process's own change is visible to its next lookup immediately.
+    if session.info.pop(_FLAG, None):
+        _LocalWrites.generation += 1
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _reset(session, transaction) -> None:
+    if transaction.parent is None:
+        session.info.pop(_FLAG, None)
 
 
 def _optional_int(raw: Any) -> Optional[int]:
@@ -72,12 +126,13 @@ class _Snapshot:
 class ModelConfigService:
     """Thread-safe singleton that resolves role → model config from DB.
 
-    Every lookup compares the committed revision (one primary-key read) with the
-    snapshot it holds, so a change committed by any worker or process is seen
-    on the next lookup. Lookups never wait on each other: the snapshot is
-    swapped atomically, and only a revision mismatch takes the refresh lock,
-    which one thread holds while the others that saw the same mismatch wait for
-    its result instead of reading the tables again.
+    A lookup compares the committed revision (one primary-key read) with the
+    snapshot it holds, at most once per ``_CHECK_INTERVAL_S``; a commit in this
+    process skips that wait, so its own change is seen on the next lookup.
+    Lookups never wait on each other: the snapshot is swapped atomically, and
+    only a revision mismatch takes the refresh lock, which one thread holds
+    while the others that saw the same mismatch wait for its result instead of
+    reading the tables again.
     """
 
     _instance: Optional["ModelConfigService"] = None
@@ -86,6 +141,9 @@ class ModelConfigService:
     def __init__(self) -> None:
         self._snapshot = _Snapshot(revision=None, version=0)
         self._refresh_lock = threading.Lock()
+        # (monotonic time, local write generation) of the last revision check
+        # that confirmed the snapshot.
+        self._confirmed: tuple[float, int] = (float("-inf"), -1)
 
     @classmethod
     def get_instance(cls) -> "ModelConfigService":
@@ -117,6 +175,14 @@ class ModelConfigService:
         ]
         return ([primary] if primary else []) + chain
 
+    def ensure_current(self) -> None:
+        """Check the revision now, so lookups in the next second read memory only.
+
+        Async callers run this in a worker thread ahead of a burst of lookups,
+        which keeps the revision read off the event loop.
+        """
+        self._current()
+
     def invalidate_cache(self) -> None:
         """Force the next lookup to reload, for rows written without a revision bump."""
         # Under the refresh lock, so a reload already reading the old rows
@@ -129,26 +195,37 @@ class ModelConfigService:
 
         snapshot = self._snapshot
         observed = None
+        # Taken before the read, so the window never outlasts what it confirms.
+        checked_at, generation = time.monotonic(), _LocalWrites.generation
         if snapshot.revision is not None:
+            confirmed_at, confirmed_generation = self._confirmed
+            if (
+                confirmed_generation == generation
+                and checked_at - confirmed_at < _CHECK_INTERVAL_S
+            ):
+                return snapshot
             with SessionLocal() as db:
                 observed = read_revision(db)
             if observed == snapshot.revision:
+                self._confirmed = (checked_at, generation)
                 return snapshot
         with self._refresh_lock:
             # A reload finished while this thread waited. It is current only if
             # it carries the revision this lookup observed after it began.
             current = self._snapshot
             if observed is not None and current.revision == observed:
+                self._confirmed = (checked_at, generation)
                 return current
             # An error propagates; it must not silently authorize stale models.
             self._snapshot = self._load(current.version + 1)
+            self._confirmed = (checked_at, generation)
             return self._snapshot
 
     def _load(self, version: int) -> _Snapshot:
-        from core.db.model_config_revision import REVISION_KEY
+        from core.db.constants import MODEL_CONFIG_REVISION_KEY
 
         snapshot_revision = (
-            select(ContentBlock.payload).where(ContentBlock.id == REVISION_KEY).scalar_subquery()
+            select(ContentBlock.payload).where(ContentBlock.id == MODEL_CONFIG_REVISION_KEY).scalar_subquery()
         )
         with SessionLocal() as db:
             # One SELECT has one MVCC snapshot even under READ COMMITTED, so the

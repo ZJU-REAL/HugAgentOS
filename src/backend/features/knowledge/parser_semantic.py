@@ -2,10 +2,10 @@
 from __future__ import annotations
 import math
 from typing import Callable, Optional
-from features.knowledge import kb_parser_state
 from features.knowledge import parser_chunks
 from features.knowledge import parser_tokens
 from features.knowledge import parser_types
+from features.knowledge.constants import RECURSIVE_SEPARATORS
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
     """Compute cosine similarity between two vectors (pure Python)."""
@@ -113,7 +113,7 @@ def build_embedding_semantic_chunks(
 
         # Step 6: If parent is too large, use recursive split as fallback
         if parser_tokens.count_tokens(parent_text) > parent_size * 1.5:
-            sub_segments = parser_chunks.recursive_split(parent_text, separators or kb_parser_state.RECURSIVE_SEPARATORS, parent_size)
+            sub_segments = parser_chunks.recursive_split(parent_text, separators or RECURSIVE_SEPARATORS, parent_size)
             for sub in sub_segments:
                 sub = sub.strip()
                 if sub:

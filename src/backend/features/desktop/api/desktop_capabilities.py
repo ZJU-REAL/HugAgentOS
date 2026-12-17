@@ -119,7 +119,7 @@ from features.desktop.capabilities.management_context import management_context 
 def _agents_view(user_id: str) -> Dict[str, Any]:
     from features.desktop.capabilities import agents as caps_agents
     from features.desktop.capabilities import registry
-    from core.capabilities.identity_rules import KIND_AGENT
+    from core.capabilities.constants import KIND_AGENT
     from core.db.engine import SessionLocal
     from core.capabilities.agents.edition import UserAgentService
 
@@ -165,7 +165,7 @@ def _agents_view(user_id: str) -> Dict[str, Any]:
 
 def _plugins_view(user_id: str) -> Dict[str, Any]:
     from features.desktop.capabilities import registry
-    from core.capabilities.identity_rules import KIND_PLUGIN
+    from core.capabilities.constants import KIND_PLUGIN
 
     profile = _authorized_profile(user_id)
     rows = registry.list_installations(
@@ -198,7 +198,7 @@ def _plugins_view(user_id: str) -> Dict[str, Any]:
 
 
 def _installations_view(user_id: str, kind: str) -> Dict[str, Any]:
-    from core.capabilities.identity_rules import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL
+    from core.capabilities.constants import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL
 
     if kind == KIND_MCP:
         return _connectors_view(user_id)

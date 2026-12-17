@@ -8,6 +8,7 @@ import pytest
 
 import personal_agent.computer.sandbox as computer
 from personal_agent.computer.sandbox import ComputerGone, PersonalSandboxProvider
+from personal_agent.constants import DESKTOP_HOME
 
 
 class Missing(Exception):
@@ -152,7 +153,7 @@ def test_maintenance_marks_degraded_only_on_real_failures(monkeypatch, failure, 
 
 
 def test_computer_with_legacy_space_mounts_is_replaced():
-    from core.files.spaces.mounts import MOUNT_REVISION_TAG
+    from core.files.constants import MOUNT_REVISION_TAG
     box = SimpleNamespace(id="legacy", kill=AsyncMock(),
                           get_info=AsyncMock(return_value=SimpleNamespace(metadata={MOUNT_REVISION_TAG: "any"})))
     provider = object.__new__(PersonalSandboxProvider)
@@ -190,4 +191,4 @@ def test_new_computer_mounts_no_account_spaces(monkeypatch, tmp_path):
         return SimpleNamespace(id="fresh")
     monkeypatch.setattr(opensandbox.Sandbox, "create", capture)
     asyncio.run(factory({}))
-    assert [v.mount_path for v in created["volumes"]] == ["/workspace", computer.DESKTOP_HOME]
+    assert [v.mount_path for v in created["volumes"]] == ["/workspace", DESKTOP_HOME]

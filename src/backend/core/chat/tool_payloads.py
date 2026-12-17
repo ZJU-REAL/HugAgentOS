@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from core.capabilities.catalog.details import get_skill_curated_detail
+from core.chat.constants import FAST_EMIT_TOOLS
 
 _FILE_PREVIEW_MAX_LINES = 8
 _FILE_PREVIEW_MAX_CHARS = 400
@@ -181,6 +182,7 @@ def _build_skill_load_payload(skill_id: str) -> Dict[str, Any]:
 
     Returns something like {"kind": "skill_detail", "skill_id", "name", "description", "version", "tags", "detail"}.
     detail is the user_intro markdown; when skill_id is not found, only placeholder fields are filled and the frontend falls back to a default display.
+    Reads the database and possibly SKILL.md: async callers run it in a thread.
     """
     sid = (skill_id or "").strip()
     spec = get_skill_curated_detail(sid) if sid else None
@@ -205,24 +207,6 @@ def _build_skill_load_payload(skill_id: str) -> Dict[str, Any]:
     }
 
 
-# Tools whose "running" card should appear immediately even when the first
-# streaming chunk still has empty args. Needed for tools whose args take the
-# LLM a noticeable amount of time to finish writing (e.g. long JSON params),
-# otherwise the UI shows only the generic typing placeholder until the tool
-# result finally arrives.
-_FAST_EMIT_TOOLS = frozenset(
-    {
-        "Bash",
-        "write_stdin",
-        "Read",
-        "Edit",
-        "Write",
-        "Glob",
-        "Grep",
-    }
-)
-
-
 def _tool_args_ready(tool_name: str, tool_args: Any) -> bool:
     """Check if tool_call args are complete enough to emit to the frontend.
 
@@ -231,7 +215,7 @@ def _tool_args_ready(tool_name: str, tool_args: Any) -> bool:
     so the UI shows the card right away, then update when args arrive.
     """
     if not tool_args:
-        if tool_name in _FAST_EMIT_TOOLS:
+        if tool_name in FAST_EMIT_TOOLS:
             return True
         return False
     if tool_name == "view_text_file":

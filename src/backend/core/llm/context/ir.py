@@ -5,8 +5,21 @@ from dataclasses import replace
 from typing import Any, Iterable, Mapping, Optional, Sequence
 from core.harness.execution_manifest import stable_hash
 from core.llm.context import content
-from core.llm.context import ir_constants
 from core.llm.context.items import ContextAssembly, ContextItem
+from core.llm.constants import (
+    CONTEXT_SCHEMA_VERSION,
+    CONVERSATION_KINDS,
+    KIND_TOOL_CALL,
+    KIND_TOOL_RESULT,
+    KIND_USER_INPUT,
+    POLICY_HEAD_TAIL,
+    POLICY_NEVER,
+    POLICY_TAIL,
+    STEP_KINDS,
+    TOOL_KINDS,
+    VISIBILITY_MANIFEST_ONLY,
+    VISIBILITY_MODEL,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +60,11 @@ class ContextAssembler:
 
     @staticmethod
     def _mandatory(item: ContextItem) -> bool:
-        if item.visibility == ir_constants.VISIBILITY_MANIFEST_ONLY:
+        if item.visibility == VISIBILITY_MANIFEST_ONLY:
             return True
-        if item.kind in ir_constants.STEP_KINDS:
+        if item.kind in STEP_KINDS:
             return False
-        return item.truncation_policy == ir_constants.POLICY_NEVER
+        return item.truncation_policy == POLICY_NEVER
 
     @staticmethod
     def _unit_key(items: Sequence[ContextItem]) -> tuple[Any, ...]:
@@ -63,7 +76,7 @@ class ContextAssembler:
 
     @staticmethod
     def _tokens(item: ContextItem) -> int:
-        return 0 if item.visibility == ir_constants.VISIBILITY_MANIFEST_ONLY else item.token_estimate
+        return 0 if item.visibility == VISIBILITY_MANIFEST_ONLY else item.token_estimate
 
     def _cap_item(
         self,
@@ -77,8 +90,8 @@ class ContextAssembler:
             content.estimate_context_tokens(block) for block in content.tool_result_images(item.content)
         )
         if (
-            item.visibility == ir_constants.VISIBILITY_MANIFEST_ONLY
-            or item.truncation_policy == ir_constants.POLICY_NEVER
+            item.visibility == VISIBILITY_MANIFEST_ONLY
+            or item.truncation_policy == POLICY_NEVER
             or original <= budget
         ):
             records[item.item_id] = {
@@ -87,7 +100,7 @@ class ContextAssembler:
                 "final_tokens": original,
             }
             return item
-        if item.truncation_policy in {ir_constants.POLICY_HEAD_TAIL, ir_constants.POLICY_TAIL} and item.token_budget > 0:
+        if item.truncation_policy in {POLICY_HEAD_TAIL, POLICY_TAIL} and item.token_budget > 0:
             target = budget
             capped = item.with_content(
                 content.truncate_content(item.content, target, item.truncation_policy)
@@ -107,7 +120,7 @@ class ContextAssembler:
                     "final_tokens": capped.token_estimate,
                 }
                 return capped
-        if item.kind == ir_constants.KIND_TOOL_RESULT:
+        if item.kind == KIND_TOOL_RESULT:
             # Dropping a result leaves its call unanswered, which the model reads
             # as a tool that returned nothing. Keep the pair and say what happened.
             pruned = item.with_content(content.prune_tool_output(item.content, original))
@@ -137,13 +150,13 @@ class ContextAssembler:
     def _tool_pairs_balanced(unit: Sequence[ContextItem]) -> bool:
         pairs: dict[str, list[ContextItem]] = {}
         for item in unit:
-            if item.kind in ir_constants.TOOL_KINDS:
+            if item.kind in TOOL_KINDS:
                 if not item.pair_id:
                     return False
                 pairs.setdefault(item.pair_id, []).append(item)
         for pair_items in pairs.values():
-            calls = [item for item in pair_items if item.kind == ir_constants.KIND_TOOL_CALL]
-            results = [item for item in pair_items if item.kind == ir_constants.KIND_TOOL_RESULT]
+            calls = [item for item in pair_items if item.kind == KIND_TOOL_CALL]
+            results = [item for item in pair_items if item.kind == KIND_TOOL_RESULT]
             if not calls or len(calls) != len(results):
                 return False
         return True
@@ -174,7 +187,7 @@ class ContextAssembler:
         call_units: dict[str, str] = {}
         ambiguous_pairs: set[str] = set()
         for item in capped:
-            if item.kind == ir_constants.KIND_TOOL_CALL and item.pair_id:
+            if item.kind == KIND_TOOL_CALL and item.pair_id:
                 # One pair id may name a provider parallel batch (several calls
                 # in one unit); the same id across two units is unresolvable.
                 if call_units.get(item.pair_id, item.unit_id) != item.unit_id:
@@ -182,13 +195,13 @@ class ContextAssembler:
                 call_units[item.pair_id] = item.unit_id
         units: dict[str, list[ContextItem]] = {}
         for candidate in capped:
-            if candidate.kind in ir_constants.TOOL_KINDS and candidate.pair_id in ambiguous_pairs:
+            if candidate.kind in TOOL_KINDS and candidate.pair_id in ambiguous_pairs:
                 records[candidate.item_id].update(
                     action="excluded", reason="malformed_tool_pair", final_tokens=0
                 )
                 excluded.append(candidate)
                 continue
-            if candidate.kind == ir_constants.KIND_TOOL_RESULT and candidate.pair_id in call_units:
+            if candidate.kind == KIND_TOOL_RESULT and candidate.pair_id in call_units:
                 candidate = replace(candidate, unit_id=call_units[candidate.pair_id])
             units.setdefault(candidate.unit_id, []).append(candidate)
 
@@ -197,9 +210,9 @@ class ContextAssembler:
         request_index = -1
         for item in original_items:
             if (
-                item.kind == ir_constants.KIND_USER_INPUT
-                and item.truncation_policy == ir_constants.POLICY_NEVER
-                and item.visibility == ir_constants.VISIBILITY_MODEL
+                item.kind == KIND_USER_INPUT
+                and item.truncation_policy == POLICY_NEVER
+                and item.visibility == VISIBILITY_MODEL
             ):
                 request_index = arrival[item.item_id]
 
@@ -211,7 +224,7 @@ class ContextAssembler:
         aside: list[list[ContextItem]] = []
         conversation: list[list[ContextItem]] = []
         for unit in units.values():
-            is_step = any(item.kind in ir_constants.STEP_KINDS for item in unit)
+            is_step = any(item.kind in STEP_KINDS for item in unit)
             if any(self._mandatory(item) for item in unit):
                 mandatory.append(unit)
             elif is_step and request_index >= 0 and unit_start(unit) > request_index:
@@ -222,7 +235,7 @@ class ContextAssembler:
                         action="excluded", reason="malformed_tool_pair", final_tokens=0
                     )
                     excluded.append(item)
-            elif all(item.kind in ir_constants.CONVERSATION_KINDS for item in unit):
+            elif all(item.kind in CONVERSATION_KINDS for item in unit):
                 conversation.append(unit)
             else:
                 aside.append(unit)
@@ -255,7 +268,7 @@ class ContextAssembler:
             if (
                 len(unit) == 1
                 and remaining > 0
-                and item.truncation_policy in {ir_constants.POLICY_HEAD_TAIL, ir_constants.POLICY_TAIL}
+                and item.truncation_policy in {POLICY_HEAD_TAIL, POLICY_TAIL}
             ):
                 shrunk = item.with_content(
                     content.truncate_content(item.content, remaining, item.truncation_policy)
@@ -282,7 +295,7 @@ class ContextAssembler:
                 for index, item in enumerate(unit):
                     if used + conversation_tokens <= self.total_budget:
                         break
-                    if item.kind != ir_constants.KIND_TOOL_RESULT or item.truncation_policy == ir_constants.POLICY_NEVER:
+                    if item.kind != KIND_TOOL_RESULT or item.truncation_policy == POLICY_NEVER:
                         continue
                     pruned = item.with_content(content.prune_tool_output(item.content, item.token_estimate))
                     if self._tokens(pruned) >= self._tokens(item):
@@ -322,7 +335,7 @@ class ContextAssembler:
                 excluded_manifest.append(entry)
 
         payload = {
-            "schema_version": ir_constants.CONTEXT_SCHEMA_VERSION,
+            "schema_version": CONTEXT_SCHEMA_VERSION,
             "total_budget": self.total_budget,
             "used_tokens": used,
             "over_budget": over_budget,

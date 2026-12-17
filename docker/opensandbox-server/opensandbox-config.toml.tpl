@@ -29,8 +29,8 @@ execd_image = "opensandbox/execd:v1.0.17"
 # controller key and explicit Compose project name. No host-specific values
 # are stored in this template.
 allowed_host_paths = [
-    "@@HOST_REPO_PATH@@/src/backend/extensions/skills",
     # Personal mounts are selected by the authenticated user, under host storage.
+    # Skills are object-storage mounts and need no host path.
     "@@HOST_STORAGE_PATH@@",
 ]
 volume_default_size = "1Gi"
