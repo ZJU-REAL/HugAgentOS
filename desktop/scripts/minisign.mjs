@@ -83,6 +83,9 @@ async function blake2b(path) {
   return hash.digest();
 }
 
+/** Minisign key id as printed in key files: the 8 id bytes reversed, upper-case hex. */
+const keyIdHex = (bytes) => Buffer.from(bytes).reverse().toString("hex").toUpperCase();
+
 /** Signs `path`; returns the base64 `.sig` content (minisign signature file, base64-encoded). */
 export async function signFile(path, key, { timestamp = Math.floor(Date.now() / 1000) } = {}) {
   const sk = privateKey(key.seed);
@@ -94,11 +97,30 @@ export async function signFile(path, key, { timestamp = Math.floor(Date.now() / 
   return Buffer.from(body, "utf8").toString("base64");
 }
 
-/** Signs and writes `<path>.sig`. */
-export async function writeSignature(path, env = process.env) {
+/** The secret key from HUGAGENT_UPDATER_PRIVATE_KEY(_PATH), or null when the build is unsigned. */
+export function signingKeyFromEnv(env = process.env) {
   const secret = env.HUGAGENT_UPDATER_PRIVATE_KEY?.trim() || env.HUGAGENT_UPDATER_PRIVATE_KEY_PATH?.trim();
-  if (!secret) throw new Error("HUGAGENT_UPDATER_PRIVATE_KEY is required to sign updater artifacts.");
-  const key = parseSecretKey(secret, env.HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD ?? "");
+  return secret ? parseSecretKey(secret, env.HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD ?? "") : null;
+}
+
+/**
+ * Throws unless `key` is the secret half of `publicKey` (base64 of a minisign public key file):
+ * packages signed with another key would be refused by every client built with that public key.
+ */
+export function assertSecretMatchesPublicKey(key, publicKey) {
+  const text = Buffer.from(publicKey.trim(), "base64").toString("utf8");
+  const raw = Buffer.from((text.split(/\r?\n/)[1] ?? "").trim(), "base64");
+  if (raw.length !== 42 || raw.subarray(0, 2).toString("latin1") !== "Ed") {
+    throw new Error("The brand updater public key (JX_UPDATER_PUBLIC_KEY) is not a minisign Ed25519 public key.");
+  }
+  if (!raw.subarray(2, 10).equals(key.keyId) || !raw.subarray(10).equals(key.publicKey)) {
+    throw new Error(`The updater signing key (id ${keyIdHex(key.keyId)}) is not the brand updater public key ` +
+      `(JX_UPDATER_PUBLIC_KEY, id ${keyIdHex(raw.subarray(2, 10))}): clients would refuse every update.`);
+  }
+}
+
+/** Signs `path` with `key` and writes `<path>.sig`. */
+export async function writeSignature(path, key) {
   writeFileSync(`${path}.sig`, await signFile(path, key), "utf8");
   return `${path}.sig`;
 }
@@ -121,7 +143,7 @@ export function generateKeyPair(password = "", { opslimit = DEFAULT_OPSLIMIT, me
   limits.writeBigUInt64LE(memlimit, 8);
   const secretBytes = Buffer.concat([Buffer.from(encrypted ? "EdScB2" : "Ed\0\0B2", "latin1"), salt, limits, keynum]);
   const secret = `untrusted comment: rsign encrypted secret key\n${secretBytes.toString("base64")}\n`;
-  const id = Buffer.from(keyId).reverse().toString("hex").toUpperCase();
+  const id = keyIdHex(keyId);
   const publicBytes = Buffer.concat([Buffer.from("Ed", "latin1"), keyId, raw]);
   const publicText = `untrusted comment: minisign public key: ${id}\n${publicBytes.toString("base64")}\n`;
   return {

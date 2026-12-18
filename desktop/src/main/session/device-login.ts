@@ -3,9 +3,8 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { DeviceLogin, DeviceLoginView } from '../contracts/index.ts';
-import { CLOUD_REQUEST_TIMEOUT_MS, envelopeData, formatStatus, type HttpClient } from '../net/index.ts';
+import { cloudJson, formatStatus, type CloudErrors, type HttpClient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
-import { trimTrailingSlashes } from '../util/url.ts';
 import { AsyncMutex } from './epoch.ts';
 
 export interface Grant {
@@ -51,15 +50,20 @@ export function newSecret(): string {
   }
 }
 
-/** `<base>/?desktop_request=<id>`: the browser only ever sees the request id. */
-export function browserUrl(base: string, grant: Grant): string {
+/**
+ * `<base>/?desktop_request=<id>&desktop_scheme=<scheme>` for the trimmed `base`: the browser only
+ * ever sees the request id, plus this client's URL scheme so the approval page can link back
+ * to `<scheme>://auth/focus` without guessing the brand.
+ */
+export function browserUrl(base: string, grant: Grant, scheme: string): string {
   let url: URL;
   try {
-    url = new URL(`${trimTrailingSlashes(base)}/`);
+    url = new URL(`${base}/`);
   } catch {
     throw new Error(sessionStrings.loginServerInvalid);
   }
   url.searchParams.append('desktop_request', grant.request_id);
+  url.searchParams.append('desktop_scheme', scheme);
   return url.toString();
 }
 
@@ -67,31 +71,21 @@ function isU64(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-async function request(http: HttpClient, base: string, suffix: string, secret: string): Promise<Record<string, unknown>> {
-  let response;
-  try {
-    response = await http.request(`${trimTrailingSlashes(base)}/api/v1/auth/desktop/requests${suffix}`, {
-      method: 'POST',
-      json: { device_secret: secret },
-      timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
-    });
-  } catch {
-    throw new LoginError('unreachable');
-  }
-  const status = response.status;
-  if (status === 410) throw new LoginError('expired');
-  if (status === 404) throw failed(sessionStrings.loginNotSupported);
-  if (status === 429) throw failed(sessionStrings.loginTooFrequent);
-  if (!response.ok) throw failed(sessionStrings.loginServiceUnavailable(formatStatus(status)));
-  let body: unknown;
-  try {
-    body = response.json();
-  } catch {
-    throw failed(sessionStrings.loginResponseInvalidShort);
-  }
-  const data = envelopeData(body);
-  if (data === undefined) throw failed(sessionStrings.loginResponseMissingData);
-  return data;
+/** 410 expired, 404 not supported, 429 throttled; everything else is phrased as unavailable. */
+const loginErrors: CloudErrors = {
+  request: () => new LoginError('unreachable'),
+  status(status) {
+    if (status === 410) return new LoginError('expired');
+    if (status === 404) return failed(sessionStrings.loginNotSupported);
+    if (status === 429) return failed(sessionStrings.loginTooFrequent);
+    return failed(sessionStrings.loginServiceUnavailable(formatStatus(status)));
+  },
+  body: (_error, parsed) => failed(parsed ? sessionStrings.loginResponseMissingData : sessionStrings.loginResponseInvalidShort),
+};
+
+/** `base` is the trimmed server base. */
+function request(http: HttpClient, base: string, suffix: string, secret: string): Promise<Record<string, unknown>> {
+  return cloudJson(http, `${base}/api/v1/auth/desktop/requests${suffix}`, { method: 'POST', json: { device_secret: secret } }, loginErrors);
 }
 
 export async function begin(http: HttpClient, base: string, secret: string): Promise<Grant> {

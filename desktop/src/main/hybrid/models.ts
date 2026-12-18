@@ -1,6 +1,6 @@
 // Fetch the cloud model topology and import it rewritten to the
 // capability gateway. Real model credentials and cloud-only addresses never reach the client.
-import { CLOUD_REQUEST_TIMEOUT_MS, envelopeData, formatStatus, type HttpClient } from '../net/index.ts';
+import { cloudSend, phrasedErrors, responseData, type HttpClient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
@@ -52,7 +52,7 @@ export interface ModelTopology {
   revision: string;
 }
 
-/** Model topology plus its cloud revision; `null` means unchanged since `knownRevision` (HTTP 304). */
+/** Model topology (trimmed `cloudBase`) plus its cloud revision; `null` means unchanged since `knownRevision` (HTTP 304). */
 export async function fetchModelPayload(
   http: HttpClient,
   cloudBase: string,
@@ -60,44 +60,30 @@ export async function fetchModelPayload(
   deviceId: string,
   knownRevision: string | null,
 ): Promise<ModelTopology | null> {
-  const base = trimTrailingSlashes(cloudBase);
   const headers: Record<string, string> = {
     'x-desktop-device-id': deviceId,
     authorization: `Bearer ${capabilityToken}`,
   };
   if (knownRevision !== null) headers['if-none-match'] = `"${knownRevision}"`;
-  let response;
-  try {
-    response = await http.request(`${base}/api/v1/desktop/capability/models`, { headers, timeoutMs: CLOUD_REQUEST_TIMEOUT_MS });
-  } catch (error) {
-    throw new Error(sessionStrings.hybridManifestRequestFailed(errorText(error)));
-  }
+  const errors = phrasedErrors(
+    sessionStrings.hybridManifestRequestFailed,
+    sessionStrings.hybridManifestHttp,
+    sessionStrings.hybridManifestParseFailed,
+  );
+  const response = await cloudSend(http, `${cloudBase}/api/v1/desktop/capability/models`, { headers, allow: [304] }, errors);
   if (response.status === 304) return null;
-  if (!response.ok) throw new Error(sessionStrings.hybridManifestHttp(formatStatus(response.status)));
-  let body: unknown;
-  try {
-    body = response.json();
-  } catch (error) {
-    throw new Error(sessionStrings.hybridManifestParseFailed(errorText(error)));
-  }
-  const manifest = envelopeData(body) ?? {};
+  const manifest = responseData(response, errors);
   const revision = manifest.revision;
   if (typeof revision !== 'string' || revision === '') throw new Error(sessionStrings.hybridManifestNoRevision);
-  const { payload, count } = modelImportPayload(manifest, base, capabilityToken);
+  const { payload, count } = modelImportPayload(manifest, cloudBase, capabilityToken);
   return { payload, count, revision };
 }
 
 export async function importModelsOnce(http: HttpClient, localBase: string, payload: ModelImportPayload, bridgeSecret: string): Promise<void> {
-  let response;
-  try {
-    response = await http.request(`${localBase}/api/v1/models/import`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${bridgeSecret}` },
-      json: payload,
-      timeoutMs: 15_000,
-    });
-  } catch (error) {
-    throw new Error(sessionStrings.hybridImportFailed(errorText(error)));
-  }
-  if (!response.ok) throw new Error(sessionStrings.hybridImportHttp(formatStatus(response.status)));
+  await cloudSend(
+    http,
+    `${localBase}/api/v1/models/import`,
+    { method: 'POST', headers: { authorization: `Bearer ${bridgeSecret}` }, json: payload },
+    phrasedErrors(sessionStrings.hybridImportFailed, sessionStrings.hybridImportHttp),
+  );
 }

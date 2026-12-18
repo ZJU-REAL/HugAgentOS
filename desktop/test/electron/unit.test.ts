@@ -1,5 +1,5 @@
 // Pure ui-shell modules (no Electron): window sizing and zoom, window labels, navigation policy and
-// title bar chrome and drag regions.
+// title bar chrome.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,8 +7,8 @@ import path from 'node:path';
 import { adaptiveWindowDimensions, mainWindowDimensions } from '../../src/main/windows/sizing.ts';
 import { sanitizeZoom, steppedZoom, ZOOM_STEPS } from '../../src/main/windows/zoom-steps.ts';
 import { isDesktopWindow, isSessionWindow } from '../../src/main/windows/labels.ts';
-import { decideCloseConfirmNavigation, decideNavigation, grantsPermission, isShellOrigin, isUpdateProgressUrl, opensAsProgram, provisionModeOf, SENTINELS } from '../../src/main/navigation/policy.ts';
-import { dragRegionCss, wantsDragRegions } from '../../src/main/chrome/drag-regions.ts';
+import { decideCloseConfirmNavigation, decideNavigation, grantsPermission, isShellOrigin, isUpdateProgressUrl, opensAsProgram, SENTINELS } from '../../src/main/navigation/policy.ts';
+import { provisionModeFromWire, provisionModeWire } from '../../src/main/config/provision-mode.ts';
 import { progressScript } from '../../src/main/windows/update-progress-page.ts';
 import { fmt, uiStrings } from '../../src/main/strings/ui.ts';
 
@@ -52,8 +52,8 @@ describe('window sizing and zoom', () => {
     assert.ok(Math.abs(width - 1324.8) < 0.01, String(width));
     assert.ok(Math.abs(height - 838.8) < 0.01, String(height));
   });
-  it('no monitor → 1440×900 with 960×640 minimum', () => {
-    assert.deepEqual(mainWindowDimensions(null), { width: 1440, height: 900, minWidth: 960, minHeight: 640 });
+  it('the main window is sized from the display\'s DIP size', () => {
+    assert.deepEqual(mainWindowDimensions({ size: { width: 1920, height: 1080 } }), adaptiveWindowDimensions(3840, 2160, 2.0));
   });
 });
 
@@ -113,27 +113,15 @@ describe('navigation policy', () => {
     assert.ok(!isUpdateProgressUrl(`${o}/`, port));
   });
   it('provision modes', () => {
-    assert.equal(provisionModeOf('local'), 'local_only');
-    assert.equal(provisionModeOf('cloud'), 'cloud_only');
-    assert.equal(provisionModeOf('dual'), 'dual');
-    assert.equal(provisionModeOf('x'), null);
+    assert.equal(provisionModeFromWire('local'), 'local_only');
+    assert.equal(provisionModeFromWire('cloud'), 'cloud_only');
+    assert.equal(provisionModeFromWire('dual'), 'dual');
+    assert.equal(provisionModeFromWire('x'), null);
+    assert.equal(provisionModeFromWire('local_only'), null);
+    for (const mode of ['local_only', 'cloud_only', 'dual'] as const) assert.equal(provisionModeFromWire(provisionModeWire(mode)), mode);
   });
 });
 
-
-describe('drag regions', () => {
-  it('css makes surfaces drag and controls no-drag; none in quick ask', () => {
-    const css = dragRegionCss();
-    const surfaces = css.slice(0, css.indexOf('{-webkit-app-region:drag}')).split(',');
-    for (const surface of ['#hugagent-titlebar', '#hugagent-mac-titlebar', '.jx-desktopTitlebar', '.jx-chatTopbar', '.jx-frameTop', '.jx-moduleSidebarHeader']) {
-      assert.ok(surfaces.includes(surface), surface);
-    }
-    assert.ok(css.includes('.jx-chatTopbar button'));
-    assert.ok(css.includes('#hugagent-titlebar [role=menuitem]'));
-    assert.ok(!wantsDragRegions('http://127.0.0.1:1/?quickask=1'));
-    assert.ok(wantsDragRegions('http://127.0.0.1:1/'));
-  });
-});
 
 describe('update progress window', () => {
   it('drives the page API', () => {

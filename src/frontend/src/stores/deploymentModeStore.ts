@@ -12,17 +12,15 @@ import { setCapabilityPlaneReady, setHybridDual } from '../api';
  * (My Space) entry when running against the local backend.
  *
  * In dual mode the shell also pushes readiness of the local execution plane
- * over ``/__desktop/events`` (a WebSocket where the shell offers one, else SSE): ``localReady`` flips once the cloud identity
+ * over the ``/__desktop/events/socket`` WebSocket: ``localReady`` flips once the cloud identity
  * has been bridged to the local backend, i.e. once local-routed requests can
- * be served.
+ * be served. The shell and this app ship in one desktop package, so the socket is always there.
  */
 interface DesktopBoot {
   provision_mode?: string;
   active_local?: boolean;
   server_base?: string;
   local_base?: string;
-  /** The shell also serves the status frames over ``/__desktop/events/socket``. */
-  events_socket?: boolean;
 }
 
 export interface DesktopUpdateStatus {
@@ -30,10 +28,10 @@ export interface DesktopUpdateStatus {
   busy: boolean;
 }
 
+/** The shell's status frame: the local service fields at the top level, then the shell's own fields. */
 interface DesktopEvent extends Partial<LocalServiceState> {
   update?: DesktopUpdateStatus;
   bridge?: { identity_ready?: boolean; capabilities_ready?: boolean; models_ready?: boolean; error?: string | null; retrying?: boolean };
-  service?: { phase?: string; message?: string; progress?: number; ready?: boolean };
 }
 
 /** 本机服务自己的安装/启动状态，能力同步等待期间用它说明「在等什么」。 */
@@ -156,49 +154,41 @@ export const useHybridDualMode = () => useDeploymentModeStore(s => s.provisionMo
 
 /**
  * Follow the shell's status frames; each is the full state, so a lost frame or a reconnect is
- * harmless. A WebSocket stays out of the connection budget (see connectionLimited). Shells that
- * do not announce the socket, or a socket that never opens, use SSE.
+ * harmless. A WebSocket stays out of the connection budget (see connectionLimited).
  */
-function followDesktopEvents(onFrame: (data: string) => void, socket: boolean): () => void {
+function followDesktopEvents(onFrame: (data: string) => void): () => void {
   let closed = false;
-  let source: EventSource | undefined;
   let current: WebSocket | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let everOpened = false;
   let failures = 0;
-  const followSse = () => {
-    if (closed || typeof EventSource === 'undefined') return;
-    // EventSource 自带断线重连。
-    source = new EventSource('/__desktop/events');
-    source.onmessage = message => onFrame(message.data);
-  };
   const connect = () => {
     if (closed) return;
     const url = new URL('/__desktop/events/socket', location.href);
     url.protocol = url.protocol.replace('http', 'ws');
     current = new WebSocket(url);
-    current.onopen = () => { everOpened = true; failures = 0; };
+    current.onopen = () => { failures = 0; };
     current.onmessage = message => { if (typeof message.data === 'string') onFrame(message.data); };
     current.onclose = () => {
       current = undefined;
       if (closed) return;
-      if (!everOpened) { followSse(); return; }
       timer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
     };
   };
-  if (socket && typeof WebSocket !== 'undefined') connect();
-  else followSse();
+  connect();
   return () => {
     closed = true;
     clearTimeout(timer);
-    source?.close();
     current?.close();
   };
 }
 
-if (initial.isDesktop) {
-  const stop = followDesktopEvents(handleDesktopFrame, !!window.__HG_DESKTOP__?.events_socket);
+if (initial.isDesktop && typeof WebSocket !== 'undefined') {
+  const stop = followDesktopEvents(handleDesktopFrame);
   import.meta.hot?.dispose(stop);
+}
+
+function localServiceOf(status: DesktopEvent): LocalServiceState {
+  return { phase: status.phase || '', message: status.message || '', progress: status.progress ?? 0, ready: !!status.ready };
 }
 
 function handleDesktopFrame(data: string) {
@@ -213,11 +203,7 @@ function handleDesktopFrame(data: string) {
     }
     if (initial.provisionMode !== 'dual') {
       if (initial.provisionMode === 'local_only') {
-        const service = status.service ?? status;
-        const localService: LocalServiceState = {
-          phase: service.phase || '', message: service.message || '',
-          progress: service.progress ?? 0, ready: !!service.ready,
-        };
+        const localService = localServiceOf(status);
         const previous = useDeploymentModeStore.getState().localService;
         if (localService.phase !== previous?.phase || localService.message !== previous?.message ||
             localService.progress !== previous?.progress || localService.ready !== previous?.ready) {
@@ -231,14 +217,7 @@ function handleDesktopFrame(data: string) {
     const modelsReady = !!status.bridge?.models_ready;
     const capabilitySyncError = status.bridge?.error || null;
     const capabilitySyncRetrying = !!status.bridge?.retrying;
-    // The desktop shell publishes the service flat; the older UOS shell nested it.
-    const service = status.service ?? status;
-    const localService: LocalServiceState = {
-      phase: service.phase || '',
-      message: service.message || '',
-      progress: service.progress ?? 0,
-      ready: !!service.ready,
-    };
+    const localService = localServiceOf(status);
     const previous = useDeploymentModeStore.getState();
     const serviceChanged = localService.phase !== previous.localService?.phase
       || localService.message !== previous.localService?.message

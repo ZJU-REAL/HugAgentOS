@@ -69,7 +69,8 @@ export async function runInstall(state: ManagerState): Promise<void> {
   const c = state.config;
   if (state.shuttingDown) throw new Error(S.shuttingDownNoInstall);
   if (c.target === 'unsupported') throw new Error(S.noOfflineRuntimeForCpu);
-  const present = await Promise.all([c.bundleArchive, c.bundleManifest, c.runtimeArchive, c.runtimeManifest].map(isFile));
+  const { sourceArchive, sourceManifest, runtimeArchive, runtimeManifest } = c.resources;
+  const present = await Promise.all([sourceArchive, sourceManifest, runtimeArchive, runtimeManifest].map(isFile));
   if (!present.every(Boolean)) {
     throw new Error(S.bundleMissingResources);
   }
@@ -105,13 +106,13 @@ export async function runInstall(state: ManagerState): Promise<void> {
 
   let installError: unknown = null;
   try {
-    await installPayloads(state.payloadPaths(downloaded?.file ?? c.runtimeArchive), {
+    await installPayloads(state.payloadPaths(downloaded?.file ?? runtimeArchive), {
       spawnManaged: c.spawnManaged,
       verifiedRuntime: downloaded,
       isCancelled: () => state.shuttingDown,
       progress: (progress, text) => {
         state.update('installing', progress, text);
-        state.appendLog(`HUGAGENT_PROGRESS|${progress}|${text}`);
+        state.appendLog(text);
       },
     });
   } catch (error) {

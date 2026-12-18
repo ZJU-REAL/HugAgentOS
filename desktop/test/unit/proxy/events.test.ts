@@ -1,20 +1,18 @@
-// Flat status frames over /__desktop/setup/status, SSE and the events socket.
+// Flat status frames over /__desktop/setup/status and the events socket.
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { after, before, test } from 'node:test';
-import { OP_CLOSE, OP_PING, OP_TEXT } from '../../../src/main/proxy/ws.ts';
-import { clientFrame, connectWs, request, startHarness, type Harness } from './helpers.ts';
+import { OP_CLOSE, OP_PING, OP_TEXT } from '../../../src/main/util/ws.ts';
+import { clientFrame, connectWs, request, startHarness, type Harness, type WsClient } from './helpers.ts';
 
 let h: Harness;
 before(async () => {
-  h = await startHarness({}, { keepAliveMs: 50 });
+  h = await startHarness({}, { pingMs: 50 });
 });
 after(() => h.proxy.close());
 
 const FIELDS = [
-  'phase', 'progress', 'message', 'logs', 'installed', 'ready', 'supported', 'server_base',
-  'active_local', 'current_server_base', 'local_server_base', 'provision_mode', 'has_session',
-  'session_restoring', 'bridge', 'update',
+  'phase', 'progress', 'message', 'logs', 'installed', 'ready', 'supported',
+  'active_local', 'has_session', 'session_restoring', 'bridge', 'update',
 ];
 
 test('setup status is one flat frame with service fields first', async () => {
@@ -23,7 +21,7 @@ test('setup status is one flat frame with service fields first', async () => {
   assert.deepEqual(Object.keys(status), FIELDS);
   assert.deepEqual(status.logs, ['line 1']);
   assert.equal(status.has_session, true);
-  assert.equal(status.current_server_base, 'http://127.0.0.1:9');
+  assert.equal(status.active_local, false);
   assert.deepEqual(status.bridge, { identity_ready: false, capabilities_ready: false, models_ready: false, error: null, retrying: false });
   assert.deepEqual(status.update, { current_version: '1.0.5', available_version: null, busy: false });
 });
@@ -38,97 +36,80 @@ test('setup install is same-origin only and installs or starts', async () => {
   assert.deepEqual(h.localServer.calls, ['install', 'start']);
 });
 
-function sse(path: string): { frames: string[]; next: () => Promise<string>; close: () => void } {
-  const frames: string[] = [];
-  const waiters: (() => void)[] = [];
-  let buffer = '';
-  const req = http.get(`${h.base}${path}`, { agent: false }, (res) => {
-    assert.equal(res.headers['content-type'], 'text/event-stream');
-    res.setEncoding('utf8');
-    res.on('data', (chunk: string) => {
-      buffer += chunk;
-      let end;
-      while ((end = buffer.indexOf('\n\n')) >= 0) {
-        frames.push(buffer.slice(0, end));
-        buffer = buffer.slice(end + 2);
-        for (const wake of waiters.splice(0)) wake();
-      }
-    });
-  });
-  req.on('error', () => {});
-  let seen = 0;
-  return {
-    frames,
-    next: () => new Promise((resolve) => {
-      const look = (): void => {
-        while (seen < frames.length) {
-          const frame = frames[seen++]!;
-          if (frame.startsWith('data: ')) return resolve(frame.slice(6));
-        }
-        waiters.push(look);
-      };
-      look();
-    }),
-    close: () => req.destroy(),
-  };
+async function socket(query = ''): Promise<WsClient> {
+  const ws = await connectWs(`${h.base}/__desktop/events/socket${query}`, { origin: h.origin });
+  assert.equal(ws.status, 101);
+  return ws;
 }
 
-test('SSE pushes a frame per change, skips identical ones and keeps alive', async () => {
-  const stream = sse('/__desktop/events');
-  const first = JSON.parse(await stream.next());
+interface Frame {
+  phase: string;
+  progress: number;
+  logs: string[];
+  bridge: { identity_ready: boolean };
+  update: { available_version: string | null };
+}
+
+async function nextFrame(ws: WsClient): Promise<Frame> {
+  return JSON.parse((await ws.next((f) => f.opcode === OP_TEXT)).payload.toString());
+}
+
+const textFrames = (ws: WsClient): number => ws.frames.filter((f) => f.opcode === OP_TEXT).length;
+
+test('the socket pushes a frame per change, skips identical ones and pings', async () => {
+  const ws = await socket();
+  const first = await nextFrame(ws);
   assert.deepEqual(first.logs, [], 'the SPA stream leaves the installer log out');
   h.localServer.change({ logs: ['line 1', 'line 2'] }); // log-only change: no frame
   h.localServer.change({ progress: 40, phase: 'installing' });
-  const second = JSON.parse(await stream.next());
-  assert.equal(second.progress, 40);
+  assert.equal((await nextFrame(ws)).progress, 40);
   h.proxy.emit('update', { current_version: '1.0.5', available_version: '1.0.6', busy: false });
-  const third = JSON.parse(await stream.next());
-  assert.equal(third.update.available_version, '1.0.6');
-  assert.equal(stream.frames.filter((f) => f.startsWith('data: ')).length, 3);
-  await new Promise((r) => setTimeout(r, 80));
-  assert.ok(stream.frames.includes(':'), 'keep-alive comment');
-  stream.close();
+  assert.equal((await nextFrame(ws)).update.available_version, '1.0.6');
+  assert.equal(textFrames(ws), 3);
+  await ws.next((f) => f.opcode === OP_PING);
+  ws.socket!.destroy();
+  await ws.closed;
 
-  const withLogs = sse('/__desktop/events?logs=1');
-  assert.deepEqual(JSON.parse(await withLogs.next()).logs, ['line 1', 'line 2']);
-  withLogs.close();
+  const withLogs = await socket('?logs=1');
+  assert.deepEqual((await nextFrame(withLogs)).logs, ['line 1', 'line 2'], 'the setup page asks for the log');
+  withLogs.socket!.destroy();
 });
 
-test('the events socket sends the same frames to this window only', async () => {
+test('the events socket sends the frames to this window only and closes on request', async () => {
   const rejected = await connectWs(`${h.base}/__desktop/events/socket`, { origin: 'https://evil.example' });
   assert.equal(rejected.status, 403);
 
-  const ws = await connectWs(`${h.base}/__desktop/events/socket`, { origin: h.origin });
-  assert.equal(ws.status, 101);
-  const first = await ws.next((f) => f.opcode === OP_TEXT);
-  const frame = JSON.parse(first.payload.toString());
+  const ws = await socket();
+  const frame = await nextFrame(ws);
   assert.equal(frame.phase, 'installing');
   assert.deepEqual(frame.logs, []);
   h.proxy.emit('bridge', null);
   h.bridge.identity_ready = true;
   h.proxy.emit('bridge', null);
-  const second = JSON.parse((await ws.next((f) => f.opcode === OP_TEXT)).payload.toString());
-  assert.equal(second.bridge.identity_ready, true);
-  await ws.next((f) => f.opcode === OP_PING);
+  assert.equal((await nextFrame(ws)).bridge.identity_ready, true);
   ws.socket!.write(clientFrame(OP_CLOSE, Buffer.alloc(0)));
   await ws.next((f) => f.opcode === OP_CLOSE);
   await ws.closed;
 });
 
+test('the old SSE path is gone', async () => {
+  const response = await request(`${h.base}/__desktop/events`);
+  assert.notEqual(response.headers['content-type'], 'text/event-stream');
+});
+
 test('a burst of changes yields one frame, the same bytes for every subscriber', async () => {
-  const a = sse('/__desktop/events');
-  const b = sse('/__desktop/events');
-  await Promise.all([a.next(), b.next()]);
+  const a = await socket();
+  const b = await socket();
+  await Promise.all([nextFrame(a), nextFrame(b)]);
   h.localServer.change({ progress: 70 });
   h.localServer.change({ progress: 80 });
   h.proxy.emit('bridge', null);
-  const [fromA, fromB] = await Promise.all([a.next(), b.next()]);
-  assert.equal(fromA, fromB);
-  assert.equal(JSON.parse(fromA).progress, 80);
+  const [fromA, fromB] = await Promise.all([a.next((f) => f.opcode === OP_TEXT), b.next((f) => f.opcode === OP_TEXT)]);
+  assert.deepEqual(fromA.payload, fromB.payload);
+  assert.equal(JSON.parse(fromA.payload.toString()).progress, 80);
   h.localServer.change({ progress: 90 });
-  assert.equal(JSON.parse(await a.next()).progress, 90);
-  const data = (frames: string[]): number => frames.filter((f) => f.startsWith('data: ')).length;
-  assert.equal(data(a.frames), 3, 'the burst produced a single frame');
-  a.close();
-  b.close();
+  assert.equal((await nextFrame(a)).progress, 90);
+  assert.equal(textFrames(a), 3, 'the burst produced a single frame');
+  a.socket!.destroy();
+  b.socket!.destroy();
 });

@@ -13,8 +13,14 @@ export interface ShellRuntime {
   platform: ShellPlatform;
   configStore: ConfigStore;
   prefs: Prefs;
-  /** Config as resolved at startup (server_base etc. do not change while the app runs). */
+  /**
+   * Config as resolved at startup, the one source every UI module reads (server_base etc. do not
+   * change while the app runs; a run-mode change relaunches, except the hybrid-only first run, whose
+   * fixed dual config is already this snapshot).
+   */
   config: ConfigView;
+  /** Whether the run mode is chosen; the hybrid-only first run sets it without a relaunch. */
+  provisioned: boolean;
   session: SessionState;
   localServer: LocalServerManager;
   flows: SessionFlows | null;
@@ -22,8 +28,6 @@ export interface ShellRuntime {
   hybridLocal: boolean;
   /** Proxy port; 0 until the proxy is listening. */
   port: number;
-  /** Absolute path of dist/preload/index.cjs. */
-  preloadPath: string;
   /** Icon directories for the tray, most specific first. */
   iconDirs: string[];
 }
@@ -36,7 +40,6 @@ export interface WindowRegistry {
   newDesktopWindow(): void;
   showMain(): void;
   toggleQuickAsk(): void;
-  openServerConfigIn(label: string): void;
   navigateSessionWindows(url: string): void;
   openCloseConfirm(targetLabel: string): void;
 }

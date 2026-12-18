@@ -35,18 +35,19 @@ const browser = await chromium.launch({ headless: true,
 const directory = { origin: { kind: 'local', id: 'b'.repeat(32) }, revision: 'r1', items: [],
   policy: { revision: 1, defaultPinned: [], forced: [] } };
 
-async function setup(mode, { socket = false, shell } = {}) {
+async function setup(mode, { shell } = {}) {
   const page = await browser.newPage();
   const errors = [], checks = [], streams = [], failed = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('requestfailed', request => { if (request.url().includes('/commands/events')) failed.push(request.url()); });
   await page.clock.install();
-  if (shell) await page.routeWebSocket('ws://connection-budget.test/__desktop/events/socket', shell);
-  await page.addInitScript(([mode, socket]) => {
-    if (mode !== 'web') window.__HG_DESKTOP__ = { provision_mode: mode, active_local: true, events_socket: socket };
+  // Without a handler the mocked status socket stays open and silent.
+  if (mode !== 'web') await page.routeWebSocket('ws://connection-budget.test/__desktop/events/socket', shell ?? (() => {}));
+  await page.addInitScript(mode => {
+    if (mode !== 'web') window.__HG_DESKTOP__ = { provision_mode: mode, active_local: true };
     window.sse = [];
     window.EventSource = class { constructor(url) { window.sse.push(url); } close() {} };
-  }, [mode, socket]);
+  }, mode);
   await page.route('http://connection-budget.test/**', async route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('.js')) return route.fulfill({
@@ -90,7 +91,7 @@ try {
   await desktop.page.evaluate(() => window.setBusy(false));
   await until(() => desktop.streams.length === 2, 'the notification stream reopens when the response ends');
   assert.deepEqual(desktop.errors, []);
-  assert.deepEqual(await desktop.page.evaluate(() => window.sse), ['/__desktop/events'], 'a shell without the socket keeps SSE');
+  assert.deepEqual(await desktop.page.evaluate(() => window.sse), [], 'status frames never take an HTTP connection');
   await desktop.page.close();
 
   const web = await setup('web');
@@ -102,24 +103,19 @@ try {
   assert.deepEqual(web.failed, [], 'web keeps the notification stream open during a response');
   assert.deepEqual(web.errors, []);
 
-  // The shell announces the socket: status frames arrive over it, not over an HTTP connection.
+  // Status frames arrive over the socket, which reconnects when the shell closes it.
   const sockets = [];
   const frame = ready => JSON.stringify({ phase: ready ? 'ready' : 'starting', progress: ready ? 100 : 10, message: '', ready });
-  const shell = await setup('local_only', { socket: true, shell: ws => {
+  const shell = await setup('local_only', { shell: ws => {
     sockets.push(ws);
     ws.send(frame(sockets.length > 1));
     if (sockets.length === 1) setTimeout(() => ws.close(), 50);
   } });
   await until(() => sockets.length === 2, 'a closed socket reconnects');
   await shell.page.waitForFunction(() => window.deployment.getState().localService?.ready === true);
-  assert.deepEqual(await shell.page.evaluate(() => window.sse), [], 'no SSE stream while the socket works');
+  assert.deepEqual(await shell.page.evaluate(() => window.sse), [], 'no SSE stream');
   assert.deepEqual(shell.errors, []);
   await shell.page.close();
-
-  // A socket that never opens (older shell build, blocked upgrade) falls back to SSE.
-  const fallback = await setup('local_only', { socket: true });
-  await fallback.page.waitForFunction(() => window.sse.length === 1);
-  assert.deepEqual(await fallback.page.evaluate(() => window.sse), ['/__desktop/events']);
   console.log('desktop connection budget: directory checks, notification pause and status socket passed');
 } finally {
   await browser.close();

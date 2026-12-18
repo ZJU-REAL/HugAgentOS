@@ -6,7 +6,7 @@ import type { PayloadTarget } from '../contracts/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attempt, attemptAsync } from '../util/errors.ts';
 import { safeRelative, validateIdentifier } from './archive.ts';
-import { type Layout, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+import { type Layout, RUNTIME_ARCHIVE, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
 
 export interface ServerBundleManifest {
   schema: number;
@@ -43,6 +43,7 @@ export interface ActiveRelease {
 export interface ResolvedRelease {
   active: ActiveRelease;
   sourceDir: string;
+  runtimeDir: string;
   executable: string;
   smokeTest: string;
 }
@@ -57,7 +58,7 @@ export function validateManifests(server: ServerBundleManifest, runtime: Runtime
   }
   validateIdentifier(runtime.dependency_fingerprint, 'dependency fingerprint');
   if (server.dependency_fingerprint !== runtime.dependency_fingerprint) throw new Error(S.fingerprintMismatch);
-  if (runtime.archive !== 'runtime-core.tar.gz') throw new Error(S.unknownRuntimeArchive);
+  if (runtime.archive !== RUNTIME_ARCHIVE) throw new Error(S.unknownRuntimeArchive);
   safeRelative(runtime.executable, 'runtime executable');
   safeRelative(runtime.smoke_test, 'runtime smoke test');
 }
@@ -72,6 +73,9 @@ export function readRuntimeManifestSync(file: string): RuntimeBundleManifest {
   const raw = attempt(S.readRuntimeManifestFailed, () => readFileSync(file, 'utf8'));
   return attempt(S.parseRuntimeManifestFailed, () => JSON.parse(raw) as RuntimeBundleManifest);
 }
+
+/** Headroom kept free on top of what an install or download writes. */
+export const SPACE_MARGIN_BYTES = 256 * 1024 * 1024;
 
 export async function availableSpace(dir: string): Promise<number> {
   const disk = await attemptAsync(S.diskSpaceCheckFailed, () => statfs(dir));
@@ -91,7 +95,7 @@ export async function ensureFreeSpace(
   const available = await availableSpace(root);
   const sourceSize = await stat(sourceArchive).then((value) => value.size, () => 0);
   const runtimeSize = includeRuntime ? runtime.unpacked_size + runtime.archive_size : 0;
-  const required = runtimeSize + sourceSize * 3 + 256 * 1024 * 1024;
+  const required = runtimeSize + sourceSize * 3 + SPACE_MARGIN_BYTES;
   if (available < required) throw new Error(S.diskSpaceShort(gb(required), gb(available)));
 }
 
@@ -122,6 +126,16 @@ export function validateRuntimeSync(root: string, expected: RuntimeBundleManifes
   const executable = path.join(root, safeRelative(String(layout.executable), 'runtime executable'));
   const smoke = path.join(root, safeRelative(String(layout.smoke_test), 'runtime smoke test'));
   if (!isFile(executable) || !isFile(smoke)) throw new Error(S.runtimeMissingFiles);
+  browsersPath(root);
+}
+
+/** PLAYWRIGHT_BROWSERS_PATH of a runtime, as its browser-runtime.json declares it
+ *  (scripts/browser-runtime.py). */
+export function browsersPath(runtimeDir: string): string {
+  const raw = attempt(S.readRuntimeLayoutFailed, () => readFileSync(path.join(runtimeDir, 'browser-runtime.json'), 'utf8'));
+  const manifest = attempt(S.parseRuntimeLayoutFailed, () => JSON.parse(raw) as unknown);
+  const declared = (manifest as { browsers_path?: unknown } | null)?.browsers_path;
+  return path.join(runtimeDir, safeRelative(typeof declared === 'string' ? declared : '', 'browsers path'));
 }
 
 export function resolveRelease(layout: Layout, active: ActiveRelease): ResolvedRelease {
@@ -129,6 +143,7 @@ export function resolveRelease(layout: Layout, active: ActiveRelease): ResolvedR
   return {
     active,
     sourceDir: sourceReleaseDir(layout, active.source_id),
+    runtimeDir,
     executable: path.join(runtimeDir, safeRelative(active.executable, 'runtime executable')),
     smokeTest: path.join(runtimeDir, safeRelative(active.smoke_test, 'runtime smoke test')),
   };

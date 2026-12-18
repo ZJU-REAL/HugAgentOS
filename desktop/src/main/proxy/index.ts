@@ -6,15 +6,16 @@ import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import type { ProxyDeps, ProxyHandle, StartProxy } from '../contracts/index.ts';
 import { createWorkbenchPlatform } from '../workbench/index.ts';
+import { menuFlags } from '../menu/app-menu.ts';
 import { loadChromeAssets, platformTitlebarBlock } from './chrome.ts';
 import { DEFAULT_TUNING, ProxyContext, sendJson, sendStatus, type ProxyTuning } from './context.ts';
-import { StatusHub, desktopEvents, desktopEventsSocket, setupStatus, startLocalInstall } from './events.ts';
-import { isOwnHost, isProxyPath, isSameOrigin } from './origin.ts';
+import { StatusHub, desktopEventsSocket, setupStatus, startLocalInstall } from './events.ts';
+import { isOwnHost, isProxyPath, isSameOrigin, ownOrigin } from './origin.ts';
 import { loadPageTemplates, renderShellPages } from './pages.ts';
 import { HTML_TYPE, bootScript, injectedIndex, sendIndex, serveStatic } from './spa.ts';
 import { proxyHandler } from './transport.ts';
 import { RESOURCE_STREAM, resourceUpgrade } from './websocket.ts';
-import { rejectUpgrade } from './ws.ts';
+import { rejectUpgrade } from '../util/ws.ts';
 
 const ZOOM_ACTIONS = new Set(['zoom_in', 'zoom_out', 'zoom_reset']);
 
@@ -48,12 +49,13 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
 
   const chrome = loadChromeAssets(deps.paths.sharedDir);
   const templates = loadPageTemplates(deps.paths.sharedDir);
-  const hybridOnly = deps.brand.hybridOnly;
+  // The same flags as the native menu: the mode is fixed until the relaunch that changes it.
+  const titlebarFlags = menuFlags(deps.brand.hybridOnly, deps.provisioned ? ctx.provisionMode : null, deps.brand.websiteUrl);
   // Every input is fixed at startup: render each page once.
   const pages = renderShellPages({
     templates,
     brand: deps.brand,
-    pageChrome: platformTitlebarBlock(chrome, deps.chromeVariant, false, hybridOnly),
+    pageChrome: platformTitlebarBlock(chrome, deps.chromeVariant, false, titlebarFlags),
     platformName: deps.platformName,
     serverBase: ctx.serverBase,
     activeLocal: ctx.activeLocal,
@@ -72,7 +74,7 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
       localBase: ctx.localBase,
       workbenchKey: workbench.key,
     }),
-    platformTitlebarBlock(chrome, deps.chromeVariant, true, hybridOnly),
+    platformTitlebarBlock(chrome, deps.chromeVariant, true, titlebarFlags),
   );
 
   const routes = new Map<string, Route>([
@@ -96,7 +98,6 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
     ['/__desktop/setup', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.setup) }],
     ['/__desktop/setup/status', { method: 'GET', handle: (_req, res) => setupStatus(hub, res) }],
     ['/__desktop/setup/install', { method: 'POST', handle: (req, res) => startLocalInstall(ctx, hub, req, res) }],
-    ['/__desktop/events', { method: 'GET', handle: (req, res, url) => desktopEvents(ctx, hub, req, res, url) }],
   ]);
 
   const zoom = (req: http.IncomingMessage, res: http.ServerResponse, action: string): void => {
@@ -150,7 +151,7 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
     const url = requestUrl(req);
     if (!url || !isOwnHost(req.headers, ctx.port)) return rejectUpgrade(socket, 400, 'Bad Request');
     if (req.method !== 'GET') return rejectUpgrade(socket, 405, 'Method Not Allowed');
-    if (url.pathname === '/__desktop/events/socket') return desktopEventsSocket(ctx, hub, req, socket);
+    if (url.pathname === '/__desktop/events/socket') return desktopEventsSocket(ctx, hub, req, socket, url);
     if (RESOURCE_STREAM.test(url.pathname)) return resourceUpgrade(ctx, req, socket, head, url);
     rejectUpgrade(socket, 400, 'Bad Request');
   });
@@ -171,7 +172,7 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('proxy listener has no port');
   ctx.port = address.port;
-  const origin = `http://127.0.0.1:${ctx.port}`;
+  const origin = ownOrigin(ctx.port);
 
   let closing: Promise<void> | null = null;
   return {

@@ -10,12 +10,30 @@ export interface Layout {
   windows: boolean;
 }
 
+/** File name of the packaged runtime archive, as runtime-manifest.json names it. */
+export const RUNTIME_ARCHIVE = 'runtime-core.tar.gz';
+
+/** The offline server's packaged resources (scripts/prepare-bundle.mjs, scripts/build-runtime.mjs). */
+export interface BundleResources {
+  sourceArchive: string;
+  sourceManifest: string;
+  runtimeArchive: string;
+  runtimeManifest: string;
+}
+
+export function bundleResources(resourceDir: string): BundleResources {
+  return {
+    sourceArchive: path.join(resourceDir, 'server-ce.zip'),
+    sourceManifest: path.join(resourceDir, 'server-ce-manifest.json'),
+    runtimeArchive: path.join(resourceDir, RUNTIME_ARCHIVE),
+    runtimeManifest: path.join(resourceDir, 'runtime-manifest.json'),
+  };
+}
+
 /** Whether the packaged resources carry the offline server (thin bundles do not). */
 export function bundleHasPayload(resourceDir: string): boolean {
-  return (
-    existsSync(path.join(resourceDir, 'server-ce-manifest.json')) &&
-    existsSync(path.join(resourceDir, 'runtime-manifest.json'))
-  );
+  const resources = bundleResources(resourceDir);
+  return existsSync(resources.sourceManifest) && existsSync(resources.runtimeManifest);
 }
 
 /** Windows uses the short layout. A thin bundle never installs, so its layout is moot. */

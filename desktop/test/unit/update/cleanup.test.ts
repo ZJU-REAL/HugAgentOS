@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { sweepStaleInstallers } from '../../../src/main/update/cleanup.ts';
 
-test('only this app’s expired updater temp entries are removed', (t) => {
+test('only this app’s expired updater temp entries are removed', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'sweep-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const old = new Date(Date.now() - 2 * 3600_000);
@@ -15,11 +15,11 @@ test('only this app’s expired updater temp entries are removed', (t) => {
     if (stale) utimesSync(path, old, old);
     return path;
   };
-  const gone = make('HugAgentOS-1.0.6-updater-abc', true, true);
-  const fresh = make('hugagent-1.0.6-updater-new', false, true);
+  const gone = make('ExampleAgent-1.0.6-updater-abc', true, true);
+  const fresh = make('exampleagent-1.0.6-updater-new', false, true);
   const other = make('otherapp-1.0-updater-x', true);
-  const unrelated = make('hugagent-cache', true);
-  sweepStaleInstallers('HugAgentOS', dir);
+  const unrelated = make('exampleagent-cache', true);
+  await sweepStaleInstallers('exampleagent', dir);
   assert.equal(existsSync(gone), false);
   for (const kept of [fresh, other, unrelated]) assert.equal(existsSync(kept), true);
 });

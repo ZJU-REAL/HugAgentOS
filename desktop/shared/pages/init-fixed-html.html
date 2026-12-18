@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="description" content="__TAGLINE__" />
-<title>初始化 · HugAgentOS</title>
+<title>初始化 · __BRAND_NAME__</title>
 __SHELL_CSS__
 <style>.box>h1{margin-bottom:24px}</style>
 </head>
@@ -12,19 +12,22 @@ __SHELL_CSS__
   <main class="stage">
     <div class="box">
       __BRAND_MARK__
-      <h1>HugAgentOS</h1>
+      <h1>__PRODUCT_NAME__</h1>
       <div class="err full" id="err" role="alert"></div>
       <button class="btn primary lg full" id="go" type="button" onclick="start()">开始初始化</button>
     </div>
   </main>
 <script>
   var localSupported = __LOCAL_SUPPORTED__;
+  var hasWebsite = __HAS_WEBSITE__;
   var button = document.getElementById('go');
   var err = document.getElementById('err');
   if(!localSupported){
     // 缺本机运行资源只能换安装包：按钮改成去官网下载。
     err.textContent = '这个安装包缺少本机运行资源，请重新下载安装包';
-    button.textContent = '访问官网下载';
+    // 没有配置官网时只留提示：按钮无处可去。
+    if(hasWebsite) button.textContent = '访问官网下载';
+    else button.hidden = true;
   }
   function start(){
     if(!localSupported){ window.location.href = '/__desktop/menu?action=website'; return; }

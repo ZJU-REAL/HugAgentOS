@@ -528,7 +528,9 @@ an additional session. Account changes require reviewing the account and confirm
 The desktop-only proof never enters browser pages, URLs or disk.
 
 Update the server backend and web UI before distributing updated desktop packages.
-The old handoff/redeem endpoints remain available for older clients. CE local mode
+The early handoff/redeem endpoints are removed: clients from 0.5.185 on use device login only,
+older clients must upgrade first. The approval page's "open the desktop client" link uses the URL
+scheme the client sends with its request. CE local mode
 includes the same new API in the full desktop bundle. Reverse proxies must preserve the
 original Host, including nonstandard ports, for same-origin approval checks; the standard
 frontend Nginx configuration does so.

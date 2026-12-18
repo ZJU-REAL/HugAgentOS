@@ -3,6 +3,7 @@
 // 204 → no update; 200 → `{version, notes, platforms: {"<os>-<arch>": {url, signature, …}}}`.
 import type { PayloadTarget } from '../contracts/index.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
+import { updateStrings } from '../strings/update.ts';
 
 export interface UpdateOffer {
   version: string;
@@ -64,7 +65,8 @@ function text(value: unknown): string | null {
 
 /**
  * This platform's entry when its version is newer than `currentVersion`, otherwise null.
- * UOS releases carry a second signature scheme in `signature`; theirs is `minisign_signature`.
+ * During the UOS transition, UOS entries keep the old clients' Ed25519 signature in `signature`
+ * and carry the minisign one in `minisign_signature`.
  */
 export function parseManifest(
   json: unknown,
@@ -73,17 +75,17 @@ export function parseManifest(
 ): UpdateOffer | null {
   const release = record(json);
   const version = text(release?.version);
-  if (!release || !version) throw new Error('the `version` field was not found on the response');
+  if (!release || !version) throw new Error(updateStrings.manifestFieldMissing('version'));
   const { os, arch } = updaterTarget(target);
   const key = `${os}-${arch}`;
   const spec = record(record(release.platforms)?.[key]);
-  if (!spec) throw new Error(`the platform \`${key}\` was not found on the response \`platforms\` object`);
+  if (!spec) throw new Error(updateStrings.manifestPlatformMissing(key));
   const url = text(spec.url);
   const signature = text(spec.minisign_signature) ?? text(spec.signature);
-  if (!url) throw new Error('the `url` field was not found on the response');
-  if (!signature) throw new Error('the `signature` field was not found on the response');
+  if (!url) throw new Error(updateStrings.manifestFieldMissing('url'));
+  if (!signature) throw new Error(updateStrings.manifestFieldMissing('signature'));
   const parsed = new URL(url);
-  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(`unsupported update URL: ${url}`);
+  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(updateStrings.manifestUrlUnsupported(url));
   if (compareVersions(version, currentVersion) <= 0) return null;
   return {
     version: version.replace(/^v/, ''),

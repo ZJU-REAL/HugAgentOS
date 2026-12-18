@@ -31,14 +31,14 @@ try {
  const page = await browser.newPage();
  const errors = [], actions = [], requests = [];
  await page.addInitScript(() => {
-   window.eventStreams=[];
-   window.EventSource=class {
-     constructor(url) { this.url=url; window.eventStreams.push(this); }
+   window.eventSockets=[];
+   window.WebSocket=class {
+     constructor(url) { if (new URL(url).pathname === '/__desktop/events/socket') window.eventSockets.push(this); }
      close() { this.closed=true; }
    };
  });
  const pushStatus = async (status) => page.evaluate((update) => {
-   window.eventStreams.forEach(stream => stream.onmessage?.({data:JSON.stringify({update})}));
+   window.eventSockets.forEach(socket => socket.onmessage?.({data:JSON.stringify({update})}));
  }, status);
  page.on('pageerror', e => errors.push(e.message));
  await page.route('http://desktop.test/**', async route => {
@@ -84,7 +84,7 @@ try {
  await pushStatus({available_version:null, busy:false});
  await page.waitForTimeout(50);
  assert.equal(await page.evaluate(() => window.fixtureRenders), renders, 'unchanged status must not render');
- assert.equal(await page.evaluate(() => window.eventStreams.length), 1, 'reuse one desktop event stream');
+ assert.equal(await page.evaluate(() => window.eventSockets.length), 1, 'reuse one desktop event socket');
  assert.ok(!requests.includes('/__desktop/update/status'), 'no local polling');
  await page.setContent(progress);
  await page.evaluate(() => window.__set(25, 10, 40));

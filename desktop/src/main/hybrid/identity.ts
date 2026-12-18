@@ -2,11 +2,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CLOUD_REQUEST_TIMEOUT_MS, envelopeData, formatStatus, type HttpClient } from '../net/index.ts';
+import { cloudJson, cloudSend, phrasedErrors, type HttpClient } from '../net/index.ts';
+import { sessionCookie } from '../session/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { atomicWrite } from '../util/fs.ts';
-import { trimTrailingSlashes } from '../util/url.ts';
 
 /** `<config_dir>/bridge.secret`: reuse when ≥ 32 chars after trim, else 64 fresh hex chars (0600). */
 export function loadOrCreateBridgeSecret(paths: { configDir: string }): string {
@@ -51,39 +51,39 @@ export function loadOrCreateDeviceId(paths: { configDir: string }): string {
 }
 
 export async function clearCloudBridge(http: HttpClient, localBase: string, bridgeSecret: string): Promise<void> {
-  let response;
-  try {
-    response = await http.request(`${localBase}/api/v1/desktop/capability/cloud-bridge`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${bridgeSecret}` },
-      timeoutMs: 15_000,
-    });
-  } catch (error) {
-    throw new Error(sessionStrings.hybridClearBridgeFailed(errorText(error)));
-  }
-  if (!response.ok) throw new Error(sessionStrings.hybridClearBridgeHttp(formatStatus(response.status)));
+  await cloudSend(
+    http,
+    `${localBase}/api/v1/desktop/capability/cloud-bridge`,
+    { method: 'DELETE', headers: { authorization: `Bearer ${bridgeSecret}` } },
+    phrasedErrors(sessionStrings.hybridClearBridgeFailed, sessionStrings.hybridClearBridgeHttp),
+  );
 }
 
-/** `host:port` of the cloud, or "cloud" for an address that does not parse. Part of stored user ids. */
+/** Why the cloud user could not be read: the generic failure plus the detail. */
+const userFailed = (detail: string) => `${sessionStrings.hybridUserFetchFailed}: ${detail}`;
+const userErrors = phrasedErrors(userFailed, (status) => userFailed(`HTTP ${status}`), userFailed);
+
+/**
+ * `host:port` of the cloud, part of stored user ids. The local backend derives the same key from
+ * the capability token (features/desktop/bridge/identity.py shell_user_center_id).
+ */
 function cloudHostKey(cloudBase: string): string {
+  let url: URL;
   try {
-    const url = new URL(cloudBase);
-    return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
-  } catch {
-    return 'cloud';
+    url = new URL(cloudBase);
+  } catch (error) {
+    throw new Error(sessionStrings.hybridCloudBaseInvalid(errorText(error)));
   }
+  return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
 }
 
-/** The bridge user JSON from `/api/v1/me` data. */
-export function bridgeUserJson(cloudBase: string, data: Record<string, unknown>): string | null {
-  const center = data.user_center_id;
-  const ucid =
-    typeof center === 'string' && center.trim() !== ''
-      ? center
-      : typeof data.user_id === 'string'
-        ? data.user_id
-        : null;
-  if (ucid === null) return null;
+/**
+ * The bridge user JSON from `/api/v1/me` data. Throws without a `user_center_id`: the cloud
+ * refuses capability tokens for such a session, so no other id could ever match.
+ */
+export function bridgeUserJson(cloudBase: string, data: Record<string, unknown>): string {
+  const ucid = data.user_center_id;
+  if (typeof ucid !== 'string' || ucid.trim() === '') throw new Error(userFailed('user_center_id missing'));
   const str = (value: unknown) => (typeof value === 'string' ? value : null);
   return JSON.stringify({
     avatar_url: str(data.avatar_url),
@@ -94,23 +94,13 @@ export function bridgeUserJson(cloudBase: string, data: Record<string, unknown>)
   });
 }
 
-/** `/api/v1/me` → bridge user JSON, or null on any failure. */
-export async function fetchCloudUser(http: HttpClient, cloudBase: string, cookieName: string, token: string): Promise<string | null> {
-  try {
-    const response = await http.request(`${trimTrailingSlashes(cloudBase)}/api/v1/me`, {
-      headers: { cookie: `${cookieName}=${token}` },
-      timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
-    });
-    if (!response.ok) return null;
-    const body = response.json<unknown>();
-    const data = envelopeData(body) ?? body;
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) return null;
-    return bridgeUserJson(cloudBase, data as Record<string, unknown>);
-  } catch {
-    return null;
-  }
+/** `/api/v1/me` (trimmed `cloudBase`) → bridge user JSON; throws a phrased error on any failure. */
+export async function fetchCloudUser(http: HttpClient, cloudBase: string, cookieName: string, token: string): Promise<string> {
+  const data = await cloudJson(http, `${cloudBase}/api/v1/me`, { headers: { cookie: sessionCookie(cookieName, token) } }, userErrors);
+  return bridgeUserJson(cloudBase, data);
 }
 
+/** Exchanges the cloud session (trimmed `cloudBase`) for a capability token bound to `deviceId`. */
 export async function issueCapabilityOnce(
   http: HttpClient,
   cloudBase: string,
@@ -118,26 +108,12 @@ export async function issueCapabilityOnce(
   token: string,
   deviceId: string,
 ): Promise<{ token: string; expiresIn: number }> {
-  const base = trimTrailingSlashes(cloudBase);
-  let response;
-  try {
-    response = await http.request(`${base}/api/v1/desktop/capability/token`, {
-      method: 'POST',
-      json: { device_id: deviceId },
-      headers: { cookie: `${cookieName}=${token}` },
-      timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
-    });
-  } catch (error) {
-    throw new Error(sessionStrings.hybridTokenRequestFailed(errorText(error)));
-  }
-  if (!response.ok) throw new Error(sessionStrings.hybridTokenHttp(formatStatus(response.status)));
-  let body: unknown;
-  try {
-    body = response.json();
-  } catch (error) {
-    throw new Error(sessionStrings.hybridTokenParseFailed(errorText(error)));
-  }
-  const data = envelopeData(body) ?? {};
+  const data = await cloudJson(
+    http,
+    `${cloudBase}/api/v1/desktop/capability/token`,
+    { method: 'POST', json: { device_id: deviceId }, headers: { cookie: sessionCookie(cookieName, token) } },
+    phrasedErrors(sessionStrings.hybridTokenRequestFailed, sessionStrings.hybridTokenHttp, sessionStrings.hybridTokenParseFailed),
+  );
   const capability = data.token;
   if (typeof capability !== 'string' || capability === '') throw new Error(sessionStrings.hybridTokenMissing);
   const ttl = data.expires_in;

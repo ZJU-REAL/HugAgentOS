@@ -51,7 +51,8 @@ export function createWin32Adapter(): ShellPlatform {
       item.setSavePath(uniqueDownloadPath(downloadsDir(), item.getFilename()));
       flyout.track(item, win);
     },
-    credentialStore: nativeCredentialStore(native),
+    // Credential Manager names an entry by its account key alone: the service is not used.
+    credentialStore: () => nativeCredentialStore(native, ''),
     spawnManaged: (cmd, args, opts) => spawnWindowsJob(cmd, args, opts, native()),
     findStaleServer: (root) => findStaleServerWindows(root, native()),
     killStaleServer: killStaleWindows,
@@ -61,6 +62,9 @@ export function createWin32Adapter(): ShellPlatform {
       const local = process.env.LOCALAPPDATA ?? path.join(electronApp.getPath('home'), 'AppData', 'Local');
       return { localAppData: local, cache: local };
     },
+    offscreenFramesOnGpu: false,
+    // The Windows runtime ships Chromium's headless shell; skill scripts render without the relay.
+    relaysSkillRendering: false,
     attach(next) {
       deps = next;
     },

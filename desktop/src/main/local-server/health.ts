@@ -3,11 +3,15 @@ import http from 'node:http';
 import { formatStatus } from '../net/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 
+/** The `service` the backend's `/health` reports (src/backend/api/health.py): part of the
+ *  protocol, the same for every brand. */
+export const LOCAL_SERVICE_NAME = 'hugagent';
+
 /** A busy backend (capability sync, a long tool call) can answer late; that is not an outage. */
 export const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 
 /** Resolves when the local service answers as itself; rejects with the reason otherwise. */
-export function probeHealth(base: string, serviceName: string, timeoutMs = HEALTH_PROBE_TIMEOUT_MS): Promise<void> {
+export function probeHealth(base: string, timeoutMs = HEALTH_PROBE_TIMEOUT_MS): Promise<void> {
   return new Promise((resolve, reject) => {
     let settled = false;
     const fail = (reason: string): void => {
@@ -32,7 +36,7 @@ export function probeHealth(base: string, serviceName: string, timeoutMs = HEALT
         } catch {
           service = undefined;
         }
-        if (service === serviceName) {
+        if (service === LOCAL_SERVICE_NAME) {
           settled = true;
           clearTimeout(timer);
           resolve();

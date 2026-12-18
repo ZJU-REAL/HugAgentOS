@@ -4,6 +4,8 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { retryTransient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
+import { errorText } from '../util/errors.ts';
+import { isCookieName } from './cookie.ts';
 import { action, begin, browserUrl, LoginError, newSecret, type Attempt, type Grant } from './device-login.ts';
 import type { FlowContext } from './flows.ts';
 
@@ -12,7 +14,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 async function openBrowser(ctx: FlowContext, grant: Grant): Promise<boolean> {
   let url: string;
   try {
-    url = browserUrl(ctx.serverBase, grant);
+    url = browserUrl(ctx.serverBase, grant, ctx.scheme);
   } catch {
     return true; // An invalid base opens nothing and reports nothing.
   }
@@ -105,6 +107,18 @@ export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
   }
 }
 
+/** Every consumer reads config.raw.cookie_name per request, so the new name applies at once. */
+function adoptCookieName(ctx: FlowContext, name: string): void {
+  if (ctx.config.raw.cookie_name === name) return;
+  ctx.config.raw.cookie_name = name;
+  try {
+    ctx.saveCookieName(name);
+  } catch (error) {
+    // This session works; the next launch re-learns the name at its next login.
+    console.error(`[auth] ${errorText(error)}`);
+  }
+}
+
 async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<void> {
   const { session, deviceLogin: login, http } = ctx;
   const { epoch, generation } = attempt;
@@ -137,8 +151,9 @@ async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<voi
     if (status === 'delivered') {
       const token = typeof data?.token === 'string' && data.token ? data.token : null;
       if (token === null) break;
-      // The server's cookie name must match the configured session namespace.
-      if (data?.cookie_name !== ctx.cookieName) {
+      // The server names its session cookie; one that cannot go into a Cookie header is refused.
+      const cookieName = typeof data?.cookie_name === 'string' ? data.cookie_name : '';
+      if (!isCookieName(cookieName)) {
         login.setMessage(sessionStrings.loginCookieMismatch);
         break;
       }
@@ -146,6 +161,7 @@ async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<voi
       try {
         if (!live()) break;
         if (!session.accept(epoch, token)) break;
+        adoptCookieName(ctx, cookieName);
         ctx.tokens.save(ctx.serverBase, token);
         session.epoch.activate(epoch);
       } finally {

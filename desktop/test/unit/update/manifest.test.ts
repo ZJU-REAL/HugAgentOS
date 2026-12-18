@@ -20,15 +20,16 @@ test('picks this platform and skips old versions', () => {
   assert.deepEqual(parseManifest(manifest, 'windows-x86_64', '1.0.5'), { version: '1.0.6', notes: 'n', url: spec.url, signature: spec.signature });
   assert.equal(parseManifest(manifest, 'darwin-aarch64', '1.0.5')?.url, 'https://r.example/app.tar.gz');
   assert.equal(parseManifest(manifest, 'windows-x86_64', '1.0.6'), null);
-  assert.throws(() => parseManifest(manifest, 'linux-x86_64', '1.0.5'), /platform `linux-x86_64` was not found/);
+  assert.throws(() => parseManifest(manifest, 'linux-x86_64', '1.0.5'), /没有 linux-x86_64 平台/);
 });
 
 test('the minisign signature wins over the UOS one; unusable entries are refused', () => {
   const release = (entry: object) => ({ version: '2.0.0', platforms: { 'linux-aarch64': entry } });
   assert.equal(parseManifest(release({ ...spec, minisign_signature: 'mini' }), 'linux-aarch64', '1.0.0')?.signature, 'mini');
-  assert.throws(() => parseManifest(release({ url: 'file:///x', signature: 's' }), 'linux-aarch64', '1.0.0'), /unsupported update URL/);
+  assert.equal(parseManifest(release(spec), 'linux-aarch64', '1.0.0')?.signature, spec.signature);
+  assert.throws(() => parseManifest(release({ url: 'file:///x', signature: 's' }), 'linux-aarch64', '1.0.0'), /更新地址协议不受支持/);
   assert.throws(() => parseManifest(release({ url: 'https://x' }), 'linux-aarch64', '1.0.0'), /signature/);
-  assert.throws(() => parseManifest({ version: '2.0.0', ...spec }, 'linux-aarch64', '1.0.0'), /not found/);
+  assert.throws(() => parseManifest({ version: '2.0.0', ...spec }, 'linux-aarch64', '1.0.0'), /linux-aarch64 平台/);
 });
 
 test('semver comparison', () => {

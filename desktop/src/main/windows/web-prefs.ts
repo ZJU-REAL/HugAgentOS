@@ -1,14 +1,13 @@
 // webPreferences shared by every shell window.
 import type { WebPreferences } from 'electron';
 
-/** Session windows (main, main-N, quickask): preload + default partition (shared zoom map). */
-export function sessionWebPreferences(preloadPath: string): WebPreferences {
+/** Session windows (main, main-N, quickask): default partition (shared zoom map), no preload. */
+export function sessionWebPreferences(): WebPreferences {
   return {
     contextIsolation: true,
     nodeIntegration: false,
     sandbox: true,
     webSecurity: true,
-    preload: preloadPath,
   };
 }
 

@@ -1,16 +1,13 @@
 // minisign verification with node:crypto Ed25519: prehashed `ED` signatures (what
 // scripts/minisign.mjs writes), the trusted comment always checked. Keys and signatures are base64 of the minisign text files
-// (the built-in public key below, `<artifact>.sig` next to each package).
-import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
+// (the brand's updater public key, config/brand.ts; `<artifact>.sig` next to each package).
+import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
+import { blake2b } from '@noble/hashes/blake2.js';
 
 /** No update package is larger than 8 GiB. */
 export const MAX_BYTES = 8 * 1024 * 1024 * 1024;
-
-/** Updater public key trusted by every installed client (key id 28228CD179B81766). */
-export const UPDATER_PUBLIC_KEY =
-  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4MjI4Q0QxNzlCODE3NjYKUldSbUY3aDUwWXdpS0w2bW1tYzU4Tk4xUDJpRnRLdUhZVjc4ZXIyYzhoWUtHUjMzUkhnRS9RRkoK';
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 
@@ -72,14 +69,31 @@ function checkHeader(sig: MinisignSignature, pk: MinisignPublicKey): void {
   if (!verify(null, global, pk.key, sig.globalSignature)) throw new Error('invalid trusted comment signature');
 }
 
-/** Streams the file; throws with the reason when `publicKey` did not sign it. */
-export async function verifyFile(path: string, signature: string, publicKey: string): Promise<void> {
+/** The prehash a package is signed over: BLAKE2b-512, fed chunk by chunk. */
+export function packageHash(): { update(chunk: Uint8Array): void; digest(): Uint8Array } {
+  // Not createHash('blake2b512'): Electron's BoringSSL has no BLAKE2b.
+  const hash = blake2b.create({ dkLen: 64 });
+  return {
+    update: (chunk) => void hash.update(chunk),
+    digest: () => hash.digest(),
+  };
+}
+
+/** Throws with the reason when `publicKey` did not sign the package whose packageHash() is `digest`. */
+export function verifyDigest(digest: Uint8Array, signature: string, publicKey: string): void {
   const pk = parsePublicKey(publicKey);
   const sig = parseSignature(signature);
   checkHeader(sig, pk);
+  if (!verify(null, digest, pk.key, sig.signature)) throw new Error('signature verification failed');
+}
+
+/** Streams the file; throws with the reason when `publicKey` did not sign it. */
+export async function verifyFile(path: string, signature: string, publicKey: string): Promise<void> {
+  // Key and header first: a wrong key fails before the package is read.
+  checkHeader(parseSignature(signature), parsePublicKey(publicKey));
   const size = (await stat(path)).size;
   if (size > MAX_BYTES) throw new Error('package exceeds 8 GiB');
-  const hash = createHash('blake2b512');
+  const hash = packageHash();
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  if (!verify(null, hash.digest(), pk.key, sig.signature)) throw new Error('signature verification failed');
+  verifyDigest(hash.digest(), signature, publicKey);
 }

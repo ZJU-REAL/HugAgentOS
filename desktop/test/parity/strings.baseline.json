@@ -1,5 +1,5 @@
 {
-  "comment": "Every user-visible string of the desktop shell as released in 1.0.5 (Rust shell, desktop/shared, installer hooks, uninstall cleanup, Info.plist). The current shell must keep each one verbatim (test/parity/strings.test.ts).",
+  "comment": "Every user-visible string of the desktop shell as released in 1.0.5 (Rust shell, desktop/shared, installer hooks, uninstall cleanup, Info.plist). The current shell must keep each one verbatim (test/parity/strings.test.ts). Brand-dependent texts (login tagline, microphone usage) are checked by their brand-free fragment: the product name comes from JX_BRAND_NAME (default HugAgentOS; the microphone text said HugAgentOS in 1.0.5).",
   "brandPlaceholder": "HugAgentOS",
   "count": 439,
   "strings": [
@@ -26,7 +26,7 @@
     {
       "text": "HugAgentOS AI 智能助手",
       "fragments": [
-        "HugAgentOS AI 智能助手"
+        " AI 智能助手"
       ],
       "lang": "zh",
       "target": "strings",
@@ -4270,7 +4270,7 @@
     {
       "text": "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text.",
       "fragments": [
-        "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text."
+        " uses the microphone only when you start voice input, to convert your speech into editable text."
       ],
       "lang": "en",
       "target": "plist",

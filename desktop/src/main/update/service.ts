@@ -7,7 +7,7 @@ import { errorText } from '../util/errors.ts';
 import { findUpdate, privateVerifiedCopy } from './check.ts';
 import { sweepStaleInstallers } from './cleanup.ts';
 import type { UpdateOffer } from './manifest.ts';
-import { UPDATER_PUBLIC_KEY, parsePublicKey } from './minisign.ts';
+import { parsePublicKey } from './minisign.ts';
 import { startMonitor } from './monitor.ts';
 import { FetchError, fetchPackage, prune, staged, stagingKey, type FetchFn, type Mode } from './staging.ts';
 import * as state from './state.ts';
@@ -21,6 +21,7 @@ export const BUSY_RETRIES = 6;
 
 export interface ServiceOptions {
   fetch?: FetchFn;
+  /** Test hook; the brand's updater public key otherwise. */
   publicKey?: string;
   random?: () => number;
   /** Cancellable wait; resolves false when `signal` aborted first. */
@@ -42,7 +43,7 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
   prefetch(): Promise<void>;
 } {
   const kind = deps.bundleKind;
-  const publicKey = options.publicKey ?? UPDATER_PUBLIC_KEY;
+  const publicKey = options.publicKey ?? deps.brand.updaterPublicKey;
   const random = options.random ?? Math.random;
   const wait = options.wait ?? defaultWait;
   const jitter = (max: number) => Math.floor(random() * max);
@@ -72,7 +73,9 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
       url: offer.url, signature: offer.signature, publicKey,
       ...(options.fetch ? { fetch: options.fetch } : {}),
     }, dir, key, mode, progress);
-  const sweep = () => sweepStaleInstallers(deps.brand.name, options.tempDir);
+  // Once per process: later checks share the first sweep.
+  let swept: Promise<void> | undefined;
+  const sweep = () => (swept ??= sweepStaleInstallers(deps.brand.name, options.tempDir));
   const reportError = async (text: string) => {
     console.error(`[update] ${text}`);
     const body = t.errorBody(current(), text);

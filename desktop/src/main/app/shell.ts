@@ -1,6 +1,7 @@
 // Composes the Shell object every ui-shell module receives.
 import { BrowserWindow, dialog } from 'electron';
 import { dispatchForWindow } from '../menu/actions.ts';
+import { ownOrigin } from '../proxy/origin.ts';
 import { createWindowRegistry } from '../windows/registry.ts';
 import { createZoomController } from '../windows/zoom.ts';
 import { isSessionWindow } from '../windows/labels.ts';
@@ -32,7 +33,7 @@ export function createShell(rt: ShellRuntime, lifecycle: Lifecycle): Shell {
     },
     exit: (opts) => lifecycle.exit(opts),
     isQuitting: () => lifecycle.isQuitting(),
-    url: (path) => `http://127.0.0.1:${rt.port}${path}`,
+    url: (path) => `${ownOrigin(rt.port)}${path}`,
     homeUrl: () => shell.url('/'),
     async info(message, title) {
       const parent = BrowserWindow.getFocusedWindow();

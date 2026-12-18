@@ -28,14 +28,15 @@
     "electron": "43.4.1",
     "electron-builder": "26.15.3",
     "esbuild": "^0.25.0",
-    "playwright": "^1.66.0",
     "eslint": "^9.39.5",
+    "playwright": "^1.66.0",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.75.0"
   },
   "type": "module",
   "main": "dist/main/index.cjs",
   "dependencies": {
+    "@noble/hashes": "2.5.0",
     "extract-zip": "2.0.1",
     "tar": "7.5.22"
   },

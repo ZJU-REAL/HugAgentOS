@@ -7,6 +7,7 @@ import { errorText } from '../util/errors.ts';
 import { attachShellWindow } from './attach.ts';
 import { openCloseConfirm } from './close-confirm.ts';
 import { isDesktopWindow, isSessionWindow, QUICKASK } from './labels.ts';
+import { navigateWindow } from './navigate.ts';
 import { mainWindowDimensions } from './sizing.ts';
 import { sessionWebPreferences } from './web-prefs.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
@@ -39,7 +40,7 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       const s = shell();
       const { rt } = s;
       const display = screen.getPrimaryDisplay();
-      const dims = mainWindowDimensions(display ?? null);
+      const dims = mainWindowDimensions(display);
       const size = { width: Math.round(dims.width), height: Math.round(dims.height) };
       const position = rt.platform.mainWindowPosition(created++, display.workArea, size);
       const win = new BrowserWindow({
@@ -51,7 +52,7 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
         // The spec sizes are content sizes.
         useContentSize: true,
         show: true,
-        webPreferences: sessionWebPreferences(rt.preloadPath),
+        webPreferences: sessionWebPreferences(),
       });
       windows.set(label, win);
       win.once('closed', () => { if (windows.get(label) === win) windows.delete(label); });
@@ -71,10 +72,9 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       const { rt } = s;
       const label = `main-${nextWindow++}`;
       try {
-        const cfg = rt.configStore.load();
         const path = startPath({
-          provisioned: rt.configStore.isProvisioned(),
-          usesLocalServer: cfg.usesLocalServer(),
+          provisioned: rt.provisioned,
+          usesLocalServer: rt.config.usesLocalServer(),
           needsInstall: () => rt.hybridLocal && rt.localServer.needsInstall(),
           hasToken: rt.session.hasToken(),
         });
@@ -101,7 +101,7 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       }
       const win = new BrowserWindow({
         ...fixedWindowOptions(windowSpecs.quickask, s.rt.brand.name),
-        webPreferences: sessionWebPreferences(s.rt.preloadPath),
+        webPreferences: sessionWebPreferences(),
       });
       windows.set(QUICKASK, win);
       win.once('closed', () => { if (windows.get(QUICKASK) === win) windows.delete(QUICKASK); });
@@ -109,19 +109,19 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       win.focus();
       void win.loadURL(s.url('/?quickask=1')).catch((error) => s.log('window', 'cannot load quick ask', error));
     },
-    openServerConfigIn(label) {
-      const win = registry.get(label);
-      if (!win) return;
-      const target = JSON.stringify(shell().url('/__desktop/server-config'));
-      void win.webContents.executeJavaScript(`window.location.assign(${target})`).catch(() => {});
-      showWindow(win);
-    },
     navigateSessionWindows(url) {
-      const home = shell().homeUrl();
+      const s = shell();
+      const home = s.homeUrl();
       for (const { label, win } of registry.all()) {
         if (!isSessionWindow(label)) continue;
-        const destination = label === QUICKASK && url === home ? `${url}?quickask=1` : url;
-        void win.webContents.executeJavaScript(`window.location.replace(${JSON.stringify(destination)})`).catch(() => {});
+        if (label === QUICKASK) {
+          // Quick ask only shows the signed-in app: it reloads on a new session; shell pages (login, setup) are
+          // the main window's, so on session loss it just goes away (toggling it then shows the main window).
+          if (url === home) navigateWindow(win, s.url('/?quickask=1'), 'replace').catch((error) => s.log('window', 'cannot load quick ask', error));
+          else win.hide();
+          continue;
+        }
+        navigateWindow(win, url, 'replace').catch((error) => s.log('window', `cannot load ${url}`, error));
       }
     },
     openCloseConfirm(targetLabel) {

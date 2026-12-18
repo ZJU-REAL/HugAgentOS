@@ -9,15 +9,16 @@ import { attemptAsync, errorText } from '../util/errors.ts';
 import { readOptional } from '../util/fs.ts';
 import { activate, commitDirectory, pruneChildren, removeTree, STAGING_MARKER, stagingPath, writeState, writeStateJson } from './activation.ts';
 import { extractRuntime, extractZip, safeRelative, sha256Bytes, sha256File, validateIdentifier, verifyFileHash } from './archive.ts';
-import { activePath, bundleHasPayload, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
+import { activePath, bundleHasPayload, type BundleResources, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
 import {
   type ActiveRelease, ensureFreeSpace, isFile, readRuntimeManifestSync, readServerManifestSync, resolveRelease,
   type ResolvedRelease, type RuntimeBundleManifest, validateManifests, validateRuntimeSync, validateSource,
 } from './validation.ts';
 
 export type { ActiveRelease, RuntimeBundleManifest, ServerBundleManifest } from './validation.ts';
-export type { Layout } from './layout.ts';
-export { isWindowsTarget, releasesRoot, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+export type { BundleResources, Layout } from './layout.ts';
+export { bundleResources, isWindowsTarget, releasesRoot, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+export { availableSpace, browsersPath, gb, SPACE_MARGIN_BYTES } from './validation.ts';
 export { removeTree } from './activation.ts';
 
 /** `platformTarget`, or 'unsupported' for thin bundles (no offline payload in the packaged resources). */
@@ -25,13 +26,27 @@ export function currentTarget(resourceDir: string, platformTarget: PayloadTarget
   return bundleHasPayload(resourceDir) ? platformTarget : 'unsupported';
 }
 
-export interface PayloadPaths {
+/** The resources to install from; `runtimeArchive` may instead be a downloaded runtime. */
+export interface PayloadPaths extends BundleResources {
   layout: Layout;
   target: PayloadTarget;
-  sourceArchive: string;
-  sourceManifest: string;
-  runtimeArchive: string;
-  runtimeManifest: string;
+}
+
+function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) if (value !== undefined) out[key] = value;
+  return out;
+}
+
+/** Environment of every runtime Python process (smoke test, backend): UTF-8 stdio whatever the
+ *  system code page, and no bytecode written into the release tree. */
+export function pythonEnv(base: Record<string, string> = stringEnv(process.env)): Record<string, string> {
+  return {
+    ...base,
+    PYTHONUTF8: '1',
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONDONTWRITEBYTECODE: '1',
+  };
 }
 
 /** An archive whose sha256 was already computed over exactly these bytes (a fresh download). */
@@ -211,7 +226,7 @@ export async function installPayloads(paths: PayloadPaths, options: InstallOptio
   const resolved = resolveRelease(layout, active);
   await runDiagnostic(options.spawnManaged, resolved.executable, [resolved.smokeTest, '--source', resolved.sourceDir], {
     cwd: resolved.sourceDir,
-    env: { ...stringEnv(process.env), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+    env: pythonEnv(),
     timeoutMs: options.smokeTimeoutMs ?? 300_000,
     isCancelled: options.isCancelled,
   });
@@ -219,12 +234,6 @@ export async function installPayloads(paths: PayloadPaths, options: InstallOptio
   activate(layout, active);
   progress(90, S.progressInstalled);
   return resolveRelease(layout, active);
-}
-
-export function stringEnv(env: NodeJS.ProcessEnv): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(env)) if (value !== undefined) out[key] = value;
-  return out;
 }
 
 export function restorePrevious(layout: Layout): boolean {

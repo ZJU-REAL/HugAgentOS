@@ -11,9 +11,9 @@ the browser follows the redirect and the frontend posts the ticket back to
 uvicorn worker, so the state between them cannot live in one process: with
 ``WEB_CONCURRENCY > 1`` an in-process dict loses roughly ``1 - 1/N`` of all
 logins. It is therefore kept in Redis, with the same key/TTL discipline as
-:mod:`core.auth.oa_ticket_store` and :mod:`features.desktop.auth.ticket_store`:
-sha256 of the token as the key, atomic GETDEL on consume, TTL-bounded. Without
-Redis the backend degrades to in-process storage, which is sound because
+:mod:`core.auth.oa_ticket_store`: sha256 of the token as the key, atomic
+GETDEL on consume, TTL-bounded. Without Redis the backend degrades to
+in-process storage, which is sound because
 :mod:`core.infra.worker_count` already clamps such a deployment to one worker.
 """
 from __future__ import annotations

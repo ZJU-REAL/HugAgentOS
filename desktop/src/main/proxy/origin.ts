@@ -6,16 +6,19 @@ function header(headers: IncomingHttpHeaders, name: string): string | undefined 
   return Array.isArray(value) ? value[0] : value;
 }
 
+/** The listener's origin: windows only ever load http://127.0.0.1:<port>. */
+export function ownOrigin(port: number): string {
+  return `http://127.0.0.1:${port}`;
+}
+
 /**
  * Whether the request comes from this window's own page. The proxy injects credentials on
- * behalf of the caller, so only pages on its own origin (127.0.0.1 or localhost, same port)
- * may use it. Without `Origin`, `Sec-Fetch-Site` must say same-origin or none.
+ * behalf of the caller, so only pages on its own origin may use it. Without `Origin`,
+ * `Sec-Fetch-Site` must say same-origin or none.
  */
 export function isSameOrigin(headers: IncomingHttpHeaders, port: number): boolean {
   const origin = header(headers, 'origin');
-  if (origin !== undefined) {
-    return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
-  }
+  if (origin !== undefined) return origin === ownOrigin(port);
   const site = header(headers, 'sec-fetch-site');
   if (site === undefined) return false;
   const lower = site.toLowerCase();
@@ -27,7 +30,7 @@ export function isSameOrigin(headers: IncomingHttpHeaders, port: number): boolea
  * reaches the port under its own name and would read the page with its native key.
  */
 export function isOwnHost(headers: IncomingHttpHeaders, port: number): boolean {
-  return headers.host === `127.0.0.1:${port}` || headers.host === `localhost:${port}`;
+  return headers.host === `127.0.0.1:${port}`;
 }
 
 const ASSET_ID = /^[A-Za-z0-9_-]{43}$/;

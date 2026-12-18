@@ -26,4 +26,7 @@ export const updateStrings = {
   cancelled: '下载已取消。',
   incomplete: '更新包下载不完整',
   cannotResume: '发布源无法续传更新包',
+  manifestFieldMissing: (f: string) => `更新清单缺少 ${f} 字段`,
+  manifestPlatformMissing: (k: string) => `更新清单没有 ${k} 平台的安装包`,
+  manifestUrlUnsupported: (u: string) => `更新地址协议不受支持：${u}`,
 } as const;

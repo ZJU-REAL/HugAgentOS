@@ -26,10 +26,11 @@ function darwinDownload(item: DownloadItem): void {
 
 export function createDarwinAdapter(arch: string): ShellPlatform {
   let deps: PlatformAttach | null = null;
-  const native = () => {
+  const attached = () => {
     if (!deps) throw new Error('platform not attached');
-    return loadNative(deps.resourceDir, deps.appRoot);
+    return deps;
   };
+  const native = () => loadNative(attached().resourceDir, attached().appRoot);
   return {
     target: arch === 'arm64' ? 'darwin-aarch64' : 'darwin-x86_64',
     name: 'macos',
@@ -52,7 +53,7 @@ export function createDarwinAdapter(arch: string): ShellPlatform {
     installAppMenu,
     onCloseRequested: () => 'hide',
     handleDownload: darwinDownload,
-    credentialStore: nativeCredentialStore(native),
+    credentialStore: ({ keychainService }) => nativeCredentialStore(native, keychainService),
     spawnManaged: spawnPosixGroup,
     findStaleServer: findStaleServerPs,
     killStaleServer: killStalePosix,
@@ -69,6 +70,8 @@ export function createDarwinAdapter(arch: string): ShellPlatform {
     pathInputs(app) {
       return { localAppData: null, cache: path.join(app.getPath('home'), 'Library', 'Caches') };
     },
+    offscreenFramesOnGpu: true,
+    relaysSkillRendering: true,
     attach(next) {
       deps = next;
     },

@@ -1,11 +1,11 @@
 // Same-origin, routing and resource-asset predicates.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isCloudSitePath, isModuleAssetRequest, isProxyPath, isSameOrigin } from '../../../src/main/proxy/origin.ts';
+import { isCloudSitePath, isModuleAssetRequest, isOwnHost, isProxyPath, isSameOrigin } from '../../../src/main/proxy/origin.ts';
 
 test('only this window\'s own pages may use the injected credentials', () => {
   assert.ok(isSameOrigin({ origin: 'http://127.0.0.1:5173' }, 5173));
-  assert.ok(isSameOrigin({ origin: 'http://localhost:5173' }, 5173));
+  assert.ok(!isSameOrigin({ origin: 'http://localhost:5173' }, 5173));
   assert.ok(isSameOrigin({ 'sec-fetch-site': 'same-origin' }, 5173));
   // Direct navigation (the shell's sentinels).
   assert.ok(isSameOrigin({ 'sec-fetch-site': 'none' }, 5173));
@@ -18,6 +18,12 @@ test('only this window\'s own pages may use the injected credentials', () => {
   assert.ok(!isSameOrigin({ origin: 'null', 'sec-fetch-site': 'same-origin' }, 5173));
   // curl and other local programs give neither.
   assert.ok(!isSameOrigin({}, 5173));
+});
+
+test('the listener answers only under the address windows load', () => {
+  assert.ok(isOwnHost({ host: '127.0.0.1:5173' }, 5173));
+  assert.ok(!isOwnHost({ host: 'localhost:5173' }, 5173));
+  assert.ok(!isOwnHost({ host: 'rebound.example:5173' }, 5173));
 });
 
 test('opaque asset exception is capability scoped and read only', () => {

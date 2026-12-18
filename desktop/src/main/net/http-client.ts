@@ -60,16 +60,6 @@ export function formatStatus(status: number): string {
   return reason ? `${status} ${reason}` : `${status} <unknown status code>`;
 }
 
-/**
- * The `data` member of a cloud JSON envelope `{ data }`: undefined when the body is not an
- * object or has no `data`, an empty record when `data` is not a plain object.
- */
-export function envelopeData(body: unknown): Record<string, unknown> | undefined {
-  if (body === null || typeof body !== 'object' || !('data' in body)) return undefined;
-  const data = (body as { data: unknown }).data;
-  return data !== null && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
-}
-
 function armConnectTimeout(socket: net.Socket, readyEvent: 'connect' | 'secureConnect', timeoutMs: number): void {
   const timer = setTimeout(() => {
     socket.destroy(new HttpError('connect-timeout', `connect timed out after ${timeoutMs} ms`));

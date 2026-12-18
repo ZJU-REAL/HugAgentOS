@@ -1,7 +1,8 @@
 // User-visible strings of the session area (config/, session/, hybrid/, net/).
 export const sessionStrings = {
   // brand
-  defaultTagline: 'HugAgentOS AI 智能助手',
+  /** Login tagline when JX_BRAND_TAGLINE is unset. */
+  defaultTagline: (brand: string) => `${brand} AI 智能助手`,
 
   // server.json / prefs.json
   configParseFailed: '[config] server.json 解析失败，回退默认配置',

@@ -25,12 +25,9 @@
   Goto hugagent_install_mode_done
 
   hugagent_install_mode_write:
-  CreateDirectory "$APPDATA\com.hugagent.desktop"
-  FileOpen $R3 "$APPDATA\com.hugagent.desktop\install-mode" w
-  FileWrite $R3 "$R2"
-  FileClose $R3
-  ; 单独写一次性待处理标记：兼容已有 server.json 的旧版客户端升级。
-  FileOpen $R3 "$APPDATA\com.hugagent.desktop\install-mode.pending" w
+  ; 一次性待处理标记，应用首启读取后删除（src/main/config/server-config.ts）。
+  CreateDirectory "$APPDATA\${HUGAGENT_BUNDLE_ID}"
+  FileOpen $R3 "$APPDATA\${HUGAGENT_BUNDLE_ID}\install-mode.pending" w
   FileWrite $R3 "$R2"
   FileClose $R3
 
@@ -41,7 +38,7 @@
   ; 清理助手嵌入卸载器，先验证根路径；不访问 junction 重定向的运行目录。
   InitPluginsDir
   File /oname=$PLUGINSDIR\hugagent-uninstall-cleanup.ps1 "${HUGAGENT_UNINSTALL_CLEANUP_SOURCE}"
-  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\com.hugagent.desktop" -ValidateOnly`
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}" -BundleId "${HUGAGENT_BUNDLE_ID}" -ValidateOnly`
   Pop $R4
   Pop $R3
   StrCmp $R4 "0" hugagent_uninstall_root_valid
@@ -78,10 +75,10 @@
   ; 结束所有从 local-server 运行目录里启动的进程：服务本体、脚本执行、内置 MCP，
   ; 以及上次异常退出留下的孤儿。只看可执行文件所在位置，不会碰其它产品或系统 Python。
   ; 进程退出后再原子移走运行目录。
-  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$root=[IO.Path]::GetFullPath('$LOCALAPPDATA\com.hugagent.desktop\local-server').TrimEnd('\') + '\'; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$root,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { & taskkill.exe /PID $$_.ProcessId /T /F | Out-Null }"`
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$root=[IO.Path]::GetFullPath('$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}\local-server').TrimEnd('\') + '\'; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$root,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { & taskkill.exe /PID $$_.ProcessId /T /F | Out-Null }"`
   Sleep 500
 
-  StrCpy $R6 "$LOCALAPPDATA\com.hugagent.desktop\local-server"
+  StrCpy $R6 "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}\local-server"
   ; 仅有新版顶层能力而运行目录缺失时，仍允许用户明确清理。
   CreateDirectory "$R6"
   StrCpy $R7 ""
@@ -90,17 +87,17 @@
   ; 整体原子改名。这样卸载器不用同步枚举数万个 venv/Node 小文件。
   StrCmp $R5 "1" hugagent_uninstall_detach_runtime
   IfFileExists "$R6\data" 0 hugagent_uninstall_detach_runtime
-  GetTempFileName $R7 "$LOCALAPPDATA\com.hugagent.desktop"
+  GetTempFileName $R7 "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}"
   Delete "$R7"
   ClearErrors
   Rename "$R6\data" "$R7"
   IfErrors hugagent_uninstall_preserve_failed
 
   hugagent_uninstall_detach_runtime:
-  GetTempFileName $R8 "$LOCALAPPDATA\com.hugagent.desktop"
+  GetTempFileName $R8 "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}"
   Delete "$R8"
   ${GetFileName} $R8 $R9
-  StrCpy $R8 "$LOCALAPPDATA\com.hugagent.desktop\remove-$R9"
+  StrCpy $R8 "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}\remove-$R9"
   ClearErrors
   Rename "$R6" "$R8"
   IfErrors hugagent_uninstall_detach_failed
@@ -117,7 +114,7 @@
   ClearErrors
   CopyFiles /SILENT "$PLUGINSDIR\hugagent-uninstall-cleanup.ps1" "$R8\hugagent-uninstall-cleanup.ps1"
   IfErrors hugagent_uninstall_cleanup_copy_failed
-  ExecShell "" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$R8\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\com.hugagent.desktop" -DetachedRuntime "$R8" -DeleteData $R5` SW_HIDE
+  ExecShell "" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$R8\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\${HUGAGENT_BUNDLE_ID}" -BundleId "${HUGAGENT_BUNDLE_ID}" -DetachedRuntime "$R8" -DeleteData $R5` SW_HIDE
   Goto hugagent_uninstall_cleanup_done
   hugagent_uninstall_cleanup_copy_failed:
   MessageBox MB_OK|MB_ICONEXCLAMATION "无法启动安全清理，文件已保留在：$R8"

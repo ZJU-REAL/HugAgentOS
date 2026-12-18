@@ -84,7 +84,7 @@ describe('ui-shell', () => {
     }
   });
 
-  it('drag regions: title-row surfaces drag, their controls stay clickable', async () => {
+  it('drag regions from page CSS: title-row surfaces drag, their controls stay clickable', async () => {
     await t.main.waitForFunction(() => getComputedStyle(document.getElementById('topbar')!).getPropertyValue('-webkit-app-region') === 'drag', null, { timeout: 5000 }).catch(() => {});
     const regions = await t.main.evaluate(() => {
       const style = (sel: string) => (getComputedStyle(document.querySelector(sel)!) as any).webkitAppRegion ?? getComputedStyle(document.querySelector(sel)!).getPropertyValue('-webkit-app-region');
@@ -201,6 +201,33 @@ describe('ui-shell', () => {
     assert.equal(await asked(), 2);
     await navigate('main', '/');
     await t.main.waitForSelector('#ready');
+  });
+
+  it('shell-started loads (New Chat) ask a page with unsaved edits first', async () => {
+    const answer = (response: number) => t.app.evaluate(({ dialog }, r) => {
+      const g = globalThis as any;
+      (dialog as any).showMessageBox = async (...args: any[]) => { g.__dialogs.push(args[args.length - 1]); return { response: r, checkboxChecked: false }; };
+    }, response);
+    const asked = () => t.app.evaluate(() => (globalThis as any).__dialogs.filter((d: any) => d.type === 'question').length);
+    await navigate('main', '/');
+    await t.main.waitForURL((url) => url.pathname === '/');
+    await t.main.waitForSelector('#ready');
+    const before = await asked();
+    await t.app.evaluate(async () => {
+      await (globalThis as any).__shellTest.shell.windows.get('main').webContents.executeJavaScript(
+        "window.__edited=true;window.addEventListener('beforeunload',(e)=>{e.preventDefault();e.returnValue='x';})", true);
+    });
+    await answer(1);
+    await t.app.evaluate(() => (globalThis as any).__shellTest.shell.dispatch('new_chat', 'main'));
+    for (let i = 0; (await asked()) === before; i++) {
+      assert.ok(i < 100, 'New Chat did not ask');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(await t.main.evaluate(() => (window as any).__edited === true), true, 'staying keeps the edits');
+    await answer(0);
+    await t.app.evaluate(() => (globalThis as any).__shellTest.shell.dispatch('new_chat', 'main'));
+    await t.main.waitForFunction(() => (window as any).__edited === undefined && !!document.getElementById('ready'));
+    assert.equal(await asked(), before + 2);
   });
 
   it('menu sentinel new_window opens main-1; closing extra windows vs. the main anchor', async () => {

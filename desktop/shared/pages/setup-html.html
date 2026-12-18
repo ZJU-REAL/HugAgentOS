@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>服务设置 · HugAgentOS</title>
+<title>服务设置 · __BRAND_NAME__</title>
 __SHELL_CSS__
 <style>
   .progress-wrap{display:none;flex-direction:column;gap:16px}
@@ -40,7 +40,7 @@ __SHELL_CSS__
           <pre class="log" id="log">等待安装日志…</pre>
         </details>
         <div class="ready-actions" id="readyActions">
-          <button class="btn primary lg full" id="readyButton" type="button" onclick="finishReady()">进入 HugAgentOS</button>
+          <button class="btn primary lg full" id="readyButton" type="button" onclick="finishReady()">进入 __PRODUCT_NAME__</button>
         </div>
       </section>
       <section class="actions full" aria-label="初始化操作">
@@ -57,7 +57,6 @@ __SHELL_CSS__
   var hybridOnly = __HYBRID_ONLY__;
   var installing = false;
   var autoStartAttempted = false;
-  var pollTimer = null;
   var UNSUPPORTED = '这个安装包不支持在当前系统部署本机服务，请改用云端模式';
   if(document.body.classList.contains('platform-macos')){
     document.getElementById('title').textContent='在这台 Mac 上开始使用';
@@ -109,7 +108,6 @@ __SHELL_CSS__
     button.style.display='';setButton(true,'重新安装');
   }
   async function poll(){
-    if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}
     try{
       var response=await fetch('/__desktop/setup/status',{cache:'no-store'});
       await render(await response.json());
@@ -170,15 +168,22 @@ __SHELL_CSS__
       }
     }catch(e){ if(installing) showError('读取安装状态失败：'+e.message); }
   }
-  // 状态由壳推送；推送断开时才退回到间隔轮询。
-  // 推送帧本身就是完整状态，直接渲染，不再回头拉一次。EventSource 断开会自动重连；
-  // 只有它彻底放弃（CLOSED）时才退回到 3 秒一次的轮询。
-  var events=new EventSource('/__desktop/events?logs=1');
-  events.onmessage=function(e){ try{ render(JSON.parse(e.data)); }catch(_){ poll(); } };
-  events.onerror=function(){
-    if(events.readyState!==EventSource.CLOSED) return;
-    (function fallback(){ poll().then(function(){ pollTimer=setTimeout(fallback,3000); }); })();
-  };
+  // 状态由壳经 /__desktop/events/socket 推送，每帧都是完整状态，直接渲染，不再回头拉一次。
+  // 连上过的推送断开后按退避重连；一次都没连上时退回到 3 秒一次的轮询。
+  var socketRetries=0;
+  function followEvents(){
+    var opened=false;
+    var url=new URL('/__desktop/events/socket?logs=1',location.href);
+    url.protocol=url.protocol.replace('http','ws');
+    var socket=new WebSocket(url);
+    socket.onopen=function(){ opened=true; socketRetries=0; };
+    socket.onmessage=function(e){ try{ render(JSON.parse(e.data)); }catch(_){ poll(); } };
+    socket.onclose=function(){
+      if(opened){ setTimeout(followEvents,Math.min(500*Math.pow(2,socketRetries++),10000)); return; }
+      (function fallback(){ poll().then(function(){ setTimeout(fallback,3000); }); })();
+    };
+  }
+  followEvents();
 </script>
 </body>
 </html>

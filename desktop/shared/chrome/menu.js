@@ -40,15 +40,10 @@ function syncLocale(){
     if(node.tagName==='BUTTON'&&node.title!==value)node.title=value;
   });
 }
-var mode=window.__HG_DESKTOP__&&window.__HG_DESKTOP__.provision_mode;
-if(mode==='dual'){
-  ['run_mode','server_config','local_server'].forEach(function(action){
-    var item=bar.querySelector('[data-act="'+action+'"]');if(item)item.remove();
-  });
-}
-if(mode==='cloud_only'){
-  var folder=bar.querySelector('[data-act="open_folder"]');if(folder)folder.remove();
-}
+// 壳按运行形态算出要隐藏的入口（与原生菜单同一套规则），写在 data-hide 里。
+(bar.dataset.hide||'').split(' ').forEach(function(action){
+  var item=action&&bar.querySelector('[data-act="'+action+'"]');if(item)item.remove();
+});
 var groups=Array.prototype.slice.call(bar.querySelectorAll('.tb-menuGroup'));
 var menuItems=Array.prototype.slice.call(bar.querySelectorAll('.tb-item'));
 function itemsFor(group){return Array.prototype.slice.call(group.querySelectorAll('.tb-item'));}

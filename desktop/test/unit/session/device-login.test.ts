@@ -5,6 +5,7 @@ import type net from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import type { ConfigView, CredentialStore } from '../../../src/main/contracts/index.ts';
+import { DEFAULT_CREDENTIAL_PREFIX } from '../../../src/main/config/brand.ts';
 import { createHttpClient } from '../../../src/main/net/index.ts';
 import type { DeviceLoginView } from '../../../src/main/contracts/index.ts';
 import {
@@ -24,8 +25,14 @@ import path from 'node:path';
 const grant = { request_id: 'r'.repeat(43), confirm_code: 'ABCD1234', expires_in: 300, interval: 2 };
 
 test('browser url never carries device secret', () => {
-  assert.equal(browserUrl('https://example.test', grant), `https://example.test/?desktop_request=${'r'.repeat(43)}`);
-  assert.equal(browserUrl('https://example.test/sub/', grant), `https://example.test/sub/?desktop_request=${'r'.repeat(43)}`);
+  assert.equal(
+    browserUrl('https://example.test', grant, 'hugagent'),
+    `https://example.test/?desktop_request=${'r'.repeat(43)}&desktop_scheme=hugagent`,
+  );
+  assert.equal(
+    browserUrl('https://example.test/sub', grant, 'hugagent-agent'),
+    `https://example.test/sub/?desktop_request=${'r'.repeat(43)}&desktop_scheme=hugagent-agent`,
+  );
   assert.equal(newSecret().length, 64);
   assert.notEqual(newSecret(), newSecret());
 });
@@ -99,7 +106,7 @@ class MemoryStore implements CredentialStore {
 function harness(fx: Fixture, token: string | null = null) {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hugagent-flows-'));
   const credentials = new MemoryStore();
-  const tokens = createTokenStore({ configDir }, credentials);
+  const tokens = createTokenStore({ configDir }, credentials, DEFAULT_CREDENTIAL_PREFIX);
   if (token) tokens.save(fx.base, token);
   const session = createSessionState(token);
   const deviceLogin = createDeviceLogin();
@@ -112,16 +119,20 @@ function harness(fx: Fixture, token: string | null = null) {
   let ready = false;
   const statusListeners = new Set<() => void>();
   let shown = 0;
+  const savedCookieNames: string[] = [];
   const config = {
     raw: { deployment_mode: 'remote', provision_mode: 'cloud_only', cloud_server_base: fx.base, server_base: fx.base, cookie_name: 'jx_session', insecure_tls: false },
+    serverBaseTrimmed: () => fx.base,
   } as ConfigView;
   const flows = createSessionFlows({
     config,
+    saveCookieName: (name) => void savedCookieNames.push(name),
     session,
     tokens,
     deviceLogin,
     http,
     urls: { home: 'http://127.0.0.1:4242/', waiting: 'http://127.0.0.1:4242/__desktop/login?waiting=1', loginIdle: 'http://127.0.0.1:4242/__desktop/login' },
+    scheme: 'hugagent-test',
     localServer: {
       reportedReady: () => ready,
       subscribe: (l) => {
@@ -145,7 +156,7 @@ function harness(fx: Fixture, token: string | null = null) {
     sleep: async () => undefined,
   });
   return {
-    flows, session, tokens, deviceLogin, http, navigations, opened, openedViews, hybridLogins, credentials,
+    flows, session, tokens, deviceLogin, http, navigations, opened, openedViews, hybridLogins, credentials, config, savedCookieNames,
     shown: () => shown,
     setReady() {
       ready = true;
@@ -167,7 +178,7 @@ test('device login: waiting page, browser, delivered token, hybrid start, home',
     h.flows.startDeviceLogin();
     await until(() => h.deviceLogin.view().status === 'completed');
     assert.deepEqual(h.navigations, ['http://127.0.0.1:4242/__desktop/login?waiting=1', 'http://127.0.0.1:4242/']);
-    assert.deepEqual(h.opened, [`${fx.base}/?desktop_request=${'r'.repeat(43)}`]);
+    assert.deepEqual(h.opened, [`${fx.base}/?desktop_request=${'r'.repeat(43)}&desktop_scheme=hugagent-test`]);
     assert.equal(h.openedViews[0]?.status, 'pending');
     assert.equal(h.openedViews[0]?.confirm_code, 'ABCD1234');
     assert.equal(h.session.token(), 'cloud-token');
@@ -184,19 +195,39 @@ test('device login: waiting page, browser, delivered token, hybrid start, home',
   }
 });
 
-test('device login: mismatched cookie namespace is refused and cancelled', async () => {
+test("device login: the server's cookie name replaces the configured one, persisted and used by later requests", async () => {
   const fx = await fixture();
   const h = harness(fx);
   try {
-    fx.pollReplies.push({ status: 'delivered', token: 't', cookie_name: 'other' });
+    fx.pollReplies.push({ status: 'delivered', token: 't', cookie_name: 'ic_session' });
     h.flows.startDeviceLogin();
-    await until(() => fx.calls.some((c) => c.endsWith('/cancel')));
-    assert.equal(h.deviceLogin.view().status, 'error');
-    assert.equal(h.deviceLogin.view().message, '登录会话配置不匹配，请联系管理员。');
-    assert.equal(h.session.token(), null);
+    await until(() => h.deviceLogin.view().status === 'completed');
+    assert.equal(h.config.raw.cookie_name, 'ic_session');
+    assert.deepEqual(h.savedCookieNames, ['ic_session']);
+    await h.flows.logout();
+    assert.deepEqual(fx.logoutCookies, ['ic_session=t']);
   } finally {
     h.http.destroy();
     await fx.close();
+  }
+});
+
+test('device login: a cookie name that cannot go into a Cookie header is refused and cancelled', async () => {
+  for (const cookieName of [undefined, '', 'a b', 'x=y', 'a;b']) {
+    const fx = await fixture();
+    const h = harness(fx);
+    try {
+      fx.pollReplies.push({ status: 'delivered', token: 't', cookie_name: cookieName });
+      h.flows.startDeviceLogin();
+      await until(() => fx.calls.some((c) => c.endsWith('/cancel')));
+      assert.equal(h.deviceLogin.view().status, 'error', String(cookieName));
+      assert.equal(h.deviceLogin.view().message, '登录会话配置不匹配，请联系管理员。');
+      assert.equal(h.session.token(), null);
+      assert.deepEqual(h.savedCookieNames, []);
+    } finally {
+      h.http.destroy();
+      await fx.close();
+    }
   }
 });
 

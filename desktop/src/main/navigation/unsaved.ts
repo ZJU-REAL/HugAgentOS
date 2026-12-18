@@ -3,6 +3,7 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import type { Shell } from '../app/types.ts';
 import { langOf, uiStrings } from '../strings/ui.ts';
+import { takePendingLoad } from '../windows/navigate.ts';
 
 export interface UnsavedGuard {
   /** Whether the page objected to the navigation now in will-navigate; asks once per objection. */
@@ -46,6 +47,17 @@ export function guardUnsaved(shell: Shell, win: BrowserWindow, locale: string): 
     }
     if (reloading.delete(wc)) {
       guard.ask(() => wc.reload());
+      return;
+    }
+    // A shell load (windows/navigate.ts): not prevented, the objection stands and the load stops;
+    // once the user agrees, it runs again and no longer waits on the page.
+    const retry = takePendingLoad(wc);
+    if (retry) {
+      // Only once the page has taken in the cancellation: a load started before then fails at once
+      // (net::ERR_FAILED). A script round trip to the page orders the retry after it.
+      const afterCancel = () => void wc.executeJavaScript('0').then(retry, retry);
+      const whenIdle = () => (wc.isLoading() ? wc.once('did-stop-loading', afterCancel) : afterCancel());
+      guard.ask(() => setTimeout(whenIdle, 0));
       return;
     }
     // Let it through to will-navigate, which knows the destination.

@@ -7,7 +7,7 @@ in fixed states and compared pixel by pixel against the committed baseline.
 |---|---|
 | `scenes.mjs` | Scenes (page, window size, stubbed shell state, script) and the list of manual checks |
 | `shell-pages.mjs` | Renders a page exactly as the desktop proxy serves it (`src/main/proxy/pages.ts` + `chrome.ts`) |
-| `scene-server.mjs` | Loopback server: serves a scene and stubs `/__desktop/login/status`, `/__desktop/setup/status`, `/__desktop/events` |
+| `scene-server.mjs` | Loopback server: serves a scene and stubs `/__desktop/login/status`, `/__desktop/setup/status`, `/__desktop/events/socket` |
 | `capture-baseline.mjs` | Shoots every scene × light/dark in Chromium via Playwright |
 | `compare.mjs` | Pixel diff of two shot folders, optional diff images |
 | `baseline/darwin/` | macOS baseline of the 1.0.5 release (WebKit, 2× Retina), with `manifest.json` |

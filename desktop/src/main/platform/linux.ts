@@ -10,25 +10,30 @@ import { findStaleServerProc, killStalePosix, spawnPosixGroup } from '../process
 import type { ShellPlatform } from './types.ts';
 import { cascadePosition, closeDecisionFromPref } from './win32.ts';
 
-/** Linux credential store: libsecret's CLI, secrets only through stdin. */
-const secretToolStore: CredentialStore = {
-  read(key) {
-    const out = spawnSync('secret-tool', ['lookup', 'service', 'HugAgentOS', 'account', key], { encoding: 'utf8' });
-    if (out.error) throw new Error('System Secret Service is unavailable');
-    if (out.status !== 0) return null;
-    return out.stdout.replace(/\n+$/, '');
-  },
-  write(key, token) {
-    const out = spawnSync('secret-tool', ['store', '--label=HugAgentOS desktop session', 'service', 'HugAgentOS', 'account', key], { input: token, stdio: ['pipe', 'ignore', 'ignore'] });
-    if (out.error) throw new Error('System Secret Service is unavailable');
-    if (out.status !== 0) throw new Error('System Secret Service refused persistence');
-  },
-  delete(key) {
-    const out = spawnSync('secret-tool', ['clear', 'service', 'HugAgentOS', 'account', key], { stdio: 'ignore' });
-    if (out.error) throw new Error('System Secret Service is unavailable');
-    if (out.status !== 0 && out.status !== 1) throw new Error('Credential deletion failed');
-  },
-};
+/**
+ * Linux credential store: libsecret's CLI, secrets only through stdin. Entries carry the brand's
+ * `service` attribute (Brand.secretService, "HugAgentOS" for HugAgentOS) and the account key.
+ */
+export function secretToolStore(service: string): CredentialStore {
+  return {
+    read(key) {
+      const out = spawnSync('secret-tool', ['lookup', 'service', service, 'account', key], { encoding: 'utf8' });
+      if (out.error) throw new Error('System Secret Service is unavailable');
+      if (out.status !== 0) return null;
+      return out.stdout.replace(/\n+$/, '');
+    },
+    write(key, token) {
+      const out = spawnSync('secret-tool', ['store', `--label=${service} desktop session`, 'service', service, 'account', key], { input: token, stdio: ['pipe', 'ignore', 'ignore'] });
+      if (out.error) throw new Error('System Secret Service is unavailable');
+      if (out.status !== 0) throw new Error('System Secret Service refused persistence');
+    },
+    delete(key) {
+      const out = spawnSync('secret-tool', ['clear', 'service', service, 'account', key], { stdio: 'ignore' });
+      if (out.error) throw new Error('System Secret Service is unavailable');
+      if (out.status !== 0 && out.status !== 1) throw new Error('Credential deletion failed');
+    },
+  };
+}
 
 function isAppImage(): boolean {
   return !!process.env.APPIMAGE && existsSync(process.env.APPIMAGE);
@@ -51,7 +56,7 @@ export function createLinuxAdapter(arch: string): ShellPlatform {
     handleDownload(item) {
       item.setSavePath(uniqueDownloadPath(downloadsDir(), item.getFilename()));
     },
-    credentialStore: secretToolStore,
+    credentialStore: ({ secretService }) => secretToolStore(secretService),
     spawnManaged: spawnPosixGroup,
     findStaleServer: (root, port) => findStaleServerProc(root, port),
     killStaleServer: killStalePosix,
@@ -67,5 +72,7 @@ export function createLinuxAdapter(arch: string): ShellPlatform {
     pathInputs(electronApp) {
       return { localAppData: null, cache: process.env.XDG_CACHE_HOME || path.join(electronApp.getPath('home'), '.cache') };
     },
+    offscreenFramesOnGpu: false,
+    relaysSkillRendering: true,
   };
 }

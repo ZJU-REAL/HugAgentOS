@@ -1,7 +1,7 @@
 # HugAgentOS 桌面客户端（Electron）
 
 把现有 Web 平台封装为桌面客户端（Windows / macOS / Linux x86_64）。
-外壳为 TypeScript Electron（`src/main/`、`src/preload/`，原生 N-API 模块在 `native/`）；
+外壳为 TypeScript Electron（`src/main/`，原生 N-API 模块在 `native/`；会话窗口不加载 preload）；
 模块划分见 `src/MODULES.md`。
 客户端支持两种运行方式：
 连接已部署的团队服务器，或在 Windows、macOS 和 Linux 上由客户端离线安装并托管本机 CE 单机服务。
@@ -33,7 +33,7 @@
 ```
 
 独享密钥不进入 URL 或浏览器；确认后的授权结果仅允许发起设备领取，回执后清除。
-原有 handoff/redeem 接口保留给旧客户端，新客户端不再通过 ticket 回跳接收凭据。
+早期的 handoff/redeem（ticket 回跳）接口已移除：0.5.185 起的客户端只用设备登录。
 
 三平台本机服务模式在这条链路前增加一层客户端托管：
 
@@ -53,7 +53,7 @@
 
 - `POST /v1/auth/desktop/requests` 创建；同一路径下的详情、approve/deny、poll/ack/cancel 完成授权
 - 新版前端 `desktop_request` 确认逻辑在 `stores/desktopLogin.ts`
-- 旧版 `handoff/redeem` 接口和 `?desktop=1` 桥接保留以兼容旧客户端
+- 浏览器确认页的“打开桌面客户端”链接用客户端在 `desktop_scheme` 参数里带来的 URL scheme；没带就不显示
 
 ## 前置环境（构建机）
 
@@ -77,7 +77,7 @@ Windows x86_64、macOS Apple Silicon / Intel、Linux x86_64。
 {
   "deployment_mode": "remote",
   "server_base": "https://agent.example.gov.cn",
-  "cookie_name": "jx_session",
+  "cookie_name": "ic_session",
   "insecure_tls": false
 }
 ```
@@ -115,9 +115,9 @@ Windows x86_64、macOS Apple Silicon / Intel、Linux x86_64。
 - 能力中心读的就是本机这份安装登记（`device_capability_installations`），与运行时
   解析同源：显示的即生效的。首轮同步完成前仍读云端，避免渲染一版残缺清单
 - 也可用环境变量 `HUGAGENT_SERVER_BASE` 覆盖（优先级高于 server.json，并强制切回远程模式）
-- `cookie_name` 必须与后端 `SESSION_COOKIE_NAME` 一致（默认 `jx_session`）
+- `cookie_name` 无需手填：设备登录时服务端随 token 下发自己的 `SESSION_COOKIE_NAME`，客户端照此改用并写回 server.json
 - 内网自签 HTTPS 时把 `insecure_tls` 设为 `true`
-- 编译期默认值来自 `JX_*` 构建变量（`scripts/bundle-main.mjs` 用 esbuild `define` 注入，与 `src/main/config/brand.ts` 一一对应），可用 `JX_DEFAULT_SERVER_BASE` 覆盖；正式分发务必通过构建变量、server.json 或环境变量配置实际服务地址
+- 编译期默认值来自 `JX_*` 构建变量（`scripts/bundle-main.mjs` 用 esbuild `define` 注入，与 `src/main/config/brand.ts` 一一对应），可用 `JX_DEFAULT_SERVER_BASE` 覆盖；发布构建（`HUGAGENT_RELEASE_BUILD=1` 或 CI）未设置 `JX_DEFAULT_SERVER_BASE` 时 `scripts/build-desktop.mjs` 直接失败
 - 本机模式的桌面更新源用 `JX_DESKTOP_UPDATE_BASE` 在构建时指定（未设则回退
   `JX_DEFAULT_SERVER_BASE`），也可由 `HUGAGENT_UPDATE_SERVER_BASE` 在运行时覆盖
 
@@ -149,7 +149,7 @@ HUGAGENT_SERVER_BASE=https://你的后端 npm run dev
 
 1. `scripts/prepare-bundle.mjs`：网页、CE 服务资源与离线运行时（`update` 复用已有 `generated/`）；
    另写 `generated/bundle-flavor.json`（包型）。`update` 会校验 `generated/` 与当前版本、包型一致；
-2. `scripts/bundle-main.mjs`：esbuild 把主进程和 preload 打成 `dist/main/index.cjs`、`dist/preload/index.cjs`；
+2. `scripts/bundle-main.mjs`：esbuild 把主进程打成 `dist/main/index.cjs`（源码读到而构建未设置的 `JX_*` 一律注入为 undefined，运行时不读用户环境里的同名变量）；
 3. 原生模块：`native/build.mjs` 生成 `native/dist/hugagent_native.node`；
 4. electron-builder（`electron-builder.config.cjs`），输出到 `release/`（`update` 包为 `release-update/`）；
 5. 更新包签名：为 `*-setup.exe`、`*.app.tar.gz`、`*.AppImage`写 minisign `.sig`。
@@ -171,8 +171,7 @@ npm run bundle
 ```
 
 ESLint 规则（`eslint.config.mjs`）：`process.platform` 只能出现在 `src/main/platform/`；
-`electron` 只能在 `app/ windows/ menu/ platform/ chrome/ navigation/ update/install/` 与
-`src/preload` 中导入（其余模块只允许类型导入）；中文字面量只能放在 `src/main/strings/`。
+`electron` 只能在 `app/ windows/ menu/ platform/ chrome/ navigation/ update/install/` 中导入（其余模块只允许类型导入）；中文字面量只能放在 `src/main/strings/`。
 
 ### 构建选项：仅交付混合模式
 
@@ -194,6 +193,28 @@ JX_DESKTOP_HYBRID_ONLY=1 JX_DEFAULT_SERVER_BASE=https://你的后端 npm run bui
 - 安装器遗留的运行模式选择一律丢弃，菜单里也不再有「更改运行模式」。
 
 默认（不设 `JX_DESKTOP_HYBRID_ONLY`）行为完全不变，三选一初始化页照旧。
+
+### 构建选项：品牌标识
+
+以下构建变量决定已安装用户的数据位置、凭据和更新信任，默认值即 HugAgentOS 现有安装所用的值，
+默认构建不需要设置；改动后等同于一个新产品，旧安装的数据、登录和更新不会迁移过去：
+
+| 变量 | 作用 | 默认值 |
+|---|---|---|
+| `JX_APP_IDENTIFIER` | 应用标识：配置/数据目录名、electron-builder appId、NSIS 目录 | `com.hugagent.desktop` |
+| `JX_PROTOCOL_SCHEME` | 唤起应用的 URL 协议（安装器注册、深链只接受该协议） | `hugagent` |
+| `JX_DATA_DIR_NAME` | macOS/Linux 主目录下的业务数据目录 | `.hugagent` |
+| `JX_CREDENTIAL_PREFIX` | 系统凭据库里会话条目的键名前缀 | `HugAgentOS` |
+| `JX_KEYCHAIN_SERVICE` | macOS 钥匙串里会话条目的服务名（Windows 凭据管理器只按键名区分，不用它） | `HugAgentOS Desktop` |
+| `JX_SECRET_SERVICE` | Linux Secret Service（`secret-tool`）里会话条目的 `service` 属性 | `HugAgentOS` |
+| `JX_PACKAGE_NAME` | Linux 包名与可执行文件名的前缀：`<名>-desktop`（AppImage/deb）、`<名>-uos`（UOS deb，含 `StartupWMClass`） | `hugagent` |
+| `JX_UPDATER_PUBLIC_KEY` | 更新包 minisign 公钥（base64 公钥文件）；提供签名私钥时构建会校验两者匹配 | HugAgentOS 更新公钥（key id 28228CD179B81766） |
+| `JX_DEFAULT_PROVISION_MODE` | 首启运行模式页的预选项：`local_only` / `cloud_only` / `dual`（本机不支持时退为 `cloud_only`） | `local_only` |
+| `JX_BRAND_WEBSITE_URL` | 「访问官网」地址；未设置时不显示该菜单项 | 空 |
+| `JX_PRODUCT_NAME` | 壳页面上的产品标题（登录、初始化、关闭确认） | `<品牌名>OS` |
+| `JX_BRAND_TAGLINE` | 登录页标语 | `<产品名> AI 智能助手` |
+
+非法取值（如协议名含空格、运行模式拼错）会让构建在打包前失败。
 
 ### 构建选项：本机端口命名空间
 
@@ -325,7 +346,7 @@ Developer ID 模式还验证公证票据及 Gatekeeper 状态。CI 全部检查�
   `chatStream.ts` 全部对话能力，零重复实现）。未登录时退化为唤起主窗。
 - **A3 一键自动更新**（`src/main/update/`）：菜单「帮助 → 检查更新…」或托盘触发，见下方《自动更新》。
 - **A4 托盘增强**：托盘菜单新增「新建对话」「检查更新…」。
-- **平台化菜单与标题栏**（`src/main/menu/`、`src/main/chrome/`）：Windows/Linux 使用紧凑的一体化窗口菜单，顶部 34px；
+- **平台化菜单与标题栏**（`src/main/menu/`、`shared/chrome/`）：Windows/Linux 使用紧凑的一体化窗口菜单，顶部 34px；
   macOS 保留系统菜单和原生交通灯，顶部拖动区为 28px。顶部栏与最左侧模块导航复用前端
   `--module-rail-bg` / `--module-rail-gradient`，按窗口坐标连续绘制；内部侧栏和主内容保留现有配色。
   工作区整体避让顶部，内部侧栏与内容区顶部圆角形成内层工作面。macOS 导航在展开和折叠时均为
@@ -396,65 +417,35 @@ npm run build
 
 ### 发布一个新版本（在后端侧）
 
-后端从 `DESKTOP_RELEASE_DIR`（默认 `/app/desktop_release`）读取发布产物。发一版只需把三样放进去：
-
-```
-<DESKTOP_RELEASE_DIR>/
-  ├─ latest.json                              # 更新清单（见下）
-  ├─ HugAgentOS_0.2.0_x64-setup.exe              # 构建产物（updater 安装包）
-  └─ HugAgentOS_0.2.0_x64-setup.exe.sig          # 对应签名
-```
-
-`latest.json`（`platforms.*.url` 可写**裸文件名**，后端按请求来源自动改写成绝对下载地址、并把 `.sig`
-文件名内联成签名内容——一份清单通吃多环境）：
-
-```json
-{
-  "version": "0.2.0",
-  "notes": "本次更新说明",
-  "pub_date": "2026-07-16T00:00:00Z",
-  "platforms": {
-    "windows-x86_64": {
-      "signature": "HugAgentOS_0.2.0_x64-setup.exe.sig",
-      "url": "HugAgentOS_0.2.0_x64-setup.exe"
-    },
-    "linux-x86_64": {
-      "signature": "HugAgentOS_0.2.0_amd64.AppImage.sig",
-      "url": "HugAgentOS_0.2.0_amd64.AppImage"
-    }
-  }
-}
-```
+后端从 `DESKTOP_RELEASE_DIR`（默认 `/app/storage/desktop_release`）读取发布产物，由
+`publish-desktop.py` 写入：`release-index.json` 记录各平台最新版本，安装包按版本、平台和内容哈希命名，
+每个平台条目的 `signature` 是对应 minisign `.sig` 文件的内容；`url` 可写裸文件名，后端按请求来源改写成
+绝对下载地址。没有索引时，后端读取单个多平台 `latest.json`（如 CE GitHub release 附带的那份）。
 
 发布统一使用仓库内的 `python3 desktop/scripts/publish-desktop.py`（Python 3.8+，
 Linux/WSL 或 macOS）。例如：
 ```bash
 python3 desktop/scripts/publish-desktop.py --version 0.5.69 --target darwin-aarch64 \
-  --bundle /path/to/bundle/macos --ssh user@release-host --container app-backend \
-  --required-target darwin-aarch64 --required-target windows-x86_64
+  --bundle /path/to/bundle/macos --ssh user@release-host --container app-backend
 ```
 Windows 使用 `--target windows-x86_64` 和 `--bundle desktop/release`；支持原有 `--ssh-port`、
 `--release-dir`、`--notes` 参数。`--local-dir` 可直接发布到本机目录；
 `--dry-run` 在临时目录模拟，不修改发布端（远程模式不读取远端现有清单）。
 
 Linux 目标（`--target linux-*`）取目录里的 `.deb`，没有则取 `.AppImage`。
-若某个平台的更新签名绑定的是文件名，而发布文件名由版本与内容哈希生成，就先用
-`--plan` 问出这个名字和哈希、签完再发布——`--plan` 只读产物、不改发布端，
-发布文件名的生成规则因此只有这一处。
+`--plan` 只读产物，报告选中的包、发布文件名与哈希（`publish-uos.mjs` 用它确认选中的 `.deb`，
+并对发布文件名生成旧 desktop-uos 1.0.x 客户端校验的 Ed25519 签名；该条目的 minisign 签名放在
+`minisign_signature`，旧客户端迁移完后删除这一过渡）。
 
-新客户端通过 `latest.json?target={{target}}&arch={{arch}}` 按平台获取可用版本；
-未发布的平台返回 204。发布目录的 `release-index.json` 保存各平台版本和旧客户端共用版本，
-后端仍通过公开的 `latest.json` 接口提供同一格式的更新清单。先部署支持该索引的后端，再发布新包。
-旧客户端不带平台参数，只有所有已发布及 `--required-target` 指定的平台都提供同版本包时，
-共用清单才晋级。`latest.json` 文件是共用版本的兼容镜像；不要手写或手拷清单。
+客户端通过 `latest.json?target={{target}}&arch={{arch}}` 按平台获取可用版本；
+未发布的平台或请求不带 target/arch 时返回 204。不要手写或手拷清单。
 
 发布按文件锁串行处理，上传包通过 SHA-256 校验后才原子切换索引。文件名包含版本、
 平台和内容哈希，已发布的同版本同平台不能替换为不同内容；修正安装包必须提升版本号。
-单个平台先发布不会删除其他平台或把旧包标成新版本。旧版 Mac 若此前一直缺失平台条目，
-需要先补齐同版本 Mac 和 Windows 包，共用清单晋级后即可恢复检查更新。
+单个平台先发布不会删除其他平台或把旧包标成新版本。
 
 `latest.json` 与安装包分发接口**公开无鉴权**（客户端更新器不带 cookie），且已在 license_gate 放行
-（过期客户端也能拉到修复版）。发布目录不存在/无清单时 `/latest.json` 返回 204，客户端视为「无更新」。
+（过期客户端也能拉到修复版）。发布目录不存在/无清单或请求缺 target/arch 时 `/latest.json` 返回 204，客户端视为「无更新」。
 
 ### 小更新包（不带运行时）
 
@@ -491,9 +482,8 @@ Linux 目标（`--target linux-*`）取目录里的 `.deb`，没有则取 `.AppI
   业务数据仍在同一 `local-server\data`。交互卸载会询问是否同时删除数据并默认选择“否”；静默自动更新始终
   保留数据。软件分发系统可向卸载器传入 `/HUGAGENT_DELETE_DATA` 明确请求删除数据。
 - macOS 的持久数据位于 `~/.hugagent`；源码、私有 Python 和版本目录位于
-  `~/Library/Application Support/com.hugagent.desktop/local-server`。从旧版升级时，如果
-  `~/.hugagent` 不存在或为空，客户端会把旧 `local-server/data` 原子迁入该目录；如果目录已有
-  命令行版数据，则直接沿用并保留旧目录作为备份，不覆盖任何文件。macOS 把 App 拖入废纸篓不会执行卸载钩子，
+  `~/Library/Application Support/com.hugagent.desktop/local-server`。`~/.hugagent` 也是命令行版
+  （`hugagent-server`）的默认数据目录，已有数据直接沿用。macOS 把 App 拖入废纸篓不会执行卸载钩子，
   因此默认不会删除 `~/.hugagent` 或 Application Support 下的运行环境；确认不再需要后可分别
   手动删除。
 - Linux 完整包与 macOS 一样把持久数据统一放在 `~/.hugagent`，运行版本放在应用本地数据目录（与 1.0.x 版相同）；
@@ -644,8 +634,8 @@ desktop_request 参数；客户端随机生成的 256-bit device_secret 仅保�
 重试只返回同一个结果，避免网络响应丢失使已确认请求失效。取消/退出通过会话纪元阻止迟到结果。
 
 接口属于 CE/EE 共用路由，Redis CAS 保证多 worker 状态转换原子性，内存模式仅供单进程。
-hugagent://auth/focus 只聚焦窗口，不携带任何认证凭据。服务器原有 handoff/redeem
-接口保留给旧客户端；新客户端不再接受未绑定的旧式 ticket deep-link。
+`<scheme>://auth/focus`（scheme 为品牌的 `JX_PROTOCOL_SCHEME`）只聚焦窗口，不携带任何认证凭据；
+早期的 handoff/redeem ticket 回跳接口已移除。
 
 验证（仓库根目录 / WSL）：
 

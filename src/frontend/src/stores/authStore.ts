@@ -2,20 +2,10 @@ import {logoutViaHostPlatform} from '../desktop/shellLogout';
 import { create } from 'zustand';
 import { rememberDesktopRequest, showDesktopApproval } from './desktopLogin';
 import { message } from 'antd';
-import { checkSession, desktopHandoff, exchangeSsoCredential, getSsoAuthorizeUrl, logout, onUnauthorized, type AuthUser } from '../api';
+import { checkSession, exchangeSsoCredential, getSsoAuthorizeUrl, logout, onUnauthorized, type AuthUser } from '../api';
 import { isEditionAccessError } from '../editionAccessError';
 import { useChatStore } from './chatStore';
 import { useAutomationChatStore } from './automationChatStore';
-import { writeLocal, removeLocal } from '../storage';
-
-// Desktop client plan B: the system browser opens `<web>/?desktop=1` to start login;
-// this flag survives the SSO round trip in sessionStorage (kept for the whole tab
-// lifetime). After a successful login it is used to hand the session over to the
-// desktop App via a one-time handoff ticket (deep-link wake-up) instead of rendering
-// the app in the browser.
-const DESKTOP_LOGIN_FLAG = 'hugagent_desktop_login';
-// Custom protocol registered by the desktop App; the handoff ticket is passed back through it to wake the App.
-const DESKTOP_CALLBACK_SCHEME = 'hugagent://auth/callback';
 
 let authInitPromise: Promise<void> | null = null;
 // Cached promise for the SSO authorize URL — stable per session, so we
@@ -92,25 +82,6 @@ async function resolveLoginUrl(serverUrl?: string | null): Promise<string> {
   return fallbackLoginUrl();
 }
 
-/** Whether we are in the desktop login bridging flow (system-browser side). */
-const DESKTOP_LOGIN_TTL_MS = 10 * 60 * 1000;
-
-function isDesktopLogin(): boolean {
-  try {
-    if (window.sessionStorage.getItem(DESKTOP_LOGIN_FLAG) === '1') return true;
-  } catch {
-    // ignore
-  }
-  // localStorage 兜底：外部 SSO 可能在新标签页回跳，sessionStorage（标签页级）
-  // 会丢失桌面登录意图；这里用带时效的 localStorage 标记跨标签页兜住。
-  try {
-    const at = Number(window.localStorage.getItem(DESKTOP_LOGIN_FLAG) || '0');
-    return at > 0 && Date.now() - at < DESKTOP_LOGIN_TTL_MS;
-  } catch {
-    return false;
-  }
-}
-
 /** Desktop logout: the shell clears the local token and switches the window back to the native login page
  * (workbench `logout` op). Returns true on success (the caller must NOT `window.location`-redirect to external
  * SSO — that blanks the screen); false outside the desktop shell or when the shell refused. */
@@ -118,91 +89,6 @@ async function logoutViaDesktopShell(): Promise<boolean> {
   try {
     return (await logoutViaHostPlatform()) === true;
   } catch {
-    return false;
-  }
-}
-
-/** Trigger `hugagent://` to wake the desktop App. Uses a hidden iframe to fire the custom
- * protocol, avoiding a top-level navigation that blanks the current page / leaves it
- * loading forever; browsers where the iframe has no effect fall back to top-level location. */
-function triggerDesktopDeepLink(deeplink: string): void {
-  try {
-    const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    iframe.src = deeplink;
-    document.body.appendChild(iframe);
-
-  } catch {
-    try {
-      window.location.href = deeplink;
-    } catch {
-      // ignore
-    }
-  }
-}
-
-/** Replace the "forever-spinning SPA" with a full-screen overlay giving a clear
- * "login succeeded, you can close this page" state, plus a "re-open the client" button.
- * The overlay uses native DOM so React does not keep rendering a spinner underneath. */
-function showDesktopReturnOverlay(deeplink: string): void {
-  if (document.getElementById('jx-desktop-return')) return;
-  const o = document.createElement('div');
-  o.id = 'jx-desktop-return';
-  o.setAttribute(
-    'style',
-    'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;' +
-      'background:radial-gradient(1200px 560px at 50% -12%,#E5EFFF 0%,rgba(229,239,255,0) 62%),linear-gradient(180deg,#FBFCFE 0%,#EEF2F8 100%);' +
-      "font-family:var(--font-family);color:#262626;",
-  );
-  o.innerHTML =
-    '<div style="width:400px;max-width:90vw;padding:44px 40px 32px;text-align:center;background:#fff;' +
-    'border:1px solid #E8EBF0;border-radius:22px;box-shadow:0 24px 70px rgba(18,109,255,.12),0 2px 10px rgba(15,23,42,.05)">' +
-    '<div style="width:64px;height:64px;margin:0 auto 18px;border-radius:50%;background:#E9F8F2;display:flex;align-items:center;justify-content:center">' +
-    '<svg width="34" height="34" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="#02B589" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-    '</div>' +
-    '<h1 style="font-size:21px;font-weight:600;margin:0 0 8px">登录成功</h1>' +
-    '<p style="font-size:13.5px;color:#808080;line-height:1.75;margin:0 0 28px">已唤起HugAgentOS桌面客户端，<br/>您可以关闭此页面了。</p>' +
-    '<button id="jx-reopen" style="width:100%;height:46px;border:none;border-radius:12px;cursor:pointer;background:#126DFF;color:#fff;font-size:15px;font-weight:500">没有自动唤起？重新打开客户端</button>' +
-    '<div id="jx-close" style="margin-top:14px;font-size:13px;color:#126DFF;cursor:pointer">关闭此页面</div>' +
-    '</div>';
-  document.body.appendChild(o);
-  o.querySelector('#jx-reopen')?.addEventListener('click', () => triggerDesktopDeepLink(deeplink));
-  o.querySelector('#jx-close')?.addEventListener('click', () => {
-    try {
-      window.close();
-    } catch {
-      // ignore
-    }
-  });
-}
-
-/** After a successful login, hand the session over to the desktop App: exchange a
- * one-time handoff ticket -> wake the App + show the "you can close this page" screen.
- * Returns true on success (the caller should stay in the bridging state and not render the app). */
-async function bridgeToDesktop(): Promise<boolean> {
-  if (await showDesktopApproval()) return true;
-  if (!isDesktopLogin()) return false;
-  try {
-    const ticket = await desktopHandoff();
-    try {
-      window.sessionStorage.removeItem(DESKTOP_LOGIN_FLAG);
-      try {
-        removeLocal(DESKTOP_LOGIN_FLAG);
-      } catch {
-        // ignore
-      }
-    } catch {
-      // ignore
-    }
-    const deeplink = `${DESKTOP_CALLBACK_SCHEME}?ticket=${encodeURIComponent(ticket)}`;
-    // First switch the page to the clear "login succeeded, closable" state, then wake the App (avoids this page spinning forever).
-    showDesktopReturnOverlay(deeplink);
-    triggerDesktopDeepLink(deeplink);
-    return true;
-  } catch {
-    // Ticket fetch failed: stay in the browser and render the app as usual (the user
-    // is at least logged in on the web side), without blocking; the desktop App side
-    // will prompt a retry after not receiving the deep-link.
     return false;
   }
 }
@@ -277,29 +163,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       rememberDesktopRequest();
       const params = new URLSearchParams(window.location.search);
-      // Desktop: on first open with `?desktop=1`, record the intent (kept in
-      // sessionStorage across the SSO round trip) and strip the param from the address
-      // bar so later refreshes are not misinterpreted.
-      if (params.get('desktop')) {
-        try {
-          window.sessionStorage.setItem(DESKTOP_LOGIN_FLAG, '1');
-        } catch {
-          // ignore (private mode etc.) — bridging degrades gracefully
-        }
-        try {
-          writeLocal(DESKTOP_LOGIN_FLAG, String(Date.now()));
-        } catch {
-          // ignore
-        }
-        params.delete('desktop');
-        const cleaned = params.toString();
-        window.history.replaceState(
-          {},
-          '',
-          window.location.pathname + (cleaned ? `?${cleaned}` : ''),
-        );
-      }
-
       const code = params.get('code');
       const ticket = params.get('ticket');
       // Real OAuth2 uses ?code=, local mock-SSO uses ?ticket=; both are submitted to the backend as code.
@@ -318,8 +181,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
         try {
           const user = await exchangeSsoCredential(credentialBody);
-          // Desktop: after a successful login, hand the session over to the App and stay in the bridging state (authChecking stays true, keeping the spinner).
-          if (await bridgeToDesktop()) return;
+          // Desktop device login: show the approval card instead of the app (authChecking stays true underneath).
+          if (await showDesktopApproval()) return;
           set({ authUser: user, authChecking: false, wasAuthed: true });
           return;
         } catch (error) {
@@ -347,8 +210,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       try {
         const user = await checkSession();
-        // Desktop: when the browser already has a valid session (user logged in before), exchange a ticket and hand over to the App directly.
-        if (await bridgeToDesktop()) return;
+        // Desktop device login with an existing browser session: go straight to the approval card.
+        if (await showDesktopApproval()) return;
         set({ authUser: user, authChecking: false, wasAuthed: true });
       } catch (error) {
         set({ authUser: null, authChecking: false });

@@ -1,6 +1,6 @@
 // Engineering rules of the Electron shell (see src/MODULES.md):
 // - only src/main/platform/ may read process.platform;
-// - only app/ windows/ menu/ platform/ chrome/ navigation/ update/install/ and src/preload import electron;
+// - only app/ windows/ menu/ platform/ navigation/ update/install/ import electron;
 // - Chinese user-visible literals only in src/main/strings/ (and desktop/shared/, which is HTML).
 // The 400-line module limit is checked by scripts/check-file-size.mjs (npm run lint).
 import tseslint from "typescript-eslint";
@@ -27,7 +27,7 @@ const ELECTRON = {
 };
 const ELECTRON_ALLOWED = [
   "src/main/app/**", "src/main/windows/**", "src/main/menu/**", "src/main/platform/**",
-  "src/main/chrome/**", "src/main/navigation/**", "src/main/update/install/**", "src/preload/**",
+  "src/main/navigation/**", "src/main/update/install/**",
 ];
 
 export default tseslint.config(

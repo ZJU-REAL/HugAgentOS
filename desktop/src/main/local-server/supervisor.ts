@@ -1,12 +1,13 @@
 // Start, watch and stop the local backend.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { releasesRoot, resolvedActive, stringEnv } from '../payload/index.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { browsersPath, pythonEnv, releasesRoot, resolvedActive } from '../payload/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { pumpOutput, RotatingLog, tailFile } from './logging.ts';
-import type { ManagerState } from './state.ts';
+import { type ManagerState, ownChild } from './state.ts';
 
 /** Overall budget for a freshly spawned backend to pass its health check. */
 export const STARTUP_TIMEOUT_MS = 90_000;
@@ -20,24 +21,11 @@ export const HEALTH_RETRY_MS = 5_000;
 /** While healthy, `/health` is probed this often (hung-but-alive backends). */
 export const HEALTH_IDLE_PROBE_MS = 30_000;
 
-export function sleep(ms: number, unref = false): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    if (unref) timer.unref();
-  });
-}
-
-/** Resolves after `ms`, or earlier when `exited` settles; never leaves a timer behind. */
-function sleepUntilExit(ms: number, exited: Promise<unknown> | null): Promise<void> {
-  if (!exited) return sleep(ms, true);
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref();
-    void exited.then(() => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
+/** Resolves after `ms`, or earlier when `exit` aborts. */
+function sleepUntilExit(ms: number, exit: AbortSignal | undefined): Promise<void> {
+  // An exited child's signal is already aborted: waiting on it would spin.
+  const signal = exit?.aborted ? undefined : exit;
+  return sleep(ms, undefined, { ref: false, signal }).catch(() => undefined);
 }
 
 function exitLabel(code: number | null | undefined): string {
@@ -49,23 +37,7 @@ export function startInBackground(state: ManagerState): void {
   startServer(state).catch((error: Error) => state.update('error', 0, error.message));
 }
 
-/** PATH with the bundled node/bash first (tools/*-executable.txt), then the current PATH. */
-export function toolPathEnv(state: ManagerState, env: Record<string, string>): void {
-  const dirs: string[] = [];
-  for (const name of ['node-executable.txt', 'bash-executable.txt']) {
-    try {
-      const executable = readFileSync(path.join(state.config.root, 'tools', name), 'utf8').trim();
-      if (executable) dirs.push(path.dirname(executable));
-    } catch {
-      // Tool not installed.
-    }
-  }
-  const key = Object.keys(env).find((name) => name.toUpperCase() === 'PATH');
-  const current = key ? env[key] : undefined;
-  for (const name of Object.keys(env)) if (name.toUpperCase() === 'PATH') delete env[name];
-  env.PATH = [...dirs, ...(current ? current.split(path.delimiter) : [])].join(path.delimiter);
-}
-
+/** Stop servers of this install left by an earlier desktop process, found by process scan. */
 async function reclaimStale(state: ManagerState): Promise<void> {
   for (const pid of await state.config.findStaleServer(state.config.root, state.config.port)) {
     await state.config.killStaleServer(pid);
@@ -86,33 +58,26 @@ export function startServer(state: ManagerState): Promise<void> {
       monitorHealth(state);
       return;
     }
-    // A listener this process did not spawn is never adopted: it may run an older release, it
-    // would outlive us, and on macOS its TCC attribution is already broken. A pid file without
-    // our child is a server whose app died: it may still be starting, or hang on to the port.
-    if (!state.childAlive() && (listening || existsSync(state.pidPath()))) {
-      await reclaimStale(state);
-      if (await state.probeReady()) throw new Error(S.portBusy(state.config.port));
-    }
     if (!state.childAlive()) {
+      // A server this process did not spawn is never adopted: it may run an older release, it
+      // would outlive us, and on macOS its TCC attribution is already broken. A pid file without
+      // our child is a server whose app died: it may still be starting, or hang on to the port.
+      // Only then is the process table scanned; a clean stop removes the pid file.
+      if (listening || existsSync(state.pidPath())) {
+        await reclaimStale(state);
+        if (await state.probeReady()) throw new Error(S.portBusy(state.config.port));
+      }
       state.child = null;
-      await attemptAsync(S.createLogDirFailed, () => mkdir(path.join(state.config.root, 'logs'), { recursive: true }));
-      const log = await attemptAsync(S.openServiceLogFailed, () => RotatingLog.open(state.logPath()));
       const c = state.config;
       const env: Record<string, string> = {
-        ...(c.baseEnv ?? stringEnv(process.env)),
+        ...pythonEnv(c.baseEnv),
         HUGAGENT_HOME: c.dataRoot,
-        HUGAGENT_CAPS_ROOT: state.capabilityRoot(),
+        HUGAGENT_CAPS_ROOT: c.capsRoot,
         HUGAGENT_RELEASES_ROOT: releasesRoot(c.layout),
-        PYTHONUTF8: '1',
-        PYTHONIOENCODING: 'utf-8',
-        PYTHONDONTWRITEBYTECODE: '1',
         SANDBOX_RUNNER_URL: `http://127.0.0.1:${c.scriptRunnerPort}`,
         HUGAGENT_LOCAL_MCP_PORT_OFFSET: String(c.mcpPortOffset),
-        FRONTEND_DIST_DIR: path.join(release.sourceDir, 'src', 'frontend', 'dist'),
-        NODE_PATH: path.join(state.nodeRuntimeDir(), 'node_modules'),
-        PLAYWRIGHT_BROWSERS_PATH: path.join(path.dirname(release.smokeTest), 'native', 'browser'),
+        PLAYWRIGHT_BROWSERS_PATH: browsersPath(release.runtimeDir),
       };
-      toolPathEnv(state, env);
       // Browser workers drive the shell's Chromium (HUGAGENT_* never reaches agent shell commands).
       // PLAYWRIGHT_BROWSERS_PATH holds only the headless shell that skills render with.
       delete env.HUGAGENT_BROWSER_CDP_ENDPOINT;
@@ -120,12 +85,13 @@ export function startServer(state: ManagerState): Promise<void> {
       if (state.browserHost) env.HUGAGENT_BROWSER_CDP_ENDPOINT = state.browserHost.cdpEndpoint;
       // Skill commands reach it through the runtime's render relay; the sandbox allows exactly this socket.
       if (state.browserHost?.renderSocket) env.HUGAGENT_RENDER_SOCKET = state.browserHost.renderSocket;
+      // Without a bridge the backend's local profile installs the default plugins itself.
       if (state.bridgeSecret) {
         env.HUGAGENT_DESKTOP_BRIDGE_SECRET = state.bridgeSecret;
         env.CONFIG_TOKEN = state.bridgeSecret;
-      } else {
-        env.HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS = '1';
       }
+      await attemptAsync(S.createLogDirFailed, () => mkdir(path.join(c.root, 'logs'), { recursive: true }));
+      const log = await attemptAsync(S.openServiceLogFailed, () => RotatingLog.open(state.logPath()));
       const backendCli = path.join(release.sourceDir, 'src', 'backend', 'cli.py');
       // After the last await: shutdown() finds no child yet, and the server would outlive the app.
       if (state.shuttingDown) {
@@ -144,17 +110,15 @@ export function startServer(state: ManagerState): Promise<void> {
         throw error;
       }
       pumpOutput([child.stdout, child.stderr], log);
-      const own = { child, exitCode: undefined as number | null | undefined };
-      void child.exited.then((code) => {
-        own.exitCode = code;
-      });
+      state.child = ownChild(child);
       try {
+        // Read by the Linux package's postrm (build/linux/postrm.sh) to stop this install's server on uninstall.
         writeFileSync(state.pidPath(), String(child.pid));
       } catch (error) {
         await child.kill();
+        state.child = null;
         throw new Error(`${S.recordPidFailed}${errorText(error)}`);
       }
-      state.child = own;
     }
 
     state.update('starting', 92, S.starting);
@@ -200,8 +164,7 @@ export function monitorHealth(state: ManagerState): void {
       // Healthy: the next idle probe is the only scheduled work. Otherwise retry on the short cadence.
       const healthy = state.status.ready && failures === 0 && lastProbe !== null;
       const wait = healthy ? Math.max(0, lastProbe! + HEALTH_IDLE_PROBE_MS - Date.now()) : HEALTH_RETRY_MS;
-      // An exited child's promise is already settled; racing it would spin.
-      await sleepUntilExit(wait, state.childAlive() ? state.child!.child.exited : null);
+      await sleepUntilExit(wait, state.child?.exit);
       if (state.shuttingDown) return;
       if (state.installRunning) {
         failures = 0;

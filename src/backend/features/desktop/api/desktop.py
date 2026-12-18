@@ -2,28 +2,29 @@
 
 The desktop client's (`desktop/`) "one-click update" chain:
 
-    client "check for updates" → GET  /v1/desktop/latest.json           # fetch update manifest
-                               → if newer → GET /v1/desktop/download/{file}  # download installer
-                               → local signature verification (pubkey) → install → restart
+    client "check for updates" → GET  /v1/desktop/latest.json?target=<os>&arch=<arch>
+                               → if newer → GET /v1/desktop/download/{file}  # download package
+                               → local minisign verification (pubkey) → install → restart
 
 **These distribution endpoints must be public (no auth)**: the desktop updater sends requests without a
 session cookie. They only read static artifacts from the release directory, touch no user
 data, and are safe to expose.
 
 The release directory is set by the env var `DESKTOP_RELEASE_DIR` (default
-`/app/desktop_release`). The release process (after `npm run build` on each platform's
-build machine) uses desktop/scripts/publish-desktop.py to publish artifacts and release-index.json.
-The index is authoritative once present; latest.json remains a legacy compatibility mirror:
+`/app/storage/desktop_release`). desktop/scripts/publish-desktop.py publishes the packages and
+`release-index.json`, which holds each platform's latest release under `latest["<os>-<arch>"]`:
 
     <DESKTOP_RELEASE_DIR>/
-      ├─ latest.json                              # update manifest (format below)
-      ├─ HugAgentOS_0.2.0_x64-setup.nsis.zip        # NSIS installer (updater artifact)
-      └─ HugAgentOS_0.2.0_x64-setup.nsis.zip.sig    # matching signature (optional; the signature content can also be inlined into latest.json)
+      ├─ release-index.json                                     # authoritative per-platform index
+      └─ 0.2.0-windows-x86_64-<sha256[:16]>-HugAgentOS_0.2.0_x64-setup.exe
 
-`latest.json` uses the desktop updater's static manifest format; `platforms.*.url` may be a **bare
-filename** — this endpoint rewrites it into an absolute download URL based on the request
-origin, decoupling it from the backend's actual domain/port (one latest.json works across
-all environments):
+Without an index, a single multi-platform `latest.json` is read instead (for example the one the
+CE desktop-release workflow attaches to a GitHub release). Either way the response is one
+platform's release in the updater's static manifest format, with the minisign signature inlined
+(UOS entries also keep the Ed25519 `signature` installed 1.0.x desktop-uos clients verify, and carry
+the minisign one in `minisign_signature`, until those clients have migrated);
+a bare-filename `url` is rewritten into an absolute download URL based on the request origin, so
+one release directory works across all environments:
 
     {
       "version": "0.2.0",
@@ -31,8 +32,8 @@ all environments):
       "pub_date": "2026-07-16T00:00:00Z",
       "platforms": {
         "windows-x86_64": {
-          "signature": "<contents of the .sig file>",
-          "url": "HugAgentOS_0.2.0_x64-setup.nsis.zip"
+          "signature": "<base64 of the minisign .sig file>",
+          "url": "0.2.0-windows-x86_64-<sha256[:16]>-HugAgentOS_0.2.0_x64-setup.exe"
         }
       }
     }
@@ -42,7 +43,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Request
@@ -85,62 +86,44 @@ def _download_base(request: Request) -> str:
 
 @router.get("/latest.json", summary="桌面客户端更新清单（公开，供桌面端更新器拉取）")
 def latest_manifest(request: Request) -> Response:
-    """返回桌面端更新清单；带 target/arch 时选择该平台的最新可用版本。
+    """返回 target/arch 指定平台的最新可用版本。
 
-    - 发布目录/清单不存在 → 204（updater 视为「无可用更新」，静默不打扰）。
+    - 缺 target/arch、发布目录/清单不存在、或该平台未发布 → 204（updater 视为「无可用更新」，静默不打扰）。
     - `platforms.*.url` 若是裸文件名/相对路径，改写为本机 download 接口的绝对地址。
     """
+    no_update = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    target = request.query_params.get("target")
+    arch = request.query_params.get("arch")
+    if not target or not arch:
+        return no_update
+    platform = f"{target}-{arch}"
+
     index_path = _release_dir() / "release-index.json"
     manifest_path = index_path if index_path.is_file() else _release_dir() / "latest.json"
     if not manifest_path.is_file():
         # No release configured → explicitly tell the updater "no update".
-        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        return no_update
 
     try:
-        manifest: Dict[str, Any] = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("[desktop] latest.json 解析失败: %s", exc)
-        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        logger.warning("[desktop] %s 解析失败: %s", manifest_path.name, exc)
+        return no_update
 
     if manifest_path == index_path:
-        target = request.query_params.get("target")
-        arch = request.query_params.get("arch")
-        manifest = (manifest.get("latest", {}).get(f"{target}-{arch}")
-                    if target is not None or arch is not None else manifest.get("legacy"))
-        if not isinstance(manifest, dict):
-            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        manifest = (manifest.get("latest") or {}).get(platform) if isinstance(manifest, dict) else None
+    spec = (manifest.get("platforms") or {}).get(platform) if isinstance(manifest, dict) else None
+    if not isinstance(spec, dict):
+        return no_update
+    manifest["platforms"] = {platform: spec}
 
-    # Older clients omit these parameters and require the complete common release.
-    target = request.query_params.get("target")
-    arch = request.query_params.get("arch")
-    if target is not None or arch is not None:
-        platform = f"{target}-{arch}"
-        spec = (manifest.get("platforms") or {}).get(platform)
-        if not isinstance(spec, dict):
-            return Response(status_code=204, headers={"Cache-Control": "no-store"})
-        manifest["platforms"] = {platform: spec}
-
+    # Only rewrite bare filenames that are not absolute http(s); absolute URLs are kept as-is.
+    # `installer` is the offline first-install package published next to a slim update.
     base = _download_base(request)
-    platforms = manifest.get("platforms")
-    if isinstance(platforms, dict):
-        for _key, spec in platforms.items():
-            if not isinstance(spec, dict):
-                continue
-            # Only rewrite bare filenames that are not absolute http(s); absolute URLs are kept as-is.
-            # `installer` is the offline first-install package published next to a slim update.
-            for holder in (spec, spec.get("installer")):
-                url = holder.get("url") if isinstance(holder, dict) else None
-                if isinstance(url, str) and url and not url.lower().startswith(("http://", "https://")):
-                    holder["url"] = f"{base}/{url.lstrip('/')}"
-            # signature may be inlined; if a .sig filename is given, read the content and inline it.
-            sig = spec.get("signature")
-            if isinstance(sig, str) and sig.endswith(".sig"):
-                sig_path = _release_dir() / Path(sig).name
-                if sig_path.is_file():
-                    try:
-                        spec["signature"] = sig_path.read_text(encoding="utf-8").strip()
-                    except OSError:
-                        pass
+    for holder in (spec, spec.get("installer")):
+        url = holder.get("url") if isinstance(holder, dict) else None
+        if isinstance(url, str) and url and not url.lower().startswith(("http://", "https://")):
+            holder["url"] = f"{base}/{url.lstrip('/')}"
 
     return JSONResponse(content=manifest, headers={"Cache-Control": "no-store"})
 

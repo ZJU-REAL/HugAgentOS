@@ -14,3 +14,13 @@ def ce_onboarding_required(metadata: Optional[Dict[str, Any]]) -> bool:
     except (TypeError, ValueError):
         completed_version = 0
     return bool(meta.get("onboarding_required")) and completed_version < local_users_constants.CE_ONBOARDING_VERSION
+
+
+def signs_in_with_own_password(metadata: Optional[Dict[str, Any]]) -> bool:
+    """Return whether a local account's password belongs to the user.
+
+    Registered, admin-created and CE bootstrap accounts sign in with their own password.
+    OA/SSO-provisioned accounts and the desktop bridge identity also have a local_users row,
+    but its password is a random secret nobody knows, so they cannot change it here.
+    """
+    return (metadata or {}).get("auth_source") in (None, "", "local")

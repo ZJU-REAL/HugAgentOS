@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Brand } from '../../../src/main/contracts/index.ts';
+import { menuFlags } from '../../../src/main/menu/app-menu.ts';
 import { loadChromeAssets, platformTitlebarBlock } from '../../../src/main/proxy/chrome.ts';
 import {
   DEFAULT_BRAND_MARK,
@@ -28,7 +29,7 @@ function ctx(patch: Partial<PageContext> = {}, brand: Partial<Brand> = {}): Page
   return {
     templates: T,
     brand: fullBrand,
-    pageChrome: platformTitlebarBlock(chrome, 'mac', false, fullBrand.hybridOnly),
+    pageChrome: platformTitlebarBlock(chrome, 'mac', false, menuFlags(fullBrand.hybridOnly, 'cloud_only', fullBrand.websiteUrl)),
     platformName: 'macos',
     serverBase: 'https://cloud.example',
     activeLocal: false,
@@ -135,7 +136,7 @@ test('rendered pages leave no placeholders and carry the platform and brand', ()
     close: closeConfirmPage(ctx()),
   };
   for (const [name, html] of Object.entries(rendered)) {
-    assert.ok(!/__(SHELL_CSS|BRAND_MARK|PLATFORM|LOCAL_SUPPORTED|CURRENT_BASE|CURRENT_MODE|CLOUD_BASE|ACTIVE_LOCAL|HYBRID_DUAL|HYBRID_ONLY|TAGLINE|THEME_STORAGE_KEY)__/.test(html), name);
+    assert.ok(!/__(SHELL_CSS|BRAND_NAME|BRAND_MARK|PLATFORM|LOCAL_SUPPORTED|CURRENT_BASE|CURRENT_MODE|CLOUD_BASE|ACTIVE_LOCAL|HYBRID_DUAL|HYBRID_ONLY|TAGLINE|THEME_STORAGE_KEY)__/.test(html), name);
   }
   assert.ok(rendered.setup.includes('var dual = true;'));
   assert.ok(rendered.setup.includes('var hybridOnly = false;'));
@@ -145,12 +146,22 @@ test('rendered pages leave no placeholders and carry the platform and brand', ()
   assert.ok(rendered.login.includes('padding-top:40px!important'));
   assert.ok(!rendered.close.includes('hugagent-mac-titlebar'));
   assert.ok(rendered.fixed.includes(BRAND.tagline));
+  // The default build renders the product name the 1.0.5 templates carried.
+  assert.ok(rendered.login.includes('<title>登录 · HugAgentOS</title>'));
+  assert.ok(rendered.login.includes('<h1 id="idle-title">HugAgentOS</h1>'));
+  assert.ok(rendered.close.includes('<h1>关闭 HugAgentOS？</h1>'));
 });
 
-test('init page prefill follows the remembered cloud base, then a non-local base', () => {
-  assert.ok(initPage(ctx({ cloudServerBase: ' https://remembered.example ' })).includes('https://remembered.example'));
-  assert.ok(initPage(ctx({ serverBase: 'https://current.example' })).includes('https://current.example'));
-  const local = initPage(ctx({ serverBase: 'http://127.0.0.1:32101' }));
+test('a branded build names itself on every page, escaped', () => {
+  const branded = ctx({}, { name: 'A<b>', productName: 'A<b>OS' });
+  for (const [name, html] of Object.entries(renderShellPages(branded))) {
+    assert.ok(!html.includes('HugAgentOS') && html.includes('A&lt;b&gt;'), name);
+  }
+});
+
+test('init page prefills the configured cloud base and never the current (local) base', () => {
+  assert.ok(initPage(ctx({ cloudServerBase: 'https://remembered.example' })).includes('value="https://remembered.example"'));
+  const local = initPage(ctx({ serverBase: 'http://127.0.0.1:32101', cloudServerBase: '' }));
   assert.ok(!local.includes('http://127.0.0.1:32101'));
 });
 

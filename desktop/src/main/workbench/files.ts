@@ -51,20 +51,27 @@ export async function readSnapshot(file: string): Promise<Buffer> {
     }
     if (!info.isFile()) throw new WorkbenchError('permission_denied');
     if (info.size > MAX_BYTES) throw new WorkbenchError('file_too_large');
-    const buffer = Buffer.alloc(MAX_BYTES + 1);
+    // Sized from the stat with one spare byte: a file that grew since fills it and is read on to
+    // the limit. Only the bytes read are returned, never the rest of the unzeroed buffer.
+    let buffer = Buffer.allocUnsafe(Number(info.size) + 1);
     let total = 0;
     try {
       for (;;) {
+        if (total === buffer.length) {
+          if (total > MAX_BYTES) break;
+          const grown = Buffer.allocUnsafe(MAX_BYTES + 1);
+          buffer.copy(grown, 0, 0, total);
+          buffer = grown;
+        }
         const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
         if (bytesRead === 0) break;
         total += bytesRead;
-        if (total > MAX_BYTES) break;
       }
     } catch {
       throw new WorkbenchError('bridge_error');
     }
     if (total > MAX_BYTES) throw new WorkbenchError('file_too_large');
-    return Buffer.from(buffer.subarray(0, total));
+    return buffer.subarray(0, total);
   } finally {
     await handle.close();
   }

@@ -1,7 +1,7 @@
 // Per-window wiring shared by main, main-N and quick ask: navigation policy, zoom,
-// drag regions, context menu, popup denial and the close behaviour.
+// context menu, popup denial and the close behaviour. Drag regions are page CSS: the shell's
+// title bars in desktop/shared/chrome, the SPA's in src/frontend/src/styles/desktop-window.css.
 import type { BrowserWindow, Event } from 'electron';
-import { dragRegionCss, wantsDragRegions } from '../chrome/drag-regions.ts';
 import { installContextMenu } from '../menu/context-menu.ts';
 import { installNavigation } from '../navigation/index.ts';
 import type { Shell } from '../app/types.ts';
@@ -14,10 +14,6 @@ export function attachShellWindow(shell: Shell, win: BrowserWindow, label: strin
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
   shell.zoom.attach(win);
   installContextMenu(win);
-  const css = dragRegionCss();
-  wc.on('dom-ready', () => {
-    if (wantsDragRegions(wc.getURL())) void wc.insertCSS(css).catch(() => {});
-  });
   recoverFromCrash(shell, win);
   win.on('close', (event) => handleClose(shell, win, label, event));
   installNavigation(shell, win, label);

@@ -10,7 +10,7 @@ import * as tar from 'tar';
 import { runInstall } from '../../../src/main/local-server/installer.ts';
 import { ManagerState, type ManagerConfig } from '../../../src/main/local-server/state.ts';
 import { shutdown, stopServer } from '../../../src/main/local-server/supervisor.ts';
-import { resolvedActive } from '../../../src/main/payload/index.ts';
+import { bundleResources, resolvedActive } from '../../../src/main/payload/index.ts';
 import { killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
 import { makeZip, tempDir } from '../payload/fixtures.ts';
 
@@ -37,6 +37,7 @@ async function writePayload(resources: string, version: string, fingerprint: str
   writeFileSync(path.join(rt, 'python/bin/python3'), `#!/bin/sh\nexec "${process.execPath}" --input-type=module - "$@" < "$1"\n`);
   chmodSync(path.join(rt, 'python/bin/python3'), 0o755);
   writeFileSync(path.join(rt, 'runtime-smoke.py'), '');
+  writeFileSync(path.join(rt, 'browser-runtime.json'), JSON.stringify({ schema: 2, browsers_path: 'native/browser' }));
   const layout = { schema: 1, target: TARGET, python_version: '3.11.9', dependency_fingerprint: fingerprint, executable: 'python/bin/python3', smoke_test: 'runtime-smoke.py' };
   writeFileSync(path.join(rt, 'runtime-layout.json'), JSON.stringify(layout));
   const archive = path.join(resources, 'runtime-core.tar.gz');
@@ -58,10 +59,8 @@ async function freePort(): Promise<number> {
 function config(base: string, resources: string, port: number): ManagerConfig {
   const root = path.join(base, 'local-server');
   return {
-    root, dataRoot: path.join(base, 'data'),
-    bundleArchive: path.join(resources, 'server-ce.zip'), bundleManifest: path.join(resources, 'server-ce-manifest.json'),
-    runtimeArchive: path.join(resources, 'runtime-core.tar.gz'), runtimeManifest: path.join(resources, 'runtime-manifest.json'),
-    target: TARGET, layout: { root, windows: false }, port, serverBase: `http://127.0.0.1:${port}`, serviceName: 'hugagent',
+    root, dataRoot: path.join(base, 'data'), capsRoot: base, resources: bundleResources(resources),
+    target: TARGET, layout: { root, windows: false }, port, serverBase: `http://127.0.0.1:${port}`,
     scriptRunnerPort: 2, mcpPortOffset: 3, spawnManaged: spawnPosixGroup, findStaleServer: async () => [], killStaleServer: killStalePosix,
   };
 }
@@ -77,7 +76,8 @@ test('install, then a failing upgrade rolls back the release and the data', { sk
   assert.equal(state.status.ready, true);
   assert.equal(resolvedActive(state.config.layout)?.active.desktop_version, '1.0.0');
   assert.ok(state.status.logs.includes('开始安装本机服务；不会在本机下载或编译 Python 依赖。'));
-  assert.ok(state.status.logs.includes('HUGAGENT_PROGRESS|90|离线本机服务已安装，正在启动…'));
+  assert.ok(state.status.logs.includes('离线本机服务已安装，正在启动…'));
+  assert.ok(!state.status.logs.some((line) => line.startsWith('HUGAGENT_PROGRESS|')));
 
   mkdirSync(state.config.dataRoot, { recursive: true });
   writeFileSync(path.join(state.config.dataRoot, 'data.db'), 'v1 data');
@@ -113,7 +113,7 @@ async function upgradeFixture(t: test.TestContext, name: string, v2Fails: boolea
 test('a data backup that fails brings the installed version back up', { skip: process.platform === 'win32' }, async (t) => {
   const upgrade = await upgradeFixture(t, 'installer-backup', false);
   // Links in the data directory are refused by the backup.
-  symlinkSync('/nowhere', path.join(upgrade.config.dataRoot, 'catalog.json'));
+  symlinkSync('/nowhere', path.join(upgrade.config.dataRoot, 'milvus.db'));
   await assert.rejects(runInstall(upgrade));
   assert.equal(upgrade.status.ready, true);
   assert.equal(resolvedActive(upgrade.config.layout)?.active.desktop_version, '1.0.0');

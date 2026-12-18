@@ -2,7 +2,7 @@
 // Fails closed: without a listening proxy (port 0) nothing but about:blank is allowed.
 import { app, type BrowserWindow, type Event } from 'electron';
 import type { Shell } from '../app/types.ts';
-import { decideNavigation } from './policy.ts';
+import { decideNavigation, leavesWithoutAsking } from './policy.ts';
 import { handleSentinel } from './sentinels.ts';
 import { guardUnsaved } from './unsaved.ts';
 
@@ -26,8 +26,7 @@ export function installNavigation(shell: Shell, win: BrowserWindow, label: strin
     if (!isMainFrame) return;
     const objected = unsaved.objected();
     if (!handleNavigation(shell, label, url)) return event.preventDefault();
-    // The session is already over on the way to the login card: nothing left to save.
-    if (!objected || new URL(url).pathname === '/__desktop/login') return;
+    if (!objected || leavesWithoutAsking(url)) return;
     event.preventDefault();
     unsaved.ask(() => void win.loadURL(url).catch((error) => shell.log('window', `cannot load ${url}`, error)));
   };

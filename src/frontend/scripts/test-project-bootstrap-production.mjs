@@ -14,7 +14,7 @@ try {
  await page.addInitScript(() => {
    localStorage.setItem('jx_lang', 'zh-CN');
    window.__HG_DESKTOP__ = { provision_mode: 'dual' };
-   window.EventSource = class { constructor(url) { if (url === '/__desktop/events') window.desktopEvents = this; } close() {} };
+   window.WebSocket = class { constructor(url) { if (new URL(url).pathname === '/__desktop/events/socket') window.desktopEvents = this; } close() {} };
  });
  await page.route('http://desktop-project.test/**', async route => {
    const path = new URL(route.request().url()).pathname;
@@ -48,12 +48,12 @@ try {
  ready = true;
  await page.evaluate(() => window.desktopEvents.onmessage({ data: JSON.stringify({
    bridge: { identity_ready: true, capabilities_ready: true, models_ready: true },
-   service: { ready: true },
+   ready: true,
  }) }));
  await page.getByText('E2E local project', { exact: true }).waitFor({ timeout: 15000 });
  assert.equal(await page.evaluate(() => location.pathname), '/');
  assert.ok(localRequests >= 2, 'production controller refreshes after readiness');
  await page.screenshot({ path: resolve(output, 'production-sidebar.png'), fullPage: true });
  assert.deepEqual(errors, []);
- console.log('Production bundle E2E: authentication, initial local 503, identity SSE, capability gate, actual sidebar project rendering without panel navigation passed');
+ console.log('Production bundle E2E: authentication, initial local 503, identity frame on the events socket, capability gate, actual sidebar project rendering without panel navigation passed');
 } finally { await browser.close(); }

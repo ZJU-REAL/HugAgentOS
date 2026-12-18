@@ -8,11 +8,11 @@ import { errorText } from '../util/errors.ts';
 import { atomicWriteJson } from '../util/fs.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 import { localServerBase, trimBase } from './brand.ts';
+import { isProvisionMode } from './provision-mode.ts';
 
-type ConfigBrand = Pick<Brand, 'defaultServerBase' | 'desktopUpdateBase' | 'localServerPort'>;
+type ConfigBrand = Pick<Brand, 'defaultServerBase' | 'desktopUpdateBase' | 'localServerPort' | 'defaultProvisionMode'>;
 
 const DEPLOYMENT_MODES: readonly DeploymentMode[] = ['local', 'remote'];
-const PROVISION_MODES: readonly ProvisionMode[] = ['local_only', 'cloud_only', 'dual'];
 
 export function defaultConfig(brand: ConfigBrand): AppConfig {
   return {
@@ -20,7 +20,8 @@ export function defaultConfig(brand: ConfigBrand): AppConfig {
     provision_mode: null,
     cloud_server_base: '',
     server_base: brand.defaultServerBase,
-    cookie_name: 'jx_session',
+    // Unknown until the server names it: the device login delivers the token with the server's cookie name.
+    cookie_name: '',
     insecure_tls: false,
   };
 }
@@ -44,8 +45,8 @@ export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | nu
     cfg.deployment_mode = raw.deployment_mode as DeploymentMode;
   }
   if ('provision_mode' in raw && raw.provision_mode !== null) {
-    if (!PROVISION_MODES.includes(raw.provision_mode as ProvisionMode)) return null;
-    cfg.provision_mode = raw.provision_mode as ProvisionMode;
+    if (!isProvisionMode(raw.provision_mode)) return null;
+    cfg.provision_mode = raw.provision_mode;
   }
   for (const key of ['cloud_server_base', 'server_base', 'cookie_name'] as const) {
     if (key in raw) {
@@ -148,20 +149,35 @@ export function createConfigStore(
     }
   }
 
+  function hasServerJson(): boolean {
+    try {
+      return fs.statSync(serverJson).isFile();
+    } catch {
+      return false;
+    }
+  }
+
   return {
     isProvisioned() {
       if (envServerBase() !== null) return true;
-      try {
-        if (!fs.statSync(serverJson).isFile()) return false;
-      } catch {
-        return false;
-      }
+      if (!hasServerJson()) return false;
       const cfg = loadRaw();
       if (cfg.provision_mode === null) return false;
       if (cfg.provision_mode === 'local_only') return true;
       return cfg.cloud_server_base.trim() !== '';
     },
     load: () => createConfigView(loadRaw(), brand, env),
+    firstRunProvisionMode(localSupported) {
+      // An earlier install or the silent installer's preselection already chose.
+      if (hasServerJson()) return provisionModeOf(loadRaw());
+      const mode = brand.defaultProvisionMode;
+      return mode === 'cloud_only' || localSupported ? mode : 'cloud_only';
+    },
+    saveCookieName(name) {
+      const cfg = loadRaw();
+      cfg.cookie_name = name;
+      save(cfg);
+    },
     saveServerBase(serverBase) {
       const cfg = loadRaw();
       cfg.deployment_mode = 'remote';

@@ -2,7 +2,7 @@
 //
 // Reads the data the shell exports:
 //   src/main/menu/app-menu.ts
-//     appMenuTemplate(ctx)   macOS application menu, ctx = { hybrid, localCapable, brand, version }
+//     appMenuTemplate(ctx)   macOS application menu, ctx = { hybrid, localCapable, website, brand, version }
 //     trayMenuTemplate(ctx)  tray menu, ctx = { brand }
 //   Items carry `id` = the menu action id (server_config, new_window, zoom_in, …) or a `role`.
 // The Windows in-window menu is desktop/shared/chrome/menu.html served verbatim; it is compared to the
@@ -12,13 +12,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appMenuTemplate, trayMenuTemplate } from '../../src/main/menu/app-menu.ts';
-import { loadChromeAssets, titlebarMenuFor } from '../../src/main/proxy/chrome.ts';
+import { loadChromeAssets, titlebarBlock } from '../../src/main/proxy/chrome.ts';
 import { menuDictionary } from './baseline-tools.ts';
 import { baseline, desktopDir } from './helpers.ts';
 
 interface Item { id?: string; label?: string; accelerator?: string | null; role?: string; type?: string; when?: string; submenu?: Item[] }
 interface Menus {
-  macos: { conditions: Record<string, string>; menus: { label: string; items: Item[] }[] };
+  macos: { conditions: Record<string, string>; menus: { label: string; when?: string; items: Item[] }[] };
   tray: { tooltip: string | null; showMenuOnLeftClick: boolean; items: { id: string; label: string }[] };
   windows: {
     groups: { id: string; label: string; items: Record<string, unknown>[] }[];
@@ -46,16 +46,16 @@ function describe(item: Item): string {
   return `${item.id ?? '?'}|${(item.label ?? '').replace('{brand}', BRAND)}|${accel(item.accelerator) ?? ''}`;
 }
 
-function expectedMac(ctx: { hybrid: boolean; localCapable: boolean }) {
+function expectedMac(ctx: { hybrid: boolean; localCapable: boolean; website: boolean }) {
   const holds = (when?: string) => {
     if (!when) return true;
     const negate = when.startsWith('!');
     const key = when.replace(/^!/, '');
-    const value = key === 'hybrid' ? ctx.hybrid : key === 'local_capable' ? ctx.localCapable : undefined;
+    const value = key === 'hybrid' ? ctx.hybrid : key === 'local_capable' ? ctx.localCapable : key === 'website' ? ctx.website : undefined;
     if (value === undefined) throw new Error(`unknown menu condition ${when}`);
     return negate ? !value : value;
   };
-  return recorded.macos.menus.map((m) => ({
+  return recorded.macos.menus.filter((m) => holds(m.when)).map((m) => ({
     label: m.label.replace('{brand}', BRAND),
     items: m.items.filter((i) => holds(i.when)).map(describe),
   }));
@@ -72,13 +72,14 @@ test('baseline macOS menu has the six baseline submenus', () => {
 
 test('macOS application menu matches the baseline for every provisioning shape', async (t) => {
   const shapes = [
-    { name: 'local or cloud, not hybrid', hybrid: false, localCapable: true },
-    { name: 'cloud only', hybrid: false, localCapable: false },
-    { name: 'dual / hybrid-only build', hybrid: true, localCapable: true },
+    { name: 'local or cloud, not hybrid', hybrid: false, localCapable: true, website: true },
+    { name: 'cloud only', hybrid: false, localCapable: false, website: true },
+    { name: 'dual / hybrid-only build', hybrid: true, localCapable: true, website: true },
+    { name: 'brand without a website: no Help menu', hybrid: false, localCapable: true, website: false },
   ];
   for (const shape of shapes) {
     await t.test(shape.name, () => {
-      const ctx = { hybrid: shape.hybrid, localCapable: shape.localCapable, brand: BRAND, version: VERSION };
+      const ctx = { hybrid: shape.hybrid, localCapable: shape.localCapable, website: shape.website, brand: BRAND, version: VERSION };
       const actual = actualMenu(appMenuTemplate(ctx) as Item[]);
       assert.deepEqual(actual, expectedMac(shape));
     });
@@ -111,8 +112,11 @@ test('Windows in-window menu (shared/chrome/menu.html) is unchanged', () => {
 });
 
 test('hybrid-only builds drop the same in-window menu entries', () => {
-  const { menuHtml } = loadChromeAssets(join(desktopDir, 'shared'));
-  const menu = titlebarMenuFor(menuHtml, true);
-  for (const action of recorded.windows.hybridOnlyRemovedActions) assert.ok(!menu.includes(`data-act="${action}"`), `${action} still present`);
-  assert.ok(titlebarMenuFor(menuHtml, false).includes('data-act="run_mode"'));
+  // The title bar lists the entries the flags hide; menu.js removes each listed `data-act`.
+  const assets = loadChromeAssets(join(desktopDir, 'shared'));
+  const hide = /data-hide="([^"]*)"/.exec(titlebarBlock(assets, false, { hybrid: true, localCapable: true, website: true }));
+  assert.ok(hide, 'a hybrid title bar lists no hidden entries');
+  assert.deepEqual(hide[1]!.split(' '), recorded.windows.hybridOnlyRemovedActions);
+  assert.ok(!/<header[^>]*data-hide/.test(titlebarBlock(assets, false, { hybrid: false, localCapable: true, website: true })));
+  assert.ok(assets.menuJs.includes(`bar.querySelector('[data-act="'+action+'"]')`), 'menu.js does not remove the listed entries');
 });

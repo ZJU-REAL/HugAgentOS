@@ -8,8 +8,8 @@ export interface ProxyTuning {
   headerBudgetMs: number;
   /** Upstream WebSocket handshake. */
   websocketConnectMs: number;
-  /** Ping interval on /__desktop/events/socket and SSE keep-alive. */
-  keepAliveMs: number;
+  /** Ping interval on /__desktop/events/socket. */
+  pingMs: number;
   /** Workbench grant sweep. */
   sweepMs: number;
 }
@@ -17,26 +17,26 @@ export interface ProxyTuning {
 export const DEFAULT_TUNING: ProxyTuning = {
   headerBudgetMs: 120_000,
   websocketConnectMs: 15_000,
-  keepAliveMs: 15_000,
+  pingMs: 15_000,
   sweepMs: 60_000,
 };
 
 export const TARGET_HEADER = 'x-hugagent-target';
 export const BRIDGE_SECRET_HEADER = 'x-desktop-bridge';
 export const BRIDGE_USER_HEADER = 'x-desktop-bridge-user';
+/** The workbench platform's bootstrap key, sent by the SPA; never forwarded upstream. */
+export const WORKBENCH_KEY_HEADER = 'x-workbench-native';
 
 export class ProxyContext {
   readonly deps: ProxyDeps;
   readonly tuning: ProxyTuning;
   readonly serverBase: string;
-  readonly cookieName: string;
   readonly localBase: string;
   readonly provisionMode: ProvisionMode;
   /** The session talks to the local server itself (LocalOnly). */
   readonly activeLocal: boolean;
   /** Dual mode: marked requests go to the local execution plane. */
   readonly hybridLocal: boolean;
-  readonly insecureTls: boolean;
   readonly bridgeSecret: string;
   /** Bound port, set once the listener is up. */
   port = 0;
@@ -45,13 +45,16 @@ export class ProxyContext {
     this.deps = deps;
     this.tuning = tuning;
     this.serverBase = deps.config.serverBaseTrimmed();
-    this.cookieName = deps.config.raw.cookie_name;
     this.localBase = deps.localServer.serverBase;
     this.provisionMode = deps.config.provisionMode();
     this.activeLocal = deps.config.usesLocalServer();
     this.hybridLocal = this.provisionMode === 'dual';
-    this.insecureTls = deps.config.raw.insecure_tls;
     this.bridgeSecret = deps.bridgeSecret;
+  }
+
+  /** Read per request: a login replaces it with the server's name. */
+  get cookieName(): string {
+    return this.deps.config.raw.cookie_name;
   }
 
   /** SessionEpoch: `matches(expected) && isActive()`. */

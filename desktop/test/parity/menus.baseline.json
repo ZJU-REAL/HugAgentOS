@@ -3,7 +3,8 @@
   "macos": {
     "conditions": {
       "hybrid": "brand::HYBRID_ONLY || config.provision_mode() == crate::config::ProvisionMode::Dual",
-      "local_capable": "config.provision_mode() != crate::config::ProvisionMode::CloudOnly"
+      "local_capable": "config.provision_mode() != crate::config::ProvisionMode::CloudOnly",
+      "website": "brand website configured (JX_BRAND_WEBSITE_URL); added after 1.0.5, which fell back to the server address"
     },
     "menus": [
       {
@@ -167,6 +168,7 @@
       },
       {
         "label": "帮助",
+        "when": "website",
         "items": [
           {
             "id": "website",

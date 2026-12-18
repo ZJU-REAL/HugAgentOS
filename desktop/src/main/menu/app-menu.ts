@@ -1,17 +1,41 @@
 // Application and tray menu templates (test/parity records the items,
 // order, ids and accelerators users know). Pure: only type imports from electron, so test/parity can import it under plain Node.
 import type { MenuItemConstructorOptions } from 'electron';
+import type { ShellRuntime } from '../app/types.ts';
+import type { ProvisionMode } from '../contracts/index.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 
 export interface MenuFlags {
   /** Hybrid-only bundle or dual provision: no run-mode / local-server entries. */
   hybrid: boolean;
-  /** Anything but cloud-only can open a local folder. */
+  /** A provisioned local or dual client can open a local folder. */
   localCapable: boolean;
+  /** The brand has a website (JX_BRAND_WEBSITE_URL): Help → Visit Website. */
+  website: boolean;
 }
 
-export function menuFlags(hybridOnly: boolean, provisionMode: string): MenuFlags {
-  return { hybrid: hybridOnly || provisionMode === 'dual', localCapable: provisionMode !== 'cloud_only' };
+/** `provisionMode` null: no run mode is chosen yet (first-run page). */
+export function menuFlags(hybridOnly: boolean, provisionMode: ProvisionMode | null, websiteUrl: string): MenuFlags {
+  return {
+    hybrid: hybridOnly || provisionMode === 'dual',
+    localCapable: provisionMode !== null && provisionMode !== 'cloud_only',
+    website: websiteUrl !== '',
+  };
+}
+
+/** The menu flags of the running shell, from its startup config. */
+export function shellMenuFlags(rt: Pick<ShellRuntime, 'brand' | 'config' | 'provisioned'>): MenuFlags {
+  return menuFlags(rt.brand.hybridOnly, rt.provisioned ? rt.config.provisionMode() : null, rt.brand.websiteUrl);
+}
+
+/** In-window (Windows/Linux) title bar entries these flags hide; menu.js removes them by `data-act`. */
+export function hiddenTitlebarActions(flags: MenuFlags): string[] {
+  return [
+    // Hybrid has no other run mode and no server or local-service choice.
+    ...(flags.hybrid ? ['run_mode', 'server_config', 'local_server'] : []),
+    ...(flags.localCapable ? [] : ['open_folder']),
+    ...(flags.website ? [] : ['website']),
+  ];
 }
 
 export interface AppMenuTemplateContext extends MenuFlags {
@@ -21,7 +45,7 @@ export interface AppMenuTemplateContext extends MenuFlags {
 /** macOS application menu. `click` receives the menu action id. */
 export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string) => void = () => {}): MenuItemConstructorOptions[] {
   const name = ctx.brand;
-  const flags: MenuFlags = { hybrid: ctx.hybrid, localCapable: ctx.localCapable };
+  const flags: MenuFlags = { hybrid: ctx.hybrid, localCapable: ctx.localCapable, website: ctx.website };
   const m = uiStrings.menu;
   const p = uiStrings.macPredefined;
   const item = (id: string, label: string, accelerator?: string): MenuItemConstructorOptions => ({ id, label, ...(accelerator ? { accelerator } : {}), click: () => click(id) });
@@ -33,7 +57,7 @@ export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string)
   if (!flags.hybrid) file.push(item('local_server', m.localServer));
   file.push(sep, { role: 'quit', label: fmt(p.quit, { name }) });
 
-  return [
+  const menus: MenuItemConstructorOptions[] = [
     {
       label: name,
       submenu: [
@@ -77,8 +101,10 @@ export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string)
       ],
     },
     { label: m.window, submenu: [{ role: 'minimize', label: p.minimize }, { role: 'zoom', label: p.maximize }] },
-    { label: m.help, submenu: [item('website', m.website)] },
   ];
+  // Help holds only the website item: without a website there is no Help menu.
+  if (flags.website) menus.push({ label: m.help, submenu: [item('website', m.website)] });
+  return menus;
 }
 
 

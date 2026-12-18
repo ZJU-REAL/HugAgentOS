@@ -46,8 +46,8 @@ export function PasswordManagementPanel({ forced = false, onChanged, onCancel }:
       <Input.Password autoComplete="new-password" />
     </Form.Item>
     <div className="jx-passwordActions">
-      <Button type="primary" htmlType="submit" size={forced ? 'middle' : 'small'} block={forced} loading={saving}>{forced ? t('修改并继续') : t('更新密码')}</Button>
-      {onCancel && <Button type="text" size="small" disabled={saving} onClick={onCancel}>{t('取消')}</Button>}
+      {onCancel && <Button disabled={saving} onClick={onCancel}>{t('取消')}</Button>}
+      <Button type="primary" htmlType="submit" block={forced} loading={saving}>{forced ? t('修改并继续') : t('更新密码')}</Button>
     </div>
   </Form>;
 }

@@ -76,6 +76,8 @@ export const SETTINGS_DICT: Record<string, string> = {
   '密码修改失败': 'Failed to update password',
   '原密码错误': 'The current password is incorrect',
   '新密码不能与原密码相同': 'The new password must differ from the current password',
+  '密码已修改，下次登录请使用新密码': 'Password changed. Use the new password next time you sign in',
+  '该账号由单位统一登录，请到统一身份认证系统修改密码': 'This account signs in through your organization. Change the password in your organization\'s identity system',
 
   // ── ApiKeyPanel ────────────────────────────────────────────────────────────
   '7 天': '7 days',

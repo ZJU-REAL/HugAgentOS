@@ -4,6 +4,13 @@ import '../styles/desktop-login.css';
 
 const KEY = 'hugagent_desktop_request';
 const PARAM = 'desktop_request';
+// The requesting desktop client's own URL scheme. Clients that predate it omit the parameter; the
+// page then shows no "open the client" link (the client brings its window forward on success anyway).
+const SCHEME_PARAM = 'desktop_scheme';
+const ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*$/;
+// Schemes a page link must never point at, even though they match SCHEME_PATTERN.
+const UNSAFE_SCHEMES = new Set(['javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'http', 'https']);
 const ROOT = '/api/v1/auth/desktop/requests/';
 let mounted = false;
 
@@ -16,31 +23,50 @@ type Status = {
   expires_in: number;
 };
 
+interface DesktopRequest {
+  id: string;
+  /** Validated URL scheme of the requesting client, or null when it did not send one. */
+  scheme: string | null;
+}
+
+function validScheme(value: unknown): string | null {
+  return typeof value === 'string' && SCHEME_PATTERN.test(value) && !UNSAFE_SCHEMES.has(value) ? value : null;
+}
+
+function requestFromUrl(): DesktopRequest | null {
+  const params = new URLSearchParams(location.search);
+  const id = params.get(PARAM);
+  return id && ID_PATTERN.test(id) ? { id, scheme: validScheme(params.get(SCHEME_PARAM)) } : null;
+}
+
 export function rememberDesktopRequest(): void {
-  const id = new URLSearchParams(location.search).get(PARAM);
-  if (id && /^[A-Za-z0-9_-]{43}$/.test(id)) {
-    try { sessionStorage.setItem(KEY, JSON.stringify({ id, at: Date.now() })); } catch { /* URL remains usable */ }
+  const request = requestFromUrl();
+  if (request) {
+    try { sessionStorage.setItem(KEY, JSON.stringify({ ...request, at: Date.now() })); } catch { /* URL remains usable */ }
   }
 }
 
-function requestId(): string | null {
-  const id = new URLSearchParams(location.search).get(PARAM);
-  if (id && /^[A-Za-z0-9_-]{43}$/.test(id)) return id;
+function desktopRequest(): DesktopRequest | null {
+  const fromUrl = requestFromUrl();
+  if (fromUrl) return fromUrl;
   try {
     const value = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-    return value && Date.now() - value.at < 10 * 60_000 && /^[A-Za-z0-9_-]{43}$/.test(value.id)
-      ? value.id : null;
+    return value && Date.now() - value.at < 10 * 60_000 && typeof value.id === 'string' && ID_PATTERN.test(value.id)
+      ? { id: value.id, scheme: validScheme(value.scheme) } : null;
   } catch { return null; }
 }
 
 export async function showDesktopApproval(): Promise<boolean> {
-  const id = requestId();
-  if (!id) return false;
+  const request = desktopRequest();
+  if (!request) return false;
   if (mounted) return true;
   mounted = true;
+  const { id, scheme } = request;
   // Keep request binding in this tab and in its refresh/SSO return URL.
   const url = new URL(location.href);
   url.searchParams.set(PARAM, id);
+  if (scheme) url.searchParams.set(SCHEME_PARAM, scheme);
+  else url.searchParams.delete(SCHEME_PARAM);
   history.replaceState({}, '', url);
   const referrer = document.createElement('meta');
   referrer.name = 'referrer';
@@ -67,7 +93,7 @@ export async function showDesktopApproval(): Promise<boolean> {
         <button id="desktop-approve" disabled>确认登录桌面端</button>
         <button id="desktop-deny" disabled>拒绝</button>
         <button id="desktop-retry" hidden>重试</button>
-        <a id="desktop-open" href="hugagent://auth/focus" hidden>打开桌面客户端</a>
+        <a id="desktop-open" hidden>打开桌面客户端</a>
       </div>
     </section>`;
   document.body.append(overlay);
@@ -76,6 +102,9 @@ export async function showDesktopApproval(): Promise<boolean> {
   const approve = el<HTMLButtonElement>('#desktop-approve');
   const deny = el<HTMLButtonElement>('#desktop-deny');
   const retry = el<HTMLButtonElement>('#desktop-retry');
+  const openClient = el<HTMLAnchorElement>('#desktop-open');
+  // Only a link to the scheme the client announced; without one there is nothing to link to.
+  if (scheme) openClient.href = `${scheme}://auth/focus`;
   let state: Status | null = null;
   let stopped = false;
   let busy = false;
@@ -84,7 +113,7 @@ export async function showDesktopApproval(): Promise<boolean> {
   let failures = 0;
 
   async function api(action = ''): Promise<Status> {
-    const response = await fetch(ROOT + encodeURIComponent(id!) + action, {
+    const response = await fetch(ROOT + encodeURIComponent(id) + action, {
       method: action ? 'POST' : 'GET',
       credentials: 'same-origin', cache: 'no-store',
       headers: action ? { 'Content-Type': 'application/json' } : {},
@@ -122,7 +151,7 @@ export async function showDesktopApproval(): Promise<boolean> {
     approve.disabled = deny.disabled = next.status !== 'pending';
     approve.hidden = deny.hidden = next.status !== 'pending';
     stopped = ['completed', 'denied', 'cancelled'].includes(next.status);
-    el('#desktop-open').hidden = next.status !== 'completed';
+    openClient.hidden = !scheme || next.status !== 'completed';
     retry.hidden = true;
     if (stopped) {
       try { sessionStorage.removeItem(KEY); } catch { /* no storage */ }

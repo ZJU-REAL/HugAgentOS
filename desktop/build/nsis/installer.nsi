@@ -16,7 +16,7 @@
 ;
 ; electron-builder prepends its shared header (Unicode, OutFile, VIProductVersion, compressor,
 ; include/plugin dirs) and passes -D defines: PRODUCT_NAME, VERSION, APP_64, ESTIMATED_SIZE,
-; MUI_ICON/MUI_UNICON, plus HUGAGENT_BUNDLE_ID / HUGAGENT_MANUFACTURER / HUGAGENT_MAIN_BINARY
+; MUI_ICON/MUI_UNICON, plus HUGAGENT_BUNDLE_ID / HUGAGENT_MANUFACTURER / HUGAGENT_PROTOCOL / HUGAGENT_MAIN_BINARY
 ; from electron-builder.config.cjs (nsis.script + build/nsis/defines via `nsis.include`).
 
 ManifestDPIAware true
@@ -354,10 +354,10 @@ Section Install
   Delete "$PLUGINSDIR\app-64.7z"
 
   ; Register deep links
-  WriteRegStr SHCTX "Software\Classes\hugagent" "URL Protocol" ""
-  WriteRegStr SHCTX "Software\Classes\hugagent" "" "URL:${BUNDLEID} protocol"
-  WriteRegStr SHCTX "Software\Classes\hugagent\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
-  WriteRegStr SHCTX "Software\Classes\hugagent\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
+  WriteRegStr SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}" "URL Protocol" ""
+  WriteRegStr SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}" "" "URL:${BUNDLEID} protocol"
+  WriteRegStr SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}\DefaultIcon" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\",0"
+  WriteRegStr SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}\shell\open\command" "" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
 
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -444,9 +444,9 @@ Section Uninstall
   !insertmacro RemoveLegacyLayout
 
   ; Delete deep links
-  ReadRegStr $R7 SHCTX "Software\Classes\hugagent\shell\open\command" ""
+  ReadRegStr $R7 SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}\shell\open\command" ""
   ${If} $R7 == "$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\""
-    DeleteRegKey SHCTX "Software\Classes\hugagent"
+    DeleteRegKey SHCTX "Software\Classes\${HUGAGENT_PROTOCOL}"
   ${EndIf}
 
   ; Delete uninstaller

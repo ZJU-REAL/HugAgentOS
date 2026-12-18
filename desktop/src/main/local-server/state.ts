@@ -2,25 +2,26 @@
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
 import type { BrowserHostEndpoints, LocalServerStatus, ManagedChild, PayloadTarget, SpawnOptions } from '../contracts/index.ts';
-import { type Layout, type PayloadPaths, resolvedActive } from '../payload/index.ts';
+import { type BundleResources, type Layout, type PayloadPaths, resolvedActive } from '../payload/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { probeHealth } from './health.ts';
 import { tailFile } from './logging.ts';
+import type { OwnChild } from '../process/own-child.ts';
+
+export { ownChild, type OwnChild } from '../process/own-child.ts';
 
 export const MAX_LOG_LINES = 80;
 
 export interface ManagerConfig {
   root: string;
   dataRoot: string;
-  bundleArchive: string;
-  bundleManifest: string;
-  runtimeArchive: string;
-  runtimeManifest: string;
+  /** HUGAGENT_CAPS_ROOT: skills/ plugins/ agents/ mcp.json. */
+  capsRoot: string;
+  resources: BundleResources;
   target: PayloadTarget;
   layout: Layout;
   port: number;
   serverBase: string;
-  serviceName: string;
   scriptRunnerPort: number;
   mcpPortOffset: number;
   spawnManaged: (cmd: string, args: string[], opts: SpawnOptions) => ManagedChild;
@@ -31,10 +32,6 @@ export interface ManagerConfig {
   baseEnv?: Record<string, string>;
 }
 
-export interface OwnChild {
-  child: ManagedChild;
-  exitCode: number | null | undefined; // undefined while running
-}
 
 export class ManagerState {
   readonly config: ManagerConfig;
@@ -52,6 +49,11 @@ export class ManagerState {
   browserHost: BrowserHostEndpoints | null = null;
   runtimeSources: string[] | null = null;
   private listeners = new Set<() => void>();
+
+  /** This install's server pid, for the Linux uninstaller (build/linux/postrm.sh). */
+  pidPath(): string {
+    return path.join(this.config.root, 'server.pid');
+  }
   private startChain: Promise<unknown> = Promise.resolve();
   /** installer.log, appended through one handle; reopened after closeLog() or a write error. */
   private logStream: WriteStream | null = null;
@@ -70,15 +72,8 @@ export class ManagerState {
     };
   }
 
-  payloadPaths(runtimeArchive = this.config.runtimeArchive): PayloadPaths {
-    return {
-      layout: this.config.layout,
-      target: this.config.target,
-      sourceArchive: this.config.bundleArchive,
-      sourceManifest: this.config.bundleManifest,
-      runtimeArchive,
-      runtimeManifest: this.config.runtimeManifest,
-    };
+  payloadPaths(runtimeArchive = this.config.resources.runtimeArchive): PayloadPaths {
+    return { ...this.config.resources, runtimeArchive, layout: this.config.layout, target: this.config.target };
   }
 
   logPath(): string {
@@ -86,16 +81,6 @@ export class ManagerState {
   }
   installerLogPath(): string {
     return path.join(this.config.root, 'logs', 'installer.log');
-  }
-  pidPath(): string {
-    return path.join(this.config.root, 'server.pid');
-  }
-  /** Capability store root (skills/ plugins/ agents/ mcp.json): the parent of local-server. */
-  capabilityRoot(): string {
-    return path.dirname(this.config.root);
-  }
-  nodeRuntimeDir(): string {
-    return path.join(this.config.root, 'tools', 'node');
   }
 
   isInstalled(): boolean {
@@ -189,7 +174,7 @@ export class ManagerState {
   }
 
   probeHealth(): Promise<void> {
-    return this.config.probe ? this.config.probe() : probeHealth(this.config.serverBase, this.config.serviceName);
+    return this.config.probe ? this.config.probe() : probeHealth(this.config.serverBase);
   }
 
   probeReady(): Promise<boolean> {

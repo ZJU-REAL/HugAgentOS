@@ -2,7 +2,9 @@ param(
     [string]$AppRoot,
     [string]$DetachedRuntime,
     [int]$DeleteData = 0,
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+    # The application identifier (electron-builder appId) that names AppRoot; the installer passes it.
+    [string]$BundleId = 'com.hugagent.desktop'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -39,7 +41,7 @@ function Assert-HugAgentOSPlainPath([string]$Path) {
 function Assert-HugAgentOSCleanupRoot([string]$Root) {
     if (-not $Root -or -not [IO.Path]::IsPathRooted($Root)) { throw 'Cleanup root must be absolute' }
     $full = [IO.Path]::GetFullPath($Root).TrimEnd('\')
-    if ([IO.Path]::GetFileName($full) -ne 'com.hugagent.desktop') { throw 'Unexpected application root' }
+    if ([IO.Path]::GetFileName($full) -ne $BundleId) { throw 'Unexpected application root' }
     Assert-HugAgentOSPlainPath $full
     Assert-HugAgentOSPlainPath (Join-Path $full 'local-server')
 }

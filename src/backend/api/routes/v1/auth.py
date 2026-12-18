@@ -1,14 +1,13 @@
 """Community-edition authentication routes.
 
-CE keeps local account login, cookie sessions, and desktop handoff, but does
-not ship the enterprise remote SSO/OA integration surface.
+CE keeps local account login and cookie sessions, but does not ship the
+enterprise remote SSO/OA integration surface.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from features.desktop.auth import ticket_store as desktop_ticket_store
 from core.auth.capabilities import page_admin_flags, resolve_capabilities
 from core.auth.mock_ticket_store import consume_ticket
 from core.auth.session import (
@@ -25,7 +24,7 @@ from core.infra.logging import get_logger
 from core.infra.responses import success_response
 from core.auth.users import UserService
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 logger = get_logger(__name__)
@@ -34,10 +33,6 @@ router = APIRouter(prefix="/v1/auth", tags=["Auth"])
 
 class TicketExchangeRequest(BaseModel):
     code: Optional[str] = None
-
-
-class DesktopRedeemRequest(BaseModel):
-    ticket: str = Field(..., min_length=1)
 
 
 def _login_url() -> str:
@@ -142,36 +137,6 @@ async def session_check(request: Request):
         )
     return success_response(
         data=await run_in_session(_serialize_user, user_data), message="Session valid"
-    )
-
-
-@router.post("/desktop/handoff", summary="桌面端签发一次性会话交接票据")
-async def desktop_handoff(request: Request):
-    token = request.cookies.get(settings.session.cookie_name)
-    user_data = await validate_session(token) if token else None
-    if user_data is None:
-        raise HTTPException(status_code=401, detail="No active session")
-    handoff = await desktop_ticket_store.issue_ticket({"session_token": token})
-    return success_response(
-        data={"handoff_ticket": handoff, "expires_in": desktop_ticket_store.ttl_seconds()},
-        message="Handoff ticket issued",
-    )
-
-
-@router.post("/desktop/redeem", summary="桌面端兑换会话交接票据")
-async def desktop_redeem(body: DesktopRedeemRequest):
-    payload = await desktop_ticket_store.consume_ticket(body.ticket.strip())
-    token = (payload or {}).get("session_token")
-    user_data = await validate_session(token) if token else None
-    if user_data is None:
-        raise HTTPException(status_code=401, detail="Invalid or expired handoff ticket")
-    return success_response(
-        data={
-            "token": token,
-            "cookie_name": settings.session.cookie_name,
-            "expires_at": expires_at_iso(user_data.get("ttl_seconds")),
-        },
-        message="Token redeemed",
     )
 
 

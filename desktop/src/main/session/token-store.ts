@@ -8,6 +8,7 @@ import { CLOUD_REQUEST_TIMEOUT_MS, type HttpClient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
+import { sessionCookie } from './cookie.ts';
 
 const TOMBSTONE = 'auth-cleared';
 
@@ -33,20 +34,22 @@ export function verbatimPath(resolved: string): string {
   return resolved;
 }
 
-/** Credential account key: `HugAgentOS/session/<sha256(canonical(config_dir) \0 base)>`. */
-export function accountKey(configDir: string, serverBase: string): string {
+/** Credential account key: `<prefix>/session/<sha256(canonical(config_dir) \0 base)>`. */
+export function accountKey(configDir: string, serverBase: string, prefix: string): string {
   const hash = crypto.createHash('sha256');
   hash.update(Buffer.from(canonicalConfigDir(configDir), 'utf8'));
   hash.update(Buffer.from([0]));
   hash.update(Buffer.from(trimTrailingSlashes(serverBase), 'utf8'));
-  return `HugAgentOS/session/${hash.digest('hex')}`;
+  return `${prefix}/session/${hash.digest('hex')}`;
 }
 
 /** Load the token: nothing after a logout (tombstone), otherwise what the credential store holds. */
-export function loadToken(configDir: string, serverBase: string, store: CredentialStore): string | null {
+export function loadToken(
+  configDir: string, serverBase: string, store: CredentialStore, prefix: string,
+): string | null {
   if (fs.existsSync(path.join(configDir, TOMBSTONE))) return null;
   try {
-    return store.read(accountKey(configDir, serverBase)) || null;
+    return store.read(accountKey(configDir, serverBase, prefix)) || null;
   } catch (error) {
     console.error(sessionStrings.credentialStoreUnavailable(errorText(error)));
     return null;
@@ -54,8 +57,10 @@ export function loadToken(configDir: string, serverBase: string, store: Credenti
 }
 
 /** Save or clear (`token === null`) the token. */
-export function saveToken(configDir: string, serverBase: string, token: string | null, store: CredentialStore): void {
-  const key = accountKey(configDir, serverBase);
+export function saveToken(
+  configDir: string, serverBase: string, token: string | null, store: CredentialStore, prefix: string,
+): void {
+  const key = accountKey(configDir, serverBase, prefix);
   // A non-secret tombstone stops an unavailable credential service from resurrecting
   // an older account after logout or failed persistence.
   try {
@@ -86,18 +91,21 @@ export function saveToken(configDir: string, serverBase: string, token: string |
   }
 }
 
-export function createTokenStore(paths: { configDir: string }, credentials: CredentialStore): TokenStore {
+/** `prefix` is the brand's credential prefix (`Brand.credentialPrefix`); it is part of every stored key. */
+export function createTokenStore(
+  paths: { configDir: string }, credentials: CredentialStore, prefix: string,
+): TokenStore {
   return {
-    load: (serverBase) => loadToken(paths.configDir, serverBase, credentials),
-    save: (serverBase, token) => saveToken(paths.configDir, serverBase, token, credentials),
-    clear: (serverBase) => saveToken(paths.configDir, serverBase, null, credentials),
+    load: (serverBase) => loadToken(paths.configDir, serverBase, credentials, prefix),
+    save: (serverBase, token) => saveToken(paths.configDir, serverBase, token, credentials, prefix),
+    clear: (serverBase) => saveToken(paths.configDir, serverBase, null, credentials, prefix),
   };
 }
 
 export type SessionVerdict = 'valid' | 'rejected';
 
 /**
- * One `session/check` round trip. `undefined` when the server could not
+ * One `session/check` round trip against the trimmed `serverBase`. `undefined` when the server could not
  * answer (timeout, connection error, 5xx): callers keep the token and may retry.
  */
 export async function checkSession(
@@ -107,8 +115,8 @@ export async function checkSession(
   token: string,
 ): Promise<SessionVerdict | undefined> {
   try {
-    const response = await http.request(`${trimTrailingSlashes(serverBase)}/api/v1/auth/session/check`, {
-      headers: { cookie: `${cookieName}=${token}` },
+    const response = await http.request(`${serverBase}/api/v1/auth/session/check`, {
+      headers: { cookie: sessionCookie(cookieName, token) },
       timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
     });
     if (response.ok) return 'valid';

@@ -3,7 +3,7 @@
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { BridgeSync, LocalServerManager } from '../contracts/index.ts';
-import { envelopeData, formatStatus } from '../net/index.ts';
+import { cloudJson, phrasedErrors } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { fetchCloudUser } from './identity.ts';
@@ -106,24 +106,19 @@ export function renewalFailed(sync: BridgeSync, error: string): void {
   sync.retrying = true;
 }
 
+const readinessErrors = phrasedErrors(
+  () => sessionStrings.hybridReadinessRequestFailed,
+  sessionStrings.hybridReadinessHttp,
+  () => sessionStrings.hybridReadinessInvalid,
+);
+
 export async function readCapabilityReadiness(ctx: BridgeContext): Promise<{ ready: boolean; error: string | null }> {
-  let response;
-  try {
-    response = await ctx.http.request(`${ctx.localBase}/api/v1/desktop/capability/cloud-bridge/readiness`, {
-      headers: { authorization: `Bearer ${ctx.bridgeSecret}` },
-      timeoutMs: 5_000,
-    });
-  } catch {
-    throw new Error(sessionStrings.hybridReadinessRequestFailed);
-  }
-  if (!response.ok) throw new Error(sessionStrings.hybridReadinessHttp(formatStatus(response.status)));
-  let body: unknown;
-  try {
-    body = response.json();
-  } catch {
-    throw new Error(sessionStrings.hybridReadinessInvalid);
-  }
-  const record = envelopeData(body) ?? {};
+  const record = await cloudJson(
+    ctx.http,
+    `${ctx.localBase}/api/v1/desktop/capability/cloud-bridge/readiness`,
+    { headers: { authorization: `Bearer ${ctx.bridgeSecret}` }, timeoutMs: 5_000 },
+    readinessErrors,
+  );
   return { ready: record.ready === true, error: typeof record.error === 'string' ? record.error : null };
 }
 
@@ -150,14 +145,19 @@ export async function runCloudLogin(ctx: BridgeContext, local: LocalReadiness, e
   const userRetryMs = timings.userRetryMs ?? 30_000;
   const token = session.token();
   if (token === null || !session.isCurrent(expected, token)) return;
-  let userJson: string | null = null;
+  let userJson: string;
   for (;;) {
     if (!session.isCurrent(expected, token)) return;
-    userJson = await fetchCloudUser(ctx.http, ctx.cloudBase, ctx.cookieName, token);
-    if (userJson !== null) break;
-    console.error(sessionStrings.hybridUserFetchRetryLog);
+    let failure: string;
+    try {
+      userJson = await fetchCloudUser(ctx.http, ctx.cloudBase, ctx.cookieName, token);
+      break;
+    } catch (error) {
+      failure = errorText(error);
+    }
+    console.error(sessionStrings.hybridUserFetchRetryLog, failure);
     const updated = session.updateBridge(expected, (sync) => {
-      Object.assign(sync, { identity_ready: false, capabilities_ready: false, models_ready: false, error: sessionStrings.hybridUserFetchFailed, retrying: true });
+      Object.assign(sync, { identity_ready: false, capabilities_ready: false, models_ready: false, error: failure, retrying: true });
     });
     if (!updated) return;
     ctx.notifyChanged();

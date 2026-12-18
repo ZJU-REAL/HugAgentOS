@@ -98,8 +98,10 @@ test('bridge user is namespaced by cloud host and port', () => {
     bridgeUserJson('https://cloud.example', { user_center_id: 'u1', username: 'Ann' }),
     '{"avatar_url":null,"email":null,"user_center_id":"cloud:cloud.example:443:u1","username":"Ann"}',
   );
-  assert.equal(JSON.parse(bridgeUserJson('http://10.0.0.1:8080', { user_center_id: ' ', user_id: 'id7' })!).user_center_id, 'cloud:10.0.0.1:8080:id7');
-  assert.equal(bridgeUserJson('https://c', { user_id: 7 }), null);
+  assert.equal(JSON.parse(bridgeUserJson('http://10.0.0.1:8080', { user_center_id: 'id7' })).user_center_id, 'cloud:10.0.0.1:8080:id7');
+  // No user_center_id, no identity: the cloud refuses capability tokens for such a session.
+  assert.throws(() => bridgeUserJson('http://10.0.0.1:8080', { user_center_id: ' ', user_id: 'id7' }), /user_center_id/);
+  assert.throws(() => bridgeUserJson('not a url', { user_center_id: 'u1' }));
 });
 
 async function serve(handler: http.RequestListener) {
@@ -211,12 +213,13 @@ test('stalled control response releases session write budget', { timeout: 10_000
   );
   try {
     const request = session.epoch.localWrite.run(() => fetchCloudUser(client, fx.base, 'session', 'alice'));
+    const outcome = assert.rejects(request);
     await arrived;
     session.epoch.advance();
     const release = await session.epoch.localWrite.lock();
     release();
     assert.equal(observed.mock.calls[0]?.arguments[1]?.timeoutMs, 15_000);
-    assert.equal(await request, null);
+    await outcome;
   } finally {
     client.destroy();
     await fx.close();

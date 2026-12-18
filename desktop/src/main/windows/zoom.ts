@@ -31,9 +31,8 @@ export function createZoomController(prefs: Prefs, sessionWindows: () => Browser
     },
     attach(win: BrowserWindow) {
       const wc = win.webContents;
+      // Pinch is off; Ctrl+wheel only emits 'zoom-changed' (Electron never zooms by itself), and menu.js handles it.
       void wc.setVisualZoomLevelLimits(1, 1).catch(() => {});
-      // Electron only reports Ctrl+wheel/pinch (it does not zoom by itself); menu.js handles it.
-      wc.on('zoom-changed', () => {});
       wc.on('did-finish-load', () => apply(win));
       apply(win);
     },

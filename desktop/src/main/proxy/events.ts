@@ -1,12 +1,13 @@
-// Desktop status frames: /__desktop/setup/status, /__desktop/setup/install,
-// the SSE stream /__desktop/events and the same frames on /__desktop/events/socket.
+// Desktop status frames: /__desktop/setup/status, /__desktop/setup/install and the pushed frames
+// on the WebSocket /__desktop/events/socket (`?logs=1` adds the installer log for the setup page).
 // A frame is the flat SetupStatus: service fields at the top level, then shell fields.
+// The SPA ships in the same package as the shell, so the socket is its only status channel.
 import type http from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { UpdateStatus } from '../contracts/index.ts';
 import { sendJson, sendText, type ProxyContext } from './context.ts';
 import { isSameOrigin } from './origin.ts';
-import { FrameMeter, OP_CLOSE, OP_PING, OP_TEXT, acceptUpgrade, encodeFrame, rejectUpgrade } from './ws.ts';
+import { FrameMeter, OP_CLOSE, OP_PING, OP_TEXT, acceptUpgrade, encodeFrame, rejectUpgrade } from '../util/ws.ts';
 
 export class StatusHub {
   readonly #ctx: ProxyContext;
@@ -61,11 +62,7 @@ export class StatusHub {
       installed: service.installed,
       ready: service.ready,
       supported: service.supported,
-      server_base: service.server_base,
       active_local: this.#ctx.activeLocal,
-      current_server_base: this.#ctx.serverBase,
-      local_server_base: this.#ctx.localBase,
-      provision_mode: this.#ctx.provisionMode,
       has_session: deps.session.token() !== null,
       session_restoring: deps.session.restoring,
       bridge: deps.session.snapshot().bridge,
@@ -126,29 +123,8 @@ export function startLocalInstall(ctx: ProxyContext, hub: StatusHub, req: http.I
   setupStatus(hub, res);
 }
 
-export function desktopEvents(ctx: ProxyContext, hub: StatusHub, req: http.IncomingMessage, res: http.ServerResponse, url: URL): void {
-  const withLogs = url.searchParams.get('logs') === '1';
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-  res.flushHeaders();
-  const off = follow(
-    hub,
-    withLogs,
-    (data) => res.write(`data: ${data}\n\n`),
-    (resume) => res.on('drain', resume),
-  );
-  // Keep-alive: an empty SSE comment every 15 s.
-  const keepAlive = setInterval(() => res.write(':\n\n'), ctx.tuning.keepAliveMs);
-  keepAlive.unref();
-  const stop = (): void => {
-    off();
-    clearInterval(keepAlive);
-  };
-  res.once('close', stop);
-  req.once('error', stop);
-}
-
-/** The same frames over a WebSocket (no HTTP/1.1 connection slot taken). */
-export function desktopEventsSocket(ctx: ProxyContext, hub: StatusHub, req: http.IncomingMessage, socket: Duplex): void {
+/** The status frames over a WebSocket (no HTTP/1.1 connection slot taken). */
+export function desktopEventsSocket(ctx: ProxyContext, hub: StatusHub, req: http.IncomingMessage, socket: Duplex, url: URL): void {
   // Pages of any site may open a WebSocket here: only this window's own page may listen.
   if (!isSameOrigin(req.headers, ctx.port)) {
     return rejectUpgrade(socket, 403, 'Forbidden', 'Cross-origin request rejected');
@@ -181,13 +157,13 @@ export function desktopEventsSocket(ctx: ProxyContext, hub: StatusHub, req: http
   stopFns.push(
     follow(
       hub,
-      false,
+      url.searchParams.get('logs') === '1',
       (data) => socket.write(encodeFrame(OP_TEXT, Buffer.from(data))),
       (resume) => socket.on('drain', resume),
     ),
   );
-  // Finds a page that went away without closing, like the SSE keep-alive.
-  const ping = setInterval(() => socket.write(encodeFrame(OP_PING)), ctx.tuning.keepAliveMs);
+  // Finds a page that went away without closing.
+  const ping = setInterval(() => socket.write(encodeFrame(OP_PING)), ctx.tuning.pingMs);
   ping.unref();
   stopFns.push(() => clearInterval(ping));
 }

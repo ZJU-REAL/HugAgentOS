@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import '../src/api';
 
 const listeners: { onmessage: ((message: { data: string }) => void) | null }[] = [];
-class FakeEvents {
+class FakeSocket {
   onmessage = null;
-  constructor() { listeners.push(this); }
+  constructor(url: URL) {
+    assert.equal(url.href, 'ws://127.0.0.1:9/__desktop/events/socket');
+    listeners.push(this);
+  }
   close() {}
 }
 Object.assign(globalThis, {
   window: { __HG_DESKTOP__: { provision_mode: 'dual', server_base: 'https://cloud.example' } },
-  EventSource: FakeEvents,
+  WebSocket: FakeSocket,
+  location: { href: 'http://127.0.0.1:9/' },
 });
 const { useDeploymentModeStore } = await import('../src/stores/deploymentModeStore');
 const service = { phase: 'error', progress: 0, message: 'service failed', ready: false };
@@ -18,24 +22,24 @@ const frame = (value: unknown) => listeners.at(-1)!.onmessage!({ data: JSON.stri
 frame({ ...service, bridge });
 assert.deepEqual(useDeploymentModeStore.getState().localService, service,
   'flattened setup status must reach the retry UI');
-frame({ service: { ...service, phase: 'ready', progress: 100, ready: true }, bridge });
-assert.equal(useDeploymentModeStore.getState().localService?.ready, true, 'UOS nested frames still work');
+frame({ ...service, phase: 'ready', progress: 100, ready: true, bridge });
+assert.equal(useDeploymentModeStore.getState().localService?.ready, true);
 const previous = useDeploymentModeStore.getState();
-frame({ service: previous.localService, bridge });
+frame({ ...previous.localService, bridge });
 assert.equal(useDeploymentModeStore.getState(), previous, 'identical state frames do not notify subscribers');
 
 // 同步页只挡首次同步：没放行之前本机身份丢失会把同步页重新打开；放行之后本机出问题不再挡住云端工作台。
 const { openWorkspaceAfterSync } = await import('../src/stores/deploymentModeStore');
 assert.equal(useDeploymentModeStore.getState().capabilityGateOpen, true, 'the first sync gates the workspace');
 useDeploymentModeStore.setState({ capabilityGateOpen: false });
-frame({ service: { ...service, phase: 'ready', progress: 100, ready: true }, bridge: { ...bridge, error: 'x' } });
+frame({ ...service, phase: 'ready', progress: 100, ready: true, bridge: { ...bridge, error: 'x' } });
 assert.equal(useDeploymentModeStore.getState().capabilityGateOpen, true, 'before a successful sync, losing local identity reopens the gate');
 openWorkspaceAfterSync(false);
 assert.deepEqual([useDeploymentModeStore.getState().capabilityGateOpen, useDeploymentModeStore.getState().capabilitySynced], [false, true]);
 for (const failure of [
   { ...service, bridge },
-  { service: { ...service, phase: 'starting', ready: false }, bridge },
-  { service: { ...service, phase: 'ready', progress: 100, ready: true }, bridge: { ...bridge, error: 'bridge rejected' } },
+  { ...service, phase: 'starting', ready: false, bridge },
+  { ...service, phase: 'ready', progress: 100, ready: true, bridge: { ...bridge, error: 'bridge rejected' } },
 ]) {
   frame(failure);
   assert.equal(useDeploymentModeStore.getState().capabilityGateOpen, false, 'after a successful sync a local failure keeps the cloud workspace open');
@@ -49,16 +53,16 @@ frame({ ...service, bridge });
 assert.equal(plane(), 'offline', 'a failed local service needs a restart');
 frame({ ...service, phase: 'starting', progress: 40, bridge });
 assert.equal(plane(), 'starting', 'a booting local service blocks local chats');
-frame({ service: ready, bridge });
+frame({ ...ready, bridge });
 assert.equal(plane(), 'starting', 'identity not yet bridged still counts as starting');
-frame({ service: ready, bridge: { ...bridge, error: 'cloud user fetch failed', retrying: true } });
+frame({ ...ready, bridge: { ...bridge, error: 'cloud user fetch failed', retrying: true } });
 assert.equal(plane(), 'starting', 'cloud retries before the bridge exists keep local chats waiting');
-frame({ service: ready, bridge: { ...bridge, identity_ready: true, error: 'renewal failed', retrying: true } });
+frame({ ...ready, bridge: { ...bridge, identity_ready: true, error: 'renewal failed', retrying: true } });
 assert.equal(plane(), 'ready', 'renewal retries are the global reconnect notice, not a local-chat state');
 frame({ ...service, bridge: { ...bridge, identity_ready: true } });
 assert.equal(plane(), 'offline', 'a local backend crash after the bridge exists still blocks local chats');
-frame({ service: ready, bridge: { ...bridge, identity_ready: true } });
+frame({ ...ready, bridge: { ...bridge, identity_ready: true } });
 assert.equal(plane(), 'ready');
 assert.equal(localPlaneOf({ ...useDeploymentModeStore.getState(), provisionMode: 'cloud_only', localReady: false }), 'ready',
   'only dual mode has a local plane');
-console.log('desktop status: flat/nested service state, unchanged-frame deduplication, first-sync-only gate and local plane states passed');
+console.log('desktop status: flat service state, unchanged-frame deduplication, first-sync-only gate and local plane states passed');

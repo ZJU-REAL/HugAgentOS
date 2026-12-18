@@ -5,11 +5,14 @@
 // rewritten; documents only gain a CSP header), so an upstream Content-Length stays valid.
 import http from 'node:http';
 import https from 'node:https';
+import type { SessionSnapshot } from '../contracts/index.ts';
+import { sessionCookie } from '../session/cookie.ts';
 import { proxyStrings } from '../strings/proxy.ts';
 import {
   BRIDGE_SECRET_HEADER,
   BRIDGE_USER_HEADER,
   TARGET_HEADER,
+  WORKBENCH_KEY_HEADER,
   sendJson,
   sendText,
   type ProxyContext,
@@ -31,7 +34,7 @@ const DROP_REQUEST = new Set([
   TARGET_HEADER,
   BRIDGE_SECRET_HEADER,
   BRIDGE_USER_HEADER,
-  'x-workbench-native',
+  WORKBENCH_KEY_HEADER,
 ]);
 
 /** Hop-by-hop response headers; Node frames the body itself (length or chunked). */
@@ -48,6 +51,25 @@ export function routesToLocal(ctx: ProxyContext, req: http.IncomingMessage, url:
   const target = req.headers[TARGET_HEADER];
   const marked = typeof target === 'string' && target.toLowerCase() === 'local';
   return marked || queryTargetsLocal(url.search.slice(1)) || url.pathname.startsWith('/api/v1/plugin-resource-assets/local/');
+}
+
+export interface Upstream {
+  target: URL;
+  /** The session cookie (cloud) or the bridge headers (local). */
+  auth: [string, string][];
+}
+
+/** Where a request goes and the credentials it carries; throws for a base that makes no URL. */
+export function upstreamFor(ctx: ProxyContext, snapshot: SessionSnapshot, url: URL, toLocal: boolean): Upstream {
+  const auth: [string, string][] = [];
+  if (toLocal) {
+    auth.push([BRIDGE_SECRET_HEADER, ctx.bridgeSecret]);
+    if (snapshot.bridgeUser !== null) auth.push([BRIDGE_USER_HEADER, snapshot.bridgeUser]);
+  } else if (snapshot.token !== null) {
+    auth.push(['cookie', sessionCookie(ctx.cookieName, snapshot.token)]);
+  }
+  const base = toLocal ? ctx.localBase : ctx.serverBase;
+  return { target: new URL(`${base}${url.pathname}${url.search}`), auth };
 }
 
 function forwardedHeaders(req: http.IncomingMessage): [string, string][] {
@@ -114,21 +136,14 @@ export async function proxyHandler(ctx: ProxyContext, req: http.IncomingMessage,
 
   const contentLength = Number(req.headers['content-length'] ?? 0);
   const hasBody = (Number.isFinite(contentLength) && contentLength > 0) || req.headers['transfer-encoding'] !== undefined;
-  const headers = forwardedHeaders(req);
-  if (toLocal) {
-    headers.push([BRIDGE_SECRET_HEADER, ctx.bridgeSecret]);
-    if (snapshot.bridgeUser !== null) headers.push([BRIDGE_USER_HEADER, snapshot.bridgeUser]);
-  } else if (snapshot.token !== null) {
-    headers.push(['cookie', `${ctx.cookieName}=${snapshot.token}`]);
-  }
-
-  const base = toLocal ? ctx.localBase : ctx.serverBase;
-  let target: URL;
+  let upstreamTarget: Upstream;
   try {
-    target = new URL(`${base}${url.pathname}${url.search}`);
+    upstreamTarget = upstreamFor(ctx, snapshot, url, toLocal);
   } catch (error) {
     return sendText(res, 502, `${proxyStrings.upstreamFailedPrefix}${(error as Error).message}`);
   }
+  const { target } = upstreamTarget;
+  const headers = [...forwardedHeaders(req), ...upstreamTarget.auth];
   let { request, response } = openUpstream(ctx, target, method, headers);
   // The server may close an idle keep-alive connection just as it is reused. Nothing was
   // answered yet and a GET is repeatable, so send it once more.

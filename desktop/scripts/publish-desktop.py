@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish desktop artifacts before atomically advancing platform and legacy manifests."""
+"""Publish desktop artifacts before atomically advancing the per-platform release index."""
 import argparse
 import fcntl
 import hashlib
@@ -181,6 +181,7 @@ def runtime_metadata(runtime_dir, target):
 
 
 def legacy_signatures(artifact):
+    """UOS transition: `<deb>.legacy.sig` is what installed 1.0.x desktop-uos clients verify."""
     legacy = Path(str(artifact) + ".legacy.sig")
     if not legacy.is_file():
         return {}
@@ -209,14 +210,15 @@ def apply_release(directory, artifact, metadata, extras=None):
         if index_path.exists():
             index = read_json(index_path)
         else:
-            legacy_path = directory / "latest.json"
-            legacy = read_json(legacy_path) if legacy_path.exists() else None
-            index = {"legacy": legacy, "latest": {}, "versions": {}}
-            if legacy:
-                for key, spec in legacy["platforms"].items():
-                    release = {**legacy, "platforms": {key: spec}}
-                    index["latest"][key] = release
-                index["versions"][legacy["version"]] = legacy
+            # A hand-placed multi-platform latest.json (e.g. a CE GitHub release manifest) is
+            # what the server reads without an index; carry its platforms into the new index.
+            single_path = directory / "latest.json"
+            single = read_json(single_path) if single_path.exists() else None
+            index = {"latest": {}, "versions": {}}
+            if single:
+                for key, spec in single["platforms"].items():
+                    index["latest"][key] = {**single, "platforms": {key: spec}}
+                index["versions"][single["version"]] = single
         previous = index["latest"].get(platform)
         if previous and version_key(version) < version_key(previous["version"]):
             raise ValueError("Refusing to downgrade the platform release")
@@ -259,28 +261,11 @@ def apply_release(directory, artifact, metadata, extras=None):
         index["latest"][platform] = release
         candidate["platforms"][platform] = release["platforms"][platform]
         index["versions"][version] = candidate
-        required = set(index["latest"]) | set(index.get("required_targets", [])) | set(metadata["required_targets"])
-        index["required_targets"] = sorted(required)
-        legacy = index["legacy"]
-        eligible = [
-            item for item in index["versions"].values()
-            if required.issubset(item["platforms"])
-            and (legacy is None or version_key(item["version"]) >= version_key(legacy["version"]))
-        ]
-        if eligible:
-            index["legacy"] = max(eligible, key=lambda item: version_key(item["version"]))
         # One authoritative file: readers see either the previous or the complete new state.
         atomic_json(index_path, index)
-        if index["legacy"]:
-            try:
-                atomic_json(directory / "latest.json", index["legacy"])
-            except OSError as error:
-                print(f"Release committed; compatibility mirror needs retry: {error}", file=sys.stderr)
         print(json.dumps({
             "platform": platform, "version": version, "filename": name,
             "sha256": metadata["sha256"],
-            "legacy_version": (index["legacy"] or {}).get("version"),
-            "legacy_platforms": sorted((index["legacy"] or {}).get("platforms", {})),
         }))
 
 
@@ -290,7 +275,6 @@ def main():
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--target", default="windows-x86_64")
     parser.add_argument("--notes", default="")
-    parser.add_argument("--required-target", action="append", default=[])
     parser.add_argument("--ssh")
     parser.add_argument("--ssh-port", default="22")
     parser.add_argument("--container", default="hugagent-backend")
@@ -316,7 +300,7 @@ def main():
     if not args.version:
         args.version = read_json(Path(__file__).resolve().parents[1] / "package.json")["version"]
     version_key(args.version)
-    if any(not TARGET.fullmatch(target) for target in [args.target, *args.required_target]):
+    if not TARGET.fullmatch(args.target):
         raise ValueError("Unsupported target")
     artifact = select_artifact(args.bundle, args.target, args.version)
     if args.plan:
@@ -336,7 +320,7 @@ def main():
         # UOS .deb: `<deb>.legacy.sig` (Ed25519 over version, published name and hash) is
         # published as `signature` for installed UOS clients; `<deb>.sig` is the minisign one.
         **legacy_signatures(artifact),
-        "sha256": digest(artifact), "required_targets": args.required_target,
+        "sha256": digest(artifact),
     }
     # Slim update packages (named *-update*) carry an empty runtime placeholder,
     # so the runtime they reference must be published with them.

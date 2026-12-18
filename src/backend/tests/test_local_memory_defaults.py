@@ -99,19 +99,23 @@ def test_ce_one_command_installer_bootstraps_default_plugins():
     assert "export HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS=1" in installer
 
 
-def test_desktop_local_server_bootstraps_default_plugins():
+def test_desktop_local_server_leaves_default_plugin_bootstrap_to_local_profile():
+    # The local profile defaults the switch to "1" (test above) and
+    # bootstrap_default_plugins_if_needed skips hybrid mode itself; the desktop
+    # launcher must not override either decision.
     repo_root = Path(__file__).resolve().parents[3]
     launcher = (
         repo_root / "desktop" / "src" / "main" / "local-server" / "supervisor.ts"
     ).read_text(encoding="utf-8")
 
-    assert "env.HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS = '1';" in launcher
+    assert "HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS" not in launcher
 
 
 def test_desktop_local_server_forces_utf8_python_stdio():
+    # supervisor.ts starts the backend with payload's pythonEnv().
     repo_root = Path(__file__).resolve().parents[3]
     launcher = (
-        repo_root / "desktop" / "src" / "main" / "local-server" / "supervisor.ts"
+        repo_root / "desktop" / "src" / "main" / "payload" / "index.ts"
     ).read_text(encoding="utf-8")
 
     assert "PYTHONUTF8: '1'," in launcher

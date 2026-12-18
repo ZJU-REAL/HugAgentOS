@@ -10,6 +10,7 @@ function titlebar() {
   const clicks = {};
   const item = { dataset: { act: "new_window" }, addEventListener: (event, fn) => { clicks[event] = fn; } };
   const bar = {
+    dataset: {},
     getAttribute: () => "", setAttribute() {}, addEventListener() {},
     querySelector: () => null,
     querySelectorAll: (selector) => selector === "[data-act]" ? [item] : [],

@@ -12,29 +12,19 @@ import {
   macTitlebarBlock,
   platformTitlebarBlock,
   titlebarBlock,
-  titlebarMenuFor,
 } from '../../../src/main/proxy/chrome.ts';
 import { BRAND, SHARED_DIR } from './helpers.ts';
 
 const assets = loadChromeAssets(SHARED_DIR);
-
-test('hybrid file menu only has chat, folder and exit', () => {
-  const menu = titlebarMenuFor(assets.menuHtml, true);
-  const file = menu.split('data-menu="edit"')[0]!;
-  assert.ok(file.includes('data-act="open_folder"'));
-  assert.ok(file.includes('data-act="new_chat"'));
-  assert.ok(file.includes('data-win="quit"'));
-  for (const removed of ['run_mode', 'server_config', 'local_server']) assert.ok(!file.includes(removed));
-});
 
 test('windows titlebar has compact localized menus without a context tab', () => {
   assert.ok(assets.menuHtml.includes('data-act="new_window"'));
   assert.ok(assets.menuJs.includes("new_window:'新建窗口'"));
   assert.ok(assets.menuJs.includes("new_window:'New Window'"));
   assert.ok(assets.menuJs.includes("event.shiftKey?'new_window':'new_chat'"));
-  const block = titlebarBlock(assets, true, false);
+  const block = titlebarBlock(assets, true, { hybrid: false, localCapable: true, website: true });
   assert.ok(!block.includes('tb-logo'));
-  assert.ok(!block.includes(BRAND.loginLogoUrl));
+  if (BRAND.loginLogoUrl !== null) assert.ok(!block.includes(BRAND.loginLogoUrl));
   assert.ok(!block.includes(`>${BRAND.name}<`));
   assert.ok(!block.includes('history.back()'));
   for (const label of ['>文件<', '>编辑<', '>视图<', '>帮助<']) assert.ok(block.includes(label));
@@ -84,6 +74,23 @@ test('mac titlebar steps aside for the app\'s title row', () => {
   assert.ok(macTitlebarBlock(assets, false).includes('padding-top:40px!important'));
 });
 
+test('the shell title bars carry their own drag regions; their controls and open menus stay clickable', () => {
+  // Parse "selector{declarations}" pairs (comments removed) and find the app-region each selector gets.
+  const rules = (css: string): [string, string][] => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((m) => [m[1]!.trim(), m[2]!]);
+  const region = (css: string, selector: string): string | undefined =>
+    rules(css).find(([sel, body]) => sel === selector && body.includes('-webkit-app-region'))?.[1].match(/-webkit-app-region:([\w-]+)/)?.[1];
+  assert.equal(region(assets.menuCss, '#hugagent-titlebar'), 'drag');
+  const noDrag = rules(assets.menuCss).find(([, body]) => body.includes('-webkit-app-region:no-drag'))?.[0] ?? '';
+  for (const control of ['button', '[role=menuitem]', '.tb-drop']) assert.ok(noDrag.includes(control), control);
+  assert.ok(noDrag.includes('#hugagent-titlebar .tb-drop *'));
+  assert.equal(region(assets.macCss, '#hugagent-mac-titlebar'), 'drag');
+  // Shell pages and the SPA both get the bar's CSS; quick ask removes the whole style element (menu.js / mac.js).
+  for (const block of [platformTitlebarBlock(assets, 'windows', true, { hybrid: false, localCapable: true, website: true }), macTitlebarBlock(assets, false)]) {
+    assert.ok(block.includes('-webkit-app-region:drag'));
+  }
+});
+
 test('injected shell styles carry no hardcoded colors', () => {
   for (const css of [OVERLAY_OFFSET, MAC_OFFSET_SPA, MAC_OFFSET_PAGE, TB_OFFSET_SPA, TB_OFFSET_PAGE, assets.workspaceCss]) {
     assert.ok(!css.includes('#'), css);
@@ -98,8 +105,8 @@ test('injected shell styles carry no hardcoded colors', () => {
 
 test('desktop titlebar offsets fixed feedback overlays', () => {
   for (const block of [
-    titlebarBlock(assets, true, false),
-    titlebarBlock(assets, false, false),
+    titlebarBlock(assets, true, { hybrid: false, localCapable: true, website: true }),
+    titlebarBlock(assets, false, { hybrid: false, localCapable: true, website: true }),
     macTitlebarBlock(assets, true),
     macTitlebarBlock(assets, false),
   ]) {
@@ -108,23 +115,36 @@ test('desktop titlebar offsets fixed feedback overlays', () => {
   }
 });
 
-test('hybrid-only titlebar drops the run mode entry', () => {
-  const normal = titlebarMenuFor(assets.menuHtml, false);
-  const hybridOnly = titlebarMenuFor(assets.menuHtml, true);
-  assert.ok(normal.includes('data-act="run_mode"'));
-  assert.ok(!hybridOnly.includes('data-act="run_mode"'));
-  for (const act of ['new_chat', 'open_folder']) assert.ok(hybridOnly.includes(`data-act="${act}"`));
-  assert.ok(platformTitlebarBlock(assets, 'windows', true, true).includes(hybridOnly));
+test('the titlebar lists the entries the menu flags hide, and menu.js removes them', () => {
+  for (const spa of [true, false]) {
+    const hybrid = platformTitlebarBlock(assets, 'windows', spa, { hybrid: true, localCapable: true, website: true });
+    assert.ok(hybrid.includes('<header id="hugagent-titlebar" data-height="32" data-hide="run_mode server_config local_server">'));
+    // The served menu itself is the same in every build.
+    assert.ok(hybrid.includes(assets.menuHtml));
+    assert.ok(platformTitlebarBlock(assets, 'windows', spa, { hybrid: false, localCapable: false, website: false }).includes('data-hide="open_folder website"'));
+    assert.ok(platformTitlebarBlock(assets, 'windows', spa, { hybrid: false, localCapable: true, website: true }).includes('<header id="hugagent-titlebar" data-height="32">'));
+  }
+  assert.ok(assets.menuJs.includes("(bar.dataset.hide||'').split(' ')"));
+});
+
+test('offsets follow the title bar heights', () => {
+  assert.equal(TB_OFFSET_PAGE, ':root{--hugagent-desktop-titlebar-height:32px}body{box-sizing:border-box!important;padding-top:32px!important}');
+  assert.equal(TB_OFFSET_SPA, ':root{--hugagent-desktop-titlebar-height:32px}body{box-sizing:border-box!important;padding-top:0!important}');
+  assert.equal(MAC_OFFSET_PAGE, ':root{--hugagent-desktop-titlebar-height:40px}body{box-sizing:border-box!important;padding-top:40px!important}');
+  assert.equal(
+    MAC_OFFSET_SPA,
+    ':root{--hugagent-desktop-titlebar-height:28px}:root[data-desktop-titlebar]{--hugagent-desktop-titlebar-height:0px}body{box-sizing:border-box!important;padding-top:0!important}',
+  );
 });
 
 test('platform block picks the variant and the SPA/page offsets', () => {
-  assert.equal(platformTitlebarBlock(assets, 'mac', true, false), macTitlebarBlock(assets, true));
-  assert.equal(platformTitlebarBlock(assets, 'mac', false, false), macTitlebarBlock(assets, false));
-  assert.equal(platformTitlebarBlock(assets, 'windows', true, false), titlebarBlock(assets, true, false));
-  assert.equal(platformTitlebarBlock(assets, 'windows', false, false), titlebarBlock(assets, false, false));
+  assert.equal(platformTitlebarBlock(assets, 'mac', true, { hybrid: false, localCapable: true, website: true }), macTitlebarBlock(assets, true));
+  assert.equal(platformTitlebarBlock(assets, 'mac', false, { hybrid: false, localCapable: true, website: true }), macTitlebarBlock(assets, false));
+  assert.equal(platformTitlebarBlock(assets, 'windows', true, { hybrid: false, localCapable: true, website: true }), titlebarBlock(assets, true, { hybrid: false, localCapable: true, website: true }));
+  assert.equal(platformTitlebarBlock(assets, 'windows', false, { hybrid: false, localCapable: true, website: true }), titlebarBlock(assets, false, { hybrid: false, localCapable: true, website: true }));
   // Workspace CSS only goes into the SPA.
-  assert.ok(platformTitlebarBlock(assets, 'windows', true, false).includes(assets.workspaceCss));
-  assert.ok(!platformTitlebarBlock(assets, 'windows', false, false).includes(assets.workspaceCss));
+  assert.ok(platformTitlebarBlock(assets, 'windows', true, { hybrid: false, localCapable: true, website: true }).includes(assets.workspaceCss));
+  assert.ok(!platformTitlebarBlock(assets, 'windows', false, { hybrid: false, localCapable: true, website: true }).includes(assets.workspaceCss));
 });
 
 test('titlebar is injected before page content', () => {

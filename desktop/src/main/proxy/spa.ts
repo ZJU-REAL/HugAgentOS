@@ -68,7 +68,6 @@ export interface BootValues {
 export function bootScript(values: BootValues): string {
   const desktop = JSON.stringify({
     active_local: values.activeLocal,
-    events_socket: true,
     local_base: values.localBase,
     provision_mode: values.provisionMode,
     server_base: values.serverBase,
@@ -77,13 +76,9 @@ export function bootScript(values: BootValues): string {
   return `<script>window.__HG_DESKTOP__=${desktop};if(window.top===window.self)window.__HG_PLATFORM__=${platform};</script>`;
 }
 
+/** The SPA's index with the boot block; a package without its frontend fails at startup. */
 export function injectedIndex(webDir: string, boot: string, spaChrome: string): Buffer {
-  let raw = '';
-  try {
-    raw = readFileSync(path.join(webDir, 'index.html'), 'utf8');
-  } catch {
-    // A missing dist still serves the boot block.
-  }
+  const raw = readFileSync(path.join(webDir, 'index.html'), 'utf8');
   return Buffer.from(injectAfterBody(raw, `${boot}${spaChrome}`));
 }
 
