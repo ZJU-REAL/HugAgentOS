@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from datetime import datetime, timezone
 from integrations.channels.protocol import ChannelResourceError, HistoryItem, InboundMsg
-from integrations.channels.adapters.dingtalk_settings import DINGTALK_API_BASE
+from integrations.channels.constants import DINGTALK_API_BASE
 logger = logging.getLogger(__name__)
 
 class DingTalkHistory:

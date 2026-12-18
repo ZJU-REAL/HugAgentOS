@@ -24,9 +24,9 @@ def project_instruction_path(project_ctx: dict) -> str:
 
 
 def register_project_instruction_tools(toolkit, *, project_id: str, user_id: str, local_path=None, instruction_path=None, allow_write=True):
-    from core.sandbox.permissions.dispatch_models import READ, WRITE
+    from core.sandbox.constants import READ, WRITE
     from core.sandbox.permissions.tool_specs import local_path_tool
-    from core.llm.tools.confirmation import OP_EDIT
+    from core.sandbox.constants import OP_EDIT
 
     target = instruction_path or (f"{local_path.rstrip('/')}/AGENTS.md" if local_path else "/myspace/AGENTS.md")
 

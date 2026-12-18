@@ -8,7 +8,8 @@ import httpx
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic import Field
 
-from .impl import MAX_INFLIGHT, SearchService
+from .impl import SearchService
+from extensions.mcp_servers.constants import MAX_INFLIGHT
 from .models import Depth, Query, ResultLimit, SearchRequest, Topic
 
 @asynccontextmanager

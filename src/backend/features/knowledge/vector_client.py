@@ -7,6 +7,17 @@ import logging
 logger = logging.getLogger(__name__)
 from features.knowledge import kb_vector_state
 from core.models import embedding as vector_embedding
+from features.knowledge.constants import CONTENT_FIELD_MAX_BYTES, CURRENT_COLLECTION_NAME, LEGACY_COLLECTION_NAME, TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
+
+# jieba segments Chinese (and splits Latin words); lowercase makes "Milvus" match
+# "milvus"; cnalphanumonly drops punctuation tokens.
+SPARSE_ANALYZER_PARAMS = {"tokenizer": "jieba", "filter": ["lowercase", "cnalphanumonly"]}
+
+# Text the current collection's BM25 function tokenises (chunk text + tags). Holds the
+# whole child/flat chunk, so it is larger than the truncated ``content`` payload.
+SPARSE_TEXT_FIELD_MAX_BYTES = 32768
+
+PARTITION_COUNT = 64
 
 _CLIENTS: dict[tuple[str, str], Any] = {}
 _CLIENTS_LOCK = threading.Lock()
@@ -80,20 +91,20 @@ def resolve_collection(client, *, timeout: float | None = None) -> str:
     if kb_vector_state.ACTIVE_INDEX is not None:
         return kb_vector_state.COLLECTION_NAME
     if is_lite():
-        name, index = kb_vector_state.LEGACY_COLLECTION_NAME, "lite"
-    elif client.has_collection(kb_vector_state.CURRENT_COLLECTION_NAME, timeout=timeout):
-        name, index = kb_vector_state.CURRENT_COLLECTION_NAME, "hnsw"
-    elif client.has_collection(kb_vector_state.LEGACY_COLLECTION_NAME, timeout=timeout):
-        name, index = kb_vector_state.LEGACY_COLLECTION_NAME, "ivf"
+        name, index = LEGACY_COLLECTION_NAME, "lite"
+    elif client.has_collection(CURRENT_COLLECTION_NAME, timeout=timeout):
+        name, index = CURRENT_COLLECTION_NAME, "hnsw"
+    elif client.has_collection(LEGACY_COLLECTION_NAME, timeout=timeout):
+        name, index = LEGACY_COLLECTION_NAME, "ivf"
         logger.warning(
             "KB vectors are still in legacy collection %s (IVF_FLAT, no partition key). "
             "Run `python -m features.knowledge.vector_maintenance migrate --apply` "
             "during a maintenance window to move them to %s.",
             name,
-            kb_vector_state.CURRENT_COLLECTION_NAME,
+            CURRENT_COLLECTION_NAME,
         )
     else:
-        name, index = kb_vector_state.CURRENT_COLLECTION_NAME, "hnsw"
+        name, index = CURRENT_COLLECTION_NAME, "hnsw"
     kb_vector_state.COLLECTION_NAME = name
     kb_vector_state.ACTIVE_INDEX = index
     return name
@@ -134,7 +145,7 @@ def adapt_rows(data: list[dict[str, Any]], *, index: str | None = None) -> list[
         text = row.pop("sparse_text")
         row.pop("sparse_embedding", None)
         if index == "hnsw":
-            row["sparse_text"] = vector_fields.truncate_utf8(text, kb_vector_state.SPARSE_TEXT_FIELD_MAX_BYTES)
+            row["sparse_text"] = vector_fields.truncate_utf8(text, SPARSE_TEXT_FIELD_MAX_BYTES)
         elif index != "lite":
             row["sparse_embedding"] = kb_vector.text_to_sparse(text)
         out.append(row)
@@ -205,10 +216,10 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
     else:
         schema.add_field("kb_id", DataType.VARCHAR, max_length=64, is_partition_key=True)
     schema.add_field("document_id", DataType.VARCHAR, max_length=64)
-    schema.add_field("title", DataType.VARCHAR, max_length=kb_vector_state.TITLE_FIELD_MAX_BYTES)
-    schema.add_field("content", DataType.VARCHAR, max_length=kb_vector_state.CONTENT_FIELD_MAX_BYTES)
+    schema.add_field("title", DataType.VARCHAR, max_length=TITLE_FIELD_MAX_BYTES)
+    schema.add_field("content", DataType.VARCHAR, max_length=CONTENT_FIELD_MAX_BYTES)
     schema.add_field(
-        "tags_text", DataType.VARCHAR, max_length=kb_vector_state.TAGS_FIELD_MAX_BYTES
+        "tags_text", DataType.VARCHAR, max_length=TAGS_FIELD_MAX_BYTES
     )  # BM25 augmentation
     schema.add_field("chunk_index", DataType.INT64)
     schema.add_field("dense_embedding", DataType.FLOAT_VECTOR, dim=dim)
@@ -218,9 +229,9 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
         schema.add_field(
             "sparse_text",
             DataType.VARCHAR,
-            max_length=kb_vector_state.SPARSE_TEXT_FIELD_MAX_BYTES,
+            max_length=SPARSE_TEXT_FIELD_MAX_BYTES,
             enable_analyzer=True,
-            analyzer_params=kb_vector_state.SPARSE_ANALYZER_PARAMS,
+            analyzer_params=SPARSE_ANALYZER_PARAMS,
         )
         schema.add_field("sparse_embedding", DataType.SPARSE_FLOAT_VECTOR)
         schema.add_function(
@@ -253,7 +264,7 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
         )
         for field in ("user_id", "kb_id", "document_id", "parent_chunk_id", "row_type"):
             index_params.add_index(field_name=field, index_type="INVERTED")
-        extra["num_partitions"] = kb_vector_state.PARTITION_COUNT
+        extra["num_partitions"] = PARTITION_COUNT
 
     client.create_collection(
         collection_name=name,

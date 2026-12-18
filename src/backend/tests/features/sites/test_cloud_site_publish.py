@@ -1,7 +1,7 @@
 from features.desktop.bridge import identity as bridge_identity
+from core.harness.constants import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
 """The desktop sends file bytes; the cloud owns hosted sites."""
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 import io
 import json
@@ -9,7 +9,6 @@ import tarfile
 
 from features.desktop.api import desktop_capability as route
 from core.sandbox.processes.completion import CompletionMixin
-from core.harness.registry.transfer_channels import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from tests.db_support import share_factory
@@ -121,7 +120,7 @@ def test_uploaded_bytes_are_hosted_and_versioned_for_cloud_user(tmp_path, monkey
 def test_archive_rejects_traversal_and_expansion_before_reading():
     import pytest
     from features.sites.packaging import safe_extract_tar
-    from features.sites.service import MAX_SITE_FILE_BYTES
+    from features.sites.constants import MAX_SITE_FILE_BYTES
 
     for name, size in [("../escape", 1), ("/absolute", 1), ("huge.bin", MAX_SITE_FILE_BYTES + 1)]:
         output = io.BytesIO()

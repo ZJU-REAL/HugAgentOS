@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from extensions.paths import SKILLS_DIR
+from features.marketplace.constants import MARKETPLACE_CATEGORIES
 
 MARKET = SKILLS_DIR / "marketplace"
 IMPORTED = ["diagram-design", "huashu-design", "frontend-design", "canvas-design", "theme-factory",
@@ -25,11 +26,11 @@ DESIGN_SKILLS = IMPORTED + ["enterprise-brand-guidelines"]
 @pytest.mark.parametrize("slug", DESIGN_SKILLS)
 def test_design_skill_manifest_and_frontmatter(slug):
     from core.capabilities.skills.registry import split_frontmatter
-    from features.marketplace import skill_metadata, skills_state
+    from features.marketplace import skill_metadata
 
     manifest = skill_metadata.read_manifest(slug)
     assert manifest and manifest["entry_name"] == slug
-    assert manifest["category"] in skills_state.MARKETPLACE_CATEGORIES
+    assert manifest["category"] in MARKETPLACE_CATEGORIES
     meta, body = split_frontmatter((MARKET / slug / "SKILL.md").read_text(encoding="utf-8"))
     assert meta["name"] == slug and meta["description"]
     # The selector matches Chinese requests against the description, so it must carry Chinese.

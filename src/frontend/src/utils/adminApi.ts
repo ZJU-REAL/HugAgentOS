@@ -4,12 +4,11 @@ import { t } from '../i18n';
 import { invalidateWorkbenchDirectory } from '../workbench/invalidation';
 import { API_BASE } from './apiBase';
 import { saveBlob } from './download';
+import { CONFIG_STORAGE_KEY } from '../constants/storage';
+import { CONFIG_AUTH_EXPIRED_EVENT } from '../constants/events';
 
 export { API_BASE };
 
-// Console (/config) access token
-export const CONFIG_STORAGE_KEY = 'jx_config_token';
-export const CONFIG_AUTH_EXPIRED_EVENT = 'jx-config-auth-expired';
 
 export function move<T>(arr: T[], from: number, to: number): T[] {
   if (to < 0 || to >= arr.length) return arr;

@@ -7,7 +7,8 @@ gates (self-built agents.py + marketplace agent_marketplace.py).
 
 import pytest
 
-from core.auth.capabilities import BOOL_CAPABILITY_DEFAULTS, resolve_capabilities
+from core.auth.capabilities import resolve_capabilities
+from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
 from core.db.models import UserShadow
 from core.infra.exceptions import AccessDeniedError
 

@@ -1,7 +1,7 @@
 """Resolve plugin-owned local connectors directly from retained, authorized packages."""
 import json
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.capabilities.mcp.service import rewrite_builtin_mcp_host
 
@@ -34,10 +34,11 @@ def configs(user_id, enabled_only=True):
             config.update(source_plugin=inst.key, owner_user_id=user_id, origin="local_plugin", execution_scope="local")
             executor = definition.get("manager_executor")
             if executor:
-                from core.capabilities.plugins.management.contract import tools, VERSION
+                from core.capabilities.plugins.management.contract import tools
+                from core.capabilities.constants import EXECUTOR_CONTRACT_VERSION
                 from core.capabilities.manifest_protocol import canonical_hash
                 manager = executor.get("id")
-                if executor.get("version") != VERSION:
+                if executor.get("version") != EXECUTOR_CONTRACT_VERSION:
                     raise ValueError("plugin executor upgrade required")
                 from features.desktop.capabilities.skill_account import account_authorized_for
                 cloud_available = account_authorized_for(user_id)

@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
-import { authFetch, chatTargetHeaders, getApiUrl, isHybridDual, LOCAL_TARGET_HEADER } from '../api';
+import { authFetch, chatTargetHeaders, getApiUrl, isHybridDual } from '../api';
 import { useCanvasStore } from '../stores/canvasStore';
 import { usePluginUiStore } from '../stores/pluginUiStore';
 import { isLocalDraftChat } from '../stores/chatStore';
 import { resourceBinding, type ResourceBinding } from '../plugin-ui/module/resource';
+import { LOCAL_TARGET_HEADER } from '../constants/routes';
 
 /** Recover only live, authorized resources; never replay a historical open tool. */
 export function useChatResourceRecovery(chatId: string | null, userId: string | null) {

@@ -14,6 +14,7 @@ from core.capabilities.plugins.management.package import snapshot
 from core.db.engine import SessionLocal
 from core.db.models import AdminSkill, AdminMcpServer, InstalledPlugin, Artifact, ContentBlock
 from core.harness.registry.capability_revisions import capability_revisions
+from core.capabilities.constants import ARCHIVE_MAX_TOTAL_BYTES, SKILL_MD_NAME
 
 
 @contextmanager
@@ -24,13 +25,13 @@ def artifact_package(user_id, source):
         artifact = db.get(Artifact, source["artifact_id"])
         if not artifact or artifact.user_id != user_id or artifact.deleted_at is not None:
             raise PermissionError("artifact does not exist or is not owned by current user")
-        if artifact.size_bytes > archive.MAX_TOTAL_BYTES:
+        if artifact.size_bytes > ARCHIVE_MAX_TOTAL_BYTES:
             raise ValueError("artifact package too large")
         key = artifact.storage_key
     from core.files.storage import get_storage
 
     data = get_storage().download_bytes(key)
-    if len(data) > archive.MAX_TOTAL_BYTES:
+    if len(data) > ARCHIVE_MAX_TOTAL_BYTES:
         raise ValueError("artifact package too large")
     with tempfile.TemporaryDirectory(prefix="cloud-manager-") as tmp:
         package = Path(tmp) / "package.archive"
@@ -113,11 +114,11 @@ def _skill_files(root, user_id, key=None):
     from core.capabilities.skills.installation import compute_install_id as compute_install_id, rewrite_frontmatter_name as _rewrite_frontmatter_name
 
     files = {n: encode_upload(n, p.read_bytes()) for n, p in archive.iter_files(root)}
-    md = files.get("SKILL.md", "")
+    md = files.get(SKILL_MD_NAME, "")
     fm, _ = split_frontmatter(md)
     load_skill_metadata_from_str(md, str(fm.get("name") or ""))
     key = key or compute_install_id(str(fm["name"]), user_id)
-    files["SKILL.md"] = _rewrite_frontmatter_name(md, key)
+    files[SKILL_MD_NAME] = _rewrite_frontmatter_name(md, key)
     return key, files
 
 
@@ -205,20 +206,21 @@ def uninstall(user_id, kind, install_id, expected_revision):
         if not expected_revision or _revision(db, kind, row, before) != expected_revision:
             raise ValueError("revision_conflict")
         # Removing something you own: either its self-add or its market bit is enough, like REST delete.
-        from core.auth.capabilities import MARKET_INSTALL_FLAG, OWN_FLAG
+        from core.auth.constants import MARKET_INSTALL_FLAG, OWN_FLAG
 
         _permission(db, user_id, (OWN_FLAG[kind], MARKET_INSTALL_FLAG[kind]))
         record = db.get(ContentBlock, capability_revisions().record_id("cap-cloud-copy:", user_id, kind, install_id))
         if record:
             db.delete(record)
+        from core.capabilities.skills.store import write as skill_store
+
+        deleted = []
         if kind == "plugin":
             from core.capabilities.plugins.management import uninstall_plugin
 
             uninstall_plugin(db, install_id, owner_user_id=user_id)
         else:
-            db.delete(row)
+            deleted = skill_store.delete(db, [row])
             db.commit()
-    from core.capabilities.skills.cache_refresh import refresh_skill_caches
-
-    refresh_skill_caches()
+    skill_store.changed(deleted=deleted)
     return {"ok": True, "install_id": install_id, "action": "uninstalled", "source": "cloud"}

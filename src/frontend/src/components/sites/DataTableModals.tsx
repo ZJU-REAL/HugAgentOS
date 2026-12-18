@@ -3,7 +3,7 @@ import { Button, Checkbox, Input, Modal, Segmented, Select } from 'antd';
 import { Plus, X } from 'lucide-react';
 import { t } from '../../i18n';
 import { IconButton, confirmDanger } from '../ui';
-import { FIELD_TYPES } from './applicationFormatting';
+import { FIELD_TYPES } from '../../constants/workbench';
 
 interface Field { name: string; type: string; required: boolean; unique: boolean }
 interface Definition { name: string; columns: Field[]; public_insert?: boolean; public_replace?: boolean }

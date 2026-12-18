@@ -63,11 +63,10 @@ def register_bash(
     """Register the generic ``Bash`` tool.
 
     Skill files — built-in and DB/admin-imported alike — are exposed read-only at
-    the one path ``/workspace/skills/<id>`` (see
-    ``opensandbox_provider._make_skills_volumes`` + ``config.get_sandbox_skills_dir``):
-    what is bound there is the **caller's own skill view**, holding the shared
-    skills plus that user's private ones, so no one sees another user's skill
-    files. This registration just sets up the Bash tool itself; ``loader`` only
+    the one path ``/workspace/skills/<id>`` (object-storage mounts linked per user,
+    see ``skills.store`` and ``opensandbox.skills.link_skill_view``): it is the
+    **caller's own skill view**, holding the shared skills plus that user's
+    private ones, so no one sees another user's skill files. This registration just sets up the Bash tool itself; ``loader`` only
     supplies the capability run that scopes it.
 
     The sandbox session is bound to ``chat_id`` so OpenSandbox keeps a single
@@ -233,12 +232,13 @@ def register_bash(
 
     import core.sandbox.workspace.desktop as desktop_paths
 
-    from core.sandbox.workspace.resolution import WORKSPACE_ROOT, path_rules
+    from core.sandbox.workspace.paths import WORKSPACE
+    from core.sandbox.workspace.resolution import path_rules
 
     rules = path_rules()
     instructions = (
-        rules.bash_workspace_instructions(WORKSPACE_ROOT, _sess, scope=scope)
-        if rules is desktop_paths else rules.bash_workspace_instructions(WORKSPACE_ROOT, _sess)
+        rules.bash_workspace_instructions(WORKSPACE, _sess, scope=scope)
+        if rules is desktop_paths else rules.bash_workspace_instructions(WORKSPACE, _sess)
     )
     Bash.__doc__ = instructions + (
         "Args:\n"

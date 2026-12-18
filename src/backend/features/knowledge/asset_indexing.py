@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Sequence
 import logging
 logger = logging.getLogger(__name__)
-from features.knowledge import kb_assets_state
+from features.knowledge.constants import ASSET_ROW_PREFIX, ROW_TYPE_IMAGE
 
 def asset_index_text(asset, *, title: str = "") -> str:
     """The text an asset is retrieved by: 视觉桥概述 + 图注/OCR 转写 + 文档标题。
@@ -31,7 +31,8 @@ def index_assets(
     if not assets:
         return 0
 
-    from features.knowledge.kb_vector_state import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
+    from features.knowledge.constants import TAGS_FIELD_MAX_BYTES
+    from features.knowledge.constants import TITLE_FIELD_MAX_BYTES
     from core.models.embedding import embed_batch
     from features.knowledge.vector_fields import truncate_utf8
     from features.knowledge.vector_indexing import upsert_rows
@@ -51,9 +52,9 @@ def index_assets(
     for (asset, text), vector in zip(indexable, vectors):
         rows.append(
             {
-                "chunk_id": f"{kb_assets_state.ASSET_ROW_PREFIX}{asset.asset_id}",
-                "parent_chunk_id": asset.chunk_id or f"{kb_assets_state.ASSET_ROW_PREFIX}{asset.asset_id}",
-                "row_type": kb_assets_state.ROW_TYPE_IMAGE,
+                "chunk_id": f"{ASSET_ROW_PREFIX}{asset.asset_id}",
+                "parent_chunk_id": asset.chunk_id or f"{ASSET_ROW_PREFIX}{asset.asset_id}",
+                "row_type": ROW_TYPE_IMAGE,
                 "user_id": user_id,
                 "kb_id": kb_id,
                 "document_id": document_id,

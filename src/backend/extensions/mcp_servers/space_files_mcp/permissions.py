@@ -1,8 +1,10 @@
 """Developer-owned execution policy for the space MCP contract."""
 
-from core.sandbox.permissions.dispatch_models import DOMAIN_APPROVAL, DOMAIN_DENY, WRITE, PermissionIntent, ToolPermissionSpec
+from core.sandbox.permissions.dispatch_models import PermissionIntent, ToolPermissionSpec
+from core.sandbox.constants import DOMAIN_APPROVAL, DOMAIN_DENY, WRITE
 
-from .server import ARGUMENTS, READ_TOOL, WRITE_TOOL
+from .server import ARGUMENTS
+from extensions.mcp_servers.constants import READ_TOOL, WRITE_TOOL
 
 
 def permission_specs():

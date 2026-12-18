@@ -21,7 +21,7 @@ Personal Agent 的记忆：按主题组织的 wiki。白天由干活的 agent �
 
 | 模块 | 职责 |
 | --- | --- |
-| `layout` | 路径、页面类型、文件名规则、大小上限、写入者常量 |
+| `layout` | 页面文件名规则与路径判断；路径、页面类型、大小上限和写入者常量在 `personal_agent/constants.py` |
 | `page` | 解析 frontmatter、事实行、来源标注、链接、`MOVED TO` 占位 |
 | `sources` | 来源 id（`conv-` / `chan-` / `task-`）的生成、解析和存在性检查 |
 | `lint` | 确定性检查：`check_page`（在线写入时）与 `check_wiki`（Dreaming 收尾时） |
@@ -38,11 +38,11 @@ Personal Agent 的记忆：按主题组织的 wiki。白天由干活的 agent �
 ## 写入契约
 
 - 记忆文件（`layout.is_memory(rel)` 为真）只能经 `store.write / edit / remove / revert` 写；其他工作区文件仍走 `workspace.files`。`journal/` 和 `DREAMS.md` 只由平台写。
-- 写入者：`ONLINE` 主对话、渠道会话和后台任务；`USER_EDIT` 编辑器；`ANALYZER` / `ORGANIZER` Dreaming；`SYSTEM` 预置、迁移、撤销、快照恢复。谁能写哪个路径见 `store.allowed`。
-- `ONLINE` 和 `ANALYZER` 写页面时必须带当前来源 id。`ONLINE` 新写或改写的事实行必须标当前来源；Dreaming 只能引用正在读的来源或 wiki 里已有的来源。页面原有的引用不再重新判断存在性。
-- `ONLINE` 只有 `conv-` / `chan-` 来源（用户本人的对话）能写 USER.md 和 MEMORY.md；这两个文件不能有凭据。
-- Dreaming 持有租约期间（`state.busy`），`ONLINE` 和 `USER_EDIT` 写入返回 409；在工作区锁里会从数据库重新读一次租约。
+- 写入者：`WRITER_ONLINE` 主对话、渠道会话和后台任务；`WRITER_USER` 编辑器；`WRITER_ANALYZER` / `WRITER_ORGANIZER` Dreaming；`WRITER_SYSTEM` 预置、迁移、撤销、快照恢复。谁能写哪个路径见 `store.allowed`。
+- `WRITER_ONLINE` 和 `WRITER_ANALYZER` 写页面时必须带当前来源 id。`WRITER_ONLINE` 新写或改写的事实行必须标当前来源；Dreaming 只能引用正在读的来源或 wiki 里已有的来源。页面原有的引用不再重新判断存在性。
+- `WRITER_ONLINE` 只有 `conv-` / `chan-` 来源（用户本人的对话）能写 USER.md 和 MEMORY.md；这两个文件不能有凭据。
+- Dreaming 持有租约期间（`state.busy`），`WRITER_ONLINE` 和 `WRITER_USER` 写入返回 409；在工作区锁里会从数据库重新读一次租约。
 - 工作区锁在同一线程内可重入，最多等 5 秒；等不到时 store 返回 409。
 - 每次写入在调用方事务里加一条版本，调用方负责提交。
 - 沙箱的 Bash 能直接写 `/workspace`，绕过以上所有检查。所以 USER.md、MEMORY.md、`_index.md` 注入前要和最新版本的哈希比对，不一致就不注入，并提示用户在记忆面板里重新保存。把这几个路径在沙箱里挂成只读是更彻底的做法，还没做。
-- 依赖方向：`memory` 依赖 `core`、`personal_agent.models`、`personal_agent.workspace.files`；`sources` 用 `conversation.conversations` 判断对话是否还在，`migration` 和 `dreaming` 用 `scheduling.schedules` 取用户时区，`dreaming.runs` 用 `access`。`workspace`、`tools`、`api` 依赖 `memory`，`memory` 不依赖它们（`migration` 只读 `workspace.constants` 里的模板路径）。
+- 依赖方向：`memory` 依赖 `core`、`personal_agent.models`、`personal_agent.workspace.files`；`sources` 用 `conversation.conversations` 判断对话是否还在，`migration` 和 `dreaming` 用 `scheduling.schedules` 取用户时区，`dreaming.runs` 用 `access`。`workspace`、`tools`、`api` 依赖 `memory`，`memory` 不依赖它们（`migration` 只读 `personal_agent.constants` 里的模板路径）。

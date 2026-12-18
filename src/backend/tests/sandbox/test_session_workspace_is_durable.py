@@ -27,7 +27,7 @@ def test_execution_runs_in_the_session_directory_itself(tmp_path, monkeypatch):
     import asyncio
     from core.sandbox.runner import server
 
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     req = server.ProcessRequest(
         language="python", script_content="import os; print(os.getcwd())", script_name="s.py",
         session_id="chat-1", timeout=10,

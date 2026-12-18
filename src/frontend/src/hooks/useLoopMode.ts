@@ -21,8 +21,7 @@ import { newMessageUid } from '../utils/messageIdentity';
  * and the refresh-resume path (resumeRunIfAny).
  *
  * `enableThinking`: the thinking mode of this run (the send path takes the current
- * chatMode, the resume path takes the active-run meta info); it decides the initial
- * phase of the <think> stripper.
+ * chatMode, the resume path takes the active-run meta info).
  */
 export async function processLoopStream(
   resp: Response,

@@ -20,7 +20,7 @@ def _needs_probe(extra: dict) -> bool:
     可用；那种上游一进智能体循环就卡死。判据变严后，旧结论必须重新验一遍，否则谁也不会
     去纠正它。人工设定的值（没有 source 标记）永远不动。
     """
-    from core.models.providers.protocol_probe import PROBE_VERSION
+    from core.models.constants import PROBE_VERSION
 
     if extra.get("api_protocol_source") != "probe":
         return not extra.get("api_protocol")
@@ -62,7 +62,8 @@ def _save_protocols(db, updates):
 async def backfill_missing_api_protocol() -> int:
     """探测所有还没记录协议（或结论已过期）的 chat 上游并写库，返回写入的条数。"""
     from core.db.threads import run_in_session
-    from core.models.providers.protocol_probe import PROBE_VERSION, detect_api_protocol
+    from core.models.providers.protocol_probe import detect_api_protocol
+    from core.models.constants import PROBE_VERSION
 
     pending = await run_in_session(_pending_probes)
     if not pending:

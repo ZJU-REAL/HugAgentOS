@@ -25,8 +25,6 @@ from core.memory.pipeline import (
     schedule_post_response_tasks,
 )
 from core.memory.sanitizer import (
-    CLASSIFIED_TERMS,
-    REDACT_PATTERNS,
     SanitizeResult,
     invalidate_rules_cache,
     sanitize,
@@ -39,8 +37,6 @@ __all__ = [
     "SanitizeResult",
     "sanitize",
     "invalidate_rules_cache",
-    "REDACT_PATTERNS",
-    "CLASSIFIED_TERMS",
     # audit
     "audit_record",
     "audit_record_batch",

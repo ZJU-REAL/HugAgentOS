@@ -5,7 +5,8 @@ import re
 from typing import Any, Optional
 from core.config.settings import settings
 from core.sandbox.workspace.identity import safe_user_id
-from integrations.yida.storage import yida_cache_dir, YIDA_WORKSPACE_MOUNT
+from integrations.yida.storage import yida_cache_dir
+from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
 logger = logging.getLogger(__name__)
 
 _YIDA_CREDS_SUBPATHS: tuple[tuple[str, str], ...] = (

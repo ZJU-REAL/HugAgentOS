@@ -2,8 +2,10 @@
 from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
-from core.evolution.cycle import activation_constants
 from core.evolution.cycle import activation_types
+
+FREEZE_CONFIG_KEY = "evolution_frozen"
+
 
 def capture_previous(db, skill_id: str) -> Optional[Dict[str, Any]]:
     """Snapshot the current state so rollback has a concrete target."""
@@ -36,7 +38,7 @@ def is_frozen(db) -> bool:
 
         row = (
             db.query(SystemConfig.config_value)
-            .filter(SystemConfig.config_key == activation_constants.FREEZE_CONFIG_KEY)
+            .filter(SystemConfig.config_key == FREEZE_CONFIG_KEY)
             .first()
         )
         return bool(row) and str(row[0]).strip().lower() in ("1", "true", "yes", "on")
@@ -52,7 +54,7 @@ def skill_layer_state(db) -> Tuple[Optional[datetime], int]:
     which is exactly how a cooldown quietly stops existing.
     """
     from core.db.models.evolution import EvolutionRelease
-    from core.evolution.cycle.release import ACTIVE, IN_FLIGHT_STAGES
+    from core.evolution.constants import ACTIVE, IN_FLIGHT_STAGES
 
     last_row = (
         db.query(EvolutionRelease.created_at)
@@ -115,8 +117,8 @@ def entry_stage(
     its blast radius is one consenting user, and the ramp exists to bound blast
     radius. It is recorded as scoped rather than as full traffic.
     """
-    from core.evolution.ir import RISK_LOW, required_verification
-    from core.evolution.cycle.release import ACTIVE, REPLAY_PASSED, SHADOW
+    from core.evolution.ir import required_verification
+    from core.evolution.constants import ACTIVE, REPLAY_PASSED, RISK_LOW, SHADOW
 
     risk = str(candidate.risk_tier or "").strip() or RISK_LOW
     replayed = candidate.status in (REPLAY_PASSED, ACTIVE)

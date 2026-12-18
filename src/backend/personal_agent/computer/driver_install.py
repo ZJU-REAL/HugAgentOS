@@ -7,7 +7,8 @@ from pathlib import Path
 
 from personal_agent.device_link import driver
 
-from personal_agent.computer.sandbox import SANDBOX_PYTHON, install_once
+from personal_agent.computer.sandbox import install_once
+from personal_agent.constants import SANDBOX_PYTHON
 
 CONTENT = Path(driver.__file__).read_bytes()
 DIGEST = hashlib.sha256(CONTENT).hexdigest()

@@ -49,6 +49,7 @@ from core.infra.responses import created_response, success_response
 from features.marketplace import edition as ml
 from core.capabilities.plugins import management as ps
 from core.harness.registry.run_capabilities import has_run_capabilities
+from core.capabilities.constants import KIND_PLUGIN
 
 router = APIRouter(prefix="/v1/plugins", tags=["Plugin"])
 logger = logging.getLogger(__name__)
@@ -200,7 +201,7 @@ def get_plugin(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ml.ensure_item_visible(db, ml.KIND_PLUGIN, slug, str(user.user_id), resource="plugin")
+    ml.ensure_item_visible(db, KIND_PLUGIN, slug, str(user.user_id), resource="plugin")
     return success_response(data=ps.get_plugin_detail(slug, db))
 
 
@@ -223,7 +224,7 @@ def install_plugin(
 
         return created_response(data=install_local(db, str(user.user_id), slug, body.secrets))
     _require_can_install_market_plugin(str(user.user_id), db)
-    ml.ensure_item_visible(db, ml.KIND_PLUGIN, slug, str(user.user_id), resource="plugin")
+    ml.ensure_item_visible(db, KIND_PLUGIN, slug, str(user.user_id), resource="plugin")
     result = ps.install_plugin(
         db,
         slug,

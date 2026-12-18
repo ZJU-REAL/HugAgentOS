@@ -8,10 +8,10 @@ from core.db.models import ChatSession
 from core.db.threads import run_in_session
 from integrations.channels.models import ChannelConnection
 import logging
+from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H, HISTORY_MAX_FAILURES, HISTORY_MAX_MESSAGES, HISTORY_MAX_TOTAL_CHARS, HISTORY_TIMEOUT_S, OBSERVE_TEXT_MAX
 logger = logging.getLogger(__name__)
 from integrations.channels import inbound_observation
 from integrations.channels import inbound_sessions
-from integrations.channels import inbound_state
 
 def history_state(session: ChatSession) -> Dict[str, Any]:
     state = (session.extra_data or {}).get("history_pull")
@@ -56,7 +56,7 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
     if fetch is None:
         return 0
     state = await run_in_session(_pull_state, chat_id)
-    if int(state.get("failures") or 0) >= inbound_state.HISTORY_MAX_FAILURES:
+    if int(state.get("failures") or 0) >= HISTORY_MAX_FAILURES:
         return 0
 
     cursor = int(state.get("cursor_ms") or 0)
@@ -66,7 +66,7 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
         # the naive-utcnow habit elsewhere in this codebase is exactly what makes stored
         # timestamps read 8 hours off.
         cursor = int(
-            (datetime.now(timezone.utc) - timedelta(hours=inbound_state.HISTORY_COLDSTART_WINDOW_H)).timestamp() * 1000
+            (datetime.now(timezone.utc) - timedelta(hours=HISTORY_COLDSTART_WINDOW_H)).timestamp() * 1000
         )
     seen_ids = set(state.get("seen_ids") or [])
 
@@ -74,13 +74,13 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
         items = await asyncio.wait_for(
             fetch(
                 conn, msg.external_conversation_id,
-                since_ms=cursor, limit=inbound_state.HISTORY_MAX_MESSAGES,
+                since_ms=cursor, limit=HISTORY_MAX_MESSAGES,
                 # Cold start takes the newest end of the window: with a 7-day window and a
                 # per-pull cap, taking the oldest would surface week-old chatter and leave
                 # the recent messages — what the conversation is actually about — unread.
                 newest_first=cold_start,
             ),
-            timeout=inbound_state.HISTORY_TIMEOUT_S,
+            timeout=HISTORY_TIMEOUT_S,
         )
         # Adapters may return either order; the buffer must read chronologically. Items
         # without a timestamp keep their relative position rather than sinking to the front.
@@ -96,7 +96,7 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
 
     records: List[Dict[str, Any]] = []
     file_index: Dict[str, Any] = {}
-    budget = inbound_state.HISTORY_MAX_TOTAL_CHARS
+    budget = HISTORY_MAX_TOTAL_CHARS
     newest = cursor
     # Which end the budget cuts from differs by intent:
     #   cold start  — walk newest→oldest, so truncation drops the stale tail. There is no
@@ -112,8 +112,8 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
         if mid and (mid in seen_ids or inbound_sessions.already_handled(f"hist:{mid}")):
             continue
         text = (getattr(it, "text", "") or "").strip()
-        if len(text) > inbound_state.OBSERVE_TEXT_MAX:
-            text = text[:inbound_state.OBSERVE_TEXT_MAX] + "…"
+        if len(text) > OBSERVE_TEXT_MAX:
+            text = text[:OBSERVE_TEXT_MAX] + "…"
         refs = [
             {"kind": a.get("kind") or "file", "key": a.get("key") or "", "name": a.get("name") or ""}
             for a in (getattr(it, "attachments", None) or [])

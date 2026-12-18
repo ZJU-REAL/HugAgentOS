@@ -131,10 +131,39 @@ export function cachePerTool(resolve: CapabilityLookup['resolveTool']): Capabili
   };
 }
 
+/** Shell and file-read tools the agent may use to read a skill's SKILL.md instead of load_skill. */
+const SKILL_FILE_READERS = new Set(['Bash', 'bash', 'pa_bash', 'Read', 'read_file', 'pa_read_file']);
+const SKILL_FILE_PATH = /[^\s'"`;|&<>()]*\/[^\s'"`;|&<>()/]+\/SKILL\.md(?![\w.])/g;
+const skillReadCache = new WeakMap<object, ToolRef[]>();
+
+/**
+ * The skill loads hidden in one tool call, as load_skill-shaped refs: a
+ * pa_skill_read, or each SKILL.md path a shell command or file read touches.
+ * Paths resolve like view_text_file, so only a skill in the catalog (or a
+ * plugin's) counts, never any SKILL.md in the user's files. Refs keep their
+ * identity per tool so cachePerTool still resolves each once.
+ */
+function skillReadsOf(tool: ToolRef): ToolRef[] {
+  const cached = skillReadCache.get(tool);
+  if (cached) return cached;
+  const input = tool.input && typeof tool.input === 'object' ? tool.input as Record<string, unknown> : {};
+  let refs: ToolRef[] = [];
+  if (tool.name === 'pa_skill_read') {
+    if (typeof input.skill_id === 'string' && input.skill_id.trim()) refs = [{ name: 'load_skill', input: { skill_id: input.skill_id } }];
+  } else if (SKILL_FILE_READERS.has(tool.name)) {
+    const text = [input.command, input.file_path, input.path].filter((value): value is string => typeof value === 'string').join('\n');
+    const paths = new Set(text.match(SKILL_FILE_PATH) || []);
+    refs = [...paths].map((file_path) => ({ name: 'view_text_file', input: { file_path } }));
+  }
+  skillReadCache.set(tool, refs);
+  return refs;
+}
+
 /**
  * Skills, plugins and connectors bound to the chat's latest turn: the ones the
  * user picked for it first, then the ones the agent loaded or called while
- * answering (sub-agent calls included). Each appears once.
+ * answering (sub-agent calls included), a SKILL.md read through a shell or
+ * file-read tool counting as a load. Each appears once.
  */
 export function collectTurnCapabilities(messages: ChatMessage[] | undefined, lookup: CapabilityLookup): TurnCapability[] {
   const list = messages || [];
@@ -174,10 +203,14 @@ export function collectTurnCapabilities(messages: ChatMessage[] | undefined, loo
 
   for (const m of list.slice(start + 1)) {
     if (m.role !== 'assistant') continue;
-    for (const tool of m.toolCalls || []) {
+    const addTool = (tool: ToolRef) => {
       add(lookup.resolveTool(tool), false);
+      for (const read of skillReadsOf(tool)) add(lookup.resolveTool(read), false);
+    };
+    for (const tool of m.toolCalls || []) {
+      addTool(tool);
       for (const step of tool.subSteps || []) {
-        if (step.kind === 'tool' && step.name) add(lookup.resolveTool(step as ToolRef), false);
+        if (step.kind === 'tool' && step.name) addTool(step as ToolRef);
       }
     }
   }

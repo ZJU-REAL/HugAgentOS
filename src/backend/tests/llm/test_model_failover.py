@@ -30,7 +30,6 @@ class _Candidate:
         from agentscope.formatter import OpenAIChatFormatter
         self.formatter = OpenAIChatFormatter()
         self.wire_protocol = "openai_chat"
-        self.structured_reasoning = False
         self._behaviour = behaviour
         self.calls = 0
 
@@ -212,15 +211,15 @@ async def test_non_stream_result_passes_through():
 async def test_fallback_does_not_leak_into_other_runs():
     """模型实例是跨会话共享缓存的：一个会话回退了，别的会话不能跟着被改。
 
-    context_size 决定 AS2 的压缩阈值，structured_reasoning 决定 SSE 怎么解析
-    流——这两个被别的会话改掉，症状是毫不相干的对话开始乱压缩、乱渲染。
+    context_size 决定 AS2 的压缩阈值，wire_protocol 决定思考怎么回放——这两个
+    被别的会话改掉，症状是毫不相干的对话开始乱压缩、乱回放。
     """
     import asyncio
 
     primary = _Candidate("p1", ("raise", _status(402)))
     backup = _Candidate("p2", ("stream", ["x"]))
     backup.context_size = 8000
-    backup.structured_reasoning = True
+    backup.wire_protocol = "openai_responses"
     model = _build(primary, backup)
 
     assert await asyncio.create_task(_drain(model)) == ["x"]
@@ -228,7 +227,7 @@ async def test_fallback_does_not_leak_into_other_runs():
     # 回退只在那次调用自己的上下文里成立。
     assert model.context_size == 32000
     assert model.provider_id == "p1"
-    assert model.structured_reasoning is False
+    assert model.wire_protocol == "openai_chat"
 
 
 # ── 装配接线 ───────────────────────────────────────────────────────────

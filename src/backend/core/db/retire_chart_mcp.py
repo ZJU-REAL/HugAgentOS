@@ -15,8 +15,11 @@ from core.db.rebind_mcp_ids import rebind_value, rebind_mcp_ids
 CHART_SERVER_ID = "generate_chart_tool"
 
 
-def retire_chart_mcp(bind: sa.Connection) -> dict[str, int]:
-    """Delete only chart configuration; the caller owns commit/rollback."""
+def retire_chart_mcp(bind: sa.Connection, *, skill_ids: set[str] | None = None) -> dict[str, int]:
+    """Delete only chart configuration; the caller owns commit/rollback.
+
+    ``skill_ids`` collects the skills whose bindings were rewritten (see ``rebind_mcp_ids``).
+    """
     inspector = sa.inspect(bind)
     names = set(inspector.get_table_names())
     metadata = sa.MetaData()
@@ -77,7 +80,9 @@ def retire_chart_mcp(bind: sa.Connection) -> dict[str, int]:
     delete("catalog_overrides", lambda c: sa.and_(c.kind == "mcp", c.item_id.in_(server_ids)))
 
     # Agents, modes, tasks and skills that named the chart server simply lose it.
-    counts.update(rebind_mcp_ids(bind, {server_id: [] for server_id in server_ids}))
+    counts.update(
+        rebind_mcp_ids(bind, {server_id: [] for server_id in server_ids}, skill_ids=skill_ids)
+    )
 
     blocks = table("content_blocks")
     if blocks is not None:

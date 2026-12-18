@@ -5,9 +5,13 @@ import re
 import uuid
 from typing import Optional
 from core.infra.budget_search import largest_fitting
-from features.knowledge import kb_parser_state
 from features.knowledge import parser_tokens
 from features.knowledge import parser_types
+from features.knowledge.constants import RECURSIVE_SEPARATORS
+
+SEPARATOR_ESCAPES = {"\\n": "\n", "\\t": "\t", "\\r": "\r", "\\\\": "\\"}
+
+HEADING_SOFT_RATIO = 0.5
 
 def apply_child_separators(parents: list[parser_types.ParentChunk], child_size: int, separators: list[str]) -> None:
     """Re-split each parent's children by child_separators (replaces ``pc.children`` in place).
@@ -79,7 +83,7 @@ def build_structured_chunks(
     result = []
     buffer: list[str] = []
     buffer_tokens = 0
-    soft_threshold = parent_size * kb_parser_state.HEADING_SOFT_RATIO
+    soft_threshold = parent_size * HEADING_SOFT_RATIO
 
     def _flush() -> None:
         nonlocal buffer, buffer_tokens
@@ -168,7 +172,7 @@ def normalize_separators(seps: Optional[list[str]]) -> Optional[list[str]]:
         if raw is None:
             continue
         s = str(raw)
-        for token, real in kb_parser_state.SEPARATOR_ESCAPES.items():
+        for token, real in SEPARATOR_ESCAPES.items():
             s = s.replace(token, real)
         if s == "" or s in seen:
             continue
@@ -276,7 +280,7 @@ def build_recursive_chunks(
     """Recursive multi-level separator chunking."""
     # Join all paragraph text
     full_text = "\n".join(p["text"] for p in paragraphs)
-    segments = recursive_split(full_text, separators or kb_parser_state.RECURSIVE_SEPARATORS, parent_size)
+    segments = recursive_split(full_text, separators or RECURSIVE_SEPARATORS, parent_size)
 
     result = []
     for seg in segments:

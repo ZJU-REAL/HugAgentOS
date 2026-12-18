@@ -1,6 +1,8 @@
 import type { ContextCompactionState, ContextUsageSnapshot, ContextUsageSource } from '../types';
 import type { ContextBreakdown } from './contextUsage';
 
+// 与后端契约：快照结构与 schema_version 见 src/backend/core/llm/context/usage.py（SCHEMA_VERSION = 'context-usage.v2'），
+// source 的取值也在那里定义；改值必须两边一起改。
 const CONTEXT_USAGE_SOURCES: ContextUsageSource[] = [
   'provider',
   'backend_estimate',

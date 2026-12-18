@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Button, Checkbox, Input, Segmented, Select } from 'antd';
 import { testMyServiceConfig, updateMyServiceConfigs, type ServiceConfigGroup } from '../../api';
 import { t } from '../../i18n';
-import { INTERNET_SEARCH_ENGINES, getInternetSearchEngineMeta } from '../../utils/internetSearchConfig';
-import { valueIn, PARSE_METHODS } from './serviceSummary';
+import { getInternetSearchEngineMeta } from '../../utils/internetSearchConfig';
+import { valueIn } from './serviceSummary';
+import { INTERNET_SEARCH_ENGINES, PARSE_METHODS } from '../../constants/settings';
 
 const LANGUAGES = [{ value: 'ch', label: t('中文') }, { value: 'en', label: t('英文') }, { value: 'japan', label: t('日文') }, { value: 'korean', label: t('韩文') }];
 

@@ -18,10 +18,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from core.chat import mode_types
 from core.infra.exceptions import BadRequestError
 from core.infra.logging import get_logger
 from sqlalchemy.orm import Session
+from core.chat.constants import SLUG_AUTO, SLUG_STANDARD
 
 logger = get_logger(__name__)
 
@@ -43,7 +43,7 @@ def validate_default_mode(db: Session, slug: Optional[str]) -> Optional[str]:
     value = (slug or "").strip()
     if not value:
         return None
-    if value == mode_types.SLUG_AUTO:
+    if value == SLUG_AUTO:
         return value
     from core.db.models.chat_mode import ChatMode
 
@@ -71,14 +71,14 @@ def _router_usable(caps: Dict[str, Any]) -> bool:
 def effective_default_slug(db: Session, user_id: str, caps: Dict[str, Any]) -> str:
     """The configured default when the user can run it, else 标准模式."""
     wanted = str(caps.get("default_chat_mode") or "").strip()
-    if not wanted or wanted == mode_types.SLUG_STANDARD:
-        return mode_types.SLUG_STANDARD
-    if wanted == mode_types.SLUG_AUTO:
-        return wanted if _router_usable(caps) else mode_types.SLUG_STANDARD
+    if not wanted or wanted == SLUG_STANDARD:
+        return SLUG_STANDARD
+    if wanted == SLUG_AUTO:
+        return wanted if _router_usable(caps) else SLUG_STANDARD
     from core.chat.modes import ChatModeService
 
     visible = {row.slug for row in ChatModeService(db).list_for_user(user_id) if row.owner_user_id is None}
-    return wanted if wanted in visible else mode_types.SLUG_STANDARD
+    return wanted if wanted in visible else SLUG_STANDARD
 
 
 def policy_for(db: Session, user_id: str) -> ModePolicy:

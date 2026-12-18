@@ -6,6 +6,7 @@ import { conversationTitle } from '../utils/conversationTitle';
 import { publicChatHeaders } from '../publicChatTransport';
 import { createEditionAccessError } from '../editionAccessError';
 import type { KBDocumentItem } from './knowledge';
+import { LOCAL_TARGET_HEADER } from '../constants/routes';
 
 /**
  * API client infrastructure shared by every domain module in this folder: response envelope types,
@@ -110,10 +111,6 @@ export function webSocketUrl(path: string): string {
 // （127.0.0.1:32101），否则 → 云端。前端唯一的「本地」判定真源是项目
 // kind==='local'；聊天则继承其绑定项目。此处维护两个注册表（api.ts 内自洽，
 // 不引 store，避免模块环）。仅 provision_mode==='dual' 时生效；web 上恒为空。
-
-// 头名必须用全小写技术标识：大写 HugAgentOS 会被 CE 品牌变换改写成 HugAgentOS，
-// 与桌面壳本地反代匹配的小写常量（desktop/src/main/proxy/context.ts TARGET_HEADER）对不上，路由整体失效。
-export const LOCAL_TARGET_HEADER = 'x-hugagent-target';
 
 let _hybridDual = false;
 /** 由 deploymentModeStore.refresh() 在探测到桌面双模式后开启。 */

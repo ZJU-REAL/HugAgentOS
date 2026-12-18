@@ -11,7 +11,7 @@ from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
 from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing
-from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, INVENTORY_NAME, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from features.desktop.capabilities.runtime import state as runtime
 
@@ -27,7 +27,7 @@ def _freeze_candidate(name, candidate):
             files = {
                 rel: path.read_bytes()
                 for rel, path in archive.iter_files(candidate.path)
-                if rel != ".inventory.json"
+                if rel != INVENTORY_NAME
             }
             store.write_from_files(KIND_SKILL, profile, name, revision, files)
     elif candidate.content_hash and actual != candidate.content_hash:

@@ -2,19 +2,23 @@
 
 import asyncio
 
-import core.runs.settings as settings
 import core.runs.watchdog as watchdog
 import pytest
 from core.llm.runtime import human_interaction
+from core.llm.constants import (
+    HUMAN_INTERACTION_MAX_WAIT_SECONDS,
+    HUMAN_INTERACTION_STREAM_RECOVERY_GRACE_SECONDS,
+    HUMAN_INTERACTION_STREAM_TTL_SECONDS,
+)
 
 
 def test_stream_ttl_covers_maximum_human_wait_plus_recovery_grace():
     assert (
-        settings._STREAM_TTL_SECONDS
-        == human_interaction.MAX_WAIT_SECONDS
-        + human_interaction.STREAM_RECOVERY_GRACE_SECONDS
+        HUMAN_INTERACTION_STREAM_TTL_SECONDS
+        == HUMAN_INTERACTION_MAX_WAIT_SECONDS
+        + HUMAN_INTERACTION_STREAM_RECOVERY_GRACE_SECONDS
     )
-    assert settings._STREAM_TTL_SECONDS > human_interaction.MAX_WAIT_SECONDS
+    assert HUMAN_INTERACTION_STREAM_TTL_SECONDS > HUMAN_INTERACTION_MAX_WAIT_SECONDS
 
 
 def test_only_a_live_human_wait_turns_heartbeat_into_meaningful_activity(monkeypatch):

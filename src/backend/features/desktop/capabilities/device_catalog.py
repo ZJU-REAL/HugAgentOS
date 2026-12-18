@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.capabilities.catalog.runtime import merge_items_by_id
 
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
+from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, SKILL_MD_NAME
 from features.desktop.capabilities.paths import capabilities_enabled, capability_root
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ def _profile() -> Optional[str]:
 
 def installations(kind: str, user_id=None) -> List[Any]:
     from features.desktop.capabilities import registry
-    from core.capabilities.identity_rules import LOCAL_PROFILE
+    from core.capabilities.constants import LOCAL_PROFILE
 
     if not capabilities_enabled():
         return []
@@ -93,7 +93,7 @@ def _read_component(
             sorted(
                 path.relative_to(component.path).as_posix()
                 for path in component.path.rglob("*")
-                if path.is_file() and path.name not in ("SKILL.md", ".inventory.json")
+                if path.is_file() and path.name not in (SKILL_MD_NAME, INVENTORY_NAME)
             )
         )
     except OSError as exc:
@@ -354,7 +354,7 @@ def account_plugin_installations(user_id):
 
 def owned_identities(user_id):
     from features.desktop.capabilities import registry
-    from core.capabilities.identity_rules import LOCAL_PROFILE
+    from core.capabilities.constants import LOCAL_PROFILE
     profiles = [LOCAL_PROFILE]
     if skill_account.account_authorized_for(user_id):
         profiles.append(skill_account.current_account_profile())

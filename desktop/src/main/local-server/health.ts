@@ -5,10 +5,10 @@ import { localServerStrings as S } from '../strings/index.ts';
 
 /** The `service` the backend's `/health` reports (src/backend/api/health.py): part of the
  *  protocol, the same for every brand. */
-export const LOCAL_SERVICE_NAME = 'hugagent';
+const LOCAL_SERVICE_NAME = 'hugagent';
 
 /** A busy backend (capability sync, a long tool call) can answer late; that is not an outage. */
-export const HEALTH_PROBE_TIMEOUT_MS = 5_000;
+const HEALTH_PROBE_TIMEOUT_MS = 5_000;
 
 /** Resolves when the local service answers as itself; rejects with the reason otherwise. */
 export function probeHealth(base: string, timeoutMs = HEALTH_PROBE_TIMEOUT_MS): Promise<void> {

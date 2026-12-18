@@ -5,7 +5,8 @@ import logging
 from sqlalchemy import select, union
 from starlette.concurrency import run_in_threadpool
 
-from features.workbench.revocation import EXTERNAL_PREFIXES, stage_unavailable, _close_workers
+from features.workbench.revocation import stage_unavailable, _close_workers
+from features.workbench.constants import EXTERNAL_PREFIXES
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
 from core.db.models import ContentBlock

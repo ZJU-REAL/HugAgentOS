@@ -331,6 +331,8 @@ def refresh_mcp_caches() -> None:
         ("core.capabilities.catalog.runtime", "invalidate_runtime_catalog_cache"),
         ("core.capabilities.catalog.resolver", "invalidate_capability_cache"),
         ("prompts.prompt_runtime", "invalidate_prompt_cache"),
+        # Run-time tool listings and failure cooldowns of MCP servers.
+        ("core.llm.mcp.discovery", "reset"),
     ):
         try:
             module = __import__(module_name, fromlist=[function_name])

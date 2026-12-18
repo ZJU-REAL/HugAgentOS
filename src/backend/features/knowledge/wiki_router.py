@@ -89,7 +89,8 @@ def _any_local_wiki_kb() -> bool:
     try:
         from core.db.engine import SessionLocal
         from features.knowledge.models import KBSpace
-        from features.knowledge.wiki.config import INDEX_MODE_WIKI, normalize_index_modes
+        from features.knowledge.wiki.config import normalize_index_modes
+        from features.knowledge.constants import INDEX_MODE_WIKI
 
         with SessionLocal() as db:
             rows = db.query(KBSpace.extra_data).filter(KBSpace.deleted_at.is_(None)).yield_per(200)
@@ -111,7 +112,8 @@ def wiki_capable_local_kb_ids(kb_ids: List[str]) -> List[str]:
         return []
     try:
         from core.db.engine import SessionLocal
-        from features.knowledge.wiki.config import INDEX_MODE_WIKI, wiki_enabled_kb_ids_map
+        from features.knowledge.wiki.config import wiki_enabled_kb_ids_map
+        from features.knowledge.constants import INDEX_MODE_WIKI
 
         with SessionLocal() as db:
             modes = wiki_enabled_kb_ids_map(db, candidates)

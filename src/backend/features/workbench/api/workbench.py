@@ -24,6 +24,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
+from features.workbench.constants import AUDIT_PREFIX
 
 
 class WorkbenchRoute(APIRoute):
@@ -94,7 +95,7 @@ def admin_audit(response: Response, db: Session = Depends(get_db)):
     response.headers["Cache-Control"] = "no-store"
     rows = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id.startswith(external.AUDIT, autoescape=True))
+        .filter(ContentBlock.id.startswith(AUDIT_PREFIX, autoescape=True))
         .order_by(ContentBlock.updated_at.desc())
         .limit(100)
         .all()

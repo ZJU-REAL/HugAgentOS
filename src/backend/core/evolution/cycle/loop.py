@@ -3,11 +3,15 @@ from __future__ import annotations
 from core.evolution.cycle import ordering
 from core.evolution.cycle import patterns
 from core.evolution.cycle import promotion
-from core.evolution.cycle import promotion_constants
+from core.evolution.constants import (
+    ASSET_SKILL,
+    PATTERN_SUCCESS_SUBSEQUENCE,
+    RISK_HIGH,
+    RISK_MEDIUM,
+)
 import hashlib
 from typing import Any, Dict, List
-from core.evolution.evidence.credit import T_SKILL, aggregate_finding, assign_credit, confidence_from_evidence
-from core.evolution.ir import RISK_HIGH, RISK_MEDIUM
+from core.evolution.evidence.credit import aggregate_finding, assign_credit, confidence_from_evidence
 import logging
 from core.evolution.cycle import candidate_records
 from core.evolution.cycle import episode_views
@@ -75,18 +79,19 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
     constraints = ordering.extract_ordering_constraints(views)
     report["ordering_constraints"] = [c.to_dict() for c in constraints]
 
-    from core.evolution.generators.skill_candidate_engine import STATUS_CREATED, STATUS_DRY_RUN, STATUS_REJECTED, SkillCandidateSpec, create_skill_candidate
+    from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
+    from core.evolution.constants import STATUS_CREATED, STATUS_DRY_RUN, STATUS_REJECTED
 
     existing_signatures: Dict[str, str] = {}
     covered_tool_sets: List[List[str]] = []
     by_episode_id = {str(v.get("episode_id") or ""): v for v in views}
 
     for pattern in discovered:
-        if pattern.kind == promotion_constants.PATTERN_SUCCESS_SUBSEQUENCE and pattern.tool_sequence:
+        if pattern.kind == PATTERN_SUCCESS_SUBSEQUENCE and pattern.tool_sequence:
             # An observation across many *successful* runs — aggregate decision,
             # not failure attribution with invented features.
             decision = aggregate_finding(
-                target=T_SKILL,
+                target=ASSET_SKILL,
                 explanation=(
                     f"{pattern.support} 个成功 Episode 复现同一 "
                     f"{len(pattern.tool_sequence)} 步工具序列"

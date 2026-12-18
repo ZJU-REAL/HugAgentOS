@@ -1,5 +1,10 @@
 """Prompting for Personal Agent."""
 from core.llm import prompt_rendering as prompt_rendering_module
+from personal_agent.constants import (
+    BOOTSTRAP_FILE, CONTEXT_FILES, CONTEXT_FILE_MAX_CHARS, CONTEXT_TOTAL_MAX_CHARS, FILE_ROLES,
+    INDEX_HEAD_MAX_CHARS, MEMORY_FILE, MEMORY_INDEX_FILE, PINNED_MAX_CHARS, PROMPT_DIR, PROMPT_KIND,
+    REQUIRED_FILES, USER_FILE, USER_FILE_MAX_CHARS, WORKSPACE,
+)
 
 
 # The platform's memory guidance; it follows the rules, so it is part of the cached prefix.
@@ -20,8 +25,6 @@ MEMORY_GUIDE = """## Memory
 - 写入被拒绝时按返回的原因改正后再写；写主题页时提示“记忆正在整理”就不用重试，这次对话会在下次整理时补进记忆。"""
 
 def prompt_spec():
-    from personal_agent.workspace.constants import PROMPT_DIR
-    from personal_agent.workspace.constants import PROMPT_KIND
     from core.llm.prompt_kinds import KindSpec
     return KindSpec((PROMPT_KIND,), "independent", "个人智能体", "default - 个人智能体",
                     "个人智能体的平台规则与工作区文件模板。模板只在新建工作区时写入一次；"
@@ -30,8 +33,6 @@ def prompt_spec():
 
 def prompt_part(part_id):
     """The active version's part, or the shipped file when the pool has none."""
-    from personal_agent.workspace.constants import PROMPT_DIR
-    from personal_agent.workspace.constants import PROMPT_KIND
     try:
         text = prompt_rendering_module.render_active_prompt_part(PROMPT_KIND, part_id)
     except Exception:
@@ -51,20 +52,12 @@ def sections(ident, *, task_id=None, grants=None, seed_missing=True, rules_part=
     the agent's own turn in the main conversation. A task also lists the workspace skills and
     plugins that grants (the config from runtime_config) still permits. With the agent's
     config, a finished first run is settled first (see settle_bootstrap)."""
-    from personal_agent.workspace.constants import BOOTSTRAP_FILE
-    from personal_agent.workspace.constants import CONTEXT_FILES
-    from personal_agent.workspace.constants import FILE_MAX_CHARS
-    from personal_agent.workspace.constants import REQUIRED
-    from personal_agent.workspace.constants import ROLES
-    from personal_agent.workspace.constants import TOTAL_MAX_CHARS
-    from personal_agent.workspace.constants import USER_MAX_CHARS
-    from personal_agent.workspace.constants import WORKSPACE
     from personal_agent.workspace.files import WorkspaceUnavailable
     from personal_agent.workspace.persona import ensure_seeded
     from personal_agent.workspace.files import local_workspace
     from personal_agent.workspace.files import read_text
     from personal_agent.workspace.persona import settle_bootstrap
-    from personal_agent.memory import inject, layout
+    from personal_agent.memory import inject
     # Every task gets the same text so tasks share the cached prefix; the task message names the real ID.
     rules = prompt_part(rules_part).replace("{task_id}", "<task_id>")
     out = [{"kind": "platform", "title": "Platform Rules", "content": rules}]
@@ -79,14 +72,14 @@ def sections(ident, *, task_id=None, grants=None, seed_missing=True, rules_part=
     except (WorkspaceUnavailable, OSError):
         out.append({"kind": "notice", "title": "Workspace Files", "content": "Workspace files are unavailable on this deployment."})
         return out
-    budget = TOTAL_MAX_CHARS
+    budget = CONTEXT_TOTAL_MAX_CHARS
     # The first run belongs to the conversation; a background task never sees BOOTSTRAP.md.
-    candidates = [(rel, rel in REQUIRED, USER_MAX_CHARS if rel == layout.USER else FILE_MAX_CHARS) for rel in CONTEXT_FILES
+    candidates = [(rel, rel in REQUIRED_FILES, USER_FILE_MAX_CHARS if rel == USER_FILE else CONTEXT_FILE_MAX_CHARS) for rel in CONTEXT_FILES
                   if rel != BOOTSTRAP_FILE or rules_part == "front_rules"]
     # Of the wiki only its directory's head; pages are read when they are needed.
-    candidates.append((layout.INDEX, False, layout.INDEX_HEAD_MAX_CHARS))
+    candidates.append((MEMORY_INDEX_FILE, False, INDEX_HEAD_MAX_CHARS))
     texts = {rel: read_text(ident, rel) for rel, _required, _limit in candidates}
-    untrusted = _untrusted(ident, {rel: texts[rel] for rel in (layout.USER, layout.MEMORY, layout.INDEX) if texts.get(rel) is not None})
+    untrusted = _untrusted(ident, {rel: texts[rel] for rel in (USER_FILE, MEMORY_FILE, MEMORY_INDEX_FILE) if texts.get(rel) is not None})
     for rel, required, limit in candidates:
         text = texts[rel]
         if rel in untrusted:
@@ -94,9 +87,9 @@ def sections(ident, *, task_id=None, grants=None, seed_missing=True, rules_part=
                         + " 在记忆写入通道之外被改过（例如命令行直接写文件），这次没有注入。请提醒用户在记忆面板里查看并重新保存。"})
             continue
         # Of MEMORY.md only the pinned section (the owner's explicit words) is injected.
-        if text is not None and rel == layout.MEMORY: text, limit = inject.pinned(text), layout.PINNED_MAX_CHARS
-        elif text is not None and rel == layout.INDEX: text = inject.index_head(text)
-        entry = {"kind": "file", "title": WORKSPACE + "/" + rel, "path": WORKSPACE + "/" + rel, "role": ROLES.get(rel)}
+        if text is not None and rel == MEMORY_FILE: text, limit = inject.pinned(text), PINNED_MAX_CHARS
+        elif text is not None and rel == MEMORY_INDEX_FILE: text = inject.index_head(text)
+        entry = {"kind": "file", "title": WORKSPACE + "/" + rel, "path": WORKSPACE + "/" + rel, "role": FILE_ROLES.get(rel)}
         if text is None:
             if required:
                 out.append({**entry, "missing": True, "content": "[MISSING] Expected at " + WORKSPACE + "/" + rel})

@@ -288,14 +288,8 @@ def test_clean_category_path_normalizes_separators_and_dedupes():
 # ── LLM 输出健壮性 ──────────────────────────────────────────────────────────
 
 
-def test_strip_think_blocks_handles_unclosed_tag():
-    """输出被截断时 </think> 缺失，留着会让 JSON 提取从思考内容里捞出半截对象。"""
-    assert llm.strip_think_blocks("<think>推理中…") == ""
-    assert llm.strip_think_blocks("<think>x</think>正文") == "正文"
-
-
-def test_parse_json_object_strips_fence_and_think():
-    raw = '<think>想想</think>\n```json\n{"merges": {"a": "b"}}\n```'
+def test_parse_json_object_strips_fence():
+    raw = '```json\n{"merges": {"a": "b"}}\n```'
     assert llm.parse_json_object(raw) == {"merges": {"a": "b"}}
 
 

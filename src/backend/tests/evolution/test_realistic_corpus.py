@@ -16,7 +16,7 @@ These tests pin the corpus shape that broke it.
 from core.evolution.cycle import candidate_records as candidate_records_module
 from core.evolution.cycle import ordering as ordering_module
 from core.evolution.cycle import patterns as patterns_module
-from core.evolution.cycle import promotion_constants as promotion_state_module
+from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE
 from core.evolution.cycle import promotion_types as promotion_types_module
 
 import pytest
@@ -52,7 +52,7 @@ def _varied_corpus():
 def test_no_sequence_pattern_survives_a_realistic_corpus():
     """The premise: exact-sequence mining finds nothing when shapes vary."""
     patterns = patterns_module.discover_patterns(_varied_corpus())
-    assert [p for p in patterns if p.kind == promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE] == []
+    assert [p for p in patterns if p.kind == PATTERN_SUCCESS_SUBSEQUENCE] == []
 
 
 def test_ordering_rules_do_survive_it():

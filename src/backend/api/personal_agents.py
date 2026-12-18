@@ -1,7 +1,7 @@
 """Personal sub-agent API for the community edition."""
 
 from __future__ import annotations
-from core.db.models.agent import DEFAULT_AGENT_MAX_ITERS
+from core.db.constants import DEFAULT_AGENT_MAX_ITERS
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -13,7 +13,7 @@ from core.db.engine import get_db
 from core.infra.exceptions import BadRequestError
 from core.infra.responses import error_response, success_response
 from core.capabilities.agents.markdown import agent_filename, agent_to_markdown, parse_agents_upload
-from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
+from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
 from core.capabilities.agents.edition import UserAgentService
 from fastapi import APIRouter, Depends, File, Response, UploadFile
 from pydantic import BaseModel, Field

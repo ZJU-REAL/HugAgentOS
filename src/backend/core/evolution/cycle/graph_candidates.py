@@ -2,8 +2,9 @@
 from __future__ import annotations
 import hashlib
 from typing import Any, Dict, List
-from core.evolution.evidence.credit import T_MEMORY, aggregate_finding, confidence_from_evidence
-from core.evolution.ir import RISK_MEDIUM, EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
+from core.evolution.constants import ASSET_MEMORY, RISK_MEDIUM
+from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 import logging
 from core.evolution.cycle import candidate_records
 from core.evolution.cycle import composition_candidates
@@ -69,7 +70,7 @@ def graph_evolution_candidates(
         }
         if manual:
             decision = aggregate_finding(
-                target=T_MEMORY,
+                target=ASSET_MEMORY,
                 explanation="；".join(str(op.get("reason") or "") for op in manual[:3]),
                 confidence=confidence_from_evidence(len(manual), saturates_at=6),
                 evidence_count=len(manual),

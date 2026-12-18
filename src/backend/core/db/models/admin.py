@@ -243,3 +243,5 @@ class InstalledPlugin(Base):
 
 # Writes to admin_mcp_servers / admin_skills bump the cross-worker capability revision.
 import core.db.capability_revision  # noqa: E402,F401
+# Writes to admin_skills publish the skill to object storage after commit.
+import core.capabilities.skills.store.hooks  # noqa: E402,F401

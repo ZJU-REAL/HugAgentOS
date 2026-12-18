@@ -27,7 +27,7 @@ _warmed: set = set()
 def warmup_current_account(state):
     from features.desktop.capabilities import skills, registry, store
     from features.desktop.capabilities.dependency import component_hash, skill_definition
-    from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
+    from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
     from features.desktop.capabilities.paths import capabilities_enabled
     from features.desktop.bridge.identity import get_state, state_fingerprint as _state_fingerprint
 

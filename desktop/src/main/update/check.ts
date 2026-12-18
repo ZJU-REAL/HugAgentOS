@@ -10,8 +10,9 @@ import type { BundleKind, PayloadTarget } from '../contracts/index.ts';
 import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
 import { parseManifest, updateEndpoint, type UpdateOffer } from './manifest.ts';
-import { MAX_BYTES, packageHash, verifyDigest } from './minisign.ts';
-import { USER_AGENT, type FetchFn } from './staging.ts';
+import { packageHash, verifyDigest } from './minisign.ts';
+import { type FetchFn } from './staging.ts';
+import { MINISIGN_MAX_BYTES, UPDATE_USER_AGENT } from '../constants.ts';
 
 const MANIFEST_TIMEOUT_MS = 30_000;
 
@@ -32,7 +33,7 @@ export async function findUpdate(options: FindUpdateOptions): Promise<UpdateOffe
   }
   try {
     const response = await (options.fetch ?? fetch)(url, {
-      headers: { accept: 'application/json', 'user-agent': USER_AGENT },
+      headers: { accept: 'application/json', 'user-agent': UPDATE_USER_AGENT },
       signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS),
     });
     if (response.status === 204) return null;
@@ -63,7 +64,7 @@ export async function privateVerifiedCopy(
     await rm(staged, { force: true });
     throw new Error(reason);
   };
-  if ((await stat(staged)).size > MAX_BYTES) await reject(t.tooLarge);
+  if ((await stat(staged)).size > MINISIGN_MAX_BYTES) await reject(t.tooLarge);
   const dir = await mkdtemp(join(tempDir, `${appName}-${offer.version}-updater-`));
   const copy = join(dir, `${appName}-${offer.version}${EXTENSIONS[kind]}`);
   // One read: the bytes written to the private copy are the bytes hashed, and only that copy is installed.

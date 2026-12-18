@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from extensions.paths import SKILLS_DIR
+from features.marketplace.constants import MARKETPLACE_CATEGORIES
 
 MARKET = SKILLS_DIR / "marketplace"
 SKILLS = ["resume-screening", "doc-trace-check", "meeting-action-tracker", "invoice-reimbursement"]
@@ -31,11 +32,11 @@ def _run(script: Path, *args: str, cwd: Path, ok_codes=(0,)) -> dict:
 @pytest.mark.parametrize("slug", SKILLS)
 def test_skill_ships_manifest_and_frontmatter(slug):
     from core.capabilities.skills.registry import split_frontmatter
-    from features.marketplace import skill_metadata, skills_state
+    from features.marketplace import skill_metadata
 
     manifest = skill_metadata.read_manifest(slug)
     assert manifest and manifest["entry_name"] == slug
-    assert manifest["category"] in skills_state.MARKETPLACE_CATEGORIES
+    assert manifest["category"] in MARKETPLACE_CATEGORIES
     meta, body = split_frontmatter((MARKET / slug / "SKILL.md").read_text(encoding="utf-8"))
     assert meta["name"] == slug and meta["description"] and "{baseDir}/scripts/" in body
 

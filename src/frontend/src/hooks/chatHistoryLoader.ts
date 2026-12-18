@@ -3,7 +3,6 @@ import { useAuthStore, useChatStore } from '../stores';
 import { markResolvedPlanPreviews, scanPlanSnapshots } from '../utils/planHistory';
 import { mergeHistoryPage } from '../utils/historyMerge';
 // 页大小与内存淘汰共用一个常量：淘汰留下的尾巴正好被首页整页覆盖。
-import { MESSAGE_PAGE_SIZE } from '../utils/chatMemoryEviction';
 import { applyContextStateResponse, captureContextState } from '../utils/contextStateResponse';
 import { shouldRestorePlanModeFromHistory } from '../utils/chatMode';
 import { parseHistoryMessage } from './chatHistoryMessage';
@@ -11,6 +10,7 @@ import { applyCompactionProgress } from './compactionProgressStore';
 import { parseCompactionProgress } from '../utils/compactionProgress';
 import { refreshContextAfterCompaction } from './chatStream/runtime';
 import { API_BASE } from '../utils/apiBase';
+import { MESSAGE_PAGE_SIZE } from '../constants/chat';
 const effectiveApiUrl = API_BASE;
 
 // Chats with a message fetch currently in flight. Separate from
@@ -27,7 +27,6 @@ export const inflightMsgLoads = new Set<string>();
 // the lazy-load effect), then give up until the next manual visit.
 
 export const msgLoadRetryCounts = new Map<string, number>();
-export const MSG_LOAD_MAX_RETRIES = 3;
 
 /**
  * 往上滚到顶时续拉更早的一页历史，拼回消息列表的最前面。

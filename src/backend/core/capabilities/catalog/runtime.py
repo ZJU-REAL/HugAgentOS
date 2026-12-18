@@ -24,6 +24,9 @@ from sqlalchemy.orm import Session
 logger = logging.getLogger(__name__)
 
 
+# Default MCP tool icons, with edition icons merged in; read by the catalog, the admin MCP API
+# (api/routes/v1/admin_mcp_server_schema.py), the desktop catalog and the MCP market.
+# Paths must match assets under src/frontend/public/home/mcp/; update in sync when adding/renaming icons.
 DEFAULT_MCP_ICONS: Dict[str, str] = {
     "retrieve_dataset_content": "/home/mcp/knowledge.svg",
     "internet_search": "/home/mcp/internet.svg",
@@ -80,8 +83,12 @@ def _public_db_skill_items(db: Session, *, include_runtime_details: bool) -> Lis
         from core.capabilities.skills.icons import get_skill_icons
 
         icons = get_skill_icons(db)
+    from sqlalchemy.orm import defer
+
     rows = (
         db.query(AdminSkill)
+        # The catalog lists skills; their attachments are never needed here.
+        .options(defer(AdminSkill.extra_files))
         .filter(AdminSkill.owner_user_id.is_(None))
         .order_by(AdminSkill.skill_id)
         .all()

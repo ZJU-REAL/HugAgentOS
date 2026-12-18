@@ -8,7 +8,7 @@ import { describeContextProbe } from '../../utils/contextUsage';
 import { collectReasoningFields, reasoningFormValues } from '../../utils/reasoningEffort';
 import { ReasoningEffortFields } from '../common/ReasoningEffortFields';
 import { BrandLogo, modelBrand } from '../ui';
-import { MODEL_TYPES } from './modelTypes';
+import { MODEL_TYPE_LABELS } from '../../constants/models';
 
 const COMMON_PROVIDERS = [
   ['deepseek', 'DeepSeek'], ['qwen_compat', t('通义千问')], ['moonshot', 'Kimi'], ['zhipu', t('智谱')],
@@ -106,7 +106,7 @@ export function ModelForm({ model, schemas, onSaved, onCancel }: {
       <Form.Item name="api_key" label={t('API 密钥')}><Input.Password autoComplete="new-password" placeholder={model ? t('留空则保留原密钥') : 'sk-…'} /></Form.Item>
       <Form.Item name="model_name" label={t('模型')} rules={[{ required: true, whitespace: true, message: t('请填写模型名') }]}><Input placeholder={type === 'audio' ? 'Qwen3-ASR-0.6B' : 'deepseek-chat'} /></Form.Item>
       <Form.Item name="display_name" label={t('显示名称')}><Input maxLength={100} placeholder={t('留空则使用模型名')} /></Form.Item>
-      <Form.Item name="provider_type" label={t('用途')}><Select onChange={pickType} options={Object.entries(MODEL_TYPES).map(([value, label]) => ({ value, label }))} /></Form.Item>
+      <Form.Item name="provider_type" label={t('用途')}><Select onChange={pickType} options={Object.entries(MODEL_TYPE_LABELS).map(([value, label]) => ({ value, label }))} /></Form.Item>
       <Form.Item name="base_url" label={t('接口地址')}><Input placeholder="https://api.example.com/v1" /></Form.Item>
       <Form.Item label={t('上下文长度')} extra={probeHint || undefined}>
         <div className="jx-setInline"><Form.Item name="context_length" noStyle><Input type="number" placeholder="131072" /></Form.Item>

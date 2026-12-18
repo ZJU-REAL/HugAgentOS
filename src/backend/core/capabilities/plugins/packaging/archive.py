@@ -12,7 +12,8 @@ from typing import Iterator
 
 from core.infra.exceptions import BadRequestError
 
-from core.capabilities.plugins.packaging import definitions as plugin_definitions
+
+MAX_ZIP_BYTES = 50 * 1024 * 1024  # pre-extraction cap for uploaded/imported plugin zips
 
 
 def _locate_plugin_root(extract_dir: Path) -> Path:
@@ -41,9 +42,9 @@ def _locate_plugin_root(extract_dir: Path) -> Path:
 @contextmanager
 def extract_plugin_zip(raw: bytes) -> Iterator[Path]:
     """Extract the plugin zip to a temp dir and locate the plugin root; yields that root dir and cleans up the temp dir on exit."""
-    if len(raw) > plugin_definitions.MAX_ZIP_BYTES:
+    if len(raw) > MAX_ZIP_BYTES:
         raise BadRequestError(
-            message=f"插件包过大（>{plugin_definitions.MAX_ZIP_BYTES // (1024 * 1024)}MB）"
+            message=f"插件包过大（>{MAX_ZIP_BYTES // (1024 * 1024)}MB）"
         )
     tmp_root = Path(tempfile.mkdtemp(prefix="plugin_import_"))
     try:

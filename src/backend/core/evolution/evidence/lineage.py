@@ -17,17 +17,18 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.evolution.evidence.evidence_contract import CapabilityEvidencePackV2
+from core.evolution.constants import (
+    REL_ASSEMBLED_INTO,
+    REL_COMPILED_FROM,
+    REL_CONSTRAINED_BY,
+    REL_PERSONALIZED_BY,
+    REL_ROLLED_BACK_TO,
+    REL_VALIDATED_BY,
+)
 
 logger = logging.getLogger(__name__)
 
 # ── Promotion link relations ─────────────────────────────────────────────────
-
-REL_COMPILED_FROM = "compiled_from"      # L2 memory → skill
-REL_CONSTRAINED_BY = "constrained_by"    # L3 relation → skill
-REL_VALIDATED_BY = "validated_by"        # episode → skill
-REL_ASSEMBLED_INTO = "assembled_into"    # skill → agent profile
-REL_ROLLED_BACK_TO = "rolled_back_to"    # skill version → prior version
-REL_PERSONALIZED_BY = "personalized_by"  # L1 policy → skill (runtime binding)
 
 LINK_RELATIONS = frozenset(
     {

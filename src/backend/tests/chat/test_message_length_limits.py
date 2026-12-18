@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import pytest
-from core.chat.limits import CONTENT_MAX
 from core.chat.operations.schemas import EditAndResendRequest, SteerChatRunRequest
 from core.chat.schemas import ChatRequest
 from core.chat.service import ChatService
 from core.db.models import ChatMessage, ChatSession
 from pydantic import ValidationError
+from core.chat.constants import MESSAGE_CONTENT_MAX
 
 LIMIT = 100_000
 
 
 def test_limit_matches_the_stored_content_column():
-    assert CONTENT_MAX == LIMIT
+    assert MESSAGE_CONTENT_MAX == LIMIT
 
 
 def test_chat_request_accepts_100000_and_rejects_100001():

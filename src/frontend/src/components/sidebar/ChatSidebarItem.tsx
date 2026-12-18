@@ -11,13 +11,13 @@ import { useAuthStore } from '../../stores/authStore';
 import { useEvaluationStore } from '../../stores/evaluationStore';
 import { useTaskNotificationStore } from '../../stores/taskNotificationStore';
 import type { ChatItem } from '../../types';
-import { CHAT_REFERENCE_MIME } from '../../utils/constants';
 import { conversationTitle } from '../../utils/conversationTitle';
 import { formatDateTime } from '../../utils/date';
 import { EASE, LAYOUT_ANIM_MAX_ITEMS } from '../../utils/motionTokens';
 import type { SidebarProps } from './sidebarTypes';
 import { TaskStatusDot } from './TaskStatusDot';
 import { needsAttention, useRowStatus, type ChatStatus } from './useChatStatus';
+import { CHAT_REFERENCE_MIME } from '../../constants/chat';
 
 const ENTER = { duration: 0.22, ease: EASE.brandOut };
 const EXIT = { duration: 0.18, ease: EASE.exit };

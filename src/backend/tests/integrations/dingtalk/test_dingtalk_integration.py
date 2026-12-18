@@ -202,7 +202,7 @@ def test_settings_dws_arch_flag():
 
 def test_dingtalk_seeded_in_system_configs():
     # Custom App credentials go through system-config dingtalk.* keys (configured visually in the Config admin platform, not in .env)
-    from core.config.store.system_config_constants import SEED_CONFIGS
+    from core.config.constants import SEED_CONFIGS
 
     keys = {row[0] for row in SEED_CONFIGS}
     assert {"dingtalk.client_id", "dingtalk.client_secret", "dingtalk.trusted_domains"} <= keys

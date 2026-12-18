@@ -28,10 +28,16 @@ from typing import Any, Dict, List, Optional
 from core.chat import mode_route_decision as decision
 from core.chat import mode_router
 from core.db.threads import run_db, run_in_session
+from core.llm.constants import CAUSE_MODEL_ERROR
+from core.harness.constants import SOURCE_INTENT_ROUTER
+from core.chat.constants import (
+    CAUSE_ROUTER_ERROR,
+    INTENT_ROUTER_ROLE_KEY,
+    ROUTED_SLUG_KEY,
+    ROUTE_SOURCE_FALLBACK,
+)
 
 logger = logging.getLogger(__name__)
-
-USAGE_SOURCE = "intent_router"
 
 # Evidence attributes the manifest-bound agent rewrites while preparing a
 # request. The probe restores them so the main request publishes its own.
@@ -103,13 +109,13 @@ async def start(turn: Any) -> Optional[RouteTurn]:
         plan = mode_router.RoutePlan(tool_id=f"intent_{uuid.uuid4().hex}", question=question,
                                      strategy="smart_keep")
         plan.decided_slug = plan.fallback_slug
-        plan.decided_source = mode_router.SOURCE_FALLBACK
-        plan.decided_cause = mode_router.CAUSE_ROUTER_ERROR
+        plan.decided_source = ROUTE_SOURCE_FALLBACK
+        plan.decided_cause = CAUSE_ROUTER_ERROR
     route = RouteTurn(tool_id=plan.tool_id, question=question, plan=plan)
     if not plan.needs_model:
         route.result = decision.decided_result(plan)
         route.settled = True
-    context[mode_router.ROUTED_SLUG_KEY] = route.provisional_slug
+    context[ROUTED_SLUG_KEY] = route.provisional_slug
     return route
 
 
@@ -152,7 +158,7 @@ async def _ask_model(turn: Any, plan: mode_router.RoutePlan) -> decision.ModelOu
             messages = _fit_window(messages, tools, model, instruction)
     except Exception:  # noqa: BLE001
         logger.warning("[intent_router] could not build the recognition request", exc_info=True)
-        return decision.ModelOutcome(error=mode_router.CAUSE_MODEL_ERROR,
+        return decision.ModelOutcome(error=CAUSE_MODEL_ERROR,
                                      latency_ms=_elapsed(started))
     return await _call(turn, model, messages, tools, timeout_s=plan.timeout_ms / 1000.0,
                        started=started)
@@ -175,7 +181,7 @@ async def _routing_model(turn: Any):
     provider_id = str(
         getattr(state, "model_provider_id", "") or turn.context.get("model_provider_id") or ""
     )
-    return await one_shot.resolve_side_model(mode_router.ROLE_KEY, provider_id)
+    return await one_shot.resolve_side_model(INTENT_ROUTER_ROLE_KEY, provider_id)
 
 
 async def _request_input(turn: Any, instruction: str):
@@ -263,5 +269,5 @@ async def _call(turn, model, messages, tools, *, timeout_s: float, started: floa
 
     return await one_shot.call_once(
         model, messages, tools, run_id=str(turn.context.get("run_id") or ""),
-        source=USAGE_SOURCE, role=mode_router.ROLE_KEY, timeout_s=timeout_s, started=started,
+        source=SOURCE_INTENT_ROUTER, role=INTENT_ROUTER_ROLE_KEY, timeout_s=timeout_s, started=started,
     )

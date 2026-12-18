@@ -31,11 +31,10 @@ import logging
 import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
+from core.llm.constants import SUBAGENT_QUEUE_KIND
 
 logger = logging.getLogger(__name__)
 
-# Tuple kind delivered to stream()'s event_q — alongside ("ev"|"err"|"done", ...).
-QUEUE_KIND = "subagent"
 
 _NO_CHAT = "_nochat_"
 
@@ -78,7 +77,7 @@ def push(chat_id: Optional[str], payload: Dict[str, Any]) -> None:
     if bus is None:
         return
     try:
-        bus.loop.call_soon_threadsafe(bus.queue.put_nowait, (QUEUE_KIND, payload))
+        bus.loop.call_soon_threadsafe(bus.queue.put_nowait, (SUBAGENT_QUEUE_KIND, payload))
     except RuntimeError:
         # Loop already closed (run wind-down race) — just discard.
         pass

@@ -3,12 +3,13 @@
 from __future__ import annotations
 from core.config.store import config_keys
 from core.config.store import system_config
-from core.config.store import system_config_constants
+from core.config import constants as config_constants
 
 import asyncio
 
 import pytest
 from core.infra.probes import service_probes
+from extensions.mcp_servers.constants import DEEPSEEK_SEARCH_URL, LANGSEARCH_SEARCH_URL
 from core.config.store import system_config
 
 
@@ -54,7 +55,7 @@ def test_langsearch_connectivity_check_validates_api_payload(monkeypatch) -> Non
     assert result["success"] is True
     assert result["error"] is None
     assert _FakeAsyncClient.calls[0] == {
-        "url": service_probes.LANGSEARCH_SEARCH_API_URL,
+        "url": LANGSEARCH_SEARCH_URL,
         "headers": {
             "Authorization": "Bearer test-key",
             "Content-Type": "application/json",
@@ -89,7 +90,7 @@ def test_deepseek_connectivity_check_validates_api_payload(monkeypatch) -> None:
     assert result["success"] is True
     assert result["error"] is None
     assert _FakeAsyncClient.calls[0] == {
-        "url": service_probes.DEEPSEEK_SEARCH_API_URL,
+        "url": DEEPSEEK_SEARCH_URL,
         "headers": {
             "Authorization": "Bearer test-key",
             "Content-Type": "application/json",
@@ -142,7 +143,7 @@ def test_service_group_uses_only_selected_engine_key(monkeypatch) -> None:
 
 
 def test_langsearch_has_an_independent_system_config_key() -> None:
-    seed_keys = {item[0] for item in system_config_constants.SEED_CONFIGS}
+    seed_keys = {item[0] for item in config_constants.SEED_CONFIGS}
 
     assert "internet_search.langsearch_api_key" in seed_keys
     assert (
@@ -155,7 +156,7 @@ def test_langsearch_has_an_independent_system_config_key() -> None:
 
 
 def test_deepseek_has_an_independent_system_config_key() -> None:
-    seed_keys = {item[0] for item in system_config_constants.SEED_CONFIGS}
+    seed_keys = {item[0] for item in config_constants.SEED_CONFIGS}
 
     assert "internet_search.deepseek_api_key" in seed_keys
     assert (

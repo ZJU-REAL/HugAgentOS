@@ -15,6 +15,9 @@ from personal_agent.models import PersonalAgent
 from personal_agent.tasks import task_ops
 from core.db.threads import off_loop
 from personal_agent.tools.responses import response
+from personal_agent.constants import (
+    EVENT_ROLE, HEARTBEAT_KEY_PREFIX, JOURNAL_DIR, MEMORY_DIR, PROACTIVE_DRAFTS, WORKSPACE, WRITER_ONLINE,
+)
 
 def proactive_note(payload, now=None):
     """The last line of a proactive task's goal: which check started it and the period it covers.
@@ -36,15 +39,13 @@ def proactive_note(payload, now=None):
 def register_front_tools(toolkit, request, loader=None):
     from personal_agent.conversation.router import kinds
     from personal_agent.scheduling import proactive_tasks
-    from personal_agent.conversation.router.kinds import EVENT_ROLE, speaker_role
+    from personal_agent.conversation.router.kinds import speaker_role
     from personal_agent.conversation.router.turn import current_turn, owned
-    from personal_agent.workspace.constants import WORKSPACE
     from personal_agent.workspace.files import read_file
     from personal_agent.workspace.files import write_file
     from personal_agent.scheduling.schedules import create, delete, listing
-    from personal_agent.scheduling.heartbeat import KEY_PREFIX as BEAT_PREFIX
     from personal_agent.context import AgentContext
-    from personal_agent.memory import layout, store
+    from personal_agent.memory import store
     ident, uid = request.profile_ref, str(request.current_user_id)
     versions = {}
 
@@ -93,7 +94,7 @@ def register_front_tools(toolkit, request, loader=None):
         if beat and state.count >= 1: raise PermissionError("A proactive check starts at most one task")
         # The key repeats on a retried turn, so the same task is not started twice.
         # A heartbeat's key marks the task as unattended: its result may stay quiet.
-        key = (BEAT_PREFIX + "task:" + state.head) if beat else "turn:" + state.head + ":" + str(state.count)
+        key = (HEARTBEAT_KEY_PREFIX + "task:" + state.head) if beat else "turn:" + state.head + ":" + str(state.count)
         if beat and (goal or "").strip():
             # The worker's system prompt is the same for every task (a shared cache prefix), so the
             # rules of a proactive task follow its goal.
@@ -107,7 +108,7 @@ def register_front_tools(toolkit, request, loader=None):
                 attachments=state.attachments(sources), related=related_task_ids or [], title=title)
             attribute(svc.db, task, sources[1:], context=True)
             # What a proactive check prepared is the agent's own idea: a task that acts on it asks first.
-            if not beat and (proactive_tasks.DRAFTS.rstrip("/") in goal or kinds.answers_summary(svc.db, state.chat_id, state.messages)):
+            if not beat and (PROACTIVE_DRAFTS.rstrip("/") in goal or kinds.answers_summary(svc.db, state.chat_id, state.messages)):
                 proactive_tasks.mark_followup(task)
             result = {"started": True, "task_id": task.id, "title": task.label_text}
         state.count += 1
@@ -201,7 +202,7 @@ def register_front_tools(toolkit, request, loader=None):
         versions[data["path"]] = data["etag"]
         text = data["content"] or ""
         rel = data["path"][len(WORKSPACE) + 1:]
-        if rel.split("/")[0] not in (layout.DIR, layout.JOURNAL_DIR):
+        if rel.split("/")[0] not in (MEMORY_DIR, JOURNAL_DIR):
             return response({"path": data["path"], "content": text[:50000], "truncated": data["truncated"] or len(text) > 50000})
         from personal_agent.memory import usage
         usage.touch(workspace(), [rel])
@@ -228,7 +229,7 @@ def register_front_tools(toolkit, request, loader=None):
         attended()
         if store.is_memory(relative(path)):
             return remember(lambda db, agent, sid: store.edit(db, agent, path, old_string, new_string,
-                                                              writer=layout.ONLINE, source_id=sid))
+                                                              writer=WRITER_ONLINE, source_id=sid))
         agent = workspace()
         current = read_file(agent, path)
         text = current["content"] or ""
@@ -248,7 +249,7 @@ def register_front_tools(toolkit, request, loader=None):
         target = WORKSPACE + "/" + relative(path)
         if store.is_memory(relative(path)):
             return remember(lambda db, agent, sid: store.write(db, agent, path, content, versions.get(target, ""),
-                                                               writer=layout.ONLINE, source_id=sid))
+                                                               writer=WRITER_ONLINE, source_id=sid))
         data = write_file(workspace(), path, content, versions.get(target, ""))
         versions[target] = data["etag"]
         return saved(data)

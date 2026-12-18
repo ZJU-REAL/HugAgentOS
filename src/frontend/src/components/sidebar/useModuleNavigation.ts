@@ -2,8 +2,9 @@ import { useAuthStore } from '../../stores/authStore';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useSidebarLayoutStore } from '../../stores/sidebarLayoutStore';
 import { usePageConfig } from '../../hooks/usePageConfig';
-import { DEFAULT_LAYOUT_NAVIGATION, type LayoutNavigation } from '../../utils/pageConfigDefaults';
+import { type LayoutNavigation } from '../../utils/pageConfigDefaults';
 import { moduleNavigation } from './moduleNavigation';
+import { DEFAULT_LAYOUT_NAVIGATION } from '../../constants/pageConfig';
 
 export function useModuleNavigation() {
   const user = useAuthStore(s => s.authUser);

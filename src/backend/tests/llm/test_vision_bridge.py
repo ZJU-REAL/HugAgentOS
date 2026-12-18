@@ -249,7 +249,7 @@ def test_model_supports_vision_reads_explicit_flag():
 
 
 def test_vision_role_is_registered():
-    from core.models.repository import ROLE_DEFINITIONS
+    from core.models.constants import ROLE_DEFINITIONS
 
     assert ROLE_DEFINITIONS["vision"]["type"] == "chat"
 

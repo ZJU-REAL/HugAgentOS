@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from core.evolution.assessment.similarity import cosine
+from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, FINDING_STALE
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +52,6 @@ STALE_AFTER_DAYS = 90
 # nothing and only risks a wrong merge.
 MIN_STORE_SIZE = 8
 
-FINDING_DUPLICATE = "duplicate"
-FINDING_CONTRADICTION = "contradiction"
-FINDING_STALE = "stale"
 
 # Lexical markers of negation/opposition. Used only to *raise* a pair for review
 # once embeddings already say they are about the same subject — a paraphrase and
@@ -192,7 +190,7 @@ def scan_records(
     leaving the ones that actually cost budget.
     """
     from core.memory.ref_shadow import build_ref_id
-    from core.memory.retrieval_types import LAYER_FACT
+    from core.memory.constants import LAYER_FACT
 
     findings: List[ScanFinding] = []
     items = list(records)

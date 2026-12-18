@@ -6,14 +6,9 @@ import type { Duplex } from 'node:stream';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-export const OP_CONTINUATION = 0x0;
-export const OP_TEXT = 0x1;
-export const OP_BINARY = 0x2;
-export const OP_CLOSE = 0x8;
-export const OP_PING = 0x9;
-export const OP_PONG = 0xa;
+const OP_CONTINUATION = 0x0;
 
-export const MAX_FRAME_SIZE = 16 * 1024 * 1024;
+const MAX_FRAME_SIZE = 16 * 1024 * 1024;
 /** 2 bytes, 8 of extended length, 4 of mask key. */
 const MAX_HEADER_SIZE = 14;
 const EMPTY = Buffer.alloc(0);

@@ -2,6 +2,7 @@
 from features.desktop.capabilities import skill_account
 from typing import Any, Dict
 from features.desktop.capabilities import registry
+from features.desktop.constants import MCP_JSON_PROFILE
 
 
 def _authorized_profile(user_id):
@@ -64,7 +65,7 @@ def connectors_view(user_id: str) -> Dict[str, Any]:
             if c.source == "cloud"
             else (
                 _mcp_json_local_declarations().get(entry["server_id"], {}).get("transport")
-                if c.profile == connectors.MCP_JSON_PROFILE
+                if c.profile == MCP_JSON_PROFILE
                 else all_cfgs.get(entry["server_id"], {}).get("transport")
             )
         )
@@ -82,7 +83,7 @@ def connectors_view(user_id: str) -> Dict[str, Any]:
 
         config = (
             _mcp_json_local_declarations().get(entry["server_id"], {})
-            if c.profile == connectors.MCP_JSON_PROFILE
+            if c.profile == MCP_JSON_PROFILE
             else all_cfgs.get(entry["server_id"], {})
         )
         apply_to_item(entry, connector_readiness(c, config))

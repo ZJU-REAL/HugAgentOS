@@ -34,7 +34,7 @@ def db():
     engine.dispose()
 
 
-def test_postgres_search_visible_text_and_literals(db):
+def test_postgres_search_message_text_and_literals(db):
     db.add(ChatSession(chat_id="c", user_id="u", title="ordinary"))
     db.add(ChatSession(chat_id="private", user_id="other", title="needle"))
     db.flush()
@@ -45,17 +45,13 @@ def test_postgres_search_visible_text_and_literals(db):
                 chat_id="c",
                 chat_seq=i + 1,
                 role="assistant",
-                content=(
-                    "needle</think>hidden"
-                    if i < 21
-                    else "  visible<think>secret</think> needle 100%_real  "
-                ),
+                content="nothing here" if i < 21 else "  visible needle 100%_real  ",
             )
         )
     db.flush()
     rows, total = ChatSessionRepository(db).search("u", "needle", scope="all")
     assert total == 1 and rows[0]["session"].chat_id == "c"
-    assert "secret" not in rows[0]["matched_snippet"]
+    assert "needle" in rows[0]["matched_snippet"]
     assert ChatSessionRepository(db).search("u", "100%_real", scope="all")[1] == 1
     assert ChatSessionRepository(db).search("u", "100%Xreal", scope="all")[1] == 0
 

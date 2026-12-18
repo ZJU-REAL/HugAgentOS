@@ -30,7 +30,7 @@ router = APIRouter(prefix="/v1/catalog/kb", tags=["Knowledge Base Wiki"])
 # 单页最多返回的 Wiki 页数，避免前端一次拉爆几千页的库
 MAX_PAGE_SIZE = 200
 # 图谱单次最多返回节点数——前端渲染性能的闸，与实现层共用 core 侧的定义
-from features.knowledge.wiki.config import MAX_GRAPH_NODES as MAX_GRAPH_LIMIT
+from features.knowledge.constants import MAX_GRAPH_NODES
 
 
 def _assert_readable(db: Session, user_id: str, kb_id: str) -> None:
@@ -217,7 +217,7 @@ async def wiki_graph(
     mode: str = Query("overview", description="overview（全局概览）/ ego（以 center 展开）"),
     center: str = Query("", description="mode=ego 时的中心节点 slug"),
     depth: int = Query(1, ge=1, le=3),
-    limit: int = Query(60, ge=1, le=MAX_GRAPH_LIMIT),
+    limit: int = Query(60, ge=1, le=MAX_GRAPH_NODES),
     types: str = Query("", description="逗号分隔的页面类型过滤"),
     wiki=Depends(resolve_wiki),
 ):

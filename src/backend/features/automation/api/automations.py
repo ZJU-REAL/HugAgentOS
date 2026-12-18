@@ -11,7 +11,8 @@ from core.auth.backend import get_current_user, UserContext
 from core.db.engine import get_db
 from core.infra.exceptions import AccessDeniedError, AppException, BadRequestError
 from core.infra.responses import success_response, created_response
-from features.automation.service import AutomationService, SUMMARY_LIMIT_LIST
+from features.automation.service import AutomationService
+from features.automation.constants import SUMMARY_LIMIT_LIST
 
 
 def _not_found(message: str) -> AppException:

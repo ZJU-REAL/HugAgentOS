@@ -21,12 +21,10 @@ def test_extension_roots_are_independent_of_working_directory(tmp_path, monkeypa
     for directory in (SKILLS_DIR, AGENTS_DIR, PLUGINS_DIR, MCP_SERVERS_DIR):
         assert directory.is_dir()
     from core.capabilities.skills.config import get_default_skill_sources
-    from core.capabilities.plugins.packaging.definitions import PLUGIN_BUNDLES_DIR
-    from features.marketplace.agents_state import AGENT_MARKET_DIR
-    from features.marketplace.skills_state import MARKETPLACE_DIR
+    from features.marketplace.constants import AGENT_MARKET_DIR
+    from features.marketplace.constants import MARKETPLACE_DIR
 
     assert get_default_skill_sources()[0].root_dir == SKILLS_DIR / "default"
-    assert PLUGIN_BUNDLES_DIR == PLUGINS_DIR
     assert AGENT_MARKET_DIR == AGENTS_DIR / "marketplace"
     assert MARKETPLACE_DIR == SKILLS_DIR / "marketplace"
 

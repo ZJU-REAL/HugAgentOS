@@ -7,7 +7,7 @@ from pathlib import Path
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
-from core.capabilities.identity_rules import LOCAL_PROFILE
+from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.paths import require_root, revision_for_hash
 from features.desktop.capabilities.plugins import component_install_ids
 from core.capabilities.reference import local_ref
@@ -69,12 +69,12 @@ def _prepare(user_id, root, key=None, *, skill_ids=None, server_ids=None):
     manifest = json.loads(detect_manifest(root)[1].read_text(encoding="utf-8"))
     executor = manifest.get("extensions", {}).get("org.hugagent", {}).get("local_execution")
     if executor:
-        from core.capabilities.plugins.management.contract import MANAGERS, VERSION
+        from core.capabilities.constants import EXECUTOR_CONTRACT_VERSION, EXECUTOR_MANAGERS
 
         if (
             executor.get("id") != np.slug
-            or np.slug not in MANAGERS
-            or executor.get("version") != VERSION
+            or np.slug not in EXECUTOR_MANAGERS
+            or executor.get("version") != EXECUTOR_CONTRACT_VERSION
         ):
             raise ValueError("unsupported plugin executor; upgrade required")
     key = key or compute_install_id(np.slug, user_id)

@@ -1,27 +1,6 @@
 """Public confirmation protocol: state, gates and shared decisions."""
 
-from core.sandbox.permissions.vocabulary import (
-    OP_DELETE,
-    OP_EDIT,
-    OP_LOCAL_EXEC,
-    OP_LOCAL_READ,
-    OP_LOCAL_WRITE,
-    OP_WRITE,
-    STATUS_BLOCKED,
-)
 from .state import (
-    DECISION_ALLOW,
-    DECISION_ALLOW_SESSION,
-    DECISION_CHOICE,
-    DECISION_DENY,
-    DECISION_SKIP,
-    KIND_AUTOMATION,
-    KIND_DESIGN_PICK,
-    KIND_LOCAL_CMD,
-    KIND_LOCAL_PATH_PREFIX,
-    KIND_MYSPACE,
-    KIND_TOOL_PERMISSION,
-    KIND_TOOL_PREFIX,
     allow_session,
     get_all_pending,
     get_pending,
@@ -34,25 +13,6 @@ from .gate import gate, pick
 from .shared import get_all_pending_shared, list_pending_chat_ids_shared, set_decision_shared
 
 __all__ = [
-    "DECISION_ALLOW",
-    "DECISION_ALLOW_SESSION",
-    "DECISION_CHOICE",
-    "DECISION_DENY",
-    "DECISION_SKIP",
-    "KIND_AUTOMATION",
-    "KIND_DESIGN_PICK",
-    "KIND_LOCAL_CMD",
-    "KIND_LOCAL_PATH_PREFIX",
-    "KIND_MYSPACE",
-    "KIND_TOOL_PERMISSION",
-    "KIND_TOOL_PREFIX",
-    "OP_DELETE",
-    "OP_EDIT",
-    "OP_LOCAL_EXEC",
-    "OP_LOCAL_READ",
-    "OP_LOCAL_WRITE",
-    "OP_WRITE",
-    "STATUS_BLOCKED",
     "allow_session",
     "get_all_pending",
     "get_pending",

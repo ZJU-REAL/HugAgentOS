@@ -193,13 +193,20 @@ def inject_runtime_headers(
         if is_http:
             headers = dict(c.get("headers") or {})
             headers.update(ctx_headers)
-            from core.llm.mcp.invocation import PLUGIN_HEADER, for_url
+            from core.llm.mcp.invocation import for_url
+            from core.llm.constants import MCP_PLUGIN_HEADER
             plugin_id = ""
             if c.get("origin") == "local_plugin" and c.get("source_plugin"):
                 plugin_id = c.get("plugin_install_id") or "plugin:local:" + c["source_plugin"]
-                headers[PLUGIN_HEADER] = plugin_id
-            headers.update(for_url(c.get("url"), current_user_id, chat_id, plugin_id))
+                headers[MCP_PLUGIN_HEADER] = plugin_id
+            proof = for_url(c.get("url"), current_user_id, chat_id, plugin_id)
+            headers.update(proof)
             c["headers"] = headers
+            # Per-run context, not server configuration: discovery failure memory
+            # (core.llm.mcp.discovery) must not split one server by user or chat.
+            c["runtime_header_names"] = sorted(
+                {*ctx_headers, *proof, *([MCP_PLUGIN_HEADER] if plugin_id else [])}
+            )
         else:
             env_cfg = dict(c.get("env") or {})
             env_cfg.update(ctx_env)

@@ -10,7 +10,7 @@ import logging
 logger = logging.getLogger(__name__)
 from features.marketplace import agent_catalog
 from features.marketplace import agent_metadata
-from features.marketplace import agents_state
+from features.marketplace.constants import MAX_DESC
 
 def installed_slugs(db: Session, owner_user_id: Optional[str], slugs: List[str]) -> set:
     """The subset of these marketplace slugs already installed (cloned) in the given scope (user / global admin)."""
@@ -211,7 +211,7 @@ def install_marketplace_agent(
     data: Dict[str, Any] = {
         "name": entry["name"],
         "avatar": entry.get("avatar") or None,
-        "description": (entry.get("summary") or entry.get("description") or "")[:agents_state.MAX_DESC],
+        "description": (entry.get("summary") or entry.get("description") or "")[:MAX_DESC],
         "system_prompt": entry.get("system_prompt") or "",
         "welcome_message": entry.get("welcome_message") or "",
         "suggested_questions": list(entry.get("suggested_questions") or []),

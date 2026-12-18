@@ -11,7 +11,8 @@ import uuid
 from PIL import Image
 from sqlalchemy import select
 
-from personal_agent.delivery.delivery import MAX_BYTES, active_task
+from personal_agent.delivery.delivery import active_task
+from personal_agent.constants import FILE_MAX_BYTES
 
 TTL = 600
 KEEP = 4
@@ -45,14 +46,13 @@ def validate_scope(ident, uid, state):
         device_scope(db, uid, state["resource_target"], state.get("resource_epoch"))
 
 MEDIA_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg"}
-EXTENSIONS = {"image/png": (".png",), "image/jpeg": (".jpg", ".jpeg")}
 
 def decode_image(data):
     """The screenshot's bytes and media type. Pixels drivers send PNG, the elements driver JPEG."""
-    if not isinstance(data, str) or len(data) > (MAX_BYTES + 2) // 3 * 4:
+    if not isinstance(data, str) or len(data) > (FILE_MAX_BYTES + 2) // 3 * 4:
         raise ValueError("Screenshot exceeds 20 MiB")
     content = base64.b64decode(data, validate=True)
-    if len(content) > MAX_BYTES: raise ValueError("Screenshot exceeds 20 MiB")
+    if len(content) > FILE_MAX_BYTES: raise ValueError("Screenshot exceeds 20 MiB")
     with Image.open(io.BytesIO(content)) as image:
         if image.format not in MEDIA_TYPES or image.width * image.height > 32_000_000:
             raise ValueError("Screenshot must be a bounded PNG or JPEG image")

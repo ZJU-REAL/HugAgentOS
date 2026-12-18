@@ -15,6 +15,7 @@ from personal_agent.conversation.message_routing import admit, pending
 from personal_agent.conversation.associations import instructions
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.db_support import memory_engine, share_factory
+from personal_agent.constants import SCHEDULE_KEY_PREFIX, TURN_FAILED_REPLY
 
 
 @pytest.fixture
@@ -301,15 +302,13 @@ async def test_a_failed_turn_tells_the_user(sessions):
     async def broken(plan, binding): raise RuntimeError("model offline")
     await turn(entry["message_id"], broken)
     with sessions() as db:
-        from personal_agent.conversation.router.kinds import FAILED
         assert db.get(PersonalMessageInbox, entry["message_id"]).status == "failed"
-        assert reply_of(db, entry["message_id"]).content == FAILED
+        assert reply_of(db, entry["message_id"]).content == TURN_FAILED_REPLY
 
 
 @pytest.mark.asyncio
 async def test_turns_of_one_owner_run_in_order_and_give_up_after_repeated_interruptions(sessions):
     from personal_agent.conversation.router import turn as router_turn
-    from personal_agent.conversation.router.kinds import FAILED
     with sessions() as db: one = admit(AgentContext(db, "owner"), "第一条", "one")
     first, claimed = claim("a")
     assert claimed == [one["message_id"]]
@@ -329,7 +328,7 @@ async def test_turns_of_one_owner_run_in_order_and_give_up_after_repeated_interr
     with sessions() as db:
         assert db.get(PersonalMessageInbox, two["message_id"]).status == "failed"
         assert db.get(PersonalFrontTurn, second).status == "failed"
-        assert reply_of(db, two["message_id"]).content == FAILED
+        assert reply_of(db, two["message_id"]).content == TURN_FAILED_REPLY
 
 
 def test_turn_context_has_rules_tasks_and_the_conversation(sessions, monkeypatch):
@@ -386,7 +385,6 @@ async def test_long_or_unreported_results_reach_the_user_unchanged(sessions):
 
 @pytest.mark.asyncio
 async def test_only_a_scheduled_result_may_stay_quiet(sessions):
-    from personal_agent.scheduling.schedules import SCHEDULE_KEY_PREFIX
     with sessions() as db:
         svc = AgentContext(db, "owner")
         asked = svc.tasks.submit("查快递", "asked")["id"]; watch = svc.tasks.submit("检查价格是否低于 100", SCHEDULE_KEY_PREFIX + "s:1")["id"]

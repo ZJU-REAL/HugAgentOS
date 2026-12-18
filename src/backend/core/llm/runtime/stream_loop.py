@@ -1,6 +1,5 @@
 """Drive one agent reply and yield its SSE events."""
 from __future__ import annotations
-from core.llm.runtime import streaming_constants
 from core.harness import log_writer
 import asyncio
 import time
@@ -8,11 +7,13 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from agentscope.message import Msg
 from core.infra.logging import LogContext
 from core.llm.context.rendering import next_request_sequence, render_context_item, render_session_input
-from core.llm.context.ir_constants import KIND_USER_INPUT, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 from core.llm.context.items import ContextItem
 from core.llm.runtime.message_compat import session_to_msgs
 from core.db.threads import run_db
 import logging
+from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER, SESSION_CONTEXT_META_KEY, SUBAGENT_QUEUE_KIND
+from core.llm import constants as llm_constants
+from core.sandbox.constants import KIND_DESIGN_PICK
 logger = logging.getLogger(__name__)
 
 def effective_session_messages(
@@ -160,7 +161,7 @@ async def stream(
         for signal in _drain_confirm_signals():
             event_type = (
                 "design_pick"
-                if (signal or {}).get("kind") == _mc.KIND_DESIGN_PICK
+                if (signal or {}).get("kind") == KIND_DESIGN_PICK
                 else "file_confirm"
             )
             events.append((event_type, signal))
@@ -210,7 +211,7 @@ async def stream(
 
     _stream_start = time.monotonic()
     _first_event_logged = False
-    _poll_interval = streaming_constants.QUEUE_POLL_INTERVAL_S
+    _poll_interval = llm_constants.QUEUE_POLL_INTERVAL_S
     # Last model_progress emission — throttles the liveness signal emitted
     # when upstream events map to nothing. Only the swallowed-event branch
     # reads/updates the clock, keeping the mapped hot path free of it.
@@ -249,7 +250,7 @@ async def stream(
                     # for the model client's own timeout/retry outcome
                     # instead of misjudging the run as hung.
                     _now = time.monotonic()
-                    if _now - _last_progress_ts >= streaming_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
+                    if _now - _last_progress_ts >= llm_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
                         _last_progress_ts = _now
                         yield ("model_progress", None)
                         continue
@@ -268,7 +269,7 @@ async def stream(
                 if kind == "err":
                     yield ("error", payload)
                 break
-            if kind == _subagent_stream.QUEUE_KIND:
+            if kind == SUBAGENT_QUEUE_KIND:
                 # Subagent bypass events — passed straight through, never into _map_event.
                 if not _first_event_logged:
                     _first_event_logged = True
@@ -286,10 +287,6 @@ async def stream(
                 agent.state.steer_delivery = None
                 for out in deltas.feed(("steer_applied", dict(steer_delivery))):
                     yield out
-            reasoning_protocol = self._take_reasoning_protocol()
-            if reasoning_protocol is not None:
-                for out in deltas.feed(("reasoning_protocol", reasoning_protocol)):
-                    yield out
             _mapped_any = False
             async for out in self._map_event(payload, result_step=result_step):
                 if not _first_event_logged:
@@ -305,7 +302,7 @@ async def stream(
                 # signal so the inactivity watchdog doesn't misjudge a
                 # healthy run as hung.
                 _now = time.monotonic()
-                if _now - _last_progress_ts >= streaming_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
+                if _now - _last_progress_ts >= llm_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
                     _last_progress_ts = _now
                     yield ("model_progress", None)
     except Exception as e:  # noqa: BLE001

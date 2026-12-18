@@ -18,19 +18,18 @@ from core.config.store.runtime_env import get_runtime_value
 from .merge import merge_sources
 from .models import SearchRequest
 from .providers import (
-    KEY_NAMES,
     ProviderConfig,
     QueryTooLong,
     build_request,
     normalize_response,
     parse_priority_sites,
 )
+from extensions.mcp_servers.constants import KEY_NAMES, MAX_INFLIGHT
 
 logger = logging.getLogger(__name__)
 BATCH_TIMEOUT = 45.0
 REQUEST_TIMEOUT = 20.0
 MAX_RETRIES = 2
-MAX_INFLIGHT = 8
 MAX_PENDING = 32
 MAX_RESPONSE_BYTES = 2_000_000
 

@@ -4,7 +4,8 @@ import { RefreshCw } from 'lucide-react';
 import { apiRequest } from '../../api';
 import { t } from '../../i18n';
 import { IconButton } from '../ui';
-import { REASONING_KEYS, type ReasoningKey, type ReasoningProbeResult, reasoningFormValues, effortLabels } from '../../utils/reasoningEffort';
+import { type ReasoningKey, type ReasoningProbeResult, reasoningFormValues } from '../../utils/reasoningEffort';
+import { effortLabels, REASONING_KEYS } from '../../constants/models';
 
 const LEVEL_NAMES: Record<ReasoningKey, string> = { low: t('低'), medium: t('中'), high: t('高'), xhigh: t('超高'), max: t('最高') };
 

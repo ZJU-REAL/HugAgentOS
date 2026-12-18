@@ -1,12 +1,12 @@
 """Turn explicitly invoked skills into the load-instruction message for a turn."""
 
 from __future__ import annotations
-from core.llm.context import ir_constants
 from core.llm.context import items
 
 import logging
 import typing as _typing
 from typing import Any, Dict, List, Optional
+from core.llm.constants import KIND_REMINDER, POLICY_HEAD_TAIL, SESSION_CONTEXT_META_KEY
 
 
 logger = logging.getLogger(__name__)
@@ -208,16 +208,16 @@ def _build_skill_injection(
     item = items.make_text_context_item(
         content,
         item_id="harness:explicit_invocation",
-        kind=ir_constants.KIND_REMINDER,
+        kind=KIND_REMINDER,
         origin="harness:explicit_invocation",
         trust="system",
         created_seq=0,
         priority=900,
         token_budget=8_000,
-        truncation_policy=ir_constants.POLICY_HEAD_TAIL,
+        truncation_policy=POLICY_HEAD_TAIL,
     )
     return {
         "role": "user",
         "content": content,
-        ir_constants.SESSION_CONTEXT_META_KEY: items.session_context_metadata(item),
+        SESSION_CONTEXT_META_KEY: items.session_context_metadata(item),
     }

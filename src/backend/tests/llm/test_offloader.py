@@ -52,8 +52,7 @@ def runner_workspace(request, tmp_path, monkeypatch):
             sandbox=replace(settings.sandbox, provider="script_runner"),
         ),
     )
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(root))
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(root))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(root))
     return root
 
 
@@ -249,7 +248,7 @@ async def test_cloud_paths_use_provider_workspace(monkeypatch, provider_kind):
             sandbox=replace(settings.sandbox, provider=provider_kind),
         ),
     )
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", "/workspace")
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
     writes = []
 
     class Files:
@@ -277,7 +276,7 @@ async def test_windows_offload_path_is_in_session_workspace(monkeypatch, root):
     from core.sandbox.workspace.paths import session_root
 
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", root)
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", root)
     paths = []
 
     class Files:

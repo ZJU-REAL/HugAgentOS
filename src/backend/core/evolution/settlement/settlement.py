@@ -26,29 +26,17 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from core.evolution.constants import SETTLE_EMPTY, SETTLE_PENDING, SETTLE_SETTLED
 
 logger = logging.getLogger(__name__)
-
-# ── The one mechanism a turn can report ──────────────────────────────────────
-
-MECH_MEMORY = "memory"
 
 # ── Status vocabulary (single source of truth; the client only maps to text) ──
 
 ST_WRITTEN = "written"
 ST_FAILED = "failed"
 
-_ALLOWED_STATUSES = {MECH_MEMORY: {ST_WRITTEN, ST_FAILED}}
-
-# Settlement lifecycle
-SETTLE_PENDING = "pending"
-SETTLE_SETTLED = "settled"
-SETTLE_FAILED = "failed"
-SETTLE_EMPTY = "empty"
-
-# Layers a written memory can belong to.
-LAYER_PROFILE = "L1"
-LAYER_PROCEDURE = "L2"
+# Settlement lifecycle (``SETTLE_*``) lives in ``core.evolution.constants``; the
+# L1/L2 layer names of a written memory are ``core.memory.extractors.writers``.
 
 
 @dataclass

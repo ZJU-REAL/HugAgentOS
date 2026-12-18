@@ -67,7 +67,6 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql://hugagent_user:${DB_PASSWORD:-hugagent_dev_password}@postgres:5432/hugagent
       WORKER_THREADS: ${WORKER_THREADS:-40}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
@@ -265,7 +264,6 @@ services:
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      LOG_FORMAT: ${LOG_FORMAT:-json}
       DATABASE_URL: postgresql://hugagent_user:${DB_PASSWORD:-hugagent_dev_password}@postgres:5432/hugagent
       WORKER_THREADS: ${WORKER_THREADS:-40}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}

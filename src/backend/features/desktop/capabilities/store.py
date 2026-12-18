@@ -17,11 +17,10 @@ from typing import Dict, Iterator, List, Optional
 
 from core.capabilities import archive as archive
 from core.harness.capability_errors import IntegrityFailed
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
+from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, SKILL_MD_NAME
 from features.desktop.capabilities.paths import component_dir, assert_managed_path, kind_root, profile_dir, staging_root
 
-_ENTRY_FILE = {KIND_SKILL: "SKILL.md", KIND_PLUGIN: "plugin.json", KIND_AGENT: "agent.json"}
-_INVENTORY = ".inventory.json"
+_ENTRY_FILE = {KIND_SKILL: SKILL_MD_NAME, KIND_PLUGIN: "plugin.json", KIND_AGENT: "agent.json"}
 
 
 @dataclass(frozen=True)
@@ -45,7 +44,7 @@ def _validate_entry(kind: str, path: Path) -> None:
 def _publish(kind: str, profile: str, key: str, revision: str, staging: Path) -> StoredComponent:
     _validate_entry(kind, staging)
     inventory = [rel for rel, _ in archive.iter_files(staging)]
-    (staging / _INVENTORY).write_text(
+    (staging / INVENTORY_NAME).write_text(
         json.dumps({"files": inventory}, ensure_ascii=False, indent=2), encoding="utf-8"
     )
     final = component_dir(kind, profile, key, revision)
@@ -134,6 +133,6 @@ def remove_key(kind: str, profile: str, key: str) -> int:
 
 def inventory(component: StoredComponent) -> List[str]:
     try:
-        return list(json.loads((component.path / _INVENTORY).read_text(encoding="utf-8"))["files"])
+        return list(json.loads((component.path / INVENTORY_NAME).read_text(encoding="utf-8"))["files"])
     except (OSError, ValueError, KeyError):
-        return [rel for rel, _ in archive.iter_files(component.path) if rel != _INVENTORY]
+        return [rel for rel, _ in archive.iter_files(component.path) if rel != INVENTORY_NAME]

@@ -19,6 +19,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from core.evolution.constants import EV_MEMORY_RETRIEVED, EV_SKILL_SELECTED
+
 logger = logging.getLogger(__name__)
 
 CYCLE_DAYS = 7
@@ -63,12 +65,12 @@ def compute_cycle(db, *, index: int, now: Optional[datetime] = None) -> Optional
     memory_hits = 0
     for event in events:
         payload = event.payload or {}
-        if event.event_type == "skill.selected":
+        if event.event_type == EV_SKILL_SELECTED:
             selected = payload.get("selected") or []
             rejected = payload.get("rejected") or []
             skill_selected += len(selected)
             skill_considered += len(selected) + len(rejected)
-        elif event.event_type == "memory.retrieved":
+        elif event.event_type == EV_MEMORY_RETRIEVED:
             memory_hits += int(payload.get("injected") or 0)
 
     graded = [e for e in episodes if e.quality_score is not None]

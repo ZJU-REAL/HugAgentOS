@@ -9,8 +9,7 @@ from sqlalchemy.orm import Session
 
 from core.auth.edition import resolve_project_permission
 from core.projects.instructions import ProjectInstructionsService
-
-INIT_COMMANDS = frozenset({"/init", "/初始化指令"})
+from core.chat.constants import INIT_COMMANDS
 
 
 def resolve_project_init(db: Session, request, user_id: str) -> str | None:

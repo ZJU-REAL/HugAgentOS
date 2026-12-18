@@ -6,8 +6,7 @@ identity and query durable effect receipts without a capped result scan.
 from __future__ import annotations
 
 from sqlalchemy.engine import make_url
-
-COLLECTION = "hugagent_memories"
+from core.memory.constants import MEMORY_COLLECTION_NAME
 
 
 def vector_config(database_url: str, dimensions: int) -> dict:
@@ -19,7 +18,7 @@ def vector_config(database_url: str, dimensions: int) -> dict:
     # psycopg expects a libpq URI, not SQLAlchemy's driver suffix.
     uri = url.set(drivername="postgresql").update_query_dict({"connect_timeout": "10"}).render_as_string(hide_password=False)
     return {"provider": "pgvector", "config": {
-        "connection_string": uri, "collection_name": COLLECTION,
+        "connection_string": uri, "collection_name": MEMORY_COLLECTION_NAME,
         "embedding_model_dims": dimensions, "minconn": 1, "maxconn": 10,
         # Exact cosine search supports model widths beyond ANN index limits.
         "hnsw": False, "diskann": False,
@@ -33,7 +32,7 @@ def is_pgvector(memory) -> bool:
 
 def prepare_collection(store) -> None:
     """Create only a table; never install extensions or replace existing vectors."""
-    if store.collection_name != COLLECTION:
+    if store.collection_name != MEMORY_COLLECTION_NAME:
         raise ValueError("Unexpected memory collection")
     dimensions = int(store.embedding_model_dims)
     if not 1 <= dimensions <= 16000:

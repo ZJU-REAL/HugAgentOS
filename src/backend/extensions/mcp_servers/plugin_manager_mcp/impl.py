@@ -7,6 +7,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from extensions.mcp_servers._manager_common import invalidate_user_cache, no_user, require_cap
+from core.capabilities.constants import KIND_PLUGIN
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +88,7 @@ def get_plugin_info(*, user_id: str, slug: str) -> Dict[str, Any]:
         # 可见范围守卫：对该用户不可见的 scoped 条目按不存在处理（与用户端详情接口一致）。
         from features.marketplace import edition as ml
 
-        if not ml.is_item_visible(db, ml.KIND_PLUGIN, slug, user_id):
+        if not ml.is_item_visible(db, KIND_PLUGIN, slug, user_id):
             return {"ok": False, "message": f"❌ 插件市场里找不到「{slug}」。"}
         detail = None
         try:
@@ -154,7 +155,7 @@ def install_plugin(
         # 可见范围守卫：与用户端安装接口一致；不要包 try——守卫出错就该报错，不能对不可见条目失败开放。
         from features.marketplace import edition as ml
 
-        if not ml.is_item_visible(db, ml.KIND_PLUGIN, slug, user_id):
+        if not ml.is_item_visible(db, KIND_PLUGIN, slug, user_id):
             return {"ok": False, "message": f"❌ 插件市场里找不到「{slug}」。"}
         try:
             res = plugin_service.install_plugin(

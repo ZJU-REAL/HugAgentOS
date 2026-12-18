@@ -70,7 +70,7 @@ class PreparedCapabilityOperations:
     def validate_tool_call(self, server_id):
         from features.desktop.capabilities import runtime
         from core.harness.capability_errors import CapabilityError
-        from core.capabilities.identity_rules import LOCAL_PROFILE
+        from core.capabilities.constants import LOCAL_PROFILE
         try:
             runtime.validate(self)
             latest = runtime.get(self.run_id, scope_id=self.scope_id) or self

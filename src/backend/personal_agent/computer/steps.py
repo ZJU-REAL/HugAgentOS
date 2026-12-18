@@ -7,7 +7,8 @@ either way. The step rules themselves live in the driver (contract A.2), which t
 the screenshot driver and the macOS accessibility host all check against.
 """
 from personal_agent.device_link import driver
-from personal_agent.device_link.driver import KEYS, NEEDS_ELEMENTS, SKILLS
+from personal_agent.device_link.driver import NEEDS_ELEMENTS
+from personal_agent.constants import DEVICE_KEYS, DEVICE_SKILLS, DEVICE_STEP_FIELDS
 
 PLATFORMS = {"darwin": "macos", "macos": "macos", "windows": "windows", "linux": "linux"}
 POINTED = {"click", "double_click", "right_click", "move"}
@@ -53,7 +54,7 @@ def legacy_action(step):
     if kind == "open_browser": return {"type": "open_browser", "url": step["url"]}
     if kind == "hotkey":
         combo = "+".join(step["keys"]).lower()
-        return {"type": "key", "key": combo} if combo in KEYS else None
+        return {"type": "key", "key": combo} if combo in DEVICE_KEYS else None
     if kind == "scroll":
         direction, amount = step.get("direction"), step.get("amount", 5)
         if direction in {"left", "right"}: return None
@@ -64,7 +65,7 @@ def legacy_action(step):
 
 def step_from_legacy(action):
     """An old approved computer.action as one step of the new batch."""
-    return {key: value for key, value in action.items() if key in driver.STEP_FIELDS}
+    return {key: value for key, value in action.items() if key in DEVICE_STEP_FIELDS}
 
 
 def normalize_read(result):
@@ -82,7 +83,7 @@ def finish_read(result):
     mode = result.get("mode") or "pixels"
     result["mode"] = mode
     result["platform"] = PLATFORMS.get(str(result.get("platform") or "").lower(), result.get("platform"))
-    result.setdefault("skill", SKILLS.get(mode, SKILLS["pixels"]))
+    result.setdefault("skill", DEVICE_SKILLS.get(mode, DEVICE_SKILLS["pixels"]))
     result.setdefault("window", "screen")
     if result.get("image_base64"): result.setdefault("media_type", "image/png")
     return result

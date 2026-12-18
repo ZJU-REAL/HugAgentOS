@@ -13,6 +13,7 @@ from core.db.models import ChatMessage
 from personal_agent.memory import snapshots, state as memory_state
 from personal_agent.memory.dreaming import render, runs
 from personal_agent.workspace import files
+from personal_agent.constants import FILE_MEMORY_KEY
 
 MAX_SOURCES = 40
 SCAN = 100
@@ -37,7 +38,7 @@ def _since(value):
 
 
 def genesis_query(agent, since, cursor):
-    receipt = ChatMessage.extra_data[runs.RECEIPT]
+    receipt = ChatMessage.extra_data[FILE_MEMORY_KEY]
     query = select(ChatMessage).where(receipt["agent_id"].as_string() == agent.id,
                                       receipt["status"].as_string() == "written")
     if since is not None: query = query.where(ChatMessage.created_at >= since)
@@ -50,9 +51,9 @@ def genesis_query(agent, since, cursor):
 
 
 def _skip(row, reason):
-    receipt = dict(row.extra_data[runs.RECEIPT])
+    receipt = dict(row.extra_data[FILE_MEMORY_KEY])
     receipt.update(dreamed=True, dream_skipped=reason)
-    row.extra_data = {**row.extra_data, runs.RECEIPT: receipt}
+    row.extra_data = {**row.extra_data, FILE_MEMORY_KEY: receipt}
 
 
 def prepare(sessions, ident, run_id, owner, limit=MAX_SOURCES):

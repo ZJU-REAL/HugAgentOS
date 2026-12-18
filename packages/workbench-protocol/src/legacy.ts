@@ -1,6 +1,6 @@
 /**
  * Plugin UI contract types — the browser-side mirror of the backend's
- * ``core/services/plugin_ui_contract.py``.
+ * ``src/backend/features/workbench/ui/primitives.py``.
  *
  * Everything a plugin can contribute to the interface is described by these
  * shapes. The host never hard-codes a plugin: it looks a tool up in the
@@ -11,7 +11,8 @@
 import type {I18nText, ApplicationDeclaration} from './types.js';
 export type {I18nText} from './types.js';
 
-/** View kinds the material library provides, grouped as in `views/`. */
+/** View kinds the material library provides, grouped as in `views/`. Mirrors VIEW_KINDS_DOCUMENT /
+ *  VIEW_KINDS_ANALYTIC / VIEW_KINDS_CONTAINER in src/backend/features/workbench/ui/primitives.py; change both. */
 export const DOCUMENT_VIEWS = ['badge', 'kv', 'list', 'table', 'markdown', 'sections', 'metrics'] as const;
 export const ANALYTIC_VIEWS = ['timeseries', 'ranking', 'comparison', 'distribution', 'score', 'timeline'] as const;
 export const CONTAINER_VIEWS = ['tree-graph', 'gallery', 'status-list', 'trace', 'link-card', 'tabs'] as const;

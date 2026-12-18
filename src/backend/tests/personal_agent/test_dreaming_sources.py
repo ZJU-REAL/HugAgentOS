@@ -2,12 +2,13 @@
 import pytest
 
 from personal_agent.context import AgentContext
-from personal_agent.memory import layout, state as memory_state, store
+from personal_agent.memory import state as memory_state, store
 from personal_agent.memory.dreaming import collect, render, runs
 from personal_agent.memory.dreaming.tools import Toolbox
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.dreaming_support import (  # noqa: F401
     NOW, Script, agent, personal_agent_on, call, conversation, fact, index_text, page_text, receipt, run_view, say, sessions, tick, write)
+from personal_agent.constants import WRITER_ANALYZER
 
 STEPS = [
     {"kind": "assistant", "blocks": [{"type": "thinking", "thinking": "私下的推理"},
@@ -93,7 +94,7 @@ def test_tools_stay_inside_memory_and_refuse_bad_writes(agent, sessions):
     ident = agent
     sid = conversation(sessions, "x", "y")
     claimed = runs.claim(sessions, ident, NOW)
-    box = Toolbox(sessions, ident, claimed[0], claimed[1], layout.ANALYZER, source_id=sid, sources={"sources/1.txt": "a\nb"})
+    box = Toolbox(sessions, ident, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid, sources={"sources/1.txt": "a\nb"})
     assert box.call("read", '{"path": "sources/1.txt"}')[0].endswith("\tb")
     assert box.call("write", '{"path": "sources/1.txt", "content": "x"}')[1] is False
     assert box.call("read", '{"path": "USER.md"}')[1] is False
@@ -114,7 +115,7 @@ def test_a_page_flipped_back_and_forth_is_frozen_for_the_step(agent, sessions):
     ident = agent
     sid = conversation(sessions, "x", "y")
     claimed = runs.claim(sessions, ident, NOW)
-    box = Toolbox(sessions, ident, claimed[0], claimed[1], layout.ANALYZER, source_id=sid)
+    box = Toolbox(sessions, ident, claimed[0], claimed[1], WRITER_ANALYZER, source_id=sid)
     base, extra = page_text("person-li", ["## 角色", fact("同事", sid)]), "- 爱喝茶 [src: " + sid + " | as-of: 2026-10-03]\n"
     assert box.call("write", json.dumps({"path": "memory/person-li.md", "content": base}))[1]
     edit = lambda old, new: box.call("edit", json.dumps({"path": "memory/person-li.md", "old_string": old, "new_string": new}))

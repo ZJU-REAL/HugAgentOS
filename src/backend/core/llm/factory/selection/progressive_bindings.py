@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-import core.capabilities.catalog.api as catalog
 from core.harness.registry.run_capabilities import has_run_capabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
@@ -56,12 +55,7 @@ async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
                         await run_db(factory_capabilities.effective_main_available_skills),
                         request.current_user_id,
                     )
-                if not isinstance(request.enabled_mcp_ids, list):
-                    request.enabled_mcp_ids = [
-                        x
-                        for x in catalog.get_enabled_ids("mcp")
-                        if isinstance(x, str) and x.strip()
-                    ]
+                request.enabled_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
                 _progressive = await asyncio.to_thread(
                     _plug.resolve_progressive_plugins,
                     user_id=str(request.current_user_id),
@@ -93,13 +87,10 @@ async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
 
     # A skill's MCP binding is an explicit capability grant, just like a sub-agent binding.
     # Merge only the MCPs declared by enabled skills; unrelated disabled MCPs remain disabled.
-    skill_ids_for_bindings = (
-        request.enabled_skill_ids
-        if request.enabled_skill_ids is not None
-        else await run_db(factory_capabilities.effective_main_available_skills)
-    )
+    skill_ids_for_bindings = await factory_capabilities.skill_ids_or_defaults(request)
+    # Skill metadata is rescanned after any skill change, so read it off the loop.
     skill_bound_mcp_ids = (
-        factory_capabilities._mcp_ids_bound_to_skills(skill_ids_for_bindings)
+        await run_db(factory_capabilities._mcp_ids_bound_to_skills, skill_ids_for_bindings)
         if not request.disable_tools
         else []
     )
@@ -108,11 +99,7 @@ async def progressive_bindings(request: AgentRequest, *, _eval_scope, _log):
         if not agent_profile(request.profile).inherit_default_mcps:
             skill_bound_mcp_ids = [m for m in skill_bound_mcp_ids if m in (request.enabled_mcp_ids or [])]
     if skill_bound_mcp_ids:
-        base_mcp_ids = (
-            request.enabled_mcp_ids
-            if isinstance(request.enabled_mcp_ids, list)
-            else [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
-        )
+        base_mcp_ids = await factory_capabilities.mcp_ids_or_defaults(request)
         request.enabled_mcp_ids = list(dict.fromkeys([*base_mcp_ids, *skill_bound_mcp_ids]))
 
     # Security: strip out KBs the current user has no access to (public-KB

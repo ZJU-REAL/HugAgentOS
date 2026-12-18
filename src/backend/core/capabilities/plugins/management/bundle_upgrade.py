@@ -1,7 +1,7 @@
 """Upgrade installed official manager bundles; retain a rollback snapshot per owner."""
 
 from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
-from core.capabilities.plugins.management.contract import MANAGERS
+from core.capabilities.constants import EXECUTOR_MANAGERS
 from extensions.paths import PLUGINS_DIR
 
 
@@ -12,7 +12,7 @@ def refresh(db):
     from core.capabilities.plugins import management as ps
     root = PLUGINS_DIR / "marketplace"
     count = 0
-    for row in db.query(InstalledPlugin).filter(InstalledPlugin.slug.in_(list(MANAGERS))).all():
+    for row in db.query(InstalledPlugin).filter(InstalledPlugin.slug.in_(list(EXECUTOR_MANAGERS))).all():
         if row.version == "2.0.0" or row.source != "builtin":
             continue
         servers = db.query(AdminMcpServer).filter(AdminMcpServer.source_plugin == row.slug,

@@ -10,7 +10,7 @@ import { useModelCapabilitiesStore } from '../../stores';
 import { Blank, BrandLogo, IconButton, MoreMenu, Page, Row, confirmDanger, modelBrand } from '../ui';
 import { ModelForm } from './ModelForm';
 import { SetRow } from './SetRow';
-import { MODEL_TYPES } from './modelTypes';
+import { MODEL_TYPE_LABELS } from '../../constants/models';
 
 /** 这个角色能用的模型。已指派但现在不合格的也留着，否则看起来像没选。 */
 function roleCandidates(role: ModelRoleAssignment, models: ModelProviderItem[]) {
@@ -104,7 +104,7 @@ export function SystemModelPanel() {
     <div className="jx-modelColumns">
       <section className="jx-modelAdded"><h2>{t('已添加')}</h2>
         {ordered.map(model => <Row key={model.provider_id} muted={!model.is_active} icon={<BrandLogo name={modelBrand(model.model_name, model.provider)} />}
-          title={<span title={model.model_name}>{model.display_name}<small>{MODEL_TYPES[model.provider_type] || model.provider_type}</small></span>}
+          title={<span title={model.model_name}>{model.display_name}<small>{MODEL_TYPE_LABELS[model.provider_type] || model.provider_type}</small></span>}
           end={broken(model) ? <span className="jx-setError">{t('连接失败')}</span> : !model.is_active ? t('已停用') : !model.last_test_status && t('未测试')}
           actions={<><Button size="small" loading={testing === model.provider_id} onClick={() => broken(model) ? setEditing(model) : void test(model)}>
             {broken(model) ? t('修改') : t('测试')}</Button><MoreMenu items={menu(model)} /></>} />)}

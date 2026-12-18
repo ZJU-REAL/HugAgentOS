@@ -128,7 +128,7 @@ User-facing endpoints:
 
 ### Team roles and file permissions (Enterprise Edition)
 
-`edition_ee/auth/roles.py` defines three team roles: `owner` > `admin` > `member`. The team file permission mapping lives in `edition_ee/auth/team_permissions.py`:
+`edition_ee/constants.py` defines three team roles (helpers in `edition_ee/auth/roles.py`): `owner` > `admin` > `member`. The team file permission mapping lives in `edition_ee/auth/team_permissions.py`:
 
 | Team role | File permission | Allowed actions |
 |---|---|---|
@@ -210,7 +210,7 @@ Key authentication events all land in the audit table (`audit_logs`): login succ
 | Mock SSO / local login & registration page | `src/backend/api/routes/v1/mock_sso.py`, `src/backend/core/auth/mock_ticket_store.py` |
 | Password hashing | `src/backend/core/auth/password.py` |
 | Permission interface layer (CE/EE seam) | `src/backend/core/auth/personal_permissions_iface.py` |
-| Team roles / file permissions (EE) | `src/backend/edition_ee/auth/roles.py`, `src/backend/edition_ee/auth/team_permissions.py` |
+| Team roles / file permissions (EE) | `src/backend/edition_ee/constants.py`, `src/backend/edition_ee/auth/roles.py`, `src/backend/edition_ee/auth/team_permissions.py` |
 | Project / chat-share permissions (EE) | `src/backend/edition_ee/auth/project_permissions.py`, `src/backend/edition_ee/auth/chat_share_permissions.py` |
 | Administrative credential dependencies | `src/backend/api/deps.py` |
 | Profile / preferences | `src/backend/api/routes/v1/users.py` |

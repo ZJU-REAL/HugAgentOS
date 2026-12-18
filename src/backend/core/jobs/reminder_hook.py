@@ -2,6 +2,7 @@
 import asyncio
 from typing import Optional
 from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
+from core.llm.constants import KIND_REMINDER
 
 
 class JobLedgerHook:
@@ -66,7 +67,7 @@ class JobLedgerHook:
         )
         return Decision.modify({"context_items": [*invocation.data.get("context_items", ()), {
             "content": f"<system-reminder>\n{reminder}\n</system-reminder>",
-            "kind": "reminder", "origin": "harness:job_ledger", "trust": "system",
+            "kind": KIND_REMINDER, "origin": "harness:job_ledger", "trust": "system",
             "priority": 850, "token_budget": 4000,
         }]})
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import core.runs.runtime as runtime
 from core.db.threads import run_db
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 from core.harness.hooks import HookPaused
 from core.infra.logging import get_logger
 
@@ -32,7 +32,7 @@ async def _pause_for_tool_outcome(turn, exc: BaseException) -> bool:
         },
         terminal=True,
     )
-    await turn.emit({"type": settings.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
+    await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
     return True
 
 
@@ -57,5 +57,5 @@ async def _pause_for_hook(turn, exc: HookPaused) -> bool:
         },
         terminal=True,
     )
-    await turn.emit({"type": settings.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
+    await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
     return True

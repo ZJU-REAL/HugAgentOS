@@ -2,8 +2,9 @@
 from __future__ import annotations
 import hashlib
 from typing import Any, Dict, List
-from core.evolution.evidence.credit import T_MEMORY, T_SKILL, aggregate_finding, confidence_from_evidence
-from core.evolution.ir import RISK_HIGH, RISK_MEDIUM, EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
+from core.evolution.constants import ASSET_MEMORY, ASSET_SKILL, RISK_HIGH, RISK_MEDIUM
+from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 import logging
 from core.evolution.cycle import candidate_records
 
@@ -73,7 +74,7 @@ def memory_candidates(
         # Duplicates, contradictions and stale entries are properties of the
         # store, found by scanning it — not a conflict with any one request.
         decision = aggregate_finding(
-            target=T_MEMORY,
+            target=ASSET_MEMORY,
             explanation="；".join(op.reason for op in user_ops[:3]),
             confidence=confidence_from_evidence(len(user_ops), saturates_at=8),
             evidence_count=len(user_ops),
@@ -146,7 +147,13 @@ def intent_skill_candidates(
     longer produce structurally different skills depending on which engine
     noticed it first.
     """
-    from core.evolution.generators.skill_candidate_engine import STATUS_CREATED, STATUS_DRY_RUN, STATUS_NOT_WRITTEN, STATUS_REJECTED, SkillCandidateSpec, create_skill_candidate
+    from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
+    from core.evolution.constants import (
+        STATUS_CREATED,
+        STATUS_DRY_RUN,
+        STATUS_NOT_WRITTEN,
+        STATUS_REJECTED,
+    )
 
     findings = [
         f
@@ -170,7 +177,7 @@ def intent_skill_candidates(
         # distilling it. Declaring the turns failed to satisfy the failure
         # attributor would contradict the very check that let this through.
         decision = aggregate_finding(
-            target=T_SKILL,
+            target=ASSET_SKILL,
             explanation=str(finding.get("reason") or ""),
             confidence=confidence_from_evidence(len(episode_ids), saturates_at=10),
             evidence_count=len(episode_ids),
@@ -239,7 +246,7 @@ def procedures_for_cluster(
     """
     from core.evolution.generators.memory_scan import procedural_records, to_records
     from core.memory.ref_shadow import build_ref_id
-    from core.memory.retrieval_types import LAYER_FACT
+    from core.memory.constants import LAYER_FACT
 
     wanted = {str(ref) for ref in (cluster.get("memory_refs") or [])}
     if not wanted:

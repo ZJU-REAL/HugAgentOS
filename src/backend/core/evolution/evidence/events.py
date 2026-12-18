@@ -22,22 +22,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Event types ──────────────────────────────────────────────────────────────
-# Kept as plain strings so the value persisted in the database stays readable in
-# a psql session years from now, when the enum has moved on.
-
-EV_RUN_STARTED = "run.started"
-EV_RUN_FINISHED = "run.finished"
-EV_MEMORY_RETRIEVED = "memory.retrieved"
-EV_SKILL_SELECTED = "skill.selected"
-# The model opened a skill's SKILL.md for itself. This is the only evidence that
-# a skill was *used* rather than merely offered: selection puts a name and one
-# line of description in front of the model, and a skill nobody ever opens is
-# indistinguishable — from selection alone — from one that gets opened every
-# time. Retirement and merge decisions read this, never selection.
-EV_SKILL_OPENED = "skill.opened"
-EV_TOOL_CALLED = "tool.called"
-
+# Event types (``EV_*``) live in ``core.evolution.constants``.
 
 ACTOR_SYSTEM = "system"
 

@@ -19,10 +19,8 @@ the models write it.
 import json
 import re
 from dataclasses import dataclass, field
+from personal_agent.constants import MEMORY_LINK, SOURCE_TAG
 
-FIELDS = ("name", "description", "aliases", "type", "status", "updated")
-SOURCE_TAG = re.compile(r"\[src:\s*([^\]|]+?)\s*\|\s*as-of:\s*(\d{4}-\d{2}-\d{2})\s*\]")
-LINK = re.compile(r"\[\[([a-z0-9-]+)\]\]")
 STUB = re.compile(r"^\s*MOVED TO \[\[([a-z0-9-]+)\]\]\s*$")
 CURRENT_PICTURE = "## Current picture"
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
@@ -82,7 +80,7 @@ def sources(text):
 
 
 def links(text):
-    return sorted(set(LINK.findall(text)))
+    return sorted(set(MEMORY_LINK.findall(text)))
 
 
 def stub_target(text):

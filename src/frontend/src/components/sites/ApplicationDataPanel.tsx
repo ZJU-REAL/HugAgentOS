@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Button, Dropdown, Modal, Table, message, type MenuProps } from 'antd';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Columns3, Download, History, Plug, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../api';
+import { authFetch, getApiUrl } from '../../api';
 import { t } from '../../i18n';
 import { saveBlob } from '../../utils/download';
 import { formatListTime } from '../../utils/listTime';
@@ -12,7 +12,8 @@ import { ImportRecordsModal, NewTableModal } from './DataTableModals';
 import { MCPManagementPanel } from './MCPManagementPanel';
 import { RestoreHistoryModal } from './RestoreHistoryModal';
 import { useApplicationData } from './useApplicationData';
-import { FIELD_TYPES } from './applicationFormatting';
+import { FIELD_TYPES } from '../../constants/workbench';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 const PAGE_SIZE = 20;
 const cell = (value: unknown) => value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);

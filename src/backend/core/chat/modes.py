@@ -4,7 +4,8 @@ from core.llm import prompt_kinds
 from core.infra.time import utc_now
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
-from core.db.models.chat_mode import TOOL_SCOPE_ALL, ChatMode
+from core.db.models.chat_mode import ChatMode
+from core.db.constants import TOOL_SCOPE_ALL
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ import logging
 from core.chat import mode_seed
 from core.chat import mode_types
 from core.chat import mode_validation
+from core.chat.constants import RESERVED_SLUGS, SLUG_STANDARD, SLUG_TURBO
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +69,12 @@ class ChatModeService:
         产品增强而不是权限边界，解析失败该让对话照常跑，不该 500。
         """
         wanted = (slug or "").strip()
-        if not wanted or wanted == mode_types.SLUG_STANDARD:
-            return self._spec_of(self._find_by_slug(mode_types.SLUG_STANDARD, user_id)) or mode_types.STANDARD_SPEC
+        if not wanted or wanted == SLUG_STANDARD:
+            return self._spec_of(self._find_by_slug(SLUG_STANDARD, user_id)) or mode_types.STANDARD_SPEC
         row = self._find_by_slug(wanted, user_id)
         if row is None:
             logger.info("[chat_mode] slug=%s 不可用，回落标准模式", wanted)
-            return self._spec_of(self._find_by_slug(mode_types.SLUG_STANDARD, user_id)) or mode_types.STANDARD_SPEC
+            return self._spec_of(self._find_by_slug(SLUG_STANDARD, user_id)) or mode_types.STANDARD_SPEC
         return self._spec_of(row) or mode_types.STANDARD_SPEC
 
     def _find_by_slug(self, slug: str, user_id: Optional[str]) -> Optional[ChatMode]:
@@ -115,7 +117,7 @@ class ChatModeService:
 
     def create(self, payload: Dict[str, Any], owner_user_id: Optional[str]) -> ChatMode:
         slug = mode_validation.normalize_slug(payload.get("slug"), payload.get("name"))
-        if slug in mode_types.RESERVED_SLUGS:
+        if slug in RESERVED_SLUGS:
             raise BadRequestError(f"slug「{slug}」是内置模式保留字，请换一个")
         clash = (
             self.db.query(ChatMode)
@@ -475,11 +477,11 @@ class ChatModeService:
             .all()
         }
         created = False
-        if mode_types.SLUG_STANDARD not in existing:
+        if SLUG_STANDARD not in existing:
             self.db.add(
                 ChatMode(
                     id="mode_builtin_standard",
-                    slug=mode_types.SLUG_STANDARD,
+                    slug=SLUG_STANDARD,
                     name="标准模式",
                     description="完整工具、技能与插件，思考强度可调，适合大部分任务",
                     owner_user_id=None,
@@ -501,7 +503,7 @@ class ChatModeService:
                 )
             )
             created = True
-        if mode_types.SLUG_TURBO not in existing:
+        if SLUG_TURBO not in existing:
             self.db.add(ChatMode(**mode_seed.turbo_seed_fields()))
             created = True
         if created:

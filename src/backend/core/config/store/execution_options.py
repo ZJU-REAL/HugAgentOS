@@ -1,7 +1,7 @@
 """Execution switches read from system config: code capability, turbo mode, planning."""
 from __future__ import annotations
 from core.config.store import system_config
-from core.config.store import system_config_constants
+from core.config.constants import DEFAULT_TURBO_MAX_ITERS, DEFAULT_TURBO_MCP_SERVER_IDS, DEFAULT_TURBO_MCP_SERVER_IDS_SEED
 
 def code_capability_enabled() -> bool:
     """Master switch for the main agent's code execution capability (single source of truth at runtime).
@@ -24,13 +24,13 @@ def turbo_mcp_server_ids() -> frozenset[str]:
     （逗号分隔）。刻意不与能力目录（catalog）的启停求交集——极速模式的工具面
     是独立的产品契约。配置异常或解析为空时回退到内置检索三件套。
     """
-    default = ",".join(sorted(system_config_constants.DEFAULT_TURBO_MCP_SERVER_IDS))
+    default = DEFAULT_TURBO_MCP_SERVER_IDS_SEED
     try:
         raw = system_config.SystemConfigService.get_instance().get("turbo.mcp_server_ids", default) or default
     except Exception:  # noqa: BLE001 — conservatively fall back to the built-in trio
-        return system_config_constants.DEFAULT_TURBO_MCP_SERVER_IDS
+        return DEFAULT_TURBO_MCP_SERVER_IDS
     ids = frozenset(part.strip() for part in str(raw).split(",") if part.strip())
-    return ids or system_config_constants.DEFAULT_TURBO_MCP_SERVER_IDS
+    return ids or DEFAULT_TURBO_MCP_SERVER_IDS
 
 
 def turbo_skill_ids() -> tuple[str, ...]:
@@ -73,10 +73,10 @@ def turbo_manual_invoke_enabled() -> bool:
 def turbo_max_iters() -> int:
     """极速模式的 ReAct 迭代硬上限（最小 2，防止配错把回答轮也掐掉）。"""
     try:
-        val = system_config.SystemConfigService.get_instance().get("turbo.max_iters", "4")
+        val = system_config.SystemConfigService.get_instance().get("turbo.max_iters", str(DEFAULT_TURBO_MAX_ITERS))
         return max(2, int(str(val).strip()))
     except Exception:  # noqa: BLE001
-        return 4
+        return DEFAULT_TURBO_MAX_ITERS
 
 
 def auto_plan_entry_enabled() -> bool:

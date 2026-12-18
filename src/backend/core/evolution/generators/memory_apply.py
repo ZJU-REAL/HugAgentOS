@@ -28,8 +28,9 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-from core.evolution.generators.memory_ops import OP_MERGE, OP_REWEIGHT, MemoryOp
-from core.memory.weights import OP_SUPERSEDE, STATUS_APPLIED, STATUS_REVERTED
+from core.evolution.generators.memory_ops import MemoryOp
+from core.evolution.constants import OP_MERGE
+from core.memory.constants import OP_REWEIGHT, OP_SUPERSEDE, STATUS_APPLIED, STATUS_REVERTED
 
 logger = logging.getLogger(__name__)
 

@@ -7,6 +7,8 @@ from core.models import embedding as vector_embedding
 from core.models import embedding_state
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_indexing
 from tests.features.knowledge.kb_vector_support import CURRENT, LEGACY, FakeClient, install_fake_pymilvus
+from core.config.settings import settings
+from features.knowledge.vector_client import PARTITION_COUNT, SPARSE_TEXT_FIELD_MAX_BYTES
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +100,7 @@ def test_new_server_collection_uses_hnsw_partition_key_and_bm25(monkeypatch):
     assert schema.fields["dense_embedding"]["dim"] == 8
     assert indexes.indexes["dense_embedding"]["index_type"] == "HNSW"
     assert indexes.indexes["parent_chunk_id"]["index_type"] == "INVERTED"
-    assert kwargs["num_partitions"] == kb_vector_state.PARTITION_COUNT
+    assert kwargs["num_partitions"] == PARTITION_COUNT
     assert schema.fields["sparse_text"]["enable_analyzer"] is True
     assert schema.fields["sparse_text"]["analyzer_params"]["tokenizer"] == "jieba"
     assert schema.functions == [{
@@ -150,7 +152,7 @@ def test_failed_dimension_probe_is_not_retried_immediately(monkeypatch):
     monkeypatch.setattr(state, "FAILED_DIM_PROBE_AT", {})
 
     for _ in range(3):
-        assert vector_embedding.detect_embed_dim() == embedding_state.EMBED_DIMS
+        assert vector_embedding.detect_embed_dim() == settings.memory.embed_dims
 
     assert len(calls) == 1
 
@@ -253,7 +255,7 @@ def test_rows_are_shaped_for_each_collection_kind(index, expected):
 def test_sparse_text_is_cut_to_the_field_limit():
     (row,) = vector_client.adapt_rows([{"chunk_id": "c", "sparse_text": "编" * 20000}], index="hnsw")
 
-    assert len(row["sparse_text"].encode()) <= kb_vector_state.SPARSE_TEXT_FIELD_MAX_BYTES
+    assert len(row["sparse_text"].encode()) <= SPARSE_TEXT_FIELD_MAX_BYTES
 
 
 @pytest.mark.parametrize(

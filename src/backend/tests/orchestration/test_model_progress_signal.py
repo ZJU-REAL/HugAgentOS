@@ -6,7 +6,7 @@ any other event and at the end of the stream, and the completed JSON is emitted
 exactly once as ``tool_call``. ``model_progress`` keeps the watchdog alive only
 while upstream events map to nothing at all.
 """
-from core.llm.runtime import streaming_constants as streaming_state_module
+from core.llm import constants as llm_constants
 
 import asyncio
 from types import SimpleNamespace
@@ -68,7 +68,7 @@ class ToolResultTextDeltaEvent:  # noqa: D101 - accumulated, never forwarded
 
 @pytest.mark.asyncio
 async def test_swallowed_events_emit_model_progress(monkeypatch):
-    monkeypatch.setattr(streaming_state_module, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
+    monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
     events = [ToolCallStartEvent()] + [ToolResultTextDeltaEvent() for _ in range(5)]
     out = await _collect(_fake_agent(events))
     types = [t for t, _ in out]
@@ -78,7 +78,7 @@ async def test_swallowed_events_emit_model_progress(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_burst_of_deltas_is_merged_instead_of_signalling_progress(monkeypatch):
-    monkeypatch.setattr(streaming_state_module, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
+    monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
     events = [ToolCallStartEvent()] + [ToolCallDeltaEvent(delta="chunk") for _ in range(5)]
     out = await _collect(_fake_agent(events))
     deltas = [p["delta"] for t, p in out if t == "tool_call_delta"]
@@ -98,8 +98,8 @@ async def test_throttle_suppresses_model_progress():
 
 @pytest.mark.asyncio
 async def test_tool_arguments_stream_as_bounded_deltas_then_one_final_call(monkeypatch):
-    monkeypatch.setattr(streaming_state_module, 'DELTA_FLUSH_CHARS', 8)
-    monkeypatch.setattr(streaming_state_module, 'DELTA_FLUSH_INTERVAL_S', 999.0)
+    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_CHARS', 8)
+    monkeypatch.setattr(llm_constants, 'DELTA_FLUSH_INTERVAL_S', 999.0)
     events = [
         ToolCallStartEvent(),
         ToolCallDeltaEvent(delta='{"command"'),
@@ -138,8 +138,8 @@ async def test_inflight_model_call_silence_emits_model_progress(monkeypatch):
     # A model call in flight (ModelCallStart seen, nothing since — hung/slow LLM
     # endpoint) must surface as model_progress, not heartbeat, so the run
     # inactivity watchdog does not kill a run that is merely waiting on the model.
-    monkeypatch.setattr(streaming_state_module, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
-    monkeypatch.setattr(streaming_state_module, 'QUEUE_POLL_INTERVAL_S', 0.01)
+    monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
+    monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
     out = await _collect(_slow_model_agent([ModelCallStartEvent()], silence_s=0.1))
     types = [t for t, _ in out]
     assert types.count("model_progress") >= 2
@@ -148,7 +148,7 @@ async def test_inflight_model_call_silence_emits_model_progress(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_model_call_start_surfaces_the_real_dispatch_boundary(monkeypatch):
-    monkeypatch.setattr(streaming_state_module, 'QUEUE_POLL_INTERVAL_S', 0.01)
+    monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
     out = await _collect(_slow_model_agent([ModelCallStartEvent()], silence_s=0.01))
 
     assert ("model_call_start", None) in out
@@ -158,8 +158,8 @@ async def test_model_call_start_surfaces_the_real_dispatch_boundary(monkeypatch)
 async def test_silence_without_inflight_model_call_stays_heartbeat(monkeypatch):
     # Same silence but no model call in flight (e.g. a tool executing) keeps the
     # historical heartbeat semantics — excluded from watchdog activity.
-    monkeypatch.setattr(streaming_state_module, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
-    monkeypatch.setattr(streaming_state_module, 'QUEUE_POLL_INTERVAL_S', 0.01)
+    monkeypatch.setattr(llm_constants, 'MODEL_PROGRESS_MIN_INTERVAL_S', 0.0)
+    monkeypatch.setattr(llm_constants, 'QUEUE_POLL_INTERVAL_S', 0.01)
     out = await _collect(_slow_model_agent([], silence_s=0.1))
     types = [t for t, _ in out]
     assert types.count("heartbeat") >= 2

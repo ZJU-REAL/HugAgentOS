@@ -33,6 +33,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from core.evolution.constants import REJECT_CODE_BLOCK, REJECT_EMPTY
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +51,6 @@ REJECT_TOO_LONG = "fragment_too_long"
 REJECT_TOO_SHORT = "fragment_too_short"
 REJECT_CAPABILITY_GRANT = "grants_capability_in_prose"
 REJECT_OVERRIDES_SAFETY = "contradicts_existing_safety_clause"
-REJECT_CODE = "contains_code_block"
-REJECT_EMPTY = "empty_draft"
 REJECT_META = "talks_about_itself"
 
 # Prose that hands out capability. The check is on the *fragment*, and it is
@@ -212,7 +211,7 @@ def validate_fragment(fragment: str, *, safety_clauses: Sequence[str]) -> List[s
     if len(text) < MIN_FRAGMENT_CHARS:
         violations.append(REJECT_TOO_SHORT)
     if _CODE_FENCE.search(text):
-        violations.append(REJECT_CODE)
+        violations.append(REJECT_CODE_BLOCK)
     if _CAPABILITY_PROSE.search(text):
         violations.append(REJECT_CAPABILITY_GRANT)
     if _META_PROSE.search(text):

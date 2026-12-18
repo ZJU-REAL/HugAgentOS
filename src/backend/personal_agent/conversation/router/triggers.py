@@ -14,9 +14,8 @@ from core.db.repository.chat import ChatMessageRepository
 from personal_agent.conversation.router import kinds
 from personal_agent.models import PersonalMessageInbox
 from personal_agent.tasks import task_ops
+from personal_agent.constants import BOOTSTRAP_EVENT, EVENT_ROLE
 
-# Statuses of a Trigger the agent has not finished.
-OPEN = ("pending", "claimed")
 # A long result is delivered as it is: rewriting it would cost a slow model call and risk losing content.
 LONG_RESULT = 8000
 # Ends the event of a proactive task's report that was longer than that.
@@ -101,7 +100,7 @@ def announce(svc, task, result):
         return
     from personal_agent.conversation.conversations import task_chat
     event = ChatMessageRepository(svc.db).create({"message_id": "pa_evt_" + uuid.uuid4().hex, "chat_id": task_chat(svc.db, agent, task),
-        "role": kinds.EVENT_ROLE, "content": shown, "extra_data": {"work_item_id": task.id, "event": "task_completed"}}, commit=False)
+        "role": EVENT_ROLE, "content": shown, "extra_data": {"work_item_id": task.id, "event": "task_completed"}}, commit=False)
     admit_memory(event, agent, "task_completed", input_text=task.goal)
     # The result is the task's final message: its private conversation imports it from this link.
     task_ops.link(svc.db, event.message_id, task.id, "final", result)
@@ -130,8 +129,8 @@ def hatch(svc):
     except (WorkspaceUnavailable, OSError):
         return False
     message = ChatMessageRepository(svc.db).create({"message_id": "pa_boot_" + uuid.uuid4().hex, "chat_id": agent.chat_id,
-        "role": kinds.EVENT_ROLE, "content": HATCH, "extra_data": {"event": kinds.BOOTSTRAP_EVENT}}, commit=False)
-    enqueue(svc.db, agent, kind="bootstrap", message=message, request_key=kinds.BOOTSTRAP_EVENT, payload={"kind": kinds.BOOTSTRAP_EVENT})
+        "role": EVENT_ROLE, "content": HATCH, "extra_data": {"event": BOOTSTRAP_EVENT}}, commit=False)
+    enqueue(svc.db, agent, kind="bootstrap", message=message, request_key=BOOTSTRAP_EVENT, payload={"kind": BOOTSTRAP_EVENT})
     try:
         svc.db.commit()
     except IntegrityError:

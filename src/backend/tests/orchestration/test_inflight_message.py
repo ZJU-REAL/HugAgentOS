@@ -22,6 +22,7 @@ from core.chat.sequencer import ChatSequencer
 from core.chat.compaction.history import normalize_rows
 from core.runs.journal import RunJournal
 from tests.db_support import file_engine, session_factory, share_factory
+from core.chat.constants import IN_FLIGHT_KEY
 
 
 @pytest.fixture()
@@ -134,7 +135,7 @@ async def test_streaming_refreshes_the_row_before_the_turn_ends(env, monkeypatch
     assert row.message_id == run.message_id
     assert "第一段正文" in row.content
     assert row.tool_calls[0]["tool_id"] == "call-1"
-    marker = row.extra_data[inflight.IN_FLIGHT_KEY]
+    marker = row.extra_data[IN_FLIGHT_KEY]
     assert marker["run_id"] == run.run_id
     assert marker["event_offset"] > 0
     assert row.extra_data["segments"]
@@ -205,13 +206,13 @@ def test_inflight_rows_never_reach_model_context():
         SimpleNamespace(
             role="assistant",
             content="half",
-            extra_data={inflight.IN_FLIGHT_KEY: inflight.mark("run-live", "streaming")},
+            extra_data={IN_FLIGHT_KEY: inflight.mark("run-live", "streaming")},
             tool_calls=None,
         ),
         SimpleNamespace(
             role="assistant",
             content="left by a dead run",
-            extra_data={inflight.IN_FLIGHT_KEY: inflight.mark("run-dead", "streaming")},
+            extra_data={IN_FLIGHT_KEY: inflight.mark("run-dead", "streaming")},
             tool_calls=None,
         ),
         SimpleNamespace(role="assistant", content="final", extra_data={}, tool_calls=None),
@@ -247,7 +248,7 @@ def test_fenced_worker_cannot_refresh_the_row(env):
                 content=f"written by {owner}",
                 thinking=None,
                 tool_calls=None,
-                extra_data={inflight.IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming", 1)},
+                extra_data={IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming", 1)},
             )
             db.commit()
             return ok

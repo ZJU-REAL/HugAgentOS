@@ -5,7 +5,6 @@ import path from 'node:path';
 import test from 'node:test';
 import * as tar from 'tar';
 import { safeArchivePath, safeSymlinkTarget, extractRuntime, extractZip, safeRelative } from '../../../src/main/payload/archive.ts';
-import { STAGING_MARKER } from '../../../src/main/payload/activation.ts';
 import { atomicWriteJson } from '../../../src/main/util/fs.ts';
 import { activePath, previousPath, type Layout } from '../../../src/main/payload/layout.ts';
 import {
@@ -16,6 +15,7 @@ import {
 import { ensureFreeSpace, validateManifests } from '../../../src/main/payload/validation.ts';
 import { spawnPosixGroup } from '../../../src/main/process/index.ts';
 import { makeZip, tempDir } from './fixtures.ts';
+import { STAGING_MARKER } from '../../../src/main/constants.ts';
 
 const TARGET = 'darwin-aarch64' as const;
 const posix = (root: string): Layout => ({ root, windows: false });

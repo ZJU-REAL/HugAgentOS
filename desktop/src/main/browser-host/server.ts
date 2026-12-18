@@ -5,10 +5,11 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { FrameReader, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT, acceptUpgrade, encodeFrame, rejectUpgrade } from '../util/ws.ts';
+import { FrameReader, acceptUpgrade, encodeFrame, rejectUpgrade } from '../util/ws.ts';
 import { CdpConnection, parseMessage } from './connection.ts';
 import { createPathGuard } from './paths.ts';
-import { DEFAULT_LIMITS, type BrowserBackend, type BrowserHostLimits } from './types.ts';
+import { type BrowserBackend, type BrowserHostLimits } from './types.ts';
+import { BROWSER_HOST_DEFAULT_LIMITS, OP_BINARY, OP_CLOSE, OP_PING, OP_PONG, OP_TEXT } from '../constants.ts';
 
 export interface BrowserHost {
   /** ws://127.0.0.1:<port>/devtools/browser/<token> */
@@ -32,7 +33,7 @@ function sameToken(candidate: string, token: string): boolean {
 }
 
 export async function startBrowserHost(options: BrowserHostOptions): Promise<BrowserHost> {
-  const limits = { ...DEFAULT_LIMITS, ...options.limits };
+  const limits = { ...BROWSER_HOST_DEFAULT_LIMITS, ...options.limits };
   const guard = createPathGuard(options.allowedRoots);
   const token = randomBytes(32).toString('hex');
   const prefix = '/devtools/browser/';

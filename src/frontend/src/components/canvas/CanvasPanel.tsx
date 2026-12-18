@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { message } from 'antd';
-import { overwriteFile, LOCAL_TARGET_HEADER } from '../../api';
+import { overwriteFile } from '../../api';
 import { t } from '../../i18n';
 import { artifactOrigin, artifactUrl, withUrlParams } from '../../utils/artifactAccess';
 import { saveBlob } from '../../utils/download';
@@ -22,6 +22,7 @@ import { FileTextPanel, type FileTextHandle, type FileTextState } from './text/F
 import { UniverSpreadsheet, type UniverSpreadsheetHandle } from './sheet/UniverSpreadsheet';
 import { useCanvasGuard, useRegisterCanvasSave } from './useCanvasGuard';
 import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 /** Below this the dock keeps only what reading needs; the rest moves into its menu. */
 const COMPACT_WIDTH = 500;

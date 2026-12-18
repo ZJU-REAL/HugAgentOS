@@ -234,11 +234,6 @@ def _cookies_written_since(user_id: str, pending: Dict[str, Any]) -> bool:
     return False
 
 
-# Stale-sandbox probe marker: the command echoes this marker when the working
-# directory is missing (sandbox created before the yida volume, no mount)
-_NO_WS_MARKER = "__JX_YIDA_NO_WS__"
-
-
 class YidaService:
     """No DB dependency (the cookie files are the source of truth for connection status); the constructor takes no args to match route-layer usage."""
 

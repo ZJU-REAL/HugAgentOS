@@ -9,5 +9,3 @@ reportlab/matplotlib), so it is intentionally NOT imported here.
 """
 
 from . import form, merger, reader, splitter  # noqa: F401
-
-PDF_MIME = "application/pdf"

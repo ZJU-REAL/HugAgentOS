@@ -5,11 +5,11 @@ import { useAbilityTab } from '../../routing/subPages';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import type { AbilityTabKey } from '../../types';
 import { stripMarkdown } from '../../utils/markdown';
-import { ABILITY_TAB_TITLE } from '../catalog/abilityTabs';
 import { CapabilityIcon } from '../catalog/CapabilityIcon';
 import { CapabilityLibrary, LibraryDetail, useLibrarySelection } from '../catalog/library';
 import { AskCard } from '../ui';
 import { desktopCapabilityRequest } from './capabilitySyncApi';
+import { ABILITY_TAB_TITLE } from '../../constants/catalog';
 
 interface Item { install_id: string; key?: string; name?: string; runtime_name?: string; display_name?: string; description?: string; enabled?: boolean; usable?: boolean; readiness?: { ready: boolean }; resolution?: { outcome: string } }
 

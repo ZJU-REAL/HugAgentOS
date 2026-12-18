@@ -4,6 +4,7 @@ import re
 
 import yaml
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
+from core.capabilities.constants import SKILL_MD_NAME
 
 
 def files(child, skill_ids, server_ids, directory, plugin_directory):
@@ -41,7 +42,7 @@ def files(child, skill_ids, server_ids, directory, plugin_directory):
             "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---" + parts[2]
         )
     return {
-        "SKILL.md": content,
+        SKILL_MD_NAME: content,
         **{
             n: decode_binary(v) if is_binary_value(v) else text(v)
             for n, v in child.extra_files.items()

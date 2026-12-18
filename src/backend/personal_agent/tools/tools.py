@@ -13,11 +13,14 @@ from core.db.engine import SessionLocal
 from sqlalchemy import select
 from core.db.models import ChatMessage
 
-from personal_agent.memory import layout, store
+from personal_agent.memory import store
 from personal_agent.memory.sources import for_task
 from personal_agent.models import PersonalAgent, PersonalWorkItem
 from personal_agent.computer.sandbox import get_personal_sandbox_provider
 from core.db.threads import off_loop
+from personal_agent.constants import (
+    DREAMS_FILE, JOURNAL_DIR, PROACTIVE_OUTPUT_CHARS, SESSION_OUTPUT_CHARS, WRITER_ONLINE,
+)
 
 def register_personal_tools(toolkit, request, loader=None):
     ident, uid = request.profile_ref, str(request.current_user_id)
@@ -27,7 +30,6 @@ def register_personal_tools(toolkit, request, loader=None):
     from personal_agent.workspace import persona
     from personal_agent.scheduling.proactive_tasks import draft_path
     from personal_agent.scheduling.schedules import is_proactive, is_unattended_run
-    from personal_agent.sessions.session_tool import OUTPUT_CHARS, PROACTIVE_OUTPUT_CHARS
     from personal_agent.identity.capabilities import platform_synced, runtime_config
     with SessionLocal() as db:
         task = db.get(PersonalWorkItem, ident)
@@ -62,7 +64,7 @@ def register_personal_tools(toolkit, request, loader=None):
         """journal/ and DREAMS.md are written by the platform: Dreaming reads the journal as its queue.
         Synced skills and plugins are replaced by the capability sync."""
         rel = _pa_files.relative(target)
-        if rel.split("/")[0] == layout.JOURNAL_DIR or rel == layout.REPORT:
+        if rel.split("/")[0] == JOURNAL_DIR or rel == DREAMS_FILE:
             raise PermissionError(rel + " 由平台写入，只能读")
         if platform_synced(agent_id, rel):
             raise PermissionError(rel + " 由平台同步，只能读；要改就把技能复制到 /workspace/skills/ 下一个新名字的目录再改")
@@ -72,7 +74,7 @@ def register_personal_tools(toolkit, request, loader=None):
         with SessionLocal() as db:
             task = db.get(PersonalWorkItem, ident)
             data = store.write(db, db.get(PersonalAgent, task.agent_id), target, content, expected,
-                               writer=layout.ONLINE, source_id=for_task(task))
+                               writer=WRITER_ONLINE, source_id=for_task(task))
             data.pop("version")
             db.commit()
         versions[target] = data["etag"]
@@ -228,7 +230,7 @@ def register_personal_tools(toolkit, request, loader=None):
     if not proactive: toolkit.append(function_tool(delivery_tool(ident, uid)))
     # The user's HugAgentOS sessions; writes wait for the user's approval.
     from personal_agent.sessions.session_tool import build as session_tool
-    toolkit.append(function_tool(session_tool(uid, ident, PROACTIVE_OUTPUT_CHARS if proactive else OUTPUT_CHARS)))
+    toolkit.append(function_tool(session_tool(uid, ident, PROACTIVE_OUTPUT_CHARS if proactive else SESSION_OUTPUT_CHARS)))
     from personal_agent.tools.email import register_email_tools
     from personal_agent.computer.computer import register_computer_tools
     register_email_tools(toolkit, ident, uid)

@@ -2,12 +2,12 @@
 from __future__ import annotations
 import os
 from typing import Optional
-from core.files.content import file_formats
 from core.files.content import pdf_parser
 from core.files.content import presentation_parser
 from core.files.content import spreadsheet_parser
 from core.files.content import text_parser
 from core.files.content import word_parser
+from core.files.constants import PARSER_EXT_MAP, PARSER_RAW_TEXT_EXTS
 
 def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
     """
@@ -17,7 +17,7 @@ def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
     Raises RuntimeError with a Chinese message on parse failure.
     """
     suffix = os.path.splitext(filename.lower())[1]
-    kind = file_formats.EXT_MAP.get(suffix)
+    kind = PARSER_EXT_MAP.get(suffix)
 
     if kind == "pdf":
         return pdf_parser.parse_pdf(file_bytes, filename)
@@ -37,7 +37,7 @@ def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
         return presentation_parser.parse_pptx(file_bytes)
     elif kind == "dps":
         return presentation_parser.parse_dps(file_bytes)
-    elif suffix in file_formats.RAW_TEXT_EXTS:
+    elif suffix in PARSER_RAW_TEXT_EXTS:
         return text_parser.parse_raw_text(file_bytes)
     else:
         return None

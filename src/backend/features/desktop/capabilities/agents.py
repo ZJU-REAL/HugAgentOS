@@ -9,7 +9,7 @@ projection so the directory contract holds for every agent the user can see.
 """
 
 from __future__ import annotations
-from core.db.models.agent import DEFAULT_AGENT_MAX_ITERS
+from core.db.constants import DEFAULT_AGENT_MAX_ITERS
 
 import json
 import logging
@@ -19,43 +19,16 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import KIND_AGENT, LOCAL_PROFILE
+from core.capabilities.constants import KIND_AGENT, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
-from features.desktop.capabilities.resolver import SOURCE_CLOUD, SOURCE_LOCAL, Candidate, Resolution, resolve
+from features.desktop.capabilities.resolver import Candidate, Resolution, resolve
+from features.desktop.constants import AGENT_JSON_FIELDS, SOURCE_CLOUD, SOURCE_LOCAL
 
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _last: Dict[str, Resolution] = {}
-
-_JSON_FIELDS = (
-    "agent_id",
-    "owner_type",
-    "name",
-    "avatar",
-    "description",
-    "welcome_message",
-    "suggested_questions",
-    "mcp_server_ids",
-    "skill_ids",
-    "plugin_ids",
-    "kb_ids",
-    "model_provider_id",
-    "temperature",
-    "max_tokens",
-    "max_iters",
-    "timeout",
-    "is_enabled",
-    "sort_order",
-    "source_market_slug",
-    "ontology_tags",
-    "version",
-    "extra_config",
-    "dependencies",
-    "platforms",
-    "extensions",
-)
 
 
 @dataclass
@@ -103,7 +76,7 @@ class AgentDefinition:
         return cls(**kwargs)
 
     def to_files(self) -> Dict[str, str]:
-        definition = {k: getattr(self, k) for k in _JSON_FIELDS}
+        definition = {k: getattr(self, k) for k in AGENT_JSON_FIELDS}
         extra = dict(definition.get("extra_config") or {})
         extra.pop("change_history", None)
         definition["extra_config"] = extra
@@ -121,7 +94,7 @@ class AgentDefinition:
         return defn
 
     def to_serialized(self) -> Dict[str, Any]:
-        data = {k: getattr(self, k) for k in _JSON_FIELDS}
+        data = {k: getattr(self, k) for k in AGENT_JSON_FIELDS}
         data.update(
             {
                 "system_prompt": self.system_prompt,

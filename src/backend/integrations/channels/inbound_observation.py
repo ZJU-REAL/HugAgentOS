@@ -5,9 +5,9 @@ from integrations.channels.protocol import InboundMsg
 from core.db.models import ChatSession
 from integrations.channels.models import ChannelConnection
 import logging
+from integrations.channels.constants import OBSERVE_FILE_INDEX_MAX, OBSERVE_MAX, OBSERVE_TEXT_MAX
 logger = logging.getLogger(__name__)
 from integrations.channels import inbound_sessions
-from integrations.channels import inbound_state
 
 def speaker_label(msg: InboundMsg) -> str:
     """Label the speaker in group scenarios (no directory lookup; falls back to existing fields)."""
@@ -36,8 +36,8 @@ async def resolve_addressed(adapter, conn: ChannelConnection, msg: InboundMsg) -
 def observe_text(msg: InboundMsg) -> str:
     """The bystander message's own text, truncated. Attachments are handled separately."""
     text = (msg.text or "").strip()
-    if len(text) > inbound_state.OBSERVE_TEXT_MAX:
-        text = text[:inbound_state.OBSERVE_TEXT_MAX] + "…"
+    if len(text) > OBSERVE_TEXT_MAX:
+        text = text[:OBSERVE_TEXT_MAX] + "…"
     return text
 
 
@@ -79,7 +79,7 @@ def observe_message(db, conn: ChannelConnection, msg: InboundMsg) -> None:
         entry["a"] = refs
     buf = list(meta.get("observed") or [])
     buf.append(entry)
-    meta["observed"] = buf[-inbound_state.OBSERVE_MAX:]
+    meta["observed"] = buf[-OBSERVE_MAX:]
 
     if refs:
         # Separate, longer-lived index than the message buffer: the buffer is drained into a
@@ -94,7 +94,7 @@ def observe_message(db, conn: ChannelConnection, msg: InboundMsg) -> None:
                 "name": ref["name"], "kind": ref["kind"],
                 "message_id": msg.message_id, "raw": dict(msg.raw or {}),
             }
-        while len(index) > inbound_state.OBSERVE_FILE_INDEX_MAX:
+        while len(index) > OBSERVE_FILE_INDEX_MAX:
             index.pop(next(iter(index)))
         meta["observed_files"] = index
 
@@ -109,13 +109,13 @@ def record_observed_batch(
     meta = dict(session.extra_data or {})
     buf = list(meta.get("observed") or [])
     buf.extend(items)
-    meta["observed"] = buf[-inbound_state.OBSERVE_MAX:]
+    meta["observed"] = buf[-OBSERVE_MAX:]
     if file_index:
         index = dict(meta.get("observed_files") or {})
         for key, entry in file_index.items():
             index.pop(key, None)
             index[key] = entry
-        while len(index) > inbound_state.OBSERVE_FILE_INDEX_MAX:
+        while len(index) > OBSERVE_FILE_INDEX_MAX:
             index.pop(next(iter(index)))
         meta["observed_files"] = index
     session.extra_data = meta

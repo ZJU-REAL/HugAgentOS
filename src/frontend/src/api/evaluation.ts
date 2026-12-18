@@ -1,5 +1,5 @@
-import { t } from '../i18n';
 import { apiRequest, chatTargetHeaders, unwrapData } from './core';
+import { CURRENT_REASON_LABEL, EVALUATION_REASON_LABEL, EVALUATION_VERDICT_LABEL } from '../constants/chat';
 
 /** 满意 / 需修改 / 不满意 */
 export type EvaluationVerdict = 'adopt' | 'revise' | 'reject';
@@ -9,30 +9,9 @@ export type EvaluationReason = 'accuracy' | 'source' | 'calculation' | 'definiti
 type LegacyEvaluationReason = 'completeness' | 'actionability';
 export type StoredEvaluationReason = EvaluationReason | LegacyEvaluationReason;
 
-/** Labels shared by the chat card and the task monitor (one place to add or retire an option). */
-export const EVALUATION_VERDICT_LABEL: Record<EvaluationVerdict, string> = {
-  adopt: t('满意'),
-  revise: t('需修改'),
-  reject: t('不满意'),
-};
 
-const CURRENT_REASON_LABEL: Record<EvaluationReason, string> = {
-  accuracy: t('模型回答不准确'),
-  source: t('数据获取来源不准确'),
-  calculation: t('数据统计计算错误'),
-  definition: t('数据口径出错'),
-  intent: t('模型误解用户意图'),
-  efficiency: t('模型回答效率低'),
-};
 
-export const EVALUATION_REASON_LABEL: Record<StoredEvaluationReason, string> = {
-  ...CURRENT_REASON_LABEL,
-  // Retired options: still named on earlier evaluations.
-  completeness: t('完整性'),
-  actionability: t('可操作性'),
-};
 
-export const EVALUATION_REASONS = Object.keys(CURRENT_REASON_LABEL) as EvaluationReason[];
 
 export function isCurrentReason(reason: string): reason is EvaluationReason {
   return reason in CURRENT_REASON_LABEL;

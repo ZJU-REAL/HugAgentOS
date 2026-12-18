@@ -24,7 +24,8 @@ import { EDITION_STEP_ICONS, getEditionToolRowLabel } from '../../toolEdition';
 import { ToolIcon } from './toolIcons';
 import { toolIconKind } from '../../utils/toolActionLabel';
 import { databaseToolLabels, databaseToolSuffix } from '../../utils/databaseTools';
-import { INTENT_RECOGNITION_TOOL, parseIntentRoute } from '../../utils/intentRoute';
+import { parseIntentRoute } from '../../utils/intentRoute';
+import { skillRowName } from '../../utils/skillToolLabel';
 import { IntentRecognitionBody } from './IntentRecognitionBody';
 
 import {
@@ -32,6 +33,7 @@ import {
   resolvePluginToolStepText,
   resolveToolDisplayName,
 } from '../../utils/toolMeta';
+import { INTENT_RECOGNITION_TOOL } from '../../constants/tools';
 
 /**
  * Returns a `{ prefix, value, count }` label descriptor for the header row.
@@ -101,10 +103,8 @@ function getRowLabel(
           (Array.isArray(out?.private_datasets) ? out.private_datasets.length : 0);
         return { prefix: t('知识库列表'), value: '', count: n };
       }
-      case 'load_skill': {
-        const sn = (tool.input as Record<string, string> | undefined)?.skill_name || (tool.input as Record<string, string> | undefined)?.name || '';
-        return { prefix: t('激活技能：'), value: sn || '' };
-      }
+      case 'load_skill':
+        return { prefix: t('激活技能：'), value: skillRowName(tool.input, parsed) };
       case 'load_plugin': {
         const pn = (tool.input as Record<string, string> | undefined)?.plugin || '';
         return { prefix: t('加载插件：'), value: String(pn) };

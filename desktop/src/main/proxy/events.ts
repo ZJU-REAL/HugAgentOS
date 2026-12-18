@@ -7,7 +7,8 @@ import type { Duplex } from 'node:stream';
 import type { UpdateStatus } from '../contracts/index.ts';
 import { sendJson, sendText, type ProxyContext } from './context.ts';
 import { isSameOrigin } from './origin.ts';
-import { FrameMeter, OP_CLOSE, OP_PING, OP_TEXT, acceptUpgrade, encodeFrame, rejectUpgrade } from '../util/ws.ts';
+import { FrameMeter, acceptUpgrade, encodeFrame, rejectUpgrade } from '../util/ws.ts';
+import { OP_CLOSE, OP_PING, OP_TEXT } from '../constants.ts';
 
 export class StatusHub {
   readonly #ctx: ProxyContext;

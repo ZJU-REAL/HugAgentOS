@@ -1,6 +1,6 @@
 import { createBrowserRouter,Navigate } from 'react-router';
 import { AutomationChatRoute,ChatRoute,ProjectRoute,Shell } from './RouteSync';
-import { AUTOMATION_CHAT_PATTERN,CHAT_PATTERN,PROJECT_PATTERN,ROUTED_PANELS } from './navigation';
+import { AUTOMATION_CHAT_PATTERN, CHAT_PATTERN, PROJECT_PATTERN, ROUTED_PANELS } from '../constants/routes';
 
 // 面板路由只负责让地址存在（面板由 usePanel 从地址算），所以元素是空的。
 const routes = [

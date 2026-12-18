@@ -8,6 +8,19 @@ from mcp import MCPError, types
 from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 
+def leaf_errors(exc):
+    """Task groups wrap the transport's real error; report the leaves, not the wrapper."""
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            yield from leaf_errors(inner)
+    else:
+        yield exc
+
+
+def describe_error(exc, limit=300):
+    return "; ".join(f"{type(e).__name__}: {e}"[:limit] for e in leaf_errors(exc))
+
+
 def content_blocks(contents):
     blocks = []
     for item in contents:

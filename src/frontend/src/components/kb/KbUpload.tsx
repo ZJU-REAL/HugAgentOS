@@ -7,13 +7,11 @@ import { t } from '../../i18n';
 import type { ChunkPreviewResult, KBItem, StorageUsage } from '../../types';
 import { formatStorageSize } from '../../utils/storageSize';
 import { AskCard, Blank, IconButton, List, Row } from '../ui';
-import { CHUNK_METHOD_OPTIONS } from './chunkMethods';
 import { IndexingConfigFields } from './IndexingConfigFields';
 import { isPrivateKb } from './kbModel';
 import { useIndexingConfig } from './useIndexingConfig';
-
-const MB = 1024 * 1024;
-export const KB_UPLOAD_TYPES = '.pdf,.docx,.doc,.wps,.txt,.md,.csv,.json,.xlsx,.xls,.et,.dps,.png,.jpg,.jpeg,.webp,.gif';
+import { MB } from '../../constants/units';
+import { CHUNK_METHOD_OPTIONS } from '../../constants/knowledge';
 
 type Indexing = ReturnType<typeof useIndexingConfig>;
 

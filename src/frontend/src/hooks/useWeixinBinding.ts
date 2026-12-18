@@ -3,8 +3,9 @@ import { message } from 'antd';
 import { getWeixinBindStatus, prepareChannelLocalBinding, startWeixinBind } from '../api';
 import { t } from '../i18n';
 import {
-  createWeixinBindingFlow, INITIAL_WEIXIN_BINDING, type WeixinBindingState,
+  createWeixinBindingFlow, type WeixinBindingState,
 } from '../components/settings/weixinBindingFlow';
+import { INITIAL_WEIXIN_BINDING } from '../constants/channels';
 
 type BindingFlow = ReturnType<typeof createWeixinBindingFlow>;
 

@@ -1,8 +1,8 @@
 """Coordinate the direct agent lifecycle."""
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory
 from core.agent_runtime.integrations import memory_session
+from core.agent_runtime.integrations import post_turn
 from core.ontology import output_review_state
 from core.ontology import runtime_pack
 from core.runs.tool_effects import errors
@@ -24,9 +24,10 @@ import core.chat.message_parser as message_parser
 import core.capabilities.catalog.resolver as catalog_resolver
 
 
-from core.agent_runtime import prepare_direct, stream_direct
+from core.agent_runtime import prepare_direct, stream_direct, turn_resources
 from core.agent_runtime.direct_state import DirectTurn
 from core.db.threads import run_db
+from core.harness.hooks import find_hook_paused
 
 logger = logging.getLogger(__name__)
 
@@ -213,20 +214,19 @@ async def _astream_subagent_direct(
 
             unknown_outcome = errors.find_tool_outcome_unknown(e)
             if unknown_outcome is not None:
-                if turn.streaming_agent is not None:
-                    await turn.streaming_agent.shutdown()
+                await turn_resources.close_turn(turn)
                 await _finish_direct_log("failed", error=str(unknown_outcome)[:200])
                 if unknown_outcome is e:
                     raise
                 raise unknown_outcome from e
 
-            if not turn.full_response:
+            # A hook pause parks the run for a person; never finish the answer around it.
+            if not turn.full_response or find_hook_paused(e) is not None:
                 # No answer was produced: the caller gets the failure itself. Tool
                 # results already streamed stay visible; the run is recorded as
                 # failed with a structured error instead of a fabricated reply that
                 # would read as a completed answer.
-                if turn.streaming_agent is not None:
-                    await turn.streaming_agent.shutdown()
+                await turn_resources.close_turn(turn)
                 await _finish_direct_log("failed", error=str(e)[:200])
                 raise
 
@@ -312,7 +312,7 @@ async def _astream_subagent_direct(
                 output_review_state.release_output_review(
                     turn.ontology_runtime, owner=_ontology_review_owner_id
                 )
-                await turn.streaming_agent.shutdown()
+                await turn_resources.close_turn(turn)
                 raise
             except Exception as exc:  # noqa: BLE001
                 if not turn.review_task.done():
@@ -362,7 +362,7 @@ async def _astream_subagent_direct(
 
         _direct_usage = await turn.streaming_agent.aget_usage()
         _direct_context_usage = turn.streaming_agent.get_context_usage(_direct_usage)
-        await turn.streaming_agent.shutdown()
+        turn_resources.close_turn_in_background(turn)
         await _finish_direct_log(
             "success",
             output=turn.full_response,
@@ -396,41 +396,24 @@ async def _astream_subagent_direct(
             ),
         }
 
-        # ── [memory] Post-response pipeline (SSE already closed, user isn't waiting) ────
-        # No memory is written unless the user opted into memory_write_enabled (first gate).
-        if _mem0_write_enabled:
-            memory.save_memories_background(
-                turn.memory_user_id,
-                user_message,
-                turn.full_response,
-                _mem0_write_enabled,
-                workspace_id=turn.memory_workspace_id,
-                chat_id=_mem0_chat_id,
-                scope_user_id=_mem0_scope_user_id,
-                message_id=str(turn.context.get("message_id") or ""),
-            )
-        else:
-            logger.debug(
-                "[subagent] memory save skipped: write_enabled=False (user=%s)",
-                turn.memory_user_id,
-            )
-
-        # ── [evolution] Evidence assembly — same contract as the main route. Without
-        # registration the settlement runner parks the memory report on a 45s
-        # watchdog before settling, which pushed subagent cards past the client's
-        # polling budget.
-        if not turn.context.get("agent_api_scope") and not turn.context.get("evaluation_session"):
-            evolution._assemble_episode_background(
-                message_id=str(turn.context.get("message_id") or ""),
-                run_id=str(turn.context.get("run_id") or ""),
-                chat_id=str(turn.context.get("chat_id") or ""),
-                user_id=str(turn.context.get("user_id") or ""),
-                objective=user_message,
-                agent=turn.streaming_agent,
-                memory_task=turn.session_memory.retrieval_task,
-                latency_ms=None,
-                memory_write_enabled=_mem0_write_enabled,
-            )
+        # ── Post-response pipeline: memory admission and Episode assembly ──
+        # Same contract as the main route. Without the Episode the settlement
+        # runner parks the memory report on a 45s watchdog before settling,
+        # which pushed subagent cards past the client's polling budget.
+        await post_turn.finish(
+            context=turn.context,
+            user_message=user_message,
+            full_response=turn.full_response,
+            agent=turn.streaming_agent,
+            memory_task=turn.session_memory.retrieval_task,
+            memory_user_id=turn.memory_user_id,
+            workspace_id=turn.memory_workspace_id,
+            chat_id=_mem0_chat_id,
+            scope_user_id=_mem0_scope_user_id,
+            write_enabled=_mem0_write_enabled,
+            assemble_episode=not turn.context.get("agent_api_scope")
+            and not turn.context.get("evaluation_session"),
+        )
     except BaseException as exc:
         if not isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
             _direct_exit_status = "failed"
@@ -444,8 +427,7 @@ async def _astream_subagent_direct(
                 output_review_state.release_output_review(turn.ontology_runtime, owner=turn.review_owner)
             if turn.direct_stream is not None:
                 await turn.direct_stream.aclose()
-            if not _direct_log_finished and turn.streaming_agent is not None:
-                await turn.streaming_agent.shutdown()
+            await turn_resources.close_turn(turn)
         finally:
             if not _direct_log_finished:
                 await settle_task(

@@ -4,10 +4,10 @@ from __future__ import annotations
 from core.agent_runtime.integrations import memory_identity
 from core.agent_runtime.integrations import memory_session
 from core.llm.runtime import streaming
-from core.llm.context import ir_constants
 from core.llm.context import items
 from core.llm.citations import allocator
 
+import asyncio
 import logging
 import typing as _typing
 
@@ -17,9 +17,11 @@ import core.agent_runtime.skills as skills
 import core.agent_runtime.targets as targets
 import core.capabilities.catalog.resolver as catalog_resolver
 import core.llm.factory as factory
+from core.agent_runtime import turn_resources
 from core.agent_runtime.main_state import MainTurn
 from core.db.threads import run_db, run_in_session
 from core.llm.factory.prompts.scheduled_task import is_scheduled_task_turn
+from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,14 @@ def _load_subagent_visibility(db, user_id: str, *, evaluation: bool):
 
     visible = [] if evaluation else UserAgentService(db).list_for_user(user_id)
     return visible, UserService(db).get_disabled_builtin_subagent_ids(user_id)
+
+
+async def _subagent_visibility(user_id: str, *, evaluation: bool):
+    try:
+        return await run_in_session(_load_subagent_visibility, user_id, evaluation=evaluation)
+    except Exception as _exc:
+        logger.warning("[workflow] failed to load visible subagents: %s", _exc)
+        return [], set()
 
 
 async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: bool) -> None:
@@ -187,15 +197,15 @@ async def prepare_main(turn: MainTurn):
         else ""
     )
     _mention_agent_id = str(turn.context.get("mention_agent_id") or "")
-    try:
-        turn.visible_subagents, _disabled_builtin_ids = await run_in_session(
-            _load_subagent_visibility,
-            _stream_user_id,
-            evaluation=bool(turn.context.get("evaluation_session")),
-        )
-    except Exception as _exc:
-        logger.warning("[workflow] failed to load visible subagents: %s", _exc)
-        _disabled_builtin_ids = set()
+    # Intent routing (mode_slug=auto) opens before assembly so the agent is
+    # built for a real mode; its planning read is independent of the sub-agent
+    # read, so both run side by side ahead of the first token.
+    (turn.visible_subagents, _disabled_builtin_ids), _route = await asyncio.gather(
+        _subagent_visibility(
+            _stream_user_id, evaluation=bool(turn.context.get("evaluation_session"))
+        ),
+        intent_routing.start(turn),
+    )
 
     turn.visible_subagents = targets._runtime_visible_subagents(
         turn.visible_subagents,
@@ -223,7 +233,6 @@ async def prepare_main(turn: MainTurn):
     _plan_chat = bool(turn.context.get("plan_chat", False))
     # 智能路由（mode_slug=auto）：识别开始就发卡片；先按当前模式（首轮按回退模式）装配，
     # 识别请求复用这个 agent 的前缀，结论要换模式时才重新装配（见 intent_routing）。
-    _route = await intent_routing.start(turn)
     if _route is not None:
         yield intent_routing.call_event(_route)
         if _route.settled:
@@ -268,20 +277,20 @@ async def prepare_main(turn: MainTurn):
             mention_item = items.make_text_context_item(
                 _mention_hint,
                 item_id="harness:subagent_routing",
-                kind=ir_constants.KIND_REMINDER,
+                kind=KIND_REMINDER,
                 origin="harness:subagent_routing",
                 trust="system",
                 created_seq=0,
                 priority=950,
                 token_budget=4_000,
-                truncation_policy=ir_constants.POLICY_NEVER,
+                truncation_policy=POLICY_NEVER,
             )
             turn.session_messages.insert(
                 -1,
                 {
                     "role": "user",
                     "content": _mention_hint,
-                    ir_constants.SESSION_CONTEXT_META_KEY: items.session_context_metadata(
+                    SESSION_CONTEXT_META_KEY: items.session_context_metadata(
                         mention_item
                     ),
                 },
@@ -353,9 +362,10 @@ async def prepare_main(turn: MainTurn):
             yield intent_routing.result_event(_route)
         if _routed != _provisional:
             # 换模式：丢掉按当前模式装好的 agent，按新模式重装。历史、压缩与会话块不变。
-            from core.llm.mcp.manager import close_clients
-
-            await close_clients(turn.mcp_clients)
+            # 旧连接并发关闭，最多等宽限期：池化 STDIO 只是归还租约，宽限期内就完成，
+            # 重装时原样复用；慢的 HTTP 断开转到后台，不拖首字。
+            stale_clients, turn.mcp_clients = turn.mcp_clients, []
+            await turn_resources.close_clients_within_grace(stale_clients)
             await _assemble(turn, _base_visible_subagents, _plan_chat)
             allocator.attach_allocator(turn.agent, turn.anchor_allocator)
             _actual_model, turn.ctx_window = budget._resolve_agent_model_runtime(

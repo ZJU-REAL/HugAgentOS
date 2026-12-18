@@ -57,7 +57,6 @@ logger = logging.getLogger(__name__)
 CAPABILITY_TOKEN_TTL_S = 10 * 60
 CAPABILITY_AUDIENCE = "hugagent-desktop-runtime"
 CAPABILITY_SCOPE = "desktop_runtime"
-CAPABILITY_DEVICE_HEADER = "x-desktop-device-id"
 
 _TOKEN_PREFIX = "dcap2"
 _DEVICE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -115,7 +114,7 @@ def _sign(data: bytes) -> str:
 
 def is_desktop_shell_control(authorization: str, origin: Optional[str]) -> bool:
     """Only the shell process secret authorizes local capability management."""
-    from features.desktop.auth.bridge import BRIDGE_SECRET_ENV
+    from features.desktop.constants import BRIDGE_SECRET_ENV
 
     secret = os.getenv(BRIDGE_SECRET_ENV, "").strip()
     if not secret or origin is not None:

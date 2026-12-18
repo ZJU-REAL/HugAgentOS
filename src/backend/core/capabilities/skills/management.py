@@ -1,18 +1,16 @@
 """Shared skill mutation helpers used by admin and self-service routes."""
 
 from __future__ import annotations
-from core.infra.time import utc_now
 
 import logging
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.skills.registry import split_frontmatter
-from core.db.models import AdminMcpServer, AdminSkill
+from core.db.models import AdminMcpServer
 from core.infra.exceptions import BadRequestError
 from core.harness.registry.build_governance import ensure_ontology_build_valid
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.attributes import flag_modified
 
 logger = logging.getLogger(__name__)
 
@@ -144,7 +142,7 @@ def build_skill_content(
 
 def validate_skill_file_path(filename: str) -> str:
     """Validate and normalize a relative skill-file path."""
-    from core.capabilities.skills.publication import normalize_file_path
+    from core.capabilities.skills.store.files import normalize_file_path
 
     # Keep the established leading-slash UI convention; ZIP paths are strict.
     name = (filename or "").strip().strip("/")
@@ -190,49 +188,34 @@ def parse_and_upsert_skill_zip(
         ontology_tags=list(meta.tags or []),
     )
 
-    now = utc_now()
-    existing = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
+    from core.capabilities.skills.store import write as skill_store
+
+    fields = {
+        "skill_content": raw,
+        "display_name": meta.name,
+        "description": meta.description,
+        "version": meta.version,
+        "tags": meta.tags,
+        "allowed_tools": meta.allowed_tools,
+        "extra_files": extra_files,
+        "dependencies": dependencies,
+        "is_enabled": True,
+    }
+    existing = skill_store.get_row(db, skill_id)
     if existing is not None:
-        if owner_user_id is not None and existing.owner_user_id != owner_user_id:
-            if existing.owner_user_id is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"技能 id 「{skill_id}」与公共技能冲突，请改名",
-                )
-            raise HTTPException(status_code=409, detail=f"技能 id 「{skill_id}」已被占用")
-        existing.skill_content = raw
-        existing.display_name = meta.name
-        existing.description = meta.description
-        existing.version = meta.version
-        existing.tags = meta.tags
-        existing.allowed_tools = meta.allowed_tools
-        existing.extra_files = extra_files
-        existing.dependencies = dependencies
-        existing.is_enabled = True
-        existing.updated_at = now
-        flag_modified(existing, "extra_files")
-        flag_modified(existing, "dependencies")
-    else:
-        db.add(
-            AdminSkill(
-                skill_id=skill_id,
-                skill_content=raw,
-                display_name=meta.name,
-                description=meta.description,
-                version=meta.version,
-                tags=meta.tags,
-                allowed_tools=meta.allowed_tools,
-                extra_files=extra_files,
-                dependencies=dependencies,
-                is_enabled=True,
-                owner_user_id=owner_user_id,
-                created_at=now,
-                updated_at=now,
-            )
-        )
+        # An admin upload (no owner) replaces the content but keeps the row's owner.
+        fields["owner_user_id"] = existing.owner_user_id
+    skill_store.put(
+        db,
+        skill_id,
+        owner=owner_user_id,
+        fields=fields,
+        check=owner_user_id is not None,
+        rename_hint=True,
+    )
     db.commit()
 
-    refresh_skill_caches()
+    skill_store.changed()
     logger.info(
         "skill_uploaded: %s (owner=%s, %d files stored, %d skipped; deps: %d pip / %d npm / %d apt)",
         skill_id,

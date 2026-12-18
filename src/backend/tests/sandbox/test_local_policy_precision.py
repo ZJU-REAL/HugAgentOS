@@ -12,8 +12,10 @@ from __future__ import annotations
 import pytest
 from core.sandbox.permissions.shell import _POSIX_DANGER
 from core.sandbox.permissions.shell import _WINDOWS_DANGER
-from core.sandbox.permissions.models import DELETE
-from core.sandbox.permissions.models import NETWORK
+from core.sandbox.constants import (
+    DELETE,
+    NETWORK,
+)
 from core.sandbox.permissions.shell import _extract_write_target_paths
 
 

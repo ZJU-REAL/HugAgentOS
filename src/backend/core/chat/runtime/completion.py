@@ -22,6 +22,7 @@ from core.files.artifacts.service import persist_artifacts as _persist_artifacts
 
 
 from core.chat.runtime import snapshots
+from core.chat.constants import EVALUATION_GATE_PENDING_KEY
 
 logger = get_logger(__name__)
 
@@ -95,26 +96,33 @@ async def complete_turn(turn, chunk):
     if _intent_route is not None:
         # 下一轮智能路由从这里读「当前模式」；刷新历史后前端也据此知道本轮走了哪个模式。
         _persist_extra["intent_route"] = _intent_route
-    turn.journal.save_snapshot(
-        turn.run_id,
-        owner=turn.owner,
-        phase="model_completed",
-        safety="replayable",
-        snapshot=writer._json_safe(
-            {
-                "assistant_content": turn.full_response,
-                "message_id": turn.current_message_id,
-                "model_name": turn.model_name,
-                "thinking": snapshots._thinking_payload(turn),
-                "tool_calls": turn.tool_calls_log if turn.tool_calls_log else None,
-                "model_steps": snapshots._model_steps_payload(turn),
-                "usage": usage_payload,
-                "extra_data": _persist_extra,
-                "artifacts": _ws_pinned,
-                "context": turn.context,
-            }
-        ),
-    )
+    snapshot = {
+        "assistant_content": turn.full_response,
+        "message_id": turn.current_message_id,
+        "model_name": turn.model_name,
+        "thinking": snapshots._thinking_payload(turn),
+        "tool_calls": turn.tool_calls_log if turn.tool_calls_log else None,
+        "model_steps": snapshots._model_steps_payload(turn),
+        "usage": usage_payload,
+        "extra_data": _persist_extra,
+        "artifacts": _ws_pinned,
+        "context": turn.context,
+    }
+
+    def _save_snapshot() -> None:
+        # The whole turn's JSON round trip and the journal's row lock both stay
+        # off the event loop, for the same reason as ``complete`` below. The
+        # workflow is parked on this meta frame, so nothing mutates the turn
+        # while the thread serialises it.
+        turn.journal.save_snapshot(
+            turn.run_id,
+            owner=turn.owner,
+            phase="model_completed",
+            safety="replayable",
+            snapshot=writer._json_safe(snapshot),
+        )
+
+    await asyncio.to_thread(_save_snapshot)
 
     queued_handoff: _typing.Dict[str, _typing.Any] = {}
 
@@ -123,7 +131,7 @@ async def complete_turn(turn, chunk):
         # 评价判定：开关开着、运行可评价、不是人工压缩时，在完成本轮的同一次写入里打上
         # 「判定中」标记；读取侧只把带标记的回答列进 gating，派发也只看这一个结论。
         if not chunk.get("manual_compaction") and evaluation_gate.gate_expected(db, turn.run_id):
-            _persist_extra[evaluation_gate.PENDING_KEY] = True
+            _persist_extra[EVALUATION_GATE_PENDING_KEY] = True
         # The row already exists (created at admission, refreshed
         # while streaming); this is the final write that also drops
         # the in-flight marker because ``_persist_extra`` never
@@ -228,7 +236,7 @@ async def complete_turn(turn, chunk):
             response=turn.full_response,
             msg_id=turn.current_message_id,
         )
-    if _persist_extra.get(evaluation_gate.PENDING_KEY):
+    if _persist_extra.get(EVALUATION_GATE_PENDING_KEY):
         # 评价判定：问一次轻量模型这条回答要不要请用户评价；只派发，不等结果。
         evaluation_gating.spawn(
             run_id=turn.run_id,

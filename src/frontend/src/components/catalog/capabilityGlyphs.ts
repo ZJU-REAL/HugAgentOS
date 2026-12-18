@@ -23,8 +23,6 @@ export const GLYPHS: Record<string, { label: string; icon: LucideIcon }> = {
   link: { label: t('链接'), icon: Link }, shield_check: { label: t('合规'), icon: ShieldCheck }, bell: { label: t('通知'), icon: Bell }, slides: { label: t('演示文稿'), icon: Presentation },
 };
 
-/* dark-ok-begin: 每类能力的身份色（和改版前的技能图标一致），深浅两档的底色在 library.css 里用 color-mix 推导 */
-export const GLYPH_COLORS: Record<string, string> = {doc:'#2F6BFF', pen:'#7C4DFF', scale:'#00897B', flow:'#1E88E5', image:'#E91E63', data:'#3949AB', policy:'#00838F', code:'#455A64', megaphone:'#F4511E', chart:'#2E7D32', finance:'#C62828', book:'#6D4C41', target:'#D81B60', shield:'#388E3C', mindmap:'#5E35B1', search:'#546E7A', robot:'#00ACC1', idea:'#F9A825', calendar:'#5C6BC0', mail:'#26A69A', chat:'#42A5F5', globe:'#29B6F6', gear:'#78909C', clock:'#8D6E63', tag:'#AB47BC', folder:'#FFA726', cloud:'#4FC3F7', lock:'#EF5350', users:'#66BB6A', location:'#EC407A', bolt:'#FBC02D', star:'#FFB300', checklist:'#43A047', translate:'#5E97F6', table:'#3F51B5', calculator:'#009688', rocket:'#FF7043', flag:'#C0392B', terminal:'#37474F', link:'#00ACC1', shield_check:'#1E88E5', bell:'#F57C00', slides:'#F4511E'};
 /* dark-ok-end */
 
 const KEYS = Object.keys(GLYPHS);

@@ -5,7 +5,7 @@ from collections import Counter
 from copy import deepcopy
 
 from features.workbench import external, preferences
-from features.workbench.catalog import BUILTINS
+from features.workbench.constants import BUILTINS, EXTERNAL_PREFIX
 from features.workbench.migration_snapshot import digest
 from features.workbench.protocol import validate_application
 from core.files.content.content_blocks_constants import DEFAULT_PAGE_CONFIG
@@ -87,7 +87,7 @@ def plan(source):
             code = "invalid_id"
         elif counts[identifier] != 1:
             code = "duplicate_id"
-        elif identifier in BUILTINS or external.PREFIX + identifier in blocks:
+        elif identifier in BUILTINS or EXTERNAL_PREFIX + identifier in blocks:
             code = "namespace_collision"
         if not code and set(app) - {"id", "name", "description", "url", "icon", "enabled"}:
             code = "unknown_app_field"
@@ -114,7 +114,7 @@ def plan(source):
         key = "legacy:" + identifier
         mapping[identifier] = key
         mapping[key] = key
-        converted[external.PREFIX + identifier] = {
+        converted[EXTERNAL_PREFIX + identifier] = {
             "applicationKey": key,
             "declaration": declaration,
             "enabled": app.get("enabled", True),
@@ -131,7 +131,7 @@ def plan(source):
     mapping.update({key: "builtin:" + key for key in BUILTINS})
     mapping.update({"builtin:" + key: "builtin:" + key for key in BUILTINS})
     for key, item in blocks.items():
-        if key.startswith(external.PREFIX) and isinstance(item, dict):
+        if key.startswith(EXTERNAL_PREFIX) and isinstance(item, dict):
             reference = item.get("applicationKey")
             if isinstance(reference, str):
                 mapping[reference] = reference

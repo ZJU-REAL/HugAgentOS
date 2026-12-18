@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Segmented, message } from 'antd';
 import { Copy, LoaderCircle } from 'lucide-react';
 import { createChannelBot, getWeixinBindStatus, listChannelAdapters, prepareChannelLocalBinding, startWeixinBind, type ChannelAdapterInfo } from '../../../api';
-import { createWeixinBindingFlow, INITIAL_WEIXIN_BINDING } from '../../settings/weixinBindingFlow';
+import { createWeixinBindingFlow } from '../../settings/weixinBindingFlow';
 import { fieldLabel, isSecretField } from '../../settings/channels';
 import { useDeploymentModeStore } from '../../../stores/deploymentModeStore';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -10,7 +10,8 @@ import { SkeletonLines } from '../../common/LoadState';
 import { BrandLogo, IconButton } from '../../ui';
 import { t } from '../../../i18n';
 import { errorText, type ChannelType } from '../api';
-import { CHANNELS, channelInText } from './channelMeta';
+import { CHANNELS, INITIAL_WEIXIN_BINDING } from '../../../constants/channels';
+import { channelInText } from './channelMeta';
 
 const REQUIRED = ['app_id', 'app_secret'];
 

@@ -12,7 +12,8 @@ def svc_get(key: str, default: str = "") -> str:
     except Exception as fallback_error:
         from core.infra.failures import record_best_effort_failure
         record_best_effort_failure('core.files.content.parser_config:svc_get', fallback_error)
-    return (os.getenv(ENV_MAP.get(key, ""), default) or default).strip()
+    from core.config.constants import CONFIG_KEY_TO_ENV
+    return (os.getenv(CONFIG_KEY_TO_ENV.get(key, ""), default) or default).strip()
 
 
 def cfg_api_url() -> str:
@@ -34,14 +35,3 @@ def cfg_parse_params() -> dict:
         "formula_enable": svc_get("file_parser.formula_enable", "true"),
         "table_enable": svc_get("file_parser.table_enable", "true"),
     }
-
-
-ENV_MAP = {
-    "file_parser.api_url": "FILE_PARSER_API_URL",
-    "file_parser.timeout": "FILE_PARSER_TIMEOUT",
-    "file_parser.lang_list": "FILE_PARSER_LANG_LIST",
-    "file_parser.backend": "FILE_PARSER_BACKEND",
-    "file_parser.parse_method": "FILE_PARSER_PARSE_METHOD",
-    "file_parser.formula_enable": "FILE_PARSER_FORMULA_ENABLE",
-    "file_parser.table_enable": "FILE_PARSER_TABLE_ENABLE",
-}

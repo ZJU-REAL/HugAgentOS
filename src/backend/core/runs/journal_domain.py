@@ -5,24 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-LIVE_STATUSES = ("pending", "running")
-TERMINAL_STATUSES = ("completed", "failed", "cancelled")
-RECOVERABLE_PRE_MODEL_PHASES = ("accepted", "claimed", "pre_model")
-RECOVERABLE_TOOL_PHASES = (
-    "tool_intent_replay_safe",
-    "tool_result_committed",
-)
-NON_CHAT_RUN_KINDS = ("plan_execute", "plan_generate", "autonomous_loop")
-TOOL_BOUND_INTERNAL_RUN_KINDS = (
-    "personal_agent_task",
-    "automation_plan",
-    "automation_prompt",
-    "batch_item",
-    "internal_job_agent",
-    "legacy_chat_stream",
-)
-SAFE_STOP_ORPHAN_KINDS = (*TOOL_BOUND_INTERNAL_RUN_KINDS, "plan_generate")
-
 
 class RunJournalError(RuntimeError):
     pass

@@ -13,7 +13,7 @@ from core.db.threads import run_db, run_in_session
 import core.db.models as models
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 import core.runs.tool_effects.journal as tool_effect_ledger
 from core.infra.logging import get_logger
@@ -66,7 +66,7 @@ async def _run_plan_execute_workflow(
     owner = journal_owner or ownership.new_worker_owner(run_id)
     journal = ownership.journal()
     if not await run_db(
-        journal.claim, run_id, owner=owner, lease_seconds=settings.RUN_LEASE_SECONDS, pending_only=True
+        journal.claim, run_id, owner=owner, lease_seconds=run_constants.RUN_LEASE_SECONDS, pending_only=True
     ):
         logger.info("plan_run_claim_skipped", run_id=run_id, owner=owner)
         return
@@ -97,7 +97,7 @@ async def _run_plan_execute_workflow(
             },
             terminal=True,
         )
-        await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+        await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
 
     result_text = ""
     completed_steps = 0
@@ -270,7 +270,7 @@ async def _run_plan_execute_workflow(
             },
         )
         if completed:
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
         else:
             # 用户取消时 cancel_run 已先写终态、清租约，上面的 CAS 注定输掉。
             # 协作式取消让生成器正常收尾，本轮已完成的步骤和正文就在手里 ——
@@ -304,7 +304,7 @@ async def _run_plan_execute_workflow(
                 terminal=True,
             )
             await _emit(
-                {"type": settings.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
+                {"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
                 terminal=True,
             )
 
@@ -327,7 +327,7 @@ async def _run_plan_execute_workflow(
                 {"type": "plan_error", "plan_id": plan_id, "error": str(exc)[:200]},
                 terminal=True,
             )
-            await _emit({"type": settings.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
+            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
 
     finally:
         heartbeat.cancel()

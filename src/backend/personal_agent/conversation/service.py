@@ -6,6 +6,7 @@ import uuid
 from core.db.models import ChatSession, ChatMessage, Artifact
 from core.db.repository.chat import ChatMessageRepository
 from personal_agent.models import PersonalWorkItem, PersonalMessageTask
+from personal_agent.constants import SCHEDULE_KEY_PREFIX
 
 def shown_in_chat():
     """Rows the owner sees in the conversation. The instruction a schedule writes when it fires is
@@ -55,7 +56,6 @@ class ConversationService:
 
     def _scheduled_titles(self, rows):
         """{task id: schedule title} for the tasks behind these replies that a schedule started."""
-        from personal_agent.scheduling.schedules import SCHEDULE_KEY_PREFIX
         ids = {ident for row in rows if row.role == "assistant" and (ident := (row.extra_data or {}).get("work_item_id"))}
         if not ids: return {}
         tasks = self.db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.id.in_(ids),

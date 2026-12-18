@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MenuProps } from 'antd';
 import { Download } from 'lucide-react';
-import { authFetch, getApiUrl, LOCAL_TARGET_HEADER } from '../../api';
+import { authFetch, getApiUrl } from '../../api';
 import { t } from '../../i18n';
 import { IconButton, MoreMenu } from '../ui';
 import { spaceQuery, type SpaceEntry } from './spaceFilesApi';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 const vectorImage = (name: string) => /\.svgz?$/i.test(name);
 

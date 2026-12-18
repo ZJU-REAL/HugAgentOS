@@ -151,9 +151,6 @@ export type WikiPageType =
   | 'summary'
   | 'index';
 
-/** 「知识」Tab 合并的页面类型；「摘要」自成一个 Tab，「索引」是虚拟总览视图 */
-export const WIKI_KNOWLEDGE_TYPES = ['entity', 'concept', 'synthesis', 'comparison'] as const;
-
 /** Wiki 目录树的一个节点（page_count 是递归计数，has_children 决定是否给展开箭头） */
 export interface WikiFolder {
   id: string;

@@ -3,12 +3,13 @@
 import hashlib
 import json
 import re
-from core.capabilities.archive import normalize_member as _normalize_member, validate_names as _validate_names, MAX_MEMBERS, MAX_TOTAL_BYTES, MAX_MEMBER_BYTES
+from core.capabilities.archive import normalize_member as _normalize_member, validate_names as _validate_names
+from core.capabilities.constants import ARCHIVE_MAX_MEMBERS, ARCHIVE_MAX_MEMBER_BYTES, ARCHIVE_MAX_TOTAL_BYTES
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 
 
 def validate_files(files):
-    if not isinstance(files, dict) or len(files) > MAX_MEMBERS:
+    if not isinstance(files, dict) or len(files) > ARCHIVE_MAX_MEMBERS:
         raise ValueError("invalid file collection")
     names, size = [], 0
     for name, value in files.items():
@@ -16,10 +17,10 @@ def validate_files(files):
             raise ValueError("files must contain encoded strings")
         names.append(_normalize_member(name))
         member_size = len(decode_binary(value) if is_binary_value(value) else value.encode("utf-8"))
-        if member_size > MAX_MEMBER_BYTES:
+        if member_size > ARCHIVE_MAX_MEMBER_BYTES:
             raise ValueError("file exceeds size limit")
         size += member_size
-        if size > MAX_TOTAL_BYTES:
+        if size > ARCHIVE_MAX_TOTAL_BYTES:
             raise ValueError("file collection exceeds size limit")
     _validate_names(names)
     return files

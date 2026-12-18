@@ -3,7 +3,7 @@
 from __future__ import annotations
 import features.marketplace.agent_catalog as market_owner_agent_catalog
 import features.marketplace.agent_installation as market_owner_agent_installation
-from features.marketplace.agents_state import MAX_DESC as _MAX_DESC
+from features.marketplace.constants import MAX_DESC
 import logging
 logger = logging.getLogger(__name__)
 
@@ -14,10 +14,6 @@ from sqlalchemy.orm import Session
 
 
 import features.marketplace.versions.store as store
-
-
-
-
 
 
 def get_agent_detail(db, slug):
@@ -53,7 +49,7 @@ def install_marketplace_agent(
     data: Dict[str, Any] = {
         "name": entry["name"],
         "avatar": entry.get("avatar") or None,
-        "description": (entry.get("summary") or entry.get("description") or "")[:_MAX_DESC],
+        "description": (entry.get("summary") or entry.get("description") or "")[:MAX_DESC],
         "system_prompt": entry.get("system_prompt") or "",
         "welcome_message": entry.get("welcome_message") or "",
         "suggested_questions": list(entry.get("suggested_questions") or []),

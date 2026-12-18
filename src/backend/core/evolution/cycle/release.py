@@ -35,22 +35,23 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from core.evolution.constants import (
+    ACTIVE,
+    CANARY,
+    CANARY_STEPS,
+    DRAFT,
+    REJECTED,
+    REPLAY_PASSED,
+    RETIRED,
+    ROLLED_BACK,
+    SHADOW,
+)
 
 logger = logging.getLogger(__name__)
 
-# ── Stages ───────────────────────────────────────────────────────────────────
-
-DRAFT = "draft"
-REPLAY_PASSED = "replay_passed"
-SHADOW = "shadow"
-CANARY = "canary"
-ACTIVE = "active"
-RETIRED = "retired"
-REJECTED = "rejected"
-ROLLED_BACK = "rolled_back"
-
-# Legal transitions. Anything absent is refused — an illegal jump is how a
-# candidate would reach production without the verification its tier demands.
+# Legal transitions between the stages in ``core.evolution.constants``. Anything
+# absent is refused — an illegal jump is how a candidate would reach production
+# without the verification its tier demands.
 TRANSITIONS: Dict[str, Tuple[str, ...]] = {
     DRAFT: (REPLAY_PASSED, REJECTED),
     REPLAY_PASSED: (SHADOW, CANARY, REJECTED),
@@ -61,16 +62,6 @@ TRANSITIONS: Dict[str, Tuple[str, ...]] = {
     REJECTED: (),
     ROLLED_BACK: (),
 }
-
-TERMINAL_STAGES = (RETIRED, REJECTED, ROLLED_BACK)
-IN_FLIGHT_STAGES = (DRAFT, REPLAY_PASSED, SHADOW, CANARY)
-
-# Ramp steps. Small first step on purpose: the cost of a bad release scales with
-# how much traffic saw it before anyone noticed.
-CANARY_STEPS = (5, 25, 100)
-
-ROLLBACK_GUARDRAIL = "guardrail"
-ROLLBACK_MANUAL = "manual"
 
 
 class ReleaseError(Exception):

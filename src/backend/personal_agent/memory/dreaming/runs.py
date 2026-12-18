@@ -17,10 +17,7 @@ from personal_agent import access
 from personal_agent.memory import state as memory_state
 from personal_agent.models import PersonalAgent
 from personal_agent.scheduling.schedules import user_zone, zone
-
-KEY = "personal_dreaming"
-MAX_ATTEMPTS = 5
-RECEIPT = "personal_file_memory"   # workspace.file_memory.KEY: the journal receipt
+from personal_agent.constants import DREAMING_KEY, DREAMING_MAX_ATTEMPTS, FILE_MEMORY_KEY, MEMORY_LEASE_KEY
 
 
 class LeaseLost(RuntimeError):
@@ -69,16 +66,16 @@ def current(db, agent):
 
 
 def run_state(row):
-    return dict((row.extra_data or {}).get(KEY) or {}) if row is not None else {}
+    return dict((row.extra_data or {}).get(DREAMING_KEY) or {}) if row is not None else {}
 
 
 def save(row, data):
-    row.extra_data = {**(row.extra_data or {}), KEY: data}
+    row.extra_data = {**(row.extra_data or {}), DREAMING_KEY: data}
 
 
 def pending_query(agent):
     """Journal receipts written to the journal and not yet dreamed, oldest first."""
-    receipt = ChatMessage.extra_data[RECEIPT]
+    receipt = ChatMessage.extra_data[FILE_MEMORY_KEY]
     return select(ChatMessage).where(
         receipt["agent_id"].as_string() == agent.id,
         receipt["status"].as_string() == "written",
@@ -108,7 +105,7 @@ def view(db, agent, now=None):
 def create(db, agent, now, reason="scheduled"):
     ident = "pa_dream_" + uuid.uuid4().hex
     row = ChatMessage(message_id=ident, chat_id=agent.chat_id, role="system", content="Dreaming",
-                      extra_data={KEY: {"status": "pending", "agent_id": agent.id, "attempts": 0, "next_retry": 0,
+                      extra_data={DREAMING_KEY: {"status": "pending", "agent_id": agent.id, "attempts": 0, "next_retry": 0,
                                         "started_at": now, "reason": reason}})
     db.add(row)
     agent.config = {**agent.config, "dreaming_state": {**((agent.config or {}).get("dreaming_state") or {}),
@@ -170,7 +167,7 @@ def claim(sessions, ident, now):
         if data.get("next_retry", 0) > now: return None
         # A live lease belongs to a running attempt (ours elsewhere, or another writer's).
         if memory_state.busy(agent): return None
-        if data.get("attempts", 0) >= MAX_ATTEMPTS:
+        if data.get("attempts", 0) >= DREAMING_MAX_ATTEMPTS:
             data.update(status="failed", error="Retry limit reached")
             save(row, data)
             db.commit()
@@ -193,7 +190,7 @@ def owned(db, ident, run_id, owner):
     row = current(db, agent) if agent else None
     if row is None or row.message_id != run_id: raise LeaseLost("Dreaming run replaced")
     data = run_state(row)
-    lease = (agent.config or {}).get(memory_state.LEASE) or {}
+    lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
     if data.get("owner") != owner or data.get("status") != "running" or lease.get("owner") != owner or lease.get("until", 0) <= time.time():
         raise LeaseLost("Dreaming lease lost")
     if agent.status != "ready" or not access.allowed(db, agent.user_id):
@@ -217,7 +214,7 @@ def due_at(agent, row, data, now):
     if agent.status != "ready": return None
     status = data.get("status")
     if row is not None and status in ("pending", "running", "retry"):
-        lease = (agent.config or {}).get(memory_state.LEASE) or {}
+        lease = (agent.config or {}).get(MEMORY_LEASE_KEY) or {}
         return max(now, data.get("next_retry", 0) or 0, lease.get("until", 0) if memory_state.busy(agent) else 0)
     if status == "failed": return max(now, schedule(agent.config, data.get("started_at", 0))[1])
     if data.get("continuation") or memory_state.genesis(agent).get("status") in ("requested", "running"): return now

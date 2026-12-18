@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 from core.models.chat_models import get_default_model, make_chat_model
@@ -9,14 +10,21 @@ from core.llm.factory.request import AgentRequest
 
 
 async def model_selection(request: AgentRequest, *, _elapsed, _log, _shared_subagent_cfg, cfg):
+    from core.models.config import ModelConfigService
+
+    # Every lookup below (selected provider, role, failover chain, main_agent
+    # fallback) reads the same snapshot; checking its revision once, in a worker
+    # thread, keeps them all in memory instead of on the event loop.
+    try:
+        await asyncio.to_thread(ModelConfigService.get_instance().ensure_current)
+    except Exception:  # noqa: BLE001 - each lookup below handles its own failure
+        pass
     default_model = None
     _subagent_model_pinned = False
     _selected_provider_cfg = None
     _selected_provider_id = (request.model_provider_id or "").strip()
     if _selected_provider_id:
         try:
-            from core.models.config import ModelConfigService
-
             _selected_provider_cfg = (
                 _shared_subagent_cfg
                 or ModelConfigService.get_instance().resolve_provider(_selected_provider_id)
@@ -41,8 +49,6 @@ async def model_selection(request: AgentRequest, *, _elapsed, _log, _shared_suba
     _mode_role = request.model_role or ("plan_agent" if request.plan_mode else None)
     if default_model is None and _mode_role:
         try:
-            from core.models.config import ModelConfigService
-
             _mode_cfg = ModelConfigService.get_instance().resolve(_mode_role)
             if _mode_cfg:
                 from core.models.failover import with_failover
@@ -91,7 +97,6 @@ async def model_selection(request: AgentRequest, *, _elapsed, _log, _shared_suba
         if _user_provider_id or _user_temp is not None or _user_max_tokens or _user_timeout:
             try:
                 from core.models.chat_models import build_model_for_mode
-                from core.models.config import ModelConfigService
 
                 _model_service = ModelConfigService.get_instance()
                 _provider_cfg = (

@@ -7,6 +7,7 @@ from prompts.desktop_workspace import build_environment_context, build_local_mod
 from prompts.project_section import _build_project_section
 from prompts.prompt_config import PromptConfig
 from prompts.provider import InlinePromptProvider, hardcoded_minimal_system_prompt
+from prompts.constants import PROJECT_MODE_PART_ID, PROMPT_CACHE_TTL_S, PROMPT_NOW_SENTINEL, SESSION_ONLY_CTX_KEYS
 
 def build_system_prompt(
     config: PromptConfig,
@@ -47,9 +48,9 @@ def build_system_prompt(
         from prompts.desktop_templates import desktop_parts
         ctx["desktop_parts"] = desktop_parts()
         ctx["desktop_environment"] = (ctx.get("preview_environment") if desktop_preview else None) or build_environment_context(
-            ctx, current_date=runtime._PROMPT_NOW_SENTINEL
+            ctx, current_date=PROMPT_NOW_SENTINEL
         )
-    for key in runtime._SESSION_ONLY_CTX_KEYS:
+    for key in SESSION_ONLY_CTX_KEYS:
         ctx.pop(key, None)
     if local_mode_enabled() and ctx.get("project_is_local") and ctx.get("project_local_path"):
         # Outer AGENTS.md files are prompt inputs too: snapshot them before hashing.
@@ -108,7 +109,7 @@ def build_system_prompt(
                     for spec in cached_sections:
                         manifest_builder.add_prompt_section(
                             spec["id"],
-                            str(spec["content_template"]).replace(runtime._PROMPT_NOW_SENTINEL, now),
+                            str(spec["content_template"]).replace(PROMPT_NOW_SENTINEL, now),
                             origin=spec["origin"],
                             trust=spec["trust"],
                             priority=spec["priority"],
@@ -118,7 +119,7 @@ def build_system_prompt(
                             reference=spec.get("reference"),
                             sensitive=spec.get("sensitive", False),
                         )
-                return template.replace(runtime._PROMPT_NOW_SENTINEL, now)
+                return template.replace(PROMPT_NOW_SENTINEL, now)
             else:
                 runtime._prompt_cache.pop(cache_key, None)
 
@@ -185,7 +186,7 @@ def build_system_prompt(
                 continue
             seen_ids.add(pid)
             # project_mode is a dynamic appendix section (injected only for project chats); never enters the base prompt
-            if pid == runtime.PROJECT_MODE_PART_ID:
+            if pid == PROJECT_MODE_PART_ID:
                 continue
             # DB override wins if present
             db_row = db_parts.get(pid)
@@ -197,7 +198,7 @@ def build_system_prompt(
                 if not p.get("is_enabled", True):
                     continue
                 content = p.get("content") or ""
-            txt = render_template(content, vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}, strict=False)
+            txt = render_template(content, vars={**ctx, "now": PROMPT_NOW_SENTINEL}, strict=False)
             if is_local:
                 txt = desktop_prompt_text(txt)
             if txt.strip():
@@ -219,10 +220,10 @@ def build_system_prompt(
         for pid, db_row in db_parts.items():
             if pid in seen_ids or not db_row.get("is_enabled", True):
                 continue
-            if pid == runtime.PROJECT_MODE_PART_ID:
+            if pid == PROJECT_MODE_PART_ID:
                 continue  # same as above: the dynamic appendix section never enters base
             txt = render_template(
-                db_row["content"], vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}, strict=False
+                db_row["content"], vars={**ctx, "now": PROMPT_NOW_SENTINEL}, strict=False
             )
             if is_local:
                 txt = desktop_prompt_text(txt)
@@ -269,7 +270,7 @@ def build_system_prompt(
                 if not part_id_str:
                     continue
                 # Dynamic appendix section: only injected for project chats by _build_project_section; never enters base
-                if part_id_str == runtime.PROJECT_MODE_PART_ID:
+                if part_id_str == PROJECT_MODE_PART_ID:
                     continue
 
                 db_row = db_parts.get(part_id_str)
@@ -282,11 +283,11 @@ def build_system_prompt(
                     from prompts.provider import render_template
 
                     txt = render_template(
-                        txt, vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}, strict=False
+                        txt, vars={**ctx, "now": PROMPT_NOW_SENTINEL}, strict=False
                     )
                 else:
                     txt = fs_provider.get_prompt(
-                        part_id_str, "system", vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}
+                        part_id_str, "system", vars={**ctx, "now": PROMPT_NOW_SENTINEL}
                     )
 
                 if is_local:
@@ -308,7 +309,7 @@ def build_system_prompt(
         else:
             # Backward compatible single-file convention: system.system.md
             base = fs_provider.get_prompt(
-                "system", "system", vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}
+                "system", "system", vars={**ctx, "now": PROMPT_NOW_SENTINEL}
             )
             if is_local:
                 base = desktop_prompt_text(base)
@@ -332,7 +333,7 @@ def build_system_prompt(
             strict_vars=strict_vars,
         )
         base = inline_provider.get_prompt(
-            "system", "system", vars={**ctx, "now": runtime._PROMPT_NOW_SENTINEL}
+            "system", "system", vars={**ctx, "now": PROMPT_NOW_SENTINEL}
         )
         if is_local:
             base = desktop_prompt_text(base)
@@ -466,14 +467,14 @@ def build_system_prompt(
     )
     runtime._prompt_cache_store(
         cache_key,
-        (runtime.monotonic() + runtime._PROMPT_CACHE_TTL, template, cached_section_specs),
+        (runtime.monotonic() + PROMPT_CACHE_TTL_S, template, cached_section_specs),
     )
 
     if manifest_builder is not None:
         for spec in cached_section_specs:
             manifest_builder.add_prompt_section(
                 spec["id"],
-                str(spec["content_template"]).replace(runtime._PROMPT_NOW_SENTINEL, now),
+                str(spec["content_template"]).replace(PROMPT_NOW_SENTINEL, now),
                 origin=spec["origin"],
                 trust=spec["trust"],
                 priority=spec["priority"],
@@ -485,4 +486,4 @@ def build_system_prompt(
             )
 
     # Return with real time
-    return template.replace(runtime._PROMPT_NOW_SENTINEL, now)
+    return template.replace(PROMPT_NOW_SENTINEL, now)

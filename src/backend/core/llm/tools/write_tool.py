@@ -20,7 +20,8 @@ from ._common import (
     shell_quote,
     register_file_artifact,
 )
-from core.sandbox.workspace.resolution import basename, is_myspace_physical, space_metadata, WORKSPACE_ROOT, parent_dir, to_physical_path, validate_project_scope_path, validate_workspace_path
+from core.sandbox.workspace.paths import WORKSPACE
+from core.sandbox.workspace.resolution import basename, is_myspace_physical, space_metadata, parent_dir, to_physical_path, validate_project_scope_path, validate_workspace_path
 from ._mutation_queue import file_mutation_lock
 
 logger = logging.getLogger(__name__)
@@ -146,7 +147,7 @@ def register_write(
             # The host-local script runner implements parent creation inside its
             # native put_file endpoint.  Asking it to run POSIX ``mkdir -p`` first
             # breaks standard Windows installations before the actual write starts.
-            if pd and pd != WORKSPACE_ROOT and provider.name != "script_runner":
+            if pd and pd != WORKSPACE and provider.name != "script_runner":
                 mk_exit, _, mk_err = await sandbox_exec_bash(
                     f"mkdir -p {shell_quote(pd)}",
                     chat_id=_sess,

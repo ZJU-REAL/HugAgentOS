@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
-from core.runs.journal import LIVE_STATUSES
+from core.runs.constants import LIVE_STATUSES
 from sqlalchemy import and_, case
-from core.runs.tool_effects import journal_constants
 from core.runs.tool_effects import types
 from core.infra.time import as_utc
+
+ATTENTION_RETENTION_FACTOR = 4
 
 def prune_settled(self, *, retention_days: int = 7) -> int:
     """Drop per-run recovery/observability facts of long-terminal runs.
@@ -34,7 +35,7 @@ def prune_settled(self, *, retention_days: int = 7) -> int:
 
     now = as_utc(self._clock())
     cutoff = now - timedelta(days=retention_days)
-    attention_cutoff = now - timedelta(days=retention_days * journal_constants.ATTENTION_RETENTION_FACTOR)
+    attention_cutoff = now - timedelta(days=retention_days * ATTENTION_RETENTION_FACTOR)
     with self._sessions() as db:
 
         earliest_cutoff = max(cutoff, attention_cutoff)

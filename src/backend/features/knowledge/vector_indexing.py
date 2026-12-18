@@ -6,6 +6,7 @@ from typing import Any
 
 from core.models import embedding as vector_embedding
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_fields
+from features.knowledge.constants import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ def reindex_chunk_tags(chunk_id: str, content: str, tags: list[str]) -> None:
     row = rows[0]
     sparse_text = kb_vector.build_sparse_text(content, tags)
     row["content"] = vector_fields.truncate_utf8(content)
-    row["tags_text"] = vector_fields.truncate_utf8(" ".join(tags), kb_vector_state.TAGS_FIELD_MAX_BYTES)
+    row["tags_text"] = vector_fields.truncate_utf8(" ".join(tags), TAGS_FIELD_MAX_BYTES)
     row["sparse_text"] = sparse_text
     vector_client.upsert(client, [row])
 
@@ -176,9 +177,9 @@ def reindex_chunk_content(
         "user_id": user_id,
         "kb_id": kb_id,
         "document_id": document_id,
-        "title": vector_fields.truncate_utf8(title, kb_vector_state.TITLE_FIELD_MAX_BYTES),
+        "title": vector_fields.truncate_utf8(title, TITLE_FIELD_MAX_BYTES),
         "content": vector_fields.truncate_utf8(content),
-        "tags_text": vector_fields.truncate_utf8(" ".join(tags or []), kb_vector_state.TAGS_FIELD_MAX_BYTES),
+        "tags_text": vector_fields.truncate_utf8(" ".join(tags or []), TAGS_FIELD_MAX_BYTES),
         "chunk_index": chunk_index,
         "dense_embedding": dense,
         "sparse_text": sparse_text,
@@ -204,7 +205,7 @@ def build_question_rows(
     chunk_index: int,
 ) -> list[dict[str, Any]]:
     """Milvus rows for a parent chunk's generated questions (vectors pre-computed)."""
-    title_field = vector_fields.truncate_utf8(title, kb_vector_state.TITLE_FIELD_MAX_BYTES)
+    title_field = vector_fields.truncate_utf8(title, TITLE_FIELD_MAX_BYTES)
     return [
         {
             "chunk_id": f"q_{parent_chunk_id}_{i}",

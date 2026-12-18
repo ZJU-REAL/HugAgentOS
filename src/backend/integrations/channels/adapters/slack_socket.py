@@ -20,8 +20,8 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import httpx
 
-from integrations.channels.adapters.slack_settings import SLACK_API_BASE
 from integrations.channels.protocol import InboundMsg
+from core.config.settings import settings
 
 if TYPE_CHECKING:
     from integrations.channels.adapters.slack import SlackAdapter
@@ -33,7 +33,7 @@ _RECV_POLL_SECONDS = 5.0
 
 def open_socket_url(app_token: str) -> str:
     resp = httpx.post(
-        f"{SLACK_API_BASE}/apps.connections.open",
+        f"{settings.channels.slack_api_base}/apps.connections.open",
         headers={"Authorization": f"Bearer {app_token}"},
         timeout=15,
     )

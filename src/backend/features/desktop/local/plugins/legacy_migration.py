@@ -8,11 +8,13 @@ from pathlib import Path
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
+from core.capabilities.skills.store import write as skill_store
 from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from features.desktop.local.plugins import service as lifecycle
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.management.package import serialized
 from extensions.paths import PLUGINS_DIR
+from core.capabilities.constants import SKILL_MD_NAME
 
 
 def _backup(db, row, children, servers):
@@ -37,10 +39,10 @@ def _backup(db, row, children, servers):
 
 
 def _package(root, row, children, servers):
-    from core.capabilities.plugins.management.contract import MANAGERS
+    from core.capabilities.constants import EXECUTOR_MANAGERS
 
     skill_ids, server_ids = {}, {}
-    official = row.source == "builtin" and row.slug in MANAGERS
+    official = row.source == "builtin" and row.slug in EXECUTOR_MANAGERS
     if official:
         from core.config.settings import settings
         from extensions.mcp_servers._ports import PORTS
@@ -65,7 +67,7 @@ def _package(root, row, children, servers):
     for child in children:
         skill_ids[child.skill_id] = child.skill_id
         files = {
-            "SKILL.md": child.skill_content,
+            SKILL_MD_NAME: child.skill_content,
             **{
                 n: decode_binary(v) if is_binary_value(v) else v
                 for n, v in (child.extra_files or {}).items()
@@ -181,7 +183,9 @@ def migrate():
                 and old.payload.get("owner_user_id") == row.owner_user_id
             ):
                 registry.mark_removed(old_id, db=db)
-            for item in [*children, *servers, row]:
+            # Runs inside the desktop refresh, so no ``skill_store.changed()`` here.
+            skill_store.delete(db, children)
+            for item in [*servers, row]:
                 db.delete(item)
             count += 1
     return count

@@ -14,7 +14,13 @@ rather than merely sparse:
   hashed payload carried the evidence count.
 """
 from core.evolution.profiles import agent_profile as agent_profile_module
-from core.evolution.profiles import agent_profile_constants as agent_profile_state_module
+from core.evolution.constants import (
+    ASSET_SKILL,
+    SIGNAL_NO_PROGRESS,
+    SIGNAL_REPEATED_ACTIONS,
+    SIGNAL_TOOL_ERROR_STREAK,
+    T_ORCHESTRATION,
+)
 
 import pytest
 
@@ -67,7 +73,7 @@ def test_the_category_is_used_only_when_there_is_nothing_specific():
 
 def test_an_aggregate_finding_carries_its_own_reason():
     decision = C.aggregate_finding(
-        target=C.T_ORCHESTRATION,
+        target=T_ORCHESTRATION,
         explanation="chat 类任务的 17 条执行中，8 个工具一次都没被用过",
         confidence=C.confidence_from_evidence(17),
         evidence_count=17,
@@ -80,7 +86,7 @@ def test_an_aggregate_finding_carries_its_own_reason():
 def test_an_aggregate_finding_is_distinguishable_from_a_failure_attribution():
     """They answer different questions and only one is about blame."""
     aggregate = C.aggregate_finding(
-        target=C.T_ORCHESTRATION, explanation="x", confidence=0.7, evidence_count=10
+        target=T_ORCHESTRATION, explanation="x", confidence=0.7, evidence_count=10
     )
     failure = C.assign_credit(
         C.CreditFeatures(outcome_verdict="failed", outcome_confidence=0.8, loop_stagnation=True)
@@ -92,7 +98,7 @@ def test_an_aggregate_finding_is_distinguishable_from_a_failure_attribution():
 def test_thin_evidence_cannot_authorise_a_candidate():
     """The same governance floor applies however the decision was reached."""
     decision = C.aggregate_finding(
-        target=C.T_SKILL,
+        target=ASSET_SKILL,
         explanation="x",
         confidence=C.confidence_from_evidence(0),
         evidence_count=0,
@@ -219,20 +225,7 @@ def test_the_attribution_target_names_the_assembly_not_a_dag():
     Labelling the responsible layer "workflow" pointed reviewers at a thing that
     does not exist here, on every orchestration candidate.
     """
-    assert C.T_ORCHESTRATION == "orchestration"
-
-
-def test_react_observable_signals_are_declared_separately():
-    """A rule that can never fire looks the same, in the console, as one that
-    simply has not fired yet."""
-    from core.evolution.profiles import agent_profile as AP
-
-    assert agent_profile_state_module.SIGNAL_REPEATED_ACTIONS in agent_profile_state_module.REACT_OBSERVABLE_SIGNALS
-    assert agent_profile_state_module.SIGNAL_TOOL_ERROR_STREAK in agent_profile_state_module.REACT_OBSERVABLE_SIGNALS
-    # Needs a file tree / a reviewer verdict: a single answer has neither.
-    assert agent_profile_state_module.SIGNAL_NO_DIFF in agent_profile_state_module.LOOP_ONLY_SIGNALS
-    assert agent_profile_state_module.SIGNAL_REVIEWER_FLAT in agent_profile_state_module.LOOP_ONLY_SIGNALS
-    assert not (agent_profile_state_module.REACT_OBSERVABLE_SIGNALS & agent_profile_state_module.LOOP_ONLY_SIGNALS)
+    assert T_ORCHESTRATION == "orchestration"
 
 
 def test_the_builtin_profile_only_carries_rules_the_react_loop_can_act_on():
@@ -240,8 +233,8 @@ def test_the_builtin_profile_only_carries_rules_the_react_loop_can_act_on():
     built-in profile advertises an intervention that never happens."""
     from core.evolution.profiles import agent_profile as AP
 
+    # The signals StallMonitor (profiles/stall_hook.py) bumps on the ReAct loop.
+    react_observable = {SIGNAL_NO_PROGRESS, SIGNAL_REPEATED_ACTIONS, SIGNAL_TOOL_ERROR_STREAK}
     builtin = agent_profile_module.builtin_profile()
-    react_rules = [
-        r for r in builtin.intervention_rules if r.signal in agent_profile_state_module.REACT_OBSERVABLE_SIGNALS
-    ]
+    react_rules = [r for r in builtin.intervention_rules if r.signal in react_observable]
     assert react_rules, "the default profile must be able to intervene on the main axis"

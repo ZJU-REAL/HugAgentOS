@@ -24,6 +24,7 @@ import logging
 import re
 from collections import deque
 
+from core.evolution.constants import SIGNAL_NO_PROGRESS, SIGNAL_REPEATED_ACTIONS, SIGNAL_TOOL_ERROR_STREAK
 from core.harness.context_items import reminder_item
 from core.harness.events import thaw_value
 from core.harness.hooks import Decision, FailureMode, HookSpec, HookStage
@@ -126,9 +127,9 @@ class StallHook:
         seen_input = signature is not None and signature in self._inputs
         stale = failed or seen_result
 
-        self._bump("tool_error_streak", failed)
-        self._bump("no_progress", stale)
-        self._bump("repeated_actions", seen_input and stale)
+        self._bump(SIGNAL_TOOL_ERROR_STREAK, failed)
+        self._bump(SIGNAL_NO_PROGRESS, stale)
+        self._bump(SIGNAL_REPEATED_ACTIONS, seen_input and stale)
         self._streak = [*self._streak, (tool, _preview(text), failed)][-WINDOW:] if stale else []
 
         self._results.append(result)
@@ -142,7 +143,15 @@ class StallHook:
                 del self._next_fire[key]
 
     def intervene(self, invocation):
-        from core.evolution.profiles.agent_profile_constants import ACTION_CHANGE_STRATEGY, ACTION_DELEGATE, ACTION_ESCALATE, ACTION_NARROW_SCOPE, ACTION_RETRY, ACTION_ROLLBACK_AND_FORK, ACTION_STOP
+        from core.evolution.constants import (
+            ACTION_CHANGE_STRATEGY,
+            ACTION_DELEGATE,
+            ACTION_ESCALATE,
+            ACTION_NARROW_SCOPE,
+            ACTION_RETRY,
+            ACTION_ROLLBACK_AND_FORK,
+            ACTION_STOP,
+        )
 
         applicable = [
             rule
@@ -184,7 +193,7 @@ class StallHook:
 
         logger.info("[stall-intervention] %s=%s (threshold %s) -> %s", signal, count, threshold, action)
         message = f"{self.facts(signal, count)}\n{guidance}"
-        if signal in ("no_progress", "repeated_actions"):
+        if signal in (SIGNAL_NO_PROGRESS, SIGNAL_REPEATED_ACTIONS):
             message += "\n如果已有内容基本可用，现在就直接交付，并说明哪项要求没有满足。"
         return Decision.modify({
             "context_items": [
@@ -196,7 +205,7 @@ class StallHook:
     def facts(self, signal, count):
         """What the model has been doing, in its own tools' terms."""
         streak = self._streak[-count:] if count else []
-        if signal == "tool_error_streak":
+        if signal == SIGNAL_TOOL_ERROR_STREAK:
             tool, preview, _ = streak[-1] if streak else ("", "", True)
             return f"最近 {count} 次工具调用都失败了，最后一次是 {tool}：{preview}"
         outcomes = []
@@ -204,7 +213,7 @@ class StallHook:
             outcome = (tool, ("失败：" if failed else "") + preview)
             if outcome not in outcomes:
                 outcomes.append(outcome)
-        if signal == "repeated_actions":
+        if signal == SIGNAL_REPEATED_ACTIONS:
             head = f"最近 {count} 次调用都在重复之前做过的操作，结果也和之前一样"
         else:
             head = f"最近 {count} 次工具调用都没有产生新结果"

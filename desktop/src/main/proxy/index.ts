@@ -8,14 +8,15 @@ import type { ProxyDeps, ProxyHandle, StartProxy } from '../contracts/index.ts';
 import { createWorkbenchPlatform } from '../workbench/index.ts';
 import { menuFlags } from '../menu/app-menu.ts';
 import { loadChromeAssets, platformTitlebarBlock } from './chrome.ts';
-import { DEFAULT_TUNING, ProxyContext, sendJson, sendStatus, type ProxyTuning } from './context.ts';
+import { ProxyContext, sendJson, sendStatus, type ProxyTuning } from './context.ts';
 import { StatusHub, desktopEventsSocket, setupStatus, startLocalInstall } from './events.ts';
 import { isOwnHost, isProxyPath, isSameOrigin, ownOrigin } from './origin.ts';
 import { loadPageTemplates, renderShellPages } from './pages.ts';
-import { HTML_TYPE, bootScript, injectedIndex, sendIndex, serveStatic } from './spa.ts';
+import { bootScript, injectedIndex, sendIndex, serveStatic } from './spa.ts';
 import { proxyHandler } from './transport.ts';
-import { RESOURCE_STREAM, resourceUpgrade } from './websocket.ts';
+import { resourceUpgrade } from './websocket.ts';
 import { rejectUpgrade } from '../util/ws.ts';
+import { HTML_TYPE, PROXY_DEFAULT_TUNING, RESOURCE_STREAM } from '../constants.ts';
 
 const ZOOM_ACTIONS = new Set(['zoom_in', 'zoom_out', 'zoom_reset']);
 
@@ -35,7 +36,7 @@ function sendHtml(req: http.IncomingMessage, res: http.ServerResponse, html: str
 export const startProxy: StartProxy = (deps) => startProxyWith(deps);
 
 export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTuning> = {}): Promise<ProxyHandle> {
-  const ctx = new ProxyContext(deps, { ...DEFAULT_TUNING, ...tuning });
+  const ctx = new ProxyContext(deps, { ...PROXY_DEFAULT_TUNING, ...tuning });
   const hub = new StatusHub(ctx);
   const workbench = createWorkbenchPlatform({
     shell: deps.shell,

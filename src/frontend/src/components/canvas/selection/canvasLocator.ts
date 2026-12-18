@@ -1,5 +1,6 @@
 import { t } from '../../../i18n';
-import { HEADING_CANDIDATES, headingLevel } from '../outline/domOutline';
+import { headingLevel } from '../outline/domOutline';
+import { HEADING_CANDIDATES } from '../../../constants/chat';
 
 const MAX_HEADING_CHARS = 60;
 

@@ -10,12 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, Iterable, List, Tuple
 from core.harness.capability_errors import IntegrityFailed
-from core.capabilities.identity_rules import _WINDOWS_RESERVED
+from core.capabilities.constants import (
+    ARCHIVE_MAX_MEMBERS,
+    ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_TOTAL_BYTES,
+    WINDOWS_RESERVED_NAMES,
+)
 
-MAX_MEMBERS = 5000
 MAX_DEPTH = 24
-MAX_TOTAL_BYTES = 512 * 1024 * 1024
-MAX_MEMBER_BYTES = 128 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,7 @@ def normalize_member(name: str) -> str:
             _reject(name, "empty or relative path component")
         if part.endswith((".", " ")) or any(ord(c) < 32 or c in '<>:"|?*' for c in part):
             _reject(name, "nonportable file name")
-        if part.split(".")[0].upper() in _WINDOWS_RESERVED:
+        if part.split(".")[0].upper() in WINDOWS_RESERVED_NAMES:
             _reject(name, "reserved file name")
         if len(part.encode("utf-16-le")) > 510:
             _reject(name, "file name too long")
@@ -77,7 +79,7 @@ def inspect_zip(data: bytes) -> Tuple[zipfile.ZipFile, List[ArchiveEntry], str]:
         raise IntegrityFailed("not a zip archive") from exc
     try:
         infos = zf.infolist()
-        if len(infos) > MAX_MEMBERS:
+        if len(infos) > ARCHIVE_MAX_MEMBERS:
             raise IntegrityFailed("archive has too many members")
         normalized = []
         total = 0
@@ -94,10 +96,10 @@ def inspect_zip(data: bytes) -> Tuple[zipfile.ZipFile, List[ArchiveEntry], str]:
             norm = normalize_member(name)
             if info.is_dir():
                 continue
-            if info.file_size > MAX_MEMBER_BYTES:
+            if info.file_size > ARCHIVE_MAX_MEMBER_BYTES:
                 _reject(info.filename, "member too large")
             total += info.file_size
-            if total > MAX_TOTAL_BYTES:
+            if total > ARCHIVE_MAX_TOTAL_BYTES:
                 raise IntegrityFailed("archive expands beyond the allowed size")
             normalized.append((norm, info.file_size))
         if not normalized:
@@ -140,7 +142,7 @@ def extract_zip(data: bytes, dest: Path) -> List[str]:
 
 
 def write_files(dest: Path, files: Dict[str, bytes | str]) -> List[str]:
-    if not files or len(files) > MAX_MEMBERS:
+    if not files or len(files) > ARCHIVE_MAX_MEMBERS:
         raise IntegrityFailed("invalid package member count")
     prepared = []
     total = 0
@@ -148,7 +150,7 @@ def write_files(dest: Path, files: Dict[str, bytes | str]) -> List[str]:
         norm = normalize_member(rel)
         data = body if isinstance(body, bytes) else body.encode("utf-8")
         total += len(data)
-        if len(data) > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
+        if len(data) > ARCHIVE_MAX_MEMBER_BYTES or total > ARCHIVE_MAX_TOTAL_BYTES:
             raise IntegrityFailed("package exceeds the allowed size")
         prepared.append((norm, data))
     validate_names([name for name, _ in prepared])

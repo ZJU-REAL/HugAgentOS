@@ -6,7 +6,6 @@ import {
   combineContextUsage,
   computeContextBreakdown,
   getContextWindow,
-  type ContextBreakdown,
 } from '../../utils/contextUsage';
 
 type ContextLevel = 'ok' | 'warn' | 'high';
@@ -16,16 +15,6 @@ function levelOf(ratio: number): ContextLevel {
   if (ratio >= 0.6) return 'warn';
   return 'ok';
 }
-
-// Category → display label + accent colour (aligned with design tokens).
-export const CONTEXT_CATEGORIES: Array<{ key: keyof ContextBreakdown; label: string; color: string }> = [
-  { key: 'messages', label: '对话消息', color: 'var(--color-primary)' },
-  { key: 'tools', label: '工具调用', color: 'var(--color-tint-purple)' },
-  { key: 'thinking', label: '思考过程', color: 'var(--color-success)' },
-  { key: 'files', label: '文件', color: 'var(--color-warning)' },
-  { key: 'input', label: '当前输入', color: 'var(--color-tint-green)' },
-  { key: 'system', label: '系统提示词与工具定义', color: 'var(--color-text-tertiary)' },
-];
 
 /** Context usage of the current chat, shared by the composer gauge and the run monitor. */
 export function useContextUsageView(draftKey?: string) {

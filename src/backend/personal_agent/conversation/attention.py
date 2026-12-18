@@ -14,6 +14,7 @@ from core.db.models import ChatMessage, ChatSession
 from core.infra.time import utc_now
 from personal_agent.models import PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.tasks.views import task_view
+from personal_agent.constants import CHANNEL_MARKER
 
 # Old failures stop asking for attention; the messages themselves stay in the conversation.
 WINDOW = timedelta(days=3)
@@ -22,9 +23,8 @@ SLACK_LINK = re.compile(r"/archives/([A-Z0-9]+)/p(\d{10})(\d{6})")
 MESSAGE_ID = re.compile(r"\b(om_[A-Za-z0-9_-]+|pa_[a-z]+_[A-Za-z0-9_]+)\b")
 
 def agent_chats(db, agent):
-    from personal_agent.conversation.conversations import MARKER
     return [agent.chat_id, *db.scalars(select(ChatSession.chat_id).where(ChatSession.user_id == agent.user_id,
-        ChatSession.deleted_at.is_(None), ChatSession.extra_data[MARKER].as_string() == agent.id))]
+        ChatSession.deleted_at.is_(None), ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id))]
 
 def _scope(svc, agent):
     """The open conversation only; the main conversation sees every IM conversation too."""

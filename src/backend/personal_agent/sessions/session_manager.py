@@ -8,6 +8,7 @@ from sqlalchemy import select
 from hugagent_cli.contract import READS, STATUS_OUTCOME_UNKNOWN, failure, validate
 from personal_agent.models import PersonalSessionOperation as Operation
 from personal_agent.sessions import session_queue
+from personal_agent.constants import SESSION_RECEIPT_GRACE_S
 
 logger = logging.getLogger(__name__)
 POLL_SEC = 0.3
@@ -65,7 +66,7 @@ async def _wait(uid, job, task_id):
     public() reports it expired or outcome_unknown. Polled without holding a session."""
     from core.db.threads import run_in_session
 
-    end = job["deadline"] + session_queue.RECEIPT_GRACE + 2
+    end = job["deadline"] + SESSION_RECEIPT_GRACE_S + 2
     while job.get("status") in {"queued", "sent"} and time.time() < end:
         await asyncio.sleep(POLL_SEC)
         job = await run_in_session(session_queue.view, uid, job["id"], task_id)

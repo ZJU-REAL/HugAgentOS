@@ -38,9 +38,6 @@ from features.knowledge import asset_indexing
 from features.knowledge import kb_assets
 
 
-from features.knowledge import kb_assets_state
-
-
 import base64
 
 

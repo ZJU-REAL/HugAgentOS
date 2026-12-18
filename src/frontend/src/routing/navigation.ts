@@ -1,19 +1,13 @@
 import { standaloneFromPath, pathForStandalone } from './standalone';
 import { generatePath, matchPath } from 'react-router';
 import type { PanelKey } from '../types';
+import { AUTOMATION_CHAT_PATTERN, CHAT_PATTERN, PANEL_SLUGS, PROJECT_PATTERN, ROUTED_PANELS } from '../constants/routes';
 
 interface RouterLike {
   navigate: (to: string, opts?: { replace?: boolean; state?: unknown }) => unknown;
   subscribe?: (fn: (state: { location: { pathname: string; search?: string; hash?: string } }) => void) => unknown;
 }
 
-/** 路由形状的单一真源：routes.tsx 按它声明路由，这里按它解析 / 生成地址，
- *  转义与末尾斜杠都交给 react-router，不再手写正则。 */
-export const CHAT_PATTERN = '/c/:chatId';
-export const AUTOMATION_CHAT_PATTERN = '/automation/:taskId/conversations/:chatId';
-/** 项目概览：一段绑定了项目、尚未发送的草稿会话。它落在聊天界面上（面板是 chat），
- *  但需要自己的地址，刷新、分享时才能回到同一个项目；发出首条消息后升级为 `/c/<会话id>`。 */
-export const PROJECT_PATTERN = '/projects/:projectId';
 export function pathForProject(projectId: string): string {
   return generatePath(PROJECT_PATTERN, { projectId });
 }
@@ -33,24 +27,6 @@ export function pathForAutomationChat(taskId: string, chatId: string): string {
 export function isConversationPath(pathname: string = currentPath()): boolean {
   return !/^\/apps(?:\/|$)/.test(pathname) && panelFromPath(pathname) === 'chat' || !!matchPath(AUTOMATION_CHAT_PATTERN, pathname);
 }
-
-/** 这些 slug 不能和服务端自己占着的路径撞车（nginx 把 `/docs`、`/login`、`/register`、
- *  `/redoc`、`/site/`、`/mock-sso/` 直接转给后端，前端根本收不到），所以文档面板用
- *  `/help` 而不是 `/docs`。 */
-const PANEL_SLUGS: Partial<Record<PanelKey, string>> = {
-  personal_agent: 'personal-agent',
-  docs: 'help',
-  app_center: 'app-center',
-  settings: 'settings',
-  my_space: 'my-space',
-  ability_center: 'ability-center',
-  lab: 'lab',
-  projects: 'projects',
-  automation: 'automation',
-  sites: 'sites',
-};
-
-export const ROUTED_PANELS = Object.entries(PANEL_SLUGS) as Array<[PanelKey, string]>;
 
 const PANEL_BY_SLUG = new Map(ROUTED_PANELS.map(([panel, slug]) => [slug, panel]));
 

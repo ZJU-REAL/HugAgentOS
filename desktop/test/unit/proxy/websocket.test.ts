@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 import type { Duplex } from 'node:stream';
-import { FrameMeter, OP_TEXT, acceptKey, encodeFrame } from '../../../src/main/util/ws.ts';
+import { FrameMeter, acceptKey, encodeFrame } from '../../../src/main/util/ws.ts';
 import { MAX_CLIENT_MESSAGE } from '../../../src/main/proxy/websocket.ts';
 import { clientFrame, connectWs, listen, request, startHarness, type Harness } from './helpers.ts';
+import { OP_TEXT } from '../../../src/main/constants.ts';
 
 const upgrades: http.IncomingHttpHeaders[] = [];
 

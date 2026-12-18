@@ -5,9 +5,8 @@ import hmac
 import json
 import os
 import time
+from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
 
-HEADER = "X-Hugagent-Invocation"
-PLUGIN_HEADER = "X-Hugagent-Plugin-Id"
 
 def key():
     value = os.getenv("BACKEND_INTERNAL_TOKEN", "")
@@ -24,7 +23,7 @@ def issue(audience, user_id, chat_id, plugin_id=""):
         {"aud": audience, "user": user_id, "chat": chat_id, "plugin": plugin_id, "expires": time.time() + 90},
         separators=(",", ":")).encode()).decode().rstrip("=")
     signature = hmac.new(key(), body.encode(), hashlib.sha256).hexdigest()
-    return {HEADER: body + "." + signature}
+    return {MCP_INVOCATION_HEADER: body + "." + signature}
 
 def audience_for(url):
     """The built-in server a URL addresses, or None for any other server."""
@@ -42,7 +41,7 @@ def for_url(url, user_id, chat_id, plugin_id=""):
         return {}
 
 def verify(headers, audience):
-    value = headers.get(HEADER, "")
+    value = headers.get(MCP_INVOCATION_HEADER, "")
     try:
         body, signature = value.split(".")
         expected = hmac.new(key(), body.encode(), hashlib.sha256).hexdigest()
@@ -53,7 +52,7 @@ def verify(headers, audience):
             raise ValueError("invalid_audience_or_expiry")
         if claims["user"] != headers.get("x-current-user-id") or claims["chat"] != headers.get("x-chat-id"):
             raise ValueError("identity_mismatch")
-        if claims.get("plugin", "") != headers.get(PLUGIN_HEADER, ""):
+        if claims.get("plugin", "") != headers.get(MCP_PLUGIN_HEADER, ""):
             raise ValueError("plugin_binding_mismatch")
         return claims
     except (ValueError, KeyError, TypeError) as exc:

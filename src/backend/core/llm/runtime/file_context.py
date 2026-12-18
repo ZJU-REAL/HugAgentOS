@@ -26,11 +26,6 @@ def fetch_image_base64(
     return base64.b64encode(raw).decode("utf-8"), mime_type
 
 
-# Rough size of one attachment handle block, reported to the frontend so its
-# context gauge estimates what the backend actually injects for a staged file.
-ATTACHMENT_HANDLE_EST_CHARS = 300
-
-
 def build_file_context(uploaded_files: List[Dict[str, Any]]) -> str:
     """Describe the turn's non-image attachments as handles: name, MIME and ``file_id``.
 
@@ -66,7 +61,7 @@ def build_file_context(uploaded_files: List[Dict[str, Any]]) -> str:
 
 
 def describe_source(source: str) -> str:
-    from core.files.artifacts.reader import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
+    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 
     return {SOURCE_USER_UPLOAD: "用户上传", SOURCE_AI_GENERATED: "AI 生成"}.get(source, "")
 
@@ -133,6 +128,6 @@ def build_historical_files_context(historical_files: List[Dict[str, Any]]) -> st
 
 def ai_source() -> str:
     """Lazy resolve to avoid circular import at module load."""
-    from core.files.artifacts.reader import SOURCE_AI_GENERATED
+    from core.files.constants import SOURCE_AI_GENERATED
 
     return SOURCE_AI_GENERATED

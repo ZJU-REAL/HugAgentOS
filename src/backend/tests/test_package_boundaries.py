@@ -48,11 +48,11 @@ def test_archive_and_manifest_parsing_do_not_depend_on_database_lifecycle():
 
 
 def test_packaged_plugin_discovery_keeps_bundled_resources():
-    from core.capabilities.plugins.packaging.definitions import PLUGIN_BUNDLES_DIR
+    from extensions.paths import PLUGINS_DIR
     from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
     from core.capabilities.plugins.packaging.sources import resolve_plugin_dir
 
-    assert PLUGIN_BUNDLES_DIR == BACKEND / "extensions/plugins"
+    assert PLUGINS_DIR == BACKEND / "extensions/plugins"
     plugin_dir = resolve_plugin_dir("skill-manager")
     assert plugin_dir is not None
     normalized = normalize_plugin_dir(plugin_dir)

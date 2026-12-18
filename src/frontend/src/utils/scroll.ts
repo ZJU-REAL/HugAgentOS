@@ -1,5 +1,3 @@
-// Display threshold for the "back to bottom" button
-export const SCROLL_TO_BOTTOM_BTN_THRESHOLD = 80;
 // 重新跟随的判据：只有滚回底部附近才恢复"流式自动跟到底"。留一点余量，
 // 因为平滑滚动/亚像素布局经常停在离底 1–2px 的位置。
 export const SCROLL_RESUME_THRESHOLD = 8;

@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import timezone
 from typing import Any, Dict
 
-from core.llm.context.usage import SCHEMA_VERSION, build_compaction_context_usage
+from core.llm.context.usage import build_compaction_context_usage
 from core.config import settings as config_settings
 from core.llm.context import budget as compaction
+from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
 
 
 def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
@@ -23,7 +24,7 @@ def get_chat_context_state(chat_service: Any, chat_id: str) -> Dict[str, Any]:
     for row in reversed(rows):
         extra = getattr(row, "extra_data", None)
         raw = extra.get("context_usage") if isinstance(extra, dict) else None
-        if isinstance(raw, dict) and raw.get("schema_version") == SCHEMA_VERSION:
+        if isinstance(raw, dict) and raw.get("schema_version") == CONTEXT_USAGE_SCHEMA_VERSION:
             usage = dict(raw)
             usage_seq = int(getattr(row, "chat_seq", 0) or 0)
             usage["chat_seq"] = usage_seq

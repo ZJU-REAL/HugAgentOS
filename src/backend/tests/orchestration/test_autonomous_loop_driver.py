@@ -22,7 +22,8 @@ from typing import Any, Dict, List
 import orchestration.loops.driver as al
 import pytest
 from orchestration.loops.driver import LoopBudget, run_autonomous_loop
-from orchestration.loops.requirements import CONTINUE, DONE, GoalSpec
+from orchestration.loops.requirements import GoalSpec
+from orchestration.loops.constants import CONTINUE, DONE
 
 
 def _run(coro):

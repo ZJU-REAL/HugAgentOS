@@ -4,13 +4,13 @@ import uuid
 from datetime import timedelta
 from typing import Any, Mapping, Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
-from core.runs.journal import LIVE_STATUSES, RunLeaseLost, RunNotFound
+from core.runs.constants import LIVE_STATUSES, RECOVERY_POLICIES
+from core.runs.journal import RunLeaseLost, RunNotFound
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from core.runs.tool_effects import arguments
 from core.runs.tool_effects import errors
-from core.runs.tool_effects import registry
 from core.runs.tool_effects import types
 from core.infra.time import as_utc
 
@@ -206,7 +206,7 @@ def begin_intent(
     lease_seconds: int = 300,
     _conflict_retries: int = 4,
 ) -> types.IntentDecision:
-    if recovery_policy not in registry.RECOVERY_POLICIES:
+    if recovery_policy not in RECOVERY_POLICIES:
         raise ValueError(f"invalid recovery policy: {recovery_policy}")
     _canonical, args_hash, redacted = arguments.canonical_tool_args(args)
     with self._sessions() as db:

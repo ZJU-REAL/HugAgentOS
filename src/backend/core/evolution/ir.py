@@ -23,6 +23,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from core.evolution.constants import RISK_HIGH, RISK_LOW, RISK_MEDIUM
 
 logger = logging.getLogger(__name__)
 
@@ -56,9 +57,6 @@ OP_WHITELIST: Dict[str, Tuple[str, ...]] = {
 # not declare ``requested_tools``, because the tools are inside the payload.
 CAPABILITY_KINDS = ("agent_profile", "subagent")
 
-RISK_LOW = "low"
-RISK_MEDIUM = "medium"
-RISK_HIGH = "high"
 RISK_TIERS = (RISK_LOW, RISK_MEDIUM, RISK_HIGH)
 
 # Minimum verification each risk tier must clear before activation.

@@ -12,6 +12,7 @@ import time
 from personal_agent.capability_sync import plan as plans
 from personal_agent.capability_sync import store
 from personal_agent.capability_sync import tree as trees
+from personal_agent.constants import SYNC_MANIFEST
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ def apply(agent_id, plan):
                 store.sweep_staged(fd)
                 previous = store.read_manifest(fd, kind)
                 entries = _reconcile(fd, previous, wanted, errors, skipped)
-                if entries != previous or store.kind_of(fd, store.MANIFEST) is None:
+                if entries != previous or store.kind_of(fd, SYNC_MANIFEST) is None:
                     store.write_manifest(fd, kind, entries)
     return {"status": "failed" if errors else "ok", "error": "; ".join(errors) or None, "skipped": skipped}
 

@@ -36,6 +36,7 @@ from core.infra.responses import created_response, success_response
 from features.marketplace import skill_versions as mk
 from features.marketplace import edition as ml
 from core.infra.exceptions import AccessDeniedError
+from core.capabilities.constants import KIND_SKILL
 
 router = APIRouter(prefix="/v1/marketplace", tags=["Skill Marketplace"])
 logger = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ def get_skill(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ml.ensure_item_visible(db, ml.KIND_SKILL, slug, str(user.user_id), resource="marketplace_skill")
+    ml.ensure_item_visible(db, KIND_SKILL, slug, str(user.user_id), resource="marketplace_skill")
     data = mk.get_marketplace_skill(slug, db)
     data["installed"] = market_owner_skill_catalog.is_installed(db, slug, owner_user_id=str(user.user_id))
     return success_response(data=data)
@@ -95,7 +96,7 @@ def install_skill(
     安装即直接可用。只有用户**自助上传**的外部技能才可能触发依赖检查。
     """
     _require_can_install_market_skill(str(user.user_id), db)
-    ml.ensure_item_visible(db, ml.KIND_SKILL, body.slug, str(user.user_id), resource="marketplace_skill")
+    ml.ensure_item_visible(db, KIND_SKILL, body.slug, str(user.user_id), resource="marketplace_skill")
     result = mk.install_marketplace_skill(
         db, body.slug, owner_user_id=str(user.user_id), secrets=body.secrets
     )

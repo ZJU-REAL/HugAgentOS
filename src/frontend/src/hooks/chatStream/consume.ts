@@ -15,7 +15,7 @@ import { _streamActivity,_seenRuns,isRunCancelledByUser,refreshContextAfterCompa
 import type { ChatStreamState } from './state';
 import { readRunTransport, StreamDisconnectedError } from './transport';
 
-import { adoptPersistedBubble,appendTextSeg,appendThinkContent,finalizeRunningTools,findOwnBubble,reclassifyImplicitThinking } from './messageReducer';
+import { adoptPersistedBubble,appendTextSeg,finalizeRunningTools,findOwnBubble } from './messageReducer';
 import { appendOrUpdate,cancelStreamingUpdate,flushStreamingUpdate } from './messageStore';
 export async function processChatStream(resp: Response, opts: ChatStreamOptions): Promise<ChatStreamOutcome> {
 const s = {} as ChatStreamState;
@@ -43,14 +43,9 @@ s.allCitations = [];
 s.metaWorkspaceFiles = null;
 s.metaDurationMs = null;
 s.compactionPending = false;
-s.parseBuffer = '';
 s.deferredThinkingText = undefined;
 s.ontologySidebarAutoOpened = false;
 s.aborted = false;
-s.thinkingPhaseActive = s.enableThinking;
-s.structuredReasoning = false;
-s.implicitThinkSegIdxs = new Set<number>();
-s.sawThinkCloseTag = false;
 s.normalizeToolId = normalizeToolIdValue;
 s.bubbleUid = newMessageUid(true);
 s.bubbleStartedAt = Date.now();
@@ -68,9 +63,6 @@ if (s.seed) {
         timestamp: block.timestamp ?? s.bubbleStartedAt,
     })));
     s.segments.push(...(s.seed.segments || []));
-    // 基态里已有正文：思考阶段早就过了，剥离器等下一个 <think> 再重新武装。
-    if (s.full)
-        s.thinkingPhaseActive = false;
 }
 s.pendingStreamingUpdate = null;
 s.streamingUpdateTimer = null;
@@ -132,19 +124,6 @@ if (s.aborted || s.thrown) {
         : segment);
 }
 finalizeRunningTools(s);
-if (s.parseBuffer) {
-    if (s.thinkingPhaseActive && s.sawThinkCloseTag) {
-        appendThinkContent(s, s.parseBuffer, true);
-    }
-    else {
-        // 整条流从未出现 </think>：残余缓冲是正文，不是思考（结构化 reasoning
-        // 模型无思考输出的场景；旧行为会把它并进思考块）
-        appendTextSeg(s, s.parseBuffer);
-    }
-    s.parseBuffer = '';
-}
-// 兜底：老后端/回放流没有首轮协议标记时，流结束仍无任何 think 标签 → 重归类
-reclassifyImplicitThinking(s);
 s.deferredThinkingText = restoreDeferredThinkingTextFragment(s.segments, s.deferredThinkingText);
 // 收尾统一规则：工具卡/思考块不留在最终答案之后（与历史重建一致，刷新前后不跳变）
 liftTrailingSegmentsAboveFinalText(s.segments);

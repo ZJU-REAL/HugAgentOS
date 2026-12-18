@@ -200,7 +200,8 @@ def register_choose_design(
             }
         return resp_json(payload)
 
-    from core.sandbox.permissions.dispatch_models import ToolPermissionSpec, READ
+    from core.sandbox.permissions.dispatch_models import ToolPermissionSpec
+    from core.sandbox.constants import READ
     from core.sandbox.permissions.tool_specs import local_path_tool
 
     def resolve_image_paths(args, runtime):

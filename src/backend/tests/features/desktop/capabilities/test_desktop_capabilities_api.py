@@ -21,7 +21,7 @@ from core.infra import directory_links as junction
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import skills
 from features.desktop.capabilities import store
-from core.capabilities.identity_rules import KIND_SKILL
+from core.capabilities.constants import KIND_SKILL
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.bridge import client as bridge
 from features.desktop.bridge import skills as cloud_skills

@@ -9,7 +9,7 @@ Worker session (``activation``). While the Assignment runs, every step:
 * waits while core still has work for the session: a live run, or a background
   command whose completion core delivers itself (``commands/delivery``);
 * retries a transient failure with backoff (§6.5), and stops background commands
-  that outlive ``BACKGROUND_LIMIT`` (§6.3);
+  that outlive ``BACKGROUND_LIMIT_S`` (§6.3);
 * otherwise settles the task from the Worker's last Report (``settle``).
 
 Core owns streaming, history, steering, cancellation and command wakes; this module
@@ -29,12 +29,18 @@ from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun
 from core.db.models.command import CommandTask
 from core.db.threads import run_in_session
+from core.runs.constants import LIVE_STATUSES
 from personal_agent import access
 from personal_agent.computer import computer_wait
 from personal_agent.identity.config import concurrency
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWorkItem
 from personal_agent.scheduling import proactive_guard, proactive_tasks
 from personal_agent.worker import activation, inputs, settle
+from core.sandbox.constants import COMMAND_LIVE_STATUSES
+from personal_agent.constants import (
+    ACTIVATION_RETRY_NOTE, BACKGROUND_LIMIT_S, COMPUTER_APPROVAL_KINDS, HANDOVER_STATUSES, INPUTS_BATCH,
+    PROACTIVE_INTERRUPTED_NOTE, PROACTIVE_REVOKED_NOTE, TASK_TERMINAL_STATUSES,
+)
 
 log = logging.getLogger(__name__)
 MAX_ACTIVE_RUNS = 24
@@ -44,8 +50,6 @@ STEP_INTERVAL_SEC = 1.0
 STEP_FAILURES = 5
 MAINTENANCE_INTERVAL_SEC = 60
 TASK_LEASE_SEC = 90
-BACKGROUND_LIMIT = 30 * 60
-LIVE_RUNS = ("pending", "running")
 
 
 @dataclass
@@ -124,7 +128,7 @@ async def dispatch_approved(ident, uid):
         elif action["kind"] == "hugagent.session":
             from personal_agent.sessions.session_manager import dispatch_approved as dispatch_session
             await dispatch_session(ident, uid, action)
-        elif action["kind"] in ("computer.steps", "computer.action"):
+        elif action["kind"] in COMPUTER_APPROVAL_KINDS:
             # The stored identity, not a rebuilt one: its fingerprint is what the user approved.
             from personal_agent.computer.computer import replay
             await replay(ident, uid, action)
@@ -288,7 +292,7 @@ class Executor:
             base = dict(assignment_id=asg.id, task_id=task.id, user_id=agent.user_id, chat_id=asg.chat_id,
                         box=agent.sandbox_session_id, goal=task.goal)
             run = latest_run(db, asg.chat_id)
-            live = run if run is not None and run.status in LIVE_RUNS else None
+            live = run if run is not None and run.status in LIVE_STATUSES else None
             if task.status == "running" and task.run_id != asg.id:
                 # Another Assignment runs the task now and owns whatever runs on its session.
                 return Step("stop", **base)
@@ -296,19 +300,19 @@ class Executor:
             if task.status == "running" and is_proactive(task) and proactive_tasks.revoked(db, agent):
                 # Nobody asked for this task, and the owner may no longer have the agent work: stop it now,
                 # not at the end of its run. An ordinary task finishes the run the user started.
-                proactive_tasks.cancel(db, task, proactive_tasks.REVOKED)
+                proactive_tasks.cancel(db, task, PROACTIVE_REVOKED_NOTE)
                 db.commit()
                 proactive_tasks.settled(agent.id, "task_failed")
             if task.status != "running" or task.run_id != asg.id:
                 return Step("stop", run_id=live.run_id if live else "",
-                            commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in settle.LIVE_COMMANDS], **base)
+                            commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in COMMAND_LIVE_STATUSES], **base)
             now = time.time()
             asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
             if run is not None and run.status in ("failed", "cancelled", "needs_attention"):
                 # Input steered into a run that died before its boundary is delivered again.
                 lost = settle.undelivered_steers(db, run.run_id)
                 if lost: inputs.unconsume(task, lost)
-            updates = inputs.unread(db, task)[:inputs.BATCH]
+            updates = inputs.unread(db, task)[:INPUTS_BATCH]
             if live:
                 asg.run_id, asg.idle_since = live.run_id, None
                 db.commit()
@@ -342,10 +346,10 @@ class Executor:
                 # Core wakes the session with the completion (commands/delivery.prepare).
                 db.commit()
                 return Step("wait", **base)
-            running = [c for c in commands if c["status"] in settle.LIVE_COMMANDS]
+            running = [c for c in commands if c["status"] in COMMAND_LIVE_STATUSES]
             if running and not settle.hands_over(task, asg):
                 asg.idle_since = asg.idle_since or now
-                over = now - asg.idle_since >= BACKGROUND_LIMIT
+                over = now - asg.idle_since >= BACKGROUND_LIMIT_S
                 db.commit()
                 return Step("budget" if over else "wait", commands=running, **base)
             report = settle.report_of(task, asg).get("status")
@@ -356,7 +360,7 @@ class Executor:
                 return Step("wake", **base)
             text = "" if report in ("ready", "dropped") else last_reply(db, asg)
             db.commit()
-            return Step("settle", text=text, final=report in settle.HANDOVER | {"waiting"}, **base)
+            return Step("settle", text=text, final=report in HANDOVER_STATUSES | {"waiting"}, **base)
 
     def _settle(self, asg_id, action, *args, **kwargs):
         with SessionLocal() as db:
@@ -378,8 +382,7 @@ class Executor:
         if task.status in ("failed", "cancelled"): proactive_guard.tell(db, task)
 
     def _release_guard(self, task):
-        from personal_agent.identity.config import TERMINAL
-        if task.status in TERMINAL: proactive_guard.discard(task.agent_id, task.id)
+        if task.status in TASK_TERMINAL_STATUSES: proactive_guard.discard(task.agent_id, task.id)
 
     def _finish(self, db, asg, task, fallback):
         if proactive_tasks.fails_quietly(task, asg, fallback):
@@ -396,7 +399,7 @@ class Executor:
     def _halt(self, db, asg, task, action, *args):
         """``settle.cancelled`` or ``settle.over_budget``; a proactive task they would pause with a notice fails quietly."""
         if proactive_tasks.gives_up(task, resumes=action is settle.cancelled):
-            return proactive_tasks.fail_quietly(db, asg, task, proactive_tasks.INTERRUPTED)
+            return proactive_tasks.fail_quietly(db, asg, task, PROACTIVE_INTERRUPTED_NOTE)
         action(db, asg, task, *args)
 
     def _end(self, asg_id, reason):
@@ -438,7 +441,7 @@ class Executor:
         elif s.kind == "wake":
             await self.activate(asg_id)
         elif s.kind == "retry":
-            await self.activate(asg_id, activation.RETRY.format(reason=s.reason))
+            await self.activate(asg_id, ACTIVATION_RETRY_NOTE.format(reason=s.reason))
         elif s.kind == "fail":
             await asyncio.to_thread(self._settle, asg_id, self._fail, s.reason)
         elif s.kind == "needs_attention":
@@ -534,7 +537,7 @@ class Executor:
                     # Same outcome as the step path: an unknown tool effect waits for the user.
                     settle.failed(db, asg, task, run.failure_reason or "", unknown=True)
                     continue
-                if run is not None and (run.status in LIVE_RUNS
+                if run is not None and (run.status in LIVE_STATUSES
                                         or (run.status == "completed" and run.created_at >= asg.created_at)):
                     asg.owner = task.owner = self.identity
                     asg.lease_until = task.lease_until = now + TASK_LEASE_SEC

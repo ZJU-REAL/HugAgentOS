@@ -20,7 +20,11 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from core.capabilities.catalog.overrides import OVERRIDE_MARKET_INSTALLED, CatalogService, market_installed
+from core.capabilities.catalog.overrides import CatalogService, market_installed
+from core.capabilities.constants import (
+    KIND_MCP,
+    OVERRIDE_MARKET_INSTALLED,
+)
 from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS
 from core.capabilities.mcp.service import is_removed_builtin_mcp_server, mcp_owner
 from core.config.user_intros import MCP_SERVER_USER_INTROS
@@ -28,7 +32,7 @@ from core.db.models import AdminMcpServer
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import edition as ml
 from features.marketplace.api.catalog_ownership import _plugin_component_ids
-from features.marketplace.mcp_state import MCP_MARKET_CATEGORIES
+from features.marketplace.constants import MCP_MARKET_CATEGORIES
 from features.marketplace.mcp_validation import normalize_auth_config
 from features.marketplace.models import McpMarketInstallation
 
@@ -139,7 +143,7 @@ def install_org_item(db: Session, slug: str, user_id: str) -> Dict[str, Any]:
     """Turn a organization connector on for one user, even when the admin left it off."""
     from core.capabilities.catalog.resolver import invalidate_after_override
 
-    ml.ensure_item_visible(db, ml.KIND_MCP, slug, user_id, resource="mcp_market_item")
+    ml.ensure_item_visible(db, KIND_MCP, slug, user_id, resource="mcp_market_item")
     row = _org_row(db, slug)
     override = _overrides(db, user_id).get(row.server_id) or {}
     config = {**(override.get("config") or {}), OVERRIDE_MARKET_INSTALLED: True}

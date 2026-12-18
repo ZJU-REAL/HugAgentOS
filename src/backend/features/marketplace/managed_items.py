@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional, Protocol
 from sqlalchemy.orm import Session
 
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
+from core.capabilities.constants import KIND_MCP
 
 
 class ManagedItemOwner(Protocol):
@@ -90,9 +91,9 @@ def try_install(db: Session, slug: str, owner_user_id: Optional[str],
     if item.status != "active":
         raise BadRequestError(message=f"「{item.display_name}」当前已暂停，暂不能安装")
     if owner_user_id is not None:
-        if slug in ml.get_disabled_ids(db, ml.KIND_MCP):
+        if slug in ml.get_disabled_ids(db, KIND_MCP):
             raise ResourceNotFoundError("mcp_market_item", slug)
-        ml.ensure_item_visible(db, ml.KIND_MCP, slug, owner_user_id, resource="mcp_market_item")
+        ml.ensure_item_visible(db, KIND_MCP, slug, owner_user_id, resource="mcp_market_item")
         if slug in mcp_copies.system_server_ids(db):
             raise BadRequestError(message=f"「{item.display_name}」已由系统统一提供，无需重复安装")
     return owner.install(db, item, version, owner_user_id=owner_user_id, installed_by=installed_by)

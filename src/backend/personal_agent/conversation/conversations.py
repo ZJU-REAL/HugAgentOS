@@ -4,15 +4,15 @@ from sqlalchemy import select
 from core.db.models import ChatSession, ChatMessage
 from integrations.channels.models import ChannelConnection
 from personal_agent.models import PersonalMessageTask
+from personal_agent.constants import CHANNEL_MARKER
 
-MARKER = "personal_agent_channel"
 
 def require_session(db, agent, chat_id=None):
     if agent is None: raise LookupError("Conversation not found")
     ident = chat_id or agent.chat_id
     row = db.get(ChatSession, ident)
     if (not row or row.user_id != agent.user_id or row.deleted_at
-            or (ident != agent.chat_id and (row.extra_data or {}).get(MARKER) != agent.id)):
+            or (ident != agent.chat_id and (row.extra_data or {}).get(CHANNEL_MARKER) != agent.id)):
         raise LookupError("Conversation not found")
     return row
 
@@ -30,7 +30,7 @@ def channel_session(db, agent, conn, msg):
         name = (getattr(msg, "sender_name", "") or peer) if kind == "p2p" else peer
         row = ChatSession(chat_id=ident, user_id=agent.user_id, title=name[:200],
             channel_id=conn.channel_id, external_conversation_id=peer,
-            extra_data={MARKER: agent.id, "personal_agent": True, "channel_type": conn.channel_type,
+            extra_data={CHANNEL_MARKER: agent.id, "personal_agent": True, "channel_type": conn.channel_type,
                         "channel_chat_type": kind})
         db.add(row); db.flush()
     from personal_agent.channels.channel_bridge import pack
@@ -99,7 +99,7 @@ def listing(svc):
     svc.db.commit()
     sessions = svc.db.scalars(select(ChatSession).where(
         ChatSession.user_id == svc.user_id, ChatSession.deleted_at.is_(None),
-        ChatSession.extra_data[MARKER].as_string() == agent.id)
+        ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id)
         .order_by(ChatSession.last_message_at.desc().nullslast(), ChatSession.created_at.desc())).all()
     from personal_agent.conversation.service import shown_in_chat
     result = []

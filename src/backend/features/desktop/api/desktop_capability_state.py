@@ -9,12 +9,3 @@ gateway_client: Optional[httpx.AsyncClient] = None
 
 
 bearer = HTTPBearer(auto_error=False)
-
-
-RUNTIME_CONTEXT_HEADERS = {
-    "x-chat-id",
-    "x-channel-id",
-    "x-conversation-id",
-    "x-allowed-dataset-ids",
-    "x-reranker-enabled",
-}

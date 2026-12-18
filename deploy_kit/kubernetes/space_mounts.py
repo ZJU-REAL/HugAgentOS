@@ -19,26 +19,41 @@ def apply_object_volumes(pod_spec, volumes):
     specs, roots = [], set()
     for volume in objects:
         obj = volume.ossfs
-        match = re.fullmatch(r"/workspace/(myspace|teamspace)/([A-Za-z0-9_-]{1,128})", volume.mount_path)
+        # Spaces mount at /workspace/{myspace,teamspace}/<id>; skills (read-only)
+        # at /workspace/.skills/{shared,own} from the skills prefix.
+        match = re.fullmatch(r"/workspace/(myspace|teamspace|\.skills)/([A-Za-z0-9_-]{1,128})", volume.mount_path)
         prefix = volume.sub_path or ""
-        if (not match or not prefix.startswith(config["HUGAGENT_SPACE_PREFIX"].rstrip("/") + "/spaces/")
-                or any(p in ("", ".", "..") for p in prefix.split("/"))):
+        base = config["HUGAGENT_SPACE_PREFIX"].rstrip("/")
+        if match and match[1] == ".skills":
+            # Read-only: the shared skills at .../shared, one user's own at .../own.
+            expected = {"shared": rf"{re.escape(base)}/skills/shared",
+                        "own": rf"{re.escape(base)}/skills/users/[A-Za-z0-9._-]{{1,64}}"}.get(match[2])
+            valid = bool(expected and re.fullmatch(expected, prefix) and volume.read_only)
+        else:
+            valid = bool(match and prefix.startswith(base + "/spaces/"))
+        if not valid or any(p in ("", ".", "..") for p in prefix.split("/")):
             raise ValueError("Invalid authorized space path")
         if (obj.bucket != config["HUGAGENT_SPACE_BUCKET"] or obj.endpoint != config["HUGAGENT_SPACE_ENDPOINT"]
                 or obj.access_key_id != "server-managed" or obj.access_key_secret != "server-managed"
                 or obj.options):
             raise ValueError("Object mounts require fixed server credentials and options")
         roots.add(match[1])
-        specs.append({"path": volume.mount_path, "prefix": prefix, "read_only": volume.read_only})
+        # Spaces are edited from both sides, so nothing is cached. Skills change only
+        # when republished: their metadata is cached briefly (SKILL_METADATA_TTL_S
+        # in the backend's object_fs transport), saving a round trip per file open.
+        specs.append({"path": volume.mount_path, "prefix": prefix, "read_only": volume.read_only,
+                      "cache_ttl": 30 if match[1] == ".skills" else 0})
     if len({s["path"] for s in specs}) != len(specs):
         raise ValueError("Duplicate object mount destination")
     mounts = pod_spec["containers"][0].setdefault("volumeMounts", [])
-    if any(m["mountPath"].rstrip("/") in ("/workspace", "/workspace/myspace", "/workspace/teamspace") for m in mounts):
+    if any(m["mountPath"].rstrip("/") in ("/workspace", "/workspace/myspace", "/workspace/teamspace",
+                                          "/workspace/.skills") for m in mounts):
         raise ValueError("Space root conflicts with another volume")
     pod_volumes = pod_spec.setdefault("volumes", [])
     helper_mounts = []
     for root in sorted(roots):
-        name, path = "hugagent-" + root, "/workspace/" + root
+        # Kubernetes volume names are DNS labels: no leading dot.
+        name, path = "hugagent-" + root.lstrip("."), "/workspace/" + root
         if any(v["name"] == name for v in pod_volumes):
             raise ValueError("Reserved space volume name")
         pod_volumes.append({"name": name, "emptyDir": {}})

@@ -15,10 +15,10 @@ from types import SimpleNamespace
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from extensions.paths import DEFAULT_AGENTS_DIR
+from core.capabilities.constants import BUILTIN_AGENT_PREFIX
 
 logger = logging.getLogger(__name__)
 
-BUILTIN_AGENT_PREFIX = "builtin."
 
 @dataclass(frozen=True)
 class BuiltinSubagentSpec:

@@ -1,8 +1,8 @@
 // Flat status frames over /__desktop/setup/status and the events socket.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { OP_CLOSE, OP_PING, OP_TEXT } from '../../../src/main/util/ws.ts';
 import { clientFrame, connectWs, request, startHarness, type Harness, type WsClient } from './helpers.ts';
+import { OP_CLOSE, OP_PING, OP_TEXT } from '../../../src/main/constants.ts';
 
 let h: Harness;
 before(async () => {

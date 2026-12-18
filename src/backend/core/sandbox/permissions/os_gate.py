@@ -110,7 +110,7 @@ def protected_read_paths() -> tuple[str, ...]:
     resolves the *narrowest* matching entry, and the writable workspace root is
     deeper than the data root denied here.
     """
-    from core.config.runtime_env import CAPS_ROOT_ENV
+    from core.config.constants import CAPS_ROOT_ENV
 
     candidates = [local_state_dir()]
     caps_root = (os.getenv(CAPS_ROOT_ENV) or "").strip()
@@ -134,7 +134,7 @@ def capability_skill_roots() -> tuple[str, ...]:
     skills above, a store keeps hundreds of them, and Seatbelt compiles the
     profile for every command in time that grows with the square of its paths.
     """
-    from core.config.runtime_env import CAPS_ROOT_ENV
+    from core.config.constants import CAPS_ROOT_ENV
 
     raw = (os.getenv(CAPS_ROOT_ENV) or "").strip()
     if not raw:

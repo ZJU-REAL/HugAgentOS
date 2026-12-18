@@ -2,19 +2,17 @@ import { useMemo, useRef, useState } from 'react';
 import { Button, Dropdown, Segmented, message, type MenuProps } from 'antd';
 import { CloudUpload, Download, Pencil, Plus, Power, Store, Trash2, Upload } from 'lucide-react';
 import {
-  deleteMySkill, exportMySkillZip, getMarketplaceSkillDetail, getMarketplaceSkills, getMySkillSubmissions, installMarketplaceSkill, submitSkillToMarketplace, uploadMySkill, withdrawSkillSubmission,
+  skillMarketSource, deleteMySkill, exportMySkillZip, getMySkillSubmissions, submitSkillToMarketplace, uploadMySkill, withdrawSkillSubmission,
 } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
 import { useAuthStore, useCatalogStore } from '../../stores';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useDesktopCapabilityStore } from '../../stores/desktopCapabilityStore';
-import type { MarketplaceFetchers, MarketplaceSubmission, SkillItem } from '../../types';
+import type { MarketplaceSubmission, SkillItem } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
-import { MARKETPLACE_CATEGORIES } from '../../utils/constants';
 import { mergeDeviceSkills } from '../../utils/deviceSkillCatalog';
 import { AskCard, confirmDanger } from '../ui';
-import { ABILITY_TAB_TITLE } from './abilityTabs';
 import { CapabilityChanges } from './CapabilityChanges';
 import { CapabilityLibrary, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
 import { LibraryEmpty } from './LibraryEmpty';
@@ -27,9 +25,9 @@ import { useLibraryPage, type LibraryTab } from './useLibraryPage';
 import { useListings } from './useListings';
 import { searchGroups } from './library/selection';
 import { useSkillMarket } from './useSkillMarket';
+import { ABILITY_TAB_TITLE, MARKETPLACE_CATEGORIES } from '../../constants/catalog';
 
 const NEW = '__new__';
-const MARKET: MarketplaceFetchers = { loadList: getMarketplaceSkills, loadDetail: getMarketplaceSkillDetail, install: installMarketplaceSkill };
 const listingTarget = (listing: MarketplaceSubmission) => listing.skill_id;
 
 export function SkillsPage() {
@@ -92,7 +90,7 @@ export function SkillsPage() {
   ];
 
   const market = useSkillMarket({
-    active: canInstall && (tab === 'market' || !!needle), fetchers: MARKET, scopeLabel: t('仅自己可用'), onInstalled: () => void fetchCatalog(),
+    active: canInstall && (tab === 'market' || !!needle), fetchers: skillMarketSource, scopeLabel: t('仅自己可用'), onInstalled: () => void fetchCatalog(),
     open: item => {
       const installed = skills.find(skill => skill.id === item.slug || skill.name === item.display_name);
       return installed && (() => { setTab('installed'); setQuery(''); selection.select(installed.id); });

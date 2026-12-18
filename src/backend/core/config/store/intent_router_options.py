@@ -9,14 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from core.config.store import system_config
+from core.config.constants import INTENT_ROUTER_DEFAULT_FALLBACK_SLUG, SIDE_CALL_DEFAULT_TIMEOUT_MS, STRATEGIES, STRATEGY_SMART_KEEP
 
-STRATEGY_SMART_KEEP = "smart_keep"
-STRATEGY_PER_TURN = "per_turn"
-STRATEGY_FIRST_TURN = "first_turn"
-STRATEGIES = (STRATEGY_SMART_KEEP, STRATEGY_PER_TURN, STRATEGY_FIRST_TURN)
-
-DEFAULT_FALLBACK_SLUG = "standard"
-DEFAULT_TIMEOUT_MS = 5000
 _MIN_TIMEOUT_MS = 500
 _MAX_TIMEOUT_MS = 60_000
 
@@ -27,8 +21,8 @@ class IntentRouterOptions:
     strategy: str = STRATEGY_SMART_KEEP
     #: 空元组 = 全部启用的官方模式。
     candidate_slugs: tuple[str, ...] = ()
-    fallback_slug: str = DEFAULT_FALLBACK_SLUG
-    timeout_ms: int = DEFAULT_TIMEOUT_MS
+    fallback_slug: str = INTENT_ROUTER_DEFAULT_FALLBACK_SLUG
+    timeout_ms: int = SIDE_CALL_DEFAULT_TIMEOUT_MS
 
 
 DISABLED = IntentRouterOptions()
@@ -48,7 +42,7 @@ def timeout_ms(raw: object) -> int:
     try:
         value = int(str(raw).strip())
     except (TypeError, ValueError):
-        return DEFAULT_TIMEOUT_MS
+        return SIDE_CALL_DEFAULT_TIMEOUT_MS
     return min(_MAX_TIMEOUT_MS, max(_MIN_TIMEOUT_MS, value))
 
 
@@ -59,15 +53,15 @@ def intent_router_options() -> IntentRouterOptions:
         enabled = truthy(get("intent_router.enable", "false"))
         strategy = str(get("intent_router.strategy", STRATEGY_SMART_KEEP) or "").strip().lower()
         candidates = _slug_list(get("intent_router.candidate_slugs", ""))
-        fallback = str(get("intent_router.fallback_slug", DEFAULT_FALLBACK_SLUG) or "").strip()
-        timeout = timeout_ms(get("intent_router.timeout_ms", str(DEFAULT_TIMEOUT_MS)))
+        fallback = str(get("intent_router.fallback_slug", INTENT_ROUTER_DEFAULT_FALLBACK_SLUG) or "").strip()
+        timeout = timeout_ms(get("intent_router.timeout_ms", str(SIDE_CALL_DEFAULT_TIMEOUT_MS)))
     except Exception:  # noqa: BLE001 — 配置层异常按未开启处理
         return DISABLED
     return IntentRouterOptions(
         enabled=enabled,
         strategy=strategy if strategy in STRATEGIES else STRATEGY_SMART_KEEP,
         candidate_slugs=candidates,
-        fallback_slug=fallback or DEFAULT_FALLBACK_SLUG,
+        fallback_slug=fallback or INTENT_ROUTER_DEFAULT_FALLBACK_SLUG,
         timeout_ms=timeout,
     )
 

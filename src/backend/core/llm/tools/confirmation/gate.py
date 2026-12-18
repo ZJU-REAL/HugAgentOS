@@ -5,10 +5,26 @@ import asyncio
 import logging
 import time
 from typing import Any, Dict, Optional
+from core.llm.constants import HUMAN_INTERACTION_MAX_WAIT_SECONDS
 from . import state
 
 from .shared import _load_session_grants, _save_session_grant
 from .pending import _register_pending, _wait_pending
+from core.sandbox.constants import (
+    DECISION_ALLOW,
+    DECISION_ALLOW_SESSION,
+    DECISION_CHOICE,
+    DECISION_DENY,
+    DECISION_SKIP,
+    KIND_AUTOMATION,
+    KIND_DESIGN_PICK,
+    KIND_LOCAL_CMD,
+    KIND_LOCAL_PATH_PREFIX,
+    KIND_MYSPACE,
+    KIND_TOOL_PERMISSION,
+    KIND_TOOL_PREFIX,
+    STATUS_BLOCKED,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,34 +36,34 @@ async def gate(
     logical_path: str,
     interactive: bool,
     summary: str = "",
-    timeout: float = state._DEFAULT_WAIT_S,
-    kind: str = state.KIND_MYSPACE,
+    timeout: float = HUMAN_INTERACTION_MAX_WAIT_SECONDS,
+    kind: str = KIND_MYSPACE,
     approval_user_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Authorize a write or suspend until its scoped human/account decision."""
     if not state._confirm_enabled(kind):
         return None
     if not interactive:
-        if kind == state.KIND_LOCAL_CMD or kind.startswith(state.KIND_LOCAL_PATH_PREFIX):
+        if kind == KIND_LOCAL_CMD or kind.startswith(KIND_LOCAL_PATH_PREFIX):
             return {
-                "status": state.STATUS_BLOCKED,
+                "status": STATUS_BLOCKED,
                 "op": op,
                 "logical_path": logical_path,
                 "error": "非交互模式（批量/子智能体）无法向用户确认本机操作，该操作已拒绝。请在主对话中由用户亲自执行或预先调整授权。",
             }
         if (
-            kind == state.KIND_AUTOMATION
-            or kind == state.KIND_TOOL_PERMISSION
-            or kind.startswith(state.KIND_TOOL_PREFIX)
+            kind == KIND_AUTOMATION
+            or kind == KIND_TOOL_PERMISSION
+            or kind.startswith(KIND_TOOL_PREFIX)
         ):
             return {
-                "status": state.STATUS_BLOCKED,
+                "status": STATUS_BLOCKED,
                 "op": op,
                 "logical_path": logical_path,
                 "error": "非交互模式（批量/子智能体/渠道任务）无法向用户确认该工具操作，该操作已拒绝。请在可交互的主对话中由用户亲自执行。",
             }
         return {
-            "status": state.STATUS_BLOCKED,
+            "status": STATUS_BLOCKED,
             "op": op,
             "logical_path": logical_path,
             "error": "非交互模式（批量/子智能体）禁止写用户「我的空间」。请改写到本次会话的工作目录（相对路径），或由用户在主对话中亲自操作。",
@@ -102,7 +118,7 @@ async def gate(
     )
 
     def _claim_first(pd: state._Pending, decision: str) -> bool:
-        first = decision in (state.DECISION_ALLOW, state.DECISION_ALLOW_SESSION) and (
+        first = decision in (DECISION_ALLOW, DECISION_ALLOW_SESSION) and (
             not pd.performed
         )
         if first:
@@ -117,7 +133,7 @@ async def gate(
         timeout=timeout,
         in_lock_extract=_claim_first,
     )
-    if decision in (state.DECISION_ALLOW, state.DECISION_ALLOW_SESSION):
+    if decision in (DECISION_ALLOW, DECISION_ALLOW_SESSION):
         if first:
             state.logger.info(
                 "[tool-confirmation] 用户已批准(%s) chat=%s path=%s → 放行写入",
@@ -138,7 +154,7 @@ async def gate(
             "logical_path": logical_path,
             "message": state._intercept_message(kind, "dedup", op, logical_path, p.summary),
         }
-    if decision == state.DECISION_DENY:
+    if decision == DECISION_DENY:
         return {
             "status": "denied_by_user",
             "op": op,
@@ -159,21 +175,21 @@ async def pick(
     question: str,
     options: list,
     interactive: bool,
-    timeout: float = state._DEFAULT_WAIT_S,
+    timeout: float = HUMAN_INTERACTION_MAX_WAIT_SECONDS,
 ) -> Dict[str, Any]:
     """Wait for a design choice; permission presets never answer content questions."""
     if not interactive:
         return {
-            "status": state.STATUS_BLOCKED,
+            "status": STATUS_BLOCKED,
             "error": "当前为非交互模式（批量/子智能体/渠道机器人），无法弹出设计选择器。请直接选择你认为最合适的方案继续。",
         }
     cid_key = chat_id or "_nochat_"
-    key = (state.KIND_DESIGN_PICK, "design_pick", (question or "")[:120])
+    key = (KIND_DESIGN_PICK, "design_pick", (question or "")[:120])
 
     def _reject_concurrent(st: state._ChatConfirm):
         for ocid, other in st.pending.items():
             if (
-                other.kind == state.KIND_DESIGN_PICK
+                other.kind == KIND_DESIGN_PICK
                 and other.decision is None
                 and (st.key_index.get(key) != ocid)
             ):
@@ -194,7 +210,7 @@ async def pick(
             summary=question or "请选择一个设计方案",
             ts=time.monotonic(),
             event=asyncio.Event(),
-            kind=state.KIND_DESIGN_PICK,
+            kind=KIND_DESIGN_PICK,
             payload={"question": question, "options": options},
         ),
         precheck=_reject_concurrent,
@@ -217,9 +233,9 @@ async def pick(
         timeout=timeout,
         in_lock_extract=lambda pd, _d: pd.choice,
     )
-    if decision == state.DECISION_CHOICE and choice:
+    if decision == DECISION_CHOICE and choice:
         state.logger.info("[design-pick] 用户选中 chat=%s option=%s", cid_key, choice)
         return {"status": "chosen", "option_id": choice}
-    if decision == state.DECISION_SKIP:
+    if decision == DECISION_SKIP:
         return {"status": "skipped"}
     return {"status": "timeout"}

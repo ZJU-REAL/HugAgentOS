@@ -101,6 +101,7 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
     }
     case '/__desktop/pick-local-folder':
     case '/__desktop/pick-grant-folder': {
+      // 与前端契约：事件名对应 src/frontend/src/constants/events.ts 的 DESKTOP_LOCAL_FOLDER_EVENT / DESKTOP_GRANT_FOLDER_EVENT。
       const event = path === '/__desktop/pick-local-folder' ? 'hugagent:local-folder' : 'hugagent:grant-folder';
       later(async () => {
         const picked = await shell.pickFolder(shell.windows.get(label));

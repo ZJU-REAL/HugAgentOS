@@ -4,7 +4,8 @@ import contextvars
 from contextlib import AsyncExitStack, asynccontextmanager
 from mcp import types
 from core.llm.mcp.callbacks import route
-from core.llm.mcp.client import make_client
+from core.infra.hashing import stable_json_hash
+from core.llm.mcp.client import discovery_timeout, make_client
 
 MAX_PAGES = 100
 
@@ -57,12 +58,22 @@ async def _pages(method, field):
     raise ValueError(f"MCP {field} listing exceeded {MAX_PAGES} pages")
 
 
+def tool_signature(descriptors):
+    """Digest of the exact tool surface a run's permissions were decided on."""
+    return stable_json_hash(sorted((d.name, d.model_dump(mode="json")) for d in descriptors))
+
+
 class Session:
-    """Owns one SDK client from a dedicated task, so any run's task may call through it."""
+    """Owns one SDK client from a dedicated task, so any run's task may call through it.
+
+    A deferred session starts from a recent listing of the same server and connects on its
+    first call; until then it holds no connection, and the run sees the cached surface.
+    """
 
     def __init__(self, name, cfg):
         self.name, self.cfg = name, cfg
         self.client = None
+        self.ready = False
         self.descriptors = []
         self.context = []  # (kind, descriptor) for advertised resources, templates and prompts
         # The server's own usage guidance from the initialize handshake (empty when it sends none).
@@ -70,12 +81,23 @@ class Session:
         self.calls = CallGate()
         self.in_flight = set()
         self.failed = False
+        # Deferred sessions only: the tool surface the run was built on, whether the live
+        # one differs, the first connection failure (later calls in the run fail fast)
+        # and the observers of both.
+        self.expected_tools = None
+        self.surface_changed = False
+        self.connect_error = None
+        self.on_connect_failure = None
+        self.on_surface_changed = None
+        self._connecting = asyncio.Lock()
+        self._closed = False
         self._stop = asyncio.Event()
         self._owner = None
 
     @property
     def stopped(self):
-        return self._stop.is_set() or self.failed or (self._owner is not None and self._owner.done())
+        return (self._closed or self._stop.is_set() or self.failed
+                or (self._owner is not None and self._owner.done()))
 
     async def _sampling(self, context, params):
         call = route(self)
@@ -100,6 +122,14 @@ class Session:
                 raise ValueError("Duplicate MCP tool name")
             self.descriptors = descriptors
             client.freeze(descriptors)
+        if self.expected_tools is not None:
+            # A deferred run's tools were built on a cached listing. A changed live list
+            # does not fail the server: each tool checks its own definition before calling
+            # (RemoteTool), and the run's resource and prompt tools already exist.
+            if capabilities.tools is None:
+                self.descriptors = []
+            self.surface_changed = tool_signature(self.descriptors) != self.expected_tools
+            return
         listings = []
         if capabilities.resources is not None:
             listings += [("resource", client.list_resources, "resources"),
@@ -123,29 +153,71 @@ class Session:
             else:
                 raise
 
-    @classmethod
-    async def open(cls, name, cfg):
-        session = cls(name, cfg)
-        client = make_client(name, cfg, sampling_callback=session._sampling,
-                             elicitation_callback=session._elicitation)
+    async def _start(self):
+        client = make_client(self.name, self.cfg, sampling_callback=self._sampling,
+                             elicitation_callback=self._elicitation)
         ready = asyncio.get_running_loop().create_future()
         # A fresh context keeps run-scoped ContextVars out of the long-lived session task.
-        session._owner = asyncio.create_task(session._own(client, ready), name=f"mcp-session:{name}",
-                                             context=contextvars.Context())
+        self._owner = asyncio.create_task(self._own(client, ready), name=f"mcp-session:{self.name}",
+                                          context=contextvars.Context())
         try:
-            await asyncio.wait_for(asyncio.shield(ready), timeout=float(cfg.get("discovery_timeout") or 30))
+            await asyncio.wait_for(asyncio.shield(ready), timeout=discovery_timeout(self.cfg))
         except BaseException:
-            session._stop.set()
+            self._stop.set()
             from core.infra.task_lifecycle import cancel_and_join
             try:
-                await cancel_and_join(session._owner)
+                await cancel_and_join(self._owner)
             finally:
                 if ready.done() and not ready.cancelled():
                     ready.exception()
             raise
+        self.ready = True
+        # Any working connection, whatever opened it, ends the server's failure cooldown.
+        from core.llm.mcp.discovery import record_success
+        record_success(self.name)
+
+    @classmethod
+    async def open(cls, name, cfg):
+        session = cls(name, cfg)
+        await session._start()
         return session
 
+    @classmethod
+    def deferred(cls, name, cfg, *, descriptors, context, instructions, signature):
+        """A session bound to a cached listing whose ``tool_signature`` is ``signature``."""
+        session = cls(name, cfg)
+        session.descriptors, session.context, session.instructions = descriptors, context, instructions
+        session.expected_tools = signature
+        return session
+
+    async def connect(self):
+        """Connect a deferred session once; concurrent first calls share the attempt."""
+        if self.ready:
+            return
+        async with self._connecting:
+            if self.ready:
+                return
+            if self.connect_error is not None:
+                raise self.connect_error
+            if self._closed:
+                raise RuntimeError("MCP run lease is closed")
+            try:
+                await self._start()
+            except BaseException as exc:
+                if not self._closed:
+                    # Leave the session unconnected rather than stopped: a cancelled
+                    # attempt may be retried, a failed one answers from connect_error.
+                    self._owner, self.client, self._stop = None, None, asyncio.Event()
+                if isinstance(exc, Exception):
+                    self.connect_error = exc
+                    if self.on_connect_failure is not None:
+                        self.on_connect_failure(exc)
+                raise
+            if self.surface_changed and self.on_surface_changed is not None:
+                self.on_surface_changed()
+
     async def close(self):
+        self._closed = True
         self._stop.set()
         if self._owner is not None:
             await asyncio.shield(self._owner)

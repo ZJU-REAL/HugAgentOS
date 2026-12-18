@@ -21,9 +21,7 @@ from core.chat import inflight
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from core.db.models.chat import reserve_chat_sequences
 from core.chat.limits import clamp_message_content
-
-LIVE_RUN_STATUSES = ("pending", "running")
-TERMINAL_RUN_STATUSES = ("completed", "failed", "cancelled")
+from core.runs.constants import FINISH_STATUSES, LIVE_STATUSES
 MAIN_WRITER_SLOT = "main"
 
 
@@ -391,11 +389,11 @@ class ChatSequencer:
     def release_writer(self, run_id: str, *, terminal_status: str) -> bool:
         """CAS a live run to terminal and release its unique writer slot."""
 
-        if terminal_status not in TERMINAL_RUN_STATUSES:
+        if terminal_status not in FINISH_STATUSES:
             raise ValueError(f"not a terminal status: {terminal_status}")
         affected = (
             self.db.query(ChatRun)
-            .filter(ChatRun.run_id == run_id, ChatRun.status.in_(LIVE_RUN_STATUSES))
+            .filter(ChatRun.run_id == run_id, ChatRun.status.in_(LIVE_STATUSES))
             .update(
                 {
                     "status": terminal_status,

@@ -1,4 +1,4 @@
-export const MAX_FIND_HITS = 2000;
+import { MAX_FIND_HITS } from '../../../constants/chat';
 
 const fold = (text: string) => {
   const lower = text.toLowerCase();

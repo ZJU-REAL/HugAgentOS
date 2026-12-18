@@ -10,18 +10,28 @@ from __future__ import annotations
 import math
 import time
 from typing import Any, Dict, Mapping
+from core.llm.constants import (
+    CONTEXT_USAGE_SCHEMA_VERSION,
+    KIND_ATTACHMENT,
+    KIND_IDENTITY,
+    KIND_MEMORY,
+    KIND_PROJECT,
+    KIND_REMINDER,
+    KIND_SYSTEM_RULE,
+    KIND_THINKING,
+    TOOL_KINDS,
+    VISIBILITY_MANIFEST_ONLY,
+)
 
-SCHEMA_VERSION = "context-usage.v2"
 BREAKDOWN_KEYS = ("messages", "tools", "thinking", "files", "system", "input")
 _SYSTEM_KINDS = {
-    "system_rule",
-    "identity",
-    "project_material",
+    KIND_SYSTEM_RULE,
+    KIND_IDENTITY,
+    KIND_PROJECT,
     "reference",
-    "memory",
-    "reminder",
+    KIND_MEMORY,
+    KIND_REMINDER,
 }
-_TOOL_KINDS = {"tool_call", "tool_result"}
 
 
 def _non_negative(value: Any) -> int:
@@ -49,15 +59,15 @@ def _manifest_breakdown(manifest: Mapping[str, Any]) -> Dict[str, int]:
     if not isinstance(included, list):
         included = []
     for item in included:
-        if not isinstance(item, Mapping) or item.get("visibility") == "manifest_only":
+        if not isinstance(item, Mapping) or item.get("visibility") == VISIBILITY_MANIFEST_ONLY:
             continue
         tokens = _non_negative(item.get("final_tokens", item.get("token_estimate")))
         kind = str(item.get("kind") or "")
-        if kind in _TOOL_KINDS:
+        if kind in TOOL_KINDS:
             breakdown["tools"] += tokens
-        elif kind == "thinking":
+        elif kind == KIND_THINKING:
             breakdown["thinking"] += tokens
-        elif kind == "attachment":
+        elif kind == KIND_ATTACHMENT:
             breakdown["files"] += tokens
         elif kind in _SYSTEM_KINDS:
             breakdown["system"] += tokens
@@ -162,7 +172,7 @@ def build_context_usage_snapshot(
     used = prompt + completion
 
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": CONTEXT_USAGE_SCHEMA_VERSION,
         "captured_at_ms": time.time_ns() // 1_000_000,
         "source": "provider" if exact else "backend_estimate",
         "exact": exact,
@@ -204,7 +214,7 @@ def build_compaction_context_usage(
     )
     used = sum(breakdown.values())
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": CONTEXT_USAGE_SCHEMA_VERSION,
         "captured_at_ms": time.time_ns() // 1_000_000,
         "source": "compaction_estimate",
         "exact": False,
@@ -223,7 +233,6 @@ def build_compaction_context_usage(
 
 __all__ = [
     "BREAKDOWN_KEYS",
-    "SCHEMA_VERSION",
     "build_compaction_context_usage",
     "build_context_usage_snapshot",
 ]

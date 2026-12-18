@@ -11,6 +11,7 @@ from features.desktop.auth import login_store as store
 from core.auth.session import validate_session
 from core.config.settings import settings
 from core.infra.responses import success_response
+from features.desktop.constants import POLL_INTERVAL
 
 router = APIRouter(prefix="/v1/auth/desktop/requests", tags=["Auth"])
 
@@ -60,7 +61,7 @@ async def record_for(request_id: str, proof: DeviceProof | None = None):
 def public_status(record: dict):
     return {"status": record["status"], "confirm_code": record["confirm_code"],
             "expires_in": max(0, math.ceil(record["expires_at"] - time.time())),
-            "interval": store.POLL_INTERVAL}
+            "interval": POLL_INTERVAL}
 
 
 @router.post("")

@@ -6,7 +6,8 @@ import json
 from core.auth.backend import get_current_user, security
 from core.db.models import ChatRun
 from core.db.models.command import CommandTask
-from core.sandbox.commands.events import MAX_EVENTS, get_command_events
+from core.sandbox.commands.events import get_command_events
+from core.sandbox.constants import COMMAND_EVENTS_MAX
 from core.sandbox.commands import store
 from fastapi import HTTPException
 
@@ -44,7 +45,7 @@ def snapshot(chat_id, user_id):
             )
             .distinct()
             .order_by(ChatRun.created_at.desc(), ChatRun.run_id.desc())
-            .limit(MAX_EVENTS)
+            .limit(COMMAND_EVENTS_MAX)
             .all()
         )
         return [run.run_id for run in rows if run.recovery_snapshot]

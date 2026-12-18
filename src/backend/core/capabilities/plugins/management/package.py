@@ -7,6 +7,12 @@ import tempfile
 import zipfile
 from core.capabilities import archive
 from core.harness.capability_errors import IntegrityFailed
+from core.capabilities.constants import (
+    ARCHIVE_MAX_MEMBERS,
+    ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_TOTAL_BYTES,
+    SKILL_MD_NAME,
+)
 
 
 def _tar_files(data):
@@ -22,8 +28,8 @@ def _tar_files(data):
             if not entry.isfile() or name in files:
                 raise IntegrityFailed("links, special and duplicate entries are forbidden")
             total += entry.size
-            if (len(files) >= archive.MAX_MEMBERS or entry.size > archive.MAX_MEMBER_BYTES
-                    or total > archive.MAX_TOTAL_BYTES):
+            if (len(files) >= ARCHIVE_MAX_MEMBERS or entry.size > ARCHIVE_MAX_MEMBER_BYTES
+                    or total > ARCHIVE_MAX_TOTAL_BYTES):
                 raise IntegrityFailed("package exceeds size limits")
             archive.normalize_member(name)
             with package.extractfile(entry) as stream:
@@ -43,28 +49,28 @@ def snapshot(source_path):
         if source.is_dir():
             files, total = {}, 0
             for name, file, stat in archive.iter_file_stats(source):
-                if stat.st_size > archive.MAX_MEMBER_BYTES:
+                if stat.st_size > ARCHIVE_MAX_MEMBER_BYTES:
                     raise IntegrityFailed("package member too large")
                 total += stat.st_size
-                if total > archive.MAX_TOTAL_BYTES or len(files) >= archive.MAX_MEMBERS:
+                if total > ARCHIVE_MAX_TOTAL_BYTES or len(files) >= ARCHIVE_MAX_MEMBERS:
                     raise IntegrityFailed("package exceeds size limits")
                 with file.open("rb") as stream:
-                    raw = stream.read(min(stat.st_size + 1, archive.MAX_MEMBER_BYTES + 1))
+                    raw = stream.read(min(stat.st_size + 1, ARCHIVE_MAX_MEMBER_BYTES + 1))
                 if len(raw) != stat.st_size:
                     raise IntegrityFailed("source changed while reading")
                 files[name] = raw
             archive.write_files(root, files)
         else:
             with source.open("rb") as stream:
-                data = stream.read(archive.MAX_TOTAL_BYTES + 1)
-            if len(data) > archive.MAX_TOTAL_BYTES:
+                data = stream.read(ARCHIVE_MAX_TOTAL_BYTES + 1)
+            if len(data) > ARCHIVE_MAX_TOTAL_BYTES:
                 raise IntegrityFailed("archive too large")
             if zipfile.is_zipfile(io.BytesIO(data)):
                 archive.extract_zip(data, root)
             else:
                 archive.write_files(root, _tar_files(data))
         # Permit one conventional wrapper folder; never select the first of many roots.
-        if not any((root / name).is_file() for name in ("SKILL.md", "plugin.json", ".codex-plugin/plugin.json", ".claude-plugin/plugin.json")):
+        if not any((root / name).is_file() for name in (SKILL_MD_NAME, "plugin.json", ".codex-plugin/plugin.json", ".claude-plugin/plugin.json")):
             children = list(root.iterdir())
             if len(children) == 1 and children[0].is_dir():
                 root = children[0]

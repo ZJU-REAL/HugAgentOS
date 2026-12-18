@@ -19,6 +19,7 @@ from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull,
 from sqlalchemy.orm import Session
 from core.capabilities.mcp import oauth_client, oauth_storage, private_servers
 from core.config.settings import settings
+from core.capabilities.constants import MCP_OAUTH_CLIENT_NAME
 
 
 FLOW_TTL_SECONDS = 10 * 60
@@ -279,7 +280,7 @@ async def run_flow(flow: OAuthInstallFlow) -> None:
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
             scope=" ".join(method.get("scopes") or []) or None,
-            client_name=oauth_client.CLIENT_NAME,
+            client_name=MCP_OAUTH_CLIENT_NAME,
         )
         storage = oauth_storage.OAuthBundleStorage(
             {

@@ -7,8 +7,18 @@ from dataclasses import replace
 from typing import Any, Iterable, Mapping, Optional, Sequence
 from agentscope.message import Msg, TextBlock
 from core.infra.immutable import thaw_json
-from core.llm.context.ir_constants import CONTEXT_SEQUENCE_STRIDE, KIND_COMPACTION, KIND_USER_INPUT, POLICY_DROP, POLICY_HEAD_TAIL, POLICY_NEVER, SESSION_CONTEXT_META_KEY, STEP_KINDS, VISIBILITY_MODEL
 from core.llm.context.items import ContextItem
+from core.llm.constants import (
+    CONTEXT_SEQUENCE_STRIDE,
+    KIND_COMPACTION,
+    KIND_USER_INPUT,
+    POLICY_DROP,
+    POLICY_HEAD_TAIL,
+    POLICY_NEVER,
+    SESSION_CONTEXT_META_KEY,
+    STEP_KINDS,
+    VISIBILITY_MODEL,
+)
 
 
 def _block_payload(block: Any) -> Any:

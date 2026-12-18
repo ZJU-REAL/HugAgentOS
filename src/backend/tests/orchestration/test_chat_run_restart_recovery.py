@@ -15,7 +15,7 @@ import core.runs.events.store as store
 import core.runs.events.store as run_event_stream
 import core.runs.events.writer as writer
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import pytest
 from core.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSteerQueueItem
 from core.runs.journal import RunJournal
@@ -257,7 +257,7 @@ async def test_model_snapshot_recovery_also_commits_queued_handoff(recovery_env,
     next_run_id = registered[0][0]
     assert [event["type"] for event in projected_events] == [
         "queued_run_started",
-        settings.TERMINAL_TYPE,
+        run_constants.TERMINAL_TYPE,
     ]
     assert projected_events[0]["run_id"] == next_run_id
     assert projected_events[0]["message"] == "恢复后继续执行"
@@ -407,4 +407,4 @@ async def test_real_worker_journals_model_and_message_safe_points(recovery_env, 
             "run_completed",
         ]
         assert [item.operation_seq for item in operations] == [1, 2, 3, 4, 5]
-    assert emitted[-1][1]["type"] == settings.TERMINAL_TYPE
+    assert emitted[-1][1]["type"] == run_constants.TERMINAL_TYPE

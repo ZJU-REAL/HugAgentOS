@@ -7,11 +7,9 @@ from core.db.engine import SessionLocal
 from core.db.models import Job
 from core.jobs.store import JobService, mint_token
 from sqlalchemy.orm.attributes import flag_modified
+from core.jobs.constants import LEASE_SECONDS, LIVE
 
 OWNER = uuid.uuid4().hex
-LEASE_SECONDS = 90
-LIVE = ("pending", "running")
-TERMINAL = ("completed", "failed", "cancelled", "interrupted", "paused")
 
 
 def now():

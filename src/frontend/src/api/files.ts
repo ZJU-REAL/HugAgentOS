@@ -1,6 +1,7 @@
 import { createApiResponseError, readErrorMessage } from '../utils/apiError';
 import type { ResourceItem, PersonalFolderNode } from '../types';
-import { apiRequest, authFetch, chatUploadTarget, getApiUrl, LOCAL_TARGET_HEADER, throwIfSessionExpired, unwrapData } from './core';
+import { apiRequest, authFetch, chatUploadTarget, getApiUrl, throwIfSessionExpired, unwrapData } from './core';
+import { LOCAL_TARGET_HEADER } from '../constants/routes';
 
 // ── File upload API ─────────────────────────────────────────────
 

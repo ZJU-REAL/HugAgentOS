@@ -5,9 +5,7 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { blake2b } from '@noble/hashes/blake2.js';
-
-/** No update package is larger than 8 GiB. */
-export const MAX_BYTES = 8 * 1024 * 1024 * 1024;
+import { MINISIGN_MAX_BYTES } from '../constants.ts';
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 
@@ -92,7 +90,7 @@ export async function verifyFile(path: string, signature: string, publicKey: str
   // Key and header first: a wrong key fails before the package is read.
   checkHeader(parseSignature(signature), parsePublicKey(publicKey));
   const size = (await stat(path)).size;
-  if (size > MAX_BYTES) throw new Error('package exceeds 8 GiB');
+  if (size > MINISIGN_MAX_BYTES) throw new Error('package exceeds 8 GiB');
   const hash = packageHash();
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   verifyDigest(hash.digest(), signature, publicKey);

@@ -11,10 +11,11 @@ from features.marketplace.agent_categories import validate_category
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 import logging
+from core.capabilities.constants import KIND_AGENT
 logger = logging.getLogger(__name__)
 from features.marketplace import agent_catalog
 from features.marketplace import agent_submission_data
-from features.marketplace import agents_state
+from features.marketplace.constants import ADMIN_UPLOAD_OWNER
 
 def publish_agent_to_market(
     db: Session,
@@ -38,7 +39,7 @@ def publish_agent_to_market(
         db.query(AgentMarketSubmission)
         .filter(
             AgentMarketSubmission.agent_id == agent_id,
-            AgentMarketSubmission.owner_user_id == agents_state.ADMIN_UPLOAD_OWNER,
+            AgentMarketSubmission.owner_user_id == ADMIN_UPLOAD_OWNER,
         )
         .first()
     )
@@ -70,7 +71,7 @@ def publish_agent_to_market(
         submission_id=f"aadm_{uuid.uuid4().hex[:16]}",
         slug=agent_submission_data.derive_slug(db, agent.name),
         agent_id=agent_id,
-        owner_user_id=agents_state.ADMIN_UPLOAD_OWNER,
+        owner_user_id=ADMIN_UPLOAD_OWNER,
         submitter_name=submitter_name,
         name=agent.name,
         avatar=agent.avatar,
@@ -122,7 +123,7 @@ def create_market_agent(
         submission_id=f"aadm_{uuid.uuid4().hex[:16]}",
         slug=agent_submission_data.derive_slug(db, name),
         agent_id=f"__market__{uuid.uuid4().hex[:12]}",
-        owner_user_id=agents_state.ADMIN_UPLOAD_OWNER,
+        owner_user_id=ADMIN_UPLOAD_OWNER,
         submitter_name=submitter_name,
         name=name,
         avatar=avatar or "",
@@ -162,4 +163,4 @@ def set_market_agent_enabled(
     db: Session, slug: str, enabled: bool, *, updated_by: Optional[str] = None
 ) -> Dict[str, Any]:
     """List/delist a marketplace sub-agent (controls whether it shows in the marketplace; installed clones are unaffected)."""
-    return ml.set_listing_enabled(db, ml.KIND_AGENT, slug, enabled, updated_by=updated_by)
+    return ml.set_listing_enabled(db, KIND_AGENT, slug, enabled, updated_by=updated_by)

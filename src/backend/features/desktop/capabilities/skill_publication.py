@@ -3,10 +3,10 @@ from __future__ import annotations
 from features.desktop.capabilities import skills
 from typing import Dict, Optional
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import KIND_SKILL, LOCAL_PROFILE
+from core.capabilities.constants import KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
-from features.desktop.capabilities.resolver import SOURCE_LOCAL, SOURCE_PLUGIN
+from features.desktop.constants import SOURCE_LOCAL, SOURCE_PLUGIN
 
 def publish_local_skill(
     skill_id: str,

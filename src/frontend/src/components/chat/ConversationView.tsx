@@ -6,7 +6,6 @@ import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState, typ
 import { AnimatePresence, motion } from 'motion/react';
 import { EASE } from '../../utils/motionTokens';
 import {
-  SCROLL_TO_BOTTOM_BTN_THRESHOLD,
   distanceFromBottom,
   scrollElementToBottom,
 } from '../../utils/scroll';
@@ -26,6 +25,7 @@ import { PlanApproval } from './PlanApproval';
 import { PlanStrip } from './PlanStrip';
 import { ContentErrorBoundary } from '../common';
 import { ArrowDown } from 'lucide-react';
+import { SCROLL_TO_BOTTOM_BTN_THRESHOLD } from '../../constants/chat';
 
 // Enter/exit animation params for the back-to-bottom button (module-level constants — the view
 // re-renders frequently with the message stream, so avoid rebuilding the object inside the render body)

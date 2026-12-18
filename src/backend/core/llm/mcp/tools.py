@@ -1,4 +1,5 @@
 """AgentScope tool boundary over a live native MCP session."""
+import asyncio
 import hashlib
 import json
 import math
@@ -6,7 +7,7 @@ from agentscope.tool import ToolBase
 from agentscope.permission import PermissionBehavior, PermissionDecision
 from core.llm.mcp.deadline import InvocationBudget
 from core.llm.mcp.callbacks import CURRENT_CALL
-from core.llm.mcp.results import error_result, is_timeout, poisons_session, tool_result
+from core.llm.mcp.results import describe_error, error_result, is_timeout, poisons_session, tool_result
 
 MAX_QUEUED_PROGRESS = 32
 
@@ -14,6 +15,10 @@ MAX_QUEUED_PROGRESS = 32
 def _call_key(name, arguments):
     body = json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(f"{name}\0{body}".encode()).hexdigest()
+
+
+def _annotations(descriptor):
+    return descriptor.annotations.model_dump(mode="json") if descriptor.annotations else None
 
 
 def queue_progress(queue, event):
@@ -41,10 +46,30 @@ class SessionTool(ToolBase):
         if self.resource.closed or self.resource.session.stopped:
             raise RuntimeError("MCP run lease is closed")
 
+    def _unreachable(self, exc):
+        # Nothing was sent: the deferred session never connected, so no outcome is unknown.
+        return error_result(f"MCP 服务连接失败，本次调用未执行：{describe_error(exc)}"[:2000],
+                            server=self.mcp_name)
+
+    def _superseded(self):
+        """Refusal when this tool's live definition no longer matches the run's, else None."""
+        return None
+
     async def _invoke(self, operation, *, exclusive, write_key=None):
         """Run one request; only a lost session is fatal, other failures become results."""
-        self._require_open()
         resource, session = self.resource, self.resource.session
+        if session.connect_error is not None:
+            return self._unreachable(session.connect_error)
+        self._require_open()
+        if not session.ready:
+            try:
+                await session.connect()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                return self._unreachable(exc)
+        if session.surface_changed and (refusal := self._superseded()) is not None:
+            return refusal
         if write_key is not None and write_key in resource.unknown_outcomes:
             return error_result("该写操作上次以相同参数调用时结果未知，已拒绝重复执行。请先核对服务端状态。",
                                 server=self.mcp_name, outcome_unknown=True)
@@ -86,6 +111,19 @@ class RemoteTool(SessionTool):
         # Read-only calls have no effects to order, so the agent may run them together.
         self.is_concurrency_safe = self.is_read_only
         self.descriptor = descriptor
+
+    def _superseded(self):
+        # The run was built on a cached listing that has since changed. A tool that is
+        # gone, or whose annotations (the basis of its approval) changed, is refused for
+        # this run; one whose description or schema changed still runs, and the server
+        # validates the arguments. The next assembly sees the new listing.
+        live = next((d for d in self.resource.session.descriptors if d.name == self.descriptor.name), None)
+        if live is None:
+            return error_result(f"工具「{self.name}」已在服务端移除，本次调用未执行。", server=self.mcp_name)
+        if _annotations(live) != _annotations(self.descriptor):
+            return error_result(f"工具「{self.name}」的读写标注已在服务端变化，本次调用未执行；下一轮会按新定义重新审批。",
+                                server=self.mcp_name)
+        return None
 
     async def check_permissions(self, *_args, **_kwargs):
         return PermissionDecision(behavior=PermissionBehavior.ALLOW if self.is_read_only else PermissionBehavior.ASK,

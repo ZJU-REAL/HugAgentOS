@@ -33,8 +33,7 @@ def _message_to_dict(m, live_run_ids: frozenset = frozenset()) -> dict:
         "role": m.role,
         "content": m.content,
         "model": m.model,
-        # 思考与正文分列存储；带 offset 的块由前端按原位插回正文（老消息为 None，
-        # 思考仍内联在 content 里，走旧解析）。
+        # 思考与正文分列存储；展示顺序见 metadata.segments。没有思考时为 None。
         "thinking": m.thinking,
         "tool_calls": tool_calls,
         "metadata": m.extra_data or {},

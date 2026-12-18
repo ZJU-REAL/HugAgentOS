@@ -4,7 +4,7 @@ from core.models.providers.registry import get_spec
 
 
 def validate_import_graph(db, data, overwrite):
-    from core.models.repository import ROLE_DEFINITIONS
+    from core.models.constants import ROLE_DEFINITIONS
     providers = {row.provider_id: {"provider_type": row.provider_type, "provider": row.provider, "extra_config": row.extra_config or {}} for row in db.query(ModelProvider).all()}
     for row in data.get("providers", []):
         key = row.get("provider_id")

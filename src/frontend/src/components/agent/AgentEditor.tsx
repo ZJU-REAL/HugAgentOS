@@ -5,10 +5,10 @@ import { useEditionAgentPolicy } from '../../agentEdition';
 import { t } from '../../i18n';
 import { useAgentStore, type UserAgentItem } from '../../stores/agentStore';
 import { getOntologyBuildFailure, type OntologyBuildFailure } from '../../utils/apiError';
-import { AGENT_DESCRIPTION_MAX_LENGTH, AGENT_MAX_ITERS_LIMIT, DEFAULT_AGENT_MAX_ITERS } from '../../utils/constants';
 import { LibraryDetail, useUnsavedGuard } from '../catalog/library';
 import { OntologyBuildValidationModal } from '../common/OntologyBuildValidationModal';
 import { AgentAbilityPicker } from './AgentAbilityPicker';
+import { AGENT_DESCRIPTION_MAX_LENGTH, AGENT_MAX_ITERS_LIMIT, DEFAULT_AGENT_MAX_ITERS } from '../../constants/catalog';
 
 interface AgentEditorProps { /** 不传是新建 */ agent?: UserAgentItem; onSaved: (agentId: string) => void; onClose: () => void }
 

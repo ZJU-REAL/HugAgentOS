@@ -15,6 +15,7 @@ from personal_agent.tools import tools
 from personal_agent.models import PersonalMessageInbox, PersonalSessionOperation as Operation, PersonalWorkItem
 from personal_agent.context import AgentContext
 from tests.db_support import memory_engine, session_factory, share_factory
+from personal_agent.constants import SESSION_RUN_EVENT, SESSION_TOOL_KEY_PREFIX
 
 
 @pytest.fixture
@@ -84,7 +85,7 @@ async def test_a_task_write_waits_for_approval_and_reuses_its_receipt(db, cloud)
     row = db.get(PersonalWorkItem, task_id)
     db.refresh(row)
     action = row.checkpoint["pending_approval"]["action"]
-    assert action["operation"] == "chat.send" and action["request_key"].startswith(session_tool.KEY_PREFIX)
+    assert action["operation"] == "chat.send" and action["request_key"].startswith(SESSION_TOOL_KEY_PREFIX)
     # The same action keeps one key in the task, so an approval matches the retried call.
     assert session_tool.request_key(task_id, "cloud", "chat.send", {"chat_id": "chat_a", "message": "go"}) == action["request_key"]
     assert session_tool.request_key(task_id, "cloud", "chat.list", {}) != session_tool.request_key(task_id, "cloud", "chat.list", {})
@@ -100,7 +101,7 @@ async def test_watcher_reports_a_finished_run_once(db, cloud):
     db.add_all([
         ChatMessage(message_id="msg_a", chat_id="chat_a", role="assistant", content="床前明月光", chat_seq=2),
         ChatRun(run_id="run_x", chat_id="chat_a", user_id="owner", message_id="msg_a", status="running"),
-        Operation(id="op_1", user_id="owner", target="cloud", request_key=session_tool.KEY_PREFIX + "k", operation="chat.send",
+        Operation(id="op_1", user_id="owner", target="cloud", request_key=SESSION_TOOL_KEY_PREFIX + "k", operation="chat.send",
             args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
             result={"run_id": "run_x", "chat_id": "chat_a"}, deadline=time.time() + 60),
     ])
@@ -119,7 +120,7 @@ async def test_watcher_reports_a_finished_run_once(db, cloud):
     session_watch.report_finished()
     session_watch.report_finished()
     [inbox] = events()
-    assert inbox.payload["task_id"] == task_id and inbox.payload["event"] == session_watch.EVENT
+    assert inbox.payload["task_id"] == task_id and inbox.payload["event"] == SESSION_RUN_EVENT
     event = db.get(ChatMessage, inbox.message_id)
     assert "写诗" in event.content and "测试" in event.content and "床前明月光" in event.content
     state = session_watch.state_block(db, "owner")
@@ -132,7 +133,7 @@ async def test_a_run_the_task_followed_is_not_reported_again(db, cloud, monkeypa
     db.flush()
     db.add_all([
         ChatRun(run_id="run_x", chat_id="chat_a", user_id="owner", message_id="msg_none", status="completed"),
-        Operation(id="op_1", user_id="owner", target="cloud", request_key=session_tool.KEY_PREFIX + "k", operation="chat.send",
+        Operation(id="op_1", user_id="owner", target="cloud", request_key=SESSION_TOOL_KEY_PREFIX + "k", operation="chat.send",
             args={"chat_id": "chat_a", "message": "go"}, work_item_id=task_id, epoch=1, status="completed",
             result={"run_id": "run_x", "chat_id": "chat_a"}, deadline=time.time() + 60),
     ])

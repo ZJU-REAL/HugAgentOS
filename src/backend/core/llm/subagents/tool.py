@@ -24,7 +24,7 @@ from core.infra.task_lifecycle import settle_task
 from core.llm.subagents import sessions as subagent_sessions
 
 
-from core.llm.subagents.execution import _ChildExecution, _map_subagent_event, _run_subagent_in_thread, _shared_ontology_runtime, _SubMapper
+from core.llm.subagents.execution import _ChildExecution, _map_subagent_event, _run_subagent_in_thread, _shared_ontology_runtime, _sub_steps
 from core.llm.subagents.prompts import _get_tools_desc as get_tools_desc, build_explicit_subagent_command_hint, build_subagent_mention_hint, build_subagent_prompt_section
 
 logger = logging.getLogger(__name__)

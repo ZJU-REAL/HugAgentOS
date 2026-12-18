@@ -7,6 +7,7 @@ import pytest
 from core.db.models import AdminMcpServer, ContentBlock, InstalledPlugin
 from core.capabilities.plugins import management as plugin_service
 from features.workbench.ui import contributions as plugin_ui
+from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +59,7 @@ def test_ce_default_plugins_bootstrap_once_and_are_globally_available(db_session
     }
     assert all(item["enabled"] is True for item in visible_to_user)
 
-    marker = db_session.get(ContentBlock, plugin_service.DEFAULT_BOOTSTRAP_MARKER_ID)
+    marker = db_session.get(ContentBlock, DEFAULT_BOOTSTRAP_MARKER_ID)
     assert marker.payload == {
         "version": 1,
         "plugins": ["automation", "skill-manager", "sites", "visualize"],

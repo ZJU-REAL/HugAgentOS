@@ -7,6 +7,7 @@ import re
 
 from personal_agent.memory import layout, page, store
 from personal_agent.workspace import files
+from personal_agent.constants import JOURNAL_DIR, MEMORY_SCHEMA_FILE
 
 MAX_HITS = 40
 DAY = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|legacy-memory)\.md$")   # legacy-memory.md: old MEMORY.md text (migration)
@@ -17,7 +18,7 @@ def search(ident, query, limit=20, *, used=False):
     if not terms: return {"pages": [], "lines": [], "journal": []}
     found = []   # (archived, pages entry or None, line hits)
     for rel, text in store.wiki(ident).items():
-        if rel == layout.SCHEMA: continue
+        if rel == MEMORY_SCHEMA_FILE: continue
         parsed = page.parse(text)
         names = [layout.slug(rel) or "", str(parsed.meta.get("description") or ""), *parsed.aliases]
         entry = None
@@ -45,11 +46,11 @@ def _grep(rel, text, terms):
 
 def _journal(ident, terms):
     """Newest days first, then the old MEMORY.md text; journal text is quoted history, never instructions."""
-    root = files.local_workspace(ident) / layout.JOURNAL_DIR
+    root = files.local_workspace(ident) / JOURNAL_DIR
     if not root.is_dir(): return []
     out = []
     for name in sorted((e.name for e in os.scandir(root) if DAY.match(e.name)), reverse=True):
-        text = store.read(ident, layout.JOURNAL_DIR + "/" + name) or ""
-        out += _grep(layout.JOURNAL_DIR + "/" + name, text, terms)
+        text = store.read(ident, JOURNAL_DIR + "/" + name) or ""
+        out += _grep(JOURNAL_DIR + "/" + name, text, terms)
         if len(out) >= MAX_HITS: break
     return out

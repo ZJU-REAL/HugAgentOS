@@ -22,7 +22,7 @@ import {
 import { t } from '../i18n';
 import { navigateTo, pathForPanel, subsFromPath } from '../routing/navigation';
 import { mySpaceTabFromSubs } from '../routing/subPages';
-import { ROOT_FOLDER_SENTINEL } from '../utils/constants';
+import { AUTOMATION_FAVORITE_CHAT_PREFIX, AUTOMATION_FAVORITE_ITEM_PREFIX, LIST_PAGE_SIZE, ROOT_FOLDER_SENTINEL } from '../constants/workspace';
 import { childrenOfFolder, findFolderById } from '../utils/folderTree';
 import { useAutomationChatStore } from './automationChatStore';
 import { useAutomationStore } from './automationStore';
@@ -31,9 +31,6 @@ export type AssetFilter = 'document' | 'image';
 type SourceFilter = 'all' | 'user_upload' | 'ai_generated';
 type PersonalScope = { kind: 'personal'; folderId: string | null };
 
-const PAGE_SIZE = 20;
-const AUTOMATION_FAVORITE_CHAT_PREFIX = 'automation:';
-const AUTOMATION_FAVORITE_ITEM_PREFIX = 'favorite-automation:';
 const MY_SPACE_RAIL_STORAGE_KEY = 'hugagent_my_space_rail_collapsed';
 
 function loadRailCollapsed(): boolean {
@@ -265,7 +262,7 @@ export const useMySpaceStore = create<MySpaceState>((set, get) => ({
         scope: 'personal',
         folder_id: selectedScope.folderId ?? ROOT_FOLDER_SENTINEL,
         page: currentPage,
-        page_size: PAGE_SIZE,
+        page_size: LIST_PAGE_SIZE,
       });
       const items = result.items || [];
       set({
@@ -356,7 +353,7 @@ export const useMySpaceStore = create<MySpaceState>((set, get) => ({
     set({ loading: true });
     try {
       const [result, automationItems] = await Promise.all([
-        getFavoriteChats({ keyword: searchKeyword || undefined, page: currentPage, page_size: PAGE_SIZE }),
+        getFavoriteChats({ keyword: searchKeyword || undefined, page: currentPage, page_size: LIST_PAGE_SIZE }),
         loadAutomationFavorites(searchKeyword || undefined),
       ]);
       const existing = reset ? [] : favorites.filter((item) => !isAutomationFavoriteItem(item));

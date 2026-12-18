@@ -34,11 +34,9 @@ def isolated_prompt_sources(monkeypatch, tmp_path):
 
 
 def test_environment_uses_bound_project_cwd(monkeypatch, tmp_path):
-    from core.sandbox.runner import server
 
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
     ctx = {
         "chat_id": "display",
         "sandbox_session_id": "actual",

@@ -8,24 +8,8 @@ the frontend mirror is ``AGENT_MARKETPLACE_CATEGORIES`` in ``utils/constants.ts`
 
 from __future__ import annotations
 
-from typing import List
-
 from core.infra.exceptions import BadRequestError
-
-# Sub-agent marketplace fixed categories (stable order, frontend mirror must match)
-AGENT_MARKETPLACE_CATEGORIES: List[str] = [
-    "通用助手",
-    "职场办公",
-    "商业分析",
-    "数据分析",
-    "研发编程",
-    "翻译写作",
-    "创意设计",
-    "政策法务",
-    "教育科研",
-]
-
-DEFAULT_AGENT_CATEGORY = "通用助手"
+from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 
 
 def validate_category(category: str) -> str:

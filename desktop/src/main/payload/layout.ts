@@ -3,15 +3,13 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { PayloadTarget } from '../contracts/index.ts';
+import { RUNTIME_ARCHIVE } from '../constants.ts';
 
 /** Root plus which layout the OS uses. */
 export interface Layout {
   root: string;
   windows: boolean;
 }
-
-/** File name of the packaged runtime archive, as runtime-manifest.json names it. */
-export const RUNTIME_ARCHIVE = 'runtime-core.tar.gz';
 
 /** The offline server's packaged resources (scripts/prepare-bundle.mjs, scripts/build-runtime.mjs). */
 export interface BundleResources {

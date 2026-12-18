@@ -70,8 +70,8 @@ const server=createServer(async(req,res)=>{
  if(url.pathname==='/stream') {
   res.writeHead(200,{'Content-Type':'text/event-stream'});
   const frame=data=>'data: '+JSON.stringify(data)+'\n\n';
-  res.write(frame({type:'thinking',delta:'先检查附件格式。',structured_reasoning:true}));
-  setTimeout(()=>res.write(frame({type:'thinking',delta:'然后核对数据和结论。',structured_reasoning:true})),500);
+  res.write(frame({type:'thinking',delta:'先检查附件格式。'}));
+  setTimeout(()=>res.write(frame({type:'thinking',delta:'然后核对数据和结论。'})),500);
   setTimeout(()=>res.write(frame({type:'content',delta:'**结果**\n\n附件内容已核对。'})),2000);
   setTimeout(()=>res.end('data: [DONE]\n\n'),2500);return;
  }

@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, List, Set
 
-from features.knowledge.models import WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
+from features.knowledge.constants import INDEX_SLUG, WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
 from features.knowledge.wiki.config import WikiConfig
 from features.knowledge.wiki.llm import LLMBudget, WikiLLMError, call_llm
 from features.knowledge.wiki.prompts import INDEX_INTRO_PROMPT, append_business_instructions
@@ -27,7 +27,6 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
-INDEX_SLUG = "index/main"
 # 索引页每个分组最多列多少条，避免上万页的库把索引页撑爆
 _MAX_INDEX_ITEMS_PER_GROUP = 200
 # 生成导语时参考多少篇文档摘要

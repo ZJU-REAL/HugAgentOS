@@ -5,6 +5,8 @@ import time
 
 from core.models import embedding_state
 from core.models.service_endpoint import endpoint_headers, http_session, resolve_service_config
+from core.config.settings import settings
+from core.models.constants import DIM_PROBE_RETRY_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,7 @@ def embed_request(
         url,
         headers=headers,
         json=payload,
-        timeout=timeout or embedding_state.EMBED_TIMEOUT,
+        timeout=timeout or settings.kb.embed_timeout_seconds,
     )
     resp.raise_for_status()
     data = resp.json()
@@ -69,8 +71,8 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     url, headers, embed_model, _ = _embed_endpoint()
 
     results: list[list[float]] = []
-    for start in range(0, len(texts), embedding_state.EMBED_BATCH_SIZE):
-        sub = texts[start : start + embedding_state.EMBED_BATCH_SIZE]
+    for start in range(0, len(texts), settings.kb.embed_batch_size):
+        sub = texts[start : start + settings.kb.embed_batch_size]
         try:
             results.extend(embed_request(url, headers, sub, embed_model))
         except Exception as exc:
@@ -110,8 +112,8 @@ def detect_embed_dim() -> int:
     if cached:
         return cached
     failed_at = state.FAILED_DIM_PROBE_AT.get(key)
-    if failed_at is not None and time.monotonic() - failed_at < embedding_state.DIM_PROBE_RETRY_SECONDS:
-        return embedding_state.EMBED_DIMS
+    if failed_at is not None and time.monotonic() - failed_at < DIM_PROBE_RETRY_SECONDS:
+        return settings.memory.embed_dims
     try:
         dim = len(embed_text("dimension probe"))
         if dim > 0:
@@ -124,6 +126,6 @@ def detect_embed_dim() -> int:
         logger.warning(
             "Embedding dim auto-detect failed (%s); falling back to MEM0_EMBED_DIMS=%d",
             exc,
-            embedding_state.EMBED_DIMS,
+            settings.memory.embed_dims,
         )
-    return embedding_state.EMBED_DIMS
+    return settings.memory.embed_dims

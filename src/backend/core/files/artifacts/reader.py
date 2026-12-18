@@ -9,12 +9,10 @@ from core.infra.time import utc_now
 
 import logging
 from typing import Any, Dict, Optional, Tuple
+from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 
 logger = logging.getLogger(__name__)
 
-# Canonical source values stored in Artifact.extra_data["source"].
-SOURCE_USER_UPLOAD = "user_upload"
-SOURCE_AI_GENERATED = "ai_generated"
 
 # Variants treated as ai_generated (set by different tool pipelines).
 _AI_SOURCES = {SOURCE_AI_GENERATED, "code_exec_direct", "skill_script", "code_exec"}

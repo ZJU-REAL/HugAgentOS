@@ -7,6 +7,7 @@ from core.llm.citations.allocator import AnchorAllocator
 from core.llm.citations import anchor_state
 from core.llm.citations import extraction
 from core.llm.citations import types
+from core.llm.constants import CITATION_SKIP_TOOLS, CITATION_SNIPPET_MAX
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ def annotate_tool_result(
     返回 (注号后的文本, 登记的引用条目)。不可注号（跳过名单 / 空结果 /
     解析失败且判定无引用价值）时原样返回 (text, [])。**绝不抛错**。
     """
-    if not text or tool_name in anchor_state.SKIP_TOOLS:
+    if not text or tool_name in CITATION_SKIP_TOOLS:
         return text, []
     try:
         parsed = json.loads(text)
@@ -53,7 +54,7 @@ def annotate_tool_result(
             tool_id=tool_id,
             title=extraction.display_title(tool_name, spec),
             url="",
-            snippet=str(text)[:anchor_state.SNIPPET_MAX],
+            snippet=str(text)[:CITATION_SNIPPET_MAX],
             source_type=(spec.source_type if spec else "unknown"),
             item_index=-1,
         )

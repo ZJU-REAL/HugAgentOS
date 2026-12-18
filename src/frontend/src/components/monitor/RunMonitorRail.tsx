@@ -14,7 +14,7 @@ import { DUR, EASE } from '../../utils/motionTokens';
 import type { ChatMessage, CommandTaskBrief, JobBrief } from '../../types';
 import { AgentIcon } from '../agent/AgentIcon';
 import { ElapsedTimer } from '../common';
-import { CONTEXT_CATEGORIES, useContextUsageView } from '../chat/useContextUsageView';
+import { useContextUsageView } from '../chat/useContextUsageView';
 import { SubagentStatus } from '../tool/SubagentCallRow';
 import { openSubagentTab } from '../tool/openSubagentTab';
 import { ToolCapabilityIcon } from '../tool/ToolCapabilityIcon';
@@ -30,6 +30,7 @@ import ProjectEnvironmentModal from '../projects/ProjectEnvironmentModal';
 import { projectSpaceLocation } from '../projects/projectFolderLocation';
 import { useMySpaceStore } from '../../stores/mySpaceStore';
 import './RunMonitorRail.css';
+import { CONTEXT_CATEGORIES } from '../../constants/chat';
 
 function SubagentRow({ item, chatId, active }: { item: MonitorSubagent; chatId: string; active: boolean }) {
   const { tool, messageUid, isStreaming } = item;

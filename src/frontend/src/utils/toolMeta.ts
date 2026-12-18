@@ -12,8 +12,8 @@
 
 import { fillTemplate, resolveText } from '../plugin-ui';
 import { usePluginUiStore } from '../stores/pluginUiStore';
-import { DATABASE_TOOL_ICON, TOOL_ICONS, TOOL_NAME_OVERRIDES } from './constants';
 import { databaseToolSuffix } from './databaseTools';
+import { DATABASE_TOOL_ICON, TOOL_ICONS, TOOL_NAME_OVERRIDES } from '../constants/tools';
 
 /**
  * 一个工具对外显示的名字：这条链路原先在 ToolCallRow / ToolRunShell 等处

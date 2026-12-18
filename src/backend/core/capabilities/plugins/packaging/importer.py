@@ -26,10 +26,10 @@ from core.infra.exceptions import BadRequestError
 from core.harness.registry.package_views import normalize_ui
 
 from core.capabilities.plugins.packaging.models import NormalizedMcp, NormalizedPlugin, NormalizedSkill
+from core.capabilities.constants import SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
 
-SKILL_MD_NAME = "SKILL.md"
 
 # Agent Plugins (agent-plugins.org) reverse-domain extension namespace for this
 # platform. Standard-compliant manifests keep plugin.json top-level fields to the

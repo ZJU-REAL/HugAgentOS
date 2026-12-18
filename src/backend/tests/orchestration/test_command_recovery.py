@@ -53,7 +53,8 @@ def test_crash_before_context_injection_replays_durable_event(command_db, monkey
     assert store.snapshot(command["task_id"])["notice_status"] == "delivered"
 
 async def test_delayed_stop_renews_lease_and_cannot_be_recovered_twice(command_db, monkeypatch):
-    monkeypatch.setattr(store, "LEASE_SECONDS", 1)
+    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 1)
+    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 1)
     stopping = False
     polls = 0
     async def poll(pid, **kwargs):
@@ -247,7 +248,7 @@ def test_command_sideband_does_not_cross_chat_or_user(command_db):
 
 def test_active_completion_context_retains_harness_provenance():
     from core.llm.context.adapter import AgentScopeContextAdapter
-    from core.llm.context.ir_constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
+    from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
     from core.sandbox.commands.context import completion_context
     message = completion_context({"task_id":"cmd_event", "status":"completed", "exit_code":0})
     assert SESSION_CONTEXT_META_KEY in message
@@ -262,7 +263,7 @@ def test_active_completion_context_retains_harness_provenance():
 
 def test_idle_completion_message_retains_harness_provenance(command_db):
     from core.llm.context.adapter import AgentScopeContextAdapter
-    from core.llm.context.ir_constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
+    from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
     from core.chat.compaction.history import normalize_rows
     with command_db() as db:
         source = ChatSequencer(db).accept_main_run(chat_id="c", user_id="u",
@@ -311,7 +312,8 @@ async def test_observation_failure_preserves_cancellation_control(command_db):
     await owner.shutdown()
 
 async def test_failed_stop_keeps_shared_ownership_across_workers(command_db, monkeypatch):
-    monkeypatch.setattr(store, "LEASE_SECONDS", 0.3)
+    monkeypatch.setattr(store, "COMMAND_LEASE_SECONDS", 0.3)
+    monkeypatch.setattr(commands_runtime, "COMMAND_LEASE_SECONDS", 0.3)
     can_stop = False
     async def poll(pid, **kwargs):
         if can_stop and kwargs["chars"]:

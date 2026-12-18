@@ -11,7 +11,7 @@ import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 
 export const MAX_DATA_BACKUPS = 3;
-export const BACKUP_FILES = [
+const BACKUP_FILES = [
   'data.db',
   'data.db-wal',
   'data.db-shm',

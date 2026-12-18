@@ -340,4 +340,12 @@
 .jx-msgInner.user.share-selectable>.jx-msgContent{justify-self:end;}
 /* 用户消息中文件卡片靠右对齐 */
 
-.jx-userAttachments{display:flex;flex-direction:column;align-self:flex-end;width:300px;max-width:100%;}
+.jx-userAttachments{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;align-self:flex-end;max-width:100%;margin-bottom:8px;}
+/* 已发送的附件：细边框卡片，左侧文件类型图块，名称下面一行类型 */
+.jx-row.jx-sentFile{width:260px;max-width:100%;min-height:56px;gap:10px;padding:8px 10px 8px 8px;border:1px solid var(--color-border);border-radius:12px;background:var(--color-bg-container);}
+.jx-row.jx-sentFile.is-link:hover,.jx-row.jx-sentFile:focus-within{background:var(--color-fill-hover);}
+.jx-sentFile-tile{display:grid;place-items:center;width:38px;height:38px;border-radius:9px;background:var(--color-fill);color:var(--color-text-secondary);}
+.jx-sentFile-tile svg.lucide{width:20px;height:20px;}
+.jx-sentFile-text{display:flex;flex-direction:column;min-width:0;}
+.jx-sentFile-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;color:var(--color-text);}
+.jx-sentFile-meta{font-size:12px;line-height:16px;color:var(--color-text-tertiary);}

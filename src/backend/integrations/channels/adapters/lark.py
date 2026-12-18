@@ -32,10 +32,10 @@ import httpx
 
 from integrations.channels.protocol import ChannelCaps, InboundMsg
 from core.infra.crypto import decrypt_secret
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-from integrations.channels.adapters.lark_settings import LARK_API_BASE
 
 
 # ── lark_oapi ws event-loop isolation (supports multiple coexisting bots) ────
@@ -121,7 +121,7 @@ class LarkAdapter(LarkMessages, LarkDelivery):
         cached = self._token_cache.get(app_id)
         if cached and cached[1] > time.time() + 60:
             return cached[0]
-        url = f"{LARK_API_BASE}/open-apis/auth/v3/tenant_access_token/internal"
+        url = f"{settings.channels.lark_api_base}/open-apis/auth/v3/tenant_access_token/internal"
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.post(url, json={"app_id": app_id, "app_secret": app_secret})
         data = resp.json()
@@ -184,7 +184,7 @@ class LarkAdapter(LarkMessages, LarkDelivery):
         token = await self._tenant_token(conn.app_id, self._app_secret(conn))
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
-                f"{LARK_API_BASE}/open-apis/bot/v3/info",
+                f"{settings.channels.lark_api_base}/open-apis/bot/v3/info",
                 headers={"Authorization": f"Bearer {token}"},
             )
         open_id = ((resp.json() or {}).get("bot") or {}).get("open_id") or ""

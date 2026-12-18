@@ -27,36 +27,38 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
+from core.evolution.constants import (
+    ASSET_MEMORY,
+    ASSET_MODEL,
+    ASSET_ONTOLOGY,
+    ASSET_PROMPT,
+    ASSET_SKILL,
+    T_ORCHESTRATION,
+)
 
 logger = logging.getLogger(__name__)
 
 # ── Attribution targets ──────────────────────────────────────────────────────
 
-T_MEMORY = "memory"
-T_SKILL = "skill"
-T_ORCHESTRATION = "orchestration"
-T_ONTOLOGY = "ontology"
-T_PROMPT = "prompt"
 T_RETRIEVAL = "retrieval"      # KB gap → a "add the document" ticket, not a patch
-T_MODEL = "model"              # capability mismatch → routing/config, not a patch
 T_ENVIRONMENT = "environment"  # diagnose and alert only; never emits a candidate
 T_NO_UPDATE = "no_update"
 
 ALL_TARGETS: Tuple[str, ...] = (
-    T_MEMORY,
-    T_SKILL,
+    ASSET_MEMORY,
+    ASSET_SKILL,
     T_ORCHESTRATION,
-    T_ONTOLOGY,
-    T_PROMPT,
+    ASSET_ONTOLOGY,
+    ASSET_PROMPT,
     T_RETRIEVAL,
-    T_MODEL,
+    ASSET_MODEL,
     T_ENVIRONMENT,
     T_NO_UPDATE,
 )
 
 # Targets that may never produce a mutable-asset candidate. Keeping this
 # explicit is what stops a KB gap from being "fixed" by editing a skill.
-NON_ASSET_TARGETS = frozenset({T_RETRIEVAL, T_MODEL, T_ENVIRONMENT, T_NO_UPDATE})
+NON_ASSET_TARGETS = frozenset({T_RETRIEVAL, ASSET_MODEL, T_ENVIRONMENT, T_NO_UPDATE})
 
 # Below this, we refuse to name a target. Being unsure is a legitimate answer;
 # guessing produces permanent edits from noise.
@@ -178,25 +180,25 @@ def _score_targets(f: CreditFeatures) -> Dict[str, float]:
     elif f.tool_5xx_count == 1:
         scores[T_ENVIRONMENT] += 0.30
     if f.model_capability_miss:
-        scores[T_MODEL] += 0.70
+        scores[ASSET_MODEL] += 0.70
 
     # ── Memory ──
     if f.memory_conflicts_current_request:
-        scores[T_MEMORY] += 0.70
+        scores[ASSET_MEMORY] += 0.70
         # A conflict may equally mean the prompt never said "current instruction
         # wins" — that confound is explicit rather than silently ignored.
-        scores[T_PROMPT] += 0.25
+        scores[ASSET_PROMPT] += 0.25
     if f.memory_injected and f.outcome_verdict == "failed":
-        scores[T_MEMORY] += 0.15
+        scores[ASSET_MEMORY] += 0.15
 
     # ── Skill ──
     if f.repeated_tool_subsequence:
-        scores[T_SKILL] += 0.65
+        scores[ASSET_SKILL] += 0.65
         # A stable subsequence might be a fixed workflow rather than a reusable
         # skill; keep the alternative on the board.
         scores[T_ORCHESTRATION] += 0.20
     if f.skill_rejected_count and not f.skill_selected_count and f.outcome_verdict == "failed":
-        scores[T_SKILL] += 0.20
+        scores[ASSET_SKILL] += 0.20
 
     # ── Workflow ──
     if f.loop_stagnation:
@@ -208,13 +210,13 @@ def _score_targets(f: CreditFeatures) -> Dict[str, float]:
 
     # ── Ontology ──
     if f.gate_false_positive_evidence and f.gate_denied_count >= 2:
-        scores[T_ONTOLOGY] += 0.70
+        scores[ASSET_ONTOLOGY] += 0.70
     elif f.gate_denied_count >= 3:
-        scores[T_ONTOLOGY] += 0.35
+        scores[ASSET_ONTOLOGY] += 0.35
 
     # ── Prompt ──
     if f.prompt_missing_priority_rule:
-        scores[T_PROMPT] += 0.55
+        scores[ASSET_PROMPT] += 0.55
 
     # Nothing went wrong → no update is the correct answer, not a fallback.
     if f.outcome_verdict == "success":
@@ -227,16 +229,16 @@ def _score_targets(f: CreditFeatures) -> Dict[str, float]:
 
 def _explain(selected: str, f: CreditFeatures) -> str:
     reasons = {
-        T_MEMORY: "当前请求与注入记忆存在显式冲突",
-        T_SKILL: "出现稳定重复的工具子序列，存在可沉淀的过程知识",
+        ASSET_MEMORY: "当前请求与注入记忆存在显式冲突",
+        ASSET_SKILL: "出现稳定重复的工具子序列，存在可沉淀的过程知识",
         # Names the *assembly* — tools, skills, prompt fragments, routes — not a
         # DAG. The product's main axis is a ReAct loop, which executes no DAG,
         # so "workflow" pointed reviewers at a thing that does not exist here.
         T_ORCHESTRATION: "过程停滞：重复动作、无产出增量",
-        T_ONTOLOGY: "同一规则重复拒绝且有误报证据",
-        T_PROMPT: "提示词未声明当前指令优先",
+        ASSET_ONTOLOGY: "同一规则重复拒绝且有误报证据",
+        ASSET_PROMPT: "提示词未声明当前指令优先",
         T_RETRIEVAL: "知识库检索为空——补文档，不是改技能",
-        T_MODEL: "失败集中在该模型能力边界",
+        ASSET_MODEL: "失败集中在该模型能力边界",
         T_ENVIRONMENT: "外部工具/接口故障，属环境问题，不生成候选",
         T_NO_UPDATE: "无充分证据支持任何持久修改",
     }

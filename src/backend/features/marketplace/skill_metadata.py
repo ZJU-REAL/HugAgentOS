@@ -7,14 +7,16 @@ from features.marketplace.models import MarketplaceSubmission
 from core.infra.exceptions import BadRequestError
 from sqlalchemy.orm import Session
 import logging
+from core.capabilities.constants import SKILL_MD_NAME
 logger = logging.getLogger(__name__)
-from features.marketplace import skills_state
+from features.marketplace import constants
+from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
 
 def read_manifest(slug: str) -> Optional[Dict[str, Any]]:
     """Read and validate a single market skill's ``marketplace.json`` (tolerant; returns None if corrupted)."""
     if not slug or "/" in slug or ".." in slug:
         return None
-    path = skills_state.MARKETPLACE_DIR / slug / skills_state.MANIFEST_NAME
+    path = constants.MARKETPLACE_DIR / slug / MANIFEST_NAME
     if not path.is_file():
         return None
     try:
@@ -103,10 +105,10 @@ def default_skill_public_meta(slug: str) -> Optional[Dict[str, Any]]:
     they do not go through "install as a private copy" (avoiding duplicating
     1MB+ office skills into the DB).
     """
-    cfg = skills_state.DEFAULT_SKILL_MARKET.get(slug)
+    cfg = constants.DEFAULT_SKILL_MARKET.get(slug)
     if cfg is None:
         return None
-    md = skills_state.DEFAULT_SKILLS_DIR / slug / skills_state.SKILL_MD_NAME
+    md = constants.DEFAULT_SKILLS_DIR / slug / SKILL_MD_NAME
     if not md.is_file():
         return None
     try:
@@ -140,16 +142,16 @@ def default_skill_public_meta(slug: str) -> Optional[Dict[str, Any]]:
 
 
 def default_skill_metas() -> List[Dict[str, Any]]:
-    metas = [default_skill_public_meta(s) for s in skills_state.DEFAULT_SKILL_MARKET]
+    metas = [default_skill_public_meta(s) for s in constants.DEFAULT_SKILL_MARKET]
     return [m for m in metas if m]
 
 
 def validate_category(category: str) -> str:
     """Validate and return a legal category; anything outside the fixed set is a straight 400."""
     category = (category or "").strip()
-    if category not in skills_state.MARKETPLACE_CATEGORIES:
+    if category not in MARKETPLACE_CATEGORIES:
         raise BadRequestError(
-            message=f"请从固定分类中选择：{'、'.join(skills_state.MARKETPLACE_CATEGORIES)}"
+            message=f"请从固定分类中选择：{'、'.join(MARKETPLACE_CATEGORIES)}"
         )
     return category
 
@@ -164,7 +166,7 @@ def get_approved_submission(db: Session, slug: str) -> Optional[MarketplaceSubmi
 
 def submission_required_secrets(sub: MarketplaceSubmission) -> List[Dict[str, Any]]:
     """Recover a community skill's required_secrets from the snapshot sentinel entry (empty list if absent)."""
-    raw = (sub.extra_files or {}).get(skills_state.REQUIRED_SECRETS_SNAPSHOT)
+    raw = (sub.extra_files or {}).get(REQUIRED_SECRETS_SNAPSHOT)
     if not raw:
         return []
     try:

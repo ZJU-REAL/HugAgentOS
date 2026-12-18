@@ -34,8 +34,9 @@ import sys
 from collections import Counter
 from typing import Any, Callable, Iterator
 
-from features.knowledge import kb_assets_state, kb_vector_state, vector_client
+from features.knowledge import kb_vector_state, vector_client
 from features.knowledge.vector_indexing import batched
+from features.knowledge.constants import ASSET_ROW_PREFIX, CURRENT_COLLECTION_NAME, LEGACY_COLLECTION_NAME, ROW_TYPE_IMAGE
 
 SCAN_FIELDS = ["chunk_id", "parent_chunk_id", "row_type", "kb_id", "document_id"]
 COPY_FIELDS = [
@@ -81,8 +82,8 @@ def iter_rows(client, name: str, fields: list[str], batch_size: int = SCAN_BATCH
 def _asset_id(row: dict) -> str | None:
     """The KBAsset id behind an image row (``a_<asset_id>``), else None."""
     cid = str(row.get("chunk_id") or "")
-    if row.get("row_type") == kb_assets_state.ROW_TYPE_IMAGE and cid.startswith(kb_assets_state.ASSET_ROW_PREFIX):
-        return cid[len(kb_assets_state.ASSET_ROW_PREFIX):]
+    if row.get("row_type") == ROW_TYPE_IMAGE and cid.startswith(ASSET_ROW_PREFIX):
+        return cid[len(ASSET_ROW_PREFIX):]
     return None
 
 
@@ -135,7 +136,7 @@ class OrphanClassifier:
                 continue  # an index job may be writing this document right now
             elif r.get("row_type") in ("chunk", "question") and r.get("parent_chunk_id") not in live_parents:
                 orphans[cid] = "stale_chunk"
-            elif r.get("row_type") == kb_assets_state.ROW_TYPE_IMAGE and _asset_id(r) not in live_assets:
+            elif r.get("row_type") == ROW_TYPE_IMAGE and _asset_id(r) not in live_assets:
                 orphans[cid] = "stale_asset"
         return orphans
 
@@ -176,8 +177,8 @@ def purge_orphans(client, name: str, classifier: OrphanClassifier, *, apply: boo
 
 
 def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: bool, keep_orphans: bool) -> dict:
-    legacy = kb_vector_state.LEGACY_COLLECTION_NAME
-    current = kb_vector_state.CURRENT_COLLECTION_NAME
+    legacy = LEGACY_COLLECTION_NAME
+    current = CURRENT_COLLECTION_NAME
     staging = current + STAGING_SUFFIX
     if vector_client.is_lite():
         raise SystemExit("Milvus Lite keeps the legacy dense-only collection; nothing to migrate.")
@@ -232,7 +233,7 @@ def migrate(client, classifier: OrphanClassifier, *, apply: bool, drop_legacy: b
 
 def stats(client) -> dict:
     out: dict[str, Any] = {"lite": vector_client.is_lite()}
-    for name in (kb_vector_state.LEGACY_COLLECTION_NAME, kb_vector_state.CURRENT_COLLECTION_NAME):
+    for name in (LEGACY_COLLECTION_NAME, CURRENT_COLLECTION_NAME):
         exists = bool(client.has_collection(name))
         out[name] = {"exists": exists, "rows": row_count(client, name) if exists else 0}
     vector_client.invalidate_collection_cache()

@@ -4,47 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import List, Sequence, Set
-
-# ── Decision vocabulary ──────────────────────────────────────────────────────
-ALLOW = "allow"
-
-DENY = "deny"
-
-CONFIRM = "confirm"
-
-READ = "read"
-
-WRITE = "write"
-
-# Severity ordering — the most restrictive triggered rule wins.
-_SEVERITY = {ALLOW: 0, CONFIRM: 1, DENY: 2}
-
-# ── Danger categories ────────────────────────────────────────────────────────
-DELETE = "delete"
-
-SYSTEM_WRITE = "system_write"
-
-NETWORK = "network"
-
-PRIVILEGE = "privilege"
-
-# Reading the operating system's own credential store. An agent never needs it,
-# and one such command hands over the desktop session token in plain text — the
-# rest of the danger table is about damage, this one is about impersonation.
-CREDENTIAL = "credential"
-
-# Writing to a path outside the workspace and outside every granted folder.
-#
-# Not a configurable category: its disposition **is** ``Policy.out_of_scope``.
-# It exists so the layer above can tell "ordinary write" from "write somewhere
-# the user never authorized" — 「替我批准」is meant to wave through the former,
-# and it used to wave through the latter too because nothing marked it.
-OUT_OF_SCOPE_WRITE = "out_of_scope_write"
-
-# A triggered danger category is recorded in ``EvalResult.reasons`` under this
-# prefix. Callers that need to know *why* a command needs confirming read it
-# back through ``danger_categories`` instead of matching the prose.
-DANGER_REASON_PREFIX = "danger:"
+from core.sandbox.constants import ALLOW, CONFIRM, DANGER_REASON_PREFIX, DEFAULT_DANGER
 
 
 def danger_categories(reasons: Sequence[str]) -> Set[str]:
@@ -54,10 +14,6 @@ def danger_categories(reasons: Sequence[str]) -> Set[str]:
         for reason in reasons
         if reason.startswith(DANGER_REASON_PREFIX)
     }
-
-
-# Policy dispositions (what the user configures per category) → decision.
-_DISPOSITION_TO_DECISION = {"block": DENY, "confirm": CONFIRM, "allow": ALLOW}
 
 
 @dataclass(frozen=True)
@@ -94,24 +50,7 @@ class Policy:
     danger: dict = field(default_factory=dict)
 
     def disposition_for(self, category: str) -> str:
-        return self.danger.get(category, _DEFAULT_DANGER.get(category, CONFIRM))
-
-
-# Sane defaults. System writes and privilege escalation are hard-blocked by
-# default; deletes and network egress ask for confirmation. Deployments may
-# override every entry from the settings panel (ticket #07 AC).
-_DEFAULT_DANGER = {
-    DELETE: "confirm",
-    SYSTEM_WRITE: "block",
-    NETWORK: "confirm",
-    PRIVILEGE: "block",
-    CREDENTIAL: "block",
-}
-
-# The configurable danger vocabulary, derived from the defaults above so the
-# settings panel, its validation and the "allow everything" preset cannot drift
-# apart from the classifier. Adding a category here is enough for all of them.
-DANGER_CATEGORIES = tuple(_DEFAULT_DANGER)
+        return self.danger.get(category, DEFAULT_DANGER.get(category, CONFIRM))
 
 
 @dataclass
@@ -133,33 +72,3 @@ class EvalResult:
 
     def __bool__(self) -> bool:  # allow `if result:` truthiness on allow
         return self.decision == ALLOW
-
-
-_WRITE_ALL_OPERANDS = {
-    "rm",
-    "rmdir",
-    "unlink",
-    "shred",
-    "touch",
-    "mkdir",
-    "chmod",
-    "chown",
-    "truncate",
-    "tee",
-    "remove-item",
-    "set-content",
-    "add-content",
-    "out-file",
-    "new-item",
-    "rename-item",
-    "set-itemproperty",
-    "new-itemproperty",
-    "del",
-    "erase",
-    "rd",
-    "md",
-}
-
-_WRITE_DESTINATION_ONLY = {"cp", "copy", "install", "ln", "copy-item"}
-
-_WRITE_SOURCE_AND_DESTINATION = {"mv", "move", "move-item", "ren", "rename"}

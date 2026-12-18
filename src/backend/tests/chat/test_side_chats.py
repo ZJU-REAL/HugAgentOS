@@ -12,7 +12,7 @@ from core.auth.backend import UserContext, get_current_user
 from core.chat.service import ChatService
 from core.db.engine import Base, get_db
 from core.db.models import ChatMessage, ChatRun, ChatSession, UserShadow
-from core.db.reserved_chats import SIDE_CHAT_PREFIX
+from core.db.constants import SIDE_CHAT_PREFIX
 from core.infra.time import utc_now
 from api.middleware.error_handler import setup_error_handlers
 from fastapi import FastAPI, HTTPException
@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
+from core.llm.constants import KIND_COMPACTION
 
 QUOTE = {"text": "Violet is the answer", "source": {"kind": "message", "ts": 1700000000000}}
 
@@ -350,14 +351,13 @@ def test_side_chats_cannot_be_forked_or_shared(env, monkeypatch):
 def test_parent_checkpoint_replaces_covered_rows_in_background(env):
     from core.chat.operations.session_context import load_session_messages
     from core.db.models import ChatCompactionState
-    from core.llm.context import compaction as C
 
     client, sessions, _ = env
     side_id = create(client, anchor_message_id="a1").json()["data"]["chat_id"]
     with sessions() as db:
         db.add(ChatMessage(
             chat_id="parent", message_id="ckpt", chat_seq=5, role="system", content="summary",
-            extra_data={"kind": C.COMPACTION_CHECKPOINT_KIND, "covered_seq": 1,
+            extra_data={"kind": KIND_COMPACTION, "covered_seq": 1,
                         "replacement_history": [{"role": "user", "content": "Summary of turn one"}]},
         ))
         db.flush()
@@ -380,7 +380,7 @@ def test_parent_checkpoint_past_anchor_keeps_only_its_summary(env):
     with sessions() as db:
         db.add(ChatMessage(
             chat_id="parent", message_id="ckpt", chat_seq=5, role="system", content="summary",
-            extra_data={"kind": C.COMPACTION_CHECKPOINT_KIND, "covered_seq": 4,
+            extra_data={"kind": KIND_COMPACTION, "covered_seq": 4,
                         "replacement_history": [
                             {"role": "user", "content": C.SUMMARY_PREFIX + "\nSummary of everything"},
                             {"role": "user", "content": "Future secret question"},

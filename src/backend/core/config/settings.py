@@ -2,7 +2,7 @@
 from __future__ import annotations
 import os
 from dataclasses import dataclass, field
-from .environment import _env as env_value, _bool as env_bool, _int as env_int, DEFAULT_CHAT_MODEL_ALIAS
+from .environment import _env as env_value, _bool as env_bool, _int as env_int
 
 from .identity_settings import (
     AuthSettings,
@@ -16,6 +16,9 @@ from .runtime_settings import (
     MemorySettings,
     StorageSettings,
     KnowledgeBaseSettings,
+    VisionSettings,
+    ChannelSettings,
+    SchedulerSettings,
     RedisSettings,
     ServerSettings,
     RoutingSettings,
@@ -46,6 +49,9 @@ class AppSettings:
     memory: MemorySettings = field(default_factory=MemorySettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
     kb: KnowledgeBaseSettings = field(default_factory=KnowledgeBaseSettings)
+    vision: VisionSettings = field(default_factory=VisionSettings)
+    channels: ChannelSettings = field(default_factory=ChannelSettings)
+    schedulers: SchedulerSettings = field(default_factory=SchedulerSettings)
     redis: RedisSettings = field(default_factory=RedisSettings)
     server: ServerSettings = field(default_factory=ServerSettings)
     routing: RoutingSettings = field(default_factory=RoutingSettings)

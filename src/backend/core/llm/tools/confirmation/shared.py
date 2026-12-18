@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 import logging
+from core.llm.constants import HUMAN_INTERACTION_IDLE_TTL_S
 from core.llm.runtime import interaction_store
 from . import state
+from core.sandbox.constants import DECISION_ALLOW_SESSION, DECISION_CHOICE, KIND_DESIGN_PICK
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +38,7 @@ async def _save_session_grant(chat_id, kind, scope, authority):
         + ":"
         + hashlib.sha256(value.encode()).hexdigest()
     )
-    await get_ephemeral_state().put(key, value, ttl=state._TTL_S)
+    await get_ephemeral_state().put(key, value, ttl=HUMAN_INTERACTION_IDLE_TTL_S)
 
 
 async def _load_session_grants(chat_id):
@@ -59,10 +61,10 @@ async def set_decision_shared(chat_id, confirm_id, decision, option_id=None):
         return {"ok": False, "reason": "stale", "error": "该确认已失效"}
     info = record["info"]
     kind = info["kind"]
-    if kind == state.KIND_DESIGN_PICK:
+    if kind == KIND_DESIGN_PICK:
         if decision not in state._DESIGN_DECISIONS:
             return {"ok": False, "reason": "bad_decision", "error": "非法设计选择"}
-        if decision == state.DECISION_CHOICE and str(option_id) not in {
+        if decision == DECISION_CHOICE and str(option_id) not in {
             str(option.get("id")) for option in info.get("options", [])
         }:
             return {"ok": False, "reason": "bad_option", "error": "非法设计选项"}
@@ -72,7 +74,7 @@ async def set_decision_shared(chat_id, confirm_id, decision, option_id=None):
     if not await interaction_store.decide("confirm", chat_id, confirm_id, payload):
         return {"ok": False, "reason": "stale", "error": "该确认已失效"}
     cascaded = []
-    if decision == state.DECISION_ALLOW_SESSION:
+    if decision == DECISION_ALLOW_SESSION:
         scope = state._session_scope(kind, info["logical_path"])
         await _save_session_grant(chat_id, kind, scope, info.get("_approval_user_id"))
         for other in await interaction_store.pending("confirm", chat_id):

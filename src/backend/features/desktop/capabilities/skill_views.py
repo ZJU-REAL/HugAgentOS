@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, Optional
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import view as view_mod
-from core.capabilities.identity_rules import KIND_SKILL
+from core.capabilities.constants import KIND_SKILL
 from features.desktop.capabilities.resolver import Resolution, resolve
 import logging
 logger = logging.getLogger(__name__)

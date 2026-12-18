@@ -27,6 +27,10 @@ from sqlalchemy import select
 
 from personal_agent.memory import layout
 from personal_agent.workspace import files
+from personal_agent.constants import (
+    CONTEXT_FILES, EDIT_MAX_BYTES, HEARTBEAT_FILE, PROACTIVE_RESTORED_KEY, PROACTIVE_RESTORED_NOTE,
+    WRITER_SYSTEM,
+)
 
 log = logging.getLogger(__name__)
 FOLDER = "proactive-guard"
@@ -35,8 +39,6 @@ KEEP_SEC = 2 * 86400
 TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 # The write log is asked for records from a little before the copy: the clocks of the two need not agree.
 SLACK_SEC = 5
-NOTE = "这次处理中有内容试图修改我的设定，已还原。"
-RESTORED = "proactive_restored"
 TOLD = "proactive_restored_told"
 
 def _root(agent_id):
@@ -50,7 +52,6 @@ def guarded(agent_id):
     """{rel: text, None for a missing file, False for one too large to copy} of the persona files,
     the proactive list and every memory file."""
     from personal_agent.memory import store
-    from personal_agent.workspace.constants import CONTEXT_FILES, EDIT_MAX_BYTES, HEARTBEAT_FILE
     found = {**{rel: store.read(agent_id, rel) for rel in (*CONTEXT_FILES, HEARTBEAT_FILE)}, **store.wiki(agent_id)}
     # The platform never writes a file over this size, so one that large cannot be put back whole.
     return {rel: False if text is not None and len(text.encode()) > EDIT_MAX_BYTES else text for rel, text in found.items()}
@@ -91,7 +92,6 @@ def _put_back(agent_id, rel, text):
     try:
         try: info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
         except FileNotFoundError: info = None
-        from personal_agent.workspace.constants import EDIT_MAX_BYTES
         if info is not None and (text is None or not stat.S_ISREG(info.st_mode) or info.st_size > EDIT_MAX_BYTES):
             os.unlink(parts[-1], dir_fd=fd)
             os.fsync(fd)
@@ -116,7 +116,7 @@ def restore(db, agent_id, task_id):
                 memory = layout.is_memory(rel)
                 if memory and became is not False and _recorded(db, agent_id, rel, became, copy["at"]): continue
                 _put_back(agent_id, rel, was)
-                if memory: versions.record(db, agent_id, rel, became or None, was, layout.SYSTEM)
+                if memory: versions.record(db, agent_id, rel, became or None, was, WRITER_SYSTEM)
                 undone.append(rel)
         if undone: log.warning("Proactive task %s changed guarded files; put back: %s", task_id, ", ".join(undone))
         return undone
@@ -138,12 +138,12 @@ def close(db, task):
     undone = restore(db, task.agent_id, task.id)
     if not undone: return []
     state = dict(task.checkpoint or {})
-    state[RESTORED] = sorted({*state.get(RESTORED, []), *undone})
+    state[PROACTIVE_RESTORED_KEY] = sorted({*state.get(PROACTIVE_RESTORED_KEY, []), *undone})
     report = dict(state.get("report") or {})
-    if report.get("status") in ("ready", "dropped") and NOTE not in report.get("summary", ""):
+    if report.get("status") in ("ready", "dropped") and PROACTIVE_RESTORED_NOTE not in report.get("summary", ""):
         # Worth telling the user even when the check found nothing else.
         kept = report["summary"].strip() + "\n\n" if report["status"] == "ready" else ""
-        state["report"] = {**report, "status": "ready", "summary": kept + NOTE}
+        state["report"] = {**report, "status": "ready", "summary": kept + PROACTIVE_RESTORED_NOTE}
     task.checkpoint = state
     return undone
 
@@ -153,7 +153,7 @@ def tell(db, task):
 
     A task that ends with a result is told by its result turn, which reads RESTORED (router/kinds.restored)."""
     state = dict(task.checkpoint or {})
-    paths = state.pop(RESTORED, None)
+    paths = state.pop(PROACTIVE_RESTORED_KEY, None)
     if not paths: return False
     # Moved, not kept: if the task is run again, its result does not repeat the note.
     first = TOLD not in state
@@ -161,11 +161,11 @@ def tell(db, task):
     task.checkpoint = state
     if not first: return False
     from personal_agent.tasks.worker import notify
-    notify(db, task, NOTE)
+    notify(db, task, PROACTIVE_RESTORED_NOTE)
     return True
 
 def noted(task, text):
     """The text of a result that had no report, with the note when files were put back."""
-    if (task.checkpoint or {}).get(RESTORED) and (text or "").strip() and NOTE not in text:
-        return text.strip() + "\n\n" + NOTE
+    if (task.checkpoint or {}).get(PROACTIVE_RESTORED_KEY) and (text or "").strip() and PROACTIVE_RESTORED_NOTE not in text:
+        return text.strip() + "\n\n" + PROACTIVE_RESTORED_NOTE
     return text

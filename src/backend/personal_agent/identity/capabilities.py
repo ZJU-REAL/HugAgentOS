@@ -1,11 +1,13 @@
 """Personal Agent capability choices and current account grants."""
 import logging
+from personal_agent.constants import CAPABILITY_SELECTION_KEYS, WORKSPACE
+
+from core.capabilities.constants import SKILL_MD_NAME
 
 DEFAULT_MCP_IDS = ("internet_search", "web_fetch")
 DEFAULT_SKILL_IDS = (
     "officecli-docx", "officecli-xlsx", "officecli-pptx", "pdf-editing",
 )
-SELECTION_KEYS = ("skill_ids", "mcp_ids", "plugin_ids")
 
 def blocked(ident):
     """The Canvas browser is separate from the personal desktop, including legacy IDs."""
@@ -82,7 +84,7 @@ def selection(config):
     """Initialize existing accounts once from their current bindings, not future defaults."""
     saved = config.get("capability_selection")
     if saved is not None:
-        return {key: list(saved.get(key, [])) for key in SELECTION_KEYS}
+        return {key: list(saved.get(key, [])) for key in CAPABILITY_SELECTION_KEYS}
     return {"skill_ids": list(config.get("skill_ids", [])),
             "mcp_ids": list(config.get("mcp_ids", [])),
             "plugin_ids": [p["id"] for p in config.get("plugins", []) if not blocked(p["id"])]}
@@ -100,7 +102,7 @@ def reconcile(config, available):
     config.update(resolve_selection(chosen, available))
 
 def validate_selection(patch, available, previous):
-    for key in SELECTION_KEYS:
+    for key in CAPABILITY_SELECTION_KEYS:
         if key not in patch:
             continue
         value = patch[key]
@@ -166,7 +168,6 @@ def task_skills(ident, config):
     """The workspace skills this task may use, as [(skill_id, path, description)]: the agent's own,
     the built-in ones, and the selected catalog skills config (from runtime_config) still grants."""
     import os
-    from personal_agent.workspace.constants import WORKSPACE
     from personal_agent.workspace.files import WorkspaceUnavailable, local_workspace
     try:
         with os.scandir(local_workspace(ident) / SKILLS) as entries:
@@ -180,7 +181,7 @@ def task_skills(ident, config):
         # A directory the manifest does not name is the agent's own, even when a platform skill has its id.
         source = platform[name].get("source") if name in platform else "own"
         if source not in ("own", "builtin", "selected") or (source == "selected" and name not in granted): continue
-        rel = SKILLS + "/" + name + "/SKILL.md"
+        rel = SKILLS + "/" + name + "/" + SKILL_MD_NAME
         description = skill_description(ident, rel)
         if description is not None: out.append((name, WORKSPACE + "/" + rel, description))
     return out
@@ -203,13 +204,12 @@ def task_plugins(ident, config):
 def plugin_skill_paths(ident, plugin):
     """[(skill_id, path, description)] of one plugin from task_plugins, read from its synced bundle."""
     import posixpath
-    from personal_agent.workspace.constants import WORKSPACE
     dirs = (synced(ident, PLUGINS).get(plugin.slug) or {}).get("skills") or {}
     out = []
     for sid in plugin.skill_ids:
         sub = posixpath.normpath(str(dirs.get(sid) or ""))
         if not sub.startswith(SKILLS + "/") or ".." in sub.split("/"): continue
-        rel = PLUGINS + "/" + plugin.slug + "/" + sub + "/SKILL.md"
+        rel = PLUGINS + "/" + plugin.slug + "/" + sub + "/" + SKILL_MD_NAME
         description = skill_description(ident, rel)
         if description is not None: out.append((sid, WORKSPACE + "/" + rel, description))
     return out

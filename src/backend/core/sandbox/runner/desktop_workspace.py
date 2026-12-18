@@ -5,6 +5,7 @@ import re
 import shutil
 from pathlib import Path
 
+from core.sandbox.workspace import paths
 from core.sandbox.workspace.paths import RUNTIME_DIRNAME
 from fastapi import HTTPException
 
@@ -72,7 +73,7 @@ def subprocess_environment(cwd):
     from . import server, user_env
 
     clean = {"PY_BIN": sys.executable}
-    if not user_env.is_user_folder(cwd, server.WORKSPACE_ROOT):
+    if not user_env.is_user_folder(cwd, paths.WORKSPACE):
         return clean
     # A folder the user chose works like their own terminal; the runner's
     # scratch sessions keep the clean environment. Built-in skills are linked
@@ -80,7 +81,7 @@ def subprocess_environment(cwd):
     # The runner ships without backend modules, so the env name is spelled out here.
     skill_roots = [os.getenv("SANDBOX_SKILLS_DIR", "").strip(), os.getenv("HUGAGENT_CAPS_ROOT", "").strip()]
     try:
-        return user_env.project_environment({**server.SAFE_ENV, **clean}, server.WORKSPACE_ROOT, skill_roots)
+        return user_env.project_environment({**server.SAFE_ENV, **clean}, paths.WORKSPACE, skill_roots)
     except OSError:
         # Never let the environment stop a command: run it as before instead.
         return clean

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { t } from '../../i18n';
+import { CHAT_MODE_EFFORT_OPTIONS } from '../../constants/chat';
 
 /** Data helpers shared by the two chat-mode editors (see ChatModeFormFields). */
 
@@ -20,36 +21,10 @@ export interface ChatModeCapabilityOptions {
   prompt_kinds?: Array<{ key: string; label: string; builtin: boolean }>;
 }
 
-export const CHAT_MODE_EFFORT_OPTIONS: ChatModeOption[] = [
-  { value: 'fast', label: '快速' },
-  { value: 'medium', label: '中' },
-  { value: 'high', label: '高' },
-  { value: 'max', label: '超高' },
-];
-
 export function chatModeEffortLabel(effort: string): string {
   const label = CHAT_MODE_EFFORT_OPTIONS.find((o) => o.value === effort)?.label;
   return label ? t(label) : effort;
 }
-
-/** Defaults for a new mode; each editor adds its own extra fields. */
-export const CHAT_MODE_DEFAULTS = {
-  name: '',
-  slug: '',
-  description: '',
-  enabled: true,
-  tool_scope: 'restricted',
-  mcp_server_ids: [] as string[],
-  skill_ids: [] as string[],
-  plugin_ids: [] as string[],
-  agent_ids: [] as string[],
-  manual_invoke_enabled: true,
-  code_exec_enabled: false,
-  max_iters: null as number | null,
-  default_effort: 'fast' as ChatModeEffort,
-  effort_locked: false,
-  prompt_text: '',
-};
 
 // A globally disabled capability can still be picked into a mode (the mode is an
 // explicit, narrow grant), but it is marked so it doesn't look like a mistake.

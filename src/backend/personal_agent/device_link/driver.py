@@ -18,14 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
-
-# The complete action vocabulary. The cloud validates against it and pairs devices with it.
-# ``read`` and ``steps`` are the batch commands; the others are single actions older clouds send.
-ACTIONS = frozenset({"observe", "click", "double_click", "right_click", "move", "type", "key", "scroll", "open_browser",
-                     "read", "steps"})
-KEYS = {"enter": "enter", "tab": "tab", "escape": "esc", "backspace": "backspace", "ctrl+a": "ctrl+a", "ctrl+c": "ctrl+c", "ctrl+v": "ctrl+v", "alt+left": "alt+left",
-        "up": "up", "down": "down", "left": "left", "right": "right", "home": "home", "end": "end", "delete": "delete", "pageup": "pageup", "pagedown": "pagedown",
-        "ctrl+l": "ctrl+l", "ctrl+t": "ctrl+t", "ctrl+w": "ctrl+w", "ctrl+z": "ctrl+z", "ctrl+x": "ctrl+x", "ctrl+r": "ctrl+r", "ctrl+f": "ctrl+f"}
+from personal_agent.constants import DEVICE_KEYS, DEVICE_SKILLS, DEVICE_STEP_FIELDS
 
 
 # Key codes per platform. "ctrl+" combinations mean Command on a Mac, as users expect.
@@ -79,13 +72,9 @@ def signature(image):
 # Contract A.2: the steps of a ``steps`` command. The cloud and both execution paths (this
 # driver and the macOS accessibility host) check them the same way.
 STEP_TYPES = frozenset({"click", "double_click", "right_click", "move", "type", "set_value", "key", "hotkey", "scroll", "open_browser", "menu"})
-STEP_FIELDS = frozenset({"type", "element", "x", "y", "text", "key", "keys", "amount", "direction", "url", "path"})
 MODIFIERS = frozenset({"cmd", "ctrl", "alt", "shift"})
 ELEMENT_TOKEN = re.compile(r"^s[0-9a-f]{8}:[0-9]+$")
 MAX_STEPS, NEEDS_ELEMENTS = 16, "needs_elements_mode"
-# How long the cloud waits for, and the device may spend on, each batch command.
-COMMAND_SECONDS = {"read": 15, "steps": 75}
-SKILLS = {"elements": "pa-computer-macos", "pixels": "pa-computer-pixels"}
 # One element row of an accessibility read, e.g. ``- [3] AXButton "Send" [id=send actions=[press]]``.
 ELEMENT_ROW = re.compile(r"\[(\d+)\]\s+(AX\w+)(.*)$")
 ROW_TITLE = re.compile(r'^\s*"([^"]{0,200})"')
@@ -116,7 +105,7 @@ def _web_address(url):
 
 
 def _hotkey(keys):
-    part = lambda key: isinstance(key, str) and (key in MODIFIERS or key in KEYS or (len(key) == 1 and key.isascii() and key.isalnum()))
+    part = lambda key: isinstance(key, str) and (key in MODIFIERS or key in DEVICE_KEYS or (len(key) == 1 and key.isascii() and key.isalnum()))
     return isinstance(keys, list) and 1 <= len(keys) <= 4 and all(map(part, keys))
 
 
@@ -130,7 +119,7 @@ def chord(keys):
 def step_problem(step, elements):
     """Why one step cannot run, or None. ``elements`` is True on the accessibility path."""
     if not isinstance(step, dict) or step.get("type") not in STEP_TYPES: return "unknown step type"
-    if set(step) - STEP_FIELDS: return "unknown field " + sorted(set(step) - STEP_FIELDS)[0]
+    if set(step) - DEVICE_STEP_FIELDS: return "unknown field " + sorted(set(step) - DEVICE_STEP_FIELDS)[0]
     kind, has = step["type"], step.__contains__
     if not elements and (kind in ("set_value", "menu") or has("element")): return NEEDS_ELEMENTS
     checks = (
@@ -138,7 +127,7 @@ def step_problem(step, elements):
         (any(has(axis) and not _integer(step[axis], 0, 10000) for axis in "xy") or has("x") != has("y"), "x and y must both be integers from 0 to 10000"),
         (kind in ("click", "double_click", "right_click", "move") and not has("element") and not (has("x") and has("y")), kind + " needs element, or x and y"),
         (kind in ("type", "set_value") and not (isinstance(step.get("text"), str) and len(step["text"]) <= 10000), kind + " needs text of at most 10000 characters"),
-        (kind == "key" and step.get("key") not in KEYS, "key must be one of " + ", ".join(sorted(KEYS))),
+        (kind == "key" and step.get("key") not in DEVICE_KEYS, "key must be one of " + ", ".join(sorted(DEVICE_KEYS))),
         (kind == "hotkey" and not _hotkey(step.get("keys")), "keys must be 1 to 4 of cmd, ctrl, alt, shift, a letter or digit, or a named key"),
         (kind == "scroll" and has("amount") and not _integer(step["amount"], -100, 100), "amount must be an integer from -100 to 100"),
         (kind == "scroll" and has("direction") and step["direction"] not in ("up", "down", "left", "right"), "direction must be up, down, left or right"),
@@ -259,11 +248,11 @@ def native_action(action):
             # Scroll the content under the given point, not wherever the pointer was left.
             if "x" in action and "y" in action: gui.moveTo(action["x"], action["y"])
             gui.scroll(int(action.get("amount", 1)))
-        elif kind == "key": gui.hotkey(*KEYS[action["key"]].split("+"))
+        elif kind == "key": gui.hotkey(*DEVICE_KEYS[action["key"]].split("+"))
         elif kind == "hotkey":
             # Linux has no Command key: cmd means Ctrl, as in the single-key table.
             modifiers, name = chord(action["keys"])
-            gui.hotkey(*["ctrl" if key == "cmd" else key for key in modifiers], KEYS.get(name, name.lower()))
+            gui.hotkey(*["ctrl" if key == "cmd" else key for key in modifiers], DEVICE_KEYS.get(name, name.lower()))
         elif kind == "type":
             text = action.get("text", "")
             if all(32 <= ord(char) < 127 or char in "\n\t" for char in text):
@@ -449,7 +438,7 @@ PLATFORMS = {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}
 def as_read(observation):
     """An observation in the ``read`` receipt shape (contract A.4, pixels mode)."""
     return {**observation, "mode": "pixels", "platform": PLATFORMS.get(platform.system(), "linux"),
-            "skill": SKILLS["pixels"], "window": "screen", "app": None, "title": None, "windows": [],
+            "skill": DEVICE_SKILLS["pixels"], "window": "screen", "app": None, "title": None, "windows": [],
             "snapshot_id": observation["observation_id"], "elements": None, "truncated": False,
             "invalidated_snapshot_ids": [], "degraded_reason": None, "media_type": "image/png"}
 

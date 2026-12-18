@@ -13,9 +13,9 @@ from core.db.threads import run_in_session
 from core.infra.responses import created_response, success_response
 from core.projects.api import require_project_key_access
 from core.auth.api_keys import ApiKeyService
+from core.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
 
 router = APIRouter(prefix="/v1/projects", tags=["Project API Keys"])
-_ALLOWED_EXPIRY_DAYS = {7, 30, 90, 180, 365}
 
 
 class CreateProjectApiKeyRequest(BaseModel):
@@ -33,7 +33,7 @@ class CreateProjectApiKeyRequest(BaseModel):
     @field_validator("expires_in_days")
     @classmethod
     def valid_expiry(cls, value):
-        if value is not None and value not in _ALLOWED_EXPIRY_DAYS:
+        if value is not None and value not in API_KEY_ALLOWED_EXPIRY_DAYS:
             raise ValueError("expires_in_days must be 7, 30, 90, 180 or 365")
         return value
 

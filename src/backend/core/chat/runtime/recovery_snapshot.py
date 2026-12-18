@@ -9,7 +9,7 @@ import core.chat.runtime.handoff as handoff
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 from core.infra.logging import get_logger
 from core.runs.journal import RecoveryDecision
@@ -68,7 +68,7 @@ async def _commit_recovered_chat_snapshot(decision: RecoveryDecision) -> Optiona
         journal.claim,
         decision.run_id,
         owner=owner,
-        lease_seconds=settings.RUN_LEASE_SECONDS,
+        lease_seconds=run_constants.RUN_LEASE_SECONDS,
     ):
         return None
     try:
@@ -201,7 +201,7 @@ async def _commit_recovered_chat_snapshot(decision: RecoveryDecision) -> Optiona
 
 
 async def _write_recovered_terminal_marker(run_id: str, *, chat_id: str) -> None:
-    event = {"type": settings.TERMINAL_TYPE, "chat_id": chat_id, "_recovered": True}
+    event = {"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id, "_recovered": True}
     try:
         offset = await run_db(ownership.journal().allocate_event_offset, run_id, terminal=True)
         await writer.xadd_event(run_id, offset, event)

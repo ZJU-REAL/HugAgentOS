@@ -14,7 +14,15 @@ from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
 from features.desktop.capabilities import store
-from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
+from core.capabilities.constants import (
+    ARCHIVE_MAX_MEMBERS,
+    ARCHIVE_MAX_MEMBER_BYTES,
+    ARCHIVE_MAX_TOTAL_BYTES,
+    BUILTIN_PROFILE,
+    INVENTORY_NAME,
+    LOCAL_PROFILE,
+    SKILL_MD_NAME,
+)
 from features.desktop.capabilities.paths import assert_managed_path
 from features.desktop.capabilities.change_merge import plan, revision, validate_files, sensitive_paths
 from core.harness.capability_errors import CapabilityError, CloudUnavailable
@@ -157,12 +165,12 @@ def locate(user_id, iid, rows=None):
 
 
 def read_package(path):
-    entries = [(name, file) for name, file in archive.iter_files(path) if name != ".inventory.json"]
+    entries = [(name, file) for name, file in archive.iter_files(path) if name != INVENTORY_NAME]
     sizes = [file.stat().st_size for _, file in entries]
     if (
-        len(entries) > archive.MAX_MEMBERS
-        or sum(sizes) > archive.MAX_TOTAL_BYTES
-        or any(size > archive.MAX_MEMBER_BYTES for size in sizes)
+        len(entries) > ARCHIVE_MAX_MEMBERS
+        or sum(sizes) > ARCHIVE_MAX_TOTAL_BYTES
+        or any(size > ARCHIVE_MAX_MEMBER_BYTES for size in sizes)
     ):
         raise HTTPException(413, detail="能力文件超过单次提交大小限制")
     files = {name: encode_upload(name, file.read_bytes()) for name, file in entries}
@@ -253,7 +261,7 @@ def _apply_local(user_id, iid, files, path, expected_revision):
     }
     digest = (
         skill_content_hash(
-            files.get("SKILL.md", ""), {k: v for k, v in files.items() if k != "SKILL.md"}
+            files.get(SKILL_MD_NAME, ""), {k: v for k, v in files.items() if k != SKILL_MD_NAME}
         )
         if kind == "skill"
         else entity_content_hash(files)

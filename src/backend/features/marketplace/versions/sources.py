@@ -1,6 +1,7 @@
 import features.marketplace.mcp_listing as market_owner_mcp_listing
 
 import features.marketplace.mcp_versions as market_owner_mcp_versions
+from core.capabilities.constants import SECRETS_FILENAME, SKILL_MD_NAME
 """Read and activate versioned marketplace sources, never installed copies."""
 
 import json
@@ -98,7 +99,7 @@ def prepare(db, kind, slug, raw, number):
         files = strip_wrapper(files, kind)
     if kind == "skill":
         try:
-            content = skill_version(files["SKILL.md"].decode(), number)
+            content = skill_version(files[SKILL_MD_NAME].decode(), number)
             meta = load_skill_metadata_from_str(content, detail["entry_name"])
         except (ValueError, KeyError, UnicodeError):
             fail("SKILL.md 格式无效")
@@ -115,7 +116,7 @@ def prepare(db, kind, slug, raw, number):
             tool_names=meta.allowed_tools,
             ontology_tags=meta.tags,
         )
-        files["SKILL.md"] = content.encode()
+        files[SKILL_MD_NAME] = content.encode()
         if "marketplace.json" in files:
             manifest = json.loads(files["marketplace.json"])
             if not isinstance(manifest, dict):
@@ -131,7 +132,7 @@ def prepare(db, kind, slug, raw, number):
             files=[
                 {"path": n, "size": len(v)}
                 for n, v in files.items()
-                if n not in {"SKILL.md", "marketplace.json"}
+                if n not in {SKILL_MD_NAME, "marketplace.json"}
             ],
         )
     elif kind == "plugin":
@@ -148,7 +149,7 @@ def prepare(db, kind, slug, raw, number):
         manifest["version"] = number
         files[manifests[0]] = json.dumps(manifest, ensure_ascii=False).encode()
         for name, data in list(files.items()):
-            if name == "SKILL.md" or name.endswith("/SKILL.md"):
+            if name == SKILL_MD_NAME or name.endswith("/" + SKILL_MD_NAME):
                 try:
                     files[name] = skill_version(data.decode(), number).encode()
                 except UnicodeError:
@@ -227,28 +228,34 @@ def activate(db, kind, slug, snapshot):
         if row and (row.owner_user_id is not None or row.source_plugin):
             raise HTTPException(409, "内置技能 ID 与其他资源冲突")
         content = store.decode(snapshot)
-        metadata = load_skill_metadata_from_str(content["SKILL.md"].decode(), identity)
-        if row is None:
-            row = AdminSkill(skill_id=identity, owner_user_id=None, is_enabled=True)
-            db.add(row)
+        metadata = load_skill_metadata_from_str(content[SKILL_MD_NAME].decode(), identity)
+        from core.capabilities.skills.store import write as skill_store
+
         secrets = {
             k: v
-            for k, v in (row.extra_files or {}).items()
-            if Path(k).name in {"secrets.json", "credentials.json"}
+            for k, v in ((row.extra_files if row else None) or {}).items()
+            if Path(k).name in {SECRETS_FILENAME, "credentials.json"}
         }
-        row.skill_content = content["SKILL.md"].decode()
-        row.version = detail["version"]
-        row.display_name = detail["display_name"]
-        row.description = metadata.description
-        row.tags, row.allowed_tools = metadata.tags, metadata.allowed_tools
-        row.extra_files = {
-            **{
-                n: encode_upload(n, v)
-                for n, v in content.items()
-                if n not in {"SKILL.md", "marketplace.json"}
+        fields = {
+            "skill_content": content[SKILL_MD_NAME].decode(),
+            "version": detail["version"],
+            "display_name": detail["display_name"],
+            "description": metadata.description,
+            "tags": metadata.tags,
+            "allowed_tools": metadata.allowed_tools,
+            "extra_files": {
+                **{
+                    n: encode_upload(n, v)
+                    for n, v in content.items()
+                    if n not in {SKILL_MD_NAME, "marketplace.json"}
+                },
+                **secrets,
             },
-            **secrets,
         }
+        if row is None:
+            fields["is_enabled"] = True
+        # Ownership was checked above: only a public, non-plugin row is replaced.
+        skill_store.put(db, identity, owner=None, fields=fields, check=False)
 
 
 def connector_snapshot(db, slug, version_id):

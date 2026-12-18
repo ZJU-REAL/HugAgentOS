@@ -18,12 +18,12 @@ from sqlalchemy import select
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from personal_agent.models import PersonalAgent, PersonalAssignment, PersonalWorkItem
 from personal_agent.worker import inputs
+from personal_agent.constants import CONTEXT_ONLY, INPUTS_BATCH
 
 PROFILE = "personal_agent"
 CONTINUE = "继续完成这个任务。不要重复已经完成的外部操作。"
 RECOVERY = ("上一次执行被中断（服务重启）。先核对任务文件夹、已发送的邮件和已执行的电脑操作，"
             "再决定是否重复外部操作。")
-RETRY = "上一次执行因临时故障中断（{reason}）。继续完成任务，不要重复已经完成的外部操作。"
 KILLED = "这些后台命令超过 30 分钟，已被停止：\n{commands}"
 # Task state the Worker reads again when it resumes: approval receipts and rejections.
 STATE_KEYS = ("action_receipts", "rejected_actions", "approved_actions")
@@ -55,7 +55,7 @@ def recent_conversation(db, agent, task):
     recent = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == task_chat(db, agent, task),
         ChatMessage.chat_seq < task.context_seq, ChatMessage.role.in_(["user", "assistant"]))
         .order_by(ChatMessage.chat_seq.desc()).limit(12)).all()
-    from personal_agent.conversation.router.kinds import CONTEXT_ONLY, quoted
+    from personal_agent.conversation.router.kinds import quoted
 
     def line(m):
         text = re.sub(r'/((?:api/)?files)/[A-Za-z0-9_-]+', '[previous attachment; export again for this task]', m.content[:1500])
@@ -87,7 +87,7 @@ def plan(db, asg_id, owner, note=None):
     agent = db.get(PersonalAgent, task.agent_id)
     session = sync_thread(db, task, agent.user_id)
     state = task.checkpoint or {}
-    updates = inputs.unread(db, task)[:inputs.BATCH]
+    updates = inputs.unread(db, task)[:INPUTS_BATCH]
     first = not started(db, session.chat_id)
     notes = []
     if first:

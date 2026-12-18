@@ -16,7 +16,7 @@ interface StoredPrefs {
 }
 
 /** Quiet period before a change is written. */
-export const PREFS_WRITE_DELAY_MS = 500;
+const PREFS_WRITE_DELAY_MS = 500;
 
 /** An invalid field type discards the whole file (all defaults). */
 function parsePrefs(text: string): StoredPrefs {

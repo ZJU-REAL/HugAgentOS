@@ -34,15 +34,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from core.db.models.column_types import JSONType
-
-
-#: 工具面范围。``all`` = 不额外收窄（标准模式：跟随 catalog 与用户自身授权）；
-#: ``restricted`` = 只装配本行显式列出的 MCP / 技能 / 插件（极速模式与自定义模式）。
-TOOL_SCOPE_ALL = "all"
-TOOL_SCOPE_RESTRICTED = "restricted"
-
-#: 思考强度档位；与前端 ``ThinkingEffort`` 同集合。
-EFFORT_VALUES = ("fast", "medium", "high", "max")
+from core.db.constants import TOOL_SCOPE_RESTRICTED
 
 
 class ChatMode(Base):

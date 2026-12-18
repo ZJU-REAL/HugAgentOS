@@ -2,6 +2,7 @@ import type { ShellStep } from '../components/tool/ToolRunShell';
 import type { AgentMarkState } from '../components/common/AgentMark';
 import { computeEffectiveStatus } from '../components/tool/renderers/utils';
 import { t } from '../i18n';
+import { HANDOFF_MS, SLOW_WAIT_MS } from '../constants/chat';
 
 /**
  * Pacing of the "what is the agent doing right now" signal while a reply
@@ -10,15 +11,6 @@ import { t } from '../i18n';
  * with tools shows its phase through the lit tool-kind chip and the title scan;
  * the agent mark (and `agentStateForPhase`) only appears on tool-less rows.
  */
-
-/** Two tool calls this close apart are one hand-over: keep the previous label, don't flash "done". */
-const HANDOFF_MS = 400;
-/** Text that has paused this long gets a "working out the next step" line under it. */
-export const TAIL_WAIT_MS = 600;
-/** Waits longer than this say so plainly. */
-const SLOW_WAIT_MS = 8_000;
-/** The idle steps a reply's own render depends on. */
-export const ACTIVITY_THRESHOLDS = [HANDOFF_MS, TAIL_WAIT_MS, SLOW_WAIT_MS] as const;
 
 /**
  * - `tool` / `compaction` — something is executing

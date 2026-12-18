@@ -15,11 +15,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
 
-logger = logging.getLogger(__name__)
+from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
 
-CAUSE_TIMEOUT = "timeout"
-CAUSE_MODEL_ERROR = "model_error"
-CAUSE_TOOL_CALL = "tool_call"
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)

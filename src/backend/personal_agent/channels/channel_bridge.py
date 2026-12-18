@@ -21,6 +21,7 @@ from core.db.models import Artifact, ChatMessage
 from personal_agent import access
 from personal_agent.channels.owner_binding import access as channel_access
 from personal_agent.models import PersonalAgent, PersonalMessageTask
+from personal_agent.constants import ACK_PLACEHOLDER, CHANNEL_MARKER, FILE_MAX_BYTES, NOT_LISTED_REPLY
 
 log = logging.getLogger(__name__)
 SUPPORTED = ("dingtalk", "lark", "weixin", "wecom", "slack")
@@ -29,7 +30,6 @@ MAX_ATTEMPTS = 6
 RETRY_BASE_SEC, RETRY_MAX_SEC = 5, 300
 DELIVERY_LEASE_SEC = 180
 SEND_TIMEOUT_SEC = 60
-MAX_FILE_BYTES = 20 * 1024 * 1024
 FILE_LINK = re.compile(r"(?<![A-Za-z0-9_:/.-])/(?:api/)?files/([A-Za-z0-9_-]+)(?![A-Za-z0-9_/-])")
 
 class OutputUnavailable(ValueError):
@@ -37,10 +37,9 @@ class OutputUnavailable(ValueError):
 
 def exported_artifact(db, chat_id, artifact_id):
     """Resolve only this owner's Personal Agent outputs; never fetch reply URLs."""
-    from personal_agent.conversation.conversations import MARKER
     from core.db.models import ChatSession
     session = db.get(ChatSession, chat_id)
-    agent = (db.get(PersonalAgent, (session.extra_data or {}).get(MARKER)) if session and (session.extra_data or {}).get(MARKER)
+    agent = (db.get(PersonalAgent, (session.extra_data or {}).get(CHANNEL_MARKER)) if session and (session.extra_data or {}).get(CHANNEL_MARKER)
              else db.scalar(select(PersonalAgent).where(PersonalAgent.chat_id == chat_id)))
     item = db.get(Artifact, artifact_id)
     if not agent or not item or item.user_id != agent.user_id or item.chat_id != chat_id:
@@ -48,7 +47,7 @@ def exported_artifact(db, chat_id, artifact_id):
     meta = item.extra_data or {}
     from personal_agent.models import PersonalWorkItem
     task = db.get(PersonalWorkItem, meta.get("personal_work_item_id")) if meta.get("personal_work_item_id") else None
-    if (item.deleted_at or not item.storage_key or item.size_bytes > MAX_FILE_BYTES
+    if (item.deleted_at or not item.storage_key or item.size_bytes > FILE_MAX_BYTES
             or meta.get("source") != "ai_generated" or not task or task.agent_id != agent.id):
         return None
     return item
@@ -62,7 +61,7 @@ def load_file(chat_id, artifact_id):
         key, mime = item.storage_key, item.mime_type or "application/octet-stream"
         name = posixpath.basename((item.extra_data or {}).get("original_filename") or item.filename)
     content = get_storage().download_bytes(key)
-    if len(content) > MAX_FILE_BYTES:
+    if len(content) > FILE_MAX_BYTES:
         raise OutputUnavailable("Personal Agent output exceeds 20 MiB")
     return content, name, mime
 
@@ -150,13 +149,12 @@ async def admit_inbound(conn, msg, adapter):
     """Store the IM message in the Personal Agent conversation. The worker answers it later."""
     from integrations.channels.inbound_attachments import ingest_attachments as _ingest_attachments
     from integrations.channels.inbound_observation import speaker_label as _speaker_label
-    from personal_agent.channels.im_actions import PLACEHOLDER
-    from personal_agent.channels.owner_binding import NOT_LISTED, sender_keys
+    from personal_agent.channels.owner_binding import sender_keys
     chat_id, verdict = await run_in_session(_channel_chat, conn, msg)
     if verdict == "unlisted":
         log.info("Personal channel private message while no account is listed channel=%s", conn.channel_id)
         try:
-            await adapter.send_text(conn, msg, NOT_LISTED)
+            await adapter.send_text(conn, msg, NOT_LISTED_REPLY)
         except Exception:  # noqa: BLE001 - the reply is a courtesy
             log.debug("Personal channel not-listed reply failed", exc_info=True)
         return
@@ -177,7 +175,7 @@ async def admit_inbound(conn, msg, adapter):
     try:
         # The reply edits this placeholder in place, or recalls it (see im_actions.send_first).
         send = getattr(adapter, "send_placeholder", None) or adapter.send_text
-        sent = await send(conn, msg, PLACEHOLDER)
+        sent = await send(conn, msg, ACK_PLACEHOLDER)
         placeholder = sent.message_id if sent.success else None
     except Exception:  # noqa: BLE001 - a missing acknowledgement must not drop the message
         log.debug("Personal channel acknowledgement failed", exc_info=True)
@@ -213,10 +211,9 @@ def home_origin(db, chat_id):
     if not ids or (channel and channel not in ids): return None
     # No bot chosen: the bot of the owner's latest direct chat.
     from core.db.models import ChatSession
-    from personal_agent.conversation.conversations import MARKER
     rows = db.scalars(select(ChatMessage).join(ChatSession, ChatSession.chat_id == ChatMessage.chat_id).where(
         ChatSession.user_id == agent.user_id, ChatMessage.role == "user",
-        or_(ChatMessage.chat_id == chat_id, ChatSession.extra_data[MARKER].as_string() == agent.id))
+        or_(ChatMessage.chat_id == chat_id, ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id))
         .order_by(ChatMessage.created_at.desc(), ChatMessage.message_id.desc()).limit(200)).all()
     from personal_agent.channels.owner_binding import listed
     for row in rows:
@@ -255,11 +252,11 @@ async def send_text(conn, msg, text, sent_chunks=0, record=None, placeholder=Non
     """Persist each successful chunk, and its channel message ID, before attempting the next one.
 
     The first chunk replaces the placeholder of the message it answers, when there is one."""
-    from integrations.channels.markdown import strip_citation_markers, strip_inline_thinking
+    from integrations.channels.markdown import strip_citation_markers
     from integrations.channels.protocol import chunk_text
     from integrations.channels.registry import get_adapter
     adapter = get_adapter(conn.channel_type)
-    text = strip_citation_markers(strip_inline_thinking(text))
+    text = strip_citation_markers(text)
     send = getattr(adapter, "send_markdown", None) if adapter.caps.supports_markdown else None
     prepare = getattr(adapter, "prepare_markdown", None)
     if send and callable(prepare): text = prepare(text)
@@ -281,10 +278,9 @@ async def send_text(conn, msg, text, sent_chunks=0, record=None, placeholder=Non
 
 def delivery_allowed(chat_id, conn):
     with SessionLocal() as db:
-        from personal_agent.conversation.conversations import MARKER
         from core.db.models import ChatSession
         session = db.get(ChatSession, chat_id)
-        agent = (db.get(PersonalAgent, (session.extra_data or {}).get(MARKER)) if session and (session.extra_data or {}).get(MARKER)
+        agent = (db.get(PersonalAgent, (session.extra_data or {}).get(CHANNEL_MARKER)) if session and (session.extra_data or {}).get(CHANNEL_MARKER)
                  else db.scalar(select(PersonalAgent).where(PersonalAgent.chat_id == chat_id)))
         return bool(agent and conn and agent.user_id == conn.owner_user_id
                     and connected(conn, agent.user_id) and access.allowed(db, agent.user_id))

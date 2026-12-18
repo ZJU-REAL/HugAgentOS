@@ -19,9 +19,7 @@ from core.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
-
-PREFIX = "workbench_external:"
-AUDIT = "workbench_audit:"
+from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX
 
 
 def fail(status, code):
@@ -90,7 +88,7 @@ def validate_definition(db, declaration):
 def items(db):
     rows = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id.startswith(PREFIX, autoescape=True))
+        .filter(ContentBlock.id.startswith(EXTERNAL_PREFIX, autoescape=True))
         .order_by(ContentBlock.id)
         .all()
     )
@@ -103,7 +101,7 @@ def items(db):
 def record(db, key):
     if not key.startswith("external:"):
         fail(404, "app_not_found")
-    row = db.get(ContentBlock, PREFIX + key[len("external:") :])
+    row = db.get(ContentBlock, EXTERNAL_PREFIX + key[len("external:") :])
     if row is None:
         fail(404, "app_not_found")
     return deepcopy(row.payload)
@@ -126,7 +124,7 @@ def save(db, declaration, enabled, actor, trace, revision=None, key=None, embedd
     }
     if embedding is not None:
         value["embedding"] = embedding
-    row_id = PREFIX + declaration["id"]
+    row_id = EXTERNAL_PREFIX + declaration["id"]
     now = utc_now()
     if revision is None:
         db.add(ContentBlock(id=row_id, payload=value, updated_by=actor, updated_at=now))
@@ -145,7 +143,7 @@ def save(db, declaration, enabled, actor, trace, revision=None, key=None, embedd
             fail(409, "revision_conflict")
     db.add(
         ContentBlock(
-            id=AUDIT + uuid4().hex,
+            id=AUDIT_PREFIX + uuid4().hex,
             payload={
                 "applicationKey": expected_key,
                 "revision": value["revision"],

@@ -16,9 +16,9 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 | `FRONTEND_PORT` | `3002` | Frontend nginx host port (80 inside the container) | CE |
 | `VITE_API_BASE_URL` | (empty) | API base URL baked into the frontend JS bundle at build time; **leave empty to use the nginx `/api` proxy (recommended)** | CE |
 | `MCP_OAUTH_PUBLIC_BASE_URL` | (empty) | Browser-visible API base for MCP OAuth callbacks; leave empty for the same-origin nginx/Vite `/api` proxy, or set a cross-origin base such as `https://app.example.com/api`. An HTTPS value also enables OAuth client ID metadata documents (CIMD); authorization servers must be able to reach it | CE |
-| `ENV` / `ENVIRONMENT` | `dev` | Runtime environment (dev / staging / prod); affects log format and `.env.<ENV>` loading | CE |
+| `ENVIRONMENT` | `dev` | Deployment environment name: prefixes object-storage keys (uploads, avatars, KB files, spaces, skills) and selects the `.env.<name>` file; falls back to `ENV` when unset. Keep the two equal when both are set | CE |
+| `ENV` | `dev` | Runtime environment (dev / staging / prod); `prod` / `production` switches logs to JSON, otherwise colored text. Also used as the deployment environment name when `ENVIRONMENT` is unset | CE |
 | `TZ` | `Asia/Shanghai` | Timezone for all containers | CE |
-| `SERVICE_NAME` | `hugagent` | Service name (logging / alerting identifier) | CE |
 | `HOST_STORAGE_PATH` | `/var/lib/hugagent-storage` | Host absolute path of the storage directory, bind-mounted into backend/mcp at `/app/storage`; **required**, enforced by compose | CE |
 | `HOST_REPO_PATH` | repo absolute path | Repository root on the host; used when the backend resolves compose-relative paths through docker.sock to rebuild sandbox images | CE |
 | `DOCKER_GID` | `999` | Host docker group GID granting the backend container access to `/var/run/docker.sock` (find with `stat -c '%g' /var/run/docker.sock`) | CE |
@@ -32,7 +32,6 @@ This reference is sourced from `.env.example` and `src/backend/core/config/setti
 | Variable | Default | Description | Edition |
 |---|---|---|---|
 | `LOG_LEVEL` | `INFO` | DEBUG / INFO / WARNING / ERROR / CRITICAL | CE |
-| `LOG_FORMAT` | `json` (compose default) | Log format | CE |
 | `LOG_TO_FILE` | `false` | Write an additional file log | CE |
 | `LOG_FILE_PATH` | `/app/logs/backend.log` | File log path | CE |
 | `LOG_FILE_MAX_BYTES` | `10485760` | 10 MB rotation per file | CE |
@@ -120,8 +119,7 @@ These variables are deployment-level fallbacks for the GitHub binding under `/co
 | `DB_PASSWORD` | `hugagent_dev_password` (compose default) | PostgreSQL password (change in production) | CE |
 | `SQLITE_FALLBACK_URL` | `sqlite:///./hugagent_dev.db` (code default) | SQLite fallback DB | CE |
 | `DB_ECHO` | `false` | SQLAlchemy SQL echo | CE |
-| `DB_POOL_SIZE` | `.env.example` 50; code default 20 | Connection-pool size | CE |
-| `DB_POOL_MAX_OVERFLOW` | `10` | Pool overflow limit | CE |
+| `WORKER_THREADS` | `40` | Threads per process for blocking work; the database connection pool is derived from it. The former `DB_POOL_SIZE` / `DB_POOL_MAX_OVERFLOW` are retired and have no effect | CE |
 | `DB_POOL_TIMEOUT` | `30` | Connection acquire timeout (s) | CE |
 | `REDIS_URL` | `redis://redis:6379/0` (compose default) | Redis connection string | CE |
 | `REDIS_SOCKET_TIMEOUT` | `30` (code default) | Socket read timeout (s); must exceed the streaming XREAD BLOCK 5 s | CE |
@@ -193,8 +191,6 @@ the database has no value.
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | (empty) | Company-profile API | EE (industry tool) |
 | `BACKEND_INTERNAL_URL` | `http://backend:3001` | Internal address for MCP servers (e.g. site and browser tools) to call back into the backend | CE |
 | `BACKEND_INTERNAL_TOKEN` | (**required for internal service calls**) | MCP → backend callback token | CE |
-| `HUGAGENT_USER_SKILLS_DIR` / `HUGAGENT_PROJECT_SKILLS_DIR` | `~/.hugagent/skills` / `.hugagent/skills` | Skill directory overrides | CE |
-| `HUGAGENT_DISABLE_USER_SKILLS` / `HUGAGENT_DISABLE_PROJECT_SKILLS` | `0` | Disable user / project skills | CE |
 
 ## Sandbox
 
@@ -378,8 +374,11 @@ Hosting remains opt-in. See [application deployment](../modules/application-host
 | PERSONAL_AGENT_VOLUME_ROOT | Absolute host directory for dedicated persistent volumes |
 | PERSONAL_AGENT_LOCAL_VOLUME_ROOT | Matching directory visible inside the backend |
 | PERSONAL_AGENT_HEARTBEAT | `off` stops all heartbeat checks on this backend (default `on`); user settings stay |
-| PERSONAL_AGENT_HEARTBEAT_MIN_MINUTES | Lowest heartbeat interval a user can set, in minutes (default 15) |
 | PERSONAL_AGENT_HEARTBEAT_DAILY_MAX | Maximum heartbeat checks for one agent in one day (default 48) |
+| PERSONAL_AGENT_PROACTIVE_IDLE_MINUTES | Minutes without a check and without the user before an idle check (default 120, at most 720); `0` turns idle checks off |
+| PERSONAL_AGENT_PROACTIVE_IDLE_DAILY_MAX | Maximum idle checks for one agent in one day (default 2) |
+| PERSONAL_AGENT_PROACTIVE_ADMIT_PER_CYCLE | Checks one backend process admits in one scheduler sweep, every 15 seconds (default 15) |
+| PERSONAL_AGENT_PROACTIVE_MAX_WAITING | Checks that may wait for the Router at one time, over all backend processes (default 40) |
 
 With the module enabled, existing authenticated CE users can use Personal Agent. EE additionally checks the **Personal Agent** permission granted per user, role or team in the Config console (default off). Revoking that permission hides the entry and stops queued, scheduled and channel work. A persistent_sandbox license is not required. Both editions enforce ownership and action approvals.
 

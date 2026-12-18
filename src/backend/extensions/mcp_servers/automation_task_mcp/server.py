@@ -17,17 +17,14 @@ from typing import Any, Dict, Optional
 from mcp.server.mcpserver import Context, MCPServer
 
 from extensions.mcp_servers._context import current_user, header
+from extensions.mcp_servers.constants import HDR_CHANNEL, HDR_CONV
 from extensions.mcp_servers.automation_task_mcp import impl
 
 mcp = MCPServer("hugagent-automation-task")
 
-_HDR_CHANNEL = "x-channel-id"
-_HDR_CONV = "x-conversation-id"
-
-
 def _channel_origin(ctx: Optional[Context]) -> Dict[str, Any]:
-    cid = header(ctx, _HDR_CHANNEL)
-    conv = header(ctx, _HDR_CONV)
+    cid = header(ctx, HDR_CHANNEL)
+    conv = header(ctx, HDR_CONV)
     return {"channel_id": cid, "conversation_id": conv} if (cid and conv) else {}
 
 

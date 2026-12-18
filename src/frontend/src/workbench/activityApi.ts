@@ -1,5 +1,6 @@
 import type {RequestTarget} from '../api';
 import {workbenchRequest as apiRequest} from './sourceRequest';
+import { PERMISSION_LABELS } from '../constants/workbench';
 
 export interface ActivityBinding {
   revision: string; installId: string; packageRevision: string; slug: string; executionScope: 'local'|'cloud'; origin?: {kind: 'local'|'cloud'; id: string};
@@ -41,6 +42,5 @@ export function createActivityExtension(context: ActivityContext) {
   };
 }
 
-export const PERMISSION_LABELS = { badge: '显示角标', notification: '发通知', background: '关掉后继续运行 15 分钟' } as const;
 export type ActivityPermission = keyof typeof PERMISSION_LABELS;
 export const activityPermissions = (declared: readonly string[]) => (Object.keys(PERMISSION_LABELS) as ActivityPermission[]).filter(key => declared.includes(key));

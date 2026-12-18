@@ -9,10 +9,7 @@ import re
 import shlex
 from typing import List
 
-from core.sandbox.permissions.models import (
-    _WRITE_ALL_OPERANDS,
-    _WRITE_DESTINATION_ONLY,
-    _WRITE_SOURCE_AND_DESTINATION,
+from core.sandbox.constants import (
     CREDENTIAL,
     DELETE,
     NETWORK,
@@ -20,6 +17,33 @@ from core.sandbox.permissions.models import (
     SYSTEM_WRITE,
 )
 from core.sandbox.permissions.paths import _looks_like_path, _resolve
+
+_WRITE_ALL_OPERANDS = {
+    "rm",
+    "rmdir",
+    "unlink",
+    "shred",
+    "touch",
+    "mkdir",
+    "chmod",
+    "chown",
+    "truncate",
+    "tee",
+    "remove-item",
+    "set-content",
+    "add-content",
+    "out-file",
+    "new-item",
+    "rename-item",
+    "set-itemproperty",
+    "new-itemproperty",
+    "del",
+    "erase",
+    "rd",
+    "md",
+}
+_WRITE_DESTINATION_ONLY = {"cp", "copy", "install", "ln", "copy-item"}
+_WRITE_SOURCE_AND_DESTINATION = {"mv", "move", "move-item", "ren", "rename"}
 
 # ── Danger-command tables (per platform) ─────────────────────────────────────
 # Each entry: (category, compiled regex over the *raw* command string). Regexes

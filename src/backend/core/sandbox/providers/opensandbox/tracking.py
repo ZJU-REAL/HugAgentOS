@@ -90,7 +90,7 @@ class _OpenSandboxTrackingMixin:
     async def _discover_idle_sessions(self):
         """Maintenance owns shared bindings, regardless of which worker served them."""
         import time
-        from core.sandbox.providers.opensandbox.volumes import _METADATA_USER_ID_KEY
+        from core.sandbox.sessions.metadata import USER_ID_METADATA_KEY
         for chat, sandbox_id, active_at in await session_registry.bindings():
             if chat in self._sessions or time.time() - active_at < settings.sandbox.idle_ttl_s:
                 continue
@@ -109,7 +109,7 @@ class _OpenSandboxTrackingMixin:
                             await session_registry.forget(chat, sandbox_id)
                             continue
                     response.raise_for_status()
-                    user_id = (response.json().get("metadata") or {}).get(_METADATA_USER_ID_KEY)
+                    user_id = (response.json().get("metadata") or {}).get(USER_ID_METADATA_KEY)
                     session = await self._attach_session(sandbox_id, user_id)
                     if session is not None:
                         session.last_active_ts = time.monotonic() - max(0, time.time() - active_at)

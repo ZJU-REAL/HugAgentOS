@@ -286,27 +286,36 @@ def register_load_plugin(
             loader = runtime.get("loader")
             if loader is not None and target.skill_ids:
 
-                try:
-                    meta = loader.load_all_metadata() or {}
-                except Exception:  # noqa: BLE001
-                    meta = {}
-                for sid in target.skill_ids:
+                def _resolve_skills():
+                    # Database reads (and, on the desktop, file publication): off the event loop.
                     try:
-                        d = loader.get_skill_dir(sid)
+                        found = loader.load_all_metadata() or {}
                     except Exception:  # noqa: BLE001
-                        d = None
-                    if not d:
+                        found = {}
+                    from core.capabilities.skills.store.index import lists_from_metadata, runtime_loaders
+
+                    if prepared is None and lists_from_metadata(loader):
+                        # Server: listed from metadata; the files are already mounted.
+                        return found, {l.runtime_name: (l, l.directory)
+                                       for l in runtime_loaders(loader, target.skill_ids)}
+                    from core.capabilities.skills.runtime_loader import RuntimeNamedSkillLoader
+
+                    built = {}
+                    for skill_id in target.skill_ids:
+                        try:
+                            d = loader.get_skill_dir(skill_id)
+                        except Exception:  # noqa: BLE001
+                            d = None
+                        if d:
+                            built[skill_id] = (RuntimeNamedSkillLoader(d, skill_id, prepared), d)
+                    return found, built
+
+                meta, built = await asyncio.to_thread(_resolve_skills)
+                for sid in target.skill_ids:
+                    if sid not in built:
                         continue
-                    if prepared is not None:
-                        from core.capabilities.skills.runtime_loader import RuntimeNamedSkillLoader
-
-                        stage.group.skills_or_loaders.append(
-                            RuntimeNamedSkillLoader(d, sid, prepared)
-                        )
-                    else:
-                        from core.capabilities.skills.runtime_loader import RuntimeNamedSkillLoader
-
-                        stage.group.skills_or_loaders.append(RuntimeNamedSkillLoader(d, sid))
+                    skill_loader, d = built[sid]
+                    stage.group.skills_or_loaders.append(skill_loader)
                     stage.skill_dirs.append(d)
                     item = meta.get(sid)
                     desc = str(getattr(item, "description", "") or "")

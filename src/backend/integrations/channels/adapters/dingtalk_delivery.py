@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 import httpx
 from integrations.channels.markdown import derive_title, downgrade_for_dingtalk
 from integrations.channels.protocol import InboundMsg, SendResult, chunk_text
-from integrations.channels.adapters.dingtalk_settings import DINGTALK_API_BASE
+from integrations.channels.constants import DINGTALK_API_BASE
 logger = logging.getLogger(__name__)
 
 class DingTalkDelivery:

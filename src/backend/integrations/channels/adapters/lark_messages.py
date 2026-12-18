@@ -8,7 +8,7 @@ import re
 from typing import Any, Dict, List, Optional
 import httpx
 from integrations.channels.protocol import HistoryItem, InboundMsg
-from integrations.channels.adapters.lark_settings import LARK_API_BASE
+from core.config.settings import settings
 logger = logging.getLogger(__name__)
 _MENTION_RE = re.compile(r"@_user_\d+")
 
@@ -227,7 +227,7 @@ class LarkMessages:
                 params["start_time"] = str(int(since_ms // 1000))
             async with httpx.AsyncClient(timeout=15) as client:
                 resp = await client.get(
-                    f"{LARK_API_BASE}/open-apis/im/v1/messages",
+                    f"{settings.channels.lark_api_base}/open-apis/im/v1/messages",
                     params=params,
                     headers={"Authorization": f"Bearer {token}"},
                 )

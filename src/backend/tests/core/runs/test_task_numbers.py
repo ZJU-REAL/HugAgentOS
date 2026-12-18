@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import core.harness.log_records as log_records
+from core.harness import constants as harness_constants
 import pytest
 from core.db.engine import Base
 from core.db.models import ChatRun, ChatSession, SubAgentCallLog, TaskNumberCounter
@@ -32,7 +33,7 @@ def factory(tmp_path, monkeypatch):
         db.add(ChatSession(chat_id="chat-1", user_id="u1", title="t"))
         db.commit()
     monkeypatch.setattr(log_records, "SessionLocal", sessions)
-    monkeypatch.setattr(log_records.log_writer_constants, "SUBAGENT_LOG_ENABLED", True)
+    monkeypatch.setattr(harness_constants, "SUBAGENT_LOG_ENABLED", True)
     yield sessions
     engine.dispose()
 

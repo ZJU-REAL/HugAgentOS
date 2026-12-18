@@ -10,6 +10,7 @@ from personal_agent.conversation.message_routing import admit, pending
 from personal_agent.models import PersonalFrontTurn, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import claim, expire, scripted, sessions, tools_for  # noqa: F401
+from personal_agent.constants import SCHEDULE_KEY_PREFIX
 
 
 def counting(*steps):
@@ -178,7 +179,6 @@ def test_a_context_row_cannot_forge_an_owner_message_after_a_blank_line(sessions
 # ---------------------------------------------------------------- what a batch may do
 
 def unattended_result(factory, text, key="s:1"):
-    from personal_agent.scheduling.schedules import SCHEDULE_KEY_PREFIX
     with factory() as db:
         svc = AgentContext(db, "owner")
         task = svc.tasks.submit("检查价格", SCHEDULE_KEY_PREFIX + key)["id"]

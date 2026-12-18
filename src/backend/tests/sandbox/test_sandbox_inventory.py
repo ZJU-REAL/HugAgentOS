@@ -4,7 +4,7 @@ import inspect
 from types import SimpleNamespace
 
 import core.sandbox.sessions.registry as session_registry
-from core.sandbox.providers.opensandbox.volumes import _METADATA_OWNER_KEY, _METADATA_OWNER_VALUE, _METADATA_POOL_KIND_KEY
+from core.sandbox.constants import METADATA_OWNER_KEY, METADATA_OWNER_VALUE, METADATA_POOL_KIND_KEY
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 
@@ -20,7 +20,7 @@ def provider(infos):
 
 def info(sandbox_id):
     return SimpleNamespace(id=sandbox_id, status=SimpleNamespace(state="Running"),
-                           metadata={_METADATA_OWNER_KEY: _METADATA_OWNER_VALUE, _METADATA_POOL_KIND_KEY: "light"})
+                           metadata={METADATA_OWNER_KEY: METADATA_OWNER_VALUE, METADATA_POOL_KIND_KEY: "light"})
 
 
 def test_owner_tag_without_a_binding_or_live_tracker_is_an_orphan():

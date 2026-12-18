@@ -52,12 +52,12 @@ class CubeCredentials:
             sid
         )  # register first, to avoid duplicate packing under concurrency / when no credentials exist
         try:
-            from integrations.yida.storage import YIDA_WORKSPACE_MOUNT as _YIDA_WORKSPACE_MOUNT
+            from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
 
             bundle = self._build_yida_state_b64(user_id)
             if not bundle:
                 await sbx.commands.run(
-                    f"mkdir -p {_YIDA_WORKSPACE_MOUNT}",
+                    f"mkdir -p {YIDA_WORKSPACE_MOUNT}",
                     user="root",
                     timeout=30,
                     request_timeout=30 + self._request_timeout_s,
@@ -65,9 +65,9 @@ class CubeCredentials:
                 return
             await sbx.files.write("/tmp/.yida-state.tar.b64", bundle)
             await sbx.commands.run(
-                f"mkdir -p {_YIDA_WORKSPACE_MOUNT} && "
-                f"base64 -d /tmp/.yida-state.tar.b64 | tar -xf - -C {_YIDA_WORKSPACE_MOUNT} && "
-                f"chmod -R go-rwx {_YIDA_WORKSPACE_MOUNT}/.cache 2>/dev/null; "
+                f"mkdir -p {YIDA_WORKSPACE_MOUNT} && "
+                f"base64 -d /tmp/.yida-state.tar.b64 | tar -xf - -C {YIDA_WORKSPACE_MOUNT} && "
+                f"chmod -R go-rwx {YIDA_WORKSPACE_MOUNT}/.cache 2>/dev/null; "
                 "rm -f /tmp/.yida-state.tar.b64",
                 user="root",
                 timeout=60,
@@ -131,10 +131,11 @@ class CubeCredentials:
         never affect the command result.
         """
         try:
-            from integrations.yida.storage import YIDA_WORKSPACE_MOUNT as _YIDA_WORKSPACE_MOUNT, yida_workspace_dir
+            from integrations.yida.storage import yida_workspace_dir
+            from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
 
             res = await sbx.commands.run(
-                f"cd {_YIDA_WORKSPACE_MOUNT} 2>/dev/null && "
+                f"cd {YIDA_WORKSPACE_MOUNT} 2>/dev/null && "
                 f"ls {self._YIDA_STATE_GLOB} >/dev/null 2>&1 && "
                 f"tar -cf - {self._YIDA_STATE_GLOB} | base64 -w0 || true",
                 user="root",

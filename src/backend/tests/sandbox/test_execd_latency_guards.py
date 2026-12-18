@@ -59,14 +59,7 @@ async def test_every_sandbox_starts_execd_without_the_stream_grace_period(user_i
     provider._image = "image"
     provider._additional_workspace_mounts = AsyncMock(return_value=([], {}))
     provider._create_owned_sandbox = AsyncMock(return_value=SimpleNamespace(id="sbx"))
-    import core.sandbox.providers.opensandbox.creation as creation
-
-    original = creation._make_skills_volumes
-    creation._make_skills_volumes = lambda _uid: []
-    try:
-        await provider._create_jupyter_sandbox(user_id=user_id)
-    finally:
-        creation._make_skills_volumes = original
+    await provider._create_jupyter_sandbox(user_id=user_id)
     env = provider._create_owned_sandbox.await_args.kwargs["env"]
     assert env["EXECD_API_GRACE_SHUTDOWN"] == "0s"
     assert ("JX_MYSPACE_UID" in env) is bool(user_id)

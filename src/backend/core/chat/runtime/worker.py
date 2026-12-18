@@ -17,7 +17,7 @@ import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.watchdog as watchdog
 import core.chat.service as services_ChatService_module
 import core.runs.journal as run_journal
@@ -90,7 +90,7 @@ async def _run_workflow(
         turn.journal.claim,
         turn.run_id,
         owner=turn.owner,
-        lease_seconds=settings.RUN_LEASE_SECONDS,
+        lease_seconds=run_constants.RUN_LEASE_SECONDS,
     ):
         logger.info("chat_run_claim_skipped", run_id=turn.run_id, owner=turn.owner)
         if initial_claimed:
@@ -232,25 +232,33 @@ async def _run_workflow(
             record_best_effort_failure('core.chat.runtime.worker:_run_workflow', fallback_error)
 
         checkpoint_task = asyncio.create_task(snapshots._checkpoint_loop(turn))
-        async for chunk in watchdog._aiter_with_inactivity_timeout(
-            stream_chat_workflow(
-                raw_user_message=raw_user_message,
-                session_messages=session_messages,
-                user_message=effective_user_message,
-                context=turn.context,
-            ),
-            settings._INACTIVITY_TIMEOUT_SEC,
-            is_activity=lambda item: watchdog._is_chat_run_activity(item, turn.chat_id),
-            first_response_timeout=settings._FIRST_RESPONSE_TIMEOUT_SEC,
-        ):
-            now = time.monotonic()
-            if now >= next_cancel_poll:
-                next_cancel_poll = now + settings._CANCEL_VISIBILITY_SEC
-                if await run_db(runtime.is_run_cancelled, turn.run_id):
-                    raise asyncio.CancelledError
-            await chunks.consume_chunk(turn, chunk)
-            if turn.stopped:
-                return
+        workflow = stream_chat_workflow(
+            raw_user_message=raw_user_message,
+            session_messages=session_messages,
+            user_message=effective_user_message,
+            context=turn.context,
+        )
+        # Close both generators here, on every exit from the loop, before the
+        # handlers below persist and project the outcome. Otherwise a raise or
+        # return out of the loop leaves them to the garbage collector's
+        # finaliser, which tears the workflow down later in another task.
+        async with contextlib.aclosing(workflow), contextlib.aclosing(
+            watchdog._aiter_with_inactivity_timeout(
+                workflow,
+                run_constants.INACTIVITY_TIMEOUT_SEC,
+                is_activity=lambda item: watchdog._is_chat_run_activity(item, turn.chat_id),
+                first_response_timeout=run_constants.FIRST_RESPONSE_TIMEOUT_SEC,
+            )
+        ) as stream:
+            async for chunk in stream:
+                now = time.monotonic()
+                if now >= next_cancel_poll:
+                    next_cancel_poll = now + run_constants.CANCEL_VISIBILITY_SEC
+                    if await run_db(runtime.is_run_cancelled, turn.run_id):
+                        raise asyncio.CancelledError
+                await chunks.consume_chunk(turn, chunk)
+                if turn.stopped:
+                    return
 
         # AgentScope may absorb a tool adapter exception after ToolEffectMiddleware
         # has already durably paused the run. Re-read the DB before projecting a
@@ -269,11 +277,11 @@ async def _run_workflow(
                     turn, RuntimeError(current.failure_reason or "tool outcome requires recovery")
                 )
                 return
-            if current.status in settings._TERMINAL_STATUSES and current.status != "completed":
+            if current.status in run_constants.TERMINAL_STATUSES and current.status != "completed":
                 raise asyncio.CancelledError
 
         # Workflow returned normally (with or without a meta event): write the terminal marker
-        await turn.emit({"type": settings.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
+        await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
 
     except asyncio.CancelledError:
         if lease_lost.is_set():
@@ -311,7 +319,7 @@ async def _run_workflow(
                     terminal=True,
                 )
                 await turn.emit(
-                    {"type": settings.TERMINAL_TYPE, "chat_id": turn.chat_id, "_cancelled": True},
+                    {"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id, "_cancelled": True},
                     terminal=True,
                 )
 
@@ -395,7 +403,7 @@ async def _run_workflow(
             },
             terminal=True,
         )
-        await turn.emit({"type": settings.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
+        await turn.emit({"type": run_constants.TERMINAL_TYPE, "chat_id": turn.chat_id}, terminal=True)
 
     finally:
         if checkpoint_task is not None:

@@ -21,11 +21,8 @@ from core.sandbox.permissions.dispatch_models import (
     PermissionEnforcementError,
     authorized_local_command,
 )
-from core.sandbox.permissions.tool_specs import (
-    DEFAULT_JOB_INTERPRETER,
-    JOB_LAUNCH_ACTIONS,
-    job_command,
-)
+from core.sandbox.permissions.tool_specs import job_command
+from core.sandbox.constants import DEFAULT_JOB_INTERPRETER, JOB_LAUNCH_ACTIONS
 from core.sandbox.workspace.resolution import quote_shell_path as _quote_path
 from core.db.threads import run_db, run_in_session
 

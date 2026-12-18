@@ -110,6 +110,31 @@ def settle_plan_progress(chat_id: str) -> None:
     _write(chat_id, _mutate)
 
 
+def chat_has_live_job(chat_id: str) -> bool:
+    """这个会话还有在跑（或待启动）的后台作业吗 —— 决定计划栏本轮该不该收尾。"""
+    try:
+        from core.db.models import Job
+
+        with SessionLocal() as db:
+            return (
+                db.query(Job.job_id)
+                .filter(Job.chat_id == chat_id, Job.status.in_(("pending", "running")))
+                .first()
+                is not None
+            )
+    except Exception:  # noqa: BLE001 —— 查不到就当没有作业，照常收尾，别把计划栏永远挂着
+        return False
+
+
+def settle_unless_job_live(chat_id: str) -> None:
+    """一轮结束时的计划栏收尾：本会话还有活着的作业就先不收尾（后面还有交付轮要来更新它）。
+
+    同步查库，异步调用方经 ``run_db`` 调用。
+    """
+    if chat_id and not chat_has_live_job(chat_id):
+        settle_plan_progress(chat_id)
+
+
 def clear_plan_progress(chat_id: str) -> None:
     """用户发了新一轮消息 —— 上一段任务的计划栏就此作废（与前端发送时的清空对齐）。"""
 

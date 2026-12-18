@@ -16,6 +16,7 @@ import jsonschema
 from agentscope.message import Msg, TextBlock
 from mcp import types
 from core.llm.tools import user_questions
+from core.llm.constants import MAX_USER_QUESTIONS
 
 CURRENT_CALL: ContextVar["CallScope | None"] = ContextVar("mcp_current_call", default=None)
 
@@ -129,7 +130,7 @@ class CallScope:
         else:
             schema = params.requested_schema
             props = schema.get("properties", {})
-            if not props or len(props) > user_questions.MAX_QUESTIONS:
+            if not props or len(props) > MAX_USER_QUESTIONS:
                 return types.ElicitResult(action="decline")
             questions = []
             for key, spec in props.items():

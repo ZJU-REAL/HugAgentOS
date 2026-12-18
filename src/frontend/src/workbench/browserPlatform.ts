@@ -1,7 +1,7 @@
 import {randomUUID} from './uuid';
 import {saveBlob} from '../utils/download';
-import { assertActive, PLATFORM_FILE_LIMIT, safeFileName, safePlatformUrl,
- type PlatformAdapter, type RuntimeCapabilities } from './platformAdapter';
+import { assertActive, safeFileName, safePlatformUrl, type PlatformAdapter, type RuntimeCapabilities } from './platformAdapter';
+import { PLATFORM_FILE_LIMIT } from '../constants/workbench';
 /** Browser file grants are snapshots, scoped to this adapter's identity lifetime. */
 export function createBrowserPlatform(capabilities: ()=>RuntimeCapabilities): PlatformAdapter {
  const files=new Map<string,File>(),cancelPickers=new Set<()=>void>();let ended=false;

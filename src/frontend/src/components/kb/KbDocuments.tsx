@@ -8,8 +8,9 @@ import { formatListTime } from '../../utils/listTime';
 import { ContinuousLoadSentinel } from '../common';
 import { Blank, confirmDanger, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
 import { documentSize, isFailedStatus, isProcessingStatus } from './kbModel';
-import { KB_PAGE_SIZE, type useKbDocuments } from './useKbDocuments';
-import { KB_UPLOAD_TYPES, KbUpload } from './KbUpload';
+import { type useKbDocuments } from './useKbDocuments';
+import { KbUpload } from './KbUpload';
+import { KB_PAGE_SIZE, KB_UPLOAD_TYPES } from '../../constants/knowledge';
 
 type Filter = 'all' | 'indexed' | 'processing' | 'failed';
 const QUEUED = new Set(['waiting', 'pending', 'queued', 'queuing', 'waiting_indexing', 'paused']);

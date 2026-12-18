@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Optional
 
 from sqlalchemy import and_
+from core.db.constants import BACKGROUND_CHAT_PREFIX, SIDE_CHAT_PREFIX
 
 # Prefix -> display name of the owning surface (used in error messages).
 RESERVED_CHAT_NAMESPACES: dict[str, str] = {
@@ -29,20 +30,6 @@ RESERVED_CHAT_NAMESPACES: dict[str, str] = {
 # managed commands (``core.sandbox.commands.store.can_edit``), via
 # ``ChatService.get_runtime_session_with_access``.
 RUNTIME_CHAT_NAMESPACES: tuple[str, ...] = ("pa_chat_task_",)
-
-
-# Chats the run journal creates for non-chat agent entry points (batch-job sub-agents,
-# ``core.runs.binding.durable_run_binding``): bookkeeping for a run, with no
-# conversation of their own. Unlike reserved chats they stay reachable by id — their
-# runtime reads them like any chat (approval policy, history) — but no listing shows them.
-BACKGROUND_CHAT_PREFIX = "internal_"
-
-
-# Side chats (``core.chat.side_chats``): hidden child conversations opened from a passage
-# of an ordinary chat. Like background run chats they stay reachable by id through normal
-# owner access (messages, stream, delete), but no ordinary listing shows them; their
-# parent lists them instead. They are not forkable and not shareable.
-SIDE_CHAT_PREFIX = "side_"
 
 
 def side_chat(chat_id: Optional[str]) -> bool:

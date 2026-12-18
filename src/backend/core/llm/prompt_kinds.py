@@ -184,6 +184,3 @@ KIND_SPECS: Dict[str, KindSpec] = {
         root=DEFAULT_AGENTS_DIR,
     ),
 }
-
-
-BUILTIN_KINDS = tuple(KIND_SPECS)

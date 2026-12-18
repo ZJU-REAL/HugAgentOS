@@ -7,10 +7,6 @@ prompt parts, edited in the Config console. The backend reads the host side of t
 volume and never follows a link: the task user owns these files.
 """
 
-from personal_agent.workspace.constants import BOOTSTRAP_FILE
-from personal_agent.workspace.constants import DEFAULT_NAME
-from personal_agent.workspace.constants import PROFILE_FILES
-from personal_agent.workspace.constants import TEMPLATE_PARTS
 
 from personal_agent.workspace.files import WorkspaceUnavailable
 from personal_agent.workspace.files import _open_dir
@@ -23,6 +19,7 @@ from personal_agent.workspace.files import read_file
 from personal_agent.workspace.files import write_file
 
 import os
+from personal_agent.constants import BOOTSTRAP_FILE, DEFAULT_NAME, PROFILE_FILES, TEMPLATE_PARTS
 
 # Default agent name, after HugAgentOS. The user can rename it in settings or in conversation.
 

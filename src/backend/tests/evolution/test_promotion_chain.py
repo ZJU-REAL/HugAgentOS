@@ -4,7 +4,15 @@ This is the machinery that makes the system learn rather than merely record, so
 the tests cover both directions: what must be promoted, and — more importantly —
 what must not be.
 """
-from core.evolution.cycle import patterns as patterns_module, promotion as promotion_module, promotion_constants as promotion_state_module, retirement as retirement_module
+from core.evolution.cycle import patterns as patterns_module, promotion as promotion_module, retirement as retirement_module
+from core.evolution.constants import (
+    ACTION_LOWER_EXPOSURE,
+    ACTION_RETIRE,
+    ACTION_REWRITE,
+    ACTION_ROLLBACK,
+    PATTERN_REPEATED_FAILURE,
+    PATTERN_SUCCESS_SUBSEQUENCE,
+)
 
 
 def _episodes(n, *, verdict="success", tools=("search", "verify", "chart", "export")):
@@ -24,14 +32,14 @@ def _episodes(n, *, verdict="success", tools=("search", "verify", "chart", "expo
 
 def test_recurring_successful_subsequence_is_discovered():
     patterns = patterns_module.discover_patterns(_episodes(8))
-    success = [p for p in patterns if p.kind == promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE]
+    success = [p for p in patterns if p.kind == PATTERN_SUCCESS_SUBSEQUENCE]
     assert success and success[0].support == 8
     assert success[0].tool_sequence == ["search", "verify", "chart", "export"]
 
 
 def test_repeated_failures_are_discovered_separately():
     patterns = patterns_module.discover_patterns(_episodes(7, verdict="failed"))
-    assert any(p.kind == promotion_state_module.PATTERN_REPEATED_FAILURE for p in patterns)
+    assert any(p.kind == PATTERN_REPEATED_FAILURE for p in patterns)
 
 
 def test_low_support_clusters_produce_nothing():
@@ -41,7 +49,7 @@ def test_low_support_clusters_produce_nothing():
 
 def test_patterns_carry_the_memories_they_came_from():
     patterns = patterns_module.discover_patterns(_episodes(6))
-    success = [p for p in patterns if p.kind == promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE][0]
+    success = [p for p in patterns if p.kind == PATTERN_SUCCESS_SUBSEQUENCE][0]
     assert len(success.memory_refs) == 6
 
 
@@ -50,7 +58,7 @@ def test_patterns_carry_the_memories_they_came_from():
 
 def _success_pattern(support=27, rate=0.9, tools=("search", "verify", "chart", "export")):
     return patterns_module.Pattern(
-        kind=promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE,
+        kind=PATTERN_SUCCESS_SUBSEQUENCE,
         signature="→".join(tools),
         support=support,
         success_rate=rate,
@@ -100,7 +108,7 @@ def test_recurring_pattern_is_compiled_into_a_skill_proposal():
 
 def test_one_repeated_tool_call_is_not_mislabelled_as_a_sequence_skill():
     pattern = patterns_module.Pattern(
-        kind=promotion_state_module.PATTERN_SUCCESS_SUBSEQUENCE,
+        kind=PATTERN_SUCCESS_SUBSEQUENCE,
         signature="call_subagent",
         support=9,
         success_rate=1.0,
@@ -354,11 +362,11 @@ def test_retirement_reads_opens_not_offers():
     assert set(by_id) == {"never-opened", "opened-but-ignored", "opened-and-failing"}
 
     # Never opened is a discovery problem, not a reason to remove a capability.
-    assert by_id["never-opened"]["action"] == promotion_state_module.ACTION_LOWER_EXPOSURE
+    assert by_id["never-opened"]["action"] == ACTION_LOWER_EXPOSURE
     # Opened and ignored is a *content* problem: retiring it would remove a
     # capability the model actively wanted.
-    assert by_id["opened-but-ignored"]["action"] == promotion_state_module.ACTION_REWRITE
-    assert by_id["opened-and-failing"]["action"] == promotion_state_module.ACTION_RETIRE
+    assert by_id["opened-but-ignored"]["action"] == ACTION_REWRITE
+    assert by_id["opened-and-failing"]["action"] == ACTION_RETIRE
 
 
 def test_a_freshly_shipped_skill_is_never_retired():
@@ -385,7 +393,7 @@ def test_a_harmful_skill_is_rolled_back_immediately():
     )
     # The one case that does not wait for the exposure window: a paired
     # comparison already showed it makes things worse.
-    assert out and out[0]["action"] == promotion_state_module.ACTION_ROLLBACK
+    assert out and out[0]["action"] == ACTION_ROLLBACK
 
 
 # ── Negative transfer: the dangerous, silent failure ─────────────────────────

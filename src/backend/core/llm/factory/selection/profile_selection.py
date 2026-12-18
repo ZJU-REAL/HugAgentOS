@@ -8,12 +8,12 @@ from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 
 import asyncio
 
-import core.capabilities.catalog.api as catalog
 from core.auth.tenancy import tenant_of
 from core.evolution.profiles.agent_profile import builtin_profile
 from core.evolution.profiles.profile_selection import load_active_profile
 from core.harness.execution_manifest import PromptManifestBuilder
 from core.llm.factory.request import AgentRequest
+from core.llm.factory.selection import capabilities as factory_capabilities
 from core.db.threads import run_db
 
 logger = logging.getLogger(__name__)
@@ -132,11 +132,7 @@ async def profile_selection(
     # KB / web_fetch and leave quick lookup search-only).
     if profile.tool_allowlist is not None and not request.turbo_mode:
         allowed_tools = set(profile.tool_allowlist)
-        current_mcp = (
-            request.enabled_mcp_ids
-            if isinstance(request.enabled_mcp_ids, list)
-            else [item for item in catalog.get_enabled_ids("mcp") if isinstance(item, str)]
-        )
+        current_mcp = await factory_capabilities.mcp_ids_or_defaults(request)
         request.enabled_mcp_ids = [mcp_id for mcp_id in current_mcp if mcp_id in allowed_tools]
         # A user-selected connector must not disappear silently behind a learned
         # profile. It remains subject to the real server/ownership gate below.

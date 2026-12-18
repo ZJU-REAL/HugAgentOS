@@ -8,7 +8,6 @@ import { useAuthStore, useCatalogStore, usePluginStore, usePluginUiStore } from 
 import type { InstalledPluginDetail, InstalledPluginItem, PluginImportReport } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { AskCard, confirmDanger } from '../ui';
-import { ABILITY_TAB_TITLE } from './abilityTabs';
 import { CapabilityChanges } from './CapabilityChanges';
 import { CapabilityComposer } from './CapabilityComposer';
 import { CapabilityLibrary, DetailError, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from './library';
@@ -20,6 +19,7 @@ import { useLibraryPage, type LibraryTab } from './useLibraryPage';
 import { usePluginMcpAuthorization } from './usePluginMcpAuthorization';
 import { searchGroups } from './library/selection';
 import { usePluginMarket } from './usePluginMarket';
+import { ABILITY_TAB_TITLE } from '../../constants/catalog';
 
 const componentId = (component: SelectedComponent) => (component.kind === 'skill' ? component.data.skill_id : component.data.server_id);
 

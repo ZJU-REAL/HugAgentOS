@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from typing import Optional
 
 from orchestration.workers._worker_base import (
@@ -22,31 +21,18 @@ from orchestration.workers._worker_base import (
     interruptible_sleep,
     seconds_until_next_cron,
 )
+from core.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
 _REDIS_LOCK_PREFIX = "evolution:cycle:"
-_LOCK_TTL_S = 3600
 
-# Runs after the distillation window so a night's distilled drafts are already
-# in place when the cycle looks for patterns.
-CRON_EXPRESSION = os.getenv("EVOLUTION_CRON", "45 3 * * *")
-CRON_TIMEZONE = os.getenv("EVOLUTION_CRON_TZ", "Asia/Shanghai")
-ENABLED = (os.getenv("EVOLUTION_SCHEDULER_ENABLED", "true") or "").lower() not in (
-    "0",
-    "false",
-    "no",
-    "off",
-)
-
-# How far back the nightly harvest looks. Wide by default because the whole
-# argument for a backfill is that it makes the evidence corpus large enough to
-# mine on day one instead of after weeks of waiting — and the support threshold
-# stays where it is, so a bigger corpus is the only honest way to reach it.
-BACKFILL_DAYS = int(os.getenv("EVOLUTION_BACKFILL_DAYS", "180") or 180)
-# Bounded per night so a first pass over a long history cannot monopolise the
-# database. Already-harvested turns are skipped, so it resumes rather than repeats.
-BACKFILL_MAX_BATCHES = int(os.getenv("EVOLUTION_BACKFILL_MAX_BATCHES", "25") or 25)
+# Schedule, switch and backfill limits: settings.schedulers (env EVOLUTION_*).
+CRON_EXPRESSION = settings.schedulers.evolution_cron
+CRON_TIMEZONE = settings.schedulers.evolution_timezone
+ENABLED = settings.schedulers.evolution_enabled
+BACKFILL_DAYS = settings.schedulers.evolution_backfill_days
+BACKFILL_MAX_BATCHES = settings.schedulers.evolution_backfill_max_batches
 
 
 class EvolutionCronScheduler:
@@ -87,7 +73,6 @@ class EvolutionCronScheduler:
         acquired = await acquire_day_lock(
             _REDIS_LOCK_PREFIX,
             timezone=CRON_TIMEZONE,
-            ttl_s=_LOCK_TTL_S,
             log_tag="evolution-cron",
         )
         if not acquired:

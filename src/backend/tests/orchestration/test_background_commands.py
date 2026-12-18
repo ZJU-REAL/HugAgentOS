@@ -84,7 +84,7 @@ async def http_provider(tmp_path, monkeypatch):
     import httpx
     from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
     from core.sandbox.runner import server
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     provider = ScriptRunnerProvider()

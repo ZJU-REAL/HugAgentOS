@@ -13,8 +13,9 @@ import json
 from sqlalchemy import select
 
 from core.db.models import ChatMessage
-from personal_agent.memory import layout, sources, versions
+from personal_agent.memory import sources, versions
 from personal_agent.memory.redact import redact
+from personal_agent.constants import FILE_MEMORY_KEY, WRITER_ONLINE
 
 TOOL_RESULT_MAX = 8 * 1024
 DIFF_MAX = 8 * 1024
@@ -125,7 +126,7 @@ def _changes(db, agent, cited):
     """The online changes made from this source, oldest first, as diffs."""
     rows = []
     for sid in dict.fromkeys(cited):
-        rows += versions.listing(db, agent.id, source_id=sid, writer=layout.ONLINE, limit=200)
+        rows += versions.listing(db, agent.id, source_id=sid, writer=WRITER_ONLINE, limit=200)
     rows.sort(key=lambda r: (r.created_at, r.id))
     out = []
     for row in rows:
@@ -138,7 +139,7 @@ def _changes(db, agent, cited):
 
 def render(db, agent, row):
     """{"sid", "text", "owner_words", "changes"} for one receipt row."""
-    receipt = dict((row.extra_data or {}).get("personal_file_memory") or {})
+    receipt = dict((row.extra_data or {}).get(FILE_MEMORY_KEY) or {})
     task = _task_of(db, agent, row) if str(receipt.get("source", "")).startswith("task") else None
     if task is not None: sid, kind, lines, owner_words, cited = _task(db, agent, row, receipt, task)
     else: sid, kind, lines, owner_words, cited = _conversation(db, agent, row, receipt)

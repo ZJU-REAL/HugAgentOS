@@ -13,25 +13,22 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Dict, Optional, Tuple
+from core.evolution.constants import ASSET_MEMORY, ASSET_ONTOLOGY, ASSET_SKILL, ASSET_WORKFLOW
 
 logger = logging.getLogger(__name__)
 
-LAYER_MEMORY = "memory"
-LAYER_SKILL = "skill"
-LAYER_WORKFLOW = "workflow"
-LAYER_ONTOLOGY = "ontology"
-
+# Layers are asset kinds (``core.evolution.constants.ASSET_*``).
 # Ordered fast → slow. A change in a fast layer must never cascade into a slow
 # one; cross-layer amplification is how a small memory tweak ends up rewriting
 # the domain model.
-LAYER_ORDER = (LAYER_MEMORY, LAYER_SKILL, LAYER_WORKFLOW, LAYER_ONTOLOGY)
+LAYER_ORDER = (ASSET_MEMORY, ASSET_SKILL, ASSET_WORKFLOW, ASSET_ONTOLOGY)
 
 DEFAULT_COOLDOWN_S: Dict[str, int] = {
-    LAYER_MEMORY: 60,
-    LAYER_SKILL: 6 * 3600,
-    LAYER_WORKFLOW: 3 * 24 * 3600,
+    ASSET_MEMORY: 60,
+    ASSET_SKILL: 6 * 3600,
+    ASSET_WORKFLOW: 3 * 24 * 3600,
     # Ontology has no automatic cadence at all: it moves when a human moves it.
-    LAYER_ONTOLOGY: 14 * 24 * 3600,
+    ASSET_ONTOLOGY: 14 * 24 * 3600,
 }
 
 # Cap on simultaneous activations across all layers in one window. Beyond this,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from core.projects.environment.config import FIELDS
+from core.projects.constants import ENVIRONMENT_FIELDS
 
 
 def _keys(entries):
@@ -39,7 +39,7 @@ def environment_resources(db, user_id):
         include_disabled=True,
     )
     agents = device_catalog.merge_items(agents, device_catalog.agent_entries(), key="agent_id")
-    graph = {field: {} for field in FIELDS}
+    graph = {field: {} for field in ENVIRONMENT_FIELDS}
     for agent in agents:
         if agent.get("is_enabled", True):
             graph["agent_ids"][agent["agent_id"]] = {
@@ -123,7 +123,7 @@ def environment_resources(db, user_id):
     for field, entries in (("skill_ids", overlay["skills"]), ("mcp_ids", overlay["mcp"])):
         for entry in entries:
             graph[field].setdefault(entry["id"], {**entry, "dependencies": {}})
-    from core.capabilities.identity_rules import KIND_PLUGIN
+    from core.capabilities.constants import KIND_PLUGIN
 
     device_plugins = device_catalog.installations(KIND_PLUGIN, user_id=user_id)
     for entry in device_catalog.plugin_entries(user_id):

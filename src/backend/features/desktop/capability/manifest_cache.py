@@ -14,7 +14,8 @@ import copy
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from features.desktop.capability.configs import _EFFECTIVE_TTL_S, _effective_lock, _ttl_put
+from features.desktop.capability.configs import _effective_lock, _ttl_put
+from features.desktop.constants import EFFECTIVE_CONFIG_TTL_S
 
 # (kind, user_id) -> (built_at, capability revision, manifest)
 _entries: Dict[Tuple[str, str], Tuple[float, Optional[str], Dict[str, Any]]] = {}
@@ -30,7 +31,7 @@ def capability_stamp() -> Optional[str]:
 def _fresh(kind: str, user_id: str, stamp: Optional[str]) -> Optional[Dict[str, Any]]:
     """Live entry without copying; callers must not mutate it. Lock held by caller."""
     hit = _entries.get((kind, str(user_id)))
-    if hit is None or time.monotonic() - hit[0] >= _EFFECTIVE_TTL_S or hit[1] != stamp:
+    if hit is None or time.monotonic() - hit[0] >= EFFECTIVE_CONFIG_TTL_S or hit[1] != stamp:
         return None
     return hit[2]
 

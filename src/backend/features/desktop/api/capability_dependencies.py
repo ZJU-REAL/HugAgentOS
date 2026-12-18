@@ -24,7 +24,8 @@ async def require_capability_user(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(desktop_capability_state.bearer),
 ) -> str:
-    from features.desktop.capability.service import CAPABILITY_DEVICE_HEADER, verify_capability_token
+    from features.desktop.capability.service import verify_capability_token
+    from features.desktop.constants import CAPABILITY_DEVICE_HEADER
 
     token = credentials.credentials if credentials else ""
     user_id = await verify_capability_token(

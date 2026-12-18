@@ -10,7 +10,8 @@ from agentscope.agent import Agent, InjectionConfig
 from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.ir import ContextAssembler
 from core.llm.context.content import estimate_context_tokens
-from core.models.context_window import FALLBACK_CONTEXT_WINDOW, usable_context_window
+from core.models.context_window import usable_context_window
+from core.models.constants import FALLBACK_CONTEXT_WINDOW
 from core.llm.context.safety import enforce_context_budget
 
 logger = logging.getLogger(__name__)

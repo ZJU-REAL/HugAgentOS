@@ -13,7 +13,6 @@ import { DockButton, DockGroup, DockSlot, useViewerHost } from '../../file/viewe
 import { CsvTable } from '../../file/FilePreviewViewers';
 import { AskCard, IconButton } from '../../ui';
 import { htmlPreviewDocument } from '../htmlPreviewDocument';
-import { WRAP_PREF_KEY } from '../renderers/TextRenderers';
 import { useCanvasPane, useCanvasPaneId } from '../useCanvasPane';
 import { CodeEditor } from './CodeEditor';
 import { recordVersion, type FileVersion } from './fileVersions';
@@ -22,6 +21,7 @@ import { MarkdownFormatControls } from './MarkdownFormatControls';
 import { TextChanges } from './TextChanges';
 import { compareUnits, splitUnits } from './compareText';
 import './FileTextPanel.css';
+import { WRAP_PREF_KEY } from '../../../constants/storage';
 
 export interface FileTextState { canEdit: boolean; dirty: boolean; saving: boolean }
 export interface FileTextHandle { save: () => Promise<boolean> }

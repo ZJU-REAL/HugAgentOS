@@ -21,6 +21,7 @@ from core.capabilities.manifest_protocol import build_skill_manifest
 
 from tests.features.desktop.capabilities.runtime_recovery_support import _ordered_skill_manifest, state, _zip, _intent, durable_index
 from tests.db_support import share_factory
+from features.desktop.constants import BRIDGE_BLOCK_ID
 
 
 def test_prepared_run_keeps_old_bytes_after_update_and_rebuild(
@@ -150,7 +151,7 @@ async def test_runner_executes_frozen_view_after_background_update(
     monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
     monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     skill_publication.publish_local_skill(
         "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
     )
@@ -217,7 +218,7 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
     share_factory(monkeypatch, durable_index)
     monkeypatch.setattr('features.desktop.bridge.model_credentials.scrub_legacy_rows', lambda: None)
     with durable_index() as db:
-        db.add(ContentBlock(id=bridge_client_state.BRIDGE_BLOCK_ID, payload={"token": "old-secret"}))
+        db.add(ContentBlock(id=BRIDGE_BLOCK_ID, payload={"token": "old-secret"}))
         db.commit()
 
     def token(epoch, nonce):
@@ -238,7 +239,7 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
     bridge_client.set_state("https://cloud.example", token(1, "one"), 600, device_id="device-a")
     captured = bridge_identity.get_state()
     with durable_index() as db:
-        assert db.get(ContentBlock, bridge_client_state.BRIDGE_BLOCK_ID) is None
+        assert db.get(ContentBlock, BRIDGE_BLOCK_ID) is None
     assert bridge_identity.cloud_headers(captured)["X-Desktop-Device-Id"] == "device-a"
     bridge_client.set_state("https://cloud.example", token(1, "two"), 600, device_id="device-a")
     bridge_identity.require_current_account(captured)

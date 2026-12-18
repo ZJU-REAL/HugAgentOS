@@ -8,7 +8,8 @@ Supports three AUTH_MODE values:
 
 from typing import Any, Dict, Optional
 
-from core.auth.bearer import MOCK_TOKEN, verify_bearer
+from core.auth.bearer import verify_bearer
+from core.auth.constants import MOCK_TOKEN
 from core.auth.edition import AccountCapacityExceeded
 from core.config.settings import settings
 from core.db.repository import AuditLogRepository

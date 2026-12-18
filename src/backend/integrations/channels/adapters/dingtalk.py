@@ -63,7 +63,7 @@ from core.infra.crypto import decrypt_secret
 
 logger = logging.getLogger(__name__)
 
-from integrations.channels.adapters.dingtalk_settings import DINGTALK_API_BASE
+from integrations.channels.constants import DINGTALK_API_BASE
 
 
 class DingTalkAdapter(DingTalkHistory, DingTalkDelivery):

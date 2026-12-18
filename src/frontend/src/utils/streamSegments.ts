@@ -64,7 +64,7 @@ export function appendStreamTextSegment(
 }
 
 /**
- * Structured-reasoning providers can deliver the tail of a reasoning sentence
+ * The separate thinking channel can deliver the tail of a reasoning sentence
  * after the first answer token. Keep that late delta in the preceding thinking
  * block without inserting a new chronological boundary through the answer.
  */
@@ -89,7 +89,7 @@ export function appendThinkingContentBeforeTrailingText(
  * 智能体子步骤的思考/正文增量归并——与主链路
  * `appendThinkingContentBeforeTrailingText` 同一条「迟到思考尾并回前块」规则。
  *
- * 结构化 reasoning 通道的收尾增量常在正文首 token 之后才到达。原样按到达顺序
+ * 独立思考通道的收尾增量常在正文首 token 之后才到达。原样按到达顺序
  * 追加，会在正文中间插进一个思考块，随后的正文增量又新开一个 content 段——
  * 智能体卡片里就成了「思考 / 正文碎片 / 思考 / 正文碎片」交错，一句话被拦腰
  * 切开（正常会话已在 00a55638、808d4c92 修好，这里是同一形态）。

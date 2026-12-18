@@ -266,7 +266,6 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
         provider_id: str = "openai_compatible",
         extra_body: dict | None = None,
         azure: dict | None = None,
-        structured_reasoning: bool = False,
     ) -> None:
         super().__init__(
             credential=credential,
@@ -287,9 +286,6 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
         self.provider_id = provider_id
         self._extra_body = extra_body or {}
         self._azure = azure  # when {"api_version": ...} is non-empty, use AsyncAzureOpenAI
-        # The SSE layer uses this to distinguish structured reasoning_content from
-        # legacy models that embed reasoning in content as <think>...</think>.
-        self.structured_reasoning = structured_reasoning
 
     def _build_client(self):
         import openai

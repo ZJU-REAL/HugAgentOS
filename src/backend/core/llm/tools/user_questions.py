@@ -21,19 +21,13 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
-from core.llm.runtime.human_interaction import MAX_WAIT_SECONDS
 from core.llm.runtime import interaction_store
+from core.llm.constants import HUMAN_INTERACTION_IDLE_TTL_S, HUMAN_INTERACTION_MAX_WAIT_SECONDS, MAX_USER_QUESTIONS
+from core.sandbox.constants import STATUS_BLOCKED
 
-STATUS_BLOCKED = "blocked_non_interactive"
 
 _MAX_ID_LEN = 64
 _MAX_CUSTOM_LEN = 2000
-# One request is a single round of "a few short questions" (see the tool
-# guidance in the system prompt). The cap lives here, next to the only
-# validator both the model request and the browser answer pass through, so
-# the two sides can never disagree on how many questions a request holds.
-MAX_QUESTIONS = 8
-_STATE_IDLE_TTL_SECONDS = 1800
 _RECOMMENDED_SUFFIX = re.compile(
     r"\s*(?:\((?:recommended|推荐)\)|（(?:recommended|推荐)）)\s*$",
     re.IGNORECASE,
@@ -92,8 +86,8 @@ def normalize_questions(raw_questions: Iterable[Any]) -> List[Dict[str, Any]]:
     questions = list(raw_questions or [])
     if not questions:
         raise UserQuestionValidationError("questions 必须至少包含一个问题")
-    if len(questions) > MAX_QUESTIONS:
-        raise UserQuestionValidationError(f"questions 一次最多 {MAX_QUESTIONS} 个问题")
+    if len(questions) > MAX_USER_QUESTIONS:
+        raise UserQuestionValidationError(f"questions 一次最多 {MAX_USER_QUESTIONS} 个问题")
 
     normalized: List[Dict[str, Any]] = []
     seen_question_ids: set[str] = set()
@@ -231,7 +225,7 @@ def _gc_locked(now: float) -> None:
     dead = [
         chat_id
         for chat_id, state in process_state().CHATS.items()
-        if not state.pending and now - state.last_ts > _STATE_IDLE_TTL_SECONDS
+        if not state.pending and now - state.last_ts > HUMAN_INTERACTION_IDLE_TTL_S
     ]
     for chat_id in dead:
         process_state().CHATS.pop(chat_id, None)
@@ -364,7 +358,7 @@ async def ask(
     chat_id: Optional[str],
     questions: Iterable[Any],
     interactive: bool = True,
-    timeout: float = MAX_WAIT_SECONDS,
+    timeout: float = HUMAN_INTERACTION_MAX_WAIT_SECONDS,
 ) -> Dict[str, Any]:
     """Suspend the caller until the browser answers, cancels, or times out."""
 
@@ -462,8 +456,6 @@ async def cancel_shared(chat_id, request_id):
 
 
 __all__ = [
-    "MAX_QUESTIONS",
-    "MAX_WAIT_SECONDS",
     "STATUS_BLOCKED",
     "UserQuestionValidationError",
     "answer",

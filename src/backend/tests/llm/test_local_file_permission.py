@@ -19,6 +19,16 @@ from core.llm.tools.edit_tool import register_edit
 from core.llm.tools.write_tool import register_write
 from core.sandbox.permissions.models import Grant
 from core.sandbox.permissions.models import Policy
+from core.sandbox.constants import (
+    DECISION_ALLOW_SESSION,
+    DECISION_DENY,
+    KIND_LOCAL_CMD,
+    KIND_LOCAL_PATH_PREFIX,
+    KIND_MYSPACE,
+    OP_LOCAL_READ,
+    OP_LOCAL_WRITE,
+    OP_WRITE,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -160,26 +170,26 @@ async def test_allow_session_is_isolated_between_myspace_and_local_host():
     myspace_task = asyncio.create_task(
         confirm.gate(
             chat_id=chat_id,
-            op=confirm.OP_WRITE,
+            op=OP_WRITE,
             logical_path="/myspace/a.txt",
             interactive=True,
-            kind=confirm.KIND_MYSPACE,
+            kind=KIND_MYSPACE,
         )
     )
     local_task = asyncio.create_task(
         confirm.gate(
             chat_id=chat_id,
-            op=confirm.OP_LOCAL_READ,
+            op=OP_LOCAL_READ,
             logical_path="/outside/a.txt",
             interactive=True,
-            kind=confirm.KIND_LOCAL_CMD,
+            kind=KIND_LOCAL_CMD,
         )
     )
     pending = await _pending_pair(chat_id)
     local_id = next(
-        item["confirm_id"] for item in pending if item["kind"] == confirm.KIND_LOCAL_CMD
+        item["confirm_id"] for item in pending if item["kind"] == KIND_LOCAL_CMD
     )
-    result = confirm.set_decision(chat_id, local_id, confirm.DECISION_ALLOW_SESSION)
+    result = confirm.set_decision(chat_id, local_id, DECISION_ALLOW_SESSION)
     assert result["cascaded"] == []
     assert await asyncio.wait_for(local_task, timeout=2) is None
     assert not myspace_task.done()
@@ -187,9 +197,9 @@ async def test_allow_session_is_isolated_between_myspace_and_local_host():
     myspace_id = next(
         item["confirm_id"]
         for item in confirm.get_all_pending(chat_id)
-        if item["kind"] == confirm.KIND_MYSPACE
+        if item["kind"] == KIND_MYSPACE
     )
-    confirm.set_decision(chat_id, myspace_id, confirm.DECISION_DENY)
+    confirm.set_decision(chat_id, myspace_id, DECISION_DENY)
     blocked = await asyncio.wait_for(myspace_task, timeout=2)
     assert blocked is not None
 
@@ -199,28 +209,28 @@ async def test_local_read_session_grant_does_not_authorize_local_write():
     read_task = asyncio.create_task(
         confirm.gate(
             chat_id=chat_id,
-            op=confirm.OP_LOCAL_READ,
+            op=OP_LOCAL_READ,
             logical_path="/outside/a.txt",
             interactive=True,
-            kind=f"{confirm.KIND_LOCAL_PATH_PREFIX}read",
+            kind=f"{KIND_LOCAL_PATH_PREFIX}read",
         )
     )
     write_task = asyncio.create_task(
         confirm.gate(
             chat_id=chat_id,
-            op=confirm.OP_LOCAL_WRITE,
+            op=OP_LOCAL_WRITE,
             logical_path="/outside/b.txt",
             interactive=True,
-            kind=f"{confirm.KIND_LOCAL_PATH_PREFIX}write",
+            kind=f"{KIND_LOCAL_PATH_PREFIX}write",
         )
     )
     pending = await _pending_pair(chat_id)
     read_id = next(
         item["confirm_id"]
         for item in pending
-        if item["kind"] == f"{confirm.KIND_LOCAL_PATH_PREFIX}read"
+        if item["kind"] == f"{KIND_LOCAL_PATH_PREFIX}read"
     )
-    result = confirm.set_decision(chat_id, read_id, confirm.DECISION_ALLOW_SESSION)
+    result = confirm.set_decision(chat_id, read_id, DECISION_ALLOW_SESSION)
     assert result["cascaded"] == []
     assert await asyncio.wait_for(read_task, timeout=2) is None
     assert not write_task.done()
@@ -228,9 +238,9 @@ async def test_local_read_session_grant_does_not_authorize_local_write():
     write_id = next(
         item["confirm_id"]
         for item in confirm.get_all_pending(chat_id)
-        if item["kind"] == f"{confirm.KIND_LOCAL_PATH_PREFIX}write"
+        if item["kind"] == f"{KIND_LOCAL_PATH_PREFIX}write"
     )
-    confirm.set_decision(chat_id, write_id, confirm.DECISION_DENY)
+    confirm.set_decision(chat_id, write_id, DECISION_DENY)
     blocked = await asyncio.wait_for(write_task, timeout=2)
     assert blocked is not None
 

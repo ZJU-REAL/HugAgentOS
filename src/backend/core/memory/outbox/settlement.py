@@ -9,6 +9,7 @@ from typing import Any, Optional
 from core.db.models import MemoryOutbox
 
 from core.memory.outbox import common
+from core.memory.constants import OUTBOX_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ def _enqueue_settlement_if_ready(db, message_id: str, now: datetime) -> Optional
         )
         .all()
     )
-    if not effect_rows or any(status not in common._TERMINAL for (status,) in effect_rows):
+    if not effect_rows or any(status not in OUTBOX_TERMINAL_STATUSES for (status,) in effect_rows):
         return None
     candidate_hash = common._settlement_hash(message_id)
     existing = (
@@ -148,7 +149,7 @@ def _unsettled_terminal_message_ids(db) -> list[str]:
         and_(
             effect.message_id == MemoryOutbox.message_id,
             effect.job_kind != "settlement",
-            effect.status.notin_(sorted(common._TERMINAL)),
+            effect.status.notin_(sorted(OUTBOX_TERMINAL_STATUSES)),
         )
     )
     return [

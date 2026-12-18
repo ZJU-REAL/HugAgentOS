@@ -4,8 +4,9 @@ import { cancelMcpMarketOAuth, installMcpMarketItem, startMcpMarketOAuth } from 
 import { t } from '../../i18n';
 import type { McpMarketItem } from '../../types';
 import { AskCard } from '../ui';
-import { OAUTH_CANCELLED, runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
+import { runMcpOAuthPopup, type McpOAuthAttempt } from './mcpOAuthPopup';
 import { OAuthProgressCard } from './OAuthProgressCard';
+import { OAUTH_CANCELLED } from '../../constants/catalog';
 
 interface McpInstallCardProps { item: McpMarketItem; onDone: (result: { server_id?: string; action?: string }) => void; onCancel: () => void }
 

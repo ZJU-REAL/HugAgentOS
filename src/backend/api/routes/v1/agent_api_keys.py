@@ -13,9 +13,9 @@ from core.db.threads import run_in_session
 from core.infra.responses import created_response, paginated_response, success_response
 from core.auth.agent_api import list_agent_api_calls, require_agent_manager
 from core.auth.api_keys import ApiKeyService
+from core.auth.constants import API_KEY_ALLOWED_EXPIRY_DAYS
 
 router = APIRouter(prefix="/v1/agents", tags=["Agent API Keys"])
-_ALLOWED_EXPIRY_DAYS = {7, 30, 90, 180, 365}
 
 
 class CreateAgentApiKeyRequest(BaseModel):
@@ -33,7 +33,7 @@ class CreateAgentApiKeyRequest(BaseModel):
     @field_validator("expires_in_days")
     @classmethod
     def valid_expiry(cls, value):
-        if value is not None and value not in _ALLOWED_EXPIRY_DAYS:
+        if value is not None and value not in API_KEY_ALLOWED_EXPIRY_DAYS:
             raise ValueError("expires_in_days must be 7, 30, 90, 180 or 365")
         return value
 

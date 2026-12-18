@@ -8,6 +8,7 @@ from features.desktop.bridge import client as bridge_client
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import managed_connectors as bridge_managed_connectors
+from features.desktop.constants import MCP_JSON_PROFILE
 
 def bridge_context() -> Optional[Dict[str, Any]]:
     """唯一守门点：桥激活且 manifest 就绪时返回上下文，否则 None。
@@ -105,7 +106,7 @@ def cloud_gateway_mcp_configs(
     configs = {
         sid: cfg
         for sid, cfg in configs.items()
-        if f"mcp:{connectors.MCP_JSON_PROFILE}:{sid}" in chosen
+        if f"mcp:{MCP_JSON_PROFILE}:{sid}" in chosen
     }
     if not ctx:
         return configs

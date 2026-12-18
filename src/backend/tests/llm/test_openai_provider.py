@@ -27,7 +27,6 @@ def test_openai_provider_is_exposed_to_dynamic_forms():
 
     assert spec.label == "OpenAI / Codex"
     assert spec.reasoning_effort_top_level is True
-    assert spec.structured_reasoning is True
     assert any(row["id"] == "openai" for row in to_frontend_schema())
 
 
@@ -39,7 +38,6 @@ def test_openai_provider_sends_top_level_reasoning_effort():
         "thinking": True,
         "reasoning_effort": "high",
     }
-    assert model.structured_reasoning is True
 
 
 def test_generic_compatible_provider_keeps_existing_reasoning_transport():
@@ -50,7 +48,6 @@ def test_generic_compatible_provider_keeps_existing_reasoning_transport():
         "thinking": True,
         "reasoning_effort": "high",
     }
-    assert model.structured_reasoning is False
 
 
 def test_unrecorded_protocol_defaults_to_responses():
@@ -61,8 +58,6 @@ def test_unrecorded_protocol_defaults_to_responses():
 
     assert isinstance(model, OpenAICompatResponsesModel)
     assert model.wire_protocol == "openai_responses"
-    # Reasoning arrives as its own item on this wire, never inline in the body.
-    assert model.structured_reasoning is True
 
 
 def test_probed_chat_only_endpoint_stays_on_chat_completions():

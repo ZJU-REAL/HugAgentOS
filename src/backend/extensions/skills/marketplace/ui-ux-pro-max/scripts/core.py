@@ -140,7 +140,6 @@ WEB_STACK_CURRENT_MAJORS = {
     "nuxtjs": 4,
     "nuxt-ui": 4,
 }
-WEB_STACKS = frozenset(WEB_STACK_CURRENT_MAJORS) | {"shadcn"}
 
 STACK_CURRENT_VERSIONS = {
     **{stack: (major,) for stack, major in WEB_STACK_CURRENT_MAJORS.items()},

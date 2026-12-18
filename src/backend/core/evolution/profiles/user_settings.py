@@ -3,7 +3,10 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from core.db.engine import SessionLocal
 import logging
-from core.evolution.profiles import user_settings_constants
+from core.evolution.constants import PRIVACY_PRIVATE, PRIVACY_TENANT
+
+SETTING_KEY = "evolution_contribution_enabled"
+
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +19,8 @@ def is_contribution_enabled(metadata: Optional[Dict[str, Any]]) -> bool:
     user who never enabled evolution contributes nothing. "On" only ever means
     *within the tenant*: nothing here enables cross-tenant sharing.
     """
-    from core.evolution.profiles.prefs import PREFS_KEY, normalise
+    from core.evolution.profiles.prefs import normalise
+    from core.evolution.constants import PREFS_KEY
 
     if not metadata:
         return False
@@ -25,13 +29,13 @@ def is_contribution_enabled(metadata: Optional[Dict[str, Any]]) -> bool:
 
 def privacy_class_for(metadata: Optional[Dict[str, Any]]) -> str:
     """The Episode privacy class implied by the user's setting."""
-    return user_settings_constants.PRIVACY_TENANT if is_contribution_enabled(metadata) else user_settings_constants.PRIVACY_PRIVATE
+    return PRIVACY_TENANT if is_contribution_enabled(metadata) else PRIVACY_PRIVATE
 
 
 def resolve_for_user(user_id: str) -> Dict[str, Any]:
     """Read the setting for one user. Degrades to the default, never raises."""
     if not user_id:
-        return {user_settings_constants.SETTING_KEY: False, "privacy_class": user_settings_constants.PRIVACY_PRIVATE}
+        return {SETTING_KEY: False, "privacy_class": PRIVACY_PRIVATE}
     try:
         from core.db.models import UserShadow
 
@@ -50,7 +54,7 @@ def resolve_for_user(user_id: str) -> Dict[str, Any]:
         metadata = {}
 
     enabled = is_contribution_enabled(metadata)
-    return {user_settings_constants.SETTING_KEY: enabled, "privacy_class": privacy_class_for(metadata)}
+    return {SETTING_KEY: enabled, "privacy_class": privacy_class_for(metadata)}
 
 
 def update_for_user(user_id: str, enabled: bool) -> Dict[str, Any]:
@@ -70,7 +74,7 @@ def update_for_user(user_id: str, enabled: bool) -> Dict[str, Any]:
     merged = update_prefs(user_id, {"enabled": bool(enabled)})
     on = bool(merged.get("enabled", False))
     return {
-        user_settings_constants.SETTING_KEY: on,
-        "privacy_class": user_settings_constants.PRIVACY_TENANT if on else user_settings_constants.PRIVACY_PRIVATE,
+        SETTING_KEY: on,
+        "privacy_class": PRIVACY_TENANT if on else PRIVACY_PRIVATE,
         "note": "仅影响此后新产生的证据；已贡献的证据需单独撤回",
     }

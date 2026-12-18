@@ -17,6 +17,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
+from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
 
 
 @pytest.fixture()
@@ -49,9 +51,9 @@ def _answer(db, key, *, chat_id="chat_a", seq=2, delivered=None, decided=None, p
     delivered = delivered or utc_now() - timedelta(minutes=5)
     if db.get(ChatSession, chat_id) is None:
         db.add(ChatSession(chat_id=chat_id, user_id="u1", title="标题"))
-    extra = {gate.STORAGE_KEY: decided} if decided is not None else {}
+    extra = {EVALUATION_GATE_STORAGE_KEY: decided} if decided is not None else {}
     if pending:
-        extra[gate.PENDING_KEY] = True
+        extra[EVALUATION_GATE_PENDING_KEY] = True
     db.add(ChatMessage(message_id=f"q_{key}", chat_id=chat_id, role="user", chat_seq=seq - 1,
                        content=f"问{key}"))
     db.add(ChatMessage(message_id=f"msg_{key}", chat_id=chat_id, role="assistant", chat_seq=seq,
@@ -73,7 +75,7 @@ YES = gate.result(True, "完整报告", source=gate.SOURCE_MODEL, cause=None, la
 
 @pytest.mark.parametrize("text, need", [
     ('{"need_evaluation": false, "reason": "寒暄"}', False),
-    ('<think>想想</think>```json\n{"need_evaluation": true, "reason": "交付了报告"}\n```', True),
+    ('```json\n{"need_evaluation": true, "reason": "交付了报告"}\n```', True),
     ('结论如下：{"need_evaluation": "否", "reason": "重复追问"} 以上', False),
     ('{"need_evaluation": "true"}', True),
 ])
@@ -90,9 +92,9 @@ def test_reason_is_clipped_to_twenty_chars():
 
 
 @pytest.mark.parametrize("outcome, cause", [
-    (gate.ModelOutcome(error=gate.CAUSE_TIMEOUT), "timeout"),
-    (gate.ModelOutcome(error=gate.CAUSE_MODEL_ERROR), "model_error"),
-    (gate.ModelOutcome(error=gate.CAUSE_TOOL_CALL), "tool_call"),
+    (gate.ModelOutcome(error=CAUSE_TIMEOUT), "timeout"),
+    (gate.ModelOutcome(error=CAUSE_MODEL_ERROR), "model_error"),
+    (gate.ModelOutcome(error=CAUSE_TOOL_CALL), "tool_call"),
     (gate.ModelOutcome(text="我觉得需要"), "parse_error"),
     (gate.ModelOutcome(text='{"need_evaluation": "maybe"}'), "parse_error"),
     (gate.ModelOutcome(text='["no"]'), "parse_error"),
@@ -286,12 +288,12 @@ def test_extra_data_merge_keeps_a_concurrent_writers_key(tmp_path):
         assert first.get(ChatMessage, "m").extra_data == {"route": "main"}
         assert second.get(ChatMessage, "m").extra_data == {"route": "main"}
         assert ChatService(first).update_message_extra_data("m", {"follow_up_questions": ["q?"]})
-        assert ChatService(second).update_message_extra_data("m", {gate.STORAGE_KEY: NO})
+        assert ChatService(second).update_message_extra_data("m", {EVALUATION_GATE_STORAGE_KEY: NO})
         assert not ChatService(second).update_message_extra_data("missing", {"x": 1})
     finally:
         first.close()
         second.close()
     with Session() as check:
         extra = check.get(ChatMessage, "m").extra_data
-    assert extra == {"route": "main", "follow_up_questions": ["q?"], gate.STORAGE_KEY: NO}
+    assert extra == {"route": "main", "follow_up_questions": ["q?"], EVALUATION_GATE_STORAGE_KEY: NO}
     engine.dispose()

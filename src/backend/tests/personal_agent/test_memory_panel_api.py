@@ -4,9 +4,10 @@ import pytest
 import personal_agent.workspace.files as _pa_files
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
-from personal_agent.memory import layout, seed, snapshots, state, store
+from personal_agent.memory import seed, snapshots, state, store
 from personal_agent.models import PersonalAgent
 from tests.test_personal_agent_routing import sessions, personal_agent_on  # noqa: F401
+from personal_agent.constants import MEMORY_INDEX_FILE, MEMORY_SCHEMA_FILE, WRITER_ONLINE, WRITER_SYSTEM, WRITER_USER
 
 BASE = "/v1/personal-agent/memory"
 
@@ -58,7 +59,7 @@ def as_user(client, uid):
     client.app_ref.dependency_overrides[get_current_user] = lambda: UserContext(user_id=uid, user_center_id=uid, username=uid)
 
 
-def write(sessions, ident, rel, text, writer=layout.ONLINE, src=None):
+def write(sessions, ident, rel, text, writer=WRITER_ONLINE, src=None):
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
         saved = store.write(db, row, rel, text, None, writer=writer, source_id=src)
@@ -71,10 +72,10 @@ def test_new_user_sees_seeded_empty_wiki(agent, client):
     assert data["available"] and data["pages"] == [] and data["where_to_start"] == ""
     assert [t["label"] for t in data["types"]] == ["人", "组织", "项目", "主题与决定", "做法"]
     ident, _ = agent
-    assert store.read(ident, layout.SCHEMA) == seed.schema_text()
+    assert store.read(ident, MEMORY_SCHEMA_FILE) == seed.schema_text()
     # Only the seeding baselines: the files injected every turn get a version to check against.
     items = client.get(BASE + "/versions").json()["data"]["items"]
-    assert {item["writer"] for item in items} <= {layout.SYSTEM} and not any(item["revertable"] for item in items)
+    assert {item["writer"] for item in items} <= {WRITER_SYSTEM} and not any(item["revertable"] for item in items)
     assert client.get(BASE + "/snapshots").json()["data"]["items"] == []
 
 
@@ -82,11 +83,11 @@ def test_pages_describe_type_status_sources_and_pending(agent, client, sessions)
     ident, src = agent
     client.get(BASE + "/pages")
     write(sessions, ident, "memory/person-zhang-san.md", good_page(src=src), src=src)
-    write(sessions, ident, "memory/project-q4-budget.md", good_page("project-q4-budget", src, status="archived"), layout.USER_EDIT)
-    index = store.read(ident, layout.INDEX)
+    write(sessions, ident, "memory/project-q4-budget.md", good_page("project-q4-budget", src, status="archived"), WRITER_USER)
+    index = store.read(ident, MEMORY_INDEX_FILE)
     with sessions() as db:
-        store.write(db, db.get(PersonalAgent, ident), layout.INDEX,
-                    index.replace("## Where to start", "## Where to start\n- 先看 [[person-zhang-san]]"), None, writer=layout.SYSTEM)
+        store.write(db, db.get(PersonalAgent, ident), MEMORY_INDEX_FILE,
+                    index.replace("## Where to start", "## Where to start\n- 先看 [[person-zhang-san]]"), None, writer=WRITER_SYSTEM)
         db.commit()
     data = client.get(BASE + "/pages").json()["data"]
     pages = {p["name"]: p for p in data["pages"]}
@@ -103,7 +104,7 @@ def test_versions_filter_detail_and_revert(agent, client, sessions):
     client.get(BASE + "/pages")
     rel = "memory/person-zhang-san.md"
     write(sessions, ident, rel, good_page(src=src), src=src)
-    changed = write(sessions, ident, rel, good_page(src=src, extra="- 爱喝茶 [src: " + src + " | as-of: 2026-10-03]\n"), layout.USER_EDIT)
+    changed = write(sessions, ident, rel, good_page(src=src, extra="- 爱喝茶 [src: " + src + " | as-of: 2026-10-03]\n"), WRITER_USER)
 
     listed = client.get(BASE + "/versions", params={"path": "/workspace/" + rel}).json()["data"]
     assert [v["writer"] for v in listed["items"]] == ["user", "online"] and not listed["has_more"]
@@ -121,7 +122,7 @@ def test_versions_filter_detail_and_revert(agent, client, sessions):
     again = client.post(BASE + "/versions/" + changed + "/revert")
     assert again.status_code == 400 and "撤销过" in again.json()["message"]
     first = listed["items"][1]["id"]
-    write(sessions, ident, rel, good_page(src=src, extra="- 新事实 [src: " + src + " | as-of: 2026-10-04]\n"), layout.USER_EDIT)
+    write(sessions, ident, rel, good_page(src=src, extra="- 新事实 [src: " + src + " | as-of: 2026-10-04]\n"), WRITER_USER)
     stale = client.post(BASE + "/versions/" + first + "/revert")
     assert stale.status_code == 400 and "手动修改" in stale.json()["message"]
     assert client.post(BASE + "/versions/pamv_missing/revert").status_code == 404

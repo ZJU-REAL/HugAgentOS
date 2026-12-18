@@ -210,7 +210,7 @@ def test_command_deadline_follows_its_type(sessions, world, action, seconds):
 async def test_wait_gives_up_at_the_deadline_and_withdraws_an_untaken_command(sessions, world, monkeypatch):
     with sessions() as db:
         device = paired(db, NEW)
-    monkeypatch.setattr(devices, "COMMAND_SECONDS", {"read": 1})
+    monkeypatch.setattr(devices, "DEVICE_COMMAND_SECONDS", {"read": 1})
     monkeypatch.setattr(devices, "RECEIPT_GRACE", 0)
     began = time.monotonic()
     result = await devices.execute_command(world.task, "owner", device["id"], {"type": "read"})

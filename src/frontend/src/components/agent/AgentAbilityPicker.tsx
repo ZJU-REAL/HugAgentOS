@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { Button, Checkbox, Form, Input, Popover, Segmented, Tag } from 'antd';
 import { Plus, Search } from 'lucide-react';
-import { getMarketplaceSkillDetail, getMarketplaceSkills, installMarketplaceSkill } from '../../api';
+import { skillMarketSource } from '../../api';
 import { t } from '../../i18n';
 import { useAuthStore } from '../../stores';
 import { useAgentStore } from '../../stores/agentStore';
-import type { MarketplaceFetchers } from '../../types';
 import { CapabilityIcon } from '../catalog/CapabilityIcon';
 import { McpMarketplaceModal } from '../catalog/McpMarketplaceModal';
 import { PluginMarketplaceModal } from '../catalog/PluginMarketplaceModal';
@@ -14,7 +13,6 @@ import { SkillMarketplaceModal } from '../catalog/SkillMarketplaceModal';
 const FIELDS = ['skill_ids', 'mcp_server_ids', 'plugin_ids'] as const;
 type Field = typeof FIELDS[number];
 const LABELS: Record<Field, string> = { skill_ids: t('技能'), mcp_server_ids: t('连接器'), plugin_ids: t('插件') };
-const SKILL_MARKET: MarketplaceFetchers = { loadList: getMarketplaceSkills, loadDetail: getMarketplaceSkillDetail, install: installMarketplaceSkill };
 
 /** 智能体能用什么：技能、连接器、插件排成一行，点加号勾选。放在智能体表单里，直接读写这三个字段。 */
 export function AgentAbilityPicker() {
@@ -67,7 +65,7 @@ export function AgentAbilityPicker() {
     <Popover trigger="click" arrow={false} placement="bottomLeft" open={open} onOpenChange={next => { setOpen(next); if (!next) setQuery(''); }} content={panel}>
       {count ? <Button type="text" size="small" shape="circle" aria-label={t('添加能力')} icon={<Plus />} /> : <Button size="small" icon={<Plus />}>{t('技能、连接器、插件')}</Button>}
     </Popover>
-    <SkillMarketplaceModal open={market === 'skill_ids'} onClose={() => setMarket(null)} fetchers={SKILL_MARKET} scopeLabel={t('加到这个智能体')} onInstalled={result => void installed('skill_ids', result.id)} />
+    <SkillMarketplaceModal open={market === 'skill_ids'} onClose={() => setMarket(null)} fetchers={skillMarketSource} scopeLabel={t('加到这个智能体')} onInstalled={result => void installed('skill_ids', result.id)} />
     <McpMarketplaceModal open={market === 'mcp_server_ids'} onClose={() => setMarket(null)} canInstall={canInstall.mcp_server_ids} onInstalled={result => void installed('mcp_server_ids', result.server_id)} />
     <PluginMarketplaceModal open={market === 'plugin_ids'} onClose={() => setMarket(null)} scopeLabel={t('加到这个智能体')} onInstalled={result => void installed('plugin_ids', result.install_id)} />
   </div>;

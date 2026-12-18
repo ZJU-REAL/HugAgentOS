@@ -28,9 +28,7 @@ from typing import Any, Dict, List, Optional, Protocol, Tuple, runtime_checkable
 from core.runs.events.projection import ProjectionCodec
 from core.infra.redis import get_redis, redis_configured
 from redis.exceptions import WatchError
-
-# Cursor meaning "from the very beginning of the log".
-START = ""
+from core.runs.constants import EVENT_CURSOR_START
 
 # Events kept per run. Older ones fall off: a follower that has been away
 # longer than this resumes from the run's durable snapshot instead.
@@ -79,7 +77,7 @@ class RunEventStream(Protocol):
         """Capture one aligned projection and tail cursor atomically."""
 
     async def read(
-        self, run_id: str, *, after: str = START, limit: Optional[int] = None
+        self, run_id: str, *, after: str = EVENT_CURSOR_START, limit: Optional[int] = None
     ) -> List[Entry]:
         """Return events recorded after *after*, oldest first."""
 
@@ -150,7 +148,7 @@ class RedisRunEventStream:
                 try:
                     await pipe.watch(self._key(run_id))
                     latest = self._decode(await pipe.xrevrange(self._key(run_id), count=1))
-                    version = latest[0][0] if latest else START
+                    version = latest[0][0] if latest else EVENT_CURSOR_START
                     previous = self._projections.get(run_id)
                     if previous is None or self._versions.get(run_id) != version:
                         previous, captured_version = await self.capture(run_id)
@@ -229,14 +227,14 @@ class RedisRunEventStream:
             for _, event in decoded:
                 if int(event.get("_offset") or 0) > floor:
                     state = self.projection.fold_projection(state, event)
-        return state, decoded[-1][0] if decoded else START
+        return state, decoded[-1][0] if decoded else EVENT_CURSOR_START
 
     async def read(
-        self, run_id: str, *, after: str = START, limit: Optional[int] = None
+        self, run_id: str, *, after: str = EVENT_CURSOR_START, limit: Optional[int] = None
     ) -> List[Entry]:
         entries = await get_redis().xrange(
             self._key(run_id),
-            min="-" if after == START else next_cursor(after),
+            min="-" if after == EVENT_CURSOR_START else next_cursor(after),
             max="+",
             count=limit,
         )
@@ -371,12 +369,12 @@ class LocalRunEventStream:
     async def capture(self, run_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
         log = self._log(run_id, create=False)
         if log is None:
-            return None, START
+            return None, EVENT_CURSOR_START
         with log.lock:
-            return deepcopy(log.projection), log.entries[-1][0] if log.entries else START
+            return deepcopy(log.projection), log.entries[-1][0] if log.entries else EVENT_CURSOR_START
 
     async def read(
-        self, run_id: str, *, after: str = START, limit: Optional[int] = None
+        self, run_id: str, *, after: str = EVENT_CURSOR_START, limit: Optional[int] = None
     ) -> List[Entry]:
         log = self._log(run_id, create=False)
         return log.since(after, limit) if log else []
@@ -438,7 +436,6 @@ def get_run_event_stream() -> RunEventStream:
 
 __all__ = [
     "MAXLEN",
-    "START",
     "LocalRunEventStream",
     "RedisRunEventStream",
     "RunEventStream",

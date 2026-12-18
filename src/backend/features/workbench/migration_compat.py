@@ -6,9 +6,9 @@ from features.workbench.coordination import configuration
 from copy import deepcopy
 
 from features.workbench import external
-from features.workbench.migration_snapshot import RECEIPT
 from core.db.models import ContentBlock
 from core.infra.time import utc_now
+from features.workbench.constants import EXTERNAL_PREFIX, RECEIPT
 
 
 def active(db):
@@ -47,7 +47,7 @@ def version(db):
         return row.updated_at.isoformat() if row and row.updated_at else None
     rows = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id.startswith(external.PREFIX, autoescape=True))
+        .filter(ContentBlock.id.startswith(EXTERNAL_PREFIX, autoescape=True))
         .all()
     )
     return max((row.updated_at.isoformat() for row in rows if row.updated_at), default=None)
@@ -79,7 +79,7 @@ def stage_write(db, alias, payload):
         navigation = payload.get("navigation", {})
         if isinstance(navigation, dict) and ({"sidebar_items", "menu_items"} & set(navigation)):
             from features.workbench import policy
-            from features.workbench.catalog import BUILTINS
+            from features.workbench.constants import BUILTINS
 
             layout = policy.read(db)
             for field in ("sidebar_items", "menu_items"):
@@ -117,14 +117,14 @@ def stage_write(db, alias, payload):
     # All IDs are checked before mutation. Existing independent external IDs cannot be claimed.
     for item in external.items(db):
         if not item.get("legacy"):
-            source["blocks"][external.PREFIX + item["declaration"]["id"]] = item
+            source["blocks"][EXTERNAL_PREFIX + item["declaration"]["id"]] = item
     conversion = plan(source)
     if conversion["report"]["quarantined"]:
         external.fail(422, "invalid_legacy_app_config")
     incoming = conversion["external"]
     for item in external.items(db):
-        if item.get("legacy") and external.PREFIX + item["declaration"]["id"] not in incoming:
-            db.delete(db.get(ContentBlock, external.PREFIX + item["declaration"]["id"]))
+        if item.get("legacy") and EXTERNAL_PREFIX + item["declaration"]["id"] not in incoming:
+            db.delete(db.get(ContentBlock, EXTERNAL_PREFIX + item["declaration"]["id"]))
     for key, item in incoming.items():
         old = db.get(ContentBlock, key)
         item["revision"] = old.payload["revision"] + 1 if old else 1
@@ -155,7 +155,7 @@ def build_docs_snapshot(db):
 
 
 def import_docs_snapshot(db, snapshot, *, overwrite=True, default_updated_by=None):
-    from core.files.content.content_blocks_constants import DOCS_BLOCK_MAP
+    from core.files.constants import DOCS_BLOCK_MAP
     from core.files.content.content_blocks import import_docs_snapshot as original
     from core.files.content.content_blocks import normalize_docs_snapshot
 

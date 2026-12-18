@@ -5,7 +5,6 @@ import os
 import posixpath
 from typing import Any, Optional
 
-from core.capabilities.skills.loader_factory import get_skill_loader
 
 
 def _is_traversal_or_bad(path: str) -> Optional[str]:
@@ -105,18 +104,8 @@ def resolve_skill_file(file_path: str, loader: Any = None) -> str | None:
         cache_path = os.path.join(cache_root, skill_id, rel_path)
         if os.path.exists(cache_path):
             return cache_path
-
-        try:
-            loader = get_skill_loader()
-            skill_dir = loader.get_skill_dir(skill_id)
-            if skill_dir:
-                candidate = os.path.join(skill_dir, rel_path)
-                if os.path.exists(candidate):
-                    return candidate
-        except Exception as fallback_error:
-            from core.infra.failures import record_best_effort_failure
-            record_best_effort_failure('core.sandbox.workspace.container:resolve_skill_file', fallback_error)
-
+    # Never materialize an arbitrary id here: on the server the file tool reads
+    # skills from their published copies, which hold only what a user may read.
     return None
 
 

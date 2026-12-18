@@ -1,9 +1,8 @@
 """Recovery policy for each tool; unknown tools are never replayed."""
 from __future__ import annotations
 from typing import Any, Awaitable, Callable, Optional, cast
+from core.runs.constants import RECOVERY_POLICIES
 from core.runs.tool_effects import types
-
-RECOVERY_POLICIES = ("replay_safe", "reconcile", "never_replay")
 
 
 class ToolRecoveryRegistry:

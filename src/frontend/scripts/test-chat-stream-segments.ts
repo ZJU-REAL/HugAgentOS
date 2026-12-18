@@ -190,16 +190,17 @@ function tool(toolIndex: number): MessageSegment {
 
 {
   // Legacy history has no persisted segment table. Its original process order
-  // is unknowable, so history cleanup keeps only the visible body instead of
-  // guessing how thinking blocks and tool cards were interleaved.
+  // is unknowable, so history shows the body (thinking stays in its own
+  // column) instead of guessing how thinking blocks and tool cards were interleaved.
   const toolCalls = [0, 1, 2].map((i) => ({
     id: `tool-${i}`,
     name: 'demo',
     status: 'success' as const,
   }));
   const { segments, cleanContent } = buildHistorySegments(
-    '<think>分析任务</think>最终回答',
+    '\n最终回答\n',
     toolCalls,
+    [{ content: '分析任务' }],
   );
 
   assert.equal(segments, undefined);
@@ -295,35 +296,6 @@ function tool(toolIndex: number): MessageSegment {
 }
 
 {
-  // Inline thinking markers inside a recorded text segment are still stripped,
-  // so a provider cannot leak structured reasoning into visible history.
-  const content = '内部产业资讯数据源今日暂时无法返回。';
-  const toolCalls = [{ id: 'tool-0', name: 'demo', status: 'success' as const }];
-  const thinking = [{ content: '整理今日资讯。' }];
-  const storedSegments = [
-    { type: 'thinking' as const, index: 0 },
-    { type: 'tool' as const, index: 0 },
-    {
-      type: 'text' as const,
-      text: '<think>不应显示的迟到尾巴</think>内部产业资讯数据源今日暂时无法返回。',
-    },
-  ];
-  const { segments, cleanContent } = buildHistorySegments(
-    content,
-    toolCalls,
-    thinking,
-    storedSegments,
-  );
-  assert.deepEqual(segments, [
-    { type: 'thinking', content: '整理今日资讯。' },
-    tool(0),
-    { type: 'thinking', content: '不应显示的迟到尾巴' },
-    { type: 'text', content: '内部产业资讯数据源今日暂时无法返回。' },
-  ]);
-  assert.equal(cleanContent, '内部产业资讯数据源今日暂时无法返回。');
-}
-
-{
   // Artifact pseudo-cards appended after loading are absent from the stored
   // table. They still render above the final answer without disturbing the
   // recorded real-tool interleave.
@@ -354,48 +326,7 @@ function tool(toolIndex: number): MessageSegment {
 }
 
 {
-  // Multiple inline reasoning blocks in legacy history are stripped from the
-  // body, but no process order is fabricated for them.
-  const toolCalls = [0, 1].map((i) => ({
-    id: `thinking-tool-${i}`,
-    name: 'demo',
-    status: 'success' as const,
-  }));
-  const { segments, cleanContent } = buildHistorySegments(
-    '第一段<think>思考一</think>第二段<think>思考二</think>第三段',
-    toolCalls,
-  );
-
-  assert.equal(cleanContent, '第一段第二段第三段');
-  assert.equal(segments, undefined);
-}
-
-{
-  // Inline-reasoning providers may omit the opening tag. Everything before
-  // the orphan closing tag is reasoning; only the suffix is visible body.
-  const { segments, cleanContent } = buildHistorySegments(
-    '先分析用户问题，再决定调用工具</think>这是最终回答。',
-    [{ id: 'inline-tool', name: 'demo', status: 'success' }],
-  );
-
-  assert.equal(cleanContent, '这是最终回答。');
-  assert.equal(segments, undefined);
-}
-
-{
-  // Structured reasoning arrives through a separate reasoning field/SSE
-  // event and is persisted in a paired <think> block by the backend.
-  const { segments, cleanContent } = buildHistorySegments(
-    '<think>结构化 reasoning 字段里的内容</think>这是结构化模型的正文。',
-    [{ id: 'structured-tool', name: 'demo', status: 'success' }],
-  );
-
-  assert.equal(cleanContent, '这是结构化模型的正文。');
-  assert.equal(segments, undefined);
-}
-
-{
-  // 子智能体子步骤：结构化 reasoning 的收尾增量在正文首 token 之后才到达
+  // 子智能体子步骤：独立思考通道的收尾增量在正文首 token 之后才到达
   // （线上实录形态：thinking " more" → content "Let" → thinking " searches." → content …）。
   // 迟到的思考尾并回前一个思考块，正文保持一整段，不被切成碎片交错。
   const steps: SubagentStep[] = [];

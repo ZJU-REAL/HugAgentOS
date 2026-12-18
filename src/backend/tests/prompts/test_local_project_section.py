@@ -66,7 +66,6 @@ def test_local_section_handles_missing_path_and_slug():
 
 
 def test_desktop_prompt_and_bash_describe_effective_session(monkeypatch):
-    from core.sandbox.workspace import resolution as _paths
     from core.llm.tools.sandbox_tool import register_bash
     from prompts.prompt_config import PromptConfig
     from prompts.prompt_runtime import build_system_prompt
@@ -75,7 +74,6 @@ def test_desktop_prompt_and_bash_describe_effective_session(monkeypatch):
     root = "/tmp/中文 workspace"
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", root)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", root)
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     ctx = {"chat_id": "display-chat", "sandbox_session_id": "effective-session"}
     prompt = build_system_prompt(PromptConfig(), ctx)
@@ -97,11 +95,10 @@ def test_desktop_prompt_and_bash_describe_effective_session(monkeypatch):
 
 
 def test_cloud_bash_description_keeps_container_paths(monkeypatch):
-    from core.sandbox.workspace import resolution as _paths
     from core.llm.tools.sandbox_tool import register_bash
 
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: False)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", "/workspace")
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     functions = {}
 

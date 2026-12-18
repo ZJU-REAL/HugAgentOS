@@ -12,7 +12,7 @@ import uuid
 
 from core.sandbox.errors import SandboxError
 from core.sandbox.providers.opensandbox.runtime import logger
-from core.sandbox.workspace.identity import SANDBOX_RUN_UID, SANDBOX_RUN_GID
+from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 
 # Serializes staging per sandbox object inside one process.
 _LOCK_ATTR = "_jx_skill_view_lock"
@@ -38,8 +38,8 @@ def _view_files(user_id: str | None) -> list[tuple[str, bytes, int]]:
     from core.harness.registry.run_capabilities import has_run_capabilities
     if has_run_capabilities():
         raise SandboxError("Kubernetes skill views require cloud sources; desktop capability publication is unsupported")
-    from core.capabilities.skills.publication import prepare_skill_view, publication_lock
     from core.capabilities.skills.config import get_sandbox_skills_dir
+    from core.capabilities.skills.store.local import materialize_local, publication_lock
     from core.llm.api_runtime.agent_skills import _skill_files
     from core.capabilities.catalog.api import get_catalog
 
@@ -47,7 +47,7 @@ def _view_files(user_id: str | None) -> list[tuple[str, bytes, int]]:
     catalog = {str(item["id"]): bool(item.get("enabled"))
                for item in get_catalog(include_runtime_details=False, fresh=True).get("skills", [])}
     with publication_lock():
-        view = prepare_skill_view(user_id)
+        view = materialize_local(user_id)
         root = view if view is not None else get_sandbox_skills_dir()
         selected = {path.name: str(path) for path in sorted(root.iterdir())
                     if path.is_dir() and catalog.get(path.name, True)}
@@ -183,3 +183,58 @@ async def forget_skill_view(sandbox) -> None:
     """Force the next command to re-send the view (e.g. after a sandbox is reset for reuse)."""
     from core.infra.ephemeral import get_ephemeral_state
     await get_ephemeral_state().drop(_installed_key(sandbox))
+
+
+# Runs as uid 1000: point /workspace/skills/<id> at the mounted copies. Only links
+# move; the files are the mounts' and are never copied. An entry the view no
+# longer lists (a revoked skill, or a folder an older layout staged) is removed.
+_LINK_VIEW = r"""
+import json,os,shutil,sys
+want=json.loads(sys.argv[1])
+root='/workspace/skills'
+if os.path.islink(root): os.unlink(root)
+os.makedirs(root,exist_ok=True)
+for name in os.listdir(root):
+ path=os.path.join(root,name)
+ if name in want and os.path.islink(path) and os.readlink(path)==want[name]: continue
+ if os.path.islink(path) or not os.path.isdir(path): os.unlink(path)
+ else: shutil.rmtree(path)
+for name,target in want.items():
+ path=os.path.join(root,name)
+ if not os.path.lexists(path): os.symlink(target,path)
+"""
+
+
+async def link_skill_view(sandbox, request) -> None:
+    """List the user's skills under /workspace/skills as links into the skill mounts.
+
+    The link set changes only when a skill is added, removed or changes owner; an
+    edited skill is already current through the mount. One cached lookup and one
+    state read per command; the sandbox is touched only when the set moved.
+    """
+    import json
+
+    from core.capabilities.skills.store import layout
+    from core.capabilities.skills.store.sources import visible_links
+    from core.config.settings import settings
+    from core.infra.ephemeral import get_ephemeral_state
+    from core.sandbox.providers.opensandbox.runtime import sandbox_lock
+
+    links = await asyncio.to_thread(visible_links, request.user_id)
+    want = {sid: layout.sandbox_target(sid, owner) for sid, owner in sorted(links.items())}
+    payload = json.dumps(want, sort_keys=True)
+    digest = "links:" + hashlib.sha256(payload.encode()).hexdigest()
+    async with sandbox_lock(sandbox, _LOCK_ATTR):
+        if await _installed_digest(sandbox) == digest:
+            return
+        from opensandbox.models.execd import RunCommandOpts
+
+        state = get_ephemeral_state()
+        await state.drop(_installed_key(sandbox))
+        result = await sandbox.commands.run(
+            "python3 -c " + shlex.quote(_LINK_VIEW) + " " + shlex.quote(payload),
+            opts=RunCommandOpts(uid=str(SANDBOX_RUN_UID), gid=str(SANDBOX_RUN_GID),
+                                timeout=timedelta(seconds=30)))
+        if getattr(result, "exit_code", None) != 0:
+            raise SandboxError("Failed to link the skill view")
+        await state.put(_installed_key(sandbox), digest, ttl=settings.sandbox.idle_ttl_s)

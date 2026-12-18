@@ -35,7 +35,7 @@ from .declarations import (
     _tool_meta,
     _tool_views,
 )
-from .primitives import SUPPORTED_UI_VERSION, _Dropper
+from .primitives import _Dropper
 
 _KIND_PARSERS = {
     "tool_meta": _tool_meta,
@@ -171,7 +171,7 @@ def public_contributions(stored: Any, *, slug: str) -> Dict[str, Any]:
             out[kind] = entries
     return {
         "slug": slug,
-        "version": stored.get("version", SUPPORTED_UI_VERSION),
+        "version": stored.get("version", UI_VERSION),
         "contributes": out,
     }
 

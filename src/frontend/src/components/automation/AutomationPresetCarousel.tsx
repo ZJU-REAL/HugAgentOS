@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { t } from '../../i18n';
-import { AUTOMATION_PRESETS, type AutomationPreset } from './automationPresets';
+import { type AutomationPreset } from './automationPresets';
 import { cronToHumanReadable } from './automationUtils';
+import { AUTOMATION_PRESETS } from '../../constants/automation';
 
 /** 推荐任务：横向卡片轮播，点卡片把示例预填进新建任务弹窗。 */
 export function AutomationPresetCarousel({ onPick }: { onPick: (preset: AutomationPreset) => void }) {

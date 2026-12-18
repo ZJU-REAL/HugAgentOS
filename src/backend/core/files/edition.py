@@ -74,7 +74,7 @@ def can_access_artifact_metadata(db: Any, user_id: str, metadata: dict[str, Any]
 def upload_target_matches(artifact: Any, scope: str, folder_id: Optional[str]) -> bool:
     return scope == "personal" and artifact.user_folder_id == folder_id
 
-workspace_mount_names = ("myspace", "skills")
+workspace_mount_names = ("myspace", "skills", ".skills")
 
 def team_grants(db, actor):
     return ()

@@ -14,7 +14,7 @@ import pytest
 from features.desktop.capabilities import agents as caps_agents
 from features.desktop.capabilities import plugins as caps_plugins
 from features.desktop.capabilities import registry, store
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
+from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
 from core.capabilities.reference import profile_id
 from core.db.models import InstalledPlugin, UserAgent, UserShadow
 from features.desktop.capability import service as cloud

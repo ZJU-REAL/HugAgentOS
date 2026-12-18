@@ -9,12 +9,14 @@ from core.infra.exceptions import BadRequestError
 from core.capabilities.mcp.management import auth_schema_from_headers
 from sqlalchemy.orm import Session
 from features.marketplace import mcp_oauth_clients
-from features.marketplace import mcp_state
+from features.marketplace.constants import MCP_MARKET_CATEGORIES
+
+SECRET_QUERY_TERMS = ("key", "token", "secret", "password", "credential")
 
 def validate_category(category: str) -> str:
     value = (category or "").strip()
-    if value not in mcp_state.MCP_MARKET_CATEGORIES:
-        raise BadRequestError(message=f"MCP 市场分类必须是：{', '.join(mcp_state.MCP_MARKET_CATEGORIES)}")
+    if value not in MCP_MARKET_CATEGORIES:
+        raise BadRequestError(message=f"MCP 市场分类必须是：{', '.join(MCP_MARKET_CATEGORIES)}")
     return value
 
 
@@ -110,7 +112,7 @@ def credential_free_connection(row: AdminMcpServer) -> tuple[str, List[Dict[str,
     known_keys = {str(field.get("key") or "") for field in auth_schema}
     for name, value in parse_qsl(parsed.query, keep_blank_values=True):
         normalized = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_").upper()
-        looks_secret = any(term in name.lower() for term in mcp_state.SECRET_QUERY_TERMS)
+        looks_secret = any(term in name.lower() for term in SECRET_QUERY_TERMS)
         credential_key = f"QUERY_{normalized or 'SECRET'}"
         if looks_secret and value:
             if credential_key not in known_keys:

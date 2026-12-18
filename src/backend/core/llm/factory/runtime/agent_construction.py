@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-
 import os
 
 from agentscope.agent import ReActConfig
@@ -41,7 +41,8 @@ async def agent_construction(
     toolkit,
 ):
     try:
-        asset_bundle = _bind_manifest(execution_manifest)
+        # Resolving the bound assets' versions reads the database.
+        asset_bundle = await asyncio.to_thread(_bind_manifest, execution_manifest)
     except Exception as exc:  # pragma: no cover - defensive
         logger.debug("[binder] binding skipped: %s", exc)
 

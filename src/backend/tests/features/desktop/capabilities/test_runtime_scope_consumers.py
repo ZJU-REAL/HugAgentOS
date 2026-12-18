@@ -14,7 +14,8 @@ import pytest
 from features.desktop.capabilities import runtime
 from core.harness.capability_errors import IntegrityFailed
 from core.evolution.cycle import runtime_binding as audit
-from core.evolution.contract import ASSET_SKILL, AssetRef
+from core.evolution.contract import AssetRef
+from core.evolution.constants import ASSET_SKILL
 from core.sandbox.protocol import ProcessRequest
 from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
 

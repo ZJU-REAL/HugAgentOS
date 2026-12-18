@@ -36,6 +36,7 @@ from core.infra.exceptions import AccessDeniedError
 from core.infra.responses import created_response, success_response
 from features.marketplace import agent_versions as am
 from features.marketplace import edition as ml
+from core.capabilities.constants import KIND_AGENT
 
 router = APIRouter(prefix="/v1/agent-marketplace", tags=["Agent Marketplace"])
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ def get_agent(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    ml.ensure_item_visible(db, ml.KIND_AGENT, slug, str(user.user_id), resource="marketplace_agent")
+    ml.ensure_item_visible(db, KIND_AGENT, slug, str(user.user_id), resource="marketplace_agent")
     data = am.get_agent_detail(db, slug)
     data["installed"] = market_owner_agent_installation.is_installed(db, slug, owner_user_id=str(user.user_id))
     return success_response(data=data)
@@ -85,7 +86,7 @@ def install_agent(
 ):
     """把市场子智能体克隆为「仅自己可见可用」的私有子智能体（绑定的技能/工具随装）。需 ``can_install_market_agent`` 权限。"""
     _require_can_install_market_agent(str(user.user_id), db)
-    ml.ensure_item_visible(db, ml.KIND_AGENT, body.slug, str(user.user_id), resource="marketplace_agent")
+    ml.ensure_item_visible(db, KIND_AGENT, body.slug, str(user.user_id), resource="marketplace_agent")
     result = am.install_marketplace_agent(
         db, body.slug, owner_user_id=str(user.user_id), operator_name=user.username,
     )

@@ -13,6 +13,7 @@ from core.sandbox.providers.opensandbox.recovery import (
     release_execution,
 )
 from core.sandbox.commands import store
+from core.sandbox.constants import COMMAND_LEASE_SECONDS, COMMAND_LIVE_STATUSES, COMMAND_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
 LAUNCH_RENEW_SECONDS = 10
@@ -54,11 +55,11 @@ class CommandRuntime:
             try:
                 await asyncio.wait_for(
                     asyncio.to_thread(store.renew_owned, list(self.providers), self.owner),
-                    timeout=store.LEASE_SECONDS / 3,
+                    timeout=COMMAND_LEASE_SECONDS / 3,
                 )
             except Exception:
                 logger.exception("Command handle renewal failed")
-            await asyncio.sleep(store.LEASE_SECONDS / 3)
+            await asyncio.sleep(COMMAND_LEASE_SECONDS / 3)
 
     def bind_loop(self):
         """Initialize every worker before a temporary agent thread can call it."""
@@ -193,7 +194,7 @@ class CommandRuntime:
                             pass  # Physical deletion removed the row; the owned process was stopped.
                         break
                     row = await asyncio.to_thread(store.snapshot, tid)
-                    if row["status"] not in store.LIVE or row["owner"] != self.owner:
+                    if row["status"] not in COMMAND_LIVE_STATUSES or row["owner"] != self.owner:
                         if row["execution_ref"]:
                             await release_execution(provider, pid, req)
                         else:
@@ -226,7 +227,7 @@ class CommandRuntime:
                             yield_time_ms=250,
                         )
                         row = await asyncio.to_thread(store.collect, tid, self.owner, result)
-                    if row["status"] not in store.LIVE:
+                    if row["status"] not in COMMAND_LIVE_STATUSES:
                         break
                     if time.monotonic() - last_touch >= 10:
                         await provider.touch_session(req.session_id)
@@ -308,7 +309,7 @@ class CommandRuntime:
     async def cancel(self, tid, user_id, session_id):
         await asyncio.to_thread(store.owned, tid, user_id, session_id)
         row = await asyncio.to_thread(store.snapshot, tid)
-        if row["status"] in store.TERMINAL:
+        if row["status"] in COMMAND_TERMINAL_STATUSES:
             return
         await asyncio.to_thread(store.request_cancel, tid)
         await self.wait(tid, user_id, session_id, 3000)
@@ -317,7 +318,7 @@ class CommandRuntime:
         await asyncio.to_thread(store.owned, tid, user_id, session_id)
         deadline = time.monotonic() + max(0, min(wait_ms, 300000)) / 1000
         while time.monotonic() < deadline:
-            if (await asyncio.to_thread(store.snapshot, tid))["status"] in store.TERMINAL:
+            if (await asyncio.to_thread(store.snapshot, tid))["status"] in COMMAND_TERMINAL_STATUSES:
                 break
             await asyncio.sleep(0.05)
 

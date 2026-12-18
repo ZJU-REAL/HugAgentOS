@@ -123,9 +123,7 @@ class ChatMessage(Base):
     chat_seq = Column(BigInteger, nullable=False)
     content = Column(Text, nullable=False)
     model = Column(String(100))
-    # 思考过程，与正文分开存：``[{"content": str}]``。历史上思考是以 <think>…</think>
-    # 拼进 content 落库的，结果思考把正文顶出 content 的 10 万字上限、截断切掉闭合
-    # 标签后整段漏成正文。NULL = 老消息，思考仍内联在 content 里。
+    # 思考过程，与正文分开存：``[{"content": str}]``；NULL = 这条消息没有思考。
     # 展示顺序不在这里——它记在 ``metadata.segments``（见下）。
     thinking = Column(JSONType)
     tool_calls = Column(JSONType)

@@ -11,9 +11,9 @@ from features.desktop.models import DesktopRecord, DesktopSyncDevice, utc_now_is
 from features.desktop.observability.fields import counterpart_identity, desktop_counterpart, gateway_counterpart
 from sqlalchemy import func, or_, select
 from core.db.paging import apply_page
+from features.desktop.constants import FIELDS, MAX_BATCH_BYTES
 
 KINDS = {"session", "message", "run", "tool", "skill", "agent", "usage", "model"}
-MAX_BATCH_BYTES = 2 * 1024 * 1024
 MAX_EVENT_BYTES = 512 * 1024
 SECRET_KEY = re.compile(
     r"password|passwd|token|api.?key|authorization|cookie|secret|credential|access.?key", re.I
@@ -24,17 +24,6 @@ SECRET_TEXT = re.compile(
 ASSIGNMENT = re.compile(
     r"""(?i)((?:password|api[_-]?key|access[_-]?key|secret|token|authorization)\s*[:=]\s*["']?)[^\s,"'}]+"""
 )
-# Only these business fields may leave a desktop. Never serialize ORM relationships or full metadata.
-FIELDS = {
-    "session": "chat_id title message_count created_at updated_at deleted_at",
-    "message": "message_id chat_id chat_seq role content model tool_calls usage error created_at",
-    "run": "run_id chat_id message_id status created_at updated_at started_at completed_at error_message usage agent_id agent_name",
-    "tool": "id trace_id chat_id message_id tool_name tool_display_name tool_call_id mcp_server tool_args tool_result status source duration_ms error_message subagent_log_id skill_log_id started_at created_at effect_id",
-    "skill": "id trace_id chat_id message_id skill_id skill_name skill_version skill_source invocation_type script_name script_language script_args script_stdout script_stderr output_truncated exit_code status source duration_ms error_message subagent_log_id started_at created_at",
-    "agent": "id trace_id chat_id message_id subagent_id subagent_name subagent_type model input_messages output_content token_usage tool_calls_count skill_calls_count status error_message duration_ms parent_subagent_log_id started_at completed_at created_at",
-    "usage": "chat_id attempt_id run_id kind operation_name provider model effect_id prompt_tokens completion_tokens cache_read_tokens cache_write_tokens latency_ms status retry_of attempt_seq created_at",
-    "model": "chat_id run_id message_id attempt_id provider model status duration_ms usage error created_at",
-}
 EXTRA_FIELDS = {
     "run_id",
     "deleted",

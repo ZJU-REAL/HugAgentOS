@@ -7,9 +7,10 @@ tools to start, change or stop background tasks.
 from sqlalchemy import select
 from core.db.models import ChatMessage
 from personal_agent.models import PersonalMessageInbox
-from personal_agent.conversation.router.triggers import OPEN, enqueue, inbox_view  # noqa: F401
+from personal_agent.conversation.router.triggers import enqueue, inbox_view  # noqa: F401
 from personal_agent.identity.config import locked_agent
 from personal_agent.tasks import task_ops
+from personal_agent.constants import TRIGGER_OPEN_STATUSES
 
 INTENTS = {"auto", "new", "update", "status", "pause", "resume", "cancel", "approve", "approve_task", "reject"}
 # Answers to an approval, from an IM conversation (see im_actions.route).
@@ -116,5 +117,5 @@ def pending(svc):
     if not agent: return []
     chat_id = svc.conversation.id()
     return [inbox_view(row) for row in svc.db.scalars(select(PersonalMessageInbox).join(ChatMessage, ChatMessage.message_id == PersonalMessageInbox.message_id).where(
-        PersonalMessageInbox.agent_id == agent.id, PersonalMessageInbox.status.in_(OPEN), ChatMessage.chat_id == chat_id)
+        PersonalMessageInbox.agent_id == agent.id, PersonalMessageInbox.status.in_(TRIGGER_OPEN_STATUSES), ChatMessage.chat_id == chat_id)
         .order_by(PersonalMessageInbox.created_at).limit(100))]

@@ -16,12 +16,8 @@ from core.db.models.plugin_resource import (
 )
 from core.capabilities.plugins.resources import service
 from sqlalchemy import delete, or_
+from features.workbench.constants import EXTERNAL_PREFIXES
 
-EXTERNAL_PREFIXES = (
-    "workbench_external_ticket:",
-    "workbench_external_challenge:",
-    "workbench_external_intent:",
-)
 LIVE_STATUSES = ("active", "starting", "warming", "warm", "closing")
 
 

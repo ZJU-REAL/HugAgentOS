@@ -12,7 +12,7 @@ import core.db.engine as db_engine
 import core.runs.events.subscription as subscription
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.tasks as tasks
 import fakeredis.aioredis
 import pytest
@@ -96,7 +96,7 @@ async def test_user_cancel_persists_partial_answer(cancel_env, monkeypatch):
     assert "已经写了一半" in stored[0].content
     # 思考不再拼进正文，落在独立的 thinking 列里；它在正文中的位置由 segments 记录
     # （文本 → 工具卡片 → 思考 的先后顺序），不再用字符 offset。
-    assert "<think>" not in stored[0].content
+    assert "再想想" not in stored[0].content
     assert stored[0].thinking == [{"content": "再想想"}]
     segments = stored[0].extra_data["segments"]
     assert [s["type"] for s in segments] == ["text", "tool", "thinking"]
@@ -167,7 +167,7 @@ async def test_fenced_by_user_cancel_still_persists_partial(cancel_env, monkeypa
     一个字都不写，用户刷新后只剩自己那句提问。
     """
     sessions = cancel_env
-    monkeypatch.setattr(settings, "_RUN_LEASE_HEARTBEAT_SEC", 0.01)
+    monkeypatch.setattr(run_constants, "RUN_LEASE_HEARTBEAT_SEC", 0.01)
     streamed = asyncio.Event()
 
     async def half_written_workflow(**_kwargs):
@@ -215,7 +215,7 @@ def test_fenced_by_takeover_stays_silent(cancel_env, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("heartbeats", [True, False])
 async def test_first_response_timeout_ends_silent_run(cancel_env, monkeypatch, heartbeats):
-    monkeypatch.setattr(settings, "_FIRST_RESPONSE_TIMEOUT_SEC", 0.1)
+    monkeypatch.setattr(run_constants, "FIRST_RESPONSE_TIMEOUT_SEC", 0.1)
     entered = asyncio.Event()
     closed = asyncio.Event()
 
@@ -258,7 +258,7 @@ async def test_first_response_timeout_ends_silent_run(cancel_env, monkeypatch, h
     {"type": "plan_update", "title": "执行计划", "steps": []},
 ])
 async def test_visible_response_disarms_initial_deadline(cancel_env, monkeypatch, first_event):
-    monkeypatch.setattr(settings, "_FIRST_RESPONSE_TIMEOUT_SEC", 0.1)
+    monkeypatch.setattr(run_constants, "FIRST_RESPONSE_TIMEOUT_SEC", 0.1)
     entered = asyncio.Event()
     continued = asyncio.Event()
 

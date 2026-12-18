@@ -12,7 +12,7 @@ parseContextUsageSnapshot
 import { applyDesignPickEvent } from './runtime';
 import type { ChatStreamState } from './state';
 
-import { appendArtifactsToStreamToolCalls,appendThinkContent,replaceAnswerText } from './messageReducer';
+import { appendArtifactsToStreamToolCalls,replaceAnswerText } from './messageReducer';
 import { appendOrUpdate } from './messageStore';
 export function reduceControls(s: ChatStreamState,eventObj: Record<string, unknown>,obj: Record<string, unknown>, eventType: string): boolean {
 if (eventType === 'meta') {
@@ -127,13 +127,6 @@ if (eventType === 'follow_up') {
 }
 if (eventType === 'content_replace') {
     const answer = (obj.content || obj.text || '') as string;
-    if (s.parseBuffer) {
-        if (s.thinkingPhaseActive)
-            appendThinkContent(s, s.parseBuffer, true);
-        s.parseBuffer = '';
-    }
-    s.thinkingPhaseActive = false;
-    s.structuredReasoning = true;
     replaceAnswerText(s, answer);
     appendOrUpdate(s, true, s.allCitations);
     return true;

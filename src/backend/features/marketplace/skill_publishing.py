@@ -11,10 +11,11 @@ from core.ontology.build_validator import ensure_ontology_build_valid
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 import logging
+from core.capabilities.constants import SECRETS_FILENAME
 logger = logging.getLogger(__name__)
 from features.marketplace import skill_metadata
 from features.marketplace import skill_submission_data
-from features.marketplace import skills_state
+from features.marketplace.constants import ADMIN_UPLOAD_OWNER
 
 def upsert_admin_submission(
     db: Session,
@@ -40,13 +41,13 @@ def upsert_admin_submission(
     category = skill_metadata.validate_category(category)
     snapshot_files = dict(extra_files)
     # Credential files are never distributed with the market snapshot (same as community listing).
-    snapshot_files.pop(skills_state.SECRETS_FILENAME, None)
+    snapshot_files.pop(SECRETS_FILENAME, None)
     now = utc_now()
     existing = (
         db.query(MarketplaceSubmission)
         .filter(
             MarketplaceSubmission.skill_id == skill_id,
-            MarketplaceSubmission.owner_user_id == skills_state.ADMIN_UPLOAD_OWNER,
+            MarketplaceSubmission.owner_user_id == ADMIN_UPLOAD_OWNER,
         )
         .first()
     )
@@ -68,12 +69,12 @@ def upsert_admin_submission(
         flag_modified(existing, "extra_files")
         return existing.slug, "updated"
 
-    slug = skill_submission_data.derive_slug(db, skill_id, skills_state.ADMIN_UPLOAD_OWNER)
+    slug = skill_submission_data.derive_slug(db, skill_id, ADMIN_UPLOAD_OWNER)
     db.add(MarketplaceSubmission(
         submission_id=f"mkadm_{uuid.uuid4().hex[:16]}",
         slug=slug,
         skill_id=skill_id,
-        owner_user_id=skills_state.ADMIN_UPLOAD_OWNER,
+        owner_user_id=ADMIN_UPLOAD_OWNER,
         submitter_name=(submitter_name or "").strip(),
         display_name=display_name,
         summary=summary,
@@ -139,7 +140,7 @@ def publish_skill_zip_to_marketplace(
         "skill_id": parsed["skill_id"],
         "display_name": name,
         "category": skill_metadata.validate_category(category),
-        "stored_files": len([k for k in parsed["extra_files"] if k != skills_state.SECRETS_FILENAME]),
+        "stored_files": len([k for k in parsed["extra_files"] if k != SECRETS_FILENAME]),
         "skipped": parsed["skipped"],
         "action": action,
         "message": "技能已上架技能市场" if action == "published" else "技能市场内容已更新",

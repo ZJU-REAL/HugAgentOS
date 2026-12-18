@@ -27,11 +27,13 @@ import re
 import stat
 from datetime import date, datetime, timedelta
 
-from personal_agent.memory import layout, state, store, versions
+from personal_agent.memory import state, store, versions
+from personal_agent.constants import (
+    JOURNAL_DIR, MEMORY_DIR, MEMORY_FILE, MEMORY_INDEX_FILE, MEMORY_LAYOUT_MARK, MEMORY_LAYOUT_VERSION,
+    PINNED_HEADING, PROMPT_DIR, TEMPLATE_PARTS, USER_FILE, WRITER_SYSTEM,
+)
 
-MARK = "memory_layout"
-VERSION = 2                      # 1: daily journals in memory/; 2: wiki + journal/
-LEGACY = layout.JOURNAL_DIR + "/legacy-memory.md"
+LEGACY = JOURNAL_DIR + "/legacy-memory.md"
 REPLAY_DAYS = 90
 READ_MAX = 16 * 1024 * 1024      # the old journal writer refused to grow a day past this
 
@@ -44,7 +46,7 @@ OLD_TEMPLATE = {"# MEMORY.md - 长期记忆", "精选的长期事实、决定和
 # The new shape is the MEMORY.md template seeded today (workspace/prompts/template_memory),
 # with the pinned lines placed under its ## 置顶 heading. This fallback is used only when the
 # template file cannot be read.
-FALLBACK_TEMPLATE = "# MEMORY.md - 置顶记忆\n\n" + layout.PINNED_HEADING + "\n"
+FALLBACK_TEMPLATE = "# MEMORY.md - 置顶记忆\n\n" + PINNED_HEADING + "\n"
 
 log = logging.getLogger(__name__)
 
@@ -62,9 +64,9 @@ def migrate(ident, sessions=None):
     try:
         with (sessions or SessionLocal)() as db:
             agent = db.get(PersonalAgent, ident)
-            if agent is None or (agent.config or {}).get(MARK) == VERSION: return False
+            if agent is None or (agent.config or {}).get(MEMORY_LAYOUT_MARK) == MEMORY_LAYOUT_VERSION: return False
             agent = db.query(PersonalAgent).filter(PersonalAgent.id == ident).populate_existing().with_for_update().one()
-            if (agent.config or {}).get(MARK) == VERSION: return False
+            if (agent.config or {}).get(MEMORY_LAYOUT_MARK) == MEMORY_LAYOUT_VERSION: return False
             error = None
             with files.workspace_lock(ident):
                 try:
@@ -79,11 +81,11 @@ def migrate(ident, sessions=None):
                 legacy = bool(days or quotes) or _exists(ident, LEGACY)
             # Journal moves are history, not memory: they are logged, not versioned.
             for path, before, after in changes:
-                if path in (layout.USER, layout.MEMORY): versions.record(db, ident, path, before, after, layout.SYSTEM)
+                if path in (USER_FILE, MEMORY_FILE): versions.record(db, ident, path, before, after, WRITER_SYSTEM)
             db.flush()   # production sessions do not autoflush: baseline must see the rows above
             baseline(db, ident)
             if legacy: state.request_genesis(agent, _since(agent, days))
-            agent.config = {**(agent.config or {}), MARK: VERSION, **({MARK + "_error": error} if error else {})}
+            agent.config = {**(agent.config or {}), MEMORY_LAYOUT_MARK: MEMORY_LAYOUT_VERSION, **({MEMORY_LAYOUT_MARK + "_error": error} if error else {})}
             db.commit()
             if changes: log.info("Personal memory migrated (%d files)", len(changes))
             return bool(changes)
@@ -97,10 +99,10 @@ def migrate(ident, sessions=None):
 def baseline(db, ident):
     """A first version of every injected memory file that has none, so injection can tell a
     later write outside the store (inject.trusted)."""
-    for rel in (layout.USER, layout.MEMORY, layout.INDEX):
+    for rel in (USER_FILE, MEMORY_FILE, MEMORY_INDEX_FILE):
         text = store.read(ident, rel)
         if text is not None and versions.latest(db, ident, rel) is None:
-            versions.record(db, ident, rel, None, text, layout.SYSTEM)
+            versions.record(db, ident, rel, None, text, WRITER_SYSTEM)
 
 
 AGENTS = "AGENTS.md"
@@ -149,12 +151,12 @@ def refresh_agents(ident):
 def _strip_user_markers(ident):
     """The old Dreaming also kept managed quotes in USER.md: keep each quote, drop its markers."""
     from personal_agent.workspace import files
-    text = store.read(ident, layout.USER)
+    text = store.read(ident, USER_FILE)
     if text is None: return []
     after = MANAGED.sub(lambda m: m.group(2), text.replace("\r\n", "\n"))
     if after == text: return []
-    files._write_file(ident, layout.USER, after, None)
-    return [(layout.USER, text, after)]
+    files._write_file(ident, USER_FILE, after, None)
+    return [(USER_FILE, text, after)]
 
 
 def _move(ident):
@@ -163,7 +165,7 @@ def _move(ident):
     root = files.local_workspace(ident)
     changes = []
     try:
-        old = files._open_dir(root, [layout.DIR])
+        old = files._open_dir(root, [MEMORY_DIR])
     except (FileNotFoundError, NotADirectoryError):
         old = None
     except OSError:
@@ -172,7 +174,7 @@ def _move(ident):
         try:
             names = sorted(e.name for e in os.scandir(old) if DAY.match(e.name) and e.is_file(follow_symlinks=False) and _real_day(e.name))
             if names:
-                new = files._open_dir(root, [layout.JOURNAL_DIR], create=True)
+                new = files._open_dir(root, [JOURNAL_DIR], create=True)
                 try:
                     for name in names: changes += _move_day(old, new, name)
                 finally:
@@ -191,7 +193,7 @@ def _move_day(old, new, name):
     if after != before: _write(new, name, after)
     os.unlink(name, dir_fd=old)
     os.fsync(old)
-    rel_old, rel_new = layout.DIR + "/" + name, layout.JOURNAL_DIR + "/" + name
+    rel_old, rel_new = MEMORY_DIR + "/" + name, JOURNAL_DIR + "/" + name
     return [(rel_new, before, after), (rel_old, text, None)]
 
 
@@ -219,15 +221,15 @@ def _split_memory(ident):
     root = files.local_workspace(ident)
     fd = files._open_dir(root, [])
     try:
-        text = _read(fd, layout.MEMORY)
+        text = _read(fd, MEMORY_FILE)
     finally:
         os.close(fd)
     if text is None: return [], []
     original, text = text, text.replace("\r\n", "\n")
     quotes = [m.group(2) for m in MANAGED.finditer(text)]
     rest = MANAGED.sub("", text)
-    pinned_lines = [line for line in _section(rest, layout.PINNED_HEADING).splitlines()[1:] if line.strip()]
-    rest = _drop_section(rest, layout.PINNED_HEADING)
+    pinned_lines = [line for line in _section(rest, PINNED_HEADING).splitlines()[1:] if line.strip()]
+    rest = _drop_section(rest, PINNED_HEADING)
     pinned = pinned_lines + [_line(q) for q in quotes if _line(q) not in pinned_lines]
     template_text = _template_text()
     after = _with_pinned(template_text, pinned)
@@ -237,7 +239,7 @@ def _split_memory(ident):
     old_template = any(line.strip() in OLD_TEMPLATE - {"（暂无内容）"} for line in text.splitlines())
     if not quotes and not old_text and not old_template: return [], []   # already the new shape
     if old_text:
-        new = files._open_dir(root, [layout.JOURNAL_DIR], create=True)
+        new = files._open_dir(root, [JOURNAL_DIR], create=True)
         try:
             before = _read(new, "legacy-memory.md")
             kept = "\n".join(line.rstrip() for line in rest.strip("\n").splitlines())
@@ -248,17 +250,16 @@ def _split_memory(ident):
         finally:
             os.close(new)
     if after != original:
-        files._write_file(ident, layout.MEMORY, after, None)
-        changes.append((layout.MEMORY, original, after))
+        files._write_file(ident, MEMORY_FILE, after, None)
+        changes.append((MEMORY_FILE, original, after))
     return changes, quotes
 
 
 def _template_text():
     """The MEMORY.md template seeded today; its lines never count as legacy text."""
-    from personal_agent.workspace.constants import PROMPT_DIR, TEMPLATE_PARTS
-    try: text = (PROMPT_DIR / (TEMPLATE_PARTS[layout.MEMORY] + ".system.md")).read_text(encoding="utf-8")
+    try: text = (PROMPT_DIR / (TEMPLATE_PARTS[MEMORY_FILE] + ".system.md")).read_text(encoding="utf-8")
     except OSError: return FALLBACK_TEMPLATE
-    return text if layout.PINNED_HEADING in text.splitlines() else FALLBACK_TEMPLATE
+    return text if PINNED_HEADING in text.splitlines() else FALLBACK_TEMPLATE
 
 
 def _with_pinned(template_text, pinned):
@@ -266,7 +267,7 @@ def _with_pinned(template_text, pinned):
     out = []
     for line in template_text.rstrip("\n").splitlines():
         out.append(line)
-        if line.strip() == layout.PINNED_HEADING: out += pinned
+        if line.strip() == PINNED_HEADING: out += pinned
     return "\n".join(out) + "\n"
 
 
@@ -291,7 +292,7 @@ def _drop_section(text, heading):
 def _journal_days(ident):
     from personal_agent.workspace import files
     try:
-        fd = files._open_dir(files.local_workspace(ident), [layout.JOURNAL_DIR])
+        fd = files._open_dir(files.local_workspace(ident), [JOURNAL_DIR])
     except OSError:
         return []
     try:

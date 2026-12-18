@@ -1,7 +1,7 @@
 import { Input, InputNumber, Select, Switch, Tooltip } from 'antd';
 import type { ReactNode } from 'react';
 import { t } from '../../i18n';
-import { CHUNK_METHOD_OPTIONS } from './chunkMethods';
+import { CHUNK_METHOD_OPTIONS } from '../../constants/knowledge';
 
 export interface IndexingConfigValues {
   chunkMethod: string;

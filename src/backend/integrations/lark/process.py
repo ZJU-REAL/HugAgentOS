@@ -6,7 +6,7 @@ import os
 from typing import Dict, List, Optional, Tuple
 
 from integrations.cli_process import run_cli
-from integrations.lark import state as lark_state
+from integrations.lark.constants import LARK_BIN
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,6 @@ async def run_lark(
 ) -> Tuple[str, str, int]:
     """Run one lark-cli subcommand on the backend as this user; returns (stdout, stderr, exit_code)."""
     return await run_cli(
-        lark_state.LARK_BIN, args, env=lark_env(user_id), timeout=timeout,
+        LARK_BIN, args, env=lark_env(user_id), timeout=timeout,
         stdin_data=stdin_data, label="lark-cli",
     )

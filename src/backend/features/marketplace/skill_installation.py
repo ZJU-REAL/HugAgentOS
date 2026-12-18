@@ -4,20 +4,18 @@ from core.capabilities.skills import installation as package_installation
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 from core.capabilities.skills.binary_files import is_binary_value, pack_directory
-from core.capabilities.skills.cache_refresh import refresh_skill_caches
 from core.capabilities.skills.deps.detector import detect_dependencies
 from core.capabilities.skills.registry import load_skill_metadata_from_str
-from core.db.models import AdminSkill
+from core.capabilities.skills.store import write as skill_store
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
-from core.infra.time import utc_now
 from core.ontology.build_validator import ensure_ontology_build_valid
-from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy.orm.attributes import flag_modified
 import logging
+from core.capabilities.constants import SKILL_MD_NAME
 logger = logging.getLogger(__name__)
 from features.marketplace import skill_metadata
-from features.marketplace import skills_state
+from features.marketplace import constants
+from features.marketplace.constants import MANIFEST_NAME, REQUIRED_SECRETS_SNAPSHOT
 
 def load_package_files(pkg_dir: Path) -> Tuple[str, Dict[str, str]]:
     """Read a market skill package: returns (SKILL.md original text, {relative path: stored content}).
@@ -26,11 +24,11 @@ def load_package_files(pkg_dir: Path) -> Tuple[str, Dict[str, str]]:
     original text; the manifest and junk files are skipped, and per-file/total
     size caps are enforced.
     """
-    skill_md = pkg_dir / skills_state.SKILL_MD_NAME
+    skill_md = pkg_dir / SKILL_MD_NAME
     if not skill_md.is_file():
         raise BadRequestError(message="市场技能包缺少 SKILL.md")
     skill_content = skill_md.read_text(encoding="utf-8")
-    extra_files = pack_directory(pkg_dir, skip_names={skills_state.MANIFEST_NAME, skills_state.SKILL_MD_NAME})
+    extra_files = pack_directory(pkg_dir, skip_names={MANIFEST_NAME, SKILL_MD_NAME})
     return skill_content, extra_files
 
 
@@ -51,12 +49,12 @@ def install_marketplace_skill(
     # everyone — no install needed (the frontend button is already disabled as
     # "already built-in"); this is a defensive block to avoid duplicating 1MB+
     # office skill content into the DB as a private copy.
-    if slug in skills_state.DEFAULT_SKILL_MARKET:
+    if slug in constants.DEFAULT_SKILL_MARKET:
         raise BadRequestError(message="内置技能已全局可用，无需安装")
     secrets = secrets or {}
     m = skill_metadata.read_manifest(slug)
     if m:
-        pkg_dir = skills_state.MARKETPLACE_DIR / slug
+        pkg_dir = constants.MARKETPLACE_DIR / slug
         skill_content, extra_files = load_package_files(pkg_dir)
     else:
         sub = skill_metadata.get_approved_submission(db, slug)
@@ -76,7 +74,7 @@ def install_marketplace_skill(
         skill_content = sub.skill_content or ""
         extra_files = dict(sub.extra_files or {})
         # The sentinel entry only carries the credential field names; it never lands in the install directory
-        extra_files.pop(skills_state.REQUIRED_SECRETS_SNAPSHOT, None)
+        extra_files.pop(REQUIRED_SECRETS_SNAPSHOT, None)
 
     entry_name = str(m["entry_name"]).strip()
     install_id = package_installation.compute_install_id(entry_name, owner_user_id)
@@ -119,47 +117,24 @@ def install_marketplace_skill(
         ontology_tags=list(tags),
     )
 
-    now = utc_now()
-    existing = db.query(AdminSkill).filter(AdminSkill.skill_id == install_id).first()
-    if existing is not None:
-        # Owner conflict: cannot overwrite a public skill or another user's private skill (admin reinstalling a global one is allowed)
-        if existing.owner_user_id != owner_user_id:
-            if existing.owner_user_id is None:
-                raise HTTPException(status_code=409, detail=f"技能 id 「{install_id}」与公共技能冲突")
-            raise HTTPException(status_code=409, detail=f"技能 id 「{install_id}」已被占用")
-        existing.skill_content = skill_content
-        existing.display_name = display_name
-        existing.description = description
-        existing.user_intro = user_intro
-        existing.version = version
-        existing.tags = tags
-        existing.allowed_tools = list(meta.allowed_tools or [])
-        existing.extra_files = extra_files
-        existing.dependencies = dependencies
-        existing.is_enabled = True
-        existing.updated_at = now
-        flag_modified(existing, "tags")
-        flag_modified(existing, "extra_files")
-        flag_modified(existing, "dependencies")
-        action = "updated"
-    else:
-        db.add(AdminSkill(
-            skill_id=install_id,
-            skill_content=skill_content,
-            display_name=display_name,
-            description=description,
-            user_intro=user_intro,
-            version=version,
-            tags=tags,
-            allowed_tools=list(meta.allowed_tools or []),
-            extra_files=extra_files,
-            dependencies=dependencies,
-            is_enabled=True,
-            owner_user_id=owner_user_id,
-            created_at=now,
-            updated_at=now,
-        ))
-        action = "installed"
+    # Owner conflict: cannot overwrite a public skill or another user's private skill (admin reinstalling a global one is allowed)
+    _row, action = skill_store.put(
+        db,
+        install_id,
+        owner=owner_user_id,
+        fields={
+            "skill_content": skill_content,
+            "display_name": display_name,
+            "description": description,
+            "user_intro": user_intro,
+            "version": version,
+            "tags": tags,
+            "allowed_tools": list(meta.allowed_tools or []),
+            "extra_files": extra_files,
+            "dependencies": dependencies,
+            "is_enabled": True,
+        },
+    )
     db.commit()
     # Marketplace skill dependencies are managed on the admin side (a sandbox
     # rebuild installs them), so no per-user dependency gate runs. The declared
@@ -171,7 +146,7 @@ def install_marketplace_skill(
             set_skill_icon(db, install_id, preset_for_category(m.get("category")))
     except Exception as exc:  # noqa: BLE001
         logger.debug("marketplace set default icon failed: %s", exc)
-    refresh_skill_caches()
+    skill_store.changed()
     logger.info(
         "marketplace_skill_%s: slug=%s id=%s owner=%s files=%d",
         action, slug, install_id, owner_user_id or "global", len(extra_files),

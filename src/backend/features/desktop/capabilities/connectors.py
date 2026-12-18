@@ -17,10 +17,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set
 
 from features.desktop.capabilities import registry
-from core.capabilities.identity_rules import KIND_MCP, LOCAL_PROFILE
-from features.desktop.capabilities.resolver import SOURCE_CLOUD, SOURCE_LOCAL, Candidate, Resolution, resolve
+from core.capabilities.constants import KIND_MCP, LOCAL_PROFILE
+from features.desktop.capabilities.resolver import Candidate, Resolution, resolve
+from features.desktop.constants import MCP_JSON_PROFILE, SOURCE_CLOUD, SOURCE_LOCAL
 
-MCP_JSON_PROFILE = "local-json"
 _DB_PATH = Path("<db>")
 
 _lock = threading.Lock()

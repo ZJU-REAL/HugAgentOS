@@ -7,6 +7,7 @@ from core.config.settings import settings
 from core.db.models import ContentBlock
 from sqlalchemy.orm import Session
 from core.files.content import content_blocks_constants
+from core.files.constants import DICT_PAYLOAD_BLOCKS
 
 def normalize_app_config(payload: Any) -> dict[str, Any]:
     """Normalize app_config payload to the canonical `{"apps": [...]}` shape.
@@ -48,7 +49,7 @@ def default_payload(alias: str) -> Any:
         return content_blocks_constants.DEFAULT_APP_CONFIG
     if alias == "prompt_versions":
         return content_blocks_constants.DEFAULT_PROMPT_VERSIONS
-    return {} if alias in content_blocks_constants.DICT_PAYLOAD_BLOCKS else []
+    return {} if alias in DICT_PAYLOAD_BLOCKS else []
 
 
 def seed_page_config_if_missing(db: Session) -> bool:

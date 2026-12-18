@@ -3,10 +3,10 @@ import { Button, Input, message } from 'antd';
 import { Check } from 'lucide-react';
 import { t } from '../../i18n';
 import {
-  EVALUATION_REASONS, EVALUATION_REASON_LABEL as REASON_LABELS,
   isCurrentReason, type EvaluationReason, type EvaluationRecord, type EvaluationVerdict,
 } from '../../api/evaluation';
 import { useEvaluationStore } from '../../stores/evaluationStore';
+import { EVALUATION_REASON_LABEL as REASON_LABELS, EVALUATION_REASONS } from '../../constants/chat';
 
 /** 对话里用口语；后台统计仍用 满意 / 需修改 / 不满意。 */
 const VERDICT_WORDS: Record<EvaluationVerdict, string> = { adopt: t('满意'), revise: t('需修改'), reject: t('不满意') };

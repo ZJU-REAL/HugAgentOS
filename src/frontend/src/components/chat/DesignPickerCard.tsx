@@ -5,7 +5,7 @@ import { useConversationChatId } from '../../hooks/useConversationChatId';
 import { useUIStore } from '../../stores';
 import { submitDesignPick } from '../../api';
 import { AskCard, IconButton } from '../ui';
-import { buildFileUrl } from '../../utils/constants';
+import { buildFileUrl } from '../../utils/apiBase';
 import { t } from '../../i18n';
 
 /**

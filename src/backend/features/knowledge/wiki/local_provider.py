@@ -4,14 +4,14 @@ import re
 from typing import Any, Dict, List
 from core.db.engine import SessionLocal
 from features.knowledge.models import KBChunk, KBWikiPage
-from features.knowledge.models import WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_SUMMARY
-from features.knowledge.wiki.finalize import INDEX_SLUG
+from features.knowledge.constants import INDEX_SLUG, WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_INDEX, WIKI_PAGE_TYPE_LABELS, WIKI_PAGE_TYPE_SUMMARY
 from features.knowledge.wiki.store import children_index, clean_category_path, descendant_folder_ids, get_page, load_folder_tree, page_counts_by_folder, subtree_counts, walk_folder_path
 from sqlalchemy import func, or_
 from features.knowledge.wiki import local_graph
 from features.knowledge.wiki import local_projection
-from features.knowledge.wiki import local_provider_state
 from core.db.paging import apply_page
+
+MAX_SEARCH_LIMIT = 50
 
 def wiki_stats(kb_id: str) -> Dict[str, Any]:
     """规模统计：总页数、分类型页数、链接数、孤儿页数。
@@ -120,7 +120,7 @@ def wiki_index(kb_id: str, limit: int = 20, types: str = "") -> Dict[str, Any]:
             intro = str((index_page.page_metadata or {}).get("intro") or "")
 
         groups = []
-        for page_type in [*local_provider_state.KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_SUMMARY]:
+        for page_type in [*WIKI_KNOWLEDGE_PAGE_TYPES, WIKI_PAGE_TYPE_SUMMARY]:
             if wanted and page_type not in wanted:
                 continue
             query = local_projection.base_query(db, kb_id).filter(KBWikiPage.page_type == page_type)
@@ -131,7 +131,7 @@ def wiki_index(kb_id: str, limit: int = 20, types: str = "") -> Dict[str, Any]:
             groups.append(
                 {
                     "type": page_type,
-                    "type_label": local_provider_state.PAGE_TYPE_LABELS.get(page_type, ""),
+                    "type_label": WIKI_PAGE_TYPE_LABELS.get(page_type, ""),
                     "total": total,
                     "items": [
                         {
@@ -157,7 +157,7 @@ def wiki_search(kb_id: str, query: str, limit: int = 10) -> Dict[str, Any]:
     支持 ``资质|牌照`` 这样的交替写法——口语说法常常匹配不上书面术语，一次给多个
     说法能显著提高命中率。交替在 Python 侧拆成多个 LIKE，避免依赖数据库正则。
     """
-    limit = max(1, min(int(limit or 10), local_provider_state.MAX_SEARCH_LIMIT))
+    limit = max(1, min(int(limit or 10), MAX_SEARCH_LIMIT))
     terms = [t.strip() for t in re.split(r"[|｜]", str(query or "")) if t.strip()]
     if not terms:
         return {"pages": [], "total": 0}

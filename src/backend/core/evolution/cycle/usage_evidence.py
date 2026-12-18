@@ -2,7 +2,9 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import logging
-from core.evolution.cycle import cycle_extras_constants
+
+MIN_UPLIFT_SAMPLES = 10
+
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +29,7 @@ def recent_activations() -> List[Any]:
     try:
         from core.db.engine import SessionLocal
         from core.db.models.evolution import EvolutionRelease
-        from core.evolution.cycle.release import ACTIVE, CANARY
+        from core.evolution.constants import ACTIVE, CANARY
 
         with SessionLocal() as db:
             rows = (
@@ -156,7 +158,7 @@ def skill_usage_from_views(views: Sequence[Dict[str, Any]]) -> Dict[str, Dict[st
 
 def canary_releases() -> List[Tuple[str, str, int, Any]]:
     """``(asset_id, release_id, traffic_percent, started_at)`` for live canaries."""
-    from core.evolution.cycle.release import CANARY
+    from core.evolution.constants import CANARY
 
     try:
         from core.db.engine import SessionLocal
@@ -235,7 +237,7 @@ def uplift_from_canary(
         # Both arms need enough turns for a rate to mean anything. A one-sided
         # or tiny comparison produces a number that looks like evidence and is
         # not, and this number can trigger an immediate rollback.
-        if len(exposed) < cycle_extras_constants.MIN_UPLIFT_SAMPLES or len(withheld) < cycle_extras_constants.MIN_UPLIFT_SAMPLES:
+        if len(exposed) < MIN_UPLIFT_SAMPLES or len(withheld) < MIN_UPLIFT_SAMPLES:
             uplift[skill_id] = None
             continue
         uplift[skill_id] = (sum(exposed) / len(exposed)) - (
@@ -256,7 +258,7 @@ def exposure_days(skill_id: str) -> float:
     try:
         from core.db.engine import SessionLocal
         from core.db.models.evolution import EvolutionRelease
-        from core.evolution.cycle.release import ACTIVE, CANARY
+        from core.evolution.constants import ACTIVE, CANARY
 
         with SessionLocal() as db:
             row = (

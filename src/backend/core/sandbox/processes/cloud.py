@@ -16,6 +16,28 @@ from datetime import timedelta
 from core.sandbox.errors import SandboxError
 from core.sandbox.processes.sessions import ProcessSessionError, ProcessSessions
 
+# Environment variables used when running bash via sandbox.commands.run (execd).
+# execd does not source /opt/opensandbox/code-interpreter-env.sh; PATH then only contains the
+# system bin paths, so python resolves to a "system python" like /usr/bin/python3 that has no
+# pandas/docx etc. installed. We explicitly provide a PATH matching where packages are
+# installed for PY_BIN=3.14.2 in Dockerfile.opensandbox, plus the node/go/java toolchains.
+# 3.14.2 is the pip install target in the Dockerfile.
+_EXECD_BASH_ENVS: dict[str, str] = {
+    "PATH": (
+        "/opt/python/current/bin:"
+        "/opt/node/v22.2.0/bin:"
+        "/opt/go/1.25.5/bin:"
+        "/usr/lib/jvm/java-21-openjdk-amd64/bin:"
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    ),
+    "HOME": "/home/ubuntu",
+    "USER": "ubuntu",
+    "LOGNAME": "ubuntu",
+    "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk-amd64",
+    "NODE_PATH": "/opt/node/v22.2.0/lib/node_modules",
+    "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright",
+}
+
 
 # No process outlives its command, officecli's resident included: write each edit to disk at once.
 _COMMAND_ENVS = {"OFFICECLI_RESIDENT_FLUSH": "each"}
@@ -87,7 +109,7 @@ class CloudProcesses:
         return await self._dispatch(self.sessions.close_all)
 
     async def _spawn(self, req):
-        from core.sandbox.workspace.identity import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+        from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
         from core.sandbox.workspace.paths import WORKSPACE
         from core.sandbox.providers.account_env import _firecrawl_extra_envs
         from core.sandbox.credential_dispatch import credential_environment
@@ -127,7 +149,6 @@ class CloudProcesses:
         )
         command = "bash -c " + shlex.quote(wrapper)
         if provider.name == "opensandbox":
-            from core.sandbox.providers.opensandbox.runtime import _EXECD_BASH_ENVS
             from opensandbox.models.execd import RunCommandOpts
 
             async with provider._session_use(req.session_id, req.user_id) as sess:

@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import { getPlanApi } from '../api';
-import { stripMcpToolPrefix } from '../utils/constants';
+import { stripMcpToolPrefix } from '../utils/toolNames';
 import { useChatStore } from '../stores';
 import type { ChatMessage, MessageSegment, ToolCall } from '../types';
 import { newMessageUid } from '../utils/messageIdentity';

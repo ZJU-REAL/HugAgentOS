@@ -3,7 +3,8 @@
 import type { BrowserWindow } from 'electron';
 import type { Prefs } from '../contracts/index.ts';
 import type { ZoomController } from '../app/types.ts';
-import { DEFAULT_ZOOM, sanitizeZoom, steppedZoom } from './zoom-steps.ts';
+import { sanitizeZoom, steppedZoom } from './zoom-steps.ts';
+import { DEFAULT_ZOOM } from '../constants.ts';
 
 export function createZoomController(prefs: Prefs, sessionWindows: () => BrowserWindow[], log: (m: string, e?: unknown) => void): ZoomController {
   let zoom = DEFAULT_ZOOM;

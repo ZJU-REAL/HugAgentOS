@@ -16,7 +16,7 @@ from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _S
 # deferred to runtime to avoid cross-module circular dependencies at startup
 # (models.py also imports core.db.engine).
 from core.sandbox.providers.opensandbox.runtime import logger
-from core.sandbox.workspace.identity import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 
 
 # 复用前把上一个会话能留下的东西全部清掉。沙箱用户（SANDBOX_RUN_UID，无 sudo）能写的
@@ -109,12 +109,6 @@ class _OpenSandboxLifecycleMixin(_OpenSandboxBindingMixin, _OpenSandboxTrackingM
         workspace it built up. The ~7s warm path is only correct for a chat with
         nothing to restore, so the idle pool is checked after the lookup misses.
         """
-        from core.capabilities.skills.publication import prepare_skill_view
-
-        # This runs even on a pre-warmed pool hit, before any snapshot/fresh
-        # fallback can hide a publication failure.
-        if not str(user_id or "").startswith("api_ak_"):
-            await asyncio.to_thread(prepare_skill_view, user_id)
         snapshot_id = (
             await self._lookup_snapshot(session_id)
             if settings.sandbox.opensandbox_snapshot_enabled else None

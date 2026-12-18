@@ -4,10 +4,10 @@ from core.agent_runtime.integrations import memory
 import asyncio
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional
-from core.llm.context.ir_constants import KIND_IDENTITY, KIND_MEMORY, SESSION_CONTEXT_META_KEY
 from core.llm.context.items import make_text_context_item
 from core.memory.session_snapshot import SessionMemorySnapshot, load_session_memory_snapshot, save_session_memory_snapshot
 import logging
+from core.llm.constants import KIND_IDENTITY, KIND_MEMORY, SESSION_CONTEXT_META_KEY
 logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)

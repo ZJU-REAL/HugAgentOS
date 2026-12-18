@@ -2,7 +2,19 @@
 
 from typing import Any, Dict, List, Optional
 
-from core.capabilities.agents.base_constants import agent_description_for_prompt
+from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
+
+
+def agent_description_for_prompt(description: object) -> str:
+    """Fold an agent description into one table-safe cell of at most AGENT_DESCRIPTION_MAX_LENGTH chars.
+
+    Descriptions written by admins, imports or the agent-manager tool are not length-checked and may
+    hold newlines or pipes, which would split the Markdown row in the router's sub-agent table.
+    """
+    text = " ".join(str(description or "").split()).replace("|", "\\|")
+    if len(text) <= AGENT_DESCRIPTION_MAX_LENGTH:
+        return text
+    return text[:AGENT_DESCRIPTION_MAX_LENGTH].rstrip("\\") + "…"
 
 
 def _collapse_ids(ids: List[str], *, min_group: int = 3) -> str:

@@ -1,6 +1,7 @@
 """Expose terminal command facts at safe reasoning and finish boundaries."""
 import asyncio
 from core.harness.hooks import Decision, HookSpec, HookStage
+from core.llm.constants import KIND_REMINDER, POLICY_NEVER
 from core.sandbox.commands import delivery, store
 
 
@@ -16,9 +17,9 @@ async def inject_completion(invocation):
     rows = await asyncio.to_thread(delivery.reserve_boundary, chat_id, user_id, invocation.run_id)
     if not rows:
         return Decision()
-    item = dict(content=delivery.notice_text(rows), kind="reminder",
+    item = dict(content=delivery.notice_text(rows), kind=KIND_REMINDER,
                 origin="harness:command_completion", trust="system", priority=950,
-                token_budget=4000, truncation_policy="never")
+                token_budget=4000, truncation_policy=POLICY_NEVER)
     return Decision.modify({"context_items": [*invocation.data.get("context_items", ()), item]})
 
 

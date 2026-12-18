@@ -4,7 +4,14 @@ import io
 import os
 import zipfile
 from typing import Any, Dict, List
-from core.capabilities.skills.binary_files import BINARY_EXTENSIONS, JUNK_BASENAMES, MAX_SINGLE_FILE, MAX_TOTAL, encode_binary, is_binary_value
+from core.capabilities.skills.binary_files import encode_binary, is_binary_value
+from core.capabilities.constants import (
+    BINARY_EXTENSIONS,
+    JUNK_BASENAMES,
+    SKILL_EXTRA_FILES_MAX_TOTAL_BYTES,
+    SKILL_EXTRA_FILE_MAX_BYTES,
+    SKILL_MD_NAME,
+)
 from core.capabilities.skills.deps.detector import detect_dependencies
 from core.capabilities.skills.registry import SkillSpecError, load_skill_metadata_from_str, split_frontmatter
 from fastapi import HTTPException
@@ -20,7 +27,7 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
     except zipfile.BadZipFile:
         raise HTTPException(status_code=400, detail="Invalid zip file")
 
-    from core.capabilities.skills.publication import normalize_file_path, safe_skill_id
+    from core.capabilities.skills.store.files import normalize_file_path, safe_skill_id
 
     # Preserve ZipInfo for reads: normalized names may not exist in the archive.
     entries = {}
@@ -42,7 +49,7 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
         if any("/".join(parts[:i]) in entries for i in range(1, len(parts))):
             raise HTTPException(status_code=400, detail=f"Conflicting skill file path: {name}")
 
-    skill_md_paths = [n for n in entries if n.split("/")[-1] == "SKILL.md"]
+    skill_md_paths = [n for n in entries if n.split("/")[-1] == SKILL_MD_NAME]
     if not skill_md_paths:
         raise HTTPException(status_code=400, detail="No SKILL.md found in zip")
 
@@ -88,8 +95,8 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
         base = rel_name.rsplit("/", 1)[-1]
         if base in JUNK_BASENAMES or any(m in f"/{entry}" for m in JUNK_PATH_MARKERS):
             continue
-        if info.file_size > MAX_SINGLE_FILE:
-            skipped.append({"file": rel_name, "reason": f"exceeds {MAX_SINGLE_FILE // (1024 * 1024)}MB single-file ceiling"})
+        if info.file_size > SKILL_EXTRA_FILE_MAX_BYTES:
+            skipped.append({"file": rel_name, "reason": f"exceeds {SKILL_EXTRA_FILE_MAX_BYTES // (1024 * 1024)}MB single-file ceiling"})
             continue
         try:
             file_bytes = zf.read(info)
@@ -105,8 +112,8 @@ def parse_skill_zip(data: bytes) -> Dict[str, Any]:
             except UnicodeDecodeError:
                 stored = encode_binary(file_bytes)
         stored_size = len(stored.encode("utf-8"))
-        if total_size + stored_size > MAX_TOTAL:
-            skipped.append({"file": rel_name, "reason": f"would exceed {MAX_TOTAL // (1024 * 1024)}MB total ceiling"})
+        if total_size + stored_size > SKILL_EXTRA_FILES_MAX_TOTAL_BYTES:
+            skipped.append({"file": rel_name, "reason": f"would exceed {SKILL_EXTRA_FILES_MAX_TOTAL_BYTES // (1024 * 1024)}MB total ceiling"})
             continue
         total_size += stored_size
         extra_files[rel_name] = stored

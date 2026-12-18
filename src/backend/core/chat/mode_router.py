@@ -22,41 +22,30 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from core.chat import mode_types
 from core.config.store import intent_router_options as router_options
-from core.db.models.chat_mode import TOOL_SCOPE_RESTRICTED
+from core.db.constants import TOOL_SCOPE_RESTRICTED
+from core.config.constants import SIDE_CALL_DEFAULT_TIMEOUT_MS, STRATEGY_FIRST_TURN, STRATEGY_SMART_KEEP
+from core.chat.constants import (
+    CAUSE_DISABLED,
+    CAUSE_NO_CANDIDATES,
+    CAUSE_NO_PERMISSION,
+    ROUTED_SLUG_KEY,
+    ROUTE_KEY,
+    ROUTE_SOURCE_FALLBACK,
+    ROUTE_SOURCE_FIRST_TURN_STICKY,
+    ROUTE_SOURCE_KEPT,
+    ROUTE_SOURCE_SINGLE,
+    SLUG_AUTO,
+    SLUG_STANDARD,
+)
 
 logger = logging.getLogger(__name__)
 
 TOOL_NAME = "intent_recognition"
 TOOL_DISPLAY_NAME = "用户意图识别"
 CAPABILITY_FLAG = "can_use_intent_router"
-ROLE_KEY = "intent_router"
-PROMPT_KIND = "intent_router"
 #: 识别卡片里展示的问题长度上限。
 QUESTION_PREVIEW_CHARS = 200
-
-# result.source
-SOURCE_LLM = "llm"
-SOURCE_KEPT = "kept"
-SOURCE_SINGLE = "single_candidate"
-SOURCE_FIRST_TURN_STICKY = "first_turn_sticky"
-SOURCE_FALLBACK = "fallback"
-
-# result.fallback_cause
-CAUSE_DISABLED = "disabled"
-CAUSE_NO_PERMISSION = "no_permission"
-CAUSE_NO_CANDIDATES = "no_candidates"
-CAUSE_TIMEOUT = "timeout"
-CAUSE_PARSE_ERROR = "parse_error"
-CAUSE_INVALID_SLUG = "invalid_slug"
-CAUSE_TOOL_CALL = "tool_call"
-CAUSE_MODEL_ERROR = "model_error"
-CAUSE_ROUTER_ERROR = "router_error"
-
-#: 恢复 / steer / handoff 透传的上下文字段。
-ROUTED_SLUG_KEY = "routed_mode_slug"
-ROUTE_KEY = "intent_route"
 
 #: 显式呼唤的上下文字段：任何一个有值，本轮就不能落到禁止手动呼唤的模式上。
 _EXPLICIT_INVOKE_KEYS = (
@@ -94,9 +83,9 @@ class RoutePlan:
     question: str
     strategy: str
     candidates: List[Candidate] = field(default_factory=list)
-    fallback_slug: str = mode_types.SLUG_STANDARD
+    fallback_slug: str = SLUG_STANDARD
     current_slug: Optional[str] = None
-    timeout_ms: int = router_options.DEFAULT_TIMEOUT_MS
+    timeout_ms: int = SIDE_CALL_DEFAULT_TIMEOUT_MS
     #: 不需要问模型时的现成结论（来源 + 回退原因）。
     decided_slug: Optional[str] = None
     decided_source: Optional[str] = None
@@ -118,7 +107,7 @@ class RoutePlan:
     def allowed(self) -> List[Candidate]:
         """模型可以选的模式：智能保持时不低于当前模式那一档。"""
         current = self.candidate(self.current_slug)
-        if self.strategy != router_options.STRATEGY_SMART_KEEP or current is None:
+        if self.strategy != STRATEGY_SMART_KEEP or current is None:
             return list(self.candidates)
         return [c for c in self.candidates if c.rank >= current.rank]
 
@@ -127,7 +116,7 @@ class RoutePlan:
 
 
 def is_auto(context: Dict[str, Any]) -> bool:
-    return str(context.get("mode_slug") or "").strip() == mode_types.SLUG_AUTO
+    return str(context.get("mode_slug") or "").strip() == SLUG_AUTO
 
 
 def has_explicit_invocation(context: Dict[str, Any]) -> bool:
@@ -156,7 +145,7 @@ def load_candidates(
     wanted = set(options.candidate_slugs)
     out: List[Candidate] = []
     for row in ChatModeService(db).list_for_user(user_id):
-        if row.owner_user_id is not None or row.slug == mode_types.SLUG_AUTO:
+        if row.owner_user_id is not None or row.slug == SLUG_AUTO:
             continue
         if wanted and row.slug not in wanted:
             continue
@@ -206,8 +195,8 @@ def _effective_fallback(options, candidates: List[Candidate]) -> str:
     slugs = [c.slug for c in candidates]
     if not slugs or options.fallback_slug in slugs:
         return options.fallback_slug
-    if mode_types.SLUG_STANDARD in slugs:
-        return mode_types.SLUG_STANDARD
+    if SLUG_STANDARD in slugs:
+        return SLUG_STANDARD
     return slugs[0]
 
 
@@ -240,20 +229,20 @@ def plan_route(db: Session, context: Dict[str, Any], question: str) -> RoutePlan
         return plan
 
     if not options.enabled:
-        return decide(plan.fallback_slug, SOURCE_FALLBACK, CAUSE_DISABLED, "智能路由未开启")
+        return decide(plan.fallback_slug, ROUTE_SOURCE_FALLBACK, CAUSE_DISABLED, "智能路由未开启")
     if not user_id or not user_allowed(db, user_id):
-        return decide(plan.fallback_slug, SOURCE_FALLBACK, CAUSE_NO_PERMISSION, "没有智能路由权限")
+        return decide(plan.fallback_slug, ROUTE_SOURCE_FALLBACK, CAUSE_NO_PERMISSION, "没有智能路由权限")
     if not plan.candidates:
-        return decide(plan.fallback_slug, SOURCE_FALLBACK, CAUSE_NO_CANDIDATES, "没有可选的模式")
+        return decide(plan.fallback_slug, ROUTE_SOURCE_FALLBACK, CAUSE_NO_CANDIDATES, "没有可选的模式")
 
     current = current_mode_slug(db, context.get("chat_id"), context)
     plan.current_slug = current if plan.candidate(current) is not None else None
     if len(plan.candidates) == 1:
-        return decide(plan.candidates[0].slug, SOURCE_SINGLE, reason="只有一个可选模式")
-    if plan.strategy == router_options.STRATEGY_FIRST_TURN and plan.current_slug:
-        return decide(plan.current_slug, SOURCE_FIRST_TURN_STICKY, reason="沿用首轮识别的模式")
+        return decide(plan.candidates[0].slug, ROUTE_SOURCE_SINGLE, reason="只有一个可选模式")
+    if plan.strategy == STRATEGY_FIRST_TURN and plan.current_slug:
+        return decide(plan.current_slug, ROUTE_SOURCE_FIRST_TURN_STICKY, reason="沿用首轮识别的模式")
     if plan.current_slug and len(plan.allowed()) == 1:
-        return decide(plan.current_slug, SOURCE_KEPT, reason="当前模式已是能力最完整的模式")
+        return decide(plan.current_slug, ROUTE_SOURCE_KEPT, reason="当前模式已是能力最完整的模式")
     return plan
 
 

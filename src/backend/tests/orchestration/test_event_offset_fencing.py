@@ -8,7 +8,7 @@ pre-ping，不是查询本身）。挂在每个 token 上，四十条并发流�
 
 * 本进程自己发现的租约丢失（心跳失败、或取消就发生在本进程）立刻熔断，且不查库；
 * 别的进程做出的判定只能经共享 journal 传来，所以回库检查不能取消，只能限频——
-  静默超过 ``_CANCEL_VISIBILITY_SEC`` 后的下一个事件必定回库复核；
+  静默超过 ``CANCEL_VISIBILITY_SEC`` 后的下一个事件必定回库复核；
 * 终止事件走的是带租约的**写**，所以一轮的收尾永远硬熔断，不受上面的预算影响。
 
 另外明确一件容易混淆的事：这条链路决定的是"谁能写"，不是"写下的东西是否留得住"。
@@ -23,7 +23,7 @@ import time
 
 import pytest
 from core.runs.events.writer import EventOffsets
-from core.runs.settings import _CANCEL_VISIBILITY_SEC, _OFFSET_RESERVATION
+from core.runs.constants import CANCEL_VISIBILITY_SEC, OFFSET_RESERVATION
 from core.runs.journal import RunLeaseLost
 
 
@@ -65,10 +65,10 @@ async def test_a_fast_stream_reads_the_lease_on_a_budget_not_per_event():
         await offsets.take()
     elapsed = time.monotonic() - started
 
-    # 原先：除去每 _OFFSET_RESERVATION 个事件一次的预留写，其余每事件各查一次库。
-    assert journal.lease_reads < events - (events // _OFFSET_RESERVATION)
+    # 原先：除去每 OFFSET_RESERVATION 个事件一次的预留写，其余每事件各查一次库。
+    assert journal.lease_reads < events - (events // OFFSET_RESERVATION)
     # 现在：上限由时间决定，与事件数无关——这正是"与吐字速度解耦"的含义。
-    assert journal.lease_reads <= int(elapsed / _CANCEL_VISIBILITY_SEC) + 2
+    assert journal.lease_reads <= int(elapsed / CANCEL_VISIBILITY_SEC) + 2
 
 
 @pytest.mark.asyncio
@@ -90,7 +90,7 @@ async def test_a_quiet_gap_forces_the_next_event_back_to_the_journal():
     """别的进程发来的取消只有这条通道能传进来，所以它必须真的会发生。"""
     journal, offsets = _offsets()
     await offsets.take()
-    await asyncio.sleep(_CANCEL_VISIBILITY_SEC + 0.02)
+    await asyncio.sleep(CANCEL_VISIBILITY_SEC + 0.02)
     reads_before = journal.lease_reads
 
     await offsets.take()
@@ -115,7 +115,7 @@ async def test_the_terminal_event_always_fences_on_an_owned_write():
 async def test_offsets_stay_contiguous_across_reservation_boundaries():
     _journal, offsets = _offsets()
 
-    taken = [await offsets.take() for _ in range(_OFFSET_RESERVATION * 2 + 5)]
+    taken = [await offsets.take() for _ in range(OFFSET_RESERVATION * 2 + 5)]
 
     assert taken == list(range(len(taken)))
 

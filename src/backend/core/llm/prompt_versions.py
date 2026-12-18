@@ -6,7 +6,7 @@ import logging
 from core.llm import prompt_files
 from core.llm import prompt_kinds
 from core.llm import prompt_storage
-from core.llm import prompt_versions_state
+from core.llm.constants import DEFAULT_PROMPT_VERSION_ID
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +239,7 @@ def seed_from_filesystem(
     Every write is a row-level insert-if-absent or a locked edit, so workers can seed at once.
     """
     added: List[str] = []
-    default_id = prompt_versions_state.DEFAULT_VERSION_ID
+    default_id = DEFAULT_PROMPT_VERSION_ID
     for kind in list(prompt_kinds.KIND_SPECS):
         if prompt_storage.get_version(kind, default_id, db=db) is None:
             row = prompt_files.default_version_for_kind(kind, default_id)

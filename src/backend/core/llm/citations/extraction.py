@@ -6,6 +6,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from core.llm.citations.allocator import AnchorAllocator
 from core.llm.citations import anchor_state
 from core.llm.citations import types
+from core.llm.constants import (
+    CITATION_LIST_FIELD_ALIASES,
+    CITATION_SNIPPET_MAX,
+    CITATION_TITLE_MAX,
+    CITATION_WHOLE_SNIPPET_MAX,
+)
 
 def first_str(item: Dict[str, Any], keys: Sequence[str]) -> str:
     for key in keys:
@@ -73,7 +79,7 @@ def item_citation(
     item: Dict[str, Any],
     index: int,
 ) -> types.AnchorCitation:
-    title = first_str(item, spec.title_keys)[:anchor_state.TITLE_MAX] or display_title(tool_name, spec)
+    title = first_str(item, spec.title_keys)[:CITATION_TITLE_MAX] or display_title(tool_name, spec)
     if spec.snippet_join:
         parts = [first_str(item, (k,)) for k in spec.snippet_join]
         snippet = " · ".join(p for p in parts if p)
@@ -85,7 +91,7 @@ def item_citation(
         tool_id=tool_id,
         title=title,
         url=normalize_citation_url(first_str(item, spec.url_keys)),
-        snippet=snippet[:anchor_state.SNIPPET_MAX],
+        snippet=snippet[:CITATION_SNIPPET_MAX],
         source_type=spec.source_type,
         item_index=index,
     )
@@ -95,7 +101,7 @@ def looks_like_error(data: Dict[str, Any]) -> bool:
     if not data.get("error"):
         return False
     # 列表字段仍有内容时不算整体失败（部分工具 error+items 并存）
-    for key in anchor_state.LIST_FIELD_ALIASES:
+    for key in CITATION_LIST_FIELD_ALIASES:
         val = data.get(key)
         if isinstance(val, list) and val:
             return False
@@ -109,7 +115,7 @@ def heuristic_list_field(data: Dict[str, Any]) -> Optional[Tuple[Tuple[str, ...]
     if isinstance(inner, dict):
         scopes.append((("result",), inner))
     for prefix, scope in scopes:
-        for alias in anchor_state.LIST_FIELD_ALIASES:
+        for alias in CITATION_LIST_FIELD_ALIASES:
             val = scope.get(alias)
             if isinstance(val, list) and val and all(isinstance(x, dict) for x in val):
                 return prefix + (alias,), val
@@ -147,9 +153,9 @@ def extract_and_inject(
                     id=aid,
                     tool_name=tool_name,
                     tool_id=tool_id,
-                    title=str(entry.get("title") or display_title(tool_name, spec))[:anchor_state.TITLE_MAX],
+                    title=str(entry.get("title") or display_title(tool_name, spec))[:CITATION_TITLE_MAX],
                     url=normalize_citation_url(str(entry.get("url") or "")),
-                    snippet=str(entry.get("snippet") or "")[:anchor_state.SNIPPET_MAX],
+                    snippet=str(entry.get("snippet") or "")[:CITATION_SNIPPET_MAX],
                     source_type=str(entry.get("source_type") or base.source_type),
                     item_index=idx,
                 )
@@ -193,7 +199,7 @@ def extract_and_inject(
     # L4：整份 1 条（显式 whole spec 或彻底认不出）
     aid = allocator.next_id()
     data["cite_id"] = aid
-    snippet = json.dumps(data, ensure_ascii=False)[:anchor_state.WHOLE_SNIPPET_MAX]
+    snippet = json.dumps(data, ensure_ascii=False)[:CITATION_WHOLE_SNIPPET_MAX]
     return [
         types.AnchorCitation(
             id=aid,

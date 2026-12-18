@@ -19,7 +19,7 @@ def test_prepare_site_creates_real_local_project_before_generation(local_project
     from core.auth.backend import get_current_user
     from types import SimpleNamespace
 
-    monkeypatch.setattr("core.sandbox.workspace.resolution.WORKSPACE_ROOT", str(root.parent / "managed"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(root.parent / "managed"))
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id="owner")
@@ -323,7 +323,6 @@ def test_unbound_site_can_publish_open_edit_and_republish(local_project, monkeyp
     _, factory = local_project
     workspace = str(tmp_path / "workspace 中文")
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", workspace)
-    monkeypatch.setattr("core.sandbox.workspace.resolution.WORKSPACE_ROOT", workspace)
     monkeypatch.setattr(sources, "current_cloud", lambda: ("https://cloud.example", "cloud-user"))
     with factory() as db:
         db.get(ChatSession, "chat").project_id = None

@@ -18,14 +18,16 @@ from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatSession
 from core.db.threads import run_in_session
 from personal_agent.conversation.router import context, kinds, triggers
-from personal_agent.conversation.router.kinds import FAILED, Grants
+from personal_agent.conversation.router.kinds import Grants
 from personal_agent.conversation.router.reply import ReplyStream
 from personal_agent.conversation.router.steering import FrontSteering
 from personal_agent.models import PersonalAgent, PersonalFrontTurn, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.tasks import task_ops
+from personal_agent.constants import (
+    CONTEXT_CLOSE, FRONT_PROFILE, PROACTIVE_RESTORED_NOTE, TAG_LINE, TURN_FAILED_REPLY,
+)
 
 log = logging.getLogger(__name__)
-PROFILE = "personal_agent_front"
 MAX_ATTEMPTS = 2
 # The Turn that runs in this asyncio task (see Turn).
 current_turn = ContextVar("personal_turn", default=None)
@@ -121,8 +123,8 @@ def with_source(extra, source_id):
     """The turn context with the line that names this turn's source id, inside its block."""
     if not source_id: return extra
     line = "本轮来源 id：" + source_id
-    if extra.endswith(context.CONTEXT_CLOSE):
-        return extra[: -len(context.CONTEXT_CLOSE)] + "\n\n" + line + context.CONTEXT_CLOSE
+    if extra.endswith(CONTEXT_CLOSE):
+        return extra[: -len(CONTEXT_CLOSE)] + "\n\n" + line + CONTEXT_CLOSE
     return extra + "\n\n" + line
 
 
@@ -164,7 +166,7 @@ async def converse(plan, binding):
         chat_id=binding.chat_id, run_id=binding.run_id, journal_owner=binding.owner, sandbox_session_id=plan["box"],
         enabled_skill_ids=[], enabled_mcp_ids=front_mcp_ids(config), enabled_kb_ids=[], visible_subagents=[],
         top_level_chat=False, model_provider_id=config.get("model_provider_id"), chat_mode=effort,
-        profile=PROFILE, profile_ref=turn.id)
+        profile=FRONT_PROFILE, profile_ref=turn.id)
     stream = StreamingAgent(instance, clients)
     # After the agent is built: building it settles a finished first run (see persona.settle_bootstrap).
     extra = with_source(await asyncio.to_thread(context.turn_context, turn.message_ids), turn.source_id)
@@ -183,7 +185,7 @@ def fallback(db, turn, ids):
         texts = [text for trigger in turn.triggers if (text := trigger.type.fallback(db, trigger)) is not None]
         if texts: return "\n\n".join(texts)
     tasks = [task for ident in ids if (task := db.get(PersonalWorkItem, ident))]
-    return "\n".join(task_ops.status_line(task) for task in tasks) or FAILED
+    return "\n".join(task_ops.status_line(task) for task in tasks) or TURN_FAILED_REPLY
 
 
 def linked(text):
@@ -192,7 +194,7 @@ def linked(text):
     out with its tag, so it is not remembered as told either."""
     from personal_agent.scheduling import heartbeat
     text = text or ""
-    marks = list(heartbeat.TAG_LINE.finditer(text))
+    marks = list(TAG_LINE.finditer(text))
     # From the end, so that the positions before a change stay valid.
     for mark, following in reversed(list(zip(marks, [*marks[1:], None]))):
         ref = (heartbeat.take_refs(mark.group(0))[1] or [""])[0]
@@ -214,7 +216,7 @@ def unlinked(text):
     from personal_agent.scheduling import heartbeat
     kept = []
     for block in re.split(r"\n[ \t]*\n", text or ""):
-        mark = heartbeat.TAG_LINE.match(block)
+        mark = TAG_LINE.match(block)
         ref = (heartbeat.take_refs(mark.group(0))[1] or [""])[0] if mark else ""
         if re.search(r"https?://", block) and (not ref or ref.startswith("news:")):
             if kept and "\n" not in kept[-1].strip() and kept[-1].rstrip().endswith((":", "：")): kept.pop()
@@ -252,7 +254,7 @@ def tagged(text):
     """[{"ref", "text"}]: each tag of a summary with the start of the paragraph after it. Kept on the
     message, so that the user can later say which matter not to raise again (pa_proactive_dismiss)."""
     from personal_agent.scheduling import heartbeat
-    marks = list(heartbeat.TAG_LINE.finditer(text or ""))
+    marks = list(TAG_LINE.finditer(text or ""))
     out = []
     for mark, following in zip(marks, [*marks[1:], None]):
         said = text[mark.end():following.start() if following else len(text)].strip()
@@ -276,7 +278,6 @@ def with_note(reply, message, text, note):
 def finish(turn, reply, failed=False):
     """Close the reply, settle every Trigger and end the Turn in one transaction. False when the turn was lost."""
     from personal_agent.scheduling import heartbeat
-    from personal_agent.scheduling.proactive_guard import NOTE as RESTORE_NOTE
     outcome, refs, told_text, summary_of = None, [], None, None
     with SessionLocal() as db:
         try:
@@ -332,11 +333,11 @@ def finish(turn, reply, failed=False):
         else:
             text = reply.content
             if failed and not turn.messages: text = fallback(db, turn, ids)
-            elif failed: text = text + "\n\n" + FAILED if text else fallback(db, turn, ids)
+            elif failed: text = text + "\n\n" + TURN_FAILED_REPLY if text else fallback(db, turn, ids)
             elif not text: text = fallback(db, turn, ids)
             if alone:
                 # Nothing of what the turn wrote is sent, only the platform's sentence.
-                text, reply.current.segments[:] = RESTORE_NOTE, [{"type": "text", "text": RESTORE_NOTE}]
+                text, reply.current.segments[:] = PROACTIVE_RESTORED_NOTE, [{"type": "text", "text": PROACTIVE_RESTORED_NOTE}]
             elif summary:
                 text = linked(text) if news else unlinked(text)
                 said = tagged(text)
@@ -350,8 +351,8 @@ def finish(turn, reply, failed=False):
                 if said: message.extra_data = {**(message.extra_data or {}), "proactive_refs": said}
                 if not failed: summary_of = text
             reply.store(message, text[:100000])
-            if restored and RESTORE_NOTE not in text:
-                text = with_note(reply, message, text, RESTORE_NOTE)
+            if restored and PROACTIVE_RESTORED_NOTE not in text:
+                text = with_note(reply, message, text, PROACTIVE_RESTORED_NOTE)
                 if summary_of is not None: summary_of = text
             from core.infra.time import utc_now
             db.get(ChatSession, message.chat_id).last_message_at = utc_now()

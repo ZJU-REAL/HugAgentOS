@@ -14,6 +14,7 @@ from features.desktop.capabilities import change_sync, registry, skill_account
 from features.desktop.capabilities.change_merge import revision
 from features.desktop.capabilities.mcp_json import McpJsonError
 from features.desktop.capabilities.skill_hashes import dir_signature
+from core.capabilities.constants import SKILL_MD_NAME
 
 # key -> (updated_at, revision). A baseline blob holds every file of the capability
 # (several MB each); listings only need its revision, so decrypt a row only when
@@ -94,8 +95,8 @@ def annotate(user_id, listing):
                     from core.capabilities.manifest_protocol import skill_content_hash
 
                     digest = skill_content_hash(
-                        files.get("SKILL.md", ""),
-                        {k: v for k, v in files.items() if k != "SKILL.md"},
+                        files.get(SKILL_MD_NAME, ""),
+                        {k: v for k, v in files.items() if k != SKILL_MD_NAME},
                     )
                     item["change_state"] = "modified" if digest != inst.content_hash else "compare"
                 elif kind == "plugin" and inst:

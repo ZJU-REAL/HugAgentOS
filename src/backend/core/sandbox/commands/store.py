@@ -7,11 +7,9 @@ from sqlalchemy import update
 from core.db.models import UserShadow
 from core.db.engine import SessionLocal
 from core.db.models.command import CommandTask
+from core.sandbox.constants import COMMAND_LEASE_SECONDS, COMMAND_LIVE_STATUSES, COMMAND_TERMINAL_STATUSES
 
-LIVE = ("starting", "running")
-TERMINAL = ("completed", "failed", "cancelled", "unknown")
 LOG_CHARS = 262144
-LEASE_SECONDS = 30
 LAUNCH_LEASE_SECONDS = 120
 
 def view(row):
@@ -37,7 +35,7 @@ def create(req, chat_id, source_run_id, owner=None, process_id=None):
         if existing:
             return {**view(existing), "created": False}
         if db.query(CommandTask).filter_by(user_id=req.user_id or "").filter(
-                CommandTask.status.in_(LIVE)).count() >= 64:
+                CommandTask.status.in_(COMMAND_LIVE_STATUSES)).count() >= 64:
             raise RuntimeError("Too many live commands")
         row = CommandTask(task_id="cmd_" + uuid.uuid4().hex, chat_id=chat_id,
             user_id=req.user_id or "", sandbox_session_id=req.session_id,
@@ -97,7 +95,7 @@ def attach(task_id, owner, result, reference):
     with locked(task_id) as (_, row):
         if row.status != "starting" or row.owner not in (None, owner):
             raise RuntimeError("Command launch ownership lost")
-        row.owner, row.lease_until = owner, time.time() + LEASE_SECONDS
+        row.owner, row.lease_until = owner, time.time() + COMMAND_LEASE_SECONDS
         row.process_id = result.get("session_id")
         row.execution_ref = reference
         if result.get("deadline_at") is not None:
@@ -111,9 +109,9 @@ def collect(task_id, owner, result):
     with locked(task_id) as (_, row):
         if row.owner != owner or row.lease_until < time.time():
             raise RuntimeError("Command execution lease lost")
-        if row.status not in LIVE:
+        if row.status not in COMMAND_LIVE_STATUSES:
             return view(row)
-        row.lease_until = time.time() + LEASE_SECONDS
+        row.lease_until = time.time() + COMMAND_LEASE_SECONDS
         if row.execution_ref is not None and "execution_cursor" in result:
             row.execution_ref = {**row.execution_ref, "cursor": result["execution_cursor"]}
         _result(row, result)
@@ -123,7 +121,7 @@ def finish(task_id, status, error="", *, owner=None):
     with locked(task_id) as (_, row):
         if owner is not None and row.owner != owner:
             raise RuntimeError("Command execution lease lost")
-        if row.status in TERMINAL:
+        if row.status in COMMAND_TERMINAL_STATUSES:
             return
         row.status, row.error = status, str(error)[:4000]
         row.finished_at = datetime.now(timezone.utc)
@@ -131,15 +129,15 @@ def finish(task_id, status, error="", *, owner=None):
 
 def claim(task_id, owner):
     with locked(task_id) as (_, row):
-        if row.status not in LIVE or row.lease_until > time.time():
+        if row.status not in COMMAND_LIVE_STATUSES or row.lease_until > time.time():
             return False
-        row.owner, row.lease_until = owner, time.time() + LEASE_SECONDS
+        row.owner, row.lease_until = owner, time.time() + COMMAND_LEASE_SECONDS
         return True
 
 def pending_recovery():
     with SessionLocal() as db:
         return [view(r) for r in db.query(CommandTask).filter(
-            CommandTask.status.in_(LIVE), CommandTask.lease_until <= time.time()).limit(64)]
+            CommandTask.status.in_(COMMAND_LIVE_STATUSES), CommandTask.lease_until <= time.time()).limit(64)]
 
 def read(task_id, user_id, session_id, *, consumer="model", consume_notice=True):
     owned(task_id, user_id, session_id)
@@ -147,7 +145,7 @@ def read(task_id, user_id, session_id, *, consumer="model", consume_notice=True)
         readers = dict(row.readers)
         previous = readers.get(consumer, {})
         result = {**row.result_metadata, "task_id": task_id, "session_id": task_id,
-                  "status": "running" if row.status in LIVE else "exited",
+                  "status": "running" if row.status in COMMAND_LIVE_STATUSES else "exited",
                   "task_status": row.status, "exit_code": row.exit_code,
                   "error": row.error or "", "background": row.background}
         upstream_omitted = row.result_metadata.get("output_omitted_chars", 0)
@@ -163,9 +161,9 @@ def read(task_id, user_id, session_id, *, consumer="model", consume_notice=True)
             readers[consumer] = cursor
             row.readers = readers
         result["output_omitted_chars"] = omitted
-        if row.status in LIVE:
+        if row.status in COMMAND_LIVE_STATUSES:
             result["next"] = "Completion will notify this chat. Do independent work; do not poll or restart. If no independent work remains, end this response once; completion will resume this chat."
-        if consume_notice and row.status in TERMINAL and row.notice_status == "pending":
+        if consume_notice and row.status in COMMAND_TERMINAL_STATUSES and row.notice_status == "pending":
             row.notice_status = "consumed"
         return result
 
@@ -173,8 +171,8 @@ def list_owned(user_id, chat_id):
     with SessionLocal() as db:
         query = db.query(CommandTask).filter_by(user_id=user_id, chat_id=chat_id).order_by(
             CommandTask.created_at.desc())
-        rows = query.filter(CommandTask.status.in_(LIVE)).all()
-        rows += query.filter(CommandTask.status.in_(TERMINAL)).limit(50).all()
+        rows = query.filter(CommandTask.status.in_(COMMAND_LIVE_STATUSES)).all()
+        rows += query.filter(CommandTask.status.in_(COMMAND_TERMINAL_STATUSES)).limit(50).all()
         return [{"task_id": r.task_id, "command": r.command[:200], "status": r.status,
                  "exit_code": r.exit_code, "notice_run_id": r.notice_run_id, "created_at": r.created_at.isoformat(),
                  "background": bool(r.background)} for r in rows]
@@ -217,7 +215,7 @@ def control_result(task_id, owner, status, error="", suppress_notice=False, resu
 
 def request_cancel(task_id):
     with locked(task_id) as (_, row):
-        if row.status in LIVE:
+        if row.status in COMMAND_LIVE_STATUSES:
             row.cancel_requested = True
 
 def release_lease(task_id, owner):
@@ -260,6 +258,6 @@ def renew_owned(task_ids, owner):
     with SessionLocal() as db:
         db.execute(update(CommandTask).where(
             CommandTask.task_id.in_(task_ids), CommandTask.owner == owner,
-            CommandTask.status.in_(LIVE), CommandTask.lease_until > now,
-        ).values(lease_until=now + LEASE_SECONDS))
+            CommandTask.status.in_(COMMAND_LIVE_STATUSES), CommandTask.lease_until > now,
+        ).values(lease_until=now + COMMAND_LEASE_SECONDS))
         db.commit()

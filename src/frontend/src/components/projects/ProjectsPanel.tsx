@@ -17,6 +17,7 @@ const GROUP_ICON: Record<string, LucideIcon> = { personal: User, local: Laptop, 
 import { ProjectListSkeleton } from './ProjectSkeletons';
 import { useProjectActivity } from './useProjectActivity';
 import { t } from '../../i18n';
+import { DESKTOP_LOCAL_FOLDER_EVENT } from '../../constants/events';
 
 const SORTS: Array<[SortKey, string]> = [['activity', t('最近活动')], ['name', t('名称')], ['created', t('创建时间')]];
 const pickLocalFolder = () => { window.location.href = '/__desktop/pick-local-folder'; };
@@ -76,8 +77,8 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
         onOpenProject(project.project_id);
       }).catch(error => setLocalError((error as Error)?.message || t('创建失败')));
     };
-    window.addEventListener('hugagent:local-folder', onFolder);
-    return () => window.removeEventListener('hugagent:local-folder', onFolder);
+    window.addEventListener(DESKTOP_LOCAL_FOLDER_EVENT, onFolder);
+    return () => window.removeEventListener(DESKTOP_LOCAL_FOLDER_EVENT, onFolder);
   }, [isDesktop, local, fetchProjects, onOpenProject]);
 
   const created = (id: string) => { message.success(t('项目已创建')); onOpenProject(id); };

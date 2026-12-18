@@ -2,8 +2,9 @@
 import os
 import base64
 from core.files.spaces.access import fingerprint, resolve_grants
+from core.capabilities.constants import SKILL_OWN_MOUNT, SKILL_SHARED_MOUNT
+from core.files.constants import MOUNT_REVISION_TAG
 
-MOUNT_REVISION_TAG = "hugagent-space-revision"
 
 def mount_revision(grants):
     import hashlib
@@ -37,6 +38,44 @@ def volumes_for(grants):
     return [v for v in map(provider_volume, grants) if v is not None]
 
 
+def skill_mounts_enabled() -> bool:
+    """Skills reach sandboxes as object-storage mounts: on the server, except in
+    Kubernetes ``sync`` mode, which mounts nothing."""
+    from core.capabilities.skills.store.publish import uses_published_skills
+
+    if not uses_published_skills():
+        return False
+    if os.getenv("DEPLOY_PROFILE") == "kubernetes":
+        from core.files.spaces.transport import kubernetes_mode
+
+        return kubernetes_mode() != "sync"
+    return True
+
+
+def skill_grants(actor) -> tuple:
+    """Read-only mounts of the skills an account may read: shared ones and its own.
+
+    Only where skills are mounted (``skill_mounts_enabled``); the file APIs
+    never see these grants (``resolve_grants`` is unchanged).
+    """
+    from core.files.spaces.access import SpaceGrant
+    from core.capabilities.skills.store import layout
+
+    if not actor or str(actor).startswith("api_ak_") or not skill_mounts_enabled():
+        return ()
+    return (
+        SpaceGrant("skills-shared", "技能", "skills", actor, "view",
+                   layout.scope_prefix(None), SKILL_SHARED_MOUNT),
+        SpaceGrant("skills-own", "我的技能", "skills", actor, "view",
+                   layout.scope_prefix(actor), SKILL_OWN_MOUNT),
+    )
+
+
+def mount_grants(db, actor) -> tuple:
+    """Everything mounted into an account's sandbox: its spaces and its skills."""
+    return (*resolve_grants(db, actor), *skill_grants(actor))
+
+
 def authorized_grants(actor, *, ordered):
     """The account's grants and their mount revision.
 
@@ -51,7 +90,7 @@ def authorized_grants(actor, *, ordered):
     from core.db.engine import SessionLocal
     from core.files.spaces.leases import space_lock
     with space_lock(actor) if ordered else nullcontext(), SessionLocal() as db:
-        grants = resolve_grants(db, actor)
+        grants = mount_grants(db, actor)
     return grants, mount_revision(grants)
 
 
@@ -64,10 +103,19 @@ def provision_volumes(actor):
     from core.db.engine import SessionLocal
     from core.files.storage import get_storage
     with SessionLocal() as db:
-        grants = resolve_grants(db, actor)
+        grants = mount_grants(db, actor)
     volumes = volumes_for(grants)
     local = os.getenv("STORAGE_TYPE", "local").lower() == "local"
     for grant in grants:
-        if grant.writable or local:
+        # A mount needs its prefix to exist even when nothing is published yet.
+        # Skill prefixes are never removed, so each is created once per process.
+        if grant.kind == "skills" and grant.prefix in _SKILL_PREFIXES_MADE:
+            continue
+        if grant.writable or local or grant.kind == "skills":
             get_storage().make_directory(grant.prefix)
+            if grant.kind == "skills":
+                _SKILL_PREFIXES_MADE.add(grant.prefix)
     return volumes, {MOUNT_REVISION_TAG: mount_revision(grants)}
+
+
+_SKILL_PREFIXES_MADE: set[str] = set()

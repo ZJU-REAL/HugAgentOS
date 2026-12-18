@@ -1,6 +1,6 @@
 """Side chats: hidden child conversations opened from a passage of an ordinary chat.
 
-A side chat (``side_…`` id, ``core.db.reserved_chats.SIDE_CHAT_PREFIX``) is an ordinary
+A side chat (``side_…`` id, ``core.db.constants.SIDE_CHAT_PREFIX``) is an ordinary
 chat row the user owns, reachable by id like any chat, but listed only under its parent
 (``chat_sessions.parent_chat_id``). It copies no messages: each turn reads the parent's
 history live, up to the anchor captured at creation (``metadata.side_of``), and frames it
@@ -25,12 +25,8 @@ from core.auth.edition import resolve_project_access
 from core.chat.fork import settled_assistant_candidates
 from core.chat.session_preferences import inherit_session_preferences
 from core.db.models import ChatRun, ChatSession, Project
-from core.db.reserved_chats import (
-    BACKGROUND_CHAT_PREFIX,
-    SIDE_CHAT_PREFIX,
-    reserved_chat_owner,
-    side_chat,
-)
+from core.db.reserved_chats import reserved_chat_owner, side_chat
+from core.db.constants import BACKGROUND_CHAT_PREFIX, SIDE_CHAT_PREFIX
 from core.infra.logging import get_logger
 from core.llm.context.parent_background import PARENT_CONTEXT_HEADER
 
@@ -93,7 +89,7 @@ def side_chat_view(session: ChatSession, running: bool) -> Dict[str, Any]:
 def _running_chat_ids(db: Session, chat_ids: List[str]) -> set:
     if not chat_ids:
         return set()
-    from core.runs.settings import LIVE_STATUSES
+    from core.runs.constants import LIVE_STATUSES
 
     return {
         chat_id

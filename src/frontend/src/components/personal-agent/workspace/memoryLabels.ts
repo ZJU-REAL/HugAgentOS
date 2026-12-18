@@ -1,23 +1,12 @@
 import { t } from '../../../i18n';
 import type { MemoryPage, MemoryVersion } from '../api';
-
-/** Page types in the order the index groups them; labels match personal_agent/memory/layout.py. */
-export const PAGE_TYPES: { key: string; label: string }[] = [
-  { key: 'person', label: '人' },
-  { key: 'org', label: '组织' },
-  { key: 'project', label: '项目' },
-  { key: 'topic', label: '决定' },
-  { key: 'procedure', label: '做法' },
-];
+import { PAGE_TYPES, WRITERS } from '../../../constants/personalAgent';
 
 export function typeLabel(type: string): string {
   const found = PAGE_TYPES.find((item) => item.key === type);
   return found ? t(found.label) : type;
 }
 
-/** Who wrote a change. The agent's own writing carries its name. */
-const WRITERS: Record<string, string> = { analyzer: '每晚整理：分析', organizer: '每晚整理：整理', user: '你', system: '系统' };
-export const WRITER_KEYS = ['online', ...Object.keys(WRITERS)];
 export function writerLabel(writer: string, agentName: string): string {
   return writer === 'online' ? agentName : WRITERS[writer] ? t(WRITERS[writer]) : writer;
 }

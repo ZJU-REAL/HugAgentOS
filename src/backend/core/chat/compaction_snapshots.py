@@ -127,7 +127,7 @@ def acquire_compaction_snapshot_impl(
     owner: str,
     lease_seconds: int,
 ) -> Optional[compaction_types.CompactionSnapshot]:
-    from core.llm.context.compaction import COMPACTION_CHECKPOINT_KIND
+    from core.llm.constants import KIND_COMPACTION
 
     self._ensure_message_sequences(chat_id)
     state = self._ensure_compaction_state(chat_id)
@@ -165,7 +165,7 @@ def acquire_compaction_snapshot_impl(
         for row in candidates
         if not (
             row.role == "system"
-            and (row.extra_data or {}).get("kind") == COMPACTION_CHECKPOINT_KIND
+            and (row.extra_data or {}).get("kind") == KIND_COMPACTION
         )
     )
     if not source_models:

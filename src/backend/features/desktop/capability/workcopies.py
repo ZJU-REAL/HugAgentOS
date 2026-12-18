@@ -15,6 +15,7 @@ from core.infra.crypto import decrypt_secret, encrypt_secret
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
+from core.capabilities.constants import SKILL_MD_NAME
 
 _lock = threading.RLock()
 
@@ -39,7 +40,7 @@ def _files(row, kind):
     if row is None:
         return {}
     if kind == "skill":
-        return {"SKILL.md": row.skill_content, **dict(row.extra_files or {})}
+        return {SKILL_MD_NAME: row.skill_content, **dict(row.extra_files or {})}
     if kind == "plugin":
         data = {
             key: getattr(row, key)
@@ -139,7 +140,7 @@ def _activate(db, user, kind, key, files, row):
     if kind == "skill":
         from core.capabilities.skills.registry import load_skill_metadata_from_str
 
-        content = files.get("SKILL.md", "")
+        content = files.get(SKILL_MD_NAME, "")
         metadata = load_skill_metadata_from_str(content, key)
         from api.routes.v1.me_capabilities import extract_mcp_server_ids, resolve_mcp_bindings
         from core.ontology.build_validator import ensure_ontology_build_valid
@@ -156,26 +157,27 @@ def _activate(db, user, kind, key, files, row):
             mcp_server_ids=mcp_ids,
             ontology_tags=list(metadata.tags),
         )
-        if row is None:
-            row = AdminSkill(skill_id=key, owner_user_id=str(user), created_by=str(user))
-            db.add(row)
-        row.skill_content, row.display_name, row.description = (
-            content,
-            metadata.name,
-            metadata.description,
-        )
-        row.version, row.tags, row.allowed_tools = (
-            metadata.version,
-            metadata.tags,
-            metadata.allowed_tools,
-        )
-        row.extra_files = {name: value for name, value in files.items() if name != "SKILL.md"}
         from core.capabilities.skills.binary_files import is_binary_value
         from core.capabilities.skills.deps.detector import detect_dependencies
+        from core.capabilities.skills.store import write as skill_store
 
-        row.dependencies = detect_dependencies(
-            {name: value for name, value in row.extra_files.items() if not is_binary_value(value)}
-        )
+        extra_files = {name: value for name, value in files.items() if name != SKILL_MD_NAME}
+        fields = {
+            "skill_content": content,
+            "display_name": metadata.name,
+            "description": metadata.description,
+            "version": metadata.version,
+            "tags": metadata.tags,
+            "allowed_tools": metadata.allowed_tools,
+            "extra_files": extra_files,
+            "dependencies": detect_dependencies(
+                {name: value for name, value in extra_files.items() if not is_binary_value(value)}
+            ),
+        }
+        if row is None:
+            fields["created_by"] = str(user)
+        # The caller resolved ``row`` as this user's own work copy under its write lock.
+        row, _ = skill_store.put(db, key, owner=str(user), fields=fields, check=False)
         return row, True
     if kind == "plugin":
         definition = json.loads(files["plugin.json"])
@@ -333,12 +335,12 @@ def commit(user, kind, key, body):
         except (ValueError, KeyError, TypeError, CapabilityError) as exc:
             db.rollback()
             raise HTTPException(422, detail="invalid capability files") from exc
-    from core.capabilities.skills.cache_refresh import refresh_skill_caches
+    from core.capabilities.skills.store import write as skill_store
     from core.capabilities.mcp.management import refresh_mcp_caches
 
     if applied:
         try:
-            (refresh_mcp_caches if kind == "mcp" else refresh_skill_caches)()
+            (refresh_mcp_caches if kind == "mcp" else skill_store.changed)()
         except Exception:
             logging.getLogger(__name__).warning("capability saved; cache refresh pending")
     return result

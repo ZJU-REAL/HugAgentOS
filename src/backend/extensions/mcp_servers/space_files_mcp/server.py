@@ -9,6 +9,7 @@ from core.files.spaces.access import resolve_grants
 from core.files.spaces.files import SpaceFiles
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from extensions.mcp_servers.constants import READ_TOOL, WRITE_TOOL
 
 SERVER_ID = "hugagent-space-files"
 
@@ -31,8 +32,6 @@ class WriteArguments(BaseModel):
     directory: bool = False
 
 
-READ_TOOL = "space_files_read"
-WRITE_TOOL = "space_files_write"
 ARGUMENTS = {READ_TOOL: ReadArguments, WRITE_TOOL: WriteArguments}
 
 

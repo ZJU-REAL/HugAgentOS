@@ -24,6 +24,12 @@ export default function FileAttachmentCard({ name, downloadHref, artifact }: {
     </Dropdown>
   </> : artifact ? <FileActionButton icon file={artifact} />
     : downloadHref && <IconButton label={t('下载 {name}', { name })} icon={<Download />} href={downloadHref} download={name} />;
-  return <Row className="jx-sentFile" title={name} icon={<FileGlyph name={name} />} actions={actions}
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toUpperCase();
+  const title = <span className="jx-sentFile-text">
+    <span className="jx-sentFile-name" title={name}>{name}</span>
+    <span className="jx-sentFile-meta">{ext ?? t('文件')}</span>
+  </span>;
+  return <Row className="jx-sentFile" title={title}
+    icon={<span className="jx-sentFile-tile"><FileGlyph name={name} /></span>} actions={actions}
     onClick={artifact ? () => openCanvas(artifact) : undefined} />;
 }

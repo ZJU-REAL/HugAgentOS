@@ -6,7 +6,12 @@
 
 import pytest
 
-from core.llm.tools.plan_update import apply_plan_update, apply_wrap_up, replay_plan_calls
+from core.llm.tools.plan_update import (
+    apply_plan_update,
+    apply_wrap_up,
+    close_plan_at_turn_end,
+    replay_plan_calls,
+)
 
 
 def _plan(*statuses, title="做 PPT"):
@@ -137,3 +142,26 @@ def test_replay_applies_each_tool_in_order_and_skips_bad_calls():
     ]
     assert _statuses(replay_plan_calls(calls)) == ["completed", "completed", "pending"]
     assert replay_plan_calls([]) is None
+
+
+def test_turn_end_closes_steps_the_answer_itself_finished():
+    """模型没调 wrap_up 就写完了回答：后面"输出结论"这类推进不了的待办步骤也一起收尾。"""
+    got = close_plan_at_turn_end(
+        _plan("completed", "in_progress", "pending", "pending"), wrapped_up=False, job_live=False
+    )
+    assert _statuses(got) == ["completed"] * 4
+
+
+def test_turn_end_keeps_what_wrap_up_left_and_finished_plans():
+    left = apply_wrap_up(_plan("completed", "in_progress", "pending"), {"not_done": [3]})
+    assert close_plan_at_turn_end(left, wrapped_up=True, job_live=False) is None
+    assert close_plan_at_turn_end(_plan("completed", "completed"), wrapped_up=False, job_live=False) is None
+    assert close_plan_at_turn_end(None, wrapped_up=False, job_live=False) is None
+
+
+def test_turn_end_with_a_live_job_only_closes_the_last_running_step():
+    assert close_plan_at_turn_end(
+        _plan("completed", "in_progress", "pending"), wrapped_up=False, job_live=True
+    ) is None
+    got = close_plan_at_turn_end(_plan("completed", "in_progress"), wrapped_up=False, job_live=True)
+    assert _statuses(got) == ["completed", "completed"]

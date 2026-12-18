@@ -22,12 +22,12 @@ from typing import Any, Dict, Optional
 from features.desktop.capabilities import registry, store, view
 from features.desktop.run_capabilities.provider import PreparedCapabilityOperations
 from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing, PermissionDenied, ViewUnavailable
-from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import require_root
 from core.db.models import ContentBlock
+from features.desktop.constants import CAPABILITY_RUN_PREFIX
 
 _lock = threading.RLock()
-_PREFIX = "desktop_capability_run:"
 
 
 def _key(run_id):
@@ -85,7 +85,7 @@ class PreparedRun(PreparedCapabilityOperations):
 
 def get(run_id: str, scope_id: str = "") -> Optional[PreparedRun]:
     with registry._session() as db:
-        row = db.get(ContentBlock, _PREFIX + _snapshot_key(run_id, scope_id))
+        row = db.get(ContentBlock, CAPABILITY_RUN_PREFIX + _snapshot_key(run_id, scope_id))
         return PreparedRun(**copy.deepcopy(row.payload)) if row else None
 
 
@@ -236,7 +236,7 @@ def _bind_cloud_identity(run):
 def save(run: PreparedRun) -> PreparedRun:
     """Persist the run snapshot; the business DB row is its durable record."""
     with registry._session() as db:
-        key = _PREFIX + _snapshot_key(run.run_id, run.scope_id)
+        key = CAPABILITY_RUN_PREFIX + _snapshot_key(run.run_id, run.scope_id)
         row = db.get(ContentBlock, key)
         if row is None:
             db.add(ContentBlock(id=key, payload=run.to_dict()))
@@ -335,7 +335,7 @@ def require_root_tool_scope(run_id: str, user_id: str, tool_call_id: str, tool_n
             if row.payload != expected:
                 raise IntegrityFailed("scoped tool recovery requires its original child executor")
             return
-        for snapshot in db.query(ContentBlock).filter(ContentBlock.id.like(_PREFIX + "%")):
+        for snapshot in db.query(ContentBlock).filter(ContentBlock.id.like(CAPABILITY_RUN_PREFIX + "%")):
             data = snapshot.payload or {}
             if data.get("run_id") == run_id and data.get("scope_id"):
                 raise IntegrityFailed("tool recovery has no proven capability scope")

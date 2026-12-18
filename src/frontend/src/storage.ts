@@ -1,14 +1,8 @@
-import type { Catalog, ChatMessage, ChatStore } from './types';
+import type { ChatMessage, ChatStore } from './types';
 import { newMessageUid } from './utils/messageIdentity';
+import { AUTOMATION_SIDEBAR_PREFS_KEY, PENDING_SCROLL_MESSAGE_TS_KEY } from './constants/storage';
 
 export const STORAGE_KEY = 'hugagent_ui_chat_history_v2';
-
-export const defaultCatalog: Catalog = {
-  skills: [],
-  agents: [],
-  mcp: [],
-  kb: [],
-};
 
 /** Debounce window for chat-store writes. Streaming pumps `updateStore` dozens
  *  of times per second; serializing the full chat tree synchronously each
@@ -42,9 +36,9 @@ export function purgeLegacyUnscopedKeys() {
   try { if (window.localStorage.getItem(LEGACY_KEYS_PURGED)) return; } catch { /* storage 不可用：照常清理 */ }
   const legacyKeys = [
     STORAGE_KEY,
-    'hugagent_pending_scroll_message_ts',
+    PENDING_SCROLL_MESSAGE_TS_KEY,
     'hugagent_share_records_cache',
-    'hugagent_automation_sidebar_prefs_v1',
+    AUTOMATION_SIDEBAR_PREFS_KEY,
     // 账号级配置改由数据库供给，浏览器里不再留副本
     'hugagent_memory_enabled',
     'hugagent_memory_write_enabled',

@@ -13,6 +13,7 @@ from core.infra.time import utc_now
 from core.chat.sequencer import ChatSequencer
 from core.chat.service import ChatService
 from core.runs.journal import RunJournal
+from core.chat.constants import IN_FLIGHT_KEY
 
 
 def verify_finalization_serializes_refresh(sessions, user_id):
@@ -71,7 +72,7 @@ def verify_finalization_serializes_refresh(sessions, user_id):
                         content="stale streaming",
                         thinking=None,
                         tool_calls=None,
-                        extra_data={inflight.IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming")},
+                        extra_data={IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming")},
                     )
                 )
                 db.commit()

@@ -5,65 +5,24 @@ from __future__ import annotations
 import logging
 import re
 from typing import Any, Dict, List, Optional
-
-from features.workbench.protocol import UI_VERSION
+from features.workbench.constants import UI_ID_RE, UI_TOOL_RE, VIEW_KINDS
 
 logger = logging.getLogger(__name__)
 
-# Contract version understood by this host. A manifest declaring a *higher*
-# major version is ignored wholesale (the frontend falls back to generic
-# rendering) rather than half-rendered from fields we may misinterpret.
-SUPPORTED_UI_VERSION = UI_VERSION
-
-# ── View kinds the host's material library provides ──────────────────────────
-# Grouped exactly like src/frontend/src/plugin-ui/views/: A = document-shaped,
-# B = analytical, C = container / interactive. Keep this list in sync with the
-# frontend registry — an unknown kind is dropped at install time so a typo shows
-# up in the import report instead of as a blank card at runtime.
-VIEW_KINDS_DOCUMENT = ("badge", "kv", "list", "table", "markdown", "sections", "metrics")
-VIEW_KINDS_ANALYTIC = ("timeseries", "ranking", "comparison", "distribution", "score", "timeline")
-VIEW_KINDS_CONTAINER = ("tree-graph", "gallery", "status-list", "trace", "link-card", "tabs")
-VIEW_KINDS = VIEW_KINDS_DOCUMENT + VIEW_KINDS_ANALYTIC + VIEW_KINDS_CONTAINER
 
 # ``tabs`` nests child views; depth is capped so a manifest cannot build an
 # unbounded render tree.
 MAX_TABS_DEPTH = 2
 
-# L2 module mount points. Each reuses a container the product already has, so a
-# module never invents new navigation. Grow this tuple only together with an
-# actual host mount — an accepted-but-unrendered surface is a silent no-op.
-MODULE_SURFACES = ("canvas", "tool_view")
-
-# Bridge methods a module may call. ``grants`` in the manifest narrows this
-# further per module; anything outside the list is refused by the host bridge.
-# (Theme and locale are not grants: the bridge delivers them unconditionally.)
-BRIDGE_METHODS = (
-    "data.query",
-    "canvas.open",
-    "canvas.new_tab",
-    "chat.send",
-    "clipboard.write",
-    "file.save",
-    "host.info",
-    "resource.attach",
-    "resource.command",
-)
 
 ACTION_TRIGGERS = ("node", "item", "primary")
 
-_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-_TOOL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
-# In-process data provider reference: ``package.module:name``. Only functions a
-# host-shipped ``extensions.mcp_servers.*`` module deliberately publishes in its
-# ``DATA_PROVIDERS`` dict are callable — a manifest cannot name arbitrary code.
-_PROVIDER_RE = re.compile(r"^mcp_servers\.[A-Za-z0-9_.]{1,120}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
 # Pointer grammar accepted by the frontend evaluator (utils/pointer.ts). It is a
 # whitelist parser, not an expression engine: "$", "$.field", "$.a.b[]",
 # "$.items[].name", plus the "$root." / "$node." / "$item." action scopes.
 _POINTER_RE = re.compile(r"^\$(root|node|item)?(\.[^.\[\]]+(\[\])?)*$")
 
 MAX_CONTRIBUTIONS_PER_KIND = 200
-MAX_MODULE_GRANTS = 32
 
 
 class _Dropper:
@@ -183,7 +142,7 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
             continue
         action_id = _text(raw.get("id"), max_len=64)
         source = _text(raw.get("data_source"), max_len=64)
-        if not (_ID_RE.match(action_id) and _ID_RE.match(source)):
+        if not (UI_ID_RE.match(action_id) and UI_ID_RE.match(source)):
             continue
         trigger = _text(raw.get("trigger"), max_len=16) or "item"
         if trigger not in ACTION_TRIGGERS:
@@ -253,7 +212,7 @@ def _actions(value: Any) -> List[Dict[str, Any]]:
                 **(
                     {
                         "enabled_for_tools": _string_list(
-                            raw.get("enabled_for_tools"), pattern=_TOOL_RE
+                            raw.get("enabled_for_tools"), pattern=UI_TOOL_RE
                         )
                     }
                     if raw.get("enabled_for_tools")

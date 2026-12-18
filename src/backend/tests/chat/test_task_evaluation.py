@@ -14,6 +14,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from core.chat.constants import (
+    ADOPT,
+    EVALUATION_DEFAULT_ADOPT,
+    EVALUATION_PENDING,
+    EVALUATION_REASONS,
+    EVALUATION_SPOT_CHECK,
+    REJECT,
+    REVISE,
+)
 
 
 @pytest.fixture()
@@ -56,9 +65,9 @@ def test_working_days_skip_weekends():
 
 def test_unrated_answers_turn_into_default_adopt_or_spot_check_after_three_working_days():
     delivered = _local(2026, 11, 20)  # Friday
-    assert evaluation.unrated_state(delivered, complex_task=False, now=_local(2026, 11, 25)) == evaluation.PENDING
-    assert evaluation.unrated_state(delivered, complex_task=False, now=_local(2026, 11, 26)) == evaluation.DEFAULT_ADOPT
-    assert evaluation.unrated_state(delivered, complex_task=True, now=_local(2026, 11, 26)) == evaluation.SPOT_CHECK
+    assert evaluation.unrated_state(delivered, complex_task=False, now=_local(2026, 11, 25)) == EVALUATION_PENDING
+    assert evaluation.unrated_state(delivered, complex_task=False, now=_local(2026, 11, 26)) == EVALUATION_DEFAULT_ADOPT
+    assert evaluation.unrated_state(delivered, complex_task=True, now=_local(2026, 11, 26)) == EVALUATION_SPOT_CHECK
 
 
 @pytest.mark.parametrize("today", [_local(2026, 11, 23), _local(2026, 11, 26), _local(2026, 11, 28)])
@@ -66,20 +75,20 @@ def test_reminder_cutoff_matches_the_working_day_rule(today):
     cutoff = evaluation.reminder_cutoff(today)
     for hours_back in range(0, 24 * 10, 6):
         delivered = today - timedelta(hours=hours_back)
-        pending = evaluation.unrated_state(delivered, complex_task=False, now=today) == evaluation.PENDING
+        pending = evaluation.unrated_state(delivered, complex_task=False, now=today) == EVALUATION_PENDING
         assert pending == (delivered >= cutoff), delivered
 
 
 def test_legacy_ratings_map_onto_verdicts():
-    assert evaluation.normalize_verdict("like") == evaluation.ADOPT
-    assert evaluation.normalize_verdict("dislike") == evaluation.REJECT
-    assert evaluation.effective_verdict("dislike", "revise") == evaluation.REVISE
+    assert evaluation.normalize_verdict("like") == ADOPT
+    assert evaluation.normalize_verdict("dislike") == REJECT
+    assert evaluation.effective_verdict("dislike", "revise") == REVISE
     assert evaluation.normalize_verdict("meh") is None
     assert evaluation.clean_reasons(["efficiency", "x", "accuracy", "accuracy"]) == ["accuracy", "efficiency"]
 
 
 def test_reasons_are_the_six_main_problems_and_retired_ones_still_read():
-    assert list(evaluation.REASONS.values()) == [
+    assert list(EVALUATION_REASONS.values()) == [
         "模型回答不准确", "数据获取来源不准确", "数据统计计算错误", "数据口径出错", "模型误解用户意图", "模型回答效率低",
     ]
     # Retired options cannot be picked any more, but earlier records keep showing them.

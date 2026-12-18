@@ -13,14 +13,13 @@ import logging
 import tarfile
 import uuid
 from typing import List, Optional, Tuple
+from features.sites.constants import SITE_SOURCE_EXCLUDES
 
 logger = logging.getLogger(__name__)
 
 MAX_PACK_BYTES = (
     40 * 1024 * 1024
 )  # tar archive cap (a separate 30MB total quota applies after unpacking)
-SITE_SOURCE_EXCLUDES = (".git", "node_modules", "__pycache__", ".hugagent-source-manifest.json")
-BUILD_SOURCE_EXCLUDES = ("dist", ".vite", "*.log")
 
 
 def resolve_project_context(chat_id: str, user_id: str):
@@ -84,7 +83,8 @@ async def pack_and_fetch_dir(
     from core.sandbox import ProcessRequest, get_sandbox_provider
     from core.sandbox import SandboxError, SandboxConnectError
     import core.sandbox.workspace.archive as directory_archive
-    from features.sites.service import MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES
+    from features.sites.constants import MAX_SITE_FILE_BYTES
+    from features.sites.constants import MAX_SITE_TOTAL_BYTES
 
     provider = get_sandbox_provider()
     archive_name = f".__site_pack_{uuid.uuid4().hex}.tgz"
@@ -152,7 +152,8 @@ def safe_extract_tar(data: bytes) -> List[Tuple[str, bytes]]:
     (guarding against symlink escape). Absolute paths and ``..`` traversal are re-checked by
     the service layer's normalize_rel_path.
     """
-    from features.sites.service import MAX_SITE_FILE_BYTES, MAX_SITE_TOTAL_BYTES
+    from features.sites.constants import MAX_SITE_FILE_BYTES
+    from features.sites.constants import MAX_SITE_TOTAL_BYTES
 
     if len(data) > MAX_PACK_BYTES:
         raise ValueError("站点发布包过大")

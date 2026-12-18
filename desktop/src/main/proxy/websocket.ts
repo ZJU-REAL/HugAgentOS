@@ -9,7 +9,6 @@ import { isSameOrigin } from './origin.ts';
 import { routesToLocal, upstreamFor, type Upstream } from './transport.ts';
 import { FrameMeter, acceptKey, acceptUpgrade, rejectUpgrade } from '../util/ws.ts';
 
-export const RESOURCE_STREAM = /^\/api\/v1\/plugin-resources\/[^/]+\/stream$/;
 export const MAX_CLIENT_MESSAGE = 24 * 1024 * 1024;
 const MAX_UPSTREAM_MESSAGE = 64 * 1024 * 1024;
 

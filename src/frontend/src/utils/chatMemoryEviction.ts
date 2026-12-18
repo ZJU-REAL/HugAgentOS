@@ -1,10 +1,5 @@
 import type { ChatMessage } from '../types';
-
-/** 打开会话先渲染多少条历史；往上滚续拉也按这个粒度。
- *
- *  过去是把每一页都拉完再一次性渲染整段历史——跑过大文件的长对话，光这一步就能
- *  把浏览器压垮。这里只铺第一屏，剩下的交给滚动续拉。 */
-export const MESSAGE_PAGE_SIZE = 30;
+import { MESSAGE_PAGE_SIZE } from '../constants/chat';
 
 /** 内存里保留完整历史的会话数（含当前会话）。 */
 export const RETAINED_LOADED_CHATS = 6;

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
-import { GLYPHS, GLYPH_COLORS, glyphKey, isImage } from './capabilityGlyphs';
+import { GLYPHS, glyphKey, isImage } from './capabilityGlyphs';
+import { GLYPH_COLORS } from '../../constants/catalog';
 
 interface CapabilityIconProps { icon?: string | null; name?: string; size?: number; /** 没有配置图标、名称也认不出含义时用的图标 */ fallback?: keyof typeof GLYPHS }
 

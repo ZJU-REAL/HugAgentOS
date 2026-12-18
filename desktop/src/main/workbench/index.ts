@@ -3,12 +3,11 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import type { ShellHost } from '../contracts/index.ts';
-import { WORKBENCH_KEY_HEADER, sendJson } from '../proxy/context.ts';
+import { sendJson } from '../proxy/context.ts';
 import { ownOrigin } from '../proxy/origin.ts';
 import { proxyStrings } from '../strings/proxy.ts';
-import { MAX_BYTES, WorkbenchError, randomKey, readSnapshot, writeAtomically } from './files.ts';
-
-export { MAX_BYTES } from './files.ts';
+import { WorkbenchError, randomKey, readSnapshot, writeAtomically } from './files.ts';
+import { WORKBENCH_FILE_MAX_BYTES, WORKBENCH_KEY_HEADER } from '../constants.ts';
 
 const BODY_LIMIT = 12 * 1024 * 1024;
 const GRANT_TTL_MS = 600_000;
@@ -221,10 +220,10 @@ export function createWorkbenchPlatform(deps: WorkbenchDeps): WorkbenchPlatform 
       }
       case 'saveFile': {
         if (!validFileName(input.name)) throw new WorkbenchError('invalid_params');
-        if (input.content.length > Math.floor((MAX_BYTES + 2) / 3) * 4) throw new WorkbenchError('file_too_large');
+        if (input.content.length > Math.floor((WORKBENCH_FILE_MAX_BYTES + 2) / 3) * 4) throw new WorkbenchError('file_too_large');
         const bytes = decodeBase64(input.content);
         if (!bytes) throw new WorkbenchError('invalid_params');
-        if (bytes.length > MAX_BYTES) throw new WorkbenchError('file_too_large');
+        if (bytes.length > WORKBENCH_FILE_MAX_BYTES) throw new WorkbenchError('file_too_large');
         let destination: string | null;
         try {
           destination = await deps.shell.saveFileDialog({ title: proxyStrings.workbenchSaveFileTitle, defaultPath: input.name });

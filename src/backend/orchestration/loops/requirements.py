@@ -37,13 +37,6 @@ class GoalSpec:
     acceptance_criteria: List[str] = field(default_factory=list)
 
 
-# ── verdict constants (routing labels shared by reviewer and driver) ─────────
-DONE = "done"
-CONTINUE = "continue"
-OFF_TRACK = "off_track"
-NEED_HUMAN = "need_human"
-
-
 # ── Initializer: split the goal into the driver's exclusive requirement ledger (feature_list) ──
 async def decompose_requirements(
     *,

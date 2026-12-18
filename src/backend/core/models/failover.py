@@ -173,9 +173,8 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
     def _adopt(self, model: ChatModelBase) -> None:
         self._active_candidate.set(model)
 
-    # What downstream reads off a model is per-endpoint: the SSE layer branches
-    # on structured_reasoning, replay keys off wire_protocol, and AS2 derives
-    # its compaction threshold from context_size. Reading them off the active
+    # What downstream reads off a model is per-endpoint: replay keys off
+    # wire_protocol, and AS2 derives its compaction threshold from context_size. Reading them off the active
     # candidate keeps the facade honest about who actually answered, without
     # one run's fallback leaking into another's.
     #
@@ -206,7 +205,7 @@ class FailoverChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, ChatMode
 
     def __getattr__(self, name: str) -> Any:
         # Only consulted for attributes this facade does not define itself
-        # (formatter, provider_id, wire_protocol, structured_reasoning, ...).
+        # (formatter, provider_id, wire_protocol, ...).
         if name.startswith("_"):
             raise AttributeError(name)
         return getattr(self._active, name)

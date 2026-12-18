@@ -29,6 +29,7 @@ from core.db.engine import SessionLocal
 from core.db.threads import run_db
 from core.infra.ephemeral import get_ephemeral_state
 from core.infra.time import utc_now
+from core.config.constants import DEFAULT_CRON_TIMEZONE
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,7 @@ DEFAULT_DAY_LOCK_TTL_S = 3600
 async def acquire_day_lock(
     prefix: str,
     *,
-    timezone: str = "Asia/Shanghai",
+    timezone: str = DEFAULT_CRON_TIMEZONE,
     ttl_s: int = DEFAULT_DAY_LOCK_TTL_S,
     today: Optional[str] = None,
     log_tag: str = "worker",

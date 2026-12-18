@@ -1,7 +1,6 @@
 import { formatDateKey, formatHourMinute } from '../../../utils/date';
 import { t } from '../../../i18n';
-
-const DAY = 24 * 3600 * 1000;
+import { DAY } from '../../../constants/units';
 
 /** A time as a list shows it: the hour today, yesterday or tomorrow by name, else the date. */
 export function when(value?: string | number | null, withTime = false): string {

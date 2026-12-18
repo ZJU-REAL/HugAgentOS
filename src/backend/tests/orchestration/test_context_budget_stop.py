@@ -3,7 +3,7 @@ import asyncio
 
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import pytest
 from agentscope.message import UserMsg
 from core.db.models import ChatMessage, ChatRun
@@ -241,7 +241,7 @@ async def test_queued_completed_events_are_drained_before_stop(run_env, monkeypa
         assert stop["assistant_content"] == "queued answer"
         assert db.get(ChatMessage, run.message_id).content == "queued answer"
     assert any(event.get("type") == "error" for event in published)
-    assert any(event.get("type") == settings.TERMINAL_TYPE for event in published)
+    assert any(event.get("type") == run_constants.TERMINAL_TYPE for event in published)
     assert not any(event.get("type") == "meta" for event in published)
     assert model.calls == []
 

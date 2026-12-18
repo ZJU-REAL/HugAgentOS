@@ -8,12 +8,8 @@ import core.sandbox.sessions.registry as session_registry
 from core.config.settings import settings
 from core.sandbox.processes.dispatch import _on_service_loop
 from core.sandbox.protocol import SandboxAdminCapabilities, SandboxInfo
-from core.sandbox.providers.opensandbox.volumes import (
-    _METADATA_OWNER_KEY,
-    _METADATA_OWNER_VALUE,
-    _METADATA_POOL_KIND_KEY,
-    _METADATA_USER_ID_KEY,
-)
+from core.sandbox.constants import METADATA_OWNER_KEY, METADATA_OWNER_VALUE, METADATA_POOL_KIND_KEY
+from core.sandbox.sessions.metadata import USER_ID_METADATA_KEY
 
 
 class _OpenSandboxAdminMixin:
@@ -36,8 +32,8 @@ class _OpenSandboxAdminMixin:
         out: list[SandboxInfo] = []
         async for _mgr, info in self._iter_server_sandbox_infos():
             metadata = info.metadata or {}
-            owner = metadata.get(_METADATA_OWNER_KEY)
-            owned = owner == _METADATA_OWNER_VALUE
+            owner = metadata.get(METADATA_OWNER_KEY)
+            owned = owner == METADATA_OWNER_VALUE
             state = (getattr(getattr(info, "status", None), "state", "") or "").lower()
             if state != "running":
                 continue
@@ -48,8 +44,8 @@ class _OpenSandboxAdminMixin:
             out.append(SandboxInfo(
                 sandbox_id=sandbox_id,
                 session_id=bound,
-                user_id=metadata.get(_METADATA_USER_ID_KEY),
-                pool_kind=metadata.get(_METADATA_POOL_KIND_KEY),
+                user_id=metadata.get(USER_ID_METADATA_KEY),
+                pool_kind=metadata.get(METADATA_POOL_KIND_KEY),
                 state="pooled-idle" if tracker and not bound else state,
                 owner_tag=owner,
                 backend_managed=managed,

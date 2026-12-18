@@ -9,7 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core.auth import capabilities
-from core.auth.capabilities import BOOL_CAPABILITY_DEFAULTS, resolve_capabilities
+from core.auth.capabilities import resolve_capabilities
+from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
 from core.chat import mode_policy
 from core.chat.modes import ChatModeService
 from core.config.store import intent_router_options

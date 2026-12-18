@@ -7,6 +7,7 @@ from core.auth.backend import UserContext
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
 from core.db.threads import run_in_session
+from core.sandbox.constants import KIND_DESIGN_PICK
 
 router = APIRouter()
 
@@ -36,7 +37,7 @@ async def list_pending_confirms(
         pendings = await _mc.get_all_pending_shared(cid)
         if not pendings:
             continue
-        confirms = [p for p in pendings if p.get("kind") != _mc.KIND_DESIGN_PICK]
+        confirms = [p for p in pendings if p.get("kind") != KIND_DESIGN_PICK]
         rec = confirms[-1] if confirms else pendings[-1]
         items.append({"chat_id": cid, **rec})
     return success_response(data={"items": items})

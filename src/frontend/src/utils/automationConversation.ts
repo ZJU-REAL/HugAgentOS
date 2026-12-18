@@ -2,9 +2,6 @@ import type { InstalledPluginItem } from '../types';
 
 export const AUTOMATION_PLUGIN_SLUG = 'automation';
 
-export const AUTOMATION_CHAT_TEMPLATE =
-  '我要创建一个定时任务，每【时间间隔】执行【具体任务】';
-
 interface AutomationPluginReference {
   id: string;
   name: string;

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Optional
@@ -109,30 +108,6 @@ def _strip_fences(text: str) -> str:
     return text.strip()
 
 
-_THINK_BLOCK_RE = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.DOTALL | re.IGNORECASE)
-_THINK_CLOSE_RE = re.compile(r"</(think|thinking|reasoning)>", re.IGNORECASE)
-
-
-def _strip_reasoning(text: str) -> str:
-    """Drop inline chain-of-thought before looking for the answer.
-
-    A reasoning model narrates first and answers last. Its narration quotes the
-    prompt's own examples — including their JSON — so anything that reads "the
-    first object in the response" reads the model thinking out loud rather than
-    its conclusion.
-
-    Handles the **unpaired** closing tag as well: several reasoning endpoints
-    start narrating immediately and emit only `</think>` before the answer, with
-    no opening tag to pair it with. Matching pairs alone leaves the entire
-    narration in place, and its worked examples then win over the real answer.
-    """
-    cleaned = _THINK_BLOCK_RE.sub("", text)
-    matches = list(_THINK_CLOSE_RE.finditer(cleaned))
-    if matches:
-        cleaned = cleaned[matches[-1].end():]
-    return cleaned
-
-
 def _json_candidates(s: str) -> list:
     """Every balanced ``{...}`` span in the text, in order of appearance.
 
@@ -171,20 +146,21 @@ def _json_candidates(s: str) -> list:
 def parse_json(raw: str, *, require_key: Optional[str] = None) -> Optional[dict]:
     """Fault-tolerant parsing of the JSON returned by the LLM.
 
-    Tolerates a reasoning model: the answer is the **last** valid object in the
-    response, not the first, because everything before it may be the model
-    reciting the prompt's examples while it thinks.
+    Tolerates narration around the answer: the answer is the **last** valid
+    object in the response, not the first, because prose before it may recite
+    the prompt's examples. This matters most for the ``reasoning_content``
+    fallback in ``run_llm_with_prompt``, where the whole reasoning precedes it.
 
     ``require_key`` is the top-level key the caller expects (``facts`` /
-    ``procedures`` / …). Reasoning text is full of half-formed objects — a single
-    ``{"field": ..., "value": ...}`` the model was weighing up mid-thought — and
+    ``procedures`` / …). Narration is full of half-formed objects — a single
+    ``{"field": ..., "value": ...}`` the model was weighing up — and
     without this check the last of those parses cleanly and gets returned as the
     result. Requiring the key means an unfinished response yields nothing rather
     than a fragment the writer would happily persist.
     """
     if not raw:
         return None
-    s = _strip_fences(_strip_reasoning(raw))
+    s = _strip_fences(raw)
 
     def _acceptable(value: Any) -> bool:
         return isinstance(value, dict) and (require_key is None or require_key in value)

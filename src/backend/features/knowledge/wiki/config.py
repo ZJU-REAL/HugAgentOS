@@ -14,10 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
+from features.knowledge.constants import INDEX_MODE_RAG, INDEX_MODE_WIKI, VALID_INDEX_MODES
 
-INDEX_MODE_RAG = "rag"
-INDEX_MODE_WIKI = "wiki"
-VALID_INDEX_MODES = (INDEX_MODE_RAG, INDEX_MODE_WIKI)
 
 # 抽取粒度：直接决定候选条目数量，进而决定下游引文与写页的调用量
 GRANULARITY_FOCUSED = "focused"
@@ -28,9 +26,6 @@ VALID_GRANULARITIES = (GRANULARITY_FOCUSED, GRANULARITY_STANDARD, GRANULARITY_EX
 # 用户自定义要求的长度上限。这是「业务补充说明」不是完整提示词——放任它变长会挤占
 # 证据的上下文预算，也更容易和系统规则打架。
 MAX_CUSTOM_INSTRUCTIONS_LENGTH = 4000
-
-# 概念图谱单次返回的节点上限。这是前端渲染性能的闸，路由与实现层取同一个值。
-MAX_GRAPH_NODES = 300
 
 
 def normalize_index_modes(raw: Any) -> List[str]:

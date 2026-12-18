@@ -27,17 +27,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from core.infra.ephemeral import get_ephemeral_state
-
-# A creator renews its slot well inside this window; a crashed one frees it.
-CREATING_TTL_S = 60
-# Bound and orphan slots outlive the readiness marker by a wide margin, so a
-# ready ledger never has slots expiring underneath it (see ``READY_TTL_S``).
-BOUND_TTL_S = 900
-# Admission trusts the ledger only while a reconciliation finished this recently.
-READY_TTL_S = 300
-CREATE_GATE_TTL_S = 60
-
-ADMISSION_TOKEN_KEY = "hugagent-admission-token"
+from core.sandbox.constants import BOUND_TTL_S
 
 
 @dataclass(frozen=True)

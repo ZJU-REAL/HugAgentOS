@@ -12,11 +12,12 @@ from core.db.models import ChatMessage
 from core.db.repository.chat import ChatMessageRepository
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
-from personal_agent.memory import layout, seed, sources, store
+from personal_agent.memory import seed, sources, store
 from personal_agent.memory.dreaming import pipeline, runs
 from personal_agent.models import PersonalAgent
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import sessions  # noqa: F401
+from personal_agent.constants import MEMORY_TYPE_LABELS, WRITER_SYSTEM
 
 NOW = datetime(2026, 11, 9, 4, tzinfo=timezone.utc).timestamp()   # 12:00 in Asia/Shanghai, after the 03:00 slot
 DAY = "2026-11-09"
@@ -37,7 +38,7 @@ def index_text(pages):
     lines = ["# 记忆目录", "", "## Where to start", "- 先看这里，再读页面前 60 行", ""]
     groups = {}
     for name, summary in pages:
-        groups.setdefault(layout.TYPE_LABELS[name.split("-")[0]], []).append("- [[" + name + "]]：" + summary)
+        groups.setdefault(MEMORY_TYPE_LABELS[name.split("-")[0]], []).append("- [[" + name + "]]：" + summary)
     for label, rows in groups.items(): lines += ["## " + label, *rows, ""]
     return "\n".join(lines)
 
@@ -79,10 +80,10 @@ def receipt(sessions, sid):
         return dict(db.get(ChatMessage, sid.split("-", 1)[1]).extra_data["personal_file_memory"])
 
 
-def write(sessions, ident, rel, text, *, writer=layout.SYSTEM, source_id=None):
+def write(sessions, ident, rel, text, *, writer=WRITER_SYSTEM, source_id=None):
     with sessions() as db:
         row = db.get(PersonalAgent, ident)
-        store.write(db, row, rel, text, None, writer=writer, source_id=source_id, check=writer != layout.SYSTEM)
+        store.write(db, row, rel, text, None, writer=writer, source_id=source_id, check=writer != WRITER_SYSTEM)
         db.commit()
 
 

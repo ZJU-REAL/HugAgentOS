@@ -245,11 +245,6 @@ class OpenAICompatResponsesModel(
 
     wire_protocol = WIRE_PROTOCOL
 
-    # Responses 线上思考永远以独立的 reasoning 条目到达，不可能内嵌成
-    # ``<think>`` 正文，所以这是协议事实而非逐模型配置：SSE 层据此在流开始就下发
-    # structured_reasoning 标记，模型不思考的那几轮前端也不会把正文误当思考缓冲。
-    structured_reasoning = True
-
     def __init__(
         self,
         *,

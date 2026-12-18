@@ -19,13 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set
 
-from core.capabilities.identity_rules import BUILTIN_PROFILE, LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 from core.capabilities.reference import ResourceRef
 
-SOURCE_CLOUD = "cloud"
-SOURCE_LOCAL = "local"
-SOURCE_BUILTIN = "builtin"
-SOURCE_PLUGIN = "plugin"
 
 _PROFILE_RANK = {LOCAL_PROFILE: 0, BUILTIN_PROFILE: 2}
 

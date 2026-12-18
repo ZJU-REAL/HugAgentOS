@@ -5,9 +5,9 @@ import unittest
 
 from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.ir import ContextAssembler
-from core.llm.context.ir_constants import SESSION_CONTEXT_META_KEY
 from core.llm.context.rendering import next_request_sequence, render_session_input
 from core.sandbox.commands.context import completion_context
+from core.llm.constants import SESSION_CONTEXT_META_KEY
 
 
 class SessionInputIdentityTests(unittest.TestCase):

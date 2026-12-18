@@ -1,7 +1,7 @@
 """Select desktop or container path rules for the registered file tools."""
 
 from typing import Optional
-from core.sandbox.workspace.paths import WORKSPACE as WORKSPACE_ROOT
+from core.sandbox.workspace import paths
 
 
 def path_rules():
@@ -25,12 +25,12 @@ def workspace_directory(session_id: str | None, *, scope=None) -> str:
     import core.sandbox.workspace.desktop as desktop_paths
 
     if rules is desktop_paths:
-        return rules.workspace_directory(WORKSPACE_ROOT, session_id, scope=scope)
-    return rules.workspace_directory(WORKSPACE_ROOT, session_id)
+        return rules.workspace_directory(paths.WORKSPACE, session_id, scope=scope)
+    return rules.workspace_directory(paths.WORKSPACE, session_id)
 
 
 def validate_workspace_path(path: str) -> Optional[str]:
-    return path_rules().validate_path(path, WORKSPACE_ROOT)
+    return path_rules().validate_path(path, paths.WORKSPACE)
 
 
 def to_physical_path(
@@ -40,13 +40,13 @@ def to_physical_path(
     import core.sandbox.workspace.desktop as desktop_paths
 
     if rules is desktop_paths:
-        return rules.resolve_path(path, WORKSPACE_ROOT, session_id, user_id, scope=scope)
+        return rules.resolve_path(path, paths.WORKSPACE, session_id, user_id, scope=scope)
     from core.files.edition import resolve_project_path
 
-    resolved = resolve_project_path(path, user_id, WORKSPACE_ROOT, scope)
+    resolved = resolve_project_path(path, user_id, paths.WORKSPACE, scope)
     if resolved is not None:
         return resolved
-    return rules.resolve_path(path, WORKSPACE_ROOT, session_id, user_id)
+    return rules.resolve_path(path, paths.WORKSPACE, session_id, user_id)
 
 
 def validate_project_scope_path(path: str, project_folder_name: Optional[str]) -> Optional[str]:
@@ -54,14 +54,14 @@ def validate_project_scope_path(path: str, project_folder_name: Optional[str]) -
 
 
 def is_myspace_physical(physical_path: str, user_id: Optional[str]) -> bool:
-    return path_rules().is_myspace_physical(physical_path, user_id, WORKSPACE_ROOT)
+    return path_rules().is_myspace_physical(physical_path, user_id, paths.WORKSPACE)
 
 
 def parent_dir(path: str) -> str:
     """Return the parent directory portion of ``path`` (no trailing slash)."""
     if "/" not in path:
-        return WORKSPACE_ROOT
-    return path.rsplit("/", 1)[0] or WORKSPACE_ROOT
+        return paths.WORKSPACE
+    return path.rsplit("/", 1)[0] or paths.WORKSPACE
 
 
 def basename(path: str) -> str:

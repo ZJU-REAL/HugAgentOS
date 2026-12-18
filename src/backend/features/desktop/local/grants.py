@@ -22,7 +22,7 @@ from typing import Any, Dict, List
 
 # 分类词表只有一处真源（分类器自己），这里跟着它走：新增一类危险操作不必再同步改一遍
 # 校验、设置面板和「完全放开」那三处。
-from core.sandbox.permissions.models import DANGER_CATEGORIES as _DANGER_CATEGORIES
+from core.sandbox.constants import DANGER_CATEGORIES
 
 _LOCK = threading.Lock()
 _VALID_MODES = ("read", "readwrite")
@@ -133,7 +133,7 @@ def get_policy() -> Dict[str, str]:
 def set_policy(policy: Dict[str, str]) -> Dict[str, str]:
     clean: Dict[str, str] = {}
     for key, value in (policy or {}).items():
-        if key == "out_of_scope" or key in _DANGER_CATEGORIES:
+        if key == "out_of_scope" or key in DANGER_CATEGORIES:
             if value not in _VALID_DISPOSITIONS:
                 raise ValueError(f"{key} 的取值必须是 {_VALID_DISPOSITIONS}")
             clean[key] = value
@@ -172,11 +172,11 @@ def policy_for_gate(approval_mode: str) -> Any:
         return Policy(
             out_of_scope="allow",
             workspace_write="allow",
-            danger={category: "allow" for category in _DANGER_CATEGORIES},
+            danger={category: "allow" for category in DANGER_CATEGORIES},
         )
     stored = get_policy()
     out_of_scope = stored.get("out_of_scope", "confirm")
-    danger = {k: v for k, v in stored.items() if k in _DANGER_CATEGORIES}
+    danger = {k: v for k, v in stored.items() if k in DANGER_CATEGORIES}
     return Policy(out_of_scope=out_of_scope, workspace_write="allow", danger=danger)
 
 

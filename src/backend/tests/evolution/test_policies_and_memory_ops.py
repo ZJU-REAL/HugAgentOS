@@ -7,10 +7,17 @@ allow-list must refuse anything resembling code execution, the budget must be
 bounded — against the asset that actually governs behaviour.
 """
 from core.evolution.profiles import agent_profile as agent_profile_module
-from core.evolution.profiles import agent_profile_constants as agent_profile_state_module
+from core.evolution.profiles.agent_profile import UNBOUNDED_REACT_TURNS
+from core.evolution.constants import (
+    ACTION_CHANGE_STRATEGY,
+    ACTION_RETRY,
+    ACTION_STOP,
+    SIGNAL_NO_PROGRESS,
+)
 from core.evolution.profiles import profile_selection as profile_selection_module
 
 from core.evolution.generators import memory_ops as MO
+from core.memory.constants import OP_REWEIGHT
 from core.evolution.profiles import policies as PL
 
 
@@ -24,23 +31,23 @@ def test_builtin_profile_reproduces_todays_constants():
     assert policy.strategy_change_after == 2
     # The main ReAct agent has no turn cap; the built-in profile must not
     # reintroduce one behind the runtime's back.
-    assert agent_profile_module.builtin_profile().max_react_turns == agent_profile_state_module.UNBOUNDED_REACT_TURNS
+    assert agent_profile_module.builtin_profile().max_react_turns == UNBOUNDED_REACT_TURNS
     # A profile published without an explicit turn budget stays unbounded too —
     # a missing key must not become an invented ceiling.
     unspecified = agent_profile_module.AgentProfile.from_dict({"profile_id": "p"})
-    assert unspecified.max_react_turns == agent_profile_state_module.UNBOUNDED_REACT_TURNS
+    assert unspecified.max_react_turns == UNBOUNDED_REACT_TURNS
 
 
 def test_longer_stall_escalates_rather_than_repeating_the_mild_response():
     profile = agent_profile_module.builtin_profile()
     profile.intervention_rules.append(
-        agent_profile_module.InterventionRule(agent_profile_state_module.SIGNAL_NO_PROGRESS, 6, agent_profile_state_module.ACTION_STOP)
+        agent_profile_module.InterventionRule(SIGNAL_NO_PROGRESS, 6, ACTION_STOP)
     )
     policy = PL.policy_from_profile(profile)
-    assert policy.action_for({PL.SIGNAL_NO_PROGRESS: 2}) == PL.ACTION_CHANGE_STRATEGY
+    assert policy.action_for({SIGNAL_NO_PROGRESS: 2}) == ACTION_CHANGE_STRATEGY
     # Six stalled iterations must not keep re-issuing the response that already
     # failed to help.
-    assert policy.action_for({PL.SIGNAL_NO_PROGRESS: 6}) == PL.ACTION_STOP
+    assert policy.action_for({SIGNAL_NO_PROGRESS: 6}) == ACTION_STOP
 
 
 def test_no_signal_yields_no_intervention():
@@ -68,7 +75,7 @@ def test_profile_rejects_an_unbounded_budget_multiplier():
 def test_profile_rejects_non_positive_thresholds():
     profile = agent_profile_module.builtin_profile()
     profile.intervention_rules = [
-        agent_profile_module.InterventionRule("no_progress", 0, agent_profile_state_module.ACTION_RETRY)
+        agent_profile_module.InterventionRule("no_progress", 0, ACTION_RETRY)
     ]
     ok, _ = agent_profile_module.validate_profile(profile)
     assert ok is False
@@ -162,27 +169,27 @@ def test_a_profile_for_another_task_type_is_not_used():
 
 
 def test_reweight_may_apply_automatically():
-    op = MO.MemoryOp(operation=MO.OP_REWEIGHT, reason="conflict")
+    op = MO.MemoryOp(operation=OP_REWEIGHT, reason="conflict")
     assert op.requires_human is False
 
 
 def test_deletion_always_requires_a_human():
-    assert MO.MemoryOp(operation=MO.OP_DELETE).requires_human is True
+    assert MO.MemoryOp(operation="delete").requires_human is True
 
 
 def test_sensitive_or_cross_user_changes_require_a_human_even_when_reweighting():
     # The asymmetry is deliberate: a wrong reweight is recoverable, a
     # cross-user leak is not.
-    assert MO.MemoryOp(operation=MO.OP_REWEIGHT, sensitive=True).requires_human is True
-    assert MO.MemoryOp(operation=MO.OP_REWEIGHT, cross_user=True).requires_human is True
+    assert MO.MemoryOp(operation=OP_REWEIGHT, sensitive=True).requires_human is True
+    assert MO.MemoryOp(operation=OP_REWEIGHT, cross_user=True).requires_human is True
 
 
 def test_operations_partition_by_approval_requirement():
     auto, manual = MO.partition_by_approval(
         [
-            MO.MemoryOp(operation=MO.OP_REWEIGHT),
-            MO.MemoryOp(operation=MO.OP_DELETE),
-            MO.MemoryOp(operation=MO.OP_REWEIGHT, sensitive=True),
+            MO.MemoryOp(operation=OP_REWEIGHT),
+            MO.MemoryOp(operation="delete"),
+            MO.MemoryOp(operation=OP_REWEIGHT, sensitive=True),
         ]
     )
     assert len(auto) == 1 and len(manual) == 2

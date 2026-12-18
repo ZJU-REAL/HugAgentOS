@@ -14,7 +14,8 @@ import time
 
 import fakeredis.aioredis
 import pytest
-from core.runs.events.store import START, LocalRunEventStream, RedisRunEventStream
+from core.runs.constants import EVENT_CURSOR_START
+from core.runs.events.store import LocalRunEventStream, RedisRunEventStream
 from tests.clock_support import FAKEREDIS_CLOCK_MODULE, FakeClock
 
 
@@ -51,7 +52,7 @@ async def test_read_after_a_cursor_excludes_what_was_seen(stream):
 @pytest.mark.asyncio
 async def test_read_honours_a_limit(stream):
     await _seed(stream, "run", 5)
-    assert len(await stream.read("run", after=START, limit=2)) == 2
+    assert len(await stream.read("run", after=EVENT_CURSOR_START, limit=2)) == 2
 
 
 @pytest.mark.asyncio

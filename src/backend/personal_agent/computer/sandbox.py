@@ -16,24 +16,17 @@ from core.sandbox.errors import SandboxError
 from personal_agent.models import PersonalAgent
 from core.db.threads import off_loop, run_db
 from core.db.threads import run_in_session
+from core.config.personal_agent_settings import personal_agent_settings
+from personal_agent.constants import DESKTOP_HOME, FILE_MAX_BYTES, SANDBOX_PYTHON
 
-# Layout of the permanent computer image (docker/personal-agent/Dockerfile.personal-agent and its entrypoint).
-SANDBOX_PYTHON = "/opt/python/current/bin/python3"
-DEFAULT_IMAGE = "hugagent-personal-agent:v5"
-DESKTOP_HOME = "/home/pa-desktop"
-DESKTOP_PRIVATE = "/run/pa-desktop"
-# Desktop input runs as the desktop user; task Bash runs as UID 1000 and cannot read its files.
-DESKTOP_RUN = {"uid": 1001, "gid": 1001, "working_directory": DESKTOP_HOME,
-               "envs": {"EXECD_ACCESS_TOKEN": "", "DISPLAY": ":99", "XAUTHORITY": DESKTOP_PRIVATE + "/.Xauthority", "HOME": DESKTOP_HOME}}
-STREAM_PORT = 6090
 # A computer confirmed alive this recently is used without asking the controller again: every
 # action used to cost two get_info round trips. A command that fails drops the confirmation.
 ALIVE_SECONDS = 30
 
 def controller():
     """The authenticated Personal Agent sandbox controller: (domain, api_key)."""
-    domain = os.getenv("PERSONAL_AGENT_OPENSANDBOX_DOMAIN", "").strip()
-    key = os.getenv("PERSONAL_AGENT_OPENSANDBOX_API_KEY", "").strip()
+    settings = personal_agent_settings()
+    domain, key = settings.opensandbox_domain, settings.opensandbox_api_key
     if not domain or not key:
         raise SandboxError("Configure an authenticated Personal Agent sandbox controller on a separate compute network")
     return domain, key
@@ -79,11 +72,9 @@ class PersonalSandboxProvider(OpenSandboxProvider):
 
     def _sandbox_admission(self):
         """Computers live on their own controller, so they have their own capacity ledger."""
-        from core.config.environment import _int
         from core.sandbox.providers.opensandbox.admission import admission_for
         domain, _ = controller()
-        limit = max(1, _int(os.getenv("PERSONAL_AGENT_SANDBOX_MAX_TOTAL", "20"), 20))
-        return admission_for(domain, limit=limit, config_factory=self._make_config)
+        return admission_for(domain, limit=personal_agent_settings().sandbox_max_total, config_factory=self._make_config)
 
     def _make_config(self):
         from opensandbox.config import ConnectionConfig
@@ -202,7 +193,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
         attachments. An instance created when it still did is replaced, since its mounts
         no longer follow permission changes; the workspace lives on the volume.
         """
-        from core.files.spaces.mounts import MOUNT_REVISION_TAG
+        from core.files.constants import MOUNT_REVISION_TAG
         info = await sandbox.get_info()
         if MOUNT_REVISION_TAG in (info.metadata or {}):
             await sandbox.kill()
@@ -268,10 +259,11 @@ class PersonalSandboxProvider(OpenSandboxProvider):
                         await run_in_session(_mark_ready)
                         return sandbox
             finally: await manager.close()
-            root = os.getenv("PERSONAL_AGENT_VOLUME_ROOT", "").strip()
+            settings = personal_agent_settings()
+            root = settings.volume_root
             if not root or not Path(root).is_absolute():
                 raise SandboxError("PERSONAL_AGENT_VOLUME_ROOT must be an accessible absolute host path")
-            local_root = os.getenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", root)
+            local_root = root if settings.local_volume_root is None else settings.local_volume_root
             if not Path(local_root).is_absolute(): raise SandboxError("Personal computer local volume path must be absolute")
             work = Path(local_root) / ident / "workspace"
             work.mkdir(parents=True, exist_ok=True)
@@ -288,7 +280,7 @@ class PersonalSandboxProvider(OpenSandboxProvider):
             desktop_volume = Volume(name="personal-desktop", host=Host(path=str(Path(root) / ident / "desktop")), mount_path=DESKTOP_HOME, read_only=False)
             computer_config, access_token = self._computer_config(ident)
             sandbox = await self._sandbox_admission().create(
-                lambda metadata: Sandbox.create(os.getenv("PERSONAL_AGENT_IMAGE", DEFAULT_IMAGE), connection_config=computer_config, env={"EXECD_ACCESS_TOKEN": access_token},
+                lambda metadata: Sandbox.create(settings.image, connection_config=computer_config, env={"EXECD_ACCESS_TOKEN": access_token},
                     timeout=None, skip_health_check=False, volumes=[volume, desktop_volume],
                     metadata=metadata, entrypoint=["/bin/bash", "/opt/personal-agent/start.sh"]),
                 metadata={"hugagent-owner": "personal-agent", "hugagent-user-id": user_id, "personal-agent-id": ident, "generation": str(generation)})
@@ -318,7 +310,8 @@ class PersonalSandboxProvider(OpenSandboxProvider):
         sess = await self._get_or_create_session(session_id, user_id)
         # Every directory and the final file use O_NOFOLLOW. Files run as UID 1000,
         # so a task cannot read the desktop profile even during a path race.
-        code = """import os,sys,base64,json,stat
+        # The file size limit is passed in as the first line of the script.
+        code = "limit=" + str(FILE_MAX_BYTES) + "\n" + """import os,sys,base64,json,stat
 parts=sys.argv[1].split('/')[2:]
 fd=os.open('/workspace',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
 try:
@@ -335,11 +328,11 @@ try:
   raise ValueError('Only regular workspace files are supported')
  with os.fdopen(out,'wb' if len(sys.argv)>2 else 'rb') as f:
   if len(sys.argv)>2:
-   with open(sys.argv[2],'rb') as src: f.write(src.read(20971521))
+   with open(sys.argv[2],'rb') as src: f.write(src.read(limit+1))
    print('{}')
   else:
-   data=f.read(20971521)
-   if len(data)>20971520: raise ValueError('File exceeds 20 MiB')
+   data=f.read(limit+1)
+   if len(data)>limit: raise ValueError('File exceeds 20 MiB')
    print(json.dumps({'data':base64.b64encode(data).decode()}))
 finally: os.close(fd)
 """
@@ -356,7 +349,7 @@ finally: os.close(fd)
 
     async def put_file(self, session_id, path, content, user_id=None):
         content = content.encode() if isinstance(content, str) else content
-        if len(content) > 20 * 1024 * 1024: raise SandboxError("File exceeds 20 MiB")
+        if len(content) > FILE_MAX_BYTES: raise SandboxError("File exceeds 20 MiB")
         sess = await self._get_or_create_session(session_id, user_id)
         temporary = "/tmp/pa-transfer-" + uuid.uuid4().hex
         from opensandbox.models.execd import RunCommandOpts

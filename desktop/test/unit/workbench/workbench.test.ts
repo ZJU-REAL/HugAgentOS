@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  MAX_BYTES,
   createWorkbenchPlatform,
   decodeBase64,
   parseInput,
@@ -14,6 +13,7 @@ import {
   type WorkbenchInput,
 } from '../../../src/main/workbench/index.ts';
 import { readSnapshot } from '../../../src/main/workbench/files.ts';
+import { WORKBENCH_FILE_MAX_BYTES } from '../../../src/main/constants.ts';
 import { FakeSession, FakeShell, request, startHarness } from '../proxy/helpers.ts';
 
 test('null origin and other listeners cannot use native', () => {
@@ -138,7 +138,7 @@ test('an account change drops every grant at once', async () => {
 });
 
 test('grant limits: 64 handles, 32 MiB in total', async () => {
-  const p = platform(new FakeSession(), new FakeShell(), { readFile: async () => Buffer.alloc(MAX_BYTES) });
+  const p = platform(new FakeSession(), new FakeShell(), { readFile: async () => Buffer.alloc(WORKBENCH_FILE_MAX_BYTES) });
   p.shell.openResult = ['/x/big.bin'];
   for (let i = 0; i < 4; i++) await p.run({ op: 'pickFile' });
   assert.equal(await p.code({ op: 'pickFile' }), 'resource_limit');
@@ -168,13 +168,13 @@ test('snapshots refuse symbolic links', async (t) => {
 test('snapshots refuse directories and files over 8 MiB', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'wb-'));
   writeFileSync(path.join(dir, 'real'), 'x');
-  writeFileSync(path.join(dir, 'big'), Buffer.alloc(MAX_BYTES + 1));
+  writeFileSync(path.join(dir, 'big'), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES + 1));
   assert.deepEqual(await readSnapshot(path.join(dir, 'real')), Buffer.from('x'));
   // Reads are sized from the stat: an empty file and one at the limit come back whole.
   writeFileSync(path.join(dir, 'empty'), '');
-  writeFileSync(path.join(dir, 'limit'), Buffer.alloc(MAX_BYTES, 7));
+  writeFileSync(path.join(dir, 'limit'), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES, 7));
   assert.equal((await readSnapshot(path.join(dir, 'empty'))).length, 0);
-  assert.deepEqual(await readSnapshot(path.join(dir, 'limit')), Buffer.alloc(MAX_BYTES, 7));
+  assert.deepEqual(await readSnapshot(path.join(dir, 'limit')), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES, 7));
   await assert.rejects(readSnapshot(dir), { code: 'permission_denied' });
   await assert.rejects(readSnapshot(path.join(dir, 'big')), { code: 'file_too_large' });
   await assert.rejects(readSnapshot(path.join(dir, 'missing')), { code: 'permission_denied' });
@@ -206,7 +206,7 @@ test('saveFile validates the name and content, then writes atomically', async ()
   const p = platform();
   assert.equal(await p.code({ op: 'saveFile', name: 'a/b', content: '' }), 'invalid_params');
   assert.equal(await p.code({ op: 'saveFile', name: 'a.txt', content: 'not base64!' }), 'invalid_params');
-  assert.equal(await p.code({ op: 'saveFile', name: 'a.txt', content: 'A'.repeat(Math.floor((MAX_BYTES + 2) / 3) * 4 + 4) }), 'file_too_large');
+  assert.equal(await p.code({ op: 'saveFile', name: 'a.txt', content: 'A'.repeat(Math.floor((WORKBENCH_FILE_MAX_BYTES + 2) / 3) * 4 + 4) }), 'file_too_large');
   p.shell.saveResult = null;
   assert.equal(await p.run({ op: 'saveFile', name: 'a.txt', content: 'aGk=' }), null);
   p.shell.saveResult = path.join(dir, 'a.txt');

@@ -1,6 +1,7 @@
 import { message } from 'antd';
 import { t } from '../../i18n';
 import { cancelMcpMarketOAuth, getMcpMarketOAuthStatus } from '../../api';
+import { OAUTH_CANCELLED } from '../../constants/catalog';
 
 /** One in-flight browser consent; `cancelled` is flipped by the dialog's cancel button. */
 export interface McpOAuthAttempt {
@@ -8,8 +9,6 @@ export interface McpOAuthAttempt {
   popup: Window | null;
   cancelled: boolean;
 }
-
-export const OAUTH_CANCELLED = '__mcp_oauth_cancelled__';
 
 /**
  * Drive a started MCP OAuth flow through the popup the caller opened synchronously

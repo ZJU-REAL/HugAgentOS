@@ -10,7 +10,8 @@ from typing import Any, Dict
 
 import core.runs.events.store as store
 import core.runs.ownership as ownership
-import core.runs.settings as settings
+from core.llm.constants import HUMAN_INTERACTION_STREAM_TTL_SECONDS
+from core.runs import constants as run_constants
 import core.runs.journal as run_journal
 from core.infra.logging import get_logger
 from core.runs.events.store import RunEventStream
@@ -91,7 +92,7 @@ class EventOffsets:
             # A reservation is an owned write: it fences on its own, and more
             # strongly than a read does.
             self._next = await asyncio.to_thread(self._reserve)
-            self._remaining = settings._OFFSET_RESERVATION
+            self._remaining = run_constants.OFFSET_RESERVATION
             self._proven_at = time.monotonic()
         else:
             await self._prove_ownership()
@@ -108,7 +109,7 @@ class EventOffsets:
             # disagree, so there is nothing to go and ask.
             raise run_journal.RunLeaseLost(self._run_id)
         now = time.monotonic()
-        if now - self._proven_at < settings._CANCEL_VISIBILITY_SEC:
+        if now - self._proven_at < run_constants.CANCEL_VISIBILITY_SEC:
             return
         await asyncio.to_thread(self._journal.require_lease, self._run_id, self._owner)
         self._proven_at = now
@@ -120,7 +121,7 @@ class EventOffsets:
 
     def _reserve(self) -> int:
         return self._journal.allocate_event_offset(
-            self._run_id, owner=self._owner, count=settings._OFFSET_RESERVATION
+            self._run_id, owner=self._owner, count=run_constants.OFFSET_RESERVATION
         )
 
 
@@ -147,7 +148,7 @@ async def _write_terminal_to_stream(
         "chat_id": chat_id,
     }
     term_event: _typing.Dict[str, _typing.Any] = {
-        "type": settings.TERMINAL_TYPE,
+        "type": run_constants.TERMINAL_TYPE,
         "chat_id": chat_id,
     }
     if cancelled:
@@ -184,7 +185,7 @@ async def xadd_event(run_id: str, offset: int, event: Dict[str, Any]) -> None:
 
 async def expire_stream(run_id: str) -> None:
     try:
-        await _events().expire(run_id, settings._STREAM_TTL_SECONDS)
+        await _events().expire(run_id, HUMAN_INTERACTION_STREAM_TTL_SECONDS)
     except Exception as exc:
         logger.warning("chat_run_expire_failed", run_id=run_id, error=str(exc))
 

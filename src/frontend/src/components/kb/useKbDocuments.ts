@@ -4,8 +4,7 @@ import { usePolling } from '../../hooks/usePolling';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import type { KBDocument } from '../../types';
 import { isProcessingStatus, mapDocument, summarizePageStatuses } from './kbModel';
-
-export const KB_PAGE_SIZE = 20;
+import { KB_PAGE_SIZE } from '../../constants/knowledge';
 
 interface Listing { kbId: string; items: KBDocument[]; total: number; counts: KBDocumentStatusCounts }
 

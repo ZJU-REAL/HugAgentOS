@@ -15,6 +15,7 @@ import { canInitializeProject } from '../../utils/projectCommands';
 import type { ComposerOptions } from './composerTypes';
 import { t } from '../../i18n';
 import { isImeKey } from '../../utils/ime';
+import { DESKTOP_LOCAL_FOLDER_EVENT } from '../../constants/events';
 
 export function useComposerState({
   abort, chatId, compact = false,
@@ -148,8 +149,8 @@ export function useComposerState({
           message.error(t('新建本地项目失败：{msg}', { msg: err?.message || String(err) }));
         });
     };
-    window.addEventListener('hugagent:local-folder', onFolder as EventListener);
-    return () => window.removeEventListener('hugagent:local-folder', onFolder as EventListener);
+    window.addEventListener(DESKTOP_LOCAL_FOLDER_EVENT, onFolder as EventListener);
+    return () => window.removeEventListener(DESKTOP_LOCAL_FOLDER_EVENT, onFolder as EventListener);
   }, [compact, isDesktopShell, localCapable]);
 
   const commandProjectId = chatSummary?.projectId;

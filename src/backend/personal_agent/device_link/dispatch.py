@@ -14,23 +14,22 @@ from pathlib import Path
 from core.infra.logging import get_logger
 from core.infra.proc import no_window_kwargs
 
-from personal_agent.device_link import ACTIONS, SESSIONS, UI_ELEMENTS
 from personal_agent.device_link import ui_host
-from personal_agent.device_link.driver import COMMAND_SECONDS
+from personal_agent.constants import (
+    CAPABILITY_SESSIONS, CAPABILITY_UI_ELEMENTS, DEVICE_ACTIONS, DEVICE_COMMAND_SECONDS, LOCAL_FAILURE,
+)
 
 logger = get_logger(__name__)
 
 DRIVER = Path(__file__).with_name("driver.py")
 DRIVER_TIMEOUT = 20
 # Total time one command may take on this computer: the cloud's own limit for read and steps
-# (driver.COMMAND_SECONDS), a little over the driver's own limit for a single old action.
+# (DEVICE_COMMAND_SECONDS), a little over the driver's own limit for a single old action.
 COMMAND_TIMEOUT = DRIVER_TIMEOUT + 5
-# An action that may have reached the screen before it failed: never retried here.
-FAILED = {"outcome_unknown": True, "error": "local_failure; check the result before retry"}
 
 
 def time_limit(action: dict) -> float:
-    return COMMAND_SECONDS.get(action.get("type"), COMMAND_TIMEOUT)
+    return DEVICE_COMMAND_SECONDS.get(action.get("type"), COMMAND_TIMEOUT)
 
 
 async def run_driver(action, timeout: float = DRIVER_TIMEOUT) -> dict:
@@ -58,7 +57,7 @@ async def run_driver(action, timeout: float = DRIVER_TIMEOUT) -> dict:
 async def execute(action: dict) -> dict:
     """Run one screen command to its receipt."""
     kind, host = action.get("type"), ui_host.host
-    if kind in COMMAND_SECONDS and await host.available():
+    if kind in DEVICE_COMMAND_SECONDS and await host.available():
         try:
             return await getattr(host, kind)(action)
         except Exception:
@@ -66,7 +65,7 @@ async def execute(action: dict) -> dict:
             if kind == "read":
                 return {"error": "read_failed; read again"}
             # Some steps may have reached the screen before the failure.
-            return dict(FAILED)
+            return dict(LOCAL_FAILURE)
     # The child process gets a little less than the lane's limit, so its own timeout, not
     # the lane's, ends a stuck driver: 10 s for a read, 70 s for a batch, 20 s otherwise.
     result = await run_driver(action, time_limit(action) - 5)
@@ -79,4 +78,4 @@ async def execute(action: dict) -> dict:
 async def capabilities() -> list:
     """Contract A.5: what this computer reports with each heartbeat."""
     elements = await ui_host.host.available()
-    return sorted(ACTIONS | {SESSIONS} | ({UI_ELEMENTS} if elements else set()))
+    return sorted(DEVICE_ACTIONS | {CAPABILITY_SESSIONS} | ({CAPABILITY_UI_ELEMENTS} if elements else set()))

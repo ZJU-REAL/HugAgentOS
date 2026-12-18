@@ -17,7 +17,8 @@ from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _S
 # runtime import to avoid a cross-module circular dependency at startup
 # (models.py also imports core.db.engine).
 from core.sandbox.providers.opensandbox.runtime import _join_logs, logger, write_file
-from core.sandbox.workspace.identity import SANDBOX_RUN_GID, SANDBOX_RUN_UID, safe_user_id
+from core.sandbox.workspace.identity import safe_user_id
+from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
 from core.sandbox.workspace.paths import WORKSPACE
 
 
@@ -71,9 +72,13 @@ class _OpenSandboxExecMixin:
 
     async def _sync_inputs(self, sess: _Session, req: ProcessRequest) -> None:
         await self._persistent_setup(sess, req)
-        if os.getenv("DEPLOY_PROFILE") == "kubernetes" and not str(req.user_id or "").startswith("api_ak_"):
-            from core.sandbox.providers.opensandbox.skills import stage_skill_view
-            await stage_skill_view(sess.sandbox, req)
+        if req.user_id and not str(req.user_id).startswith("api_ak_"):
+            from core.files.spaces.mounts import skill_mounts_enabled
+            from core.sandbox.providers.opensandbox.skills import link_skill_view, stage_skill_view
+            if skill_mounts_enabled():
+                await link_skill_view(sess.sandbox, req)
+            elif os.getenv("DEPLOY_PROFILE") == "kubernetes":
+                await stage_skill_view(sess.sandbox, req)
         from core.files.spaces.transport import get_space_transport
         await get_space_transport().before_use(sess.sandbox, req.user_id)
         await self._sync_inputs_to_sandbox(

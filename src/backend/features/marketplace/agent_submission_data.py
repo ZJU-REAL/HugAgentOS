@@ -8,16 +8,16 @@ from features.marketplace.models import AgentMarketSubmission
 from core.db.models import UserAgent
 from core.infra.exceptions import ResourceNotFoundError
 from core.infra.time import utc_now
-from features.marketplace.agent_categories import DEFAULT_AGENT_CATEGORY
+from features.marketplace import constants
+from features.marketplace.constants import DEFAULT_AGENT_CATEGORY
 from sqlalchemy.orm import Session
 from features.marketplace import agent_metadata
-from features.marketplace import agents_state
 
 def existing_slugs(db: Session) -> set:
     """Marketplace slugs currently taken: preset directory + all submissions (including rejected; slugs are table-wide unique)."""
     slugs = set()
-    if agents_state.AGENT_MARKET_DIR.is_dir():
-        slugs.update(c.name for c in agents_state.AGENT_MARKET_DIR.iterdir() if c.is_dir())
+    if constants.AGENT_MARKET_DIR.is_dir():
+        slugs.update(c.name for c in constants.AGENT_MARKET_DIR.iterdir() if c.is_dir())
     slugs.update(r[0] for r in db.query(AgentMarketSubmission.slug).all())
     return slugs
 

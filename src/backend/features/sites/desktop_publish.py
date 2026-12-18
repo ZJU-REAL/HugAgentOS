@@ -8,8 +8,7 @@ import tarfile
 
 from features.sites.edition import SitePublishScopeFields, site_scope_ref
 from pydantic import Field
-
-MAX_ARCHIVE_BYTES = 40 * 1024 * 1024
+from features.sites.constants import MAX_ARCHIVE_BYTES
 
 
 class SiteUploadOptions(SitePublishScopeFields):

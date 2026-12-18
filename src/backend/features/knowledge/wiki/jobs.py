@@ -17,17 +17,13 @@ from features.knowledge.wiki.store import _new_id
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from features.knowledge.constants import JOB_FINALIZE, JOB_INGEST, JOB_RETRACT
 
 logger = logging.getLogger(__name__)
 
-JOB_INGEST = "ingest"
-JOB_RETRACT = "retract"
-JOB_FINALIZE = "finalize"
 
 # 心跳超过这个时长没更新，就认为持有者已经死了，作业可被重新认领
 STALE_AFTER = timedelta(minutes=15)
-
-
 
 
 def _new_job_id() -> str:

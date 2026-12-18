@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+from core.llm.constants import CONTEXT_USAGE_SCHEMA_VERSION
 from core.llm.context import compaction as C
 
 
@@ -84,7 +85,7 @@ def resolve_snapshot_active_tokens(snapshot: Any, inputs: Dict[str, Any], estima
         row.role != "assistant"
         or row.chat_seq != snapshot.covered_seq
         or not isinstance(usage, dict)
-        or usage.get("schema_version") != "context-usage.v2"
+        or usage.get("schema_version") != CONTEXT_USAGE_SCHEMA_VERSION
         or usage.get("source") != "provider"
         or usage.get("exact") is not True
     ):

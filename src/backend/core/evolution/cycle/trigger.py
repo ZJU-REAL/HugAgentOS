@@ -72,7 +72,7 @@ DEBOUNCE_SECONDS = _env_int("EVOLUTION_TRIGGER_DEBOUNCE_S", 600)
 def _episode_count() -> int:
     """Cheap indexed count of mineable episodes."""
     from core.db.models.evolution import EvolutionEpisode
-    from core.evolution.profiles.user_settings_constants import PRIVACY_PRIVATE
+    from core.evolution.constants import PRIVACY_PRIVATE
 
     with SessionLocal() as db:
         return (

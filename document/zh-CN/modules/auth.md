@@ -120,7 +120,7 @@ SSO 提供方响应必须是 JSON 对象，且成功码必须为有限数值 0�
 
 ### 团队角色与文件权限（商业版 EE）
 
-`edition_ee/auth/roles.py` 定义三级团队角色：`owner`（所有者）> `admin`（管理员）> `member`（成员）。团队文件权限映射在 `edition_ee/auth/team_permissions.py`：
+`edition_ee/constants.py` 定义三级团队角色（辅助函数在 `edition_ee/auth/roles.py`）：`owner`（所有者）> `admin`（管理员）> `member`（成员）。团队文件权限映射在 `edition_ee/auth/team_permissions.py`：
 
 | 团队角色 | 文件权限 | 能做什么 |
 |---|---|---|
@@ -202,7 +202,7 @@ Key 形如 `sk-jx-...`，在**所有 AUTH_MODE 下**都可作为 Bearer 调用�
 | Mock SSO / 本地登录注册页 | `src/backend/api/routes/v1/mock_sso.py`、`src/backend/core/auth/mock_ticket_store.py` |
 | 密码哈希 | `src/backend/core/auth/password.py` |
 | 权限接口层（CE/EE 接缝） | `src/backend/core/auth/personal_permissions_iface.py` |
-| 团队角色 / 文件权限（EE） | `src/backend/edition_ee/auth/roles.py`、`src/backend/edition_ee/auth/team_permissions.py` |
+| 团队角色 / 文件权限（EE） | `src/backend/edition_ee/constants.py`、`src/backend/edition_ee/auth/roles.py`、`src/backend/edition_ee/auth/team_permissions.py` |
 | 项目 / 会话分享权限（EE） | `src/backend/edition_ee/auth/project_permissions.py`、`src/backend/edition_ee/auth/chat_share_permissions.py` |
 | 管理凭证依赖 | `src/backend/api/deps.py` |
 | 用户资料 / 偏好 | `src/backend/api/routes/v1/users.py` |

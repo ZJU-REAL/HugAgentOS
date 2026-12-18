@@ -1,17 +1,8 @@
-"""Default version id and caches for prompt versions."""
+"""Process caches for prompt versions."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from threading import Lock
 from typing import Dict
-
-DEFAULT_VERSION_ID = "default"
-
-
-TURBO_LAST_RESORT = (
-    "你是极速查询助手。收到问题后，最多发起 1-2 轮工具调用（同一轮内可并行"
-    "调用多个检索工具），拿到结果立即用中文简洁作答，并标注信息来源。"
-    "不要使用超出检索范围的工具，不要反复迭代。"
-)
 
 
 @dataclass

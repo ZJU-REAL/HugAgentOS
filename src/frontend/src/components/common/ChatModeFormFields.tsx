@@ -2,7 +2,8 @@ import { Checkbox, Form, InputNumber, Segmented } from 'antd';
 import type { ReactNode } from 'react';
 import { t } from '../../i18n';
 import { CapabilityPicker } from './CapabilityPicker';
-import { CHAT_MODE_EFFORT_OPTIONS, type ChatModeCapabilities } from './chatModeForm';
+import { type ChatModeCapabilities } from './chatModeForm';
+import { CHAT_MODE_EFFORT_OPTIONS } from '../../constants/chat';
 
 function Line({ label, children }: { label: string; children: ReactNode }) {
   return <div className="jx-modeLine"><span>{label}</span><div>{children}</div></div>;

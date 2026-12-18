@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 class DirectTurn:
     context: dict[str, Any]
     session_messages: list[dict[str, Any]]
+    closed: bool = False
     review_owner: str | None = None
     anchor_allocator: AnchorAllocator | None = None
     ctx_window: int = 0

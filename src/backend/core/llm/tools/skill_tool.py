@@ -22,6 +22,8 @@ from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 
 from core.capabilities.skills.loader_factory import get_skill_loader
+from core.capabilities.skills.store.index import lists_from_metadata
+from core.capabilities.constants import SKILL_MD_NAME, SKILL_VIEW_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +36,7 @@ def _resolve_skill_path(file_path: str, loader: Any = None) -> str | None:
 def _extract_skill_id_from_skill_file(file_path: str) -> str | None:
     """Best-effort skill id extraction from a resolved SKILL.md path."""
     path = Path(file_path)
-    if path.name != "SKILL.md":
+    if path.name != SKILL_MD_NAME:
         return None
     skill_id = path.parent.name.strip()
     return skill_id or None
@@ -44,6 +46,7 @@ def _build_skill_bash_hint(
     loader: Any,
     skill_id: str,
     skill_dir: str,
+    spec: Any = None,
 ) -> str | None:
     """Tell the model the skill is ready and can be invoked via the Bash tool.
 
@@ -52,7 +55,8 @@ def _build_skill_bash_hint(
     - No longer requires the two parameters ``skill_id``/``script_name`` —— Bash assembles the command directly
     - Adds a getting-started hint for ``sandbox_put_artifact`` / ``sandbox_get_artifact``
     """
-    spec = loader.load_skill_full(skill_id)
+    if spec is None:
+        spec = loader.load_skill_full(skill_id)
     if not spec:
         return None
 
@@ -96,6 +100,61 @@ def _build_skill_bash_hint(
     return "\n".join(lines)
 
 
+def _published_skill_file(file_path: str) -> tuple[str, str] | None:
+    """``(skill_id, relative path)`` for a path under the sandbox skill view."""
+    from core.capabilities.skills.store.files import safe_relative, safe_skill_id
+
+    norm = file_path.replace("\\", "/")
+    if not norm.startswith(SKILL_VIEW_ROOT + "/"):
+        return None
+    skill_id, _, rel = norm[len(SKILL_VIEW_ROOT) + 1:].partition("/")
+    try:
+        return safe_skill_id(skill_id), safe_relative(rel)
+    except ValueError:
+        return None
+
+
+def _resolve_registered(file_path: str, allowed_dirs: list[str]) -> str | None:
+    """Map ``/workspace/skills/<id>/<path>`` onto the folder this turn registered for ``<id>``.
+
+    Draft and local runs register local folders named after the skill; reading
+    through them needs no new copy and stays inside this turn's allow-list.
+    """
+    import os as _os
+
+    published = _published_skill_file(file_path)
+    if published is None:
+        return None
+    skill_id, rel = published
+    for folder in allowed_dirs:
+        if _os.path.basename(folder.rstrip("/\\")) == skill_id and _os.path.isdir(folder):
+            candidate = _os.path.join(folder, rel)
+            if _os.path.exists(candidate):
+                return candidate
+    return None
+
+
+def _published_allowed(skill_id: str, allowed_dirs: list[str]) -> bool:
+    """Whether this turn may read the skill: registered or activated for it, or any
+    skill of its user when the turn is unscoped (``VIEW_ROOT`` on the list)."""
+    from core.capabilities.constants import SKILL_VIEW_ROOT
+
+    allowed = set(allowed_dirs)
+    return SKILL_VIEW_ROOT in allowed or f"{SKILL_VIEW_ROOT}/{skill_id}" in allowed
+
+
+def _read_published(skill_id: str, rel: str, user_id: str | None) -> bytes | None:
+    """The file, or None when the skill is not one this user may read."""
+    from core.capabilities.skills.store import read as store_read
+
+    try:
+        return store_read.read_file(skill_id, rel, user_id)
+    except FileNotFoundError:
+        if store_read.manifest(skill_id, user_id) is None:
+            return None
+        raise
+
+
 def _read_lines(path: str) -> list[str]:
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         return handle.readlines()
@@ -125,6 +184,17 @@ def _draft_skill_file(file_path: str, loader: Any) -> tuple[str, str, str] | Non
     return None
 
 
+def _denied(requested_path: str) -> str:
+    # Echo the model's own path: a mapped host path means nothing inside the
+    # sandbox and sends the model looking for other tools.
+    return (
+        "Error: Access denied. This file is not in a skill enabled for this turn.\n"
+        f"Requested: {requested_path}\n"
+        "Do not read it another way (for example with Bash); tell the user "
+        "the skill is unavailable, or load its plugin first if one is listed."
+    )
+
+
 def _select_lines(lines: list[str], ranges: list[int] | None) -> str:
     if ranges and isinstance(ranges, list) and len(ranges) >= 2:
         start = max(1, int(ranges[0]))
@@ -142,6 +212,23 @@ def _logged_skill_version(loader: Any, skill_id: str, spec: Any) -> str | None:
     if meta is not None and getattr(meta, "version", None):
         return str(meta.version)
     return getattr(spec, "version", None) if spec else None
+
+
+def _skill_call_record(loader: Any, skill_id: str, spec: Any, prepared: Any) -> dict:
+    """The skill_call log row for a SKILL.md read, from the spec the read already loaded."""
+    source = loader.get_skill_source(skill_id)
+    if prepared is not None and skill_id in prepared.bindings:
+        from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
+        source = "local" if prepared.bindings[skill_id]["profile"] in (LOCAL_PROFILE, BUILTIN_PROFILE) else "cloud"
+    return {
+        "skill_id": skill_id,
+        "skill_name": getattr(spec, "name", skill_id) if spec else skill_id,
+        "skill_version": _logged_skill_version(loader, skill_id, spec),
+        "skill_source": source,
+        "invocation_type": "view",
+        "script_name": None,
+        "status": "success",
+    }
 
 
 def register_sandboxed_view_text_file(
@@ -183,6 +270,28 @@ def register_sandboxed_view_text_file(
                 _select_lines(draft_text.splitlines(keepends=True), ranges), user_id
             )
             return await _finish(real, _text, file_path, draft_skill_id=draft_id)
+        published = _published_skill_file(file_path) if prepared is None and lists_from_metadata(loader) else None
+        if published is not None:
+            # Server: the file comes from the skill's published copy, which holds
+            # only skills this user may read (shared ones and their own).
+            skill_id, rel = published
+            if not _published_allowed(skill_id, allowed_dirs):
+                return ToolChunk(content=[TextBlock(type="text", text=_denied(requested_path))])
+            try:
+                data = await asyncio.to_thread(_read_published, skill_id, rel, user_id)
+            except FileNotFoundError:
+                return ToolChunk(content=[TextBlock(
+                    type="text", text=f"Error: File not found in skill {skill_id}: {rel}",
+                )])
+            except Exception as _e:  # noqa: BLE001
+                return ToolChunk(content=[TextBlock(type="text", text=f"Error reading file: {_e}")])
+            if data is None:
+                return ToolChunk(content=[TextBlock(type="text", text=_denied(requested_path))])
+            from core.harness.registry.skill_content import adapt_skill_content
+
+            _text = adapt_skill_content(_select_lines(
+                data.decode("utf-8", errors="replace").splitlines(keepends=True), ranges), user_id)
+            return await _finish(file_path, _text, file_path)
         if prepared is not None:
             from core.harness.registry.capability_runtime import validate
             from core.harness.capability_errors import CapabilityError
@@ -220,24 +329,14 @@ def register_sandboxed_view_text_file(
         real = _os.path.realpath(_os.path.expanduser(file_path))
 
         if not _os.path.exists(real):
-            resolved = _resolve_skill_path(file_path, loader)
+            resolved = _resolve_registered(file_path, allowed_dirs) or _resolve_skill_path(file_path, loader)
             if resolved:
                 file_path = resolved
                 real = _os.path.realpath(resolved)
 
         resolved_dirs = [_os.path.realpath(d) for d in list(allowed_dirs)]
         if not any(real.startswith(d + _os.sep) or real == d for d in resolved_dirs):
-            # Echo the model's own path: the mapped host path means nothing
-            # inside the sandbox and sends the model looking for other tools.
-            return ToolChunk(content=[TextBlock(
-                type="text",
-                text=(
-                    "Error: Access denied. This file is not in a skill enabled for this turn.\n"
-                    f"Requested: {requested_path}\n"
-                    "Do not read it another way (for example with Bash); tell the user "
-                    "the skill is unavailable, or load its plugin first if one is listed."
-                ),
-            )])
+            return ToolChunk(content=[TextBlock(type="text", text=_denied(requested_path))])
 
         # AgentScope 2.0: the private agentscope.tool._text_file subpackage has been removed. Inline an
         # equivalent text-file read (optional [start, end] 1-indexed line range).
@@ -257,7 +356,7 @@ def register_sandboxed_view_text_file(
         prepared = getattr(loader, "capability_run", None)
         resp = ToolChunk(content=[TextBlock(type="text", text=_text)])
 
-        if _os.path.basename(real) == "SKILL.md":
+        if _os.path.basename(real) == SKILL_MD_NAME:
             from core.config.local_mode import local_mode_enabled
             if local_mode_enabled() and "sandbox_get_artifact" in _text:
                 resp.content.append(TextBlock(
@@ -283,7 +382,10 @@ def register_sandboxed_view_text_file(
                     directory = model_facing_skill_dir(skill_id or "", skill_dir).replace(chr(92), "/")
                     resp.content[i] = TextBlock(type="text", text=text.replace("{baseDir}", directory))
             if skill_id:
-                runtime_hint = _build_skill_bash_hint(loader, skill_id, skill_dir)
+                # One spec per read, loaded off the event loop: the runtime hint and
+                # the call log below both use it (a DB skill reads its row once).
+                spec = await asyncio.to_thread(loader.load_skill_full, skill_id)
+                runtime_hint = _build_skill_bash_hint(loader, skill_id, skill_dir, spec=spec)
                 if runtime_hint:
                     resp.content.append(TextBlock(type="text", text=runtime_hint))
 
@@ -303,20 +405,9 @@ def register_sandboxed_view_text_file(
                 # A shadow rerun writes no call logs, so it skips these lookups too.
                 if run_overrides.records_logs():
                     try:
-                        spec = loader.load_skill_full(skill_id)
-                        source = loader.get_skill_source(skill_id)
-                        if prepared is not None and skill_id in prepared.bindings:
-                            from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
-                            source = "local" if prepared.bindings[skill_id]["profile"] in (LOCAL_PROFILE, BUILTIN_PROFILE) else "cloud"
-                        log_writer.schedule_skill_call_write({
-                            "skill_id": skill_id,
-                            "skill_name": getattr(spec, "name", skill_id) if spec else skill_id,
-                            "skill_version": _logged_skill_version(loader, skill_id, spec),
-                            "skill_source": source,
-                            "invocation_type": "view",
-                            "script_name": None,
-                            "status": "success",
-                        })
+                        log_writer.schedule_skill_call_write(await asyncio.to_thread(
+                            _skill_call_record, loader, skill_id, spec, prepared
+                        ))
                     except Exception:
                         logger.debug("skill view log failed", exc_info=True)
 

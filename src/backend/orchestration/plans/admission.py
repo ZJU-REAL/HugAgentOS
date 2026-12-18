@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-import core.config.settings as settings
 import core.db.engine as engine
 import core.db.models as models
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.runs.settings as runs_settings
+from core.runs import constants as run_constants
 import orchestration.plans.generate_run as _orchestration_plans_generate_run
 from core.db.models import ChatRun
 from core.infra.logging import get_logger
+from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 
 logger = get_logger(__name__)
 
@@ -47,7 +47,7 @@ async def start_plan_execute_run(
         "enabled_agent_ids": enabled_agent_ids or [],
         "model_name": model_name,
     }
-    effective_model_name = model_name or settings.DEFAULT_CHAT_MODEL_ALIAS
+    effective_model_name = model_name or DEFAULT_CHAT_MODEL_ALIAS
     initial_args = {
         "plan_id": plan_id,
         "enabled_mcp_ids": enabled_mcp_ids,
@@ -93,7 +93,7 @@ def get_run_by_plan_id(plan_id: str) -> Optional[ChatRun]:
         return (
             db.query(models.ChatRun)
             .filter(
-                models.ChatRun.status.in_(runs_settings.LIVE_STATUSES),
+                models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
                 models.ChatRun.request_payload["plan_id"].astext == plan_id,
             )
             .order_by(models.ChatRun.created_at.desc())
@@ -106,7 +106,7 @@ async def start_plan_generate_run(
     chat_id: str,
     user_id: str,
     task_description: str,
-    model_name: str = settings.DEFAULT_CHAT_MODEL_ALIAS,
+    model_name: str = DEFAULT_CHAT_MODEL_ALIAS,
     model_provider_id: Optional[str] = None,
     enabled_mcp_ids: Optional[List[str]] = None,
     enabled_skill_ids: Optional[List[str]] = None,

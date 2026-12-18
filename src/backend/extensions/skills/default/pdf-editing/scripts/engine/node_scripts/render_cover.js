@@ -55,7 +55,12 @@ function loadPlaywright() {
 
   // Prefer a system-installed Chromium (Debian `chromium` pkg in the mcp
   // image) — Playwright's bundled-browser CDN is unreachable in this network.
-  const sysExe = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined;
+  // PLAYWRIGHT_CHROMIUM_EXECUTABLE is the documented name (.env.example,
+  // docker-compose.yml); the older *_PATH spelling is still honoured.
+  const sysExe =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE ||
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+    undefined;
   const launchOpts = sysExe
     ? { executablePath: sysExe, args: ["--no-sandbox", "--disable-dev-shm-usage"] }
     : { args: ["--no-sandbox", "--disable-dev-shm-usage"] };
@@ -69,7 +74,7 @@ function loadPlaywright() {
     console.error(JSON.stringify({
       status: "error",
       error: `Chromium launch failed: ${String(e)}`,
-      hint: "install the `chromium` package or set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH"
+      hint: "install the `chromium` package or set PLAYWRIGHT_CHROMIUM_EXECUTABLE"
     }));
     process.exit(2);
   }

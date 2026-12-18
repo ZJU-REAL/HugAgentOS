@@ -11,6 +11,7 @@ from integrations.lark import parsing as lark_parsing
 from integrations.lark import process as lark_process
 from integrations.lark import state as lark_state
 from integrations.lark.repository import LarkConnectionRepository
+from integrations.lark.constants import AUTH_FAIL_MARKERS, CLEAR_LOGIN
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ async def build_connected_update(user_id: str) -> Dict[str, Any]:
         "lark_open_id": ident.get("lark_open_id"),
         "lark_name": ident.get("lark_name"),
         "tenant_key": ident.get("tenant_key"),
-        **lark_state.CLEAR_LOGIN,
+        **CLEAR_LOGIN,
         "last_verified_at": utc_now(),
         "last_error": None,
     }
@@ -62,7 +63,7 @@ async def verify_and_refresh(user_id: str) -> str:
     if state is not None:
         return "valid" if state else "invalid"
     low = blob.lower()
-    if any(m in low for m in lark_state.AUTH_FAIL_MARKERS) or "not authenticated" in low or "not logged in" in low:
+    if any(m in low for m in AUTH_FAIL_MARKERS) or "not authenticated" in low or "not logged in" in low:
         return "invalid"
     if lark_parsing.is_authenticated(out):
         return "valid"
@@ -100,13 +101,13 @@ async def device_complete_flow(user_id: str, device_code: str) -> None:
         if verdict == "error":
             tail = ((err or out or "").strip())[-300:]
             await run_db(update_connection, user_id, {
-                "status": "error", **lark_state.CLEAR_LOGIN,
+                "status": "error", **CLEAR_LOGIN,
                 "last_error": f"扫码授权未完成或已过期，请重试。{('详情: ' + tail) if tail else ''}",
             })
             return
         # pending reaching here (timed out unauthorized) → set error so the user can retry
         await run_db(update_connection, user_id, {
-            "status": "error", **lark_state.CLEAR_LOGIN,
+            "status": "error", **CLEAR_LOGIN,
             "last_error": "扫码授权超时，请重新发起连接。",
         })
     except asyncio.CancelledError:

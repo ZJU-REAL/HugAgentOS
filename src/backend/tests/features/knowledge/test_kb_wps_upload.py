@@ -13,7 +13,7 @@ import pytest
 from core.files.content.file_validation import validate_kb_file
 from core.infra.exceptions import InvalidFileTypeError
 from core.files.content.office import find_libreoffice_binary, find_pandoc_binary
-from features.knowledge import kb_parser_state
+from features.knowledge.constants import MIME_TO_SUFFIX
 
 OLE_HEADER = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 
@@ -23,7 +23,7 @@ def test_wps_office_upload_is_accepted_and_routed_by_extension(ext):
     got_ext, mime = validate_kb_file(f"报告{ext.upper()}", OLE_HEADER + b"\x00" * 64)
 
     assert got_ext == ext
-    assert kb_parser_state.MIME_TO_SUFFIX[mime] == ext
+    assert MIME_TO_SUFFIX[mime] == ext
 
 
 def test_wps_upload_with_a_foreign_body_is_rejected():

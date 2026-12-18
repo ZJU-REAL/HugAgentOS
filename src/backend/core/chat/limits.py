@@ -2,9 +2,8 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import logging
+from core.chat.constants import MESSAGE_CONTENT_MAX
 logger = logging.getLogger(__name__)
-
-CONTENT_MAX = 100_000
 
 
 TRUNC_NOTE = "\n\n…（本条回复过长，已截断保存；完整过程见工具调用记录）"
@@ -17,17 +16,11 @@ def clamp_message_content(content: str) -> str:
     """Apply the database content limit independently of ChatService wiring."""
 
     text = content or ""
-    if len(text) <= CONTENT_MAX:
+    if len(text) <= MESSAGE_CONTENT_MAX:
         return text
-    keep = CONTENT_MAX - len(TRUNC_NOTE)
-    logger.warning("[chat] message content truncated: %d -> %d chars", len(text), CONTENT_MAX)
-    kept = text[:keep]
-    # 老格式的思考是以 <think>…</think> 内联在正文里的。截断点可能落在块中间，
-    # 闭合标签一丢，历史重建就把整段思考当正文渲染出来（思考泄露到页面上）。
-    close = "</think>"
-    if kept.count("<think>") > kept.count(close):
-        kept = kept[: keep - len(close)] + close
-    return kept + TRUNC_NOTE
+    keep = MESSAGE_CONTENT_MAX - len(TRUNC_NOTE)
+    logger.warning("[chat] message content truncated: %d -> %d chars", len(text), MESSAGE_CONTENT_MAX)
+    return text[:keep] + TRUNC_NOTE
 
 
 def clamp_thinking(

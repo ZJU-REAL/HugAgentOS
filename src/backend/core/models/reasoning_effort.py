@@ -7,8 +7,8 @@ a missing requested level uses this model's default, never a guessed provider va
 from __future__ import annotations
 
 from typing import Any
+from core.models.constants import EFFORT_KEYS
 
-EFFORT_KEYS = ("low", "medium", "high", "xhigh", "max")
 LEGACY_LEVELS = [{"key": key, "value": key} for key in ("medium", "high", "max")]
 
 

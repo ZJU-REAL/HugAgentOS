@@ -45,7 +45,8 @@ import core.runs.events.subscription as subscription
 import pytest
 
 
-from core.auth.capabilities import BOOL_CAPABILITY_DEFAULTS, resolve_capabilities
+from core.auth.capabilities import resolve_capabilities
+from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
 
 
 from integrations.channels.adapters.lark import LarkAdapter

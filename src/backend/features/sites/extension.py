@@ -1,4 +1,5 @@
 """Site design tool contribution; hosting routes retain central ordering."""
+from features.sites.constants import MAX_ARCHIVE_BYTES
 NAME = "sites"
 
 
@@ -19,7 +20,7 @@ def register_gateway_contributions():
         "sites", "publish_site",
         lambda: UploadChannel("site-publish", "application/gzip", desktop_publish.package_local_site),
         receiver=UploadReceiver(
-            desktop_publish.SiteUploadOptions, desktop_publish.MAX_ARCHIVE_BYTES,
+            desktop_publish.SiteUploadOptions, MAX_ARCHIVE_BYTES,
             lambda *args: desktop_publish.publish_uploaded_site(*args),
         ),
     )

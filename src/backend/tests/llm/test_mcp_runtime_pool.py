@@ -9,7 +9,6 @@ import pytest
 from agentscope.message import TextBlock
 from agentscope.model import ChatResponse
 from mcp import types
-from mcp.server.caching import CacheHint
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.shared.exceptions import MCPError
 
@@ -172,43 +171,6 @@ async def test_progress_keeps_the_newest_event_per_call():
             assert len(events) == 1 and events[0]["progress"] == 5
         finally:
             await resource.close()
-
-
-@pytest.mark.asyncio
-async def test_listings_are_shared_across_runs_of_one_authorization_context():
-    server = MCPServer("cached", cache_hints={method: CacheHint(ttl_ms=60_000) for method in
-                                               ("server/discover", "tools/list", "resources/list",
-                                                "resources/templates/list", "prompts/list")})
-
-    @server.tool(annotations={"readOnlyHint": True})
-    def ping() -> str:
-        return "pong"
-
-    async with probe_server(server) as (url, _):
-        first = await _timed_listing(url, "alice")
-        second = await _timed_listing(url, "alice")
-        other = await _timed_listing(url, "bob")
-    assert second < first and other == first
-
-
-async def _timed_listing(url, user):
-    """Count list requests one run sends, through the SDK's own session methods."""
-    from mcp.client.session import ClientSession
-    sent = []
-    original = ClientSession.send_request
-
-    async def counting(self, request, *args, **kwargs):
-        sent.append(getattr(request, "method", type(request).__name__))
-        return await original(self, request, *args, **kwargs)
-
-    ClientSession.send_request = counting
-    try:
-        resource = await discover("cached", {"transport": "streamable_http", "url": url,
-                                             "headers": {"X-Current-User-Id": user}})
-        await resource.close()
-    finally:
-        ClientSession.send_request = original
-    return len(sent)
 
 
 def _stdio_server(tmp_path):

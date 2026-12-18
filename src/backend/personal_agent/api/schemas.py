@@ -4,19 +4,18 @@ from pydantic import BaseModel, Field
 
 from typing import Literal
 
-from personal_agent.identity.config import MAX_CONCURRENCY
 
-from personal_agent.identity.config import MAX_NAME_LENGTH
+from personal_agent.constants import MAX_CONCURRENCY, NAME_MAX_CHARS, TASK_GOAL_MAX_CHARS, TASK_MAX_INPUTS
 
 
 class Message(BaseModel):
-    content: str = Field(min_length=1, max_length=20000)
+    content: str = Field(min_length=1, max_length=TASK_GOAL_MAX_CHARS)
     request_key: str = Field(min_length=1, max_length=100)
     work_item_id: str | None = None
     work_item_ids: list[str] = Field(default_factory=list, max_length=8)
     intent: Literal["auto", "new", "update", "status", "pause", "resume", "cancel"] = "auto"
     reply_to_message_id: str | None = Field(default=None, max_length=64)
-    artifact_ids: list[str] = Field(default_factory=list, max_length=10)
+    artifact_ids: list[str] = Field(default_factory=list, max_length=TASK_MAX_INPUTS)
 
 
 class ReadPosition(BaseModel):
@@ -52,7 +51,7 @@ class Settings(BaseModel):
     plugin_ids: list[str] | None = Field(default=None, max_length=500)
     concurrency: int | None = Field(default=None, ge=1, le=MAX_CONCURRENCY)
     timezone: str | None = Field(default=None, max_length=64)
-    name: str | None = Field(default=None, min_length=1, max_length=MAX_NAME_LENGTH)
+    name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX_CHARS)
     avatar: str | None = Field(default=None, max_length=400000)
     email_enabled: bool | None = None
     # "" restores the platform default model.

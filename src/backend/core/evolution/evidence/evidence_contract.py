@@ -27,11 +27,8 @@ from typing import Any, Dict, List, Sequence
 PACK_SCHEMA_VERSION = "2"
 MANIFEST_SCHEMA_VERSION = "2"
 
-# ── Evidence layers ──────────────────────────────────────────────────────────
-
-LAYER_PROFILE = "profile"
-LAYER_PROCEDURE = "procedure"
-LAYER_GRAPH = "graph"
+# Evidence layers: ``core.evolution.constants.LAYER_PROCEDURE`` and
+# ``core.memory.constants.LAYER_GRAPH``.
 
 # ── Graph roles: what an L3 relation may contribute to a skill ───────────────
 # A closed set, and ``step`` is deliberately absent: a graph fact may bound

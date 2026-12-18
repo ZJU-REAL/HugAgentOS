@@ -17,7 +17,7 @@ from core.sandbox.workspace import resolution as _paths
 @pytest.mark.parametrize("provider", ["cube", "opensandbox"])
 def test_container_relative_files_use_execution_cwd(monkeypatch, provider):
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: False)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", "/workspace")
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", "/workspace")
     monkeypatch.setattr(
         importlib.import_module("core.config.settings"),
         "settings",
@@ -30,7 +30,7 @@ def test_desktop_uses_session_and_keeps_absolute_paths(monkeypatch, tmp_path):
     from core.sandbox.workspace.paths import session_root
 
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     assert _paths.to_physical_path("foo.txt", "owner", session_id="chat") == str(
         Path(session_root(str(tmp_path), "chat")) / "foo.txt"
     )
@@ -112,8 +112,7 @@ async def test_desktop_relative_artifact_roundtrip(monkeypatch, tmp_path):
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path))
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
 
     class Provider:
         async def put_file(self, session_id, path, content, user_id=None):
@@ -209,7 +208,7 @@ def test_desktop_runner_creates_no_aliases(monkeypatch, tmp_path):
     from core.sandbox.runner import server
 
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     (tmp_path / "skills").mkdir()
     workspace = server._session_workspace("chat", create=True, user_id="owner")
     assert list(workspace.iterdir()) == []
@@ -224,7 +223,7 @@ async def test_job_commands_preserve_paths_with_spaces(monkeypatch, tmp_path):
 
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: True)
     root = tmp_path / "Application Support" / "张 三"
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(root))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(root))
 
     async def callback(**kwargs):
         return "http://127.0.0.1/unused"

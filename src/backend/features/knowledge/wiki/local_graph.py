@@ -3,11 +3,10 @@ from __future__ import annotations
 from typing import Any, Dict, List, Sequence
 from core.db.engine import SessionLocal
 from features.knowledge.models import KBWikiPage
-from features.knowledge.models import WIKI_PAGE_TYPE_INDEX
+from features.knowledge.constants import MAX_GRAPH_NODES, WIKI_PAGE_TYPE_INDEX
 from features.knowledge.wiki.slug import readable_from_slug
 from sqlalchemy.orm import Session
 from features.knowledge.wiki import local_projection
-from features.knowledge.wiki import local_provider_state
 
 def resolve_link_titles(
     db: Session, kb_id: str, slugs: Sequence[str], *, resolve: bool
@@ -44,7 +43,7 @@ def wiki_graph(
     ``overview`` 取全局连接度最高的节点，``ego`` 以 center 为中心展开 depth 层。
     大库有数千节点上万条边，前端必须靠这两种模式分批取，不能一次拉全量。
     """
-    limit = max(1, min(int(limit or 60), local_provider_state.MAX_GRAPH_NODES))
+    limit = max(1, min(int(limit or 60), MAX_GRAPH_NODES))
     depth = max(1, min(int(depth or 1), 3))
     wanted = local_projection.split_types(types)
 

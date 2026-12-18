@@ -1,9 +1,8 @@
 """A run's handle on an MCP session: its tools, its interaction authority and its release."""
 import asyncio
 from dataclasses import dataclass, field
+from core.llm.constants import MCP_MANIFEST_SOURCES
 from core.llm.mcp.client import _execution_timeout, is_http_cfg
-
-MANIFEST_SOURCES = frozenset({"cloud_manifest", "plugin_manifest"})
 
 
 @dataclass
@@ -49,7 +48,7 @@ class MCPResource:
             await self.session.close()
 
 
-def _bind_tools(resource, cfg):
+def bind_tools(resource, cfg):
     from core.llm.mcp.context_tools import context_tools
     from core.llm.mcp.tools import RemoteTool
     timeout = _execution_timeout(resource.name, cfg)
@@ -62,7 +61,7 @@ def _bind_tools(resource, cfg):
 async def discover(name, cfg, *, interactions=None, scope=None):
     """Bind a run to a session. Chat-scoped STDIO servers share a pooled process;
     HTTP and unscoped servers get a run-owned session."""
-    if cfg.get("schema_source") in MANIFEST_SOURCES:
+    if cfg.get("schema_source") in MCP_MANIFEST_SOURCES:
         from core.llm.tools.cloud_manifest import manifest_tools
         return MCPResource(name, tools=manifest_tools(name, cfg))
     if scope and not is_http_cfg(cfg):
@@ -73,7 +72,7 @@ async def discover(name, cfg, *, interactions=None, scope=None):
         from core.llm.mcp.session import Session
         resource = MCPResource(name, session=await Session.open(name, cfg), interactions=interactions)
     try:
-        resource.tools = _bind_tools(resource, cfg)
+        resource.tools = bind_tools(resource, cfg)
     except BaseException:
         await resource.close(abort=True)
         raise

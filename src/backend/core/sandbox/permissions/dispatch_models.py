@@ -7,22 +7,19 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
 from core.infra.hashing import stable_json_hash as _json_hash
-from core.sandbox.permissions.approval import APPROVAL_ASK, APPROVAL_FULL
+from core.sandbox.constants import (
+    APPROVAL_ASK,
+    DOMAIN_LOCAL_PATH,
+    FALLBACK_DENY,
+    READ,
+    WRITE,
+)
 from core.sandbox.permissions.authority import ApprovalAuthority
 
 if TYPE_CHECKING:
     from core.sandbox.permissions.os_gate import LocalAccessDecision
     from core.sandbox.oslayer import SandboxLaunch
     from core.projects.edition import ProjectScope
-
-DOMAIN_LOCAL_PATH = "local_path"
-DOMAIN_LOCAL_COMMAND = "local_command"
-DOMAIN_MYSPACE = "myspace"
-DOMAIN_APPROVAL = "approval"
-DOMAIN_DENY = "deny"
-READ = "read"
-WRITE = "write"
-EXECUTE = "execute"
 
 
 def _call_args(tool_call: Any) -> dict[str, Any]:
@@ -73,15 +70,6 @@ class PermissionRuntime:
         return self.user_id if self.authority is ApprovalAuthority.ACCOUNT else None
 
 
-# What an intent does when no live UI can answer a confirmation (background runs,
-# sub-agents, IM channel runs, scheduled automation). Declared per intent rather
-# than assumed globally: refusing is right for host access the user never saw,
-# but applying it to governance that previously passed through silently removes
-# working capability from every headless run.
-FALLBACK_DENY = "deny"
-FALLBACK_ALLOW = "allow"
-
-
 @dataclass(frozen=True)
 class PermissionIntent:
     domain: str
@@ -112,15 +100,6 @@ class ToolPermissionSpec:
 
     key: str
     resolver: IntentResolver
-
-# 本机命令的隔离范围完全由用户自己选的权限档决定，只有两种结果：
-#   ``full``     —— 用户明确选了「以我的身份直接跑」，本次不加任何 OS 约束；
-#   其余任何档   —— 一律进 OS 沙箱。宿主装不了后端、或这条策略在这个平台上执行不了，
-#                   就把命令拒掉并说清原因，不存在「退化成只靠命令字符串把关」这条路。
-UNCONFINED_APPROVAL_MODES = frozenset({APPROVAL_FULL})
-
-# 本机安全配置读不出来时用的记号档：不属于任何用户可选档位，落到最严格的一侧。
-FAIL_CLOSED_MODE = "fail_closed"
 
 
 class LocalConfinementUnavailableError(Exception):

@@ -5,10 +5,9 @@ import logging
 from collections import OrderedDict
 from time import monotonic
 
-from core.agent_runtime.integrations import memory_state
-
 logger = logging.getLogger(__name__)
 
+IDENTITY_CACHE_TTL_S = 60.0
 _IDENTITY_CACHE_MAX_ENTRIES = 1024
 # user_id -> (expires_at, block), least recently written first.
 _identity_cache: "OrderedDict[str, tuple[float, str]]" = OrderedDict()
@@ -73,5 +72,5 @@ async def build_user_identity_block(user_id: str) -> str:
             + "\n".join(lines)
             + "\n需要称呼用户时，用上述昵称（无昵称则用用户名）自然称呼。"
         )
-    _remember(user_id, now + memory_state.IDENTITY_CACHE_TTL_S, block)
+    _remember(user_id, now + IDENTITY_CACHE_TTL_S, block)
     return block

@@ -16,11 +16,7 @@ interface ReasoningPolicy {
   default_reasoning_effort?: ReasoningKey;
   reasoning_effort_configured?: boolean;
 }
-export const effortLabels: Record<ReasoningKey, string> = {
-  low: '思考·低', medium: '思考·中', high: '思考·高', xhigh: '思考·超高', max: '思考·最高',
-};
 
-export const REASONING_KEYS: ReasoningKey[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 const DEFAULT_REASONING_LEVELS: ReasoningLevel[] = [
   { key: 'medium', value: 'medium' }, { key: 'high', value: 'high' }, { key: 'xhigh', value: 'xhigh' },
 ];

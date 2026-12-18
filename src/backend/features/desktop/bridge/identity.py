@@ -10,6 +10,7 @@ from features.desktop.auth import bridge as bridge_auth
 import logging
 logger = logging.getLogger(__name__)
 from features.desktop.bridge import client_state as bridge_client_state
+from features.desktop.constants import BRIDGE_BLOCK_ID
 
 def require_account_profile(state: Dict[str, Any]) -> str:
     """The profile that owns this account's installations; refuses a token without a subject."""
@@ -88,7 +89,7 @@ def purge_persisted_state() -> None:
         from core.db.models import ContentBlock
 
         with SessionLocal() as db:
-            row = db.get(ContentBlock, bridge_client_state.BRIDGE_BLOCK_ID)
+            row = db.get(ContentBlock, BRIDGE_BLOCK_ID)
             if row is not None:
                 db.delete(row)
                 db.commit()

@@ -8,7 +8,7 @@ from core.sandbox.runner import server
 
 @pytest.fixture
 async def runner(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
     monkeypatch.setattr(server, "_AUTH_TOKEN", "")
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     async with httpx.AsyncClient(

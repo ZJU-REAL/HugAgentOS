@@ -10,13 +10,21 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from agentscope.message import ToolCallBlock
-from core.sandbox.permissions.approval import APPROVAL_ASK, APPROVAL_AUTO, APPROVAL_FULL, normalize_approval_mode
-from core.sandbox.permissions.dispatch_models import READ, WRITE, PermissionRuntime
+from core.sandbox.permissions.approval import normalize_approval_mode
+from core.sandbox.constants import (
+    APPROVAL_ASK,
+    APPROVAL_AUTO,
+    APPROVAL_FULL,
+    DANGER_REASON_PREFIX,
+    DELETE,
+    OP_DELETE,
+    OP_WRITE,
+    READ,
+    WRITE,
+)
+from core.sandbox.permissions.dispatch_models import PermissionRuntime
 from core.sandbox.permissions.tool_specs import ToolPermissionRegistry, local_path_tool
 from core.llm.tool_permissions import ToolPermissionService
-from core.llm.tools.confirmation import OP_DELETE, OP_WRITE
-from core.sandbox.permissions.models import DANGER_REASON_PREFIX
-from core.sandbox.permissions.models import DELETE
 from core.sandbox.permissions.models import danger_categories
 
 

@@ -10,10 +10,15 @@ from core.db.models import ContentBlock, InstalledPlugin
 from features.marketplace.models import PluginMarketPackage, PluginMarketSkillExclusion
 from core.infra.exceptions import ResourceNotFoundError
 from core.capabilities.plugins.management import packages as plugin_packages
-from core.capabilities.plugins.packaging import definitions as plugin_definitions
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from sqlalchemy.orm import Session, defer
 from sqlalchemy.orm.attributes import flag_modified
+from core.capabilities.constants import (
+    BUILTIN_PLUGIN_MARKET_META,
+    KIND_PLUGIN,
+    PLUGIN_MARKET_META_BLOCK_ID,
+    PLUGIN_MARKET_META_KEYS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +31,7 @@ def _market_meta_overrides(db: Optional[Session]) -> Dict[str, Dict[str, Any]]:
         return {}
     row = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id == plugin_definitions.PLUGIN_MARKET_META_BLOCK_ID)
+        .filter(ContentBlock.id == PLUGIN_MARKET_META_BLOCK_ID)
         .first()
     )
     payload = row.payload if row is not None and isinstance(row.payload, dict) else {}
@@ -35,9 +40,9 @@ def _market_meta_overrides(db: Optional[Session]) -> Dict[str, Dict[str, Any]]:
 
 def resolve_market_meta(db: Optional[Session], slug: str) -> Dict[str, Any]:
     """Effective display metadata for one market plugin: DB override → builtin seed."""
-    meta = dict(plugin_definitions.BUILTIN_PLUGIN_MARKET_META.get(slug) or {})
+    meta = dict(BUILTIN_PLUGIN_MARKET_META.get(slug) or {})
     override = _market_meta_overrides(db).get(slug) or {}
-    for k in plugin_definitions.META_KEYS:
+    for k in PLUGIN_MARKET_META_KEYS:
         v = override.get(k)
         if isinstance(v, str) and v.strip():
             meta[k] = v.strip()
@@ -68,7 +73,7 @@ def set_market_meta(
         raise ResourceNotFoundError("plugin", slug)
     row = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id == plugin_definitions.PLUGIN_MARKET_META_BLOCK_ID)
+        .filter(ContentBlock.id == PLUGIN_MARKET_META_BLOCK_ID)
         .first()
     )
     payload = dict(row.payload or {}) if row is not None else {}
@@ -94,7 +99,7 @@ def set_market_meta(
     else:
         db.add(
             ContentBlock(
-                id=plugin_definitions.PLUGIN_MARKET_META_BLOCK_ID,
+                id=PLUGIN_MARKET_META_BLOCK_ID,
                 payload=payload,
                 updated_by=updated_by or "admin",
             )
@@ -135,8 +140,8 @@ def list_plugins(
     # Display metadata is UI configuration: DB override → builtin seed → manifest fallback
     overrides = _market_meta_overrides(db)
     for it in items:
-        meta = dict(plugin_definitions.BUILTIN_PLUGIN_MARKET_META.get(it["slug"]) or {})
-        for k in plugin_definitions.META_KEYS:
+        meta = dict(BUILTIN_PLUGIN_MARKET_META.get(it["slug"]) or {})
+        for k in PLUGIN_MARKET_META_KEYS:
             v = (overrides.get(it["slug"]) or {}).get(k)
             if isinstance(v, str) and v.strip():
                 meta[k] = v.strip()
@@ -176,7 +181,7 @@ def list_plugins(
 
     items = ml.annotate_and_filter(
         db,
-        ml.KIND_PLUGIN,
+        KIND_PLUGIN,
         items,
         id_key="slug",
         include_disabled=include_disabled,
@@ -191,6 +196,6 @@ def set_plugin_market_enabled(
     """Publish/unpublish a marketplace plugin (controls display in the plugin marketplace; does not affect installed instances)."""
     from features.marketplace import edition as ml
 
-    res = ml.set_listing_enabled(db, ml.KIND_PLUGIN, slug, enabled, updated_by=updated_by)
+    res = ml.set_listing_enabled(db, KIND_PLUGIN, slug, enabled, updated_by=updated_by)
     logger.info("plugin_market_listing: slug=%s enabled=%s", slug, enabled)
     return res

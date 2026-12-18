@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import socket
 import typing as _typing
 import uuid
 from datetime import datetime
@@ -13,13 +15,15 @@ import core.db.models as models
 import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.runtime as runtime
-import core.runs.settings as settings
+from core.runs import constants as run_constants
 import core.runs.journal as run_journal
 from core.db.models import ChatRun
 from core.infra.logging import get_logger
 from core.runs.journal import RunJournal
 
 logger = get_logger(__name__)
+
+_WORKER_INSTANCE_ID = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:12]}"
 
 
 def journal() -> RunJournal:
@@ -29,7 +33,7 @@ def journal() -> RunJournal:
 
 
 def new_worker_owner(run_id: str) -> str:
-    return f"{settings._WORKER_INSTANCE_ID}:{run_id}:{uuid.uuid4().hex[:12]}"
+    return f"{_WORKER_INSTANCE_ID}:{run_id}:{uuid.uuid4().hex[:12]}"
 
 
 async def lease_heartbeat(
@@ -39,7 +43,7 @@ async def lease_heartbeat(
     lease_lost: asyncio.Event,
 ) -> None:
     """Renew ownership and fence the local coroutine immediately on lease loss."""
-    interval = settings._RUN_LEASE_HEARTBEAT_SEC
+    interval = run_constants.RUN_LEASE_HEARTBEAT_SEC
     try:
         run = await asyncio.to_thread(runtime.get_run, run_id)
         payload = (run.request_payload or {}) if run else {}
@@ -59,7 +63,7 @@ async def lease_heartbeat(
                 journal().renew,
                 run_id,
                 owner=owner,
-                lease_seconds=settings.RUN_LEASE_SECONDS,
+                lease_seconds=run_constants.RUN_LEASE_SECONDS,
             )
             if not renewed:
                 logger.warning("chat_run_lease_lost", run_id=run_id, owner=owner)
@@ -118,12 +122,12 @@ def _finalize_run(
     fields.setdefault("lease_expires_at", None)
     if fields.get("error_message") and not fields.get("failure_reason"):
         fields["failure_reason"] = fields["error_message"]
-    if fields.get("status") in settings._TERMINAL_STATUSES:
+    if fields.get("status") in run_constants.TERMINAL_STATUSES:
         fields.setdefault("writer_slot", None)
     with engine.SessionLocal() as db:
         query = db.query(models.ChatRun).filter(
             models.ChatRun.run_id == run_id,
-            models.ChatRun.status.in_(settings.LIVE_STATUSES),
+            models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
         )
         if require_expired_lease:
             from sqlalchemy import or_
@@ -146,13 +150,13 @@ def _finalize_run(
 def _request_run_stop(
     run_id: str,
     *,
-    status: settings.RunStatus,
+    status: run_constants.RunStatus,
     error_message: Optional[str] = None,
     require_expired_lease: bool = False,
 ) -> bool:
     """Write an external terminal verdict while retaining the writer fence."""
 
-    if status not in settings._TERMINAL_STATUSES:
+    if status not in run_constants.TERMINAL_STATUSES:
         raise ValueError(f"not a terminal status: {status}")
     fields: _typing.Dict[str, _typing.Any] = {"status": status, "completed_at": clock._utcnow()}
     if error_message:
@@ -161,7 +165,7 @@ def _request_run_stop(
     with engine.SessionLocal() as db:
         query = db.query(models.ChatRun).filter(
             models.ChatRun.run_id == run_id,
-            models.ChatRun.status.in_(settings.LIVE_STATUSES),
+            models.ChatRun.status.in_(run_constants.LIVE_STATUSES),
         )
         if require_expired_lease:
             from sqlalchemy import or_
@@ -191,7 +195,7 @@ def _acknowledge_terminal_writer(run_id: str) -> bool:
             db.query(models.ChatRun)
             .filter(
                 models.ChatRun.run_id == run_id,
-                models.ChatRun.status.in_(settings._TERMINAL_STATUSES),
+                models.ChatRun.status.in_(run_constants.TERMINAL_STATUSES),
                 models.ChatRun.writer_slot.isnot(None),
             )
             .update({"writer_slot": None}, synchronize_session=False)
@@ -214,7 +218,7 @@ def _acknowledge_never_started_terminal_writer(run_id: str) -> bool:
             db.query(models.ChatRun)
             .filter(
                 models.ChatRun.run_id == run_id,
-                models.ChatRun.status.in_(settings._TERMINAL_STATUSES),
+                models.ChatRun.status.in_(run_constants.TERMINAL_STATUSES),
                 models.ChatRun.writer_slot.isnot(None),
                 models.ChatRun.started_at.is_(None),
             )

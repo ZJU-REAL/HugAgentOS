@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Segmented, Select, message, type MenuProps } from 'antd';
 import { Check, Cloud, Copy, Download, Laptop, Layers, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { LOCAL_TARGET_HEADER, type RequestTarget } from '../../api';
+import { type RequestTarget } from '../../api';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { formatDateKey, formatDateTime } from '../../utils/date';
 import { saveBlob } from '../../utils/download';
@@ -15,6 +15,7 @@ import { PromptPreview } from './PromptPreview';
 import { mergeNotice, normalizeDetail, saveVersion } from './promptSave';
 import type { AssembledPreview, PromptKind, PromptPart, PromptVersion, PromptVersionDetail } from './promptTypes';
 import './prompts.css';
+import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 const API = '/v1/admin/prompts';
 const MAIN_KINDS = ['system', 'turbo', 'desktop'];

@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import managed_connectors as bridge_managed_connectors
+from features.desktop.constants import KIND_TOOLS, MANIFEST_NEG_TTL_MAX_S, MANIFEST_NEG_TTL_S
 
 def notify_cloud_changed() -> None:
     """云端能力可能已变（前端写操作 / 网关告知）：后台同步一次清单与本机文件。"""
@@ -74,21 +75,21 @@ def restore_cached_manifests(st: Dict[str, Any]) -> None:
     Only a complete set counts: a half-restored view would claim readiness for
     kinds the cloud has not confirmed in any process yet.
     """
-    from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
+    from core.capabilities.constants import KIND_AGENT, KIND_PLUGIN, KIND_SKILL
     from features.desktop.bridge import bundles as desktop_cloud_bundles, manifest_cache, skills as desktop_cloud_skills
 
     bridge_client_state.manifest_restored = False
-    kinds = (manifest_cache.KIND_TOOLS, KIND_SKILL, KIND_AGENT, KIND_PLUGIN)
+    kinds = (KIND_TOOLS, KIND_SKILL, KIND_AGENT, KIND_PLUGIN)
     cached = {kind: manifest_cache.load(st, kind) for kind in kinds}
     if any(manifest is None for manifest in cached.values()):
         return
     with bridge_client_state.manifest_lock:
-        bridge_client_state.manifest = cached[manifest_cache.KIND_TOOLS]
+        bridge_client_state.manifest = cached[KIND_TOOLS]
     desktop_cloud_skills.restore_manifest(cached[KIND_SKILL])
     desktop_cloud_bundles.restore_manifests({KIND_AGENT: cached[KIND_AGENT], KIND_PLUGIN: cached[KIND_PLUGIN]})
     bridge_client_state.manifest_restored = True
     logger.info("[cloud-bridge] manifests restored from cache revision=%s",
-                cached[manifest_cache.KIND_TOOLS]["revision"][:12])
+                cached[KIND_TOOLS]["revision"][:12])
 
 
 def synced_manifest() -> Optional[Dict[str, Any]]:
@@ -144,7 +145,7 @@ def sync_tool_manifest(st: Dict[str, Any]) -> None:
             bridge_managed_connectors.project_managed_profile(st, manifest)
             from features.desktop.bridge import manifest_cache
 
-            manifest_cache.save(st, manifest_cache.KIND_TOOLS, manifest)
+            manifest_cache.save(st, KIND_TOOLS, manifest)
         logger.info(
             "[cloud-bridge] manifest refreshed revision=%s servers=%d",
             manifest["revision"][:12],
@@ -170,8 +171,8 @@ def fetch_manifest_blocking(st: Dict[str, Any]) -> None:
                 bridge_client_state.manifest_ts = time.monotonic()
                 bridge_client_state.manifest_error = cloud_http.describe(exc)
                 bridge_client_state.manifest_retry_s = min(
-                    max(bridge_client_state.manifest_retry_s * 2, bridge_client_state.MANIFEST_NEG_TTL_S),
-                    bridge_client_state.MANIFEST_NEG_TTL_MAX_S,
+                    max(bridge_client_state.manifest_retry_s * 2, MANIFEST_NEG_TTL_S),
+                    MANIFEST_NEG_TTL_MAX_S,
                 )
         logger.warning("[cloud-bridge] manifest 拉取失败: %s", exc)
     finally:
@@ -215,7 +216,7 @@ def refresh_manifest_async(force: bool = False) -> None:
         if not force:
             if bridge_client_state.manifest is not None and not bridge_client_state.manifest_error:
                 return
-            retry_after = bridge_client_state.manifest_retry_s or bridge_client_state.MANIFEST_NEG_TTL_S
+            retry_after = bridge_client_state.manifest_retry_s or MANIFEST_NEG_TTL_S
             if bridge_client_state.manifest_ts and time.monotonic() - bridge_client_state.manifest_ts < retry_after:
                 return
         bridge_client_state.manifest_fetching = True

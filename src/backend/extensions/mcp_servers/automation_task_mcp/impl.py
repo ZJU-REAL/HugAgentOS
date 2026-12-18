@@ -307,7 +307,8 @@ def list_tasks(*, user_id: str, status: str = "active") -> Dict[str, Any]:
 
 def get_task(*, user_id: str, task_ref: str) -> Dict[str, Any]:
     from core.db.engine import SessionLocal
-    from features.automation.service import AutomationService, SUMMARY_LIMIT_BRIEF
+    from features.automation.service import AutomationService
+    from features.automation.constants import SUMMARY_LIMIT_BRIEF
 
     with SessionLocal() as db:
         task, cands = _resolve_ref(db, user_id, task_ref)

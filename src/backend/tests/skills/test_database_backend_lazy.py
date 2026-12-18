@@ -65,8 +65,10 @@ def test_database_skill_listing_projects_metadata_and_defers_full_content(
         "tags": ["ontology:Enterprise"],
         "allowed_tools": ["search_company"],
         "mcp_server_ids": ["company_mcp"],
-        # Routes materialization: a private skill's files go to its owner's dir.
+        # A private skill is published under its owner's prefix.
         "owner_user_id": None,
+        # What the system prompt lists: the SKILL.md frontmatter description.
+        "prompt_description": "Load only when selected",
     }
     select_sql = "\n".join(statements).lower()
     assert "admin_skills.extra_files" not in select_sql

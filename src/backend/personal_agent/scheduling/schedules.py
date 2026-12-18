@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 
 from personal_agent import access
 from personal_agent.models import PersonalAgent
+from personal_agent.constants import SCHEDULE_KEY_PREFIX
 
 log = logging.getLogger(__name__)
 MAX_SCHEDULES = 20
@@ -26,8 +27,6 @@ BACKFILL_BATCH = 200
 ERROR_RETRY_SEC = 300
 DEFAULT_TIMEZONE = "Asia/Shanghai"
 MIN_REPEAT_SEC = 600
-# Request keys of tasks created by a schedule: "schedule:<schedule id>:<occurrence epoch>".
-SCHEDULE_KEY_PREFIX = "schedule:"
 
 def is_unattended_run(task):
     """A task a schedule or a heartbeat started. It does the work now and does not manage schedules;

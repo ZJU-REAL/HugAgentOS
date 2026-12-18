@@ -9,7 +9,8 @@ from core.db.engine import SessionLocal, get_db
 from core.db.models import UserShadow
 from features.desktop.models import DesktopSyncDevice
 from core.infra.responses import paginated_response, success_response
-from features.desktop.observability.projection import MAX_BATCH_BYTES, ingest, list_records
+from features.desktop.observability.projection import ingest, list_records
+from features.desktop.constants import MAX_BATCH_BYTES
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool

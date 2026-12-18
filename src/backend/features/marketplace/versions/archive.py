@@ -9,8 +9,9 @@ from pathlib import PurePosixPath
 from urllib.parse import parse_qsl, urlsplit
 
 from fastapi import HTTPException
+from core.capabilities.constants import SECRETS_FILENAME, SKILL_MD_NAME
+from features.marketplace.constants import MAX_ZIP
 
-MAX_ZIP = 20 * 1024 * 1024
 MAX_EXPANDED = 50 * 1024 * 1024
 MAX_FILES = 1000
 MAX_FILE = 10 * 1024 * 1024
@@ -108,7 +109,7 @@ def read_zip(raw):
                 basename = path.name.lower()
                 if (
                     basename.startswith(".env")
-                    or basename in {"secrets.json", "credentials.json"}
+                    or basename in {SECRETS_FILENAME, "credentials.json"}
                     or basename.endswith((".key", ".pem", ".p12", ".pfx"))
                 ):
                     fail("ZIP 不能包含凭据文件")
@@ -150,7 +151,7 @@ def read_zip(raw):
 
 def strip_wrapper(files, kind):
     markers = (
-        {"SKILL.md"}
+        {SKILL_MD_NAME}
         if kind == "skill"
         else {"plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"}
     )

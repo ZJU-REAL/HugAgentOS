@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { mergePageConfig, type PageConfig } from '../utils/pageConfigDefaults';
 import { loadJsonPref, removeLocal, saveJsonPref } from '../storage';
 import { API_BASE } from '../utils/apiBase';
+import { DEFAULT_APP_CONFIG } from '../constants/pageConfig';
 
 
 export interface AppItem {
@@ -17,49 +18,7 @@ export interface AppConfig {
   apps: AppItem[];
 }
 
-/**
- * Built-in apps (not in app_config, but participate in user app-permission filtering).
- *
- * 注意：这个列表同时是 **权限位注册表**——Config 权限配置（用户/团队/角色）的
- * "应用可见范围" 勾选项就来自它（见 hooks/useAppsCatalog.ts）。所以有些条目并不
- * 陈列在应用中心宫格里（automation 走侧边栏一级入口、prompt_hub 是输入框上的入口），
- * 留在这里纯粹是为了让管理员能按用户/团队开关它。
- */
-export const BUILTIN_APPS: AppItem[] = [
-  {
-    id: 'plan_mode',
-    enabled: true,
-    name: '计划模式',
-    description:
-      '描述复杂任务，AI 自动分解为多步骤并逐步执行，适用于数据分析、报告生成、政策解读等场景',
-    url: '',
-    icon: '/home/random-icons/Frame 450.svg',
-  },
-  {
-    id: 'automation',
-    enabled: true,
-    name: '定时任务',
-    description:
-      '设置定时或周期性 AI 任务，支持自然语言提示词和计划模式的自动执行，适用于定期报告、数据监控等场景',
-    url: '',
-    icon: '/home/new-icons/automation.svg',
-  },
-  {
-    id: 'prompt_hub',
-    enabled: true,
-    name: '提示词中心',
-    description:
-      '输入框上的提示词模板库入口，按场景挑选提示词直接填入对话；关掉后该入口对用户隐藏',
-    url: '',
-    icon: '/home/prompt.svg',
-  },
-];
 
-// By default no external sub-apps are built in — administrators add/remove them in "App Configuration".
-// (Historically "Enterprise Profile / Enterprise Research" were preset; after deletion a refresh re-injected them, so this is left empty.)
-export const DEFAULT_APP_CONFIG: AppConfig = {
-  apps: [],
-};
 
 function normalizeAppItem(item: unknown): AppItem | null {
   if (!item || typeof item !== 'object') return null;

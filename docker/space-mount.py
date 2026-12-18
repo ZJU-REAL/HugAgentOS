@@ -47,10 +47,12 @@ def main():
         for spec in specs:
             path = Path(spec["path"])
             prepare_mount(path)
+            # Metadata cache seconds, decided by the server per mount (0 for spaces).
+            ttl = int(spec.get("cache_ttl", 0))
             options = ["passwd_file=" + str(credential), "url=" + os.environ["S3_ENDPOINT"],
                        "endpoint=" + os.environ["S3_REGION"], "use_path_request_style", "sigv4",
                        "allow_other", "uid=1000", "gid=1000", "umask=0022",
-                       "stat_cache_expire=0", "attr_timeout=0", "entry_timeout=0",
+                       f"stat_cache_expire={ttl}", f"attr_timeout={ttl}", f"entry_timeout={ttl}",
                        "negative_timeout=0", "nosuid", "nodev"]
             if spec["read_only"]:
                 options.append("ro")

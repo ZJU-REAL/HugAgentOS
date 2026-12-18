@@ -13,9 +13,9 @@ from core.infra.proc import no_window_kwargs
 from pathlib import Path
 
 from core.config.settings import settings
+from integrations.yida.constants import YIDA_WORKSPACE_MOUNT
 
 logger = logging.getLogger(__name__)
-YIDA_WORKSPACE_MOUNT = "/home/ubuntu/yida-workspace"
 _NO_WS_MARKER = "__JX_YIDA_NO_WS__"
 
 

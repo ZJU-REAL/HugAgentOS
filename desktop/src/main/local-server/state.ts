@@ -10,7 +10,7 @@ import type { OwnChild } from '../process/own-child.ts';
 
 export { ownChild, type OwnChild } from '../process/own-child.ts';
 
-export const MAX_LOG_LINES = 80;
+const MAX_LOG_LINES = 80;
 
 export interface ManagerConfig {
   root: string;

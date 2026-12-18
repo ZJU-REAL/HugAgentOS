@@ -25,7 +25,7 @@ def test_session_delivery_deduplicates_live_references_and_tracks_renames(
     from core.sandbox.workspace import resolution as _paths
     from features.desktop.local.grants import add_grant
 
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(root))
@@ -67,7 +67,7 @@ def test_design_picker_accepts_local_images_without_pinning(local_project, monke
     from core.sandbox.permissions.dispatch_models import PermissionRuntime, CURRENT_PERMISSION_TICKET
     from core.files.artifacts.store import get_artifact
 
-    monkeypatch.setattr(_paths, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     root = Path(_paths.workspace_directory("pin-chat"))
     root.mkdir(parents=True)
     add_grant(str(root))

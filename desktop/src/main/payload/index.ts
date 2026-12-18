@@ -7,18 +7,19 @@ import { runDiagnostic, type SpawnManaged } from '../process/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { readOptional } from '../util/fs.ts';
-import { activate, commitDirectory, pruneChildren, removeTree, STAGING_MARKER, stagingPath, writeState, writeStateJson } from './activation.ts';
+import { activate, commitDirectory, pruneChildren, removeTree, stagingPath, writeState, writeStateJson } from './activation.ts';
 import { extractRuntime, extractZip, safeRelative, sha256Bytes, sha256File, validateIdentifier, verifyFileHash } from './archive.ts';
 import { activePath, bundleHasPayload, type BundleResources, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
 import {
   type ActiveRelease, ensureFreeSpace, isFile, readRuntimeManifestSync, readServerManifestSync, resolveRelease,
   type ResolvedRelease, type RuntimeBundleManifest, validateManifests, validateRuntimeSync, validateSource,
 } from './validation.ts';
+import { STAGING_MARKER } from '../constants.ts';
 
 export type { ActiveRelease, RuntimeBundleManifest, ServerBundleManifest } from './validation.ts';
 export type { BundleResources, Layout } from './layout.ts';
 export { bundleResources, isWindowsTarget, releasesRoot, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
-export { availableSpace, browsersPath, gb, SPACE_MARGIN_BYTES } from './validation.ts';
+export { availableSpace, browsersPath, gb } from './validation.ts';
 export { removeTree } from './activation.ts';
 
 /** `platformTarget`, or 'unsupported' for thin bundles (no offline payload in the packaged resources). */

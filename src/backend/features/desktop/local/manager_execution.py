@@ -2,7 +2,8 @@
 from core.harness.registry import execution_catalog as bridge_gateway
 from core.harness.registry import execution_identity as bridge_identity
 from core.harness.registry import execution_account as skill_account
-from core.capabilities.plugins.management.contract import declared, MANAGERS
+from core.capabilities.plugins.management.contract import declared
+from core.capabilities.constants import EXECUTOR_MANAGERS
 
 
 def execute(*, manager, server_id, headers, cloud_backed, tool_name, input_schema, arguments):
@@ -35,7 +36,7 @@ def execute(*, manager, server_id, headers, cloud_backed, tool_name, input_schem
     if tool_name == "upload_skill_to_cloud":
         from features.desktop.local.skills.upload import upload
         return upload(user_id, **arguments)
-    kind = MANAGERS[manager]
+    kind = EXECUTOR_MANAGERS[manager]
     from features.desktop.local.skills import service as local_skill_service
     from features.desktop.local.plugins import service as local_plugin_service
     service = local_skill_service if kind == "skill" else local_plugin_service

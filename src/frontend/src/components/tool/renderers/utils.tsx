@@ -2,10 +2,9 @@ import React from 'react';
 import type { ToolCall } from '../../../types';
 import { unwrapMcpResult } from '../../../utils/mcpResult';
 import { t } from '../../../i18n';
+import { PREVIEW_LEN } from '../../../constants/tools';
 
 export { unwrapMcpResult };
-
-export const PREVIEW_LEN = 90;
 
 /** 证据锚点小徽章：条目自带 cite_id（后端中间件注入）时展示，让用户把
  *  正文里的 [锚文本](cite:e7) 与工具卡片里的具体条目肉眼对上。 */

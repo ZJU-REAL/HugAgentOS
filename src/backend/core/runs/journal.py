@@ -12,7 +12,8 @@ from typing import Any, Callable, Mapping, Optional
 from core.db.engine import SessionLocal
 from core.db.models import ChatRun, ChatRunOperation
 from core.runs.binding import durable_run_binding
-from core.runs.journal_domain import LIVE_STATUSES, DurableRunBinding, JournalReceipt, RecoveryDecision, RunAlreadyExists, RunJournalError, RunLeaseLost, RunNotFound
+from core.runs.constants import LIVE_STATUSES
+from core.runs.journal_domain import DurableRunBinding, JournalReceipt, RecoveryDecision, RunAlreadyExists, RunJournalError, RunLeaseLost, RunNotFound
 from core.infra.time import as_utc, utc_now
 from core.runs.journal_lifecycle import RunLifecycle
 from core.runs.journal_recovery import RunRecovery

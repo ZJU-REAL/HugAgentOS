@@ -5,6 +5,7 @@ import json
 import threading
 
 from features.desktop.observability import projection
+from features.desktop.constants import FIELDS
 
 
 def _call_with_deadline(fn, seconds: float = 10.0):
@@ -38,7 +39,7 @@ def test_oversized_field_is_cut_and_ids_are_kept():
 def test_payload_that_cannot_reach_the_limit_still_returns():
     # Every field already at the 8192-character cut size in 4-byte characters:
     # cutting the largest one again changes nothing, which used to spin forever.
-    fields = projection.FIELDS["tool"].split()
+    fields = FIELDS["tool"].split()
     payload = {k: "😀" * 9000 for k in fields}
     result = _call_with_deadline(lambda: projection.public_payload("tool", payload))
     assert result["truncated"] is True

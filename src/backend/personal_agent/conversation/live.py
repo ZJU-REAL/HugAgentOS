@@ -28,8 +28,10 @@ from sqlalchemy.orm import Session
 
 from core.infra.logging import get_logger
 from core.infra.redis import get_redis, redis_configured
+from core.runs.constants import EVENT_CURSOR_START
 from core.runs.events import store
 from core.runs.events.projection import ProjectionCodec
+from personal_agent.constants import DEVICE_ONLINE_WINDOW_S
 
 logger = get_logger(__name__)
 
@@ -81,7 +83,7 @@ class LocalFeed(store.LocalRunEventStream):
 
     async def tail(self, run_id: str) -> str:
         found = await self.read(run_id)
-        return found[-1][0] if found else store.START
+        return found[-1][0] if found else EVENT_CURSOR_START
 
 
 _REDIS = RedisFeed(_NO_PROJECTION)
@@ -108,7 +110,7 @@ async def follow(user_id: str) -> AsyncIterator[str]:
         cursor = await log.tail(user_id)
     except Exception as exc:  # noqa: BLE001 - a page that cannot follow still loads everything once
         logger.warning("pa_feed_tail_failed", error=type(exc).__name__)
-        cursor = store.START
+        cursor = EVENT_CURSOR_START
     # The page loads everything when it hears this, so changes made before the connection are not missed.
     yield "data: " + json.dumps({"type": "ready"}) + "\n\n"
     last = time.monotonic()
@@ -146,14 +148,13 @@ def _streaming_text_only(message) -> bool:
 
 
 def _device_came_online(device) -> bool:
-    from personal_agent.computer.devices import ONLINE_WINDOW
     if _changed(device, "name", "capabilities", "revoked", "control_enabled", "sessions_enabled", "epoch", "link_info"):
         return True
     history = inspect(device).attrs.last_seen.history
     if not history.has_changes():
         return False
     before = history.deleted[0] if history.deleted else None
-    return not before or before <= time.time() - ONLINE_WINDOW
+    return not before or before <= time.time() - DEVICE_ONLINE_WINDOW_S
 
 
 # Bookkeeping columns no page shows: renewing a lease is not a change.
@@ -163,7 +164,6 @@ _QUIET_CHANNEL_COLUMNS = _QUIET_COLUMNS | {"last_event_at", "updated_at"}
 CHANNELS_TOPIC = "channels"
 # Marks that a change without a topic of its own (tasks, computers, settings) was merged into a signal with topics.
 STATE_TOPIC = "state"
-COMPUTER_TOPIC = "computer"
 
 
 def _really_changed(obj, quiet=_QUIET_COLUMNS) -> bool:

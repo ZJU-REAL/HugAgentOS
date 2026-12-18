@@ -17,6 +17,7 @@ from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from tests.test_personal_agent_routing import sessions, personal_agent_on, turn, scripted  # noqa: F401
 from tests.test_personal_agent_file_memory import page, versions, workspace  # noqa: F401
+from personal_agent.constants import WRITER_USER
 
 
 # ---------------------------------------------------------------- the wiki: seeding and who may write what
@@ -135,14 +136,14 @@ def test_remember_goes_to_user_and_pinned_memory_and_is_injected(workspace, sess
 
 
 def test_stale_model_replace_preserves_newer_file(workspace, sessions):
-    from personal_agent.memory import layout, store
+    from personal_agent.memory import store
     from personal_agent.models import PersonalAgent
     agent, root = workspace
     with sessions() as db:
         entry = admit(AgentContext(db, "owner"), "Update the memory", "stale")
     async def concurrent_edit(plan):
         with sessions() as db:
-            store.write(db, db.get(PersonalAgent, agent["id"]), "MEMORY.md", "## 置顶\n- A newer decision.", None, writer=layout.USER_EDIT)
+            store.write(db, db.get(PersonalAgent, agent["id"]), "MEMORY.md", "## 置顶\n- A newer decision.", None, writer=WRITER_USER)
             db.commit()
     asyncio.run(turn(entry["message_id"], scripted(
         ("pa_memory_read", {"path": "MEMORY.md"}), concurrent_edit,

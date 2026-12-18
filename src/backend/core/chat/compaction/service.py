@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Optional
 from core.chat import inflight
 from core.config import settings as config_settings
 from core.llm.context import compaction as C
-from core.models.context_window import AUTO_COMPACT_MAX_RATIO, resolve_model_context_window
+from core.models.context_window import resolve_model_context_window
+from core.models.constants import AUTO_COMPACT_MAX_RATIO
 from core.llm.context.budget import estimate_context_budget, should_compact
 from core.chat.compaction.history import normalize_rows
 from core.chat.compaction.summary import _load_base_system_prompt, summarize_without_checkpoint
@@ -129,7 +130,6 @@ def load_session_history(
 # stored value is ignored (a 0.99 ratio leaves no room for the summary call
 # itself; a 0.3 ratio compacts a session into uselessness).
 _TRIGGER_RATIO_MIN = 0.5
-_TRIGGER_RATIO_MAX = AUTO_COMPACT_MAX_RATIO
 
 # Memo of the console-resolved ratio: (value, expires_at_monotonic). Matches
 # SystemConfigService's own cache window, so several turns starting at once cost
@@ -182,7 +182,7 @@ def _read_trigger_ratio() -> float:
     except (TypeError, ValueError):
         logger.warning("[compaction] chat.compress_in_turn_ratio 非法(%s)，忽略", raw)
         return fallback
-    if not _TRIGGER_RATIO_MIN <= parsed <= _TRIGGER_RATIO_MAX:
+    if not _TRIGGER_RATIO_MIN <= parsed <= AUTO_COMPACT_MAX_RATIO:
         logger.warning("[compaction] chat.compress_in_turn_ratio 越界(%s)，忽略", raw)
         return fallback
     return parsed

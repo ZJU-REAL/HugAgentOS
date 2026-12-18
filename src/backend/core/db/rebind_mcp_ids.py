@@ -94,10 +94,14 @@ def rebind_mcp_ids(
     mapping: dict[str, list[str]],
     *,
     tables: set[str] | None = None,
+    skill_ids: set[str] | None = None,
 ) -> dict[str, int]:
     """Replace every bound server id in ``mapping`` with its new ids; returns rows changed per table.
 
     ``tables`` limits the rewrite to those binding tables (default: all of them).
+    ``skill_ids``, when given, collects the ``admin_skills`` rows rewritten: these
+    Core statements bypass the session hooks, so the caller passes them to
+    ``skills.store.write.rewritten`` before it commits.
     """
     if not mapping:
         return {}
@@ -127,4 +131,6 @@ def rebind_mcp_ids(
                     values["updated_at"] = datetime.now(timezone.utc)
                 bind.execute(target.update().where(identity).values(values))
                 counts[name] = counts.get(name, 0) + 1
+                if name == "admin_skills" and skill_ids is not None:
+                    skill_ids.add(str(row["skill_id"]))
     return counts

@@ -218,7 +218,7 @@ def test_subagent_prompt_kind_has_three_independent_filesystem_parts():
 
 
 def test_subagent_table_folds_and_truncates_description_to_the_shared_limit():
-    from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
+    from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
 
     long_desc = "第一行|带竖线\n第二行" + "字" * (AGENT_DESCRIPTION_MAX_LENGTH * 2)
     section = build_subagent_prompt_section(
@@ -237,7 +237,7 @@ def test_user_agent_api_accepts_description_up_to_the_shared_limit():
     from pydantic import ValidationError
 
     from api.personal_agents import AgentCreateRequest, AgentUpdateRequest
-    from core.capabilities.agents.base_constants import AGENT_DESCRIPTION_MAX_LENGTH
+    from core.capabilities.constants import AGENT_DESCRIPTION_MAX_LENGTH
 
     ok = "字" * AGENT_DESCRIPTION_MAX_LENGTH
     assert AgentCreateRequest(name="n", description=ok).description == ok

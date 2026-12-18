@@ -13,8 +13,9 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { formatStatus } from '../net/index.ts';
 import {
-  availableSpace, fileSha256, fileSize, gb, type RuntimeDownload, SPACE_MARGIN_BYTES, type VerifiedArchive,
+  availableSpace, fileSha256, fileSize, gb, type RuntimeDownload, type VerifiedArchive,
 } from '../payload/index.ts';
+import { SPACE_MARGIN_BYTES } from '../constants.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';

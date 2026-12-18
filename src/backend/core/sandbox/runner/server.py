@@ -25,6 +25,7 @@ from pydantic import BaseModel
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("script-runner")
 
+from core.sandbox.workspace import paths
 from core.sandbox.workspace.paths import session_root
 
 from .process_runtime import spawn_subprocess
@@ -63,11 +64,12 @@ app = FastAPI(
 # ``~/.hugagent/workspace`` via ``SCRIPT_RUNNER_WORKSPACE``. Everything under here
 # is created on first use; ``.sessions/<hash>`` is the per-conversation boundary
 # and ``_validate_workspace_path`` confines file API access to that directory.
-WORKSPACE_ROOT = os.getenv("SCRIPT_RUNNER_WORKSPACE", "/workspace")
 # Skills reach this container as two read-only mounts (see docker-compose.yml):
 # the shared tree, and the root holding every user's per-user view. A session
 # gets its own user's view linked in as ``<workspace>/skills``.
 MAX_SCRIPT_SIZE = 512 * 1024  # 512KB
+# Same env var and default as settings.sandbox.artifact_max_bytes
+# (core/config/sandbox_settings.py); the runner process does not load settings.
 MAX_ARTIFACT_EXPORT_BYTES = max(
     1, int(os.getenv("SANDBOX_ARTIFACT_MAX_BYTES", str(100 * 1024 * 1024)))
 )
@@ -102,14 +104,14 @@ def _session_workspace(
 ) -> Path:
     """Return the durable filesystem root owned by one conversation session."""
     value = _validate_session_id(session_id)
-    workspace = Path(session_root(WORKSPACE_ROOT, value))
+    workspace = Path(session_root(paths.WORKSPACE, value))
     if create:
         workspace.mkdir(parents=True, exist_ok=True)
         if user_id:
             _validate_user_id(user_id)
         _workspace_rules().prepare_workspace(
             workspace,
-            WORKSPACE_ROOT,
+            paths.WORKSPACE,
             user_id,
             capability_view_key,
         )
@@ -223,7 +225,7 @@ if _is_local():
         )
     # npm/vite need a writable HOME for cache/config; keep the real one locally.
     SAFE_ENV["HOME"] = os.getenv("HOME") or os.getenv("USERPROFILE") or _TEMP_ROOT
-    _workspace_rules().prepare_runtime(WORKSPACE_ROOT)
+    _workspace_rules().prepare_runtime(paths.WORKSPACE)
 
 # Pre-create fontconfig cache dir once (avoids per-request mkdir)
 Path(SAFE_ENV["XDG_CACHE_HOME"], "fontconfig").mkdir(parents=True, exist_ok=True)
@@ -318,10 +320,10 @@ def _validate_workspace_path(
     """
     workspace = _session_workspace(session_id, create=True, user_id=user_id).resolve()
     rules = _workspace_rules()
-    p = rules.file_path(path, workspace, WORKSPACE_ROOT).resolve()
+    p = rules.file_path(path, workspace, paths.WORKSPACE).resolve()
     allowed_roots = [
         workspace,
-        *(p.resolve() for p in rules.extra_roots(WORKSPACE_ROOT, user_id, read_only=read_only)),
+        *(p.resolve() for p in rules.extra_roots(paths.WORKSPACE, user_id, read_only=read_only)),
     ]
     for allowed in allowed_roots:
         try:

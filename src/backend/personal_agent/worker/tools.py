@@ -2,7 +2,6 @@
 import json
 import logging
 from contextlib import suppress
-import os
 import re
 import shlex
 import time
@@ -11,11 +10,13 @@ from typing import Literal
 from agentscope.message import TextBlock
 from agentscope.tool._response import ToolChunk
 
+from core.config.personal_agent_settings import personal_agent_settings
 from core.db.engine import SessionLocal
 from core.db.threads import off_loop, run_db
 from core.llm.factory.tools.definitions import function_tool
 from personal_agent.tasks.guards import owned_task
 from personal_agent.tools.responses import response
+from personal_agent.constants import BACKGROUND_LIMIT_S
 
 log = logging.getLogger(__name__)
 # New input reaches the Worker within this long while a command runs (§6.3).
@@ -52,10 +53,10 @@ def payload(chunk):
 def live_commands(chat_id):
     """Commands of this Worker session that are still running."""
     from core.db.models.command import CommandTask
-    from personal_agent.worker.settle import LIVE_COMMANDS
+    from core.sandbox.constants import COMMAND_LIVE_STATUSES
     with SessionLocal() as db:
         return [row.task_id for row in db.query(CommandTask.task_id).filter(
-            CommandTask.chat_id == chat_id, CommandTask.status.in_(LIVE_COMMANDS))]
+            CommandTask.chat_id == chat_id, CommandTask.status.in_(COMMAND_LIVE_STATUSES))]
 
 
 def register_report(toolkit, ident, uid):
@@ -145,16 +146,16 @@ def register_bash(toolkit, request, loader, ident, uid):
         from personal_agent.computer.sandbox import get_personal_sandbox_provider
         from personal_agent.sessions.session_cli_install import ensure_cli
         from personal_agent.sessions.session_auth import mint, key
-        from personal_agent.worker.executor import BACKGROUND_LIMIT
         from core.infra.ephemeral import get_ephemeral_state
         from hugagent_cli.transport import enabled
         provider = get_personal_sandbox_provider()
         await ensure_cli(provider, state["box"], uid)
         # Valid as long as a background command may run; dropped as soon as a command ends in the foreground.
-        token = await mint(ident, uid, (timeout or BACKGROUND_LIMIT) + 60)
-        server = os.environ.get("PERSONAL_AGENT_CLI_SERVER", "http://backend:3001")
+        token = await mint(ident, uid, (timeout or BACKGROUND_LIMIT_S) + 60)
+        settings = personal_agent_settings()
+        server = settings.cli_server
         # Most deployments are private networks without TLS, so plain HTTP is allowed unless disabled.
-        allow_http = "1" if enabled(os.environ.get("PERSONAL_AGENT_CLI_ALLOW_HTTP", "1")) else "0"
+        allow_http = "1" if enabled(settings.cli_allow_http) else "0"
         # The command text is stored with the command record, so the credential travels in a file the shell deletes.
         secret = await provider.put_secret(state["box"], "export HUGAGENT_SERVER=" + shlex.quote(server)
                                            + " HUGAGENT_API_KEY=" + shlex.quote(token)

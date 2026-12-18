@@ -6,9 +6,6 @@ from dataclasses import dataclass, field
 from core.memory.retrieval_types import MemoryRetrievalResult
 
 
-IDENTITY_CACHE_TTL_S = 60.0
-
-
 @dataclass
 class MemoryState:
     last_retrieval: 'weakref.WeakKeyDictionary[asyncio.Task, MemoryRetrievalResult]' = field(default_factory=lambda: weakref.WeakKeyDictionary())

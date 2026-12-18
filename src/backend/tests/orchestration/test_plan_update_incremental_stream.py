@@ -65,3 +65,18 @@ async def test_failed_call_or_missing_plan_pushes_nothing(saved):
 
     assert not any(e["type"] == "plan_update" for e in out)
     assert saved == [] and turn.last_plan is None
+
+
+@pytest.mark.asyncio
+async def test_wrap_up_result_is_remembered_for_the_turn_end_fallback(saved):
+    events = [
+        ("tool_call", {"name": "wrap_up", "id": "w1", "args": {"not_done": [2]}}),
+        ("tool_result", {"name": "wrap_up", "id": "w1", "status": "success", "metadata": {"plan": PLAN}}),
+    ]
+    turn = _turn(_call("p1", {"plan": PLAN}) + events)
+    await _drain(turn)
+    assert turn.plan_wrapped_up is True
+
+    turn = _turn(events + _call("p2", {"plan": PLAN}))
+    await _drain(turn)
+    assert turn.plan_wrapped_up is False

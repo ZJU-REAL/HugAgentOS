@@ -36,32 +36,16 @@ def _write_skill(root: Path, skill_id: str, description: str, version: str) -> N
     )
 
 
-def test_default_sources_and_priorities():
+def test_default_sources_and_priorities(monkeypatch):
+    """Skills come from the shipped folder and the database; no directory source or env override."""
+    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)
+    for name in ("HUGAGENT_USER_SKILLS_DIR", "HUGAGENT_PROJECT_SKILLS_DIR", "HUGAGENT_ADMIN_SKILLS_DIR"):
+        monkeypatch.setenv(name, "/ignored")
     sources = {src.name: src for src in get_default_skill_sources()}
 
-    assert list(sources) == ["built-in", "admin", "user", "project"]
-    assert {name: src.priority for name, src in sources.items()} == {
-        "built-in": 0,
-        "admin": 75,
-        "user": 50,
-        "project": 100,
-    }
+    assert {name: src.priority for name, src in sources.items()} == {"built-in": 0, "admin": 75}
     assert sources["built-in"].root_dir == BUILTIN_DIR.resolve()
     assert sources["built-in"].enabled is True
-
-
-def test_skill_source_directories_follow_env_overrides(monkeypatch, tmp_path):
-    monkeypatch.setenv("HUGAGENT_USER_SKILLS_DIR", str(tmp_path / "user"))
-    monkeypatch.setenv("HUGAGENT_PROJECT_SKILLS_DIR", str(tmp_path / "project"))
-    monkeypatch.setenv("HUGAGENT_ADMIN_SKILLS_DIR", str(tmp_path / "admin"))
-    monkeypatch.setenv("HUGAGENT_DISABLE_PROJECT_SKILLS", "1")
-
-    sources = {src.name: src for src in get_default_skill_sources()}
-
-    assert sources["user"].root_dir == (tmp_path / "user").resolve()
-    assert sources["project"].root_dir == (tmp_path / "project").resolve()
-    assert sources["admin"].root_dir == (tmp_path / "admin").resolve()
-    assert sources["project"].enabled is False
 
 
 def test_loader_reads_builtin_metadata(builtin_loader):

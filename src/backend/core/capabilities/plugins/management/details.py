@@ -12,6 +12,7 @@ from core.capabilities.plugins.packaging.presentation import overlay_market_meta
 from core.capabilities.plugins.packaging.models import NormalizedPlugin, NormalizedSkill
 from core.capabilities.skills.installation import strip_frontmatter as _strip_frontmatter
 from sqlalchemy.orm import Session
+from core.capabilities.constants import SECRETS_FILENAME
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
     except Exception as fallback_error:  # noqa: BLE001
         from core.infra.failures import record_best_effort_failure
         record_best_effort_failure('core.capabilities.plugins.management.details:_skill_component_preview', fallback_error)
-    files = sorted(k for k in (sk.extra_files or {}).keys() if k != "secrets.json")
+    files = sorted(k for k in (sk.extra_files or {}).keys() if k != SECRETS_FILENAME)
     return {
         "skill_id": sk.name,
         "name": sk.name,

@@ -27,7 +27,12 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from core.capabilities.catalog.common import _item, _normalize_kind
-from core.capabilities.catalog.loader import _write_catalog, ensure_default_catalog, load_catalog
+from core.capabilities.catalog.loader import (
+    _write_catalog,
+    ensure_default_catalog,
+    load_catalog,
+    shared_catalog,
+)
 
 __all__ = [
     "get_catalog",
@@ -56,8 +61,7 @@ def is_enabled(kind: str, item_id: str) -> bool:
     if kind not in {"skills", "agents", "mcp", "kb"}:
         return False
 
-    cat = get_catalog(include_runtime_details=False)
-    node = cat.get(kind)
+    node = shared_catalog(include_runtime_details=False).get(kind)
     if not isinstance(node, list):
         return False
     for item in node:
@@ -68,8 +72,7 @@ def is_enabled(kind: str, item_id: str) -> bool:
 
 def get_enabled_ids(kind: str) -> List[str]:
     kind = _normalize_kind(kind)
-    cat = get_catalog(include_runtime_details=False)
-    node = cat.get(kind)
+    node = shared_catalog(include_runtime_details=False).get(kind)
     if not isinstance(node, list):
         return []
     out: List[str] = []

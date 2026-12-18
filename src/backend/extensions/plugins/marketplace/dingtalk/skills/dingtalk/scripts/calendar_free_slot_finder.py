@@ -23,7 +23,6 @@ from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional, Tuple
 
 TZ = timezone(timedelta(hours=8))
-SLOT_STEP_MIN = 30
 
 
 def run_dws(

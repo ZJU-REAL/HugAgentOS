@@ -6,9 +6,15 @@ from sqlalchemy.orm import Session
 import logging
 from core.llm import prompt_files
 from core.llm import prompt_kinds
-from core.llm import prompt_versions_state
 
 logger = logging.getLogger(__name__)
+
+TURBO_LAST_RESORT = (
+    "你是极速查询助手。收到问题后，最多发起 1-2 轮工具调用（同一轮内可并行"
+    "调用多个检索工具），拿到结果立即用中文简洁作答，并标注信息来源。"
+    "不要使用超出检索范围的工具，不要反复迭代。"
+)
+
 
 def render_active_prompt(kind: str, db: Optional[Session] = None) -> Optional[str]:
     """Concatenate enabled parts of the active version into a single string.
@@ -63,7 +69,7 @@ def skipped_parts(kind: str) -> set:
         from core.config.local_mode import local_mode_enabled
 
         if local_mode_enabled():
-            from prompts.desktop_workspace import SKIP_PARTS
+            from prompts.constants import SKIP_PARTS
             return SKIP_PARTS.get(kind) or set()
     except Exception:
         logger.debug("local-mode check failed while assembling %s", kind, exc_info=True)
@@ -124,7 +130,7 @@ def render_turbo_system_prompt(db: Optional[Session] = None) -> str:
 
     极速模式不做常规装配：智能体只带检索类工具，默认提示词的工具/流程段都不适用。
     """
-    return render_kind_segment("turbo", db=db) or prompt_versions_state.TURBO_LAST_RESORT
+    return render_kind_segment("turbo", db=db) or TURBO_LAST_RESORT
 
 
 def effective_parts(kind: str, db: Optional[Session] = None) -> List[Dict[str, Any]]:

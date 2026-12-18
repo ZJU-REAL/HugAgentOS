@@ -14,18 +14,11 @@ from core.db.models import Artifact
 from core.infra.time import utc_now
 from core.files.edition import artifact_access_metadata
 from core.projects.source import reserve_sqlite_writer
-
-MAX_TEXT_BYTES = 2 * 1024 * 1024
-TEXT_EXTENSIONS = frozenset(
-    "md markdown mdx txt log csv tsv json json5 jsonl ndjson xml yaml yml ini conf "
-    "env toml lock py js ts tsx jsx mjs cjs html htm css scss sass less "
-    "sh bash zsh fish ps1 bat cmd go rs java kt swift c cpp cc h hpp rb php r "
-    "sql graphql gql proto vue svelte astro".split()
-)
+from core.files.constants import EDITABLE_TEXT_EXTENSIONS, EDITABLE_TEXT_MAX_BYTES
 
 
 def decode_text(data: bytes) -> str:
-    if len(data) > MAX_TEXT_BYTES:
+    if len(data) > EDITABLE_TEXT_MAX_BYTES:
         raise HTTPException(413, "在线编辑最多支持 2 MiB 文本")
     try:
         text = data.decode("utf-8")
@@ -65,10 +58,10 @@ class ArtifactTextService:
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         mime = (artifact.mime_type or "").lower()
         if mime.startswith(("image/", "audio/", "video/")) or (
-            ext not in TEXT_EXTENSIONS and not mime.startswith("text/")
+            ext not in EDITABLE_TEXT_EXTENSIONS and not mime.startswith("text/")
         ):
             raise HTTPException(415, "此格式不支持在线编辑")
-        if artifact.size_bytes > MAX_TEXT_BYTES:
+        if artifact.size_bytes > EDITABLE_TEXT_MAX_BYTES:
             raise HTTPException(413, "在线编辑最多支持 2 MiB 文本")
         return artifact, level
 

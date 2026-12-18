@@ -159,7 +159,7 @@ def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> N
         import json as _json
 
         from core.files.artifacts.reader import fetch_parsed_text, load_artifact_meta
-        from core.llm.runtime.hooks_constants import MAX_FILE_CONTENT_CHARS
+        from core.llm.constants import MAX_FILE_CONTENT_CHARS
         from core.llm.runtime.turn_state import get_artifact_read_state
 
         fid = (file_id or "").strip()

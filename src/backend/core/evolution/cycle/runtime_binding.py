@@ -24,6 +24,11 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from core.evolution.contract import (
+    AssetBundle,
+    AssetRef,
+    build_bundle,
+)
+from core.evolution.constants import (
     ASSET_KB,
     ASSET_MEMORY,
     ASSET_MODEL,
@@ -31,9 +36,6 @@ from core.evolution.contract import (
     ASSET_PROMPT,
     ASSET_SKILL,
     ASSET_WORKFLOW,
-    AssetBundle,
-    AssetRef,
-    build_bundle,
 )
 
 logger = logging.getLogger(__name__)

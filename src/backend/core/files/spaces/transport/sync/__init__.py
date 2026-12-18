@@ -29,6 +29,7 @@ from core.files.spaces.transport.sync.manifest import (
     Baseline, Base, Local, conflict_name, locally_changed, plan,
 )
 from core.files.spaces.transport.sync.remote import PreconditionFailed, RemoteSpace
+from core.files.constants import SYNC_STATE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ _DOWNLOAD_BATCH = 64
 
 def state_path(grant) -> str:
     digest = hashlib.sha256(grant.prefix.encode()).hexdigest()[:32]
-    return f"{sandbox_io.STATE_DIR}/{digest}.json"
+    return f"{SYNC_STATE_DIR}/{digest}.json"
 
 
 def _containing(grants, actor, path):

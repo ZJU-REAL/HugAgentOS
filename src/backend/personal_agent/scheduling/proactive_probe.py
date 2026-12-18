@@ -21,10 +21,11 @@ from datetime import datetime, timezone
 
 from sqlalchemy import Text, and_, exists, func, or_, select
 
-from core.chat.sidebar_status import BACKGROUND_KINDS
 from core.db.models import ChatMessage, ChatRun, ChatSession, Project
 from core.db.reserved_chats import ordinary_chat_filter
+from core.runs.constants import BACKGROUND_RUN_KINDS, LIVE_STATUSES
 from personal_agent.models import PersonalSessionOperation, PersonalWorkItem
+from personal_agent.constants import HEARTBEAT_KEY_PREFIX, RETELL_SEC
 
 log = logging.getLogger(__name__)
 MAX_ITEMS = 5
@@ -57,7 +58,6 @@ SENDER_CHARS = 80
 SUBJECT_CHARS = 60
 TITLE_CHARS = 60
 ERROR_CHARS = 200
-LIVE_RUNS = ("pending", "running")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _mail_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pa-proactive-mail")
 
@@ -92,7 +92,7 @@ def own_runs(uid, skip=()):
     A run someone else started in a shared chat is not the owner's, a run in a channel bot's chat was
     started by whoever wrote to the bot, and automations are not activity. skip is agent_runs()."""
     kind = func.coalesce(ChatRun.request_payload["kind"].as_string(), "chat")
-    mine = and_(ChatRun.user_id == uid, _reviewable(uid), ordinary_chat_filter(ChatRun.chat_id), kind.not_in(BACKGROUND_KINDS))
+    mine = and_(ChatRun.user_id == uid, _reviewable(uid), ordinary_chat_filter(ChatRun.chat_id), kind.not_in(BACKGROUND_RUN_KINDS))
     return and_(mine, ChatRun.run_id.not_in(sorted(skip))) if skip else mine
 
 def _reviewable(uid):
@@ -103,8 +103,7 @@ def _reviewable(uid):
         or_(ChatSession.extra_data.is_(None), ~func.cast(ChatSession.extra_data, Text).contains('"automation_run"')))
 
 def _not_proactive():
-    from personal_agent.scheduling.heartbeat import KEY_PREFIX
-    return ~PersonalWorkItem.request_key.like(KEY_PREFIX + "%")
+    return ~PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%")
 
 # ---------------------------------------------------------------- new since the last check
 
@@ -151,7 +150,7 @@ def _chat_item(row):
 
 def _settled_chats(uid, now):
     """Reviewable chats nobody is working in: no live run, and the last message is not fresh."""
-    live = exists().where(ChatRun.chat_id == ChatSession.chat_id, ChatRun.status.in_(LIVE_RUNS))
+    live = exists().where(ChatRun.chat_id == ChatSession.chat_id, ChatRun.status.in_(LIVE_STATUSES))
     return (select(ChatSession.chat_id, ChatSession.title, ChatSession.last_message_at, Project.name)
         .outerjoin(Project, Project.project_id == ChatSession.project_id)
         .where(_reviewable(uid), ~live, ChatSession.last_message_at < _dt(now - CHAT_SETTLED_SEC)))
@@ -229,9 +228,8 @@ def declined_chats(db, agent, now):
     by the user or because nobody answered for a day (proactive_tasks.expire), in the last days.
     The chat itself has not changed, so the next check that reviews chats would name it again and its
     task would ask for the same action again. A message after the refusal makes the chat a lead again."""
-    from personal_agent.scheduling.heartbeat import KEY_PREFIX, RETELL_SEC
     rows = db.execute(select(PersonalWorkItem.checkpoint, PersonalWorkItem.updated_at).where(PersonalWorkItem.agent_id == agent.id,
-        PersonalWorkItem.request_key.like(KEY_PREFIX + "%"), PersonalWorkItem.updated_at > _dt(now - RETELL_SEC))
+        PersonalWorkItem.request_key.like(HEARTBEAT_KEY_PREFIX + "%"), PersonalWorkItem.updated_at > _dt(now - RETELL_SEC))
         .order_by(PersonalWorkItem.updated_at.desc()).limit(50)).all()
     out = {}
     for checkpoint, updated in rows:

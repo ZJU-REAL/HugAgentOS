@@ -3,7 +3,8 @@ from __future__ import annotations
 import hashlib
 from typing import Any, Dict, List
 from core.evolution.evidence.credit import CreditFeatures, assign_credit
-from core.evolution.ir import RISK_HIGH, EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.constants import RISK_HIGH
 import logging
 from core.evolution.cycle import candidate_records
 

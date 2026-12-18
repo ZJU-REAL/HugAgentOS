@@ -9,7 +9,6 @@ not close the race. Deletes always use that re-check.
 """
 from __future__ import annotations
 
-import os
 import threading
 import uuid
 
@@ -19,6 +18,7 @@ from core.files.spaces.access import identifier
 from core.files.spaces.transport.sync.manifest import Remote
 from core.files.storage.entries import validate_key
 from core.files.storage.s3_directory import is_not_found, is_precondition_failed
+from core.config.environment import deployment_environment
 
 _CONDITIONAL: dict[tuple, bool] = {}
 _CONDITIONAL_LOCK = threading.Lock()
@@ -91,7 +91,7 @@ class RemoteSpace:
             return _CONDITIONAL[identity]
 
     def _probe(self) -> bool:
-        environment = identifier(os.getenv("ENVIRONMENT", os.getenv("ENV", "dev")))
+        environment = identifier(deployment_environment())
         key = f"{environment}/.hugagent-sync-probe/{uuid.uuid4().hex}"
         self.client.put_object(Bucket=self.bucket, Key=key, Body=b"probe")
         try:

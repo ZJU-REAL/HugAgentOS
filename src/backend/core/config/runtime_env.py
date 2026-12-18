@@ -10,6 +10,3 @@ def local_data_dir() -> Path:
     到各处就会在改默认值时漏掉一处，所以只在这里算一次。
     """
     return Path(os.getenv("HUGAGENT_HOME", str(Path.home() / ".hugagent"))).expanduser()
-
-
-CAPS_ROOT_ENV = "HUGAGENT_CAPS_ROOT"

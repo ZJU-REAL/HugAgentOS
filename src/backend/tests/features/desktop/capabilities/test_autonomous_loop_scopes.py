@@ -140,7 +140,8 @@ async def test_resumed_loop_uses_persisted_iteration_and_distinct_review_scopes(
     from copy import deepcopy
 
     import orchestration.loops.driver as loop
-    from orchestration.loops.requirements import DONE, GoalSpec
+    from orchestration.loops.requirements import GoalSpec
+    from orchestration.loops.constants import DONE
 
     Harness(monkeypatch, [{"id": "R1", "description": "pending"}])
     ledger = loop._new_ledger("same goal", [{"id": "R1", "description": "pending"}])

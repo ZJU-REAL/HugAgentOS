@@ -19,10 +19,9 @@ import os
 import shutil
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
+from features.desktop.constants import KIND_TOOLS
 
 logger = logging.getLogger(__name__)
-
-KIND_TOOLS = "tools"
 
 
 def _account_dir(state: Dict[str, Any]) -> Optional[Path]:
@@ -37,7 +36,7 @@ def _account_dir(state: Dict[str, Any]) -> Optional[Path]:
 
 def _validator(kind: str) -> Callable[[Any], Dict[str, Any]]:
     from core.capabilities import manifest_protocol as protocol
-    from core.capabilities.identity_rules import KIND_SKILL
+    from core.capabilities.constants import KIND_SKILL
 
     if kind == KIND_TOOLS:
         return protocol.validate_manifest

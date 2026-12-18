@@ -31,9 +31,9 @@ import core.chat.runtime.admission as admission
 from core.chat.plan_progress import load_plan_progress, plan_is_unfinished, render_plan_checklist
 from core.db.threads import run_db, run_in_session
 from core.db.models import Job
-from core.llm.context.ir_constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 from core.llm.context.items import make_text_context_item, session_context_metadata
 from sqlalchemy.orm.attributes import flag_modified
+from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
 
 logger = logging.getLogger(__name__)
 

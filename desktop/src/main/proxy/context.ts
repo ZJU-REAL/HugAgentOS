@@ -14,19 +14,6 @@ export interface ProxyTuning {
   sweepMs: number;
 }
 
-export const DEFAULT_TUNING: ProxyTuning = {
-  headerBudgetMs: 120_000,
-  websocketConnectMs: 15_000,
-  pingMs: 15_000,
-  sweepMs: 60_000,
-};
-
-export const TARGET_HEADER = 'x-hugagent-target';
-export const BRIDGE_SECRET_HEADER = 'x-desktop-bridge';
-export const BRIDGE_USER_HEADER = 'x-desktop-bridge-user';
-/** The workbench platform's bootstrap key, sent by the SPA; never forwarded upstream. */
-export const WORKBENCH_KEY_HEADER = 'x-workbench-native';
-
 export class ProxyContext {
   readonly deps: ProxyDeps;
   readonly tuning: ProxyTuning;

@@ -1,12 +1,10 @@
 import { scrollIntoPane, type OutlineNode } from '../canvasDocument';
+import { HEADING_CANDIDATES } from '../../../constants/chat';
 
 // docx-preview (default className "docx") renders Word headings as
 // <p class="docx_<styleId>">: English templates use "Heading1", Chinese ones the
 // bare level ("1" = 标题 1).
 const DOCX_HEADING = /^docx_(?:heading)?([1-6])$/i;
-
-/** Selector for every element `headingLevel` may recognise. */
-export const HEADING_CANDIDATES = 'h1, h2, h3, h4, h5, h6, p[class*="docx_"]';
 
 /** Heading level of a rendered markdown/HTML tag or docx-preview paragraph, else null. */
 export function headingLevel(el: Element): number | null {

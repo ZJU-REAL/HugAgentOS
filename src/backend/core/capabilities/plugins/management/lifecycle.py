@@ -12,7 +12,8 @@ from core.infra.time import utc_now
 from core.capabilities.plugins.packaging.presentation import validate_icon
 from core.capabilities.plugins.management import projection as plugin_projection
 from core.capabilities.plugins.packaging import sources as plugin_sources
-from sqlalchemy.orm import Session
+from core.capabilities.skills.store import write as skill_store
+from sqlalchemy.orm import Session, load_only
 
 logger = logging.getLogger(__name__)
 
@@ -37,17 +38,14 @@ def uninstall_plugin(
             else model.owner_user_id.is_(None)
         )
 
-    removed_skill_ids = [
-        sid
-        for (sid,) in db.query(AdminSkill.skill_id).filter(
-            AdminSkill.source_plugin == slug, _owner_filter(AdminSkill)
-        )
-    ]
-    n_sk = (
+    removed_skill_ids = skill_store.delete(
+        db,
         db.query(AdminSkill)
+        .options(load_only(AdminSkill.skill_id))  # not the attachments
         .filter(AdminSkill.source_plugin == slug, _owner_filter(AdminSkill))
-        .delete(synchronize_session=False)
+        .all(),
     )
+    n_sk = len(removed_skill_ids)
     user_grants.forget(
         db,
         [
@@ -65,8 +63,7 @@ def uninstall_plugin(
 
     db.delete(row)
     db.commit()
-    plugin_projection._purge_sandbox_skill_files(removed_skill_ids)
-    plugin_projection.refresh_after_change(owner_user_id)
+    plugin_projection.refresh_after_change(owner_user_id, removed_skill_ids)
     plugin_projection._remove_plugin_from_store(slug)
     logger.info("plugin_uninstalled: id=%s slug=%s skills=%d mcp=%d", install_id, slug, n_sk, n_mcp)
     return {"install_id": install_id, "slug": slug, "removed_skills": n_sk, "removed_mcp": n_mcp}
@@ -93,8 +90,9 @@ def set_plugin_enabled(
     skill_ids = plugin_sources.component_keys(cids, "skills")
     server_ids = plugin_sources.component_keys(cids, "mcp")
     if skill_ids:
-        db.query(AdminSkill).filter(AdminSkill.skill_id.in_(skill_ids)).update(
-            {AdminSkill.is_enabled: enabled}, synchronize_session=False
+        skill_store.set_enabled(
+            db.query(AdminSkill).options(load_only(AdminSkill.skill_id, AdminSkill.is_enabled))
+            .filter(AdminSkill.skill_id.in_(skill_ids)).all(), enabled
         )
     if server_ids:
         # Query all MCP servers at once, then decide row by row for stdio (needs runtime) — stdio stays disabled even when the plugin as a whole is enabled.
@@ -138,7 +136,7 @@ def set_plugin_component_enabled(
         sk = db.query(AdminSkill).filter(AdminSkill.skill_id == component_id).first()
         if sk is None:
             raise ResourceNotFoundError("admin_skill", component_id)
-        sk.is_enabled = bool(enabled)
+        skill_store.set_enabled([sk], enabled)
         effective = sk.is_enabled
     else:
         if component_id not in (plugin_sources.component_keys(cids, "mcp")):

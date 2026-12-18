@@ -1,8 +1,8 @@
 """Coordinate the main agent lifecycle."""
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory
 from core.agent_runtime.integrations import memory_session
+from core.agent_runtime.integrations import post_turn
 from core.ontology import output_review_state
 from core.ontology import runtime_pack
 from core.runs.tool_effects import errors
@@ -17,7 +17,6 @@ from typing import Any, Dict, List
 
 import core.agent_runtime.budget as budget
 import core.agent_runtime.direct as direct
-import core.agent_runtime.events as events
 import core.agent_runtime.integrations.evolution as evolution
 import core.agent_runtime.integrations.memory_budget as memory_budget
 import core.agent_runtime.integrations.ontology_evidence as ontology_evidence
@@ -26,10 +25,12 @@ import core.agent_runtime.skills as skills
 import core.agent_runtime.targets as targets
 import core.chat.message_parser as message_parser
 import core.chat.plan_progress as plan_progress
-from core.llm.tools.plan_update import apply_wrap_up
+from core.db.threads import run_db
+from core.harness.hooks import find_hook_paused
+from core.llm.tools.plan_update import close_plan_at_turn_end
 
 
-from core.agent_runtime import prepare_main, stream_main
+from core.agent_runtime import prepare_main, stream_main, turn_resources
 from core.agent_runtime.main_state import MainTurn
 
 logger = logging.getLogger(__name__)
@@ -51,13 +52,7 @@ async def astream_chat_workflow(
             await cancel_and_join(turn.review_task)
         if turn.review_owner is not None:
             output_review_state.release_output_review(turn.ontology_runtime, owner=turn.review_owner)
-        await _close_turn(turn)
-
-
-async def _close_turn(turn: MainTurn) -> None:
-    if turn.streaming_agent is not None and not turn.closed:
-        turn.closed = True
-        await turn.streaming_agent.shutdown()
+        await turn_resources.close_turn(turn)
 
 
 async def _stream_turn(turn: MainTurn):
@@ -143,17 +138,24 @@ async def _stream_turn(turn: MainTurn):
         _mem0_write_enabled,
     )
 
-    turn.session_memory = await memory_session.open_session_memory(
-        chat_id=_mem0_chat_id,
-        scope_user_id=_mem0_scope_user_id,
-        workspace_id=turn.memory_workspace_id,
-        user_message=turn.user_message,
-        memory_enabled=turn.memory_enabled,
-        # The retrieval budget is part of the orchestration profile: how long
-        # this task type is willing to wait for memory is an assembly decision,
-        # not a global constant. Resolved here because retrieval starts before
-        # the agent is built.
-        budget_ms=memory_budget._profile_memory_budget_ms(turn.context),
+    # The memory snapshot read and the anchor counter read are independent
+    # queries on the path to the first token; run them side by side.
+    turn.session_memory, _anchor_start = await asyncio.gather(
+        memory_session.open_session_memory(
+            chat_id=_mem0_chat_id,
+            scope_user_id=_mem0_scope_user_id,
+            workspace_id=turn.memory_workspace_id,
+            user_message=turn.user_message,
+            memory_enabled=turn.memory_enabled,
+            # The retrieval budget is part of the orchestration profile: how long
+            # this task type is willing to wait for memory is an assembly decision,
+            # not a global constant. Resolved here because retrieval starts before
+            # the agent is built.
+            budget_ms=memory_budget._profile_memory_budget_ms(turn.context),
+        ),
+        asyncio.to_thread(
+            allocator.anchor_start_for_chat, str(turn.context.get("chat_id") or "") or None
+        ),
     )
 
     # ── Main-route streaming ──────────────────────────────────────
@@ -168,11 +170,7 @@ async def _stream_turn(turn: MainTurn):
     _stream_errored = False
     # 证据锚点发号器：跨轮续号；创建后绑到 agent 上（见下方 attach_allocator），
     # 中间件与本函数由此共享同一个计数器
-    turn.anchor_allocator = allocator.AnchorAllocator(
-        await asyncio.to_thread(
-            allocator.anchor_start_for_chat, str(turn.context.get("chat_id") or "") or None
-        )
-    )
+    turn.anchor_allocator = allocator.AnchorAllocator(_anchor_start)
 
     try:
         async with _aclosing(prepare_main.prepare_main(turn)) as phase:
@@ -197,19 +195,19 @@ async def _stream_turn(turn: MainTurn):
 
         unknown_outcome = errors.find_tool_outcome_unknown(e)
         if unknown_outcome is not None:
-            if turn.streaming_agent is not None:
-                await _close_turn(turn)
+            await turn_resources.close_turn(turn)
             if unknown_outcome is e:
                 raise
             raise unknown_outcome from e
 
-        if not turn.full_response:
+        # A hook that paused the run must reach the worker, which parks the run
+        # for a person; it is not a stream error to finish the answer around.
+        if not turn.full_response or find_hook_paused(e) is not None:
             # No answer was produced: propagate. The run executor persists the
             # tool cards already shown together with the error and emits a
             # structured ``error`` event — no fabricated "please refer to the
             # tool results above" reply that would read as a completed answer.
-            if turn.streaming_agent is not None:
-                await _close_turn(turn)
+            await turn_resources.close_turn(turn)
             raise
 
     pending_ontology_events = turn.ontology_runtime.get("runtime_events", [])[
@@ -288,7 +286,7 @@ async def _stream_turn(turn: MainTurn):
 
             await cancel_and_join(review_task)
             output_review_state.release_output_review(turn.ontology_runtime, owner=_ontology_review_owner_id)
-            await _close_turn(turn)
+            await turn_resources.close_turn(turn)
             raise
         except Exception as exc:  # noqa: BLE001
             if not review_task.done():
@@ -336,23 +334,23 @@ async def _stream_turn(turn: MainTurn):
             **ontology_evidence._ontology_review_event_context(turn.ontology_runtime),
         }
 
-    await _close_turn(turn)
+    turn_resources.close_turn_in_background(turn)
 
-    # update_plan finalization: the model routinely finishes its last step and
-    # streams the answer without a closing update_plan call, leaving the plan
-    # bar stuck at N-1/N. When the turn ends normally with an answer and no
-    # step is still pending, the remaining in_progress step is the one that
-    # just produced the answer — close it out.
+    # update_plan finalization: the model routinely streams its answer without
+    # calling wrap_up, leaving the plan bar stuck mid-way — often on steps such as
+    # "write up the conclusions" that only the answer itself completes and that
+    # no tool call can advance. When the turn ends normally with an answer, close
+    # the plan for it (see close_plan_at_turn_end for the wrap_up / live-job cases).
     if turn.last_plan and turn.full_response and not _stream_errored:
-        _plan_steps = turn.last_plan.get("steps") or []
-        if (
-            _plan_steps
-            and all(s.get("status") != "pending" for s in _plan_steps)
-            and any(s.get("status") == "in_progress" for s in _plan_steps)
-        ):
-            _closed = apply_wrap_up(turn.last_plan, {})
+        _plan_chat_id = str(turn.context.get("chat_id") or "")
+        _closed = close_plan_at_turn_end(
+            turn.last_plan,
+            wrapped_up=turn.plan_wrapped_up,
+            job_live=bool(_plan_chat_id) and await run_db(plan_progress.chat_has_live_job, _plan_chat_id),
+        )
+        if _closed:
             turn.last_plan = _closed
-            plan_progress.save_plan_progress(str(turn.context.get("chat_id") or ""), _closed)
+            await run_db(plan_progress.save_plan_progress, _plan_chat_id, _closed)
             yield {"type": "plan_update", **_closed}
 
     # 计划栏收尾 —— 本轮结束时把"还会不会有人来更新这份清单"这件事记进库里。
@@ -362,9 +360,7 @@ async def _stream_turn(turn: MainTurn):
     # 停在转圈。这里改由服务端认定：本会话还有活着的作业就先不收尾（后面还有交付轮要来
     # 更新它），没有了就记 settled。步骤状态一个字不改，settled 只表示"没有下一轮了"。
     if turn.last_plan:
-        _plan_chat_id = str(turn.context.get("chat_id") or "")
-        if _plan_chat_id and not events._chat_has_live_job(_plan_chat_id):
-            plan_progress.settle_plan_progress(_plan_chat_id)
+        await run_db(plan_progress.settle_unless_job_live, str(turn.context.get("chat_id") or ""))
 
     _main_usage = await turn.streaming_agent.aget_usage()
     _main_context_usage = turn.streaming_agent.get_context_usage(_main_usage)
@@ -388,48 +384,19 @@ async def _stream_turn(turn: MainTurn):
         "evolution_pending": evolution._evolution_pending_marker(turn.context, _mem0_write_enabled),
     }
 
-    # ── [memory] Post-response pipeline (SSE already closed, user isn't waiting) ──
-    # No memory is written unless the user opted into memory_write_enabled (first gate).
-    # Everything goes through memory_pipeline.schedule_post_response_tasks:
-    # global Semaphore + 4 extractors + sanitize + write L1/L2/Session + audit,
-    # all executed in the background with bounds.
-    if _mem0_write_enabled:
-        logger.info(
-            "[memory] schedule post-response: full_response_len=%s, user=%s ws=%s",
-            len(turn.full_response) if turn.full_response else 0,
-            turn.memory_user_id,
-            turn.memory_workspace_id,
-        )
-        memory.save_memories_background(
-            turn.memory_user_id,
-            turn.user_message,
-            turn.full_response,
-            _mem0_write_enabled,
-            workspace_id=turn.memory_workspace_id,
-            chat_id=_mem0_chat_id,
-            scope_user_id=_mem0_scope_user_id,
-            # Lets the pipeline report its real write count back to this turn's
-            # settlement instead of the card having to guess one.
-            message_id=str(turn.context.get("message_id") or ""),
-        )
-    else:
-        logger.debug(
-            "[workflow] memory save skipped: write_enabled=False (user=%s)",
-            turn.memory_user_id,
-        )
-
-    # ── [evolution] Evidence assembly (SSE already closed, user isn't waiting) ──
-    # The response path only bound versions and appended events; joining them
-    # into one causal Episode is deliberately deferred to here.
-    if not turn.context.get("evaluation_session"):
-        evolution._assemble_episode_background(
-            message_id=str(turn.context.get("message_id") or ""),
-            run_id=str(turn.context.get("run_id") or ""),
-            chat_id=str(turn.context.get("chat_id") or ""),
-            user_id=str(turn.context.get("user_id") or ""),
-            objective=turn.user_message,
-            agent=turn.streaming_agent,
-            memory_task=turn.session_memory.retrieval_task,
-            latency_ms=None,
-            memory_write_enabled=_mem0_write_enabled,
-        )
+    # ── Post-response pipeline: memory admission and Episode assembly ──
+    # Memory admission is durable before the run ends (committed off the
+    # loop); Episode assembly is detached so the end frame does not wait for it.
+    await post_turn.finish(
+        context=turn.context,
+        user_message=turn.user_message,
+        full_response=turn.full_response,
+        agent=turn.streaming_agent,
+        memory_task=turn.session_memory.retrieval_task,
+        memory_user_id=turn.memory_user_id,
+        workspace_id=turn.memory_workspace_id,
+        chat_id=_mem0_chat_id,
+        scope_user_id=_mem0_scope_user_id,
+        write_enabled=_mem0_write_enabled,
+        assemble_episode=not turn.context.get("evaluation_session"),
+    )

@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from features.marketplace.models import AgentMarketSubmission
-from features.marketplace.agent_categories import DEFAULT_AGENT_CATEGORY
+from features.marketplace.constants import DEFAULT_AGENT_CATEGORY
 
 def normalize_binding_lists(raw: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
     """Normalize a bindings snapshot into the four id lists (missing ones become empty)."""

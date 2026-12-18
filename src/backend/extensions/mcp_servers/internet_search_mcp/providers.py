@@ -7,17 +7,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from .models import SearchRequest
+from extensions.mcp_servers.constants import BAIDU_SEARCH_URL, DEEPSEEK_SEARCH_URL, LANGSEARCH_SEARCH_URL, TAVILY_SEARCH_URL
 
-BAIDU_SEARCH_URL = "https://qianfan.baidubce.com/v2/ai_search/web_search"
-LANGSEARCH_SEARCH_URL = "https://api.langsearch.com/v1/web-search"
-TAVILY_SEARCH_URL = "https://api.tavily.com/search"
-DEEPSEEK_SEARCH_URL = "https://api.deepseek.com/v1/tools/search"
-KEY_NAMES = {
-    "baidu": "BAIDU_API_KEY",
-    "deepseek": "DEEPSEEK_SEARCH_API_KEY",
-    "langsearch": "LANGSEARCH_API_KEY",
-    "tavily": "TAVILY_API_KEY",
-}
 # DeepSeek rejects longer queries with HTTP 400; operators count toward the limit.
 DEEPSEEK_QUERY_CHARS = 128
 DEEPSEEK_NEWS_DAYS = 30

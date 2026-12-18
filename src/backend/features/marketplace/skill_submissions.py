@@ -10,10 +10,11 @@ from core.infra.time import utc_now
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 import logging
+from core.capabilities.constants import SECRETS_FILENAME
 logger = logging.getLogger(__name__)
 from features.marketplace import skill_metadata
 from features.marketplace import skill_submission_data
-from features.marketplace import skills_state
+from features.marketplace.constants import REQUIRED_SECRETS_SNAPSHOT
 
 def submit_to_marketplace(
     db: Session,
@@ -55,7 +56,7 @@ def submit_to_marketplace(
     # values), so installers are prompted to enter their own keys; SKILL.md is
     # correspondingly stripped of the injected section.
     snapshot_files = dict(row.extra_files or {})
-    submitter_secrets = snapshot_files.pop(skills_state.SECRETS_FILENAME, None)
+    submitter_secrets = snapshot_files.pop(SECRETS_FILENAME, None)
     snapshot_content = row.skill_content
     if submitter_secrets:
         snapshot_content = skill_submission_data.strip_injected_secrets(row.skill_content or "")
@@ -65,7 +66,7 @@ def submit_to_marketplace(
             secret_keys = []
         if secret_keys:
             # The original required/label metadata is unavailable in the installed artifact; approximate as "all required"
-            snapshot_files[skills_state.REQUIRED_SECRETS_SNAPSHOT] = json.dumps(
+            snapshot_files[REQUIRED_SECRETS_SNAPSHOT] = json.dumps(
                 [{"key": k, "label": k, "required": True} for k in secret_keys],
                 ensure_ascii=False,
             )

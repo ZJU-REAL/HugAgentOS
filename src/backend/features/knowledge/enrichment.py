@@ -5,10 +5,9 @@ import re
 import logging
 logger = logging.getLogger(__name__)
 
-def strip_think_tags(text: str) -> str:
-    """Remove <think>...</think> blocks and markdown formatting from LLM output."""
-    # Remove <think>...</think> blocks (reasoning model output)
-    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+def _strip_markdown(text: str) -> str:
+    """Remove markdown formatting from LLM output."""
+    text = text.strip()
     # Remove markdown bold/italic markers
     text = re.sub(r'\*+', '', text)
     # Remove markdown headers
@@ -72,7 +71,7 @@ def call_main_model(
 def extract_keywords_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to extract keywords from a text chunk."""
     try:
-        raw = strip_think_tags(
+        raw = _strip_markdown(
             call_main_model(
                 system=(
                     "你是关键词提取工具。"
@@ -100,7 +99,7 @@ def extract_keywords_llm(content: str, count: int) -> list[str]:
 def generate_questions_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to generate retrieval questions for a text chunk."""
     try:
-        raw = strip_think_tags(
+        raw = _strip_markdown(
             call_main_model(
                 system=(
                     "你是问题生成工具。"

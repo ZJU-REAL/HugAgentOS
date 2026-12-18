@@ -40,15 +40,17 @@ from typing import Any, Awaitable, Callable, Iterator, Optional
 from core.infra.ephemeral import get_ephemeral_state
 from core.sandbox.errors import SandboxCapacityExhausted, SandboxError
 from core.sandbox.providers.opensandbox.ledger import (
+    SlotLedger,
+    creating_value,
+    orphan_value,
+    parse,
+)
+from core.sandbox.constants import (
     ADMISSION_TOKEN_KEY,
     BOUND_TTL_S,
     CREATE_GATE_TTL_S,
     CREATING_TTL_S,
     READY_TTL_S,
-    SlotLedger,
-    creating_value,
-    orphan_value,
-    parse,
 )
 
 logger = logging.getLogger(__name__)

@@ -19,11 +19,11 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any, Optional
+from core.capabilities.constants import DEP_KINDS
 
 logger = logging.getLogger(__name__)
 
 _MARKER = "__SKILL_DEP_PROBE__"
-_KINDS = ("pip", "npm", "apt")
 
 
 def names_of(entries: Any) -> list[str]:
@@ -123,9 +123,9 @@ async def probe_still_missing(
     - all ready → three empty lists;
     - probe uncertain (sandbox error / output unparseable) → returns ``None`` (caller handles conservatively).
     """
-    names = {k: names_of((declared or {}).get(k)) for k in _KINDS}
+    names = {k: names_of((declared or {}).get(k)) for k in DEP_KINDS}
     if not any(names.values()):
-        return {k: [] for k in _KINDS}
+        return {k: [] for k in DEP_KINDS}
 
     script = _build_script(names)
     try:
@@ -161,4 +161,4 @@ async def probe_still_missing(
     except Exception as exc:  # noqa: BLE001
         logger.warning("[skill-deps] probe output parse failed: %s", exc)
         return None
-    return {k: list(data.get(k) or []) for k in _KINDS}
+    return {k: list(data.get(k) or []) for k in DEP_KINDS}

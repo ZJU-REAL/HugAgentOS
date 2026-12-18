@@ -5,8 +5,8 @@
 1. **模型解析**：优先用模型管理里绑定给 ``kb_wiki`` 角色的供应商，未绑定回落
    ``main_agent``，再回落环境变量。Wiki 是离线批处理、调用量随文档量线性增长，
    单独绑一个便宜模型是常态用法。
-2. **JSON 健壮性**：推理模型会吐 ``<think>``、会加 ```json 围栏、会在字符串里塞
-   字面换行。这些都在这里修掉——单次解析失败不能让整个作业挂掉。
+2. **JSON 健壮性**：模型会加 ```json 围栏、会在字符串里塞字面换行。这些都在这里
+   修掉——单次解析失败不能让整个作业挂掉。
 3. **重试与限额**：区分瞬时错误（超时/429/5xx，值得重试）与永久错误（400 类，
    重试也没用），并对单个作业的调用总次数封顶。
 """
@@ -20,7 +20,7 @@ import time
 from typing import Any, Dict, Optional
 
 import requests
-from core.infra.model_output import parse_strict_json, strip_think_blocks
+from core.infra.model_output import parse_strict_json
 from core.models.completions.single_turn import Endpoint, build_request, parse_response, turns
 
 logger = logging.getLogger(__name__)
@@ -163,7 +163,7 @@ def call_llm(
     timeout: float = _DEFAULT_TIMEOUT,
     purpose: str = "wiki",
 ) -> str:
-    """跑一次对话补全，返回剥掉思考段的正文。
+    """跑一次对话补全，返回正文。
 
     失败会抛 :class:`WikiLLMError`；调用方决定是让整篇文档降级还是让作业失败。
     """
@@ -240,7 +240,7 @@ def split_summary_line(text: str) -> tuple[str, str]:
     模型偶尔会忘了这一行，此时把整段当正文、摘要留空，由调用方用首个非标题
     段落兜底——总好过把正文第一行错当摘要展示在索引里。
     """
-    cleaned = strip_think_blocks(text or "").lstrip()
+    cleaned = (text or "").strip()
     if not cleaned:
         return "", ""
     first, _, rest = cleaned.partition("\n")

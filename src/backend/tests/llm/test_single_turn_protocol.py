@@ -91,4 +91,5 @@ def test_both_lines_yield_the_same_text_and_usage(endpoint, payload):
 
 
 def test_thinking_never_leaks_into_the_answer():
-    assert parse_response(CHAT, {"choices": [{"message": {"content": "<think>推</think>答案"}}]}).text == "答案"
+    message = {"reasoning_content": "推", "content": "答案"}
+    assert parse_response(CHAT, {"choices": [{"message": message}]}).text == "答案"

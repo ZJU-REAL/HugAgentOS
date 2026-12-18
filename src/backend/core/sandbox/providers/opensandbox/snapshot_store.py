@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Optional
+from core.sandbox.constants import SNAPSHOT_JOB_CREATING, SNAPSHOT_JOB_FAILED
 
 
 def _get_db_session_local():
@@ -19,16 +20,6 @@ def _get_snapshot_model():
     return ChatSandboxSnapshot
 
 
-# OpenSandbox snapshot lifecycle states (the status.state returned by GET /v1/snapshots/{id}).
-# SDK 0.1.13 does not expose an enum, so we can only string-compare these values.
-_SNAPSHOT_STATE_READY = "Ready"
-
-_SNAPSHOT_TERMINAL_FAILURE_STATES = frozenset({"Failed", "Error"})
-
-# Not a controller state: GET /v1/snapshots/{id} answered 404.
-_SNAPSHOT_STATE_MISSING = "Missing"
-
-
 # ───── snapshot jobs and pending deletions ────────────────────────────────
 # Synchronous SQLAlchemy; callers run them through ``asyncio.to_thread``.
 #
@@ -36,9 +27,6 @@ _SNAPSHOT_STATE_MISSING = "Missing"
 # chat's snapshot attempt stands and gates the next one. ``sandbox_snapshot_
 # deletions`` lists controller snapshots nothing references any more. A remote
 # delete that keeps failing therefore never blocks a chat from being parked.
-
-JOB_CREATING = "creating"
-JOB_FAILED = "failed"
 
 
 @dataclass(frozen=True)
@@ -52,7 +40,7 @@ class SnapshotJob:
     retry_after: Optional[datetime]
 
     def may_retry(self, now: datetime) -> bool:
-        return self.state == JOB_FAILED and (self.retry_after is None or self.retry_after <= now)
+        return self.state == SNAPSHOT_JOB_FAILED and (self.retry_after is None or self.retry_after <= now)
 
 
 def _get_job_model():
@@ -108,14 +96,14 @@ def record_creating(
         if row is None:
             row = Job(chat_id=chat_id)
             db.add(row)
-        elif row.state == JOB_CREATING:
+        elif row.state == SNAPSHOT_JOB_CREATING:
             # Never overwrite a tracked attempt: the newer one becomes garbage.
             _queue_deletion(db, snapshot_id, chat_id, "superseded start")
             db.commit()
             return
         row.sandbox_id = sandbox_id
         row.snapshot_id = snapshot_id
-        row.state = JOB_CREATING
+        row.state = SNAPSHOT_JOB_CREATING
         row.started_at = started_at
         row.failures = failures
         row.retry_after = None
@@ -151,7 +139,7 @@ def record_failure(
             _queue_deletion(db, attempt_snapshot_id, chat_id, error)
         row.sandbox_id = sandbox_id
         row.snapshot_id = None
-        row.state = JOB_FAILED
+        row.state = SNAPSHOT_JOB_FAILED
         row.started_at = started_at
         row.failures = (row.failures or 0) + 1
         row.retry_after = retry_after(row.failures)

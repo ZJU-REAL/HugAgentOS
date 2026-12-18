@@ -14,6 +14,7 @@ from core.db.models import Base, ChatMessage, ChatSession
 from personal_agent.conversation import live
 from personal_agent.models import PersonalAgent, PersonalDevice, PersonalWorkItem
 from tests.db_support import session_factory, share_factory
+from personal_agent.constants import COMPUTER_TOPIC, DEVICE_ONLINE_WINDOW_S
 
 
 @pytest.fixture
@@ -122,11 +123,11 @@ def test_a_heartbeat_is_announced_only_when_the_computer_comes_online(factory, h
 
 
 def test_departed_computers_are_announced(factory, heard):
-    from personal_agent.computer.devices import ONLINE_WINDOW, announce_departures
+    from personal_agent.computer.devices import announce_departures
     with factory() as db:
         now = time.time()
         db.add_all([
-            PersonalDevice(id="gone", user_id="u7", name="a", platform="macos", secret_hash="x", capabilities=[], last_seen=now - ONLINE_WINDOW - 3),
+            PersonalDevice(id="gone", user_id="u7", name="a", platform="macos", secret_hash="x", capabilities=[], last_seen=now - DEVICE_ONLINE_WINDOW_S - 3),
             PersonalDevice(id="here", user_id="u8", name="b", platform="macos", secret_hash="x", capabilities=[], last_seen=now),
             PersonalDevice(id="long_gone", user_id="u9", name="c", platform="macos", secret_hash="x", capabilities=[], last_seen=now - 3600),
         ])
@@ -246,7 +247,7 @@ def test_a_changed_cloud_screen_is_announced_and_its_thumbnail_kept(monkeypatch)
     assert json.loads(stored["pa:preview:pa_u21"])["image"].startswith("data:image/jpeg;base64,")
     asyncio.run(human_control.screen_changed("pa_u21", "u21"))
     assert "pa:preview:pa_u21" not in stored
-    assert told == [({"u21"}, [live.COMPUTER_TOPIC])] * 2
+    assert told == [({"u21"}, [COMPUTER_TOPIC])] * 2
 
 
 def test_publish_marks_topicless_changes_merged_with_topics(monkeypatch):

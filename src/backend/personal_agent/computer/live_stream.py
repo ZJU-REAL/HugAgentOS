@@ -12,7 +12,8 @@ import struct
 
 from core.infra.ephemeral import get_ephemeral_state
 from personal_agent.computer.human_control import keys, owner, refresh
-from personal_agent.computer.sandbox import STREAM_PORT, controller
+from personal_agent.computer.sandbox import controller
+from personal_agent.constants import STREAM_PORT
 
 TICKET_TTL = 30
 # How quickly an open control stream notices that control ended elsewhere.

@@ -2,11 +2,11 @@
 from dataclasses import asdict, dataclass
 import hashlib
 import json
-import os
 import re
 
 from fastapi import HTTPException
 from core.files.storage.entries import validate_key
+from core.config.environment import deployment_environment
 
 def identifier(value: str) -> str:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
@@ -37,7 +37,7 @@ class SpaceGrant:
         return {k: v for k, v in asdict(self).items() if k not in ("prefix", "owner_id")}
 
 def namespace(kind: str, owner: str) -> str:
-    environment = identifier(os.getenv("ENVIRONMENT", os.getenv("ENV", "dev")))
+    environment = identifier(deployment_environment())
     return f"{environment}/spaces/{kind}/{identifier(owner)}/files/"
 
 def personal_grant(actor):

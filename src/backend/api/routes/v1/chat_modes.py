@@ -110,7 +110,7 @@ def _public_mode_to_dict(row: ChatMode) -> Dict[str, Any]:
 
 def _router_mode_dict() -> Dict[str, Any]:
     """「智能路由」虚拟项：字段与 ``_public_mode_to_dict`` 一致，另加 ``is_router``。"""
-    from core.chat.mode_types import SLUG_AUTO
+    from core.chat.constants import SLUG_AUTO
 
     return {
         "slug": SLUG_AUTO,

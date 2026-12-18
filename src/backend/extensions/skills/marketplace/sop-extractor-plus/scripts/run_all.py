@@ -29,7 +29,6 @@ import tempfile
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).parent
-SKILL_DIR = SCRIPTS_DIR.parent
 
 # 每个步骤失败时的诊断提示
 STEP_DIAGNOSTICS = {

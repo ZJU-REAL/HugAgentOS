@@ -182,7 +182,7 @@ def record_context_step(item: Any, *, before_input: bool) -> Dict[str, Any]:
 
 
 def _context_row(step: Mapping[str, Any], blocks: List[Dict[str, Any]]) -> Dict[str, Any]:
-    from core.llm.context.ir_constants import SESSION_CONTEXT_META_KEY
+    from core.llm.constants import SESSION_CONTEXT_META_KEY
 
     texts = [b for b in blocks if b.get("type") == "text"]
     # A text-only item rendered live as one text block; a plain string replays to the same.

@@ -5,7 +5,8 @@ import { t, tCtx } from '../../i18n';
 import { Blank, IconButton, List, ListSkeleton, Row } from '../ui';
 import { AuthGuide } from './ApiAuthGuide';
 import { ApiDocDetail } from './ApiDocDetail';
-import { METHOD_OPTIONS, normalizeOpenApi, type Endpoint, type HttpMethod, type OpenApiSchema } from './apiDocModel';
+import { normalizeOpenApi, type Endpoint, type HttpMethod, type OpenApiSchema } from './apiDocModel';
+import { METHOD_OPTIONS } from '../../constants/routes';
 
 interface ApiDocPanelProps {
   /** 顶栏的刷新按钮通过它重新读取接口定义 */

@@ -12,7 +12,7 @@ from core.sandbox.providers.opensandbox.recovery import (
     recover_execution,
     release_execution,
 )
-from core.sandbox.permissions.tool_specs import DEFAULT_JOB_INTERPRETER
+from core.sandbox.constants import DEFAULT_JOB_INTERPRETER
 
 from . import state
 from .callback import resolve_callback_base

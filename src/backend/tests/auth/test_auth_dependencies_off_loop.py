@@ -9,6 +9,7 @@ from starlette.requests import Request
 from api import deps
 from core.auth import backend
 from core.harness.registry import authentication
+from features.desktop.constants import BRIDGE_SECRET_ENV
 
 
 def _request(method="GET", headers=None):
@@ -100,9 +101,9 @@ async def test_a_claimed_request_is_resolved_in_a_worker_thread(monkeypatch, thr
 def test_desktop_bridge_claims_only_requests_with_its_credential(monkeypatch):
     from features.desktop.auth import bridge
 
-    monkeypatch.delenv(bridge.BRIDGE_SECRET_ENV, raising=False)
+    monkeypatch.delenv(BRIDGE_SECRET_ENV, raising=False)
     assert not bridge.claims_request(_request(headers={bridge.BRIDGE_SECRET_HEADER: "s"}))
-    monkeypatch.setenv(bridge.BRIDGE_SECRET_ENV, "s")
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s")
     assert not bridge.claims_request(_request())
     assert bridge.claims_request(_request(headers={bridge.BRIDGE_SECRET_HEADER: "s"}))
 

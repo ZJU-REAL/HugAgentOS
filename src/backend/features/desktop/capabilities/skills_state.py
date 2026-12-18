@@ -6,9 +6,6 @@ from typing import Dict, Tuple
 from features.desktop.capabilities.resolver import Resolution
 
 
-INVENTORY_NAME = ".inventory.json"
-
-
 hash_lock = threading.Lock()
 
 

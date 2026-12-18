@@ -3,7 +3,7 @@ import type { DeviceCapabilityKind } from '../../api';
 import { t } from '../../i18n';
 import { useDeploymentModeStore } from '../../stores/deploymentModeStore';
 import { useDesktopCapabilityStore } from '../../stores/desktopCapabilityStore';
-import { DEVICE_SOURCE_LABEL } from '../../utils/deviceCapabilities';
+import { DEVICE_SOURCE_LABEL } from '../../constants/catalog';
 
 /** 桌面双模式：这项能力来自本机还是云端，本机改过的可以提交到云端。 */
 export function useDeviceCapability(kind: DeviceCapabilityKind) {

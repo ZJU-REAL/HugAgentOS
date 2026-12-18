@@ -12,7 +12,7 @@ from core.config.settings import settings
 from core.db.models import LocalUser, UserShadow
 from core.db.repository import AuditLogRepository, LocalUserRepository, UserRepository
 from core.auth import local_user_policy
-from core.auth import local_users_constants
+from core.auth.constants import ADMIN_PROFILE_KEY, EMAIL_PATTERN, USERNAME_PATTERN
 from dataclasses import dataclass
 
 
@@ -60,7 +60,7 @@ class LocalUserService:
 
         if not username:
             return RegisterResult(False, "账号不能为空")
-        if not local_users_constants.USERNAME_PATTERN.match(username):
+        if not USERNAME_PATTERN.match(username):
             return RegisterResult(False, "账号只能包含英文、数字、下划线，长度 2-32 位")
         if not nickname:
             return RegisterResult(False, "用户名不能为空")
@@ -68,7 +68,7 @@ class LocalUserService:
             return RegisterResult(False, "用户名长度不能超过 32 位")
         if not email:
             return RegisterResult(False, "邮箱不能为空")
-        if not local_users_constants.EMAIL_PATTERN.match(email):
+        if not EMAIL_PATTERN.match(email):
             return RegisterResult(False, "邮箱格式不正确")
         if len(password) < settings.auth.password_min_length:
             return RegisterResult(False, f"密码长度至少 {settings.auth.password_min_length} 位")
@@ -181,11 +181,11 @@ class LocalUserService:
 
         if not username:
             return RegisterResult(False, "账号不能为空")
-        if not local_users_constants.USERNAME_PATTERN.match(username):
+        if not USERNAME_PATTERN.match(username):
             return RegisterResult(False, "账号只能包含英文、数字、下划线，长度 2-32 位")
         if len(nickname) > 32:
             return RegisterResult(False, "用户名长度不能超过 32 位")
-        if email and not local_users_constants.EMAIL_PATTERN.match(email):
+        if email and not EMAIL_PATTERN.match(email):
             return RegisterResult(False, "邮箱格式不正确")
         if len(password) < settings.auth.password_min_length:
             return RegisterResult(False, f"密码长度至少 {settings.auth.password_min_length} 位")
@@ -497,7 +497,7 @@ class LocalUserService:
         email_changed = False
         if email is not None:
             new_email = email.strip().lower() or None
-            if new_email and not local_users_constants.EMAIL_PATTERN.match(new_email):
+            if new_email and not EMAIL_PATTERN.match(new_email):
                 return LoginResult(False, "邮箱格式不正确")
             if new_email != shadow.email:
                 if new_email and (
@@ -522,7 +522,7 @@ class LocalUserService:
             override.update(updates)
             if email_changed:
                 override["email"] = new_email
-            meta[user_profile.ADMIN_PROFILE_KEY] = override
+            meta[ADMIN_PROFILE_KEY] = override
             shadow.extra_data = meta
         if email_changed:
             shadow.email = new_email

@@ -20,15 +20,13 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
+from core.memory.constants import LAYER_FACT, LAYER_GRAPH
 
 # Header lines are part of the injection contract — the orchestration layer
 # strips the first one when merging into the frozen block, so they must not
 # drift without updating memory_integration.
 _FACT_HEADER = "## 关于该用户的已知背景信息（来自历史会话记忆）"
 _RELATION_HEADER = "\n## 用户相关实体关系"
-
-LAYER_FACT = "fact"
-LAYER_GRAPH = "graph"
 
 
 def content_hash(text: str) -> str:

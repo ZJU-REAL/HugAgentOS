@@ -25,16 +25,16 @@ from __future__ import annotations
 from core.evolution.cycle import ordering
 from core.evolution.cycle import patterns
 from core.evolution.cycle import promotion
-from core.evolution.cycle import promotion_constants
+from core.evolution import constants as evolution_constants
+from core.evolution.constants import ASSET_SKILL, PATTERN_SUCCESS_SUBSEQUENCE, RISK_LOW
 
 import hashlib
 import logging
 from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
-from core.evolution.evidence.credit import T_SKILL, aggregate_finding, confidence_from_evidence
+from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
 from core.evolution.ir import (
-    RISK_LOW,
     EvolutionIR,
     InvariantViolation,
     Rollback,
@@ -100,12 +100,12 @@ def load_personal_episodes(user_id: str, *, limit: int = 300) -> List[Dict[str, 
 
 def _discover(views: List[Dict[str, Any]]) -> List[patterns.Pattern]:
     """Pattern discovery at the personal support threshold."""
-    original = promotion_constants.MIN_SUPPORT
+    original = evolution_constants.MIN_SUPPORT
     try:
-        promotion_constants.MIN_SUPPORT = PERSONAL_MIN_SUPPORT
+        evolution_constants.MIN_SUPPORT = PERSONAL_MIN_SUPPORT
         return patterns.discover_patterns(views)
     finally:
-        promotion_constants.MIN_SUPPORT = original
+        evolution_constants.MIN_SUPPORT = original
 
 
 def run_personal_cycle(
@@ -163,14 +163,14 @@ def run_personal_cycle(
     known_concepts = _known_concepts(prefs)
 
     for pattern in discovered:
-        if pattern.kind != promotion_constants.PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
+        if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
             continue
         # 这是"多次成功里观察到的共性"，不是某次失败的归因，所以走聚合决策。
         # 旧实现在这里伪造 outcome_verdict="failed" 逼归因器选中技能引擎——
         # 正是 credit.aggregate_finding 的 docstring 点名批判的做法：评审台
         # 因此展示了一句没人测量过的失败解释。
         decision = aggregate_finding(
-            target=T_SKILL,
+            target=ASSET_SKILL,
             explanation=(
                 f"{pattern.support} 个成功 Episode 复现同一 "
                 f"{len(pattern.tool_sequence)} 步工具序列"

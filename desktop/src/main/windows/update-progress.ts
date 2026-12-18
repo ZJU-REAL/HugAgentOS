@@ -5,10 +5,10 @@ import type { Shell } from '../app/types.ts';
 import { isUpdateProgressUrl } from '../navigation/policy.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 import { errorText } from '../util/errors.ts';
-import { UPDATE_PROGRESS } from './labels.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
 import { progressScript, type UpdateProgressState } from './update-progress-page.ts';
 import { dialogWebPreferences } from './web-prefs.ts';
+import { UPDATE_PROGRESS } from '../constants.ts';
 
 const LOAD_TIMEOUT_MS = 15_000;
 

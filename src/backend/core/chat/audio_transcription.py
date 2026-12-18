@@ -10,9 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 from core.models.repository import get_active_role_provider
-
-MAX_SECONDS = 120
-MAX_BYTES = 16000 * 2 * MAX_SECONDS + 4096
+from core.chat.constants import AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS
 
 
 @dataclass(frozen=True)
@@ -37,7 +35,7 @@ def resolve_audio_model(db) -> AudioModel | None:
 
 
 def validate_wav(data: bytes) -> float:
-    if not data or len(data) > MAX_BYTES:
+    if not data or len(data) > AUDIO_MAX_BYTES:
         raise HTTPException(413, "录音文件过大，最长支持 120 秒")
     try:
         with wave.open(io.BytesIO(data), "rb") as audio:
@@ -45,7 +43,7 @@ def validate_wav(data: bytes) -> float:
             if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate(), audio.getcomptype()) != (1, 2, 16000, "NONE"):
                 raise ValueError("format")
             duration = frames / 16000
-            if duration < 0.15 or duration > MAX_SECONDS:
+            if duration < 0.15 or duration > AUDIO_MAX_SECONDS:
                 raise ValueError("duration")
             if len(audio.readframes(frames)) != frames * 2:
                 raise ValueError("truncated")

@@ -17,8 +17,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from core.db.models import ChatMessage
-
-IN_FLIGHT_KEY = "in_flight"
+from core.chat.constants import IN_FLIGHT_KEY
 
 
 def mark(run_id: str, phase: str, event_offset: Optional[int] = None) -> Dict[str, Any]:

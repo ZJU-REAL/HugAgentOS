@@ -7,6 +7,7 @@ without a full asset snapshot is barred from replay.
 from core.agent_runtime.integrations import memory as memory_module
 from core.evolution.profiles import user_settings as user_settings_module
 
+import asyncio
 from types import SimpleNamespace
 
 import core.agent_runtime.integrations.evolution as evolution
@@ -15,18 +16,25 @@ import pytest
 from core.db.engine import Base
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
 from core.evolution.evidence import events as EV
+from core.evolution.constants import ASSET_SKILL, EV_TOOL_CALLED
 from core.evolution.evidence import trace_assembler as TA
 from core.evolution.evidence import trace_store as TS
-from core.evolution.contract import ASSET_SKILL, AssetRef, build_bundle
+from core.evolution.contract import AssetRef, build_bundle
 from core.harness.execution_manifest import PromptManifestBuilder
 from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture
 def db_factory(monkeypatch):
     """In-memory database wired into both the store and the assembler."""
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    # One shared connection: assembly runs its queries in a worker thread.
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(
         engine, tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__]
     )
@@ -44,9 +52,9 @@ def db_factory(monkeypatch):
 
 def test_sink_assigns_monotonic_sequence():
     sink = EV.TraceSink(run_id="r1", message_id="m1")
-    sink.append(EV.EV_RUN_STARTED)
-    sink.append(EV.EV_TOOL_CALLED, {"tool": "search"})
-    sink.append(EV.EV_RUN_FINISHED)
+    sink.append(EV_TOOL_CALLED)
+    sink.append(EV_TOOL_CALLED, {"tool": "search"})
+    sink.append(EV_TOOL_CALLED)
     assert [e.seq for e in sink.events] == [1, 2, 3]
 
 
@@ -58,13 +66,13 @@ def test_sink_never_raises_on_unserializable_payload():
             raise RuntimeError("nope")
 
     # A bad payload must degrade to a marker, not blow up the response path.
-    event = sink.append(EV.EV_TOOL_CALLED, {"bad": Unserializable()})
+    event = sink.append(EV_TOOL_CALLED, {"bad": Unserializable()})
     assert event is not None
 
 
 def test_oversized_payload_is_replaced_by_a_reference():
     sink = EV.TraceSink(message_id="m1")
-    event = sink.append(EV.EV_TOOL_CALLED, {"body": "x" * 20000})
+    event = sink.append(EV_TOOL_CALLED, {"body": "x" * 20000})
     # Result bodies live in their own tables; the event table stays queryable.
     assert event.payload.get("_truncated") is True
     assert event.payload_ref.startswith("oversized:")
@@ -73,8 +81,8 @@ def test_oversized_payload_is_replaced_by_a_reference():
 
 def test_flush_is_idempotent(db_factory):
     sink = EV.TraceSink(run_id="r1", message_id="m1")
-    sink.append(EV.EV_RUN_STARTED)
-    sink.append(EV.EV_RUN_FINISHED)
+    sink.append(EV_TOOL_CALLED)
+    sink.append(EV_TOOL_CALLED)
 
     assert sink.flush() == 2
     # A retried flush must be a silent no-op, not a duplicate write.
@@ -84,18 +92,18 @@ def test_flush_is_idempotent(db_factory):
 
 def test_persist_ignores_duplicate_sequence_numbers(db_factory):
     first = EV.TraceSink(message_id="m1")
-    first.append(EV.EV_RUN_STARTED)
+    first.append(EV_TOOL_CALLED)
     TS.persist_events(first.events)
 
     replay = EV.TraceSink(message_id="m1")
-    replay.append(EV.EV_RUN_STARTED)  # same (message_id, seq)
+    replay.append(EV_TOOL_CALLED)  # same (message_id, seq)
     assert TS.persist_events(replay.events) == 0
     assert len(TS.load_events("m1")) == 1
 
 
 def test_flush_failure_is_swallowed(monkeypatch):
     sink = EV.TraceSink(message_id="m1")
-    sink.append(EV.EV_RUN_STARTED)
+    sink.append(EV_TOOL_CALLED)
     monkeypatch.setattr(
         TS, "persist_events", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("db down"))
     )
@@ -106,7 +114,7 @@ def test_flush_failure_is_swallowed(monkeypatch):
 def test_events_load_in_emission_order(db_factory):
     sink = EV.TraceSink(message_id="m1")
     for i in range(5):
-        sink.append(EV.EV_TOOL_CALLED, {"i": i})
+        sink.append(EV_TOOL_CALLED, {"i": i})
     sink.flush()
     assert [e.payload["i"] for e in TS.load_events("m1")] == [0, 1, 2, 3, 4]
 
@@ -168,13 +176,15 @@ def test_streaming_wrapper_persists_sanitized_execution_manifest(db_factory, mon
     monkeypatch.setattr(trigger, "schedule_personal", lambda _user_id: None)
     monkeypatch.setattr(trigger, "schedule_if_due", lambda: None)
 
-    evolution._assemble_episode_background(
-        message_id="manifest-message-70",
-        run_id="manifest-run-70",
-        chat_id="manifest-chat-70",
-        user_id="manifest-user-70",
-        objective="verify persistence",
-        agent=streaming_wrapper,
+    asyncio.run(
+        evolution.assemble_episode_after_turn(
+            message_id="manifest-message-70",
+            run_id="manifest-run-70",
+            chat_id="manifest-chat-70",
+            user_id="manifest-user-70",
+            objective="verify persistence",
+            agent=streaming_wrapper,
+        )
     )
 
     with db_factory() as db:
@@ -202,7 +212,7 @@ def test_assembly_is_idempotent(db_factory):
 
 def test_assembly_backfills_episode_id_onto_earlier_events(db_factory):
     sink = EV.TraceSink(run_id="r1", message_id="m1")
-    sink.append(EV.EV_RUN_STARTED)
+    sink.append(EV_TOOL_CALLED)
     sink.flush()
 
     episode_id = TA.assemble_episode(message_id="m1", run_id="r1", bundle=_bundle())

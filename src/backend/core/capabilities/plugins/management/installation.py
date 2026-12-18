@@ -16,14 +16,15 @@ from core.capabilities.plugins.management import details as plugin_details
 from core.harness.registry.marketplace_catalog import marketplace_catalog
 from core.capabilities.plugins.management import packages as plugin_packages
 from core.capabilities.plugins.management import projection as plugin_projection
-from core.capabilities.plugins.packaging import definitions as plugin_definitions
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.archive import extract_plugin_zip
 from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
 from core.capabilities.plugins.packaging.models import NormalizedPlugin
+from core.capabilities.skills.store import write as skill_store
 from core.harness.registry.build_governance import resolve_plugin_import_ontology_validation
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from sqlalchemy.orm.attributes import flag_modified
+from core.capabilities.constants import DEFAULT_BOOTSTRAP_MARKER_ID, DEFAULT_BOOTSTRAP_PLUGIN_SLUGS
 
 logger = logging.getLogger(__name__)
 
@@ -137,17 +138,19 @@ def apply_normalized(
         if owner_user_id is not None
         else AdminMcpServer.owner_user_id.is_(None)
     )
+    removed_skill_ids: List[str] = []
     if stale_skill_ids:
-        (
+        removed_skill_ids = skill_store.delete(
+            db,
             db.query(AdminSkill)
+            .options(load_only(AdminSkill.skill_id))  # not the attachments
             .filter(
                 AdminSkill.skill_id.in_(stale_skill_ids),
                 AdminSkill.source_plugin == np.slug,
                 owner_skill_filter,
             )
-            .delete(synchronize_session=False)
+            .all(),
         )
-        plugin_projection._purge_sandbox_skill_files(stale_skill_ids)
     if stale_server_ids:
         user_grants.forget(db, stale_server_ids)
         (
@@ -193,7 +196,7 @@ def apply_normalized(
         action = "installed"
 
     db.commit()
-    plugin_projection.refresh_after_change(owner_user_id)
+    plugin_projection.refresh_after_change(owner_user_id, removed_skill_ids)
     plugin_projection._project_plugin_to_store(
         {
             "install_id": install_id,
@@ -293,7 +296,7 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
     """
     marker = (
         db.query(ContentBlock)
-        .filter(ContentBlock.id == plugin_definitions.DEFAULT_BOOTSTRAP_MARKER_ID)
+        .filter(ContentBlock.id == DEFAULT_BOOTSTRAP_MARKER_ID)
         .first()
     )
     if marker is not None:
@@ -301,7 +304,7 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
 
     installed: List[str] = []
     try:
-        for slug in plugin_definitions.DEFAULT_BOOTSTRAP_PLUGIN_SLUGS:
+        for slug in DEFAULT_BOOTSTRAP_PLUGIN_SLUGS:
             install_plugin(
                 db,
                 slug,
@@ -315,7 +318,7 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
 
     db.add(
         ContentBlock(
-            id=plugin_definitions.DEFAULT_BOOTSTRAP_MARKER_ID,
+            id=DEFAULT_BOOTSTRAP_MARKER_ID,
             payload={"version": 1, "plugins": installed},
             updated_by="system_bootstrap",
         )

@@ -6,7 +6,8 @@ rewrites an AGENTS.md that still names the old daily files (migration.refresh_ag
 """
 from pathlib import Path
 
-from personal_agent.memory import layout, store
+from personal_agent.memory import store
+from personal_agent.constants import MEMORY_INDEX_FILE, MEMORY_LAYOUT_MARK, MEMORY_LAYOUT_VERSION, MEMORY_SCHEMA_FILE
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 
@@ -18,11 +19,11 @@ def schema_text():
 def _missing(ident):
     """[(rel, template)] that must be written: a missing file, or a _schema.md that differs."""
     out = []
-    for rel, name in ((layout.SCHEMA, "_schema.md"), (layout.INDEX, "_index.md")):
+    for rel, name in ((MEMORY_SCHEMA_FILE, "_schema.md"), (MEMORY_INDEX_FILE, "_index.md")):
         text = (TEMPLATES / name).read_text(encoding="utf-8")
         current = store.read(ident, rel)
         # _schema.md is put back whenever it differs: no one may change it.
-        if current is None or (rel == layout.SCHEMA and current != text): out.append((rel, text))
+        if current is None or (rel == MEMORY_SCHEMA_FILE and current != text): out.append((rel, text))
     return out
 
 
@@ -35,7 +36,7 @@ def seed(ident, config=None):
         with files.workspace_lock(ident):
             for rel, text in _missing(ident):
                 files._write_file(ident, rel, text, None)
-    if config is None or config.get(migration.MARK) != migration.VERSION:
+    if config is None or config.get(MEMORY_LAYOUT_MARK) != MEMORY_LAYOUT_VERSION:
         migration.migrate(ident)
     # Also for workspaces migrated before AGENTS.md was rewritten instead of annotated.
     migration.refresh_agents(ident)

@@ -1,8 +1,9 @@
 import { conversationTitle } from '../utils/conversationTitle';
 import { parseServerTime } from '../utils/date';
-import { authFetch, isLocalChat, registerLocalChat, toPlanProgress, LOCAL_TARGET_HEADER } from '../api';
+import { authFetch, isLocalChat, registerLocalChat, toPlanProgress } from '../api';
 import { useChatStore } from '../stores';
 import type { ChatItem } from '../types';
+import { LOCAL_TARGET_HEADER } from '../constants/routes';
 
 /** 服务端会话行 → 侧边栏条目。`prior` 是刷新前本地已有的同一会话（保留手动改名、模式开关等本地态）。 */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -1,10 +1,10 @@
 import { create } from 'zustand';
 import type { Catalog, KbTabKey, PanelKey } from '../types';
 import { getCatalog, updateCatalogItem } from '../api';
-import { defaultCatalog } from '../storage';
 import { navigateTo, pathForPanel } from '../routing/navigation';
 import { onLocalPlaneReady } from './localReadyHub';
 import { pathForKbTab } from '../routing/subPages';
+import { defaultCatalog } from '../constants/catalog';
 
 /**
  * 「当前停在哪个面板 / 哪个二级页」一律由地址栏决定（`/my-space/kb/public`、

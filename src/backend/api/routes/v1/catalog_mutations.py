@@ -7,7 +7,8 @@ from core.db.engine import get_db
 from core.harness.registry.execution_catalog import local_plugin_configs
 from core.infra.exceptions import BadRequestError
 from core.infra.responses import success_response
-from core.capabilities.catalog.overrides import OVERRIDE_MARKET_INSTALLED, CatalogService
+from core.capabilities.catalog.overrides import CatalogService
+from core.capabilities.constants import OVERRIDE_MARKET_INSTALLED
 from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional
 
-from sqlalchemy import func, or_
 
 from core.capabilities.skills.backends.protocol import SkillFileInfo
+from core.capabilities.constants import SKILL_MD_NAME
 
 # Sentinel path used when skill content comes from DB (never actually read)
 _DB_SENTINEL = Path("/db/admin_skills")
@@ -24,6 +24,14 @@ def _mcp_server_ids_from_header(header: str) -> list[str]:
             item.strip() for item in match.group(1).replace(",", " ").split() if item.strip()
         )
     )
+
+
+def prompt_description(content: str) -> Optional[str]:
+    """The frontmatter description a skill is listed with, or None if it has none."""
+    from core.capabilities.skills.runtime_loader import parse_runtime_skill
+
+    parsed = parse_runtime_skill(content)
+    return parsed[1] if parsed else None
 
 
 class DatabaseBackend:
@@ -45,25 +53,15 @@ class DatabaseBackend:
     def priority(self) -> int:
         return self._priority
 
-    def change_token(self) -> Tuple[int, str]:
-        """Return a cheap token representing loadable DB skill changes."""
-        SessionLocal, AdminSkill = self._get_session_and_model()
-        db = SessionLocal()
-        try:
-            count, max_updated = (
-                db.query(func.count(AdminSkill.skill_id), func.max(AdminSkill.updated_at))
-                .filter(AdminSkill.dep_status == "ready")
-                .one()
-            )
-            if hasattr(max_updated, "isoformat"):
-                max_updated_value = max_updated.isoformat()
-            elif max_updated is None:
-                max_updated_value = ""
-            else:
-                max_updated_value = str(max_updated)
-            return int(count or 0), max_updated_value
-        finally:
-            db.close()
+    def change_token(self) -> Optional[str]:
+        """The cross-worker capability revision: every ORM write to a skill moves it.
+
+        Read at most once a second per process (``current_revision``), instead of
+        a COUNT/MAX query on every lookup.
+        """
+        from core.db.capability_revision import current_revision
+
+        return current_revision()
 
     def _get_session_and_model(self):
         """Lazily import DB session and model to avoid startup-time DB connection."""
@@ -87,9 +85,8 @@ class DatabaseBackend:
         try:
             # Deterministic ordering: without ORDER BY, Postgres row order can drift, and
             # if downstream assembles the prompt in that order it busts the LLM prefix cache.
-            # Every runtime-selection field is denormalized except the legacy
-            # mcp_servers frontmatter binding. Full SKILL.md and extra_files stay
-            # in the database until one of the user's selected skills is materialized.
+            # SKILL.md text is small and carries the prompt description and the legacy
+            # mcp_servers binding; extra_files (the attachments) are never read here.
             rows = (
                 db.query(
                     AdminSkill.skill_id,
@@ -99,33 +96,18 @@ class DatabaseBackend:
                     AdminSkill.tags,
                     AdminSkill.allowed_tools,
                     AdminSkill.owner_user_id,
+                    AdminSkill.skill_content,
                 )
                 .filter(AdminSkill.dep_status == "ready")
                 .order_by(AdminSkill.skill_id)
                 .all()
             )
-            # Old rows persist MCP ids only inside SKILL.md. Fetch full content
-            # for that small subset instead of hydrating every enabled skill.
-            mcp_bindings = {
-                row.skill_id: _mcp_server_ids_from_header(row.skill_content)
-                for row in (
-                    db.query(AdminSkill.skill_id, AdminSkill.skill_content)
-                    .filter(
-                        AdminSkill.dep_status == "ready",
-                        or_(
-                            AdminSkill.skill_content.contains("mcp_servers:"),
-                            AdminSkill.skill_content.contains("mcp-server-ids:"),
-                        ),
-                    )
-                    .all()
-                )
-            }
             result = []
             for row in rows:
                 result.append(
                     SkillFileInfo(
                         skill_id=row.skill_id,
-                        file_path=_DB_SENTINEL / row.skill_id / "SKILL.md",
+                        file_path=_DB_SENTINEL / row.skill_id / SKILL_MD_NAME,
                         source_name=self.source_name,
                         priority=self._priority,
                         metadata={
@@ -135,7 +117,10 @@ class DatabaseBackend:
                             "version": row.version or "1.0.0",
                             "tags": list(row.tags or []),
                             "allowed_tools": list(row.allowed_tools or []),
-                            "mcp_server_ids": mcp_bindings.get(row.skill_id, []),
+                            "mcp_server_ids": _mcp_server_ids_from_header(row.skill_content or ""),
+                            # What the system prompt lists: the SKILL.md frontmatter
+                            # description, which an admin label column may differ from.
+                            "prompt_description": prompt_description(row.skill_content or ""),
                             # Decides where the skill's files are materialized:
                             # a private skill goes to its owner's dir, which is
                             # the only sandbox that gets it mounted.

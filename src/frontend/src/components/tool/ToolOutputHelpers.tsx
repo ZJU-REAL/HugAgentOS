@@ -3,6 +3,7 @@ import { Tag } from 'antd';
 import { DataView } from './renderers/DataView';
 import { t } from '../../i18n';
 import { MarkdownHtml } from '../common/MarkdownHtml';
+import { skillCardName } from '../../utils/skillToolLabel';
 type SkillLoadPayload = {
   kind?: string;
   skill_id?: string;
@@ -171,7 +172,7 @@ export function renderFilePreview(out: unknown): React.ReactNode {
 
 export function renderLoadSkill(out: unknown): React.ReactNode {
   const data = (out && typeof out === 'object') ? (out as SkillLoadPayload) : {};
-  const name = (data.name || data.skill_id || t('技能')).toString();
+  const name = skillCardName(data) || t('技能');
   const desc = (data.description || '').toString();
   const version = (data.version || '').toString();
   const tags = Array.isArray(data.tags) ? data.tags.filter((t) => typeof t === 'string' && t) : [];

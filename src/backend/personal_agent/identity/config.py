@@ -3,13 +3,8 @@
 from sqlalchemy import select
 
 from personal_agent.models import PersonalAgent
+from personal_agent.constants import DEFAULT_CONCURRENCY, MAX_CONCURRENCY
 
-TERMINAL = {"completed", "failed", "cancelled"}
-
-DEFAULTS_VERSION = 4
-DEFAULT_CONCURRENCY = 3
-MAX_CONCURRENCY = 8
-MAX_NAME_LENGTH = 30
 
 AVATAR_PRESETS = {"robot", "fox", "cat", "owl", "panda", "star", "bolt", "leaf"}
 

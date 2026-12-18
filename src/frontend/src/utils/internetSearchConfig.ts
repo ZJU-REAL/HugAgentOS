@@ -1,38 +1,12 @@
+import { INTERNET_SEARCH_ENGINES } from '../constants/settings';
 type InternetSearchEngine = 'tavily' | 'baidu' | 'langsearch' | 'deepseek';
 
-interface InternetSearchEngineMeta {
+export interface InternetSearchEngineMeta {
   value: InternetSearchEngine;
   label: string;
   apiKeyConfigKey: string;
   apiKeyLabel: string;
 }
-
-export const INTERNET_SEARCH_ENGINES: InternetSearchEngineMeta[] = [
-  {
-    value: 'tavily',
-    label: 'Tavily',
-    apiKeyConfigKey: 'internet_search.tavily_api_key',
-    apiKeyLabel: 'Tavily API Key',
-  },
-  {
-    value: 'baidu',
-    label: '百度千帆',
-    apiKeyConfigKey: 'internet_search.baidu_api_key',
-    apiKeyLabel: '百度搜索 API Key',
-  },
-  {
-    value: 'langsearch',
-    label: 'LangSearch',
-    apiKeyConfigKey: 'internet_search.langsearch_api_key',
-    apiKeyLabel: 'LangSearch API Key',
-  },
-  {
-    value: 'deepseek',
-    label: 'DeepSeek',
-    apiKeyConfigKey: 'internet_search.deepseek_api_key',
-    apiKeyLabel: 'DeepSeek Search API Key',
-  },
-];
 
 const INTERNET_SEARCH_ENGINE_VALUES = new Set(
   INTERNET_SEARCH_ENGINES.map((engine) => engine.value),

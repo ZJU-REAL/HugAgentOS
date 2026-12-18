@@ -6,7 +6,8 @@ from datetime import datetime
 from typing import Any, Callable, Mapping, Optional
 
 from core.db.models import ChatRun
-from core.runs.journal_domain import LIVE_STATUSES, TERMINAL_STATUSES, RunLeaseLost, RunNotFound
+from core.runs.constants import FINISH_STATUSES, LIVE_STATUSES
+from core.runs.journal_domain import RunLeaseLost, RunNotFound
 from core.infra.time import as_utc
 from sqlalchemy.orm import Session
 
@@ -24,7 +25,7 @@ class RunLifecycle:
         commit_effect: Optional[Callable[[Session], None]] = None,
         committed_operation: Optional[Mapping[str, Any]] = None,
     ) -> bool:
-        if status not in TERMINAL_STATUSES:
+        if status not in FINISH_STATUSES:
             raise ValueError(f"invalid terminal status: {status}")
         now = self._clock()
         with self._sessions() as db:

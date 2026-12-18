@@ -16,8 +16,6 @@ from core.llm.tools._common import resp_json
 
 logger = logging.getLogger(__name__)
 
-READ_CASE_TOOL = "read_case"
-
 
 def register_read_case(toolkit, *, user_id: str) -> bool:
     """Register the read-only ``read_case`` tool; False (and no tool) without a reader."""

@@ -4,11 +4,7 @@ import json
 from sqlalchemy.exc import IntegrityError
 
 from core.harness.registry.tool_operations import RemoteOperationConflict
-
-
-RECEIPT_TOOLS = frozenset({
-    "create_scheduled_task", "update_scheduled_task", "delete_scheduled_task",
-})
+from features.automation.constants import RECEIPT_TOOLS
 
 
 def bind_remote_effect(user_id, server_id, tool_name, operation_id, arguments):

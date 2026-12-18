@@ -1,8 +1,9 @@
 """Retirement, merge, profile and sub-agent candidates."""
 from __future__ import annotations
 from typing import Any, Dict, List
-from core.evolution.evidence.credit import T_ORCHESTRATION, T_SKILL, aggregate_finding, confidence_from_evidence
-from core.evolution.ir import RISK_HIGH, RISK_MEDIUM, EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
+from core.evolution.constants import ASSET_SKILL, RISK_HIGH, RISK_MEDIUM, T_ORCHESTRATION
+from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 import logging
 import math
 from core.evolution.cycle import candidate_records
@@ -16,7 +17,7 @@ def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dic
     capability produces no error — only a slow decline — so it is precisely the
     direction that must not be automatic.
     """
-    from core.evolution.cycle.promotion_constants import ACTION_REWRITE
+    from core.evolution.constants import ACTION_REWRITE
 
     decremental = extras.get("decremental") or {}
     created: List[Dict[str, Any]] = []
@@ -34,7 +35,7 @@ def decremental_candidates(extras: Dict[str, Any], *, dry_run: bool) -> List[Dic
             continue
 
         decision = aggregate_finding(
-            target=T_SKILL,
+            target=ASSET_SKILL,
             explanation=str(item.get("explanation") or item.get("reason") or ""),
             confidence=confidence_from_evidence(int(item.get("offers", 0) or 0), saturates_at=20),
             evidence_count=int(item.get("offers", 0) or 0),
@@ -105,7 +106,7 @@ def orchestration_candidates(
     other route.
     """
     from core.capabilities.catalog.api import get_enabled_ids
-    from core.evolution.profiles.agent_profile_constants import TARGET_KIND
+    from core.evolution.constants import TARGET_KIND
     from core.evolution.profiles.agent_profile import builtin_profile, validate_profile
     from core.evolution.generators.orchestration_gen import generate_orchestration_proposals, profile_from_proposals
 

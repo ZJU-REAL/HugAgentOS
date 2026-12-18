@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from features.desktop.capabilities import plugins, registry, store, manifest_order
 from core.harness.capability_errors import CloudUnavailable
-from core.capabilities.identity_rules import KIND_AGENT, KIND_PLUGIN
+from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN
 from features.desktop.capabilities.paths import capabilities_enabled, revision_for_hash
 from core.capabilities.reference import cloud_ref
 from core.capabilities.manifest_protocol import entity_content_hash, entity_id_key
@@ -80,7 +80,7 @@ def _text_files(comp: store.StoredComponent):
     from core.capabilities import archive as archive
 
     for rel, path in archive.iter_files(comp.path):
-        if rel == ".inventory.json":
+        if rel == INVENTORY_NAME:
             continue
         yield rel, path
 

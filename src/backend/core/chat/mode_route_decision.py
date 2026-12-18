@@ -12,19 +12,20 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy.orm import Session
 
-from core.chat import mode_types
-from core.chat.mode_router import (
-    CAUSE_INVALID_SLUG,
-    CAUSE_PARSE_ERROR,
-    PROMPT_KIND,
-    SOURCE_FALLBACK,
-    SOURCE_KEPT,
-    SOURCE_LLM,
-    RoutePlan,
-)
-from core.config.store import intent_router_options as router_options
+from core.chat.mode_router import RoutePlan
+from core.config.constants import STRATEGY_SMART_KEEP
 # A recognition request's raw result is the shared side-call outcome.
 from core.llm.runtime.one_shot import ModelOutcome  # noqa: F401
+from core.llm.constants import CAUSE_PARSE_ERROR
+from core.chat.constants import (
+    CAUSE_INVALID_SLUG,
+    INTENT_ROUTER_PROMPT_KIND,
+    ROUTE_SOURCE_FALLBACK,
+    ROUTE_SOURCE_KEPT,
+    ROUTE_SOURCE_LLM,
+    SLUG_STANDARD,
+    SLUG_TURBO,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ def _strategy_text(db: Optional[Session]) -> str:
     from core.llm import prompt_rendering
 
     try:
-        return prompt_rendering.render_kind_segment(PROMPT_KIND, db=db).strip()
+        return prompt_rendering.render_kind_segment(INTENT_ROUTER_PROMPT_KIND, db=db).strip()
     except Exception:  # noqa: BLE001
         logger.debug("[intent_router] 读取识别策略提示词失败", exc_info=True)
         return ""
@@ -58,7 +59,7 @@ def build_instruction(plan: RoutePlan, *, strategy_text: Optional[str] = None) -
     current = plan.candidate(plan.current_slug)
     if current is not None:
         lines.append(f"## 当前模式\n`{current.slug}`「{current.name}」")
-        if plan.strategy == router_options.STRATEGY_SMART_KEEP:
+        if plan.strategy == STRATEGY_SMART_KEEP:
             lines.append("当前模式能完成就保持不变；只有它完成不了时才换成上面清单里的其他模式。")
     else:
         lines.append("## 当前模式\n没有当前模式（本段对话首次识别，或上一轮不是智能路由选的模式）。")
@@ -80,12 +81,11 @@ class DecisionParseError(ValueError):
 
 
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
-_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 def parse_decision(text: str) -> Dict[str, Any]:
-    """宽松解析模型输出：去掉思考块与代码围栏，取第一个 JSON 对象。"""
-    raw = _THINK.sub("", str(text or "")).strip()
+    """宽松解析模型输出：去掉代码围栏，取第一个 JSON 对象。"""
+    raw = str(text or "").strip()
     raw = _FENCE.sub("", raw).strip()
     payload: Any = None
     try:
@@ -145,7 +145,7 @@ def _result(plan: RoutePlan, slug: str, *, source: str, reason: str, confidence,
 
 
 def _builtin_name(slug: str) -> str:
-    return {mode_types.SLUG_STANDARD: "标准模式", mode_types.SLUG_TURBO: "极速模式"}.get(slug, slug)
+    return {SLUG_STANDARD: "标准模式", SLUG_TURBO: "极速模式"}.get(slug, slug)
 
 
 def decided_result(plan: RoutePlan, *, latency_ms: int = 0) -> Dict[str, Any]:
@@ -153,7 +153,7 @@ def decided_result(plan: RoutePlan, *, latency_ms: int = 0) -> Dict[str, Any]:
     return _result(
         plan,
         plan.decided_slug,
-        source=plan.decided_source or SOURCE_FALLBACK,
+        source=plan.decided_source or ROUTE_SOURCE_FALLBACK,
         reason=plan.decided_reason,
         confidence=None,
         latency_ms=latency_ms,
@@ -163,7 +163,7 @@ def decided_result(plan: RoutePlan, *, latency_ms: int = 0) -> Dict[str, Any]:
 
 def fallback_result(plan: RoutePlan, cause: str, *, latency_ms: int = 0, reason: str = "") -> Dict[str, Any]:
     return _result(
-        plan, plan.fallback_slug, source=SOURCE_FALLBACK, reason=reason or "识别未成功，按回退模式继续",
+        plan, plan.fallback_slug, source=ROUTE_SOURCE_FALLBACK, reason=reason or "识别未成功，按回退模式继续",
         confidence=None, latency_ms=latency_ms, cause=cause,
     )
 
@@ -181,16 +181,16 @@ def resolve_outcome(plan: RoutePlan, outcome: ModelOutcome) -> Dict[str, Any]:
         return fallback_result(plan, CAUSE_INVALID_SLUG, latency_ms=outcome.latency_ms)
     current = plan.candidate(plan.current_slug)
     if picked.slug == plan.current_slug:
-        return _result(plan, picked.slug, source=SOURCE_KEPT, reason=decision["reason"],
+        return _result(plan, picked.slug, source=ROUTE_SOURCE_KEPT, reason=decision["reason"],
                        confidence=decision["confidence"], latency_ms=outcome.latency_ms, cause=None)
     if (
-        plan.strategy == router_options.STRATEGY_SMART_KEEP
+        plan.strategy == STRATEGY_SMART_KEEP
         and current is not None
         and picked.rank < current.rank
     ):
         # 智能保持：不往低档模式降，降级结论按保持处理（保住前缀缓存）。
-        return _result(plan, current.slug, source=SOURCE_KEPT,
+        return _result(plan, current.slug, source=ROUTE_SOURCE_KEPT,
                        reason=f"保持当前模式（未从「{current.name}」降到「{picked.name}」）",
                        confidence=decision["confidence"], latency_ms=outcome.latency_ms, cause=None)
-    return _result(plan, picked.slug, source=SOURCE_LLM, reason=decision["reason"],
+    return _result(plan, picked.slug, source=ROUTE_SOURCE_LLM, reason=decision["reason"],
                    confidence=decision["confidence"], latency_ms=outcome.latency_ms, cause=None)

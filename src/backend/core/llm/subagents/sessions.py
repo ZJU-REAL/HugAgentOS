@@ -18,7 +18,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from core.infra.ephemeral import get_ephemeral_state
-from core.llm.runtime.human_interaction import STREAM_TTL_SECONDS
+from core.llm.constants import HUMAN_INTERACTION_STREAM_TTL_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,6 @@ _KEY_PREFIX = "hugagent:subagent_session:"
 
 # A resumable handle is only useful while the run that created it is still
 # alive, so it expires with the run's own ephemeral state.
-_TTL_SECONDS = STREAM_TTL_SECONDS
 
 # A child that read large files can carry a context far bigger than anything
 # worth storing. Older turns are dropped until the payload fits.
@@ -92,7 +91,7 @@ async def save(
         return False
 
     try:
-        await get_ephemeral_state().put(_key(handle), payload, ttl=_TTL_SECONDS)
+        await get_ephemeral_state().put(_key(handle), payload, ttl=HUMAN_INTERACTION_STREAM_TTL_SECONDS)
     except Exception as exc:  # noqa: BLE001 — resume is an optimization, never a hard dependency
         logger.debug("[subagent_sessions] save failed, resume unavailable: %s", exc)
         return False

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from core.auth.bearer import MOCK_TOKEN, mock_identity
+from core.auth.bearer import mock_identity
+from core.auth.constants import MOCK_TOKEN
 from core.infra.data_masking import (
     mask_phone, mask_email, mask_api_key, mask_password,
     mask_sensitive_data, mask_log_data

@@ -1,8 +1,5 @@
 import { t } from '../i18n';
-
-export const PROJECT_INIT_COMMAND_ID = 'project-init';
-/** 发给后端的命令原文（后端 core/services/project_init.py 的 INIT_COMMANDS 与之对应）。 */
-export const PROJECT_INIT_COMMAND_MESSAGE = '/init';
+import { PROJECT_INIT_COMMAND_MESSAGE } from '../constants/chat';
 
 /** Shared command recognition for the composer and wire-message decoration. */
 export function isProjectInitCommand(text: string): boolean {

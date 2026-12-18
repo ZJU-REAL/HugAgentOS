@@ -22,6 +22,7 @@ from core.capabilities.skills.registry import (
     _load_skill_from_str,
     load_skill_metadata_from_str,
 )
+from core.capabilities.constants import SKILL_MD_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -52,14 +53,14 @@ class OverrideSkillLoader:
 
     def draft_dir(self, skill_id: str) -> str:
         """Write the draft once per run to a private directory and return it."""
-        from core.capabilities.skills.publication import decode_files, safe_relative, safe_skill_id
+        from core.capabilities.skills.store.files import decode_files, safe_relative, safe_skill_id
 
         safe_skill_id(skill_id)
         with self._lock:
             if self._root is None:
                 self._root = Path(tempfile.mkdtemp(prefix="hug-skill-draft-"))
             target = self._root / skill_id
-            if not (target / "SKILL.md").exists():
+            if not (target / SKILL_MD_NAME).exists():
                 # A private one-run tree: plain writes, no publication staging or swap.
                 files = decode_files(self.draft_content(skill_id), self.draft_files(skill_id))
                 for name, data in files.items():
@@ -145,10 +146,6 @@ class OverrideSkillLoader:
             return self.draft_dir(skill_id)
         return self._base.get_skill_dir(skill_id)
 
-    def get_skill_base_dir(self, skill_id: str) -> Optional[str]:
-        if skill_id in self._drafts:
-            return self.draft_dir(skill_id)
-        return self._base.get_skill_base_dir(skill_id)
 
     def get_skill_source(self, skill_id: str) -> Optional[str]:
         return self._base.get_skill_source(skill_id) or ("admin" if skill_id in self._drafts else None)
@@ -193,7 +190,7 @@ def draft_file_text(skill_id: str, rel_path: str) -> Optional[str]:
     if draft is None:
         return None
     rel = rel_path.replace(os.sep, "/").lstrip("/")
-    if rel == "SKILL.md":
+    if rel == SKILL_MD_NAME:
         return str(getattr(draft, "skill_content", "") or "")
     value = (getattr(draft, "extra_files", None) or {}).get(rel)
     if value is None or is_binary_value(value):

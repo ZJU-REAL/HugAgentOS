@@ -23,8 +23,8 @@ import {
 import { useSpaceCanvas } from './useSpaceCanvas';
 import { useSpaceDirectory } from './useSpaceDirectory';
 import { useSpaceUploads } from './useSpaceUploads';
+import { MB } from '../../constants/units';
 
-const MB = 1024 * 1024;
 const isImage = (name: string) => /\.(png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(name);
 const newest = (a: SpaceEntry, b: SpaceEntry) => (b.modified_at || '').localeCompare(a.modified_at || '');
 

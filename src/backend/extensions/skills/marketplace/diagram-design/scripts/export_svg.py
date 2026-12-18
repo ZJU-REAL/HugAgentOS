@@ -134,7 +134,6 @@ RULE_RE = re.compile(rf"({CSS_RULE_ATOM}+)\{{({CSS_RULE_ATOM}*)\}}", re.DOTALL)
 RGBA_ATTR_RE = re.compile(
     r'(fill|stroke)="rgba\(\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d+)\s*,\s*([+-]?\d*\.?\d+)\s*\)"'
 )
-TRANSPARENT_ATTR_RE = re.compile(r'(fill|stroke)="transparent"')
 
 
 def slug_for(path: Path) -> str:

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from core.auth.backend import UserContext, get_current_user
-from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
+from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from core.db.engine import get_db
 from core.db.models import UserShadow
 from core.db.repository import CatalogRepository, UserRepository

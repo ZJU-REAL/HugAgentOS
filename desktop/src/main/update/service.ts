@@ -13,10 +13,10 @@ import { FetchError, fetchPackage, prune, staged, stagingKey, type FetchFn, type
 import * as state from './state.ts';
 
 /** Background downloads start at a random moment in this window after a release notice. */
-export const PREFETCH_SPREAD_MS = 30 * 60_000;
+const PREFETCH_SPREAD_MS = 30 * 60_000;
 /** A busy release source (429/503) is retried after 5–15 minutes, a bounded number of times. */
 export const BUSY_RETRY_MIN_MS = 5 * 60_000;
-export const BUSY_RETRY_JITTER_MS = 10 * 60_000;
+const BUSY_RETRY_JITTER_MS = 10 * 60_000;
 export const BUSY_RETRIES = 6;
 
 export interface ServiceOptions {

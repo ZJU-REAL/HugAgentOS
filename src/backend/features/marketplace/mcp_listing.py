@@ -10,9 +10,10 @@ from features.marketplace import mcp_org
 from features.marketplace import mcp_copies
 from features.marketplace import mcp_credentials
 from features.marketplace import mcp_oauth_clients
-from features.marketplace import mcp_state
 from features.marketplace import mcp_validation
 from features.marketplace import mcp_versions
+from core.capabilities.constants import KIND_MCP
+from features.marketplace.constants import MCP_MARKET_CATEGORIES
 
 # Dropped from ``list_market_items(summary=True)``; ``summary`` duplicates ``description``.
 _DETAIL_ONLY_FIELDS = ("tools", "summary", "tool_hash", "url_origin", "supports_admin_credentials", "curated", "deletable", "created_at")
@@ -143,7 +144,7 @@ def list_market_items(
             item["user_intro"] = ""
     items = ml.annotate_and_filter(
         db,
-        ml.KIND_MCP,
+        KIND_MCP,
         items,
         id_key="slug",
         include_disabled=include_disabled,
@@ -151,7 +152,7 @@ def list_market_items(
     )
     categories = [
         category
-        for category in mcp_state.MCP_MARKET_CATEGORIES
+        for category in MCP_MARKET_CATEGORIES
         if any(i["category"] == category for i in items)
     ]
     return {"items": items, "categories": categories}
@@ -166,14 +167,14 @@ def get_market_item(
     admin: bool = False,
 ) -> Dict[str, Any]:
     if not admin and mcp_org.is_org_slug(slug):
-        ml.ensure_item_visible(db, ml.KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
+        ml.ensure_item_visible(db, KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
         data = mcp_org.get_org_item(db, slug, viewer_user_id)
     else:
         item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).first()
         if not item or (not admin and item.status != "active"):
             raise ResourceNotFoundError("mcp_market_item", slug)
         if not admin:
-            ml.ensure_item_visible(db, ml.KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
+            ml.ensure_item_visible(db, KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
         data = item_dict(
             db,
             item,
@@ -183,7 +184,7 @@ def get_market_item(
         )
     state = ml.annotate_and_filter(
         db,
-        ml.KIND_MCP,
+        KIND_MCP,
         [data],
         id_key="slug",
         include_disabled=admin,

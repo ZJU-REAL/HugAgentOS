@@ -2,15 +2,11 @@
 
 from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
-from core.chat.limits import CONTENT_MAX
-from core.config.settings import DEFAULT_CHAT_MODEL_ALIAS
+from core.config.constants import DEFAULT_CHAT_MODEL_ALIAS
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from core.chat.constants import MESSAGE_CONTENT_MAX
 
 ChatMode = Literal["turbo", "fast", "low", "medium", "high", "xhigh", "max"]
-
-# A user message is stored verbatim in chat_messages.content, whose CHECK
-# constraint is CONTENT_MAX characters; accepting more would be clamped on write.
-USER_MESSAGE_MAX = CONTENT_MAX
 
 
 class AttachmentItem(BaseModel):
@@ -80,7 +76,7 @@ class ChatRequest(BaseModel):
     client_session_id: Optional[str] = Field(None, min_length=32, max_length=32, exclude=True, repr=False)
     chat_id: str = Field(..., description="会话ID，用于维持对话上下文", max_length=100)
     message: str = Field(
-        ..., description="用户消息内容", min_length=1, max_length=USER_MESSAGE_MAX
+        ..., description="用户消息内容", min_length=1, max_length=MESSAGE_CONTENT_MAX
     )
     stream: bool = Field(False, strict=True, description="true 返回 SSE 事件流；false 一次返回完整 JSON 回复")
     model_name: Optional[str] = Field(

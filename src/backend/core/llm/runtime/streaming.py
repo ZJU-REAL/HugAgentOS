@@ -28,24 +28,13 @@ class StreamingAgent:
         self._context_usage: Optional[Dict[str, Any]] = None
         # tool_id → {tool_name, tool_args(str), started_monotonic, started_at}
         self._pending_tool_calls: Dict[str, Dict[str, Any]] = {}
-        # tool_id → name (recorded at ToolCallStart), tool_id → accumulated args string (ToolCallDelta)
+        # tool_id → name (recorded at ToolCallStart), tool_id → argument chunks (ToolCallDelta)
         self._tool_name_buf: Dict[str, str] = {}
-        self._tool_args_buf: Dict[str, str] = {}
+        self._tool_args_buf: Dict[str, List[str]] = {}
         # Merges text / thinking / tool-argument deltas before they leave _map_event.
         self._deltas = DeltaCoalescer()
-        # tool_id → accumulated result text (ToolResultTextDelta)
-        self._tool_result_buf: Dict[str, str] = {}
-        # Accumulated answer text (for dedup in the <think>-suppression scenario)
-        self._raw_text = ""
-        self._emitted_answer = ""
-        # 首轮正文累计（enable_thinking 下）：轮次结束时若整轮没有 </think>，
-        # 说明该模型不是"内联思考"形态（结构化 reasoning 通道、或本轮无思考）——
-        # 补发 structured_reasoning 标记，让前端把误缓冲成"思考"的正文流回正文区。
-        self._first_round_text = ""
-        self._round_index = 0
-        self._structured_marker_sent = False
-        self._in_thinking = False
-        self._reasoning_protocol_emitted = False
+        # tool_id → result text chunks (ToolResultTextDelta), joined once at ToolResultEnd
+        self._tool_result_buf: Dict[str, List[str]] = {}
         # True between ModelCallStartEvent and ModelCallEndEvent. While a call is
         # in flight the LLM endpoint may legitimately produce nothing for minutes
         # (long prefill on a huge prompt / hung gateway being retried); the queue
@@ -90,21 +79,6 @@ class StreamingAgent:
             return None
         return await asyncio.to_thread(record_tool_result_step, match)
 
-    def _take_reasoning_protocol(self) -> Optional[Dict[str, bool]]:
-        """Return the structured-reasoning marker once the active model is known.
-
-        DynamicModelMiddleware may replace ``agent.model`` at reply start, so this is
-        evaluated immediately before mapping the first AgentScope event rather than in
-        ``__init__``.
-        """
-        if self._reasoning_protocol_emitted:
-            return None
-        model = getattr(self.agent, "model", None)
-        if not bool(getattr(model, "structured_reasoning", False)):
-            return None
-        self._reasoning_protocol_emitted = True
-        return {"structured_reasoning": True}
-
     def get_usage(self) -> Dict[str, int]:
         """Return the in-memory fallback; async production paths use aget_usage."""
         total_prompt = sum(r.get("prompt_tokens", 0) for r in self._usage_records)
@@ -127,7 +101,7 @@ class StreamingAgent:
         if run_id:
             try:
                 from core.harness.ledger import HarnessUsageLedger
-                from core.harness.usage import SIDE_CALL_SOURCES
+                from core.harness.constants import SIDE_CALL_SOURCES
 
                 attempts = await asyncio.wait_for(
                     asyncio.to_thread(HarnessUsageLedger().attempts, run_id),

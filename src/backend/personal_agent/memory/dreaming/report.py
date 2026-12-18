@@ -3,9 +3,10 @@ import os
 import re
 import unicodedata
 
-from personal_agent.memory import layout, lifecycle, store
+from personal_agent.memory import store
 from personal_agent.memory.redact import redact
 from personal_agent.workspace import files
+from personal_agent.constants import ARCHIVE_IDLE_DAYS, DELETE_IDLE_DAYS, DREAMS_FILE, MEMORY_FILE, USER_FILE
 
 REPORT_MAX_BYTES = 16 * 1024 * 1024
 REMEMBER = re.compile(r"(?im)^\s*(?:请)?(?:记住|remember)\s*[:：]\s*(.+?)\s*$")
@@ -17,7 +18,7 @@ def _plain(text):
 
 def remember_suggestions(ident, sources):
     """Owner lines "记住：…" in conv-/chan- sources that USER.md and MEMORY.md do not hold."""
-    held = _plain((store.read(ident, layout.USER) or "") + "\n" + (store.read(ident, layout.MEMORY) or ""))
+    held = _plain((store.read(ident, USER_FILE) or "") + "\n" + (store.read(ident, MEMORY_FILE) or ""))
     out = []
     for source in sources:
         if not source["sid"].startswith(("conv-", "chan-")): continue
@@ -48,9 +49,9 @@ def body(run_id, at, data):
     life = data.get("lifecycle") or {}
     if any(life.values()):
         lines += ["", "### 按使用情况",
-                  "- 归档（" + str(lifecycle.ARCHIVE_IDLE_DAYS) + " 天没用过、也没有新来源）：" + ("、".join(life.get("archived", ())) or "无"),
+                  "- 归档（" + str(ARCHIVE_IDLE_DAYS) + " 天没用过、也没有新来源）：" + ("、".join(life.get("archived", ())) or "无"),
                   "- 恢复（归档后又用到）：" + ("、".join(life.get("restored", ())) or "无"),
-                  "- 删除（归档后又 " + str(lifecycle.DELETE_IDLE_DAYS) + " 天没用过；可在记忆面板撤销）：" + ("、".join(life.get("deleted", ())) or "无")]
+                  "- 删除（归档后又 " + str(DELETE_IDLE_DAYS) + " 天没用过；可在记忆面板撤销）：" + ("、".join(life.get("deleted", ())) or "无")]
     online = data["online"]
     lines += ["", "### 白天的改动", "- 保留 " + str(online["kept"]) + "，修正 " + str(online["revised"]) + "，撤回 " + str(online["reverted"])]
     if data["conflicts"]:
@@ -70,7 +71,7 @@ def body(run_id, at, data):
 def append(ident, marker_id, text):
     """Append once per marker_id; the caller holds the workspace lock."""
     try:
-        raw, info = files._read(files.local_workspace(ident), layout.REPORT, REPORT_MAX_BYTES)
+        raw, info = files._read(files.local_workspace(ident), DREAMS_FILE, REPORT_MAX_BYTES)
     except FileNotFoundError:
         raw, info = b"", None
     if info is not None and info.st_size > REPORT_MAX_BYTES: raise ValueError("Dreaming report full; archive DREAMS.md before retry")
@@ -88,7 +89,7 @@ def append(ident, marker_id, text):
             stream.flush()
             os.fsync(stream.fileno())
         files._own(temp, fd)
-        os.replace(temp, layout.REPORT, src_dir_fd=fd, dst_dir_fd=fd)
+        os.replace(temp, DREAMS_FILE, src_dir_fd=fd, dst_dir_fd=fd)
         os.fsync(fd)
     finally:
         try: os.unlink(temp, dir_fd=fd)

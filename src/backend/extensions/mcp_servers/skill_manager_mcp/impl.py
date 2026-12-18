@@ -9,6 +9,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from extensions.mcp_servers._manager_common import invalidate_user_cache, no_user, require_cap
+from core.capabilities.constants import KIND_SKILL
 
 logger = logging.getLogger(__name__)
 
@@ -74,8 +75,7 @@ def install_from_marketplace(
             return cap_err
         # 可见范围守卫：对该用户不可见的 scoped 条目按不存在处理（与用户端安装接口一致）
         from features.marketplace.edition import is_item_visible
-        from features.marketplace import edition as ml
-        if not is_item_visible(db, ml.KIND_SKILL, slug, user_id):
+        if not is_item_visible(db, KIND_SKILL, slug, user_id):
             return {"ok": False, "message": f"❌ 技能市场里找不到「{slug}」。"}
         try:
             res = skill_installation.install_marketplace_skill(

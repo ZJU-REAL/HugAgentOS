@@ -20,7 +20,7 @@ from tests.integrations.channels.bot_support import (
 
 def test_observe_text_truncates_and_keeps_attachment_keys(db_session):
     """旁听正文截断；附件只留句柄不下载，但 key 必须保住——丢了 key 就永远取不回。"""
-    from integrations.channels.inbound_state import OBSERVE_TEXT_MAX as _OBSERVE_TEXT_MAX
+    from integrations.channels.constants import OBSERVE_TEXT_MAX as _OBSERVE_TEXT_MAX
     from integrations.channels.inbound_observation import observe_attachment_refs as _observe_attachment_refs, observe_text as _observe_text
 
     long_msg = _inbound("oc_g1", "group", text="x" * (_OBSERVE_TEXT_MAX + 50))
@@ -41,7 +41,7 @@ def test_observe_text_truncates_and_keeps_attachment_keys(db_session):
 
 def test_observe_records_file_index_for_lazy_fetch(db_session):
     """附件句柄进独立索引（含 message_id / raw），且有水位；纯附件消息也要记。"""
-    from integrations.channels.inbound_state import OBSERVE_FILE_INDEX_MAX as _OBSERVE_FILE_INDEX_MAX
+    from integrations.channels.constants import OBSERVE_FILE_INDEX_MAX as _OBSERVE_FILE_INDEX_MAX
     from integrations.channels.inbound_observation import drain_observed as _drain_observed, observe_message as _observe_message
     from integrations.channels.inbound_sessions import find_or_create_session as _find_or_create_session
 

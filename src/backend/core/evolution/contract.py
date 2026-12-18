@@ -25,19 +25,8 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from core.infra.immutable import FrozenDict, freeze_json, thaw_json
 
-# The four governed asset classes, plus the ones that turned out to matter in a
-# multi-provider / multi-KB deployment. Prompt is included because this project
-# already versions prompts with an activation pointer, so it is the cheapest
-# asset to bring under release control.
+# The governed asset kinds; the values are ``core.evolution.constants.ASSET_*``.
 AssetKind = str
-
-ASSET_MEMORY: AssetKind = "memory"
-ASSET_SKILL: AssetKind = "skill"
-ASSET_WORKFLOW: AssetKind = "workflow"
-ASSET_ONTOLOGY: AssetKind = "ontology"
-ASSET_PROMPT: AssetKind = "prompt"
-ASSET_MODEL: AssetKind = "model"
-ASSET_KB: AssetKind = "kb"
 
 
 @dataclass(frozen=True)
@@ -235,13 +224,6 @@ def as_json(bundle: AssetBundle) -> str:
 
 
 __all__ = [
-    "ASSET_KB",
-    "ASSET_MEMORY",
-    "ASSET_MODEL",
-    "ASSET_ONTOLOGY",
-    "ASSET_PROMPT",
-    "ASSET_SKILL",
-    "ASSET_WORKFLOW",
     "AssetBundle",
     "AssetKind",
     "AssetRef",

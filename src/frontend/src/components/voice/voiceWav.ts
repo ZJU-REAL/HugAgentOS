@@ -1,4 +1,4 @@
-export const MAX_VOICE_SECONDS = 120;
+import { MAX_VOICE_SECONDS } from '../../constants/chat';
 
 /** Average each source interval to avoid aliasing when downsampling microphone PCM. */
 export function encodeVoiceWav(chunks: Float32Array[], rate: number): Blob {

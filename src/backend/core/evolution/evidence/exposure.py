@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, Iterable, List, Sequence, Set
 
-from core.evolution.cycle.activation_constants import EVOLUTION_PREFIX
+from core.evolution.constants import EVOLUTION_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,8 @@ def visible_evolved_skill_ids(
     tenant_id: str = "default",
 ) -> Set[str]:
     """Of ``candidate_ids``, the evolved skill ids this subject may load."""
-    from core.evolution.cycle.release import ACTIVE, CANARY, in_canary_bucket
+    from core.evolution.cycle.release import in_canary_bucket
+    from core.evolution.constants import ACTIVE, CANARY
 
     evolved = {sid for sid in candidate_ids if is_evolved_skill_id(sid)}
     if not evolved:
@@ -198,7 +199,7 @@ def filter_skill_ids(
 
 def exposure_state(db, skill_id: str) -> Dict[str, object]:
     """Human-readable exposure of one evolved skill, for the console."""
-    from core.evolution.cycle.release import ACTIVE, CANARY, SHADOW
+    from core.evolution.constants import ACTIVE, CANARY, SHADOW
 
     latest = _latest_releases_by_asset(db, [skill_id])
     release = latest.get(skill_id)

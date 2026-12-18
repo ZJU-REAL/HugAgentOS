@@ -146,8 +146,6 @@ if (eventType === 'ontology_revision') {
     const content = String(eventObj.delta || eventObj.content || '');
     // The backend has already separated pre-wrapper reasoning from the
     // <ontology_revision> body, so every delta can be rendered directly.
-    // Sending it through the outer <think> state machine would buffer the
-    // whole candidate as hidden reasoning when no </think> tag follows.
     const revision = ensureOntologyRevision(s);
     revision.status = 'streaming';
     autoOpenOntologySidebar(s);

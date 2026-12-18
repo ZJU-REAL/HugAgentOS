@@ -24,21 +24,20 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
+from core.evolution.constants import (
+    ASSET_MEMORY,
+    ASSET_SKILL,
+    ASSET_WORKFLOW,
+    ONTOLOGY_MODES,
+    ONTOLOGY_NONE,
+    ONTOLOGY_SPECIFIC,
+    PREFS_KEY,
+)
 
 logger = logging.getLogger(__name__)
 
-PREFS_KEY = "evolution_prefs"
-
-ONTOLOGY_NONE = "none"
-ONTOLOGY_ANY = "any"
-ONTOLOGY_SPECIFIC = "specific"
-ONTOLOGY_MODES = (ONTOLOGY_NONE, ONTOLOGY_ANY, ONTOLOGY_SPECIFIC)
-
 # Which mechanisms this user lets the loop propose for them.
-MECH_MEMORY = "memory"
-MECH_SKILL = "skill"
-MECH_WORKFLOW = "workflow"
-ALL_MECHANISMS = (MECH_MEMORY, MECH_SKILL, MECH_WORKFLOW)
+ALL_MECHANISMS = (ASSET_MEMORY, ASSET_SKILL, ASSET_WORKFLOW)
 
 DEFAULTS: Dict[str, Any] = {
     # Off until somebody says otherwise. Evolution reads a person's whole

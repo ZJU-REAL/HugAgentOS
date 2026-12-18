@@ -163,8 +163,7 @@ def test_bound_project_archive_uses_real_runner(local_project, tmp_path, monkeyp
     from core.sandbox.runner import server
     root, _ = local_project
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr(server, "WORKSPACE_ROOT", str(tmp_path / "workspace"))
-    monkeypatch.setattr("core.sandbox.workspace.resolution.WORKSPACE_ROOT", str(tmp_path / "workspace"))
+    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
     class Provider(CompletionMixin):
         async def start_process(self, request, yield_time_ms=10000):
             return vars(await run_runner(server.ProcessRequest(

@@ -5,8 +5,17 @@ import uuid
 from typing import Optional
 import logging
 logger = logging.getLogger(__name__)
-from features.knowledge import kb_parser_state
 from features.knowledge import parser_types
+from features.knowledge.constants import MIME_TO_SUFFIX
+
+IMAGE_MIME_TO_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)\)")
 
 def extract_text(file_bytes: bytes, mime_type: str) -> list[dict]:
     """Extract structured paragraphs from a document.
@@ -58,7 +67,7 @@ def extract_text_with_assets(
             return rich
 
     # Try core/file_parser for all other known types
-    suffix = kb_parser_state.MIME_TO_SUFFIX.get(mt)
+    suffix = MIME_TO_SUFFIX.get(mt)
     if suffix:
         try:
             from core.files.content.file_parser import parse_file
@@ -129,7 +138,7 @@ def extract_pdf_rich(file_bytes: bytes) -> Optional[tuple[list[dict], list[parse
     seen: set[str] = set()
     # Iterate in document order: the markdown's image links are the source of truth for
     # ordering, and only images actually referenced by the text get an asset.
-    for idx, path in enumerate(kb_parser_state.MD_IMAGE_RE.findall(result.markdown)):
+    for idx, path in enumerate(MD_IMAGE_RE.findall(result.markdown)):
         if path in seen:
             continue
         data = result.images.get(path)
@@ -164,7 +173,7 @@ def extract_pdf_rich(file_bytes: bytes) -> Optional[tuple[list[dict], list[parse
 
 def guess_image_mime(path: str) -> str:
     lowered = path.lower()
-    for mime, ext in kb_parser_state.IMAGE_MIME_TO_EXT.items():
+    for mime, ext in IMAGE_MIME_TO_EXT.items():
         if lowered.endswith(ext):
             return mime
     if lowered.endswith(".jpeg"):
@@ -174,7 +183,7 @@ def guess_image_mime(path: str) -> str:
 
 def image_extension_for_mime(mime_type: str) -> str:
     """Filename suffix for an image mime, used when building the storage key."""
-    return kb_parser_state.IMAGE_MIME_TO_EXT.get((mime_type or "").lower(), ".jpg")
+    return IMAGE_MIME_TO_EXT.get((mime_type or "").lower(), ".jpg")
 
 
 def markdown_to_paragraphs(text: str) -> list[dict]:
