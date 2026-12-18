@@ -148,10 +148,26 @@ test('grant limits: 64 handles, 32 MiB in total', async () => {
   assert.equal(await q.code({ op: 'pickFile' }), 'resource_limit');
 });
 
-test('snapshots refuse links, directories and files over 8 MiB', async () => {
+test('snapshots refuse symbolic links', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'wb-'));
+  const link = path.join(dir, 'link');
+  const target = path.join(dir, 'real');
+  writeFileSync(target, 'x');
+  try {
+    symlinkSync(target, link, 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+      t.skip('This Windows account cannot create file symlinks');
+      return;
+    }
+    throw error;
+  }
+  await assert.rejects(readSnapshot(link), { code: 'permission_denied' });
+});
+
+test('snapshots refuse directories and files over 8 MiB', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'wb-'));
   writeFileSync(path.join(dir, 'real'), 'x');
-  symlinkSync(path.join(dir, 'real'), path.join(dir, 'link'));
   writeFileSync(path.join(dir, 'big'), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES + 1));
   assert.deepEqual(await readSnapshot(path.join(dir, 'real')), Buffer.from('x'));
   // Reads are sized from the stat: an empty file and one at the limit come back whole.
@@ -159,7 +175,6 @@ test('snapshots refuse links, directories and files over 8 MiB', async () => {
   writeFileSync(path.join(dir, 'limit'), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES, 7));
   assert.equal((await readSnapshot(path.join(dir, 'empty'))).length, 0);
   assert.deepEqual(await readSnapshot(path.join(dir, 'limit')), Buffer.alloc(WORKBENCH_FILE_MAX_BYTES, 7));
-  await assert.rejects(readSnapshot(path.join(dir, 'link')), { code: 'permission_denied' });
   await assert.rejects(readSnapshot(dir), { code: 'permission_denied' });
   await assert.rejects(readSnapshot(path.join(dir, 'big')), { code: 'file_too_large' });
   await assert.rejects(readSnapshot(path.join(dir, 'missing')), { code: 'permission_denied' });
