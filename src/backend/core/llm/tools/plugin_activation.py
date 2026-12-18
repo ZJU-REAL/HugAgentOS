@@ -34,6 +34,9 @@ class _ActivationStage:
         self._prepared = prepared
         self._staged_clients: List[Any] = []
         self.group = SimpleNamespace(tools=[], skills_or_loaders=[])
+        # Directories of the skills this activation adds. view_text_file reads
+        # them through the run's allow-list, so they join it only on commit.
+        self.skill_dirs: List[str] = []
         current = runtime.setdefault("connected_keys", set())
         self.connected: Set[str] = set(current)
 
@@ -64,6 +67,9 @@ class _ActivationStage:
             raise ValueError("Plugin tool name collision")
         self._live.tools.extend(self.group.tools)
         self._live.skills_or_loaders.extend(self.group.skills_or_loaders)
+        allowed = self._runtime.get("allowed_skill_dirs")
+        if isinstance(allowed, list):
+            allowed.extend(d for d in self.skill_dirs if d not in allowed)
         self._runtime["connected_keys"] = self.connected
         close_list = self._runtime.get("close_list")
         if isinstance(close_list, list):
@@ -105,6 +111,8 @@ def register_load_plugin(
       connected here are appended so the normal ``close_clients()`` teardown
       covers them.
     - ``connected_keys`` / ``activated_slugs``: dedup state.
+    - ``allowed_skill_dirs``: the list view_text_file checks reads against;
+      activated skills' directories are appended so their SKILL.md is readable.
     - ``persist`` (default True): False for sub-agent runs — activation stays
       in-run only (isolated short-lived contexts have no sticky state, and
       writing under the parent chat's key would leak the activation into the
@@ -299,6 +307,7 @@ def register_load_plugin(
                         from core.capabilities.skills.runtime_loader import RuntimeNamedSkillLoader
 
                         stage.group.skills_or_loaders.append(RuntimeNamedSkillLoader(d, sid))
+                    stage.skill_dirs.append(d)
                     item = meta.get(sid)
                     desc = str(getattr(item, "description", "") or "")
                     from core.capabilities.skills.config import model_facing_skill_dir

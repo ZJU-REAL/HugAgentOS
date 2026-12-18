@@ -12,7 +12,8 @@ from typing import Any, Callable, Mapping, Optional
 from core.db.engine import SessionLocal
 from core.db.models import ChatRun, ChatRunOperation
 from core.runs.binding import durable_run_binding
-from core.runs.journal_domain import LIVE_STATUSES, DurableRunBinding, JournalReceipt, RecoveryDecision, RunAlreadyExists, RunJournalError, RunLeaseLost, RunNotFound, _aware, _utcnow
+from core.runs.journal_domain import LIVE_STATUSES, DurableRunBinding, JournalReceipt, RecoveryDecision, RunAlreadyExists, RunJournalError, RunLeaseLost, RunNotFound
+from core.infra.time import as_utc, utc_now
 from core.runs.journal_lifecycle import RunLifecycle
 from core.runs.journal_recovery import RunRecovery
 from sqlalchemy import func, or_
@@ -26,7 +27,7 @@ class RunJournal(RunLifecycle, RunRecovery):
         self,
         session_factory: sessionmaker = SessionLocal,
         *,
-        clock: Callable[[], datetime] = _utcnow,
+        clock: Callable[[], datetime] = utc_now,
     ) -> None:
         self._sessions = session_factory
         self._clock = clock
@@ -78,7 +79,7 @@ class RunJournal(RunLifecycle, RunRecovery):
         now: Optional[datetime] = None,
     ) -> ChatRun:
         """Stage a pending run inside the caller's existing transaction."""
-        accepted_at = now or _utcnow()
+        accepted_at = now or utc_now()
         from core.auth.api_key_runs import bind_request_key, require_admission_key
 
         request_payload = bind_request_key(request_payload, user_id)
@@ -173,8 +174,8 @@ class RunJournal(RunLifecycle, RunRecovery):
             return bool(affected)
 
     def _holds_lease(self, row: Any, owner: str) -> bool:
-        expires = _aware(row.lease_expires_at)
-        now = _aware(self._clock())
+        expires = as_utc(row.lease_expires_at)
+        now = as_utc(self._clock())
         return not (
             row.status not in LIVE_STATUSES
             or row.lease_owner != owner

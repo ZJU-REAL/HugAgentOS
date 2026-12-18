@@ -57,6 +57,12 @@
 
 .jx-msg.user{
   align-items:flex-end;
+  /* content-visibility 带 paint containment，会把气泡投影裁在行框内。
+     用等量 padding / 负 margin 给投影留出绘制空间，布局位置不变；
+     横向留白不超过聊天栏左右 gutter（手机上为 0），避免出现横向滚动。 */
+  --jx-bubble-shadow-x:min(16px, var(--jx-chat-panel-inline-gutter, 24px));
+  padding:12px var(--jx-bubble-shadow-x) 20px;
+  margin:-12px calc(-1 * var(--jx-bubble-shadow-x)) 0;
 }
 
 /* msgContent：Assistant 占满全宽，User 最宽 80% */
@@ -245,6 +251,13 @@
 
 .jx-msg.assistant .jx-bubble.streaming::after{
   display:none;
+}
+
+/* User 气泡：柔和投影，带一点立体感 */
+
+.jx-bubble.user{
+  border-color:color-mix(in srgb, var(--color-border) 70%, transparent);
+  box-shadow:var(--shadow-bubble);
 }
 
 /* User 气泡流式状态 */

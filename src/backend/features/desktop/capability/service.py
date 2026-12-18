@@ -41,8 +41,13 @@ from features.desktop.capability.entities import build_user_agent_manifest, buil
 # Public entry points remain stable for route consumers; implementations own their state.
 from features.desktop.capability.mcp import build_user_capability_manifest, invoke_gateway_tool, resolve_gateway_target, resolve_gateway_tool
 from features.desktop.capability.models import build_user_model_manifest, resolve_model_gateway_target
-from core.capabilities.manifest_protocol import CapabilityManifestStaleError, build_manifest, build_skill_manifest, canonical_hash, public_tool_schema, public_tool_schemas, skill_content_hash
-from features.desktop.capability.security import gateway_stream_secrets, guard_capability_bundle, guard_capability_content, guard_capability_stream, invalidate_model_gateway_cache
+from features.desktop.capability.security import (
+    gateway_stream_secrets,
+    guard_capability_bundle,
+    guard_capability_content,
+    guard_capability_stream,
+    invalidate_model_gateway_cache,
+)
 from features.desktop.capability.skills import build_user_skill_manifest, resolve_skill_bundle
 
 logger = logging.getLogger(__name__)

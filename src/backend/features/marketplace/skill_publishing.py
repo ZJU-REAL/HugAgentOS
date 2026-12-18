@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 import logging
 logger = logging.getLogger(__name__)
-from features.marketplace import skill_archives
 from features.marketplace import skill_metadata
 from features.marketplace import skill_submission_data
 from features.marketplace import skills_state

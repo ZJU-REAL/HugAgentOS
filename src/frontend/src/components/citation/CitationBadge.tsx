@@ -32,8 +32,6 @@ function citationPresentation(sourceType: string): { icon: string | null; label:
   };
 }
 
-export { CITATION_ICON, CITATION_LABEL, citationPresentation };
-
 export default function CitationBadge({
   citId,
   citations,

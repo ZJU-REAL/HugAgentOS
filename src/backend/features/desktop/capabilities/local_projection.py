@@ -8,7 +8,7 @@ from features.desktop.capabilities import skill_publication
 from features.desktop.capabilities import skill_views
 
 import threading
-from features.desktop.capabilities import registry, skills
+from features.desktop.capabilities import registry
 from features.desktop.capabilities.paths import capabilities_enabled
 
 _lock = threading.RLock()

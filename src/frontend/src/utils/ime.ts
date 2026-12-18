@@ -2,7 +2,7 @@
  * Input methods (pinyin, kana…) and the Enter key — decided once, for the whole app.
  *
  * Enter that confirms an IME candidate must never send, submit or save. Chrome marks that
- * keydown with `isComposing`, but WebKit — Safari and the desktop app's WKWebView — ends the
+ * keydown with `isComposing`, but WebKit (Safari) ends the
  * composition *before* the confirming keydown, so `isComposing` is already false there. That
  * keydown still reports keyCode 229, and it arrives right after `compositionend`.
  *

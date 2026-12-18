@@ -56,7 +56,7 @@ function indentWrap(text: string, width: number, indent: string, style: (s: stri
 
 // ── Leaf components ──────────────────────────────────────────────────────────
 
-export class UserMessage implements Component {
+class UserMessage implements Component {
   private box: Box;
   constructor(public readonly text: string, label?: string) {
     this.box = new Box(1, 1, (s) => theme.userBg(s));
@@ -135,11 +135,11 @@ export class ThinkingBlock implements Component {
   invalidate(): void { this.md.invalidate(); }
 }
 
-export type ToolStatus = 'running' | 'success' | 'error' | 'interrupted';
+type ToolStatus = 'running' | 'success' | 'error' | 'interrupted';
 
 interface SubStep { toolId?: string; name: string; input?: unknown; inputText?: string; output?: unknown; status: ToolStatus; text?: string }
 
-export class ToolLine implements Component {
+class ToolLine implements Component {
   name: string;
   displayName?: string;
   input?: unknown;
@@ -300,7 +300,7 @@ export class ThinkSplitter {
 type Segment = TextBlock | ThinkingBlock | ToolLine | Notice;
 
 /** One assistant reply: segments in arrival order, blank lines only around prose. */
-export class AssistantTurn implements Component {
+class AssistantTurn implements Component {
   segments: Segment[] = [];
   private compactions = new Map<string, Notice>();
   private splitter = new ThinkSplitter();

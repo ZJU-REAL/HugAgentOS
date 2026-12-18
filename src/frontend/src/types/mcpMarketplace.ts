@@ -34,7 +34,7 @@ export interface McpOAuthInspection {
   error: string;
 }
 
-export interface McpMarketAuthMethod {
+interface McpMarketAuthMethod {
   id: string;
   type: 'none' | 'token' | 'oauth2';
   label: string;

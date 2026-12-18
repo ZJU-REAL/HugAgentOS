@@ -14,7 +14,7 @@ import { isLocalSidebarChat,mergeLocalSessions,sessionToChatItem } from './chatS
 import { API_BASE } from '../utils/apiBase';
 import { subscribeChatStatusPoll } from './chatStatusPoll';
 
-export { ensureFullMessages,loadOlderMessages,MESSAGE_PAGE_SIZE,reloadChatHistory } from './chatHistoryLoader';
+export { ensureFullMessages,loadOlderMessages,reloadChatHistory } from './chatHistoryLoader';
 export { parseHistoryMessage } from './chatHistoryMessage';
 const effectiveApiUrl = API_BASE;
 

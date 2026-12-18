@@ -1,6 +1,7 @@
 import type { CitationItem, ToolCall, ChatMessage } from '../types';
 import { t } from '../i18n';
-import { unwrapMcpResult } from './mcpResult';
+import { coerceToolOutput } from './mcpResult';
+import { normalizeToolId } from './toolMatching';
 
 /**
  * 引用标记的唯一真源正则（三种形态并行识别）：
@@ -21,7 +22,7 @@ export const citationMarkerRe = () =>
   /\[ref:([\w]+-\d+)\]|\[([^[\]]*)\]\(\s*cite:\s*e?(\d+)\s*\)|\[\[\s*e?(\d+)\s*\]\]/gi;
 
 /** 把正则捕获到的锚点数字统一还原成 `eN` —— citations[].id 用的就是这个形态。 */
-export function normalizeAnchorId(digits: string | undefined): string {
+function normalizeAnchorId(digits: string | undefined): string {
   return digits ? `e${digits}` : '';
 }
 
@@ -34,7 +35,7 @@ export function citationMarkerParts(
   return { id: normalizeAnchorId(m[4]), label: '' };
 }
 
-export function getCitationItemIndex(citationId: string, citation?: CitationItem): number {
+function getCitationItemIndex(citationId: string, citation?: CitationItem): number {
   // 证据锚点引用自带精确下标（后端发号时记录），优先使用
   if (citation && typeof citation.item_index === 'number' && citation.item_index >= 0) {
     return citation.item_index;
@@ -42,17 +43,6 @@ export function getCitationItemIndex(citationId: string, citation?: CitationItem
   // 旧格式 "tool-N"：末段序号转 0-based；锚点 id（"e7"）无旧序号语义 → 0
   const idx = Number(citationId.split('-').pop() || '1');
   return Number.isInteger(idx) && idx > 0 ? idx - 1 : 0;
-}
-
-function normalizeMaybeId(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
-  const id = value.trim();
-  return id.length > 0 ? id : undefined;
-}
-
-function coerceToolOutput(raw: unknown): unknown {
-  if (typeof raw !== 'string') return unwrapMcpResult(raw);
-  try { return unwrapMcpResult(JSON.parse(raw)); } catch { return raw; }
 }
 
 function getFallbackCitationOutput(citation: CitationItem): { toolName: string; output: unknown } {
@@ -103,11 +93,11 @@ export function getCitationOutputSlice(
   toolCalls?: ChatMessage['toolCalls']
 ): { toolName: string; output: unknown } {
   const citationIndex = getCitationItemIndex(citation.id, citation);
-  const citationToolId = normalizeMaybeId(citation.tool_id);
+  const citationToolId = normalizeToolId(citation.tool_id);
 
   const targetTool = (
     citationToolId
-      ? toolCalls?.find((tool) => normalizeMaybeId(tool.id) === citationToolId)
+      ? toolCalls?.find((tool) => normalizeToolId(tool.id) === citationToolId)
       : undefined
   ) || (() => {
     if (!toolCalls) return undefined;
@@ -174,63 +164,3 @@ export function getCitationOutputSlice(
 
   return { toolName: citation.tool_name, output: parsed };
 }
-
-/**
- * resolveConversationCitations: resolve [ref:xxx-N] markers that reference
- * citations from PREVIOUS messages in the conversation (cross-turn references).
- *
- * When the LLM generates a response referencing a previous turn's tool results,
- * the current message's citations array won't contain those references.
- * This function looks up unmatched markers in earlier messages' citations.
- */
-export function resolveConversationCitations(
-  text: string,
-  messageCitations: CitationItem[],
-  allMessages: Array<{ uid: string; citations?: CitationItem[] }>,
-  currentUid: string,
-): CitationItem[] {
-  if (!text) return messageCitations;
-
-  // Find all citation markers in the text (格式见 citationMarkerRe)
-  const markerPattern = citationMarkerRe();
-  const referencedIds = new Set<string>();
-  let match: RegExpExecArray | null;
-  while ((match = markerPattern.exec(text)) !== null) {
-    const { id } = citationMarkerParts(match);
-    if (id) referencedIds.add(id);
-  }
-
-  if (referencedIds.size === 0) return messageCitations;
-
-  // Check which are already covered by current message's citations
-  const currentIds = new Set(messageCitations.map(c => c.id));
-  const missingIds = new Set<string>();
-  for (const id of referencedIds) {
-    if (!currentIds.has(id)) missingIds.add(id);
-  }
-
-  if (missingIds.size === 0) return messageCitations;
-
-  // Search previous messages (reverse order → most recent first)
-  const extraCitations: CitationItem[] = [];
-  const foundIds = new Set<string>();
-
-  for (let i = allMessages.length - 1; i >= 0; i--) {
-    const msg = allMessages[i];
-    if (msg.uid === currentUid || !msg.citations) continue;
-
-    for (const cit of msg.citations) {
-      if (missingIds.has(cit.id) && !foundIds.has(cit.id)) {
-        extraCitations.push(cit);
-        foundIds.add(cit.id);
-      }
-    }
-
-    if (foundIds.size === missingIds.size) break;
-  }
-
-  if (extraCitations.length === 0) return messageCitations;
-  return [...messageCitations, ...extraCitations];
-}
-
-export { coerceToolOutput, normalizeMaybeId };

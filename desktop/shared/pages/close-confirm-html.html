@@ -25,7 +25,7 @@ __SHELL_CSS__
   <script>
     function decide(action){
       var remember = document.getElementById('remember').checked ? 1 : 0;
-      // 整页导航到哨兵路径，由 Rust 导航守卫处理（不依赖 Tauri IPC）。
+      // 整页导航到哨兵路径，由壳层导航守卫处理（不依赖 IPC）。
       window.location.href = '/__desktop/close-decide?action=' + action + '&remember=' + remember;
     }
   </script>

@@ -26,7 +26,7 @@ class ModelProvider(Base):
     provider_id = Column(String(64), primary_key=True)
     display_name = Column(String(255), nullable=False)
     provider_type = Column(String(20), nullable=False)  # chat / embedding / reranker
-    # Vendor / protocol (see core/llm/providers/registry.py). No CHECK constraint: vendors keep
+    # Vendor / protocol (see core/models/providers/registry.py). No CHECK constraint: vendors keep
     # being added; validity is checked by the application-layer registry, avoiding a migration to
     # change the constraint for every new vendor.
     provider = Column(String(32), nullable=False, server_default="openai_compatible")

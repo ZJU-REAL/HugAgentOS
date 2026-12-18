@@ -72,7 +72,7 @@ def cloud_plugin_selection(ident, *, user_id):
     }
 
 
-def resolve_explicit_ids(user_id, allowed_skill_ids, allowed_mcp_ids):
+def resolve_explicit_ids(user_id, allowed_skill_ids, allowed_mcp_ids, explicit_skill_ids=()):
     """Apply device source selection without reviving disabled/conflicting rows.
 
     Catalog-only local entries retain existing explicit-invocation semantics.
@@ -82,7 +82,8 @@ def resolve_explicit_ids(user_id, allowed_skill_ids, allowed_mcp_ids):
     from features.desktop.bridge import client as bridge
 
     skill_candidates = skill_catalog.candidates(user_id)
-    skill_resolution = skills.resolve_for_user(user_id)
+    # The selected names may use a ready skill whose default switch is off.
+    skill_resolution = skills.resolve_for_user(user_id, explicit=frozenset(explicit_skill_ids or ()))
     known_skills = {candidate.runtime_name for candidate in skill_candidates}
     allowed_skills = set(allowed_skill_ids) - known_skills
     allowed_skills.update(skill_resolution.chosen)

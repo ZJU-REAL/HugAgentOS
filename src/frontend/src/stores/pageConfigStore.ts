@@ -99,7 +99,7 @@ function composeVersionKey(pageVer: string | null, appVer: string | null): strin
  * logo and names at once instead of the defaults until `/content/docs` answers. index.html reads the
  * same key to set the tab title and icon before any script loads — keep the two in sync.
  */
-export const PAGE_CONFIG_CACHE_KEY = 'hugagent_page_config_cache';
+const PAGE_CONFIG_CACHE_KEY = 'hugagent_page_config_cache';
 
 function cachePageConfig(config: object | null): void {
   if (config) saveJsonPref(PAGE_CONFIG_CACHE_KEY, config);
@@ -126,7 +126,7 @@ interface DocsResponse {
 }
 
 /** One entry of the prompt template library shown by the composer's Prompt Hub. */
-export interface PromptHubItem {
+interface PromptHubItem {
   title: string;
   content: string;
   sort_order?: number;

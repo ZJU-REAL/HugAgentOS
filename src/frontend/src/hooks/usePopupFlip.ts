@@ -4,7 +4,7 @@ import type React from 'react';
 /** Minimum available space that must be left above the popup = popup max height + margin allowance (px). */
 const FLIP_GAP = 16;
 
-export interface PopupFlip {
+interface PopupFlip {
   /** true = should flip below the input box (paired with the `--below` modifier class) */
   below: boolean;
   /** When below, the popup's top (px) relative to the positioned ancestor: anchored to the bottom edge of the

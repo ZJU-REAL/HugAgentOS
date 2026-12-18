@@ -6,7 +6,6 @@ from core.capabilities.plugins.runtime.models import progressive_plugin_loading_
 
 import asyncio
 
-import core.capabilities.skills.loader as skill_loader
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
@@ -127,6 +126,9 @@ async def device_preparation(
             scope_id=request.capability_scope,
             agent_definition=request.user_agent,
             plugin_ids=list(dict.fromkeys(_dependency_plugins)),
+            explicit_skill_ids=[
+                sid for sid in [required.skill_id, *required.plugin_skill_ids] if sid
+            ],
         )
 
     return (

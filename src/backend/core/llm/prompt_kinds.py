@@ -1,7 +1,6 @@
 """Prompt kinds: built-in specs plus admin-defined kinds."""
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 from extensions.paths import DEFAULT_AGENTS_DIR
@@ -41,19 +40,11 @@ def register_kind(key: str, spec: KindSpec) -> None:
 def list_custom_kinds(db: Optional[Session] = None) -> List[Dict[str, str]]:
     """管理员自建的 kind（``[{"key","label"}]``）。
 
-    存在版本池同一个 ContentBlock 的 ``custom_kinds`` 下——它们和内置 kind 共用
-    versions/active 两张表，差别只在于没有文件系统兜底、可以删。
+    存在 ``prompt_pool_kinds`` 表里；它们的版本和激活记录与内置 kind 共用
+    ``prompt_pool_versions`` / ``prompt_pool_active``，差别只在于没有文件系统兜底、可以删。
     「对话模式」就是靠这个扩展的：管理员在提示词管理新开一个 tab，模式那边就能绑它。
     """
-    payload = prompt_storage.load_payload(db)
-    out: List[Dict[str, str]] = []
-    for item in payload.get("custom_kinds") or []:
-        if not isinstance(item, dict):
-            continue
-        key = str(item.get("key") or "").strip()
-        if key and key not in KIND_SPECS:
-            out.append({"key": key, "label": str(item.get("label") or key)})
-    return out
+    return [c for c in prompt_storage.list_custom_kinds(db) if c["key"] not in KIND_SPECS]
 
 
 def all_kinds(db: Optional[Session] = None) -> List[Dict[str, str]]:
@@ -66,7 +57,7 @@ def all_kinds(db: Optional[Session] = None) -> List[Dict[str, str]]:
 def is_valid_kind(kind: str, db: Optional[Session] = None) -> bool:
     if kind in KIND_SPECS:
         return True
-    return any(c["key"] == kind for c in list_custom_kinds(db))
+    return bool(kind) and prompt_storage.custom_kind_exists(kind, db)
 
 
 def create_custom_kind(
@@ -80,34 +71,28 @@ def create_custom_kind(
     cleaned = "".join(
         ch if (ch.isalnum() and ch.isascii()) or ch in "-_" else "_" for ch in (key or "").strip().lower()
     ).strip("-_")
+    cleaned = cleaned[:64]
     if not cleaned:
         raise ValueError("kind key required")
     if cleaned in KIND_SPECS:
         raise ValueError(f"「{cleaned}」是内置 kind，不能重复创建")
-    payload = prompt_storage.clone(prompt_storage.load_payload(db))
-    customs = payload.setdefault("custom_kinds", [])
-    if any(str((c or {}).get("key")) == cleaned for c in customs):
-        raise ValueError(f"kind「{cleaned}」已存在")
-    customs.append({"key": cleaned, "label": (label or cleaned).strip()[:60]})
-
+    label = (label or cleaned).strip()[:60]
     # 空的初始版本：一个可编辑的 part，内容留空由管理员填。
-    versions = payload.setdefault("versions", [])
-    now = datetime.now(timezone.utc).isoformat()
-    versions.append(
+    created = prompt_storage.insert_custom_kind(
+        cleaned,
+        label,
         {
-            "kind": cleaned,
             "id": "default",
-            "name": (label or cleaned).strip()[:60],
+            "name": label,
             "description": "",
-            "parts": [{"part_id": cleaned, "display_name": label or cleaned, "content": ""}],
-            "created_at": now,
-            "updated_at": now,
-            "updated_by": updated_by,
-        }
+            "parts": [{"part_id": cleaned, "display_name": label, "content": ""}],
+        },
+        db=db,
+        updated_by=updated_by,
     )
-    payload.setdefault("active", {})[cleaned] = "default"
-    prompt_storage.save_payload(payload, db=db, updated_by=updated_by)
-    return {"key": cleaned, "label": (label or cleaned).strip()[:60]}
+    if not created:
+        raise ValueError(f"kind「{cleaned}」已存在")
+    return {"key": cleaned, "label": label}
 
 
 def delete_custom_kind(key: str, db: Optional[Session] = None) -> bool:
@@ -118,16 +103,7 @@ def delete_custom_kind(key: str, db: Optional[Session] = None) -> bool:
     """
     if key in KIND_SPECS:
         raise ValueError("内置 kind 不可删除")
-    payload = prompt_storage.clone(prompt_storage.load_payload(db))
-    customs = payload.get("custom_kinds") or []
-    remaining = [c for c in customs if str((c or {}).get("key")) != key]
-    if len(remaining) == len(customs):
-        return False
-    payload["custom_kinds"] = remaining
-    payload["versions"] = [v for v in (payload.get("versions") or []) if v.get("kind") != key]
-    (payload.get("active") or {}).pop(key, None)
-    prompt_storage.save_payload(payload, db=db)
-    return True
+    return prompt_storage.delete_custom_kind(key, db=db)
 
 
 KIND_SPECS: Dict[str, KindSpec] = {

@@ -45,7 +45,7 @@ function describeStep(step: Record<string, unknown>, targets?: Record<string, un
 }
 
 /** What a decision card says: the question as its title, then everything the owner must be able to read before answering. */
-export interface ApprovalText {
+interface ApprovalText {
   title: string;
   ok: string;
   no: string;

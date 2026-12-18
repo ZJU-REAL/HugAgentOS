@@ -80,23 +80,6 @@ async def lease_heartbeat(
         worker.cancel()
 
 
-def _update_run_status(run_id: str, **fields: Any) -> None:
-    """Single-shot UPDATE on chat_runs; isolated session so it doesn't pollute caller's txn."""
-    if not fields:
-        return
-    if fields.get("status") in settings._TERMINAL_STATUSES:
-        fields.setdefault("writer_slot", None)
-    with engine.SessionLocal() as db:
-        affected = (
-            db.query(models.ChatRun)
-            .filter(models.ChatRun.run_id == run_id)
-            .update(fields, synchronize_session=False)
-        )
-        if not affected:
-            logger.warning("chat_run_update_missing", run_id=run_id, fields=list(fields.keys()))
-        db.commit()
-
-
 def _claim_run_execution(run_id: str) -> Optional[datetime]:
     """Fence duplicate initial workers before acquiring the durable lease.
 

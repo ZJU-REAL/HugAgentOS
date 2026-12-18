@@ -1,5 +1,14 @@
 """Public confirmation protocol: state, gates and shared decisions."""
 
+from core.sandbox.permissions.vocabulary import (
+    OP_DELETE,
+    OP_EDIT,
+    OP_LOCAL_EXEC,
+    OP_LOCAL_READ,
+    OP_LOCAL_WRITE,
+    OP_WRITE,
+    STATUS_BLOCKED,
+)
 from .state import (
     DECISION_ALLOW,
     DECISION_ALLOW_SESSION,
@@ -13,13 +22,6 @@ from .state import (
     KIND_MYSPACE,
     KIND_TOOL_PERMISSION,
     KIND_TOOL_PREFIX,
-    OP_DELETE,
-    OP_EDIT,
-    OP_LOCAL_EXEC,
-    OP_LOCAL_READ,
-    OP_LOCAL_WRITE,
-    OP_WRITE,
-    STATUS_BLOCKED,
     allow_session,
     get_all_pending,
     get_pending,

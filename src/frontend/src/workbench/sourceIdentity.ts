@@ -1,7 +1,7 @@
 /** Opaque origin IDs and exact install keys contain no URL or private path. */
 export type WorkbenchSource = 'local' | 'cloud';
 export interface WorkbenchOrigin { kind: WorkbenchSource; id: string }
-export interface SourceMode { isDesktop: boolean; provisionMode: string; localReady: boolean }
+interface SourceMode { isDesktop: boolean; provisionMode: string; localReady: boolean }
 export interface SourceFailure { source: WorkbenchSource; code: string }
 export function sourceTargets(mode: SourceMode): WorkbenchSource[] {
   if (!mode.isDesktop) return ['cloud'];

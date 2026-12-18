@@ -11,7 +11,7 @@ const NAMED: Record<string, string> = {
 };
 
 /** 没有头像时，按 id 稳定地从图标库里挑一个，和改版前一致。 */
-export function getRandomIconUrl(key: string): string {
+function getRandomIconUrl(key: string): string {
   let hash = 0;
   for (let i = 0; i < key.length; i++) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
   return `/home/random-icons/${encodeURIComponent(`Frame ${442 + (Math.abs(hash) % 31)}.svg`)}`;

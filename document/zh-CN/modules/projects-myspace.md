@@ -134,7 +134,7 @@ teams ─────────┬── team_members（role: owner/admin/memb
 - `team/`：团队作用域树、面包屑、移动到团队、权限管理弹窗（商业版 EE）；
 - 状态：`stores/mySpaceStore.ts`。
 
-项目前端在 `src/frontend/src/components/projects/`：`ProjectsPanel`（列表）、`ProjectCard`、`CreateProjectModal`、`ProjectHeader`（项目上下文）、`ProjectRightRail`、`ProjectMemoriesModal`（项目记忆查看）；状态在 `stores/projectStore.ts`。
+项目前端在 `src/frontend/src/components/projects/`：`ProjectsPanel`（列表）、`ProjectRow`、`CreateProjectModal`、`ProjectHeader`（项目上下文）、`ProjectWorkspaceRail`、`ProjectMemoryPane`（项目记忆查看）；状态在 `stores/projectStore.ts`。
 
 ## 团队文件夹与团队文件（商业版 EE）
 

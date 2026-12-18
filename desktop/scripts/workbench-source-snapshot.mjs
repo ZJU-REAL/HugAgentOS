@@ -4,7 +4,7 @@ import { createReadStream, lstatSync, readlinkSync, realpathSync } from "node:fs
 import { isAbsolute, join, relative, resolve } from "node:path";
 
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-export function gitOutput(root, args) {
+function gitOutput(root, args) {
   const result = spawnSync("git", args, { cwd: root, encoding: "utf8", shell: false });
   if (result.error || result.status !== 0) throw new Error("Cannot inspect source checkout.");
   return result.stdout;
@@ -14,7 +14,7 @@ export function excludedSourcePath(path) {
   const parts = path.split("/");
   const name = parts.at(-1);
   return ["storage", "data"].includes(parts[0]) || parts.some(part => [".git", ".scratch", ".venv", "venv", "node_modules", "target",
-    "dist", "generated", ".tauri", ".config", "__pycache__"].includes(part)) ||
+    "dist", "generated", ".config", "__pycache__"].includes(part)) ||
     (name === ".env" || (name.startsWith(".env.") && !name.endsWith(".example"))) ||
     /\.(?:key|p12|pfx|keychain-db|pem)$/.test(name) || ["auth.json", "server.json"].includes(name);
 }

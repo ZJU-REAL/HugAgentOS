@@ -1,6 +1,5 @@
 """Desktop bridge cloud client: holds the bridge state and syncs/caches the cloud tool and capability manifests."""
 from __future__ import annotations
-from features.desktop.capabilities import skills
 import threading
 import time
 from typing import Any, Dict, Optional

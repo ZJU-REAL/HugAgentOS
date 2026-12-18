@@ -1,0 +1,23 @@
+; From the MIT-licensed installer template (see LICENSE-nsis-template.txt): {{product_name}} is rendered as ${PRODUCTNAME},
+; ids prefixed with hg_ (electron-builder's header defines some of the same ids),
+; strings of the template's runtime-download section removed.
+LangString hg_addOrReinstall ${LANG_SIMPCHINESE} "添加/重新安装组件"
+LangString hg_alreadyInstalled ${LANG_SIMPCHINESE} "已安装"
+LangString hg_alreadyInstalledLong ${LANG_SIMPCHINESE} "${PRODUCTNAME} ${VERSION} 已经安装了。选择你想要执行的操作后点击下一步以继续。"
+LangString hg_appRunning ${LANG_SIMPCHINESE} "${PRODUCTNAME} 正在运行！请关闭后再试。"
+LangString hg_appRunningOkKill ${LANG_SIMPCHINESE} "${PRODUCTNAME} 正在运行！$\n点击确定以终止运行。"
+LangString hg_chooseMaintenanceOption ${LANG_SIMPCHINESE} "选择要执行的维护操作。"
+LangString hg_choowHowToInstall ${LANG_SIMPCHINESE} "选择你想要安装 ${PRODUCTNAME} 的方式。"
+LangString hg_createDesktop ${LANG_SIMPCHINESE} "创建桌面快捷方式"
+LangString hg_dontUninstall ${LANG_SIMPCHINESE} "请勿卸载"
+LangString hg_dontUninstallDowngrade ${LANG_SIMPCHINESE} "请勿卸载（此安装程序禁止未卸载就进行版本降级的操作）"
+LangString hg_failedToKillApp ${LANG_SIMPCHINESE} "无法终止 ${PRODUCTNAME}。请关闭后再试。"
+LangString hg_newerVersionInstalled ${LANG_SIMPCHINESE} "有一个更新版本的 ${PRODUCTNAME} 已经安装了！不推荐你安装旧的版本。如果你真的想要安装这个旧的版本，推荐先卸载当前版本。选择你想要执行的操作后点击下一步以继续。"
+LangString hg_older ${LANG_SIMPCHINESE} "旧的"
+LangString hg_olderOrUnknownVersionInstalled ${LANG_SIMPCHINESE} "系统中已存在版本为 $R4 的 ${PRODUCTNAME}。推荐先卸载当前版本后再进行安装。选择你想要执行的操作后点击下一步以继续。"
+LangString hg_silentDowngrades ${LANG_SIMPCHINESE} "降级操作在此安装程序上已禁用，无法进行安静安装，请使用图形操作界面。$\n"
+LangString hg_unableToUninstall ${LANG_SIMPCHINESE} "无法卸载！"
+LangString hg_uninstallApp ${LANG_SIMPCHINESE} "卸载 ${PRODUCTNAME}"
+LangString hg_uninstallBeforeInstalling ${LANG_SIMPCHINESE} "安装前卸载"
+LangString hg_unknown ${LANG_SIMPCHINESE} "未知"
+LangString hg_deleteAppData ${LANG_SIMPCHINESE} "删除应用程序数据"

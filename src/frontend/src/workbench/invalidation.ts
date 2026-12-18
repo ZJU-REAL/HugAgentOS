@@ -3,8 +3,8 @@ import { useAuthStore } from '../stores/authStore';
 import { useDeploymentModeStore } from '../stores/deploymentModeStore';
 import { getApiUrl } from '../api';
 
-export type RevocationReason = 'identity' | 'logout' | 'directory' | 'mutation' | 'unauthorized';
-export interface WorkbenchSession {
+type RevocationReason = 'identity' | 'logout' | 'directory' | 'mutation' | 'unauthorized';
+interface WorkbenchSession {
   identity: string;
   applicationKey: string;
   revision: string | number;
@@ -58,7 +58,7 @@ export function registerWorkbenchSession(session: WorkbenchSession): () => void 
   sessions.add(session);
   return () => { sessions.delete(session); };
 }
-export function revokeWorkbenchSessions(reason: RevocationReason, applicationKey?: string) {
+function revokeWorkbenchSessions(reason: RevocationReason, applicationKey?: string) {
   const failures: unknown[] = [];
   for (const session of [...sessions]) {
     if (applicationKey && session.applicationKey !== applicationKey) continue;

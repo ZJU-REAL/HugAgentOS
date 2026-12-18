@@ -2,7 +2,7 @@ import {UI_VERSION, validateContributions} from '@hugagent/workbench-protocol';
 import type {ValidationIssue} from '@hugagent/workbench-protocol';
 import type {PluginContributions} from '../plugin-ui/types';
 
-export interface PluginContributionResult {
+interface PluginContributionResult {
   item: PluginContributions | null;
   errors: ValidationIssue[];
 }

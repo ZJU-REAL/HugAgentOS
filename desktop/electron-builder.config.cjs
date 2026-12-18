@@ -1,0 +1,123 @@
+// electron-builder configuration for every desktop target.
+// Inputs (set by scripts/build-desktop.mjs): JX_BRAND_NAME, HUGAGENT_DESKTOP_BUNDLE
+// (full | thin | update), and optionally a build variant that overrides the Linux packaging.
+// Product name, identifier, protocol, install location and artifact names are unchanged from
+// 1.0.x so installed users see no difference and their updater finds the new packages.
+"use strict";
+
+const path = require("node:path");
+const fs = require("node:fs");
+
+const desktopDir = __dirname;
+const brandName = process.env.JX_BRAND_NAME || "HugAgentOS";
+const flavor = process.env.HUGAGENT_DESKTOP_BUNDLE || "full";
+if (!["full", "thin", "update"].includes(flavor)) throw new Error(`Unknown desktop bundle flavor: ${flavor}`);
+
+/** Architecture spelling in artifact names (unchanged from 1.0.x), per artifact type. */
+const artifactArch = {
+  mac: { x64: "x64", arm64: "aarch64" },
+  linux: { x64: "amd64", arm64: "arm64" },
+};
+const arch = process.arch;
+const slim = flavor === "update" ? "-update" : "";
+const variant = null;
+const productName = variant?.productName ?? brandName;
+
+const generated = (name) => path.join(desktopDir, "generated", name);
+const nativeModule = path.join(desktopDir, "native", "dist", "hugagent_native.node");
+
+/** Packaged resources: web app, shell pages, offline payloads, build metadata and the native module. */
+const extraResources = [
+  { from: path.join(desktopDir, "..", "src", "frontend", "dist"), to: "web" },
+  { from: path.join(desktopDir, "shared"), to: "shared" },
+  { from: generated("server-ce.zip"), to: "server-ce.zip" },
+  { from: generated("server-ce/desktop-bundle.json"), to: "server-ce-manifest.json" },
+  {
+    from: flavor === "update" ? generated("update/runtime-core.tar.gz") : generated("runtime-core.tar.gz"),
+    to: "runtime-core.tar.gz",
+  },
+  { from: generated("runtime-manifest.json"), to: "runtime-manifest.json" },
+  { from: generated("bundle-flavor.json"), to: "bundle-flavor.json" },
+  { from: generated("brand.json"), to: "brand.json" },
+  ...(fs.existsSync(nativeModule) ? [{ from: nativeModule, to: "native/hugagent_native.node" }] : []),
+];
+
+module.exports = {
+  appId: "com.hugagent.desktop",
+  productName,
+  copyright: "",
+  asar: true,
+  compression: "normal",
+  directories: { output: flavor === "update" ? "release-update" : "release", buildResources: "build" },
+  files: ["dist/**/*", "!dist/**/*.map", "package.json"],
+  extraMetadata: { main: "dist/main/index.cjs" },
+  extraResources,
+  protocols: [{ name: `${brandName} desktop authentication`, schemes: ["hugagent"] }],
+  publish: null,
+  // makensis 3.12: installer.nsi needs its Win\COM.nsh definitions.
+  toolsets: { nsis: "1.2.1" },
+
+  win: {
+    target: [{ target: "nsis", arch: ["x64"] }],
+    icon: "build/icons/icon.ico",
+    executableName: "hugagent-desktop",
+    artifactName: `\${productName}_\${version}_x64${slim}-setup.\${ext}`,
+  },
+  nsis: {
+    // Custom wizard (build/nsis/installer.nsi): same pages as 1.0.x, SimpChinese + English
+    // without a selector, per-user %LOCALAPPDATA%\<product>, /P /R /UPDATE /ARGS, hooks.
+    script: "build/nsis/installer.nsi",
+    include: "build/nsis/defines.nsh",
+    oneClick: false,
+    perMachine: false,
+    installerIcon: "build/icons/icon.ico",
+    uninstallerIcon: "build/icons/icon.ico",
+    installerLanguages: ["zh_CN", "en_US"],
+    multiLanguageInstaller: true,
+    displayLanguageSelector: false,
+    unicode: true,
+    differentialPackage: false,
+  },
+
+  mac: {
+    // The update flavor only needs the .app for HugAgentOS-update.app.tar.gz.
+    target: flavor === "update" ? [{ target: "dir", arch: [arch] }]
+      : [{ target: "dmg", arch: [arch] }, { target: "dir", arch: [arch] }],
+    icon: "build/icons/icon.icns",
+    minimumSystemVersion: "12.0",
+    hardenedRuntime: true,
+    entitlements: "build/macos/entitlements.mac.plist",
+    entitlementsInherit: "build/macos/entitlements.mac.inherit.plist",
+    // Signing + notarization run in scripts/electron-builder-hooks.cjs with the macos-signing.mjs
+    // policy (developer-id / self-signed / local ad-hoc). "-" only routes electron-builder to it.
+    identity: "-",
+    sign: "scripts/electron-builder-hooks.cjs",
+    notarize: false,
+    extendInfo: {
+      NSMicrophoneUsageDescription:
+        "HugAgentOS uses the microphone only when you start voice input, to convert your speech into editable text.",
+    },
+    artifactName: `\${productName}_\${version}_${artifactArch.mac[arch] || arch}${slim}.\${ext}`,
+  },
+  dmg: {
+    // DMG layout unchanged from 1.0.x (window 660×400, app 180,170, Applications 480,170).
+    window: { width: 660, height: 400 },
+    contents: [
+      { x: 180, y: 170, type: "file" },
+      { x: 480, y: 170, type: "link", path: "/Applications" },
+    ],
+    sign: false,
+    writeUpdateInfo: false,
+  },
+
+  linux: variant?.linux ?? {
+    target: flavor === "update" ? [{ target: "AppImage", arch: [arch] }]
+      : [{ target: "AppImage", arch: [arch] }, { target: "deb", arch: [arch] }],
+    icon: "build/icons/icon.png",
+    category: "Office",
+    executableName: "hugagent-desktop",
+    maintainer: "HugAgentOS Team",
+    artifactName: `\${productName}_\${version}_${artifactArch.linux[arch] || arch}${slim}.\${ext}`,
+  },
+  deb: variant?.deb ?? { packageName: "hugagent-desktop", priority: "optional" },
+};

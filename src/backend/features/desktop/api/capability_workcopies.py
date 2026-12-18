@@ -8,7 +8,6 @@ from fastapi import Depends, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 class WorkcopyCommitBody(BaseModel):
     files: dict[str, str]

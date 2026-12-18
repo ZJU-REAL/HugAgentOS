@@ -16,7 +16,7 @@ export function confirmTitle(request: ConfirmRequest): string {
   return `需要确认 · ${op}${request.path ? ' ' + request.path : ''}`;
 }
 
-export function confirmItems(request: ConfirmRequest) {
+function confirmItems(request: ConfirmRequest) {
   const choices = request.options.map((o) => ({ value: 'choice:' + o.id, label: o.title, description: o.brief }));
   if (request.pickOnly) return [...choices, { value: 'skip', label: '让助手决定' }];
   return [
@@ -27,7 +27,7 @@ export function confirmItems(request: ConfirmRequest) {
   ];
 }
 
-export function toDecision(value: string): ConfirmDecision {
+function toDecision(value: string): ConfirmDecision {
   if (value.startsWith('choice:')) return { decision: 'choice', optionId: value.slice('choice:'.length) };
   return { decision: value as FileDecision };
 }

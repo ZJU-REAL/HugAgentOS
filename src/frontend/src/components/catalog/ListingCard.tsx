@@ -3,7 +3,7 @@ import { Button, Form, Input, Select, message } from 'antd';
 import { t } from '../../i18n';
 import { AskCard } from '../ui';
 
-export interface ListingValues { category: string; summary: string; note: string; version: string; tags: string[] }
+interface ListingValues { category: string; summary: string; note: string; version: string; tags: string[] }
 
 interface ListingCardProps {
   title: string;

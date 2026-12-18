@@ -8,7 +8,7 @@ import {createStateExtension,type StateExtension} from '../stateExtension';
 import {InstancePool,instanceKey,type ApplicationInstance,type InstanceIdentity} from './instancePool';
 import { confirmAction } from '../../components/ui';
 
-export interface ActiveApplication {
+interface ActiveApplication {
  identity:InstanceIdentity; keepAlive?:boolean; stateSchemaVersion?:string; moduleId?:string;
 }
 export interface InstanceActions {loading?:()=>void;ready:()=>void;failed:(error:unknown)=>void;retry:()=>void;close:()=>Promise<boolean>}

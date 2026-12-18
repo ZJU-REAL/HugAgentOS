@@ -29,7 +29,7 @@ __SHELL_CSS__
   function start(){
     if(!localSupported){ window.location.href = '/__desktop/menu?action=website'; return; }
     button.disabled = true; button.textContent = '正在启动…';
-    // 整页导航到哨兵路径，由 Rust 导航守卫落盘并在同一窗口切到进度页（不重启应用）。
+    // 整页导航到哨兵路径，由桌面壳的导航守卫落盘并在同一窗口切到进度页（不重启应用）。
     window.location.href = '/__desktop/provision';
   }
 </script>

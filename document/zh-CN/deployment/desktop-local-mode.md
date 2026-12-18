@@ -61,7 +61,7 @@ JX_DEFAULT_SERVER_BASE=https://你的后端 npm run build:hybrid-only
 | Linux x86_64 | CPython 3.11 manylinux/glibc x64 | `~/.hugagent` |
 | UOS 1070 aarch64 | CPython 3.11 manylinux 2.28 ARM64 | `~/.hugagent` |
 
-源码与运行时统一放在 Tauri 应用本地数据目录的 `local-server/releases/`（Windows 使用等价短目录
+源码与运行时统一放在桌面应用本地数据目录的 `local-server/releases/`（Windows 使用等价短目录
 `local-server/r/`），按内容指纹复用；Windows 物理目录使用 128-bit 指纹前缀，状态清单仍保存和
 校验完整 SHA-256。它们与业务数据分离，可在保留账号、对话、文件和工作区的情况下重新安装。
 
@@ -110,7 +110,9 @@ macOS 正式构建还会在归档前签名其中的 Mach-O 文件。Linux 运行
 
 ```bash
 npm --prefix desktop run test:scripts
-cargo test --manifest-path desktop/src-tauri/Cargo.toml --lib
+npm --prefix desktop run typecheck
+npm --prefix desktop run test:unit
+npm --prefix desktop run test:electron
 ```
 
 在对应平台完成一次安装包冷启动，并确认日志中没有 `pip install`、`uv pip sync`、`winget` 或

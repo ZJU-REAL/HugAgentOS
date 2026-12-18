@@ -27,7 +27,7 @@ export type FilePreviewKind =
   | 'text'
   | 'unknown';
 
-export interface PreviewFile extends ArtifactLocation {
+interface PreviewFile extends ArtifactLocation {
   name: string;
   mime_type?: string;
 }

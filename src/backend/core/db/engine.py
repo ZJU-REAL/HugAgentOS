@@ -229,6 +229,12 @@ def _init_schema():
         with engine.begin() as connection:
             if copy_market_permissions_once(connection):
                 logger.info("Market install permissions split from self-add permissions")
+        from core.db.prompt_pool_upgrade import move_prompt_pool_to_rows
+
+        with engine.begin() as connection:
+            moved = move_prompt_pool_to_rows(connection)
+        if moved:
+            logger.info("Prompt version pool moved to row storage: %d versions", moved)
 
 
 def _init_schema_tables():

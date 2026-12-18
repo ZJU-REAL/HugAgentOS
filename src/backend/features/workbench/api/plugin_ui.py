@@ -30,7 +30,7 @@ from core.infra.exceptions import ResourceNotFoundError
 from core.infra.responses import success_response
 from features.workbench.ui import data_proxy as proxy
 from features.workbench.ui import contributions as plugin_ui
-from features.workbench.ui.contract import find_data_source, find_module
+from features.workbench.ui.contract import find_data_source
 
 router = APIRouter(prefix="/v1/plugins", tags=["Plugin UI"])
 logger = logging.getLogger(__name__)

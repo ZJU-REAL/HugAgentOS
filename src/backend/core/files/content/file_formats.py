@@ -10,8 +10,10 @@ EXT_MAP: dict[str, str] = {
     ".txt": "txt",
     ".xlsx": "xlsx",
     ".xls": "xls",
+    ".et": "xls",  # WPS Spreadsheets
     ".csv": "csv",
     ".pptx": "pptx",
+    ".dps": "dps",  # WPS Presentation
 }
 
 

@@ -131,6 +131,34 @@ async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: boo
     )
 
 
+async def _inject_explicit_skill_hint(turn: MainTurn) -> None:
+    """Tell the model which capabilities the user selected for this turn.
+
+    Built after assembly: a desktop run fetches a selected cloud skill (or
+    freezes a switched-off one the user picked) while the agent is assembled,
+    so only the run's frozen loader knows its directory. The global loader is
+    tried first so a skill it lists keeps its published path.
+    """
+    import asyncio
+
+    from core.capabilities.skills.loader_factory import get_skill_loader
+
+    loaders = [get_skill_loader()]
+    prepared = getattr(turn.agent, "_jx_prepared_capabilities", None)
+    if prepared is not None:
+        try:
+            loaders.append(await asyncio.to_thread(prepared.skill_loader))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[skill_inject] run skill loader unavailable: %s", exc)
+    skill_msg = await asyncio.to_thread(skills._build_skill_injection, turn.context, loaders=loaders)
+    if skill_msg and turn.session_messages:
+        turn.session_messages.insert(-1, skill_msg)
+        logger.info(
+            "[skill_inject] injected skill instructions for '%s'",
+            turn.context.get("skill_id"),
+        )
+
+
 async def prepare_main(turn: MainTurn):
     import time as _time
 
@@ -207,6 +235,8 @@ async def prepare_main(turn: MainTurn):
     # 仅靠 ContextVar 不行——本函数是 async generator，与 agent 执行所在的
     # task 上下文不互通）
     allocator.attach_allocator(turn.agent, turn.anchor_allocator)
+
+    await _inject_explicit_skill_hint(turn)
 
     # ── Inject the per-turn sub-agent constraint into the current user message ──
     # Keeps it OUT of the system prompt so the LLM provider's prefix cache

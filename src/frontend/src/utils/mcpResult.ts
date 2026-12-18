@@ -31,3 +31,9 @@ export function unwrapMcpResult(value: unknown): unknown {
   if (structured != null) return structured;
   return text ? { result: text } : value;
 }
+
+/** Parse tool output as JSON if possible, unwrapping historical MCP envelopes; return the raw value otherwise. */
+export function coerceToolOutput(raw: unknown): unknown {
+  if (typeof raw !== 'string') return unwrapMcpResult(raw);
+  try { return unwrapMcpResult(JSON.parse(raw)); } catch { return raw; }
+}

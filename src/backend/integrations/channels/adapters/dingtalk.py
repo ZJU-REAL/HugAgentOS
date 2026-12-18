@@ -56,7 +56,6 @@ from typing import Any, Callable, Dict, Optional
 
 import httpx
 
-from datetime import datetime
 
 from integrations.channels.markdown import downgrade_for_dingtalk
 from integrations.channels.protocol import ChannelCaps, InboundMsg

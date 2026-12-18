@@ -29,7 +29,7 @@ export async function withRunFollowLock<T>(runId: string, follow: () => Promise<
     async (lock: unknown) => (lock ? follow() : busy));
 }
 
-export interface FollowRunOptions {
+interface FollowRunOptions {
   signal?: AbortSignal;
   /** Bring the chat's history up to date first, so the stream resumes on the stored row. */
   reload?: (chatId: string) => Promise<unknown>;

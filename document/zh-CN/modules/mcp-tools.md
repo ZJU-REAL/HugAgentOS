@@ -18,7 +18,7 @@ HugAgentOS 的工具生态构建在 [MCP（Model Context Protocol）](https://mo
 ## 整体架构
 
 ```
-                       ┌──────────────────────── mcp 容器 (docker/Dockerfile.mcp) ───┐
+                       ┌───────────────────── mcp 容器 (docker/Dockerfile, target mcp) ┐
                        │  extensions.mcp_servers._launcher（每个 server 一个子进程）       │
 ┌─────────┐  HTTP  ┌───┴────┐   :9100  retrieve_dataset_content（知识库检索）   │
 │ backend │───────▶│streama-│   :9101  保留（原 NL2SQL 取数 MCP 已退役）        │
@@ -406,6 +406,6 @@ docker-compose up -d --build mcp
 | `src/backend/api/routes/v1/me_capabilities.py` | 用户自助私有 MCP / 技能 API |
 | `src/backend/features/marketplace/api/mcp_marketplace.py` | 用户端 MCP 市场 API |
 | `src/backend/features/marketplace/api/admin_mcp_marketplace.py` | 管理端 MCP 市场与审核 API |
-| `docker/Dockerfile.mcp` | mcp 容器镜像（MCP 运行时、绘图依赖与中文字体） |
+| `docker/Dockerfile`（target `mcp`） | mcp 容器镜像（MCP 运行时、绘图依赖与中文字体） |
 
 相关文档：[能力目录](catalog.md) · [技能系统](agent-skills.md) · [知识库](knowledge-base.md) · [版本与许可](../editions/overview.md)

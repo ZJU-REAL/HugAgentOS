@@ -9,18 +9,12 @@ from core.sandbox.permissions.vocabulary import (
     KIND_LOCAL_PATH_PREFIX,
     KIND_TOOL_PERMISSION,
     KIND_TOOL_PREFIX,
-    OP_WRITE,
-    OP_EDIT,
-    OP_DELETE,
-    OP_LOCAL_EXEC,
-    OP_LOCAL_READ,
-    OP_LOCAL_WRITE,
     DECISION_ALLOW,
     DECISION_ALLOW_SESSION,
     DECISION_DENY,
     DECISION_CHOICE,
     DECISION_SKIP,
-    STATUS_BLOCKED
+    STATUS_BLOCKED,  # read as state.STATUS_BLOCKED by gate.py
 )
 
 import asyncio

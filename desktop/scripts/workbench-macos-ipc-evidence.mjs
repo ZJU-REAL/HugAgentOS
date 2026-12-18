@@ -1,4 +1,4 @@
-export const nativeIpcProbes = [
+const nativeIpcProbes = [
   "logout_desktop", "open_login", "plugin:event|emit", "plugin:event|listen",
   "plugin:window|set_title", "plugin:window|set_size", "plugin:window|close",
   "plugin:window|start_dragging",

@@ -11,7 +11,7 @@ export interface TaskNotice {
  *  undefined means the server does not track read state (an older backend). */
 export type ObservedTask = Omit<TaskNotice, 'seen'> & { read?: boolean };
 /** Pushes read acknowledgements to the backend that owns them (wired by useTaskReminderScope). */
-export interface ReadSync {
+interface ReadSync {
   chat: (chatId: string, messageId: string, target?: 'local') => Promise<unknown>;
   personal: (seq: number) => Promise<{ read_seq: number }>;
 }

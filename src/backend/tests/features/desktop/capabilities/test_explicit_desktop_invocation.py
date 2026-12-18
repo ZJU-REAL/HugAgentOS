@@ -90,15 +90,38 @@ def test_real_chat_selection_rejects_other_account(explicit_cloud, field, select
     assert denied.value.status_code == 403
 
 
-def test_empty_mcp_schema_and_disabled_cloud_skill_cannot_be_revived(explicit_cloud):
+def test_empty_mcp_schema_cannot_be_revived(explicit_cloud):
     factory, plugin, skill, context = explicit_cloud
-    registry.set_enabled(skill.install_id, False)
     context["servers"][0]["tools"] = []
     with factory() as db:
         allowed = catalog_resolver.resolve_explicit_runtime_capabilities(
-            db, "local-owner", skill_ids=["pack-skill"], mcp_ids=["pack-search"]
+            db, "local-owner", skill_ids=[], mcp_ids=["pack-search"]
         )
-    assert allowed == ([], [], ["pack-skill"], ["pack-search"])
+    assert allowed == ([], [], [], ["pack-search"])
+
+
+def test_explicit_selection_uses_ready_cloud_skill_switched_off(explicit_cloud):
+    """Like the web catalog: the switch governs default assembly, not selection."""
+    factory, plugin, skill, context = explicit_cloud
+    registry.set_enabled(skill.install_id, False)
+    with factory() as db:
+        allowed = catalog_resolver.resolve_explicit_runtime_capabilities(
+            db, "local-owner", skill_ids=["pack-skill"], mcp_ids=[]
+        )
+    assert allowed == (["pack-skill"], [], [], [])
+    # The default answer is unchanged: a switched-off skill is not assembled.
+    assert "pack-skill" not in skills.resolve_for_user("local-owner").chosen
+
+
+def test_explicit_selection_does_not_revive_a_switched_off_skill_without_files(explicit_cloud):
+    factory, plugin, skill, context = explicit_cloud
+    registry.set_enabled(skill.install_id, False)
+    registry.set_state(skill.install_id, "pending")
+    with factory() as db:
+        allowed = catalog_resolver.resolve_explicit_runtime_capabilities(
+            db, "local-owner", skill_ids=["pack-skill"], mcp_ids=[]
+        )
+    assert allowed == ([], [], ["pack-skill"], [])
 
 
 def test_cloud_skill_name_conflict_retains_selection_without_grant(explicit_cloud):

@@ -23,7 +23,7 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 
 ```
 ┌────────────────────────────────────────────────────────────────────┐
-│  入口：Web（React SPA）· 桌面客户端（Tauri）· IM 渠道 · API · 定时 · 心跳 │
+│  入口：Web（React SPA）· 桌面端（Electron）· IM 渠道 · API · 定时 · 心跳 │
 └──────────────────────────────┬─────────────────────────────────────┘
                                │ HTTP / SSE（/api 前缀）
 ┌──────────────────────────────▼─────────────────────────────────────┐
@@ -134,7 +134,7 @@ HugAgentOS 是一个开源、可自托管的 Agent Harness，提供 HugAgentOS C
 
 ### 提示词 DB 化
 
-系统提示词不再硬编码：版本池存于 `content_blocks` 表（`id=prompt_versions`），由 `core/llm/prompt_versions.py` 管理 CRUD、激活与首启 seed；`prompts/prompt_runtime.py` 装配时按「DB 激活版本 → `prompts/prompt_text/default/system/` 文件兜底 → 最小硬编码兜底」三级降级，保证永不为空。运营可在管理台灰度切换提示词版本而无需发版。详见 [提示词系统](../modules/prompts.md)。
+系统提示词不再硬编码：版本池按行存于 `prompt_pool_versions` / `prompt_pool_active` / `prompt_pool_kinds` 三张表（每次保存只写自己的版本行，过期保存按分段、逐行自动合并），由 `core/llm/prompt_versions.py` 管理 CRUD、激活与首启 seed；`prompts/prompt_runtime.py` 装配时按「DB 激活版本 → `prompts/prompt_text/default/system/` 文件兜底 → 最小硬编码兜底」三级降级，保证永不为空。运营可在管理台灰度切换提示词版本而无需发版。详见 [提示词系统](../modules/prompts.md)。
 
 ### MCP 工具独立进程
 

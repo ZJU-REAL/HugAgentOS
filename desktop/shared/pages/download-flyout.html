@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Downloads</title>
+<style>
+/* dark-ok-begin: 复刻 Windows Edge 下载浮层的系统外观（独立窗口，不经壳页面的主题引导），只能跟随系统深浅色。 */
+/* Replica of the Windows Edge download flyout: white card, 8px radius, Segoe UI,
+   48px header with title, 64px rows: file icon, name, status/progress, actions. */
+:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--muted:#616161;--line:#e0e0e0;--hover:#f5f5f5;--accent:#0f6cbd;--track:#e0e0e0;--bad:#c42b1c}
+@media (prefers-color-scheme:dark){:root{--bg:#2b2b2b;--fg:#fff;--muted:#c8c8c8;--line:#3d3d3d;--hover:#383838;--accent:#479ef5;--track:#4a4a4a;--bad:#ff99a4}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/20px "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;overflow:hidden;user-select:none}
+body{border:1px solid var(--line);border-radius:8px}
+header{height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 16px;font-weight:600;font-size:14px}
+.icon-btn{width:32px;height:32px;border:0;border-radius:4px;background:transparent;color:var(--fg);display:grid;place-items:center;cursor:default}
+.icon-btn:hover{background:var(--hover)}
+ul{list-style:none;margin:0;padding:0 4px 4px}
+li{height:64px;display:flex;align-items:center;gap:12px;padding:0 8px 0 12px;border-radius:4px}
+li:hover{background:var(--hover)}
+.file{flex:none;width:32px;height:32px;display:grid;place-items:center;color:var(--muted)}
+.body{flex:1;min-width:0}
+.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name.link{color:var(--accent);cursor:pointer}
+.name.link:hover{text-decoration:underline}
+.status{font-size:12px;line-height:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status.bad{color:var(--bad)}
+.bar{height:3px;border-radius:2px;background:var(--track);margin-top:6px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--accent);width:0}
+.actions{flex:none;display:flex;gap:2px;opacity:0}
+li:hover .actions,li:focus-within .actions{opacity:1}
+/* dark-ok-end */
+</style>
+</head>
+<body>
+<header><span id="title">下载</span><button class="icon-btn" id="close" type="button" aria-label="close"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.2"/></svg></button></header>
+<ul id="list"></ul>
+<script>
+(function(){
+var q=new URLSearchParams(location.search);var t={};
+try{t=JSON.parse(q.get('strings')||'{}');}catch(e){}
+document.documentElement.lang=q.get('lang')==='zh'?'zh-CN':'en';
+document.getElementById('title').textContent=t.title||'Downloads';
+document.getElementById('close').onclick=function(){go('close',0);};
+function go(action,id){location.href='hugagent-flyout:'+action+'?id='+id;}
+function size(n){if(!(n>0))return '';var u=['B','KB','MB','GB'],i=0;while(n>=1024&&i<u.length-1){n/=1024;i++;}return (i?n.toFixed(1):n)+' '+u[i];}
+var FILE='<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 2.5h8l4.5 4.5v14.5H6z" fill="none" stroke="currentColor"/><path d="M14 2.5V7h4.5" fill="none" stroke="currentColor"/></svg>';
+var FOLDER='<svg width="16" height="16" viewBox="0 0 16 16"><path d="M1.5 3.5h4.5l1.5 1.5h7v8h-13z" fill="none" stroke="currentColor"/></svg>';
+window.__downloads=function(items){
+  var list=document.getElementById('list');list.textContent='';
+  items.forEach(function(d){
+    var li=document.createElement('li');
+    var icon=document.createElement('div');icon.className='file';icon.innerHTML=FILE;li.appendChild(icon);
+    var body=document.createElement('div');body.className='body';
+    var name=document.createElement('div');name.className='name';name.textContent=d.fileName;name.title=d.fileName;body.appendChild(name);
+    if(d.state==='progressing'){
+      var st=document.createElement('div');st.className='status';
+      st.textContent=d.total>0?size(d.received)+' / '+size(d.total):size(d.received);body.appendChild(st);
+      var bar=document.createElement('div');bar.className='bar';var fill=document.createElement('i');
+      fill.style.width=(d.total>0?Math.min(100,Math.round(d.received*100/d.total)):0)+'%';bar.appendChild(fill);body.appendChild(bar);
+    }else if(d.state==='completed'){
+      var link=document.createElement('div');link.className='status';link.innerHTML='';
+      var open=document.createElement('span');open.className='name link';open.textContent=t.openFile||'Open file';
+      open.onclick=function(){go('open',d.id);};link.appendChild(open);body.appendChild(link);
+      name.className='name link';name.onclick=function(){go('open',d.id);};
+    }else{
+      var bad=document.createElement('div');bad.className='status bad';
+      bad.textContent=d.state==='cancelled'?(t.cancelled||'Canceled'):(t.failed||'Failed');body.appendChild(bad);
+    }
+    li.appendChild(body);
+    var actions=document.createElement('div');actions.className='actions';
+    if(d.state==='completed'){
+      var folder=document.createElement('button');folder.className='icon-btn';folder.type='button';
+      folder.title=t.showInFolder||'Show in folder';folder.setAttribute('aria-label',folder.title);folder.innerHTML=FOLDER;
+      folder.onclick=function(){go('show',d.id);};actions.appendChild(folder);
+    }
+    li.appendChild(actions);list.appendChild(li);
+  });
+};
+document.addEventListener('keydown',function(e){if(e.key==='Escape')go('close',0);});
+})();
+</script>
+</body>
+</html>

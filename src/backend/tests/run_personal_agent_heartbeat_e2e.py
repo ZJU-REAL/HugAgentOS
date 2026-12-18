@@ -115,13 +115,10 @@ def main(base, username, keep=False):
     original, empty = None, "# HEARTBEAT.md\n"
     try:
         # Prompt pool: the new parts are seeded into the default version at startup.
-        # This process does not load the module's prompt kind; read the pool row itself.
-        from core.db.models import ContentBlock
-        with SessionLocal() as db:
-            pool = db.get(ContentBlock, "prompt_versions").payload
-        pool = json.loads(pool) if isinstance(pool, str) else pool
-        active = pool["active"].get("personal_agent")
-        parts = {p["part_id"] for v in pool["versions"] if v.get("kind") == "personal_agent" and v.get("id") == active for p in v.get("parts", [])}
+        # This process does not load the module's prompt kind; read the pool rows directly.
+        from core.llm import prompt_storage
+        active = prompt_storage.get_active_version("personal_agent")
+        parts = {p["part_id"] for p in (active or {}).get("parts", [])}
         check("prompt pool has the heartbeat parts", {"front_event_heartbeat", "template_heartbeat"} <= parts, parts)
 
         monitor = api.call("GET", "/monitor")

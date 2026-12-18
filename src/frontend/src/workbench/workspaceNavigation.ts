@@ -18,7 +18,7 @@ export function ownApplicationPath(value: unknown): string {
   if (parts[0] === 'apps') throw new Error('invalid_navigation');
   return '/' + parts.join('/') + suffix;
 }
-export function pathForApplication(key: string, path = '/'): string {
+function pathForApplication(key: string, path = '/'): string {
   if (!keyPattern.test(key)) throw new Error('invalid_application_key');
   const safe = ownApplicationPath(path);
   const index = safe.search(/[?#]/);

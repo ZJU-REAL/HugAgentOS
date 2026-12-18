@@ -33,7 +33,6 @@ def prompt_part(part_id):
     from personal_agent.workspace.constants import PROMPT_DIR
     from personal_agent.workspace.constants import PROMPT_KIND
     try:
-        from core.llm import prompt_versions as pvs
         text = prompt_rendering_module.render_active_prompt_part(PROMPT_KIND, part_id)
     except Exception:
         text = None

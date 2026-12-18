@@ -9,7 +9,7 @@ HugAgentOS 的系统提示词不是写死的字符串，而是一套**DB 优先�
 `build_system_prompt(config, ctx)` 是主智能体系统提示词的唯一入口，由 `core/llm/factory/build.py` 在每次建 agent 时调用。装配优先级：
 
 ```
-1. 版本池激活版本           ContentBlock(id="prompt_versions") 中 kind="system" 的 active 版本
+1. 版本池激活版本           prompt_pool_active 指向的 kind="system" 版本（prompt_pool_versions 行）
    （AdminPromptPart 表的同 part_id 行可覆盖单段内容，兼容旧管理 UI 的数据）
 2. 文件系统 parts           prompts/prompt_text/default/system/*.system.md
    （provider="filesystem"，目录可被 PROMPT_DIR 环境变量覆盖）
@@ -33,11 +33,11 @@ src/backend/prompts/prompt_text/default/system/
 
 ### 缓存设计
 
-提示词装配使用以下缓存，版本池缓存每次读取都会核对数据库版本：
+提示词装配使用以下缓存，版本池本身每次读取都直接查库：
 
 | 缓存 | TTL | 说明 |
 |---|---|---|
-| 版本池缓存 `_payload_cache` | 每次读取核对数据库 | 先查询 `content_blocks.updated_at`；版本变化后重新加载完整 payload。不同后端进程保存的新内容在下一次读取时可见，不依赖浏览器重复刷新或进程间通知；返回独立副本，避免调用方改动缓存 |
+| 版本池读取 | 不缓存 | 直接读 `prompt_pool_*` 行，不再有进程内 payload 缓存；不同后端进程保存的新内容在下一次读取时可见，不依赖浏览器重复刷新或进程间通知；返回独立副本，避免调用方改动 |
 | 模板缓存 `_prompt_cache` | 300s | key 含 provider、parts、DB/激活版本，以及**完整**动态上下文的 SHA-256 canonical hash（完整项目指令、完整文件清单、工具定义、MCP/KB 集合和未来新增模板变量）；key 只保存哈希，不再保存截断或明文的项目内容。`{now}` 仍以“天”为粒度替换，保持稳定前缀与模型侧缓存命中 |
 | DB parts 预载 `_db_parts_preloaded` | 启动时 `warmup_prompt_cache()` 预载，写后重载 | 首个请求不查库 |
 | DB 版本号 `_db_version_cache` | 30s | `MAX(admin_prompt_parts.updated_at)` 作为 cache-busting 版本串 |
@@ -64,9 +64,26 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 `core/llm/context/adapter.py::AgentScopeContextAdapter` 是 Context IR 与 AgentScope 消息之间唯一的转换入口。持久化会话中的来源元数据可在历史回放时保留，最终模型 role 和 SSE 行为继续兼容。`ManifestBoundAgent` 会在 run-scoped 工具/技能请求面冻结后，通过公开的 `Agent.reply` 链路完成最终装配。
 
-## 提示词版本池（prompt_versions）
+## 提示词版本池（prompt_pool_*）
 
-版本池把多套提示词存进单行 `ContentBlock(id="prompt_versions")`，payload 结构 `{active: {kind: version_id}, versions: [...]}`，服务层为 `core/llm/prompt_versions.py`：
+版本池把多套提示词按行存进三张表，服务层为 `core/llm/prompt_versions.py`（读写下沉在 `core/llm/prompt_storage.py`）：
+
+| 表 | 内容 |
+|---|---|
+| `prompt_pool_versions` | 主键 `(kind, version_id)`；`name`、`description`、`parts`（JSON）、`revision`（版本计数，每次保存 +1，用于判断编辑器加载后是否被改过）、`seeded_part_ids`（已向该版本提供过的内置分段）、更新时间与更新人 |
+| `prompt_pool_active` | `kind → version_id`，每个 kind 当前生效的版本；`(kind, version_id)` 外键指向 `prompt_pool_versions` 且 `RESTRICT`，数据库层就拒绝删除激活中的版本 |
+| `prompt_pool_kinds` | 管理员自建的 kind（标签页）；内置 kind 写在代码里，不入此表 |
+
+并发保存规则：
+
+- **只写自己的行**：保存一个版本只更新它在 `prompt_pool_versions` 的那一行；改 A 版本不会碰 B 版本、激活关系或自定义 kind，不同管理员同时保存不同版本互不影响。
+- **过期保存自动合并**：编辑器保存时带上加载时的副本（`base`）和 `revision`。该版本期间被他人保存过，服务端（`core/llm/prompt_merge.py`、`prompt_storage.save_merged`）按分段三方合并，两边都改过的分段再逐行合并；只有两边改了同一行时，后保存者的内容生效，另一份文本保留为新版本 `<id>-conflict-<时间>`（名称带「冲突副本」），并以提示形式告知编辑器。期间被删除的版本按保存的内容重建。编辑器不会被拦住，也不写冲突标记。不带 `revision` / `base` 的调用（脚本、旧客户端）直接写入。
+- **分段编辑合并**：对单个 part 的编辑 / 排序 / 种子补段，会在行锁内重新读取最新 parts 后只改目标 part，不会带回编辑器里的旧副本。
+- **409 仅用于创建**：创建 id 已存在的版本返回 HTTP 409；保存既有版本不再返回 409。
+- **种子补段只补“从未提供过”的段**：`seed_from_filesystem()` 只把默认版本从未被提供过的内置 md 分段补进去（已提供过的 part id 记在 `prompt_pool_versions.seeded_part_ids`），因此管理员删掉的内置分段会保持删除；管理台的 GET 请求也不再写库。
+- **激活版本不可删**：删除激活中的版本被外键拒绝；需先激活其他版本。
+
+旧版把整个版本池存在单行 `ContentBlock(id="prompt_versions")`（payload `{active, versions, custom_kinds}`）、每次整文档重写。升级时**一次性转换**为上述三张表：FULL 走迁移 `promptpool01`，CE 走 `ce_0055`，SQLite 在启动 schema reconcile（`core/db/engine.py`）里执行；转换逻辑集中在 `core/db/prompt_pool_upgrade.py`，旧行转换后不再被读取。跨环境快照仍沿用旧文档形态 `{active, versions, custom_kinds}`（见下文「跨环境迁移」）。
 
 - **六类 kind**（`VALID_KINDS`）：`system`（主智能体）、`code_exec`（代码执行能力段）、`distillation`（技能蒸馏）、`plan_mode`（计划模式）、`subagents`（平台默认探索员 / 执行员 / 审查员的独立提示词）、`turbo`（极速模式独立提示词）。
 - 每个版本含 `(kind, id, name, description, parts[])`，part 即 `{part_id, display_name, content, sort_order, is_enabled}`。
@@ -76,7 +93,7 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 ### Config 管理台
 
-管理入口在 Config 管理台「提示词管理」，对应路由 `api/routes/v1/admin_prompts.py`（`CONFIG_TOKEN` 鉴权）：
+管理入口在 Config 管理台「提示词管理」，对应路由 `api/routes/v1/prompt_management.py`（`CONFIG_TOKEN` 鉴权）：
 
 前端版本管理标签页仅展示 `system / turbo / plan_mode / code_exec / distillation`。`subagents` 仍由后端版本池保存并参与种子、运行时解析和跨环境快照，但不再作为 Config 可编辑标签页；三个内置角色及其只读提示词改在用户侧「子智能体」页面展示，用户只管理自己的启停状态。
 
@@ -107,7 +124,7 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 提示词广场是面向最终用户的模板库，存于 `ContentBlock(id="prompt_hub")`：
 
-- **前台读取**：`GET /v1/content/docs`（无需鉴权）返回 `prompt_hub` 列表，前端 `src/frontend/src/components/chat/PromptHubPanel.tsx` 在输入区展示、一键填入。
+- **前台读取**：`GET /v1/content/docs`（无需鉴权）返回 `prompt_hub` 列表，前端 `src/frontend/src/components/chat/ComposerAddMenu.tsx` 在输入区展示、一键填入。
 - **后台维护**：`PUT /v1/content/docs/prompt_hub`（`CONFIG_TOKEN`），编辑 UI 为 `src/frontend/src/components/admin/PromptHubEditor.tsx`。
 
 ## 跨环境迁移
@@ -118,8 +135,8 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 
 | 端点 | 说明 |
 |---|---|
-| `GET /v1/content/prompts/export` | 导出 `prompt_versions` + `prompt_hub` 两个内容块为快照 JSON（与 `page_config` 解耦，不夹带品牌字段） |
-| `POST /v1/content/prompts/import?overwrite=true` | 导入快照；**导入后自动失效** `prompt_version_service` 与 `prompt_runtime` 缓存，无需重启后端 |
+| `GET /v1/content/prompts/export` | 导出版本池（按旧文档形态 `{active, versions, custom_kinds}` 由三张表组装）+ `prompt_hub` 内容块为快照 JSON（与 `page_config` 解耦，不夹带品牌字段） |
+| `POST /v1/content/prompts/import?overwrite=true` | 导入快照（版本池部分写回三张表）；**导入后自动失效** `prompt_version_service` 与 `prompt_runtime` 缓存，无需重启后端 |
 
 两端点需要 `CONFIG_TOKEN`（或拥有 `can_system_config` 能力的会话）。快照 schema 经 `PROMPT_BLOCK_MAP` 校验，docs 快照与 prompts 快照不能从错误的端点互导。
 
@@ -132,10 +149,13 @@ Runtime Binder 把这份脱敏 Manifest 挂到本轮递归不可变的 Asset Bun
 | 运行时装配 + 缓存 | `src/backend/prompts/prompt_runtime.py` |
 | Provider（filesystem/inline/minimal） | `src/backend/prompts/provider.py` |
 | 配置（provider/parts/PROMPT_DIR） | `src/backend/prompts/prompt_config.py`，`prompts/config/default.json` |
-| 版本池服务 | `src/backend/core/llm/prompt_versions.py` |
-| 管理台路由 | `src/backend/api/routes/v1/admin_prompts.py` |
+| 版本池服务 | `src/backend/core/llm/prompt_versions.py`，`core/llm/prompt_storage.py` |
+| 保存合并 | `src/backend/core/llm/prompt_merge.py` |
+| 版本池表模型 | `src/backend/core/db/models/prompt_pool.py` |
+| 旧文档 → 行转换 | `src/backend/core/db/prompt_pool_upgrade.py`，迁移 `alembic/versions/promptpool01_prompt_pool_rows.py`（CE：`ce_0055_prompt_pool_rows.py`） |
+| 管理台路由 | `src/backend/api/routes/v1/prompt_management.py` |
 | 迁移接口（export/import） | `src/backend/api/routes/v1/content.py`，`core/files/content/content_blocks.py` |
 | 系统提示词兜底文件 | `src/backend/prompts/prompt_text/default/system/` |
 | 场景提示词兜底 | `src/backend/prompts/prompt_text/{code_exec,distillation,plan_mode,turbo}/` |
 | 动态段 | `src/backend/prompts/kb_lite_section.py`，`prompts/project_section.py` |
-| 提示词广场前端 | `src/frontend/src/components/chat/PromptHubPanel.tsx`，`components/admin/PromptHubEditor.tsx` |
+| 提示词广场前端 | `src/frontend/src/components/chat/ComposerAddMenu.tsx`，`components/admin/PromptHubEditor.tsx` |

@@ -72,8 +72,8 @@ function adjacentGroup(group,delta){
   var index=groups.indexOf(group);return groups[(index+delta+groups.length)%groups.length];
 }
 function sentinel(path){window.location.href=path;}
-// 缩放不能走哨兵：那次「发起即取消」的导航会让 WebView2 把 ZoomFactor 重置回 1.0，刚设上的
-// 档位当场失效。改用 fetch 投递给本地反代，不碰导航。动作 id 与原生菜单同名。
+// 缩放不能走哨兵：那次「发起即取消」的导航可能把页面缩放复位，刚设上的档位当场失效。
+// 改用 fetch 投递给本地反代，不碰导航。动作 id 与原生菜单同名。
 function shellZoom(action){fetch('/__desktop/zoom/'+action,{method:'POST'});}
 var ZOOM_KEYS={'=':'zoom_in','+':'zoom_in','add':'zoom_in','-':'zoom_out','_':'zoom_out','subtract':'zoom_out','0':'zoom_reset'};
 var lastEditTarget=null;
@@ -90,8 +90,8 @@ document.addEventListener('keydown',function(event){
     event.preventDefault();sentinel('/__desktop/win?action=fullscreen');
   }
 });
-// Ctrl+滚轮同样交给壳层。保持 passive：WebView 的原生缩放热键本就是关的（Tauri
-// zoom_hotkeys_enabled 默认 false），没有默认行为要拦；而 non-passive 的 wheel 监听会让
+// Ctrl+滚轮同样交给壳层。保持 passive：WebView 的原生缩放热键本就是关的，
+// 没有默认行为要拦；而 non-passive 的 wheel 监听会让
 // 整个文档退出合成器线程滚动，把长对话列表的滚动一起拖慢。
 var wheelZoomAt=0;
 window.addEventListener('wheel',function(event){

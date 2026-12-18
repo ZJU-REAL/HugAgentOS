@@ -7,7 +7,7 @@
 客户端把登录会话保存在 macOS 钥匙串。临时签名（ad-hoc）的应用身份绑定当前程序哈希，
 重新构建后身份变化，旧的“始终允许”无法自动覆盖新版。
 持续使用同一证书和应用标识可以提供稳定代码身份。固定自签证书不需要 Apple Developer 账号；
-Developer ID Application 加公证则提供 Apple 分发信任。Tauri 更新包的 `.sig` 是独立的更新验签机制。
+Developer ID Application 加公证则提供 Apple 分发信任。桌面更新包的 minisign `.sig` 是独立的更新验签机制。
 
 ## 无开发者账号：固定自签证书
 
@@ -34,7 +34,7 @@ HUGAGENT_RELEASE_BUILD=1 python3 "$HOME/.config/desktop-signing/signing.py" \
 
 python3 "$HOME/.config/desktop-signing/signing.py" \
   --directory "$HOME/.config/desktop-signing" \
-  --run npm run verify:macos -- --bundle-dir src-tauri/target/release/bundle/macos
+  --run npm run verify:macos -- --bundle-dir release/mac-arm64
 ```
 
 自签模式允许 CI 和发布构建，无需 Team ID 或 Apple 公证凭据。
@@ -43,27 +43,29 @@ python3 "$HOME/.config/desktop-signing/signing.py" \
 
 保护并备份整个签名目录到受控的安全位置，勿放入 Git、普通产物同步目录或日志。
 更换机器时继续使用原来的证书和私钥，勿重新生成。证书续期、丢失或切换到 Developer ID
-都可能改变身份，需要单独安排迁移。此入口保留 Tauri updater 的配置；仍需原有更新签名密钥。
+都可能改变身份，需要单独安排迁移。此入口不改动桌面更新器（minisign）配置；仍需原有更新签名密钥
+（`HUGAGENT_UPDATER_PRIVATE_KEY` 或 `HUGAGENT_UPDATER_PRIVATE_KEY_PATH`，以及 `HUGAGENT_UPDATER_PRIVATE_KEY_PASSWORD`）。
 
 ## 有开发者账号：Developer ID 与公证
 
 1. 加入 [Apple Developer Program](https://developer.apple.com/programs/enroll/)，
-   按 [Tauri 文档](https://v2.tauri.app/distribute/sign/macos/) 配置
-   Developer ID Application 证书与配套私钥。
+   配置 Developer ID Application 证书与配套私钥。签名由 electron-builder 的签名钩子
+   （`scripts/electron-builder-hooks.cjs`，基于 `@electron/osx-sign`）完成，公证使用
+   [`@electron/notarize`](https://github.com/electron/notarize)。
 2. 设置 `HUGAGENT_MACOS_SIGNING_MODE=developer-id`（默认模式）、
    完整证书名称 `APPLE_SIGNING_IDENTITY` 及匹配的 `APPLE_TEAM_ID`。
 3. 发布构建提供 `APPLE_ID`、`APPLE_PASSWORD`（应用专用密码），
    或 `APPLE_API_KEY`、`APPLE_API_ISSUER`、`APPLE_API_KEY_PATH`。
    凭据只存构建机安全配置或 CI Secrets。
 4. 执行 `HUGAGENT_RELEASE_BUILD=1 npm run build`，再直接执行
-   `npm run verify:macos -- --bundle-dir src-tauri/target/release/bundle/macos`。
+   `npm run verify:macos -- --bundle-dir release/mac-arm64`。
    此模式还检查公证票据和 Gatekeeper 接受状态。
 
 ## 构建与 CI
 
-构建前检查所选模式对应的证书和私钥；直接调用 Tauri 也会经过准备和打包前检查。
+构建前检查所选模式对应的证书和私钥；直接调用 electron-builder 时，签名钩子也执行同一签名策略。
 更换签名身份会改变 Mac 运行时指纹，防止复用旧身份签名的内置 Python 和工具。
-有显式 Rust target 或 Cargo 自定义输出目录时，应传入实际的 `bundle/macos` 路径。
+Apple Silicon 构建输出在 `release/mac-arm64/`，Intel 构建在 `release/mac/`；应传入实际包含 `.app` 的目录。
 独立品牌包可指定 `--app /path/Example.app --identifier com.example.desktop`；
 自签模式还可显式传入 `--mode self-signed --certificate-sha1 <40位指纹>`。
 
@@ -72,7 +74,7 @@ python3 "$HOME/.config/desktop-signing/signing.py" \
 - Repository variable：`MACOS_SIGNING_MODE=self-signed`。
 - Secrets：`APPLE_CERTIFICATE`（同一 PKCS#12 的 Base64）、`APPLE_CERTIFICATE_PASSWORD`、
   `APPLE_SIGNING_IDENTITY`（固定证书的 40 位 SHA-1 指纹）。
-- 保留现有 Tauri updater secrets。无需配置 Apple 账号和 Team ID。
+- 保留现有桌面更新签名 secrets（minisign 私钥与口令，变量名不变）。无需配置 Apple 账号和 Team ID。
 
 CI 先导入证书再签运行时和 App，最后验证实际产物。Developer ID 模式默认启用，另需
 `APPLE_TEAM_ID`、`APPLE_ID` 和 `APPLE_PASSWORD`。草稿在全部检查通过后方可发布。

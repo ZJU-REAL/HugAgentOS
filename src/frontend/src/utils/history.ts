@@ -31,7 +31,7 @@ export function buildSearchChatItems(
   return [...normalChats, ...automationItems];
 }
 
-export type HistoryGroupKey = 'today' | 'yesterday' | 'week' | 'month' | 'older';
+type HistoryGroupKey = 'today' | 'yesterday' | 'week' | 'month' | 'older';
 
 export function matchesTimeFilter(ts: number, filter: HistoryTimeFilter): boolean {
   if (filter === 'all') return true;
@@ -64,6 +64,14 @@ export function getHistoryGroupKey(ts: number): HistoryGroupKey {
 
 export function isAutomationHistoryChat(item?: Pick<ChatItem, 'automationRun' | 'automationTaskId'> | null): boolean {
   return !!item && (item.automationRun === true || !!item.automationTaskId);
+}
+
+/**
+ * 会话顺序里第一段普通会话（删掉当前会话、离开定时任务时落到这里）。顺序里也混着定时任务
+ * 的会话，它们的地址在「定时任务」下面，选中会把用户带离对话页，所以只在普通会话里挑。
+ */
+export function firstOrdinaryChatId(store: ChatStore, excludeId?: string): string | undefined {
+  return store.order.find(id => id !== excludeId && !!store.chats[id] && !isAutomationHistoryChat(store.chats[id]));
 }
 
 /**

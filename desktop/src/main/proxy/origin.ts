@@ -1,0 +1,66 @@
+// Same-origin and routing predicates.
+import type { IncomingHttpHeaders } from 'node:http';
+
+function header(headers: IncomingHttpHeaders, name: string): string | undefined {
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * Whether the request comes from this window's own page. The proxy injects credentials on
+ * behalf of the caller, so only pages on its own origin (127.0.0.1 or localhost, same port)
+ * may use it. Without `Origin`, `Sec-Fetch-Site` must say same-origin or none.
+ */
+export function isSameOrigin(headers: IncomingHttpHeaders, port: number): boolean {
+  const origin = header(headers, 'origin');
+  if (origin !== undefined) {
+    return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`;
+  }
+  const site = header(headers, 'sec-fetch-site');
+  if (site === undefined) return false;
+  const lower = site.toLowerCase();
+  return lower === 'same-origin' || lower === 'none';
+}
+
+const ASSET_ID = /^[A-Za-z0-9_-]{43}$/;
+
+/** Opaque, capability-scoped module assets may be read cross-origin (GET/HEAD only). */
+export function isModuleAssetRequest(method: string, path: string): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  const parts = path.replace(/^\/+/, '').split('/');
+  return (
+    parts.length >= 6 &&
+    parts[0] === 'api' &&
+    parts[1] === 'v1' &&
+    parts[2] === 'plugin-resource-assets' &&
+    (parts[3] === 'local' || parts[3] === 'cloud') &&
+    ASSET_ID.test(parts[4] ?? '')
+  );
+}
+
+/** Sites and their management APIs only live in the cloud. */
+export function isCloudSitePath(path: string): boolean {
+  return (
+    path === '/site' ||
+    path.startsWith('/site/') ||
+    path === '/api/v1/sites' ||
+    path.startsWith('/api/v1/sites/') ||
+    path === '/api/v1/applications' ||
+    path.startsWith('/api/v1/applications/') ||
+    path === '/applications-mcp' ||
+    path.startsWith('/applications-mcp/')
+  );
+}
+
+/** Paths forwarded to the backend. */
+export function isProxyPath(path: string): boolean {
+  for (const prefix of ['/api', '/files', '/site', '/applications-mcp']) {
+    if (path === prefix || path.startsWith(`${prefix}/`)) return true;
+  }
+  return path.startsWith('/docs/');
+}
+
+/** `hg_target=local` appears as an exact query pair. */
+export function queryTargetsLocal(query: string): boolean {
+  return query.split('&').some((pair) => pair === 'hg_target=local');
+}

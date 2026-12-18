@@ -1,25 +1,13 @@
 """SQLAlchemy ORM models — site hosting (build sites in chat, hosted by the platform at /site/<slug>/)."""
 
-from datetime import datetime
 
 from core.db.engine import Base
 from features.sites.edition import SiteScopeMixin, site_scope_table_args
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-from sqlalchemy import (
-    JSON,
-    BigInteger,
-    CheckConstraint,
-    Column,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-)
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text
+from core.db.models.column_types import JSONType
 
-JSONType = JSON().with_variant(JSONB(), "postgresql")
 
 
 class Site(SiteScopeMixin, Base):

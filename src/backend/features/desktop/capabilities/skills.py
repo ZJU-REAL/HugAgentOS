@@ -1,7 +1,7 @@
 """Local skill resolution for the desktop capability store: view generation counter, per-user resolution and skill-info merging."""
 from __future__ import annotations
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import AbstractSet, Any, Dict, List, Optional, Set
 from features.desktop.capabilities import registry
 from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.resolver import SOURCE_BUILTIN, SOURCE_CLOUD, SOURCE_LOCAL, Candidate, Resolution, resolve
@@ -22,7 +22,33 @@ def bump_view_generation() -> int:
         return skills_state.view_generation
 
 
-def resolve_for_user(user_id: Optional[str], *, requested: Optional[Set[str]] = None) -> Resolution:
+def _revive_explicit(candidates: List[Candidate], explicit: AbstractSet[str]) -> List[Candidate]:
+    """Make a ready but switched-off skill usable when the user selected it.
+
+    Matches the web catalog: the enabled switch governs default assembly only.
+    Only names with no usable source are revived, so an explicit selection
+    never changes which source wins a name; candidates are revived only when
+    their files are on this device.
+    """
+    from dataclasses import replace
+
+    # A name with a usable but unchosen source (a conflict) is left as it is.
+    usable_names = {c.runtime_name for c in candidates if c.usable and c.path is not None}
+    return [
+        replace(c, usable=True)
+        if c.runtime_name in explicit and c.runtime_name not in usable_names
+        and c.path is not None and c.state != "files_missing"
+        else c
+        for c in candidates
+    ]
+
+
+def resolve_for_user(
+    user_id: Optional[str],
+    *,
+    requested: Optional[Set[str]] = None,
+    explicit: Optional[AbstractSet[str]] = None,
+) -> Resolution:
     """Which candidate wins each runtime name, recomputed only when it can differ.
 
     The answer is a pure function of the installations, the store contents, the
@@ -31,11 +57,35 @@ def resolve_for_user(user_id: Optional[str], *, requested: Optional[Set[str]] = 
     profile. Agent assembly asks for this several times per message and the
     eligibility fixpoint walks every candidate's package each time, so without
     this the same answer was recomputed from disk two or three times a turn.
+
+    ``explicit`` names the skills selected for this turn. Only those the
+    default answer leaves unchosen are considered; when none remain (the usual
+    case) the cached default is returned and no extra fixpoint runs.
     """
+    default = _resolve(user_id, requested, frozenset())
+    if not explicit:
+        return default
+    unchosen = frozenset(name for name in explicit if name not in default.chosen)
+    if not unchosen:
+        return default
+    return _resolve(user_id, requested, unchosen, default=default)
+
+
+def _resolve(
+    user_id: Optional[str],
+    requested: Optional[Set[str]],
+    explicit: frozenset,
+    *,
+    default: Optional[Resolution] = None,
+) -> Resolution:
     from features.desktop.capabilities.discovery import scan
     from features.desktop.capabilities.readiness import eligible_skill_candidates
     scan(user_id)
     key = user_id or ""
+    if explicit:
+        # A per-turn selection is not the device's default answer: memo it
+        # apart and keep it out of ``last_resolution``.
+        key = key + "\x00explicit:" + "\x00".join(sorted(explicit))
     signal = (
         registry.generation(),
         view_generation(),
@@ -46,16 +96,26 @@ def resolve_for_user(user_id: Optional[str], *, requested: Optional[Set[str]] = 
     with skills_state.resolution_lock:
         hit = skills_state.resolution_cache.get(key)
         if hit is not None and hit[0] == signal:
-            skills_state.last_resolution[key] = hit[1]
+            if not explicit:
+                skills_state.last_resolution[key] = hit[1]
             return hit[1]
 
     preferences = registry.preferences(KIND_SKILL, user_id=user_id)
+    candidates = skill_candidates.fill_hashes(skill_candidates.candidates(user_id))
+    revived_ids = frozenset()
+    if explicit:
+        candidates = _revive_explicit(candidates, explicit)
+        revived_ids = frozenset(c.install_id for c in candidates if c.runtime_name in explicit)
+        if not any(c.usable for c in candidates if c.install_id in revived_ids):
+            return default  # nothing revivable: the default answer stands
     eligible = eligible_skill_candidates(
-        skill_candidates.fill_hashes(skill_candidates.candidates(user_id)), user_id, preferences=preferences, requested=requested
+        candidates, user_id, preferences=preferences, requested=requested,
+        explicit_install_ids=revived_ids,
     )
     res = resolve(KIND_SKILL, eligible, preferences=preferences, requested=requested)
     with skills_state.resolution_lock:
-        skills_state.last_resolution[key] = res
+        if not explicit:
+            skills_state.last_resolution[key] = res
         # A cloud deployment shares this process across users; keep the memo
         # bounded rather than letting it grow with the user table.
         if len(skills_state.resolution_cache) >= 64 and key not in skills_state.resolution_cache:

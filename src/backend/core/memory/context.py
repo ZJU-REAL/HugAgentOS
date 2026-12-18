@@ -79,28 +79,3 @@ class MemoryContext:
             message_id=self.message_id,
             effect_id=self.effect_id,
         )
-
-
-def resolve_workspace_id(request_ctx) -> str:
-    """Default workspace resolver, returns "default".
-
-    Government/enterprise multi-tenant deployments may override this function in
-    `core/llm/memory_context_overrides.py` (create it yourself), e.g.:
-
-        from core.auth.session import get_current_user
-        user = get_current_user(request_ctx)
-        return user.department_id or user.org_id or "default"
-
-    In the first release, all deployments use the default, keeping behavior
-    unchanged from the status quo.
-    """
-    return "default"
-
-
-def resolve_allowed_levels(user_id: str, workspace_id: str) -> tuple[Confidentiality, ...]:
-    """Default implementation: when a user reads their own memories, all levels are readable.
-
-    Admin interfaces viewing others' memories should explicitly pass
-    `("public", "internal")`; `sensitive` requires secondary authorization.
-    """
-    return ("public", "internal", "sensitive")

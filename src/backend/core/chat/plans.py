@@ -2,7 +2,6 @@
 from core.infra.time import utc_now
 
 from typing import Optional, List, Dict, Any
-from datetime import datetime
 import uuid
 
 from sqlalchemy.orm import Session

@@ -45,7 +45,7 @@ export function reclassifyImplicitThinking(s: ChatStreamState): boolean {
     }
     return true;
 }
-export function getPartialTagLen(_s: ChatStreamState, text: string, tag: string): number {
+function getPartialTagLen(_s: ChatStreamState, text: string, tag: string): number {
     for (let len = Math.min(tag.length - 1, text.length); len >= 1; len--) {
         if (tag.startsWith(text.slice(text.length - len)))
             return len;

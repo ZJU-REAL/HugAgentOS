@@ -194,14 +194,3 @@ def settle_turn(
         entries=entries,
         settled_at=now,
     )
-
-
-def failed_summary(*, message_id: str, episode_id: str = "", error: str) -> EvolutionSummary:
-    """Explicit failure state, so the card stops at an error rather than spinning forever."""
-    return EvolutionSummary(
-        episode_id=episode_id,
-        message_id=message_id,
-        state=SETTLE_FAILED,
-        error=error,
-        settled_at=datetime.now(timezone.utc).isoformat(),
-    )

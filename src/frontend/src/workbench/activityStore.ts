@@ -8,8 +8,9 @@ import { useAuthStore } from '../stores/authStore';
 import { useApplicationDirectory } from './catalog';
 import { activityRequest } from './activityApi';
 import { onLocalPlaneReady } from '../stores/localReadyHub';
+import { pageVisible } from '../utils/pageVisibility';
 
-export interface ActivityProjection {
+interface ActivityProjection {
   badges: Record<string, {count: number}>;
   notifications: {id: string; applicationKey: string; title: string; body: string; source?: RequestTarget}[];
   background: {resourceId: string; applicationKey: string; instanceId: string; expiresAt: number; source?: RequestTarget}[];
@@ -87,7 +88,6 @@ const RETURN_DEDUPE_MS = 2_000;
 let pollDelay = ACTIVITY_POLL_MS;
 let lastTickProjection = '';
 let lastReturn = 0;
-const pageVisible = () => document.visibilityState !== 'hidden';
 const projectionKey = () => {
   const {badges, notifications, background} = state.getState();
   return JSON.stringify([badges, notifications, background]);

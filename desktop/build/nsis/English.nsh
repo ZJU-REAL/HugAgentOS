@@ -1,0 +1,23 @@
+; From the MIT-licensed installer template (see LICENSE-nsis-template.txt): {{product_name}} is rendered as ${PRODUCTNAME},
+; ids prefixed with hg_ (electron-builder's header defines some of the same ids),
+; strings of the template's runtime-download section removed.
+LangString hg_addOrReinstall ${LANG_ENGLISH} "Add/Reinstall components"
+LangString hg_alreadyInstalled ${LANG_ENGLISH} "Already Installed"
+LangString hg_alreadyInstalledLong ${LANG_ENGLISH} "${PRODUCTNAME} ${VERSION} is already installed. Select the operation you want to perform and click Next to continue."
+LangString hg_appRunning ${LANG_ENGLISH} "${PRODUCTNAME} is running! Please close it first then try again."
+LangString hg_appRunningOkKill ${LANG_ENGLISH} "${PRODUCTNAME} is running!$\nClick OK to kill it"
+LangString hg_chooseMaintenanceOption ${LANG_ENGLISH} "Choose the maintenance option to perform."
+LangString hg_choowHowToInstall ${LANG_ENGLISH} "Choose how you want to install ${PRODUCTNAME}."
+LangString hg_createDesktop ${LANG_ENGLISH} "Create desktop shortcut"
+LangString hg_dontUninstall ${LANG_ENGLISH} "Do not uninstall"
+LangString hg_dontUninstallDowngrade ${LANG_ENGLISH} "Do not uninstall (Downgrading without uninstall is disabled for this installer)"
+LangString hg_failedToKillApp ${LANG_ENGLISH} "Failed to kill ${PRODUCTNAME}. Please close it first then try again"
+LangString hg_newerVersionInstalled ${LANG_ENGLISH} "A newer version of ${PRODUCTNAME} is already installed! It is not recommended that you install an older version. If you really want to install this older version, it's better to uninstall the current version first. Select the operation you want to perform and click Next to continue."
+LangString hg_older ${LANG_ENGLISH} "older"
+LangString hg_olderOrUnknownVersionInstalled ${LANG_ENGLISH} "An $R4 version of ${PRODUCTNAME} is installed on your system. It's recommended that you uninstall the current version before installing. Select the operation you want to perform and click Next to continue."
+LangString hg_silentDowngrades ${LANG_ENGLISH} "Downgrades are disabled for this installer, can't proceed with the silent installer, please use the graphical interface installer instead.$\n"
+LangString hg_unableToUninstall ${LANG_ENGLISH} "Unable to uninstall!"
+LangString hg_uninstallApp ${LANG_ENGLISH} "Uninstall ${PRODUCTNAME}"
+LangString hg_uninstallBeforeInstalling ${LANG_ENGLISH} "Uninstall before installing"
+LangString hg_unknown ${LANG_ENGLISH} "unknown"
+LangString hg_deleteAppData ${LANG_ENGLISH} "Delete the application data"

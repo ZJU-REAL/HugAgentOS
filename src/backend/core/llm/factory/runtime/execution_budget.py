@@ -67,7 +67,8 @@ async def execution_budget(
     #    reply_task wrap-up chain and further delaying the SSE meta event.
     #
     # All memory operations now go through the manual path:
-    # - Retrieval: the `routing/workflow.py` entry point has a budget timeout;
+    # - Retrieval: the agent runtime entry point (`core.agent_runtime.integrations.memory`)
+    #   has a budget timeout;
     #   Profile reads the DB directly, Fact vector retrieval has a budget
     #   (default 600ms) and is skipped on timeout.
     # - Saving: after SSE close, the bounded background pipeline

@@ -11,7 +11,7 @@ function loadUserPref(): boolean | null {
 }
 
 /** Config →「页面配置」→「会话设置」. */
-export function adminRunMonitorDefault(): boolean {
+function adminRunMonitorDefault(): boolean {
   return usePageConfigStore.getState().config.chat.run_monitor_open_by_default;
 }
 

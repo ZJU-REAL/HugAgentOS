@@ -28,7 +28,7 @@ import logging
 import threading
 from typing import Any, Dict, List, Optional
 
-from features.desktop.capabilities import registry, skills, store, manifest_order
+from features.desktop.capabilities import registry, skills, manifest_order
 from core.harness.capability_errors import CloudUnavailable, PackageMissing
 from core.capabilities.identity_rules import KIND_SKILL
 from features.desktop.capabilities.paths import capabilities_enabled
@@ -154,7 +154,7 @@ def _apply_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
 
 def sync_blocking(state: Dict[str, Any]) -> None:
     """Fetch the cloud skill manifest and reconcile intent + views (background thread only)."""
-    global _manifest, _error
+    global _error
     if not capabilities_enabled():
         with _lock:
             _error = "capability store disabled (HUGAGENT_CAPS_ROOT unset)"

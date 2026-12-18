@@ -12,11 +12,11 @@ import { t } from '../i18n';
  */
 
 /** Two tool calls this close apart are one hand-over: keep the previous label, don't flash "done". */
-export const HANDOFF_MS = 400;
+const HANDOFF_MS = 400;
 /** Text that has paused this long gets a "working out the next step" line under it. */
 export const TAIL_WAIT_MS = 600;
 /** Waits longer than this say so plainly. */
-export const SLOW_WAIT_MS = 8_000;
+const SLOW_WAIT_MS = 8_000;
 /** The idle steps a reply's own render depends on. */
 export const ACTIVITY_THRESHOLDS = [HANDOFF_MS, TAIL_WAIT_MS, SLOW_WAIT_MS] as const;
 
@@ -27,7 +27,7 @@ export const ACTIVITY_THRESHOLDS = [HANDOFF_MS, TAIL_WAIT_MS, SLOW_WAIT_MS] as c
  * - `gap` — tools finished, the model has the results and has not answered yet
  * - `done` — the reply moved past this run (text came, or the stream ended)
  */
-export type RunPhase = 'tool' | 'compaction' | 'thinking' | 'handoff' | 'gap' | 'done';
+type RunPhase = 'tool' | 'compaction' | 'thinking' | 'handoff' | 'gap' | 'done';
 
 interface RunPhaseInput {
   isStreaming: boolean;

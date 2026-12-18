@@ -4,12 +4,10 @@ from __future__ import annotations
 from core.infra.time import utc_now
 
 import logging
-import os
 import uuid
 from core.db.models import UserShadow
 from core.db.repository.folder import lock_folder_owner
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.models import UserFolder

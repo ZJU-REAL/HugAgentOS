@@ -1,6 +1,5 @@
 """Desktop bridge MCP routing: builds local and cloud-gateway MCP configs and applies the bridge to enabled MCP/skill ids."""
 from __future__ import annotations
-from features.desktop.bridge import client as bridge_client
 from typing import Any, Dict, List, Optional, Set
 from features.desktop.auth import bridge as bridge_auth
 import logging

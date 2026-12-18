@@ -247,7 +247,7 @@ HugAgentOS 将用户渠道、智能体工作流、可复用能力引擎、数据
 | 智能体运行时 | AgentScope 2.0、ReAct、Model Context Protocol |
 | 后端 | Python、FastAPI、SQLAlchemy、Alembic |
 | 前端 | React 19、TypeScript、Vite、Zustand、Ant Design |
-| 桌面端 | Tauri 2、私有 CPython 3.11 运行时 |
+| 桌面端 | Electron、私有 CPython 3.11 运行时 |
 | 数据与状态 | SQLite 或 PostgreSQL 15、进程内状态或 Redis 7、本地或 S3 兼容存储 |
 | 沙箱 | OpenSandbox、本地子进程 |
 | 可选记忆 | Milvus 2.4、Neo4j 5 Community、mem0 |

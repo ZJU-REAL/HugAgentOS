@@ -8,7 +8,7 @@ restoreDeferredThinkingTextFragment
 import type { ChatStreamState } from './state';
 
 import { adoptPersistedBubble,appendTextSeg,appendThinkContent,findOwnBubble,reclassifyImplicitThinking } from './messageReducer';
-export function commitUpdate(s: ChatStreamState, streaming: boolean, cits?: CitationItem[], persistedMessageId?: string) {
+function commitUpdate(s: ChatStreamState, streaming: boolean, cits?: CitationItem[], persistedMessageId?: string) {
     useChatStore.getState().updateStore((prev) => {
         const c = prev.chats[s.chatId];
         const msgs = adoptPersistedBubble(s, [...(c?.messages || [])]);
@@ -74,7 +74,7 @@ export function commitUpdate(s: ChatStreamState, streaming: boolean, cits?: Cita
         return { chats: { ...prev.chats, [s.chatId]: nextChat }, order: prev.order };
     });
 }
-export function streamingCommitDelay(s: ChatStreamState) { return Math.min(250, Math.max(50, Math.round(s.full.length / 1000))); }
+function streamingCommitDelay(s: ChatStreamState) { return Math.min(250, Math.max(50, Math.round(s.full.length / 1000))); }
 export function cancelStreamingUpdate(s: ChatStreamState) {
     if (s.streamingUpdateTimer != null) {
         clearTimeout(s.streamingUpdateTimer);

@@ -81,7 +81,7 @@ export interface KBWikiStatus {
   last_error?: string | null;
 }
 
-export interface ChunkPreviewChild {
+interface ChunkPreviewChild {
   index: number;
   content: string;
 }
@@ -163,7 +163,7 @@ export interface WikiFolder {
   has_children: boolean;
 }
 
-export interface WikiIndexItem {
+interface WikiIndexItem {
   slug: string;
   title: string;
   summary?: string;

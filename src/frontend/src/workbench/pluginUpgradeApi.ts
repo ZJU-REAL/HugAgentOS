@@ -6,7 +6,7 @@ export interface PluginUpgrade {
  status:'current'|'pending'|'rejected';addedPermissions:string[];
  stateSchemaChanges:{applicationId:string;previous:string;next:string}[];reason?:string;
 }
-export function upgradePath(installId:string,admin=false) {
+function upgradePath(installId:string,admin=false) {
  return '/v1/workbench/'+(admin?'admin/':'')+'plugin-upgrades/'+encodeURIComponent(installId);
 }
 export async function readPluginUpgrade(installId:string,token?:string,signal?:AbortSignal) {

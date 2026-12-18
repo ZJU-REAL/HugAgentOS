@@ -30,11 +30,13 @@ def parse_file(file_bytes: bytes, filename: str) -> Optional[str]:
     elif kind == "xlsx":
         return spreadsheet_parser.parse_xlsx(file_bytes)
     elif kind == "xls":
-        return spreadsheet_parser.parse_xls(file_bytes)
+        return spreadsheet_parser.parse_xls(file_bytes, suffix)
     elif kind == "csv":
         return spreadsheet_parser.parse_csv(file_bytes)
     elif kind == "pptx":
         return presentation_parser.parse_pptx(file_bytes)
+    elif kind == "dps":
+        return presentation_parser.parse_dps(file_bytes)
     elif suffix in file_formats.RAW_TEXT_EXTS:
         return text_parser.parse_raw_text(file_bytes)
     else:

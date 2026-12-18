@@ -13,7 +13,6 @@ import logging
 import mimetypes
 import os
 import shutil
-import signal
 import sys
 import tempfile
 from pathlib import Path

@@ -88,7 +88,7 @@ export function AccountMenu({ onSetPanel, expanded }: UtilitiesProps) {
   const avatar = <span className="jx-sideAvatar" aria-hidden="true">{user?.avatar_url ? <img src={resolveAvatarUrl(user.avatar_url)} alt="" /> : name.slice(0, 1).toUpperCase()}</span>;
   const canManage = !IS_COMMUNITY_EDITION_BUILD && !!user?.can_system_config;
   const logout = () => {
-    // Let the dropdown exit before presenting the dialog. WebView2 can otherwise composite both in one frame and flash.
+    // Let the dropdown exit before presenting the dialog. Chromium can otherwise composite both in one frame and flash.
     setOpen(false);
     const { sendingChatIds, remoteRunningChatIds } = useChatStore.getState();
     const running = new Set([...sendingChatIds, ...remoteRunningChatIds]).size;

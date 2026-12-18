@@ -13,7 +13,8 @@ import { ThinkingStepRow } from './ThinkingStepRow';
 import { extractCodeFromInput, extractCodeFromStreamingArgs } from '../../utils/codeExecParser';
 import { CodeView } from './renderers/CodeView';
 import { renderInternetSearchInline } from './renderers/SearchRenderer';
-import { coerceOutput, computeEffectiveStatus } from './renderers/utils';
+import { computeEffectiveStatus } from './renderers/utils';
+import { coerceToolOutput } from '../../utils/mcpResult';
 import { message } from 'antd';
 import { getToolCallResult } from '../../api';
 import { useToolMessageIdentity } from './ToolMessageContext';
@@ -218,7 +219,7 @@ function StandardToolCallRow({ tool, isStreaming }: ToolCallRowProps) {
 
   const effectiveStatus = computeEffectiveStatus(tool, isStreaming);
   const running = effectiveStatus === 'running';
-  const parsed = useMemo(() => coerceOutput(tool.output), [tool.output]);
+  const parsed = useMemo(() => coerceToolOutput(tool.output), [tool.output]);
 
   const displayName = resolveToolDisplayName(tool, toolDisplayNames);
 

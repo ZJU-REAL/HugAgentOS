@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 
 import type {RegisteredApplication} from '@hugagent/workbench-protocol';
-export type WorkbenchApplication = RegisteredApplication;
+type WorkbenchApplication = RegisteredApplication;
 
 /** The caller supplies trusted implementations. Declarations never resolve import paths. */
 export function createWorkbenchRegistry<Props extends object>(options: {

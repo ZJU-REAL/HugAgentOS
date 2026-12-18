@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -76,11 +77,11 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       throw new Error("Specify exactly one of --app or --bundle-dir.");
     }
     const config = values["bundle-dir"] || !values.identifier
-      ? JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src-tauri/tauri.conf.json"), "utf8"))
+      ? createRequire(import.meta.url)("../electron-builder.config.cjs")
       : null;
     const app = resolve(values.app || join(values["bundle-dir"], config.productName + ".app"));
     const result = verifyMacosApp({
-      app, identifier: values.identifier || config.identifier,
+      app, identifier: values.identifier || config.appId,
       teamId: values["team-id"] || process.env.APPLE_TEAM_ID,
       mode: values.mode || process.env.HUGAGENT_MACOS_SIGNING_MODE || "developer-id",
       certificateSha1: values["certificate-sha1"] || process.env.APPLE_SIGNING_IDENTITY,

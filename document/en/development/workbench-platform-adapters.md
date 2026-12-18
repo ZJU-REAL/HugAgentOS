@@ -1,14 +1,13 @@
 # Workbench platform adapters
 
-The host provides one interface for Web, Tauri and Electron: `openExternal`,
+The host provides one interface for Web and the desktop (Electron) shell: `openExternal`,
 `pickFile`, `saveFile` and `runtimeCapabilities`. Plugins use the versioned SDK
-channel. They receive no Node, filesystem, Tauri invoke or desktop credentials.
+channel. They receive no Node, filesystem, desktop shell IPC or desktop credentials.
 
 | Runtime | External links | File picker | Save |
 |---|---|---|---|
 | Web | Separate browser window | Browser chooser | Browser download |
-| Tauri | Confirmed system browser | Native chooser | Native save dialog |
-| Electron | Confirmed system browser | Native chooser | Native save dialog |
+| Desktop (Electron) | Confirmed system browser | Native chooser | Native save dialog |
 | Unknown desktop shell | Explicit unavailable result | Unavailable | Unavailable |
 
 An adapter belongs to one opened application and one account/service lifetime.

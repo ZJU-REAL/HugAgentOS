@@ -9,7 +9,7 @@ import json
 from dataclasses import replace
 from typing import Optional
 
-from features.desktop.capabilities import registry, skills
+from features.desktop.capabilities import registry
 from core.harness.capability_errors import PermissionDenied
 from core.capabilities.identity_rules import LOCAL_PROFILE
 from features.desktop.capabilities.runtime import state as runtime

@@ -81,7 +81,7 @@ const INLINE = new RegExp([
   /`([^`]+)`/.source,                                                        // 8
 ].join('|'), 'g');
 
-export function sourceKind(id: string): SourceKind | null {
+function sourceKind(id: string): SourceKind | null {
   const match = /^(conv|chan|task)-/.exec(id);
   return match ? (match[1] as SourceKind) : null;
 }

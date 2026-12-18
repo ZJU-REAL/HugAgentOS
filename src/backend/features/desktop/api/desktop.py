@@ -1,18 +1,18 @@
-"""Desktop client support endpoints — manifest distribution for Tauri auto-update + installer download.
+"""Desktop client support endpoints — update manifest distribution + installer download.
 
-The desktop client's (`desktop/`, Tauri v2) "one-click update" chain:
+The desktop client's (`desktop/`) "one-click update" chain:
 
     client "check for updates" → GET  /v1/desktop/latest.json           # fetch update manifest
                                → if newer → GET /v1/desktop/download/{file}  # download installer
                                → local signature verification (pubkey) → install → restart
 
-**These distribution endpoints must be public (no auth)**: the Tauri updater sends requests without a
+**These distribution endpoints must be public (no auth)**: the desktop updater sends requests without a
 session cookie. They only read static artifacts from the release directory, touch no user
 data, and are safe to expose.
 
 The release directory is set by the env var `DESKTOP_RELEASE_DIR` (default
-`/app/desktop_release`). The release process (after `npm run build` on the Rust-equipped
-Windows build machine) uses desktop/scripts/publish-desktop.py to publish artifacts and release-index.json.
+`/app/desktop_release`). The release process (after `npm run build` on each platform's
+build machine) uses desktop/scripts/publish-desktop.py to publish artifacts and release-index.json.
 The index is authoritative once present; latest.json remains a legacy compatibility mirror:
 
     <DESKTOP_RELEASE_DIR>/
@@ -20,7 +20,7 @@ The index is authoritative once present; latest.json remains a legacy compatibil
       ├─ HugAgentOS_0.2.0_x64-setup.nsis.zip        # NSIS installer (updater artifact)
       └─ HugAgentOS_0.2.0_x64-setup.nsis.zip.sig    # matching signature (optional; the signature content can also be inlined into latest.json)
 
-`latest.json` uses the Tauri v2 static manifest format; `platforms.*.url` may be a **bare
+`latest.json` uses the desktop updater's static manifest format; `platforms.*.url` may be a **bare
 filename** — this endpoint rewrites it into an absolute download URL based on the request
 origin, decoupling it from the backend's actual domain/port (one latest.json works across
 all environments):
@@ -83,9 +83,9 @@ def _download_base(request: Request) -> str:
     return f"{base.rstrip('/')}/api/v1/desktop/download"
 
 
-@router.get("/latest.json", summary="桌面客户端更新清单（公开，供 Tauri updater 拉取）")
+@router.get("/latest.json", summary="桌面客户端更新清单（公开，供桌面端更新器拉取）")
 def latest_manifest(request: Request) -> Response:
-    """返回 Tauri v2 更新清单；带 target/arch 时选择该平台的最新可用版本。
+    """返回桌面端更新清单；带 target/arch 时选择该平台的最新可用版本。
 
     - 发布目录/清单不存在 → 204（updater 视为「无可用更新」，静默不打扰）。
     - `platforms.*.url` 若是裸文件名/相对路径，改写为本机 download 接口的绝对地址。

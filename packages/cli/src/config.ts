@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import type { Mode } from './engine/engine.js';
 import { CliError, EXIT } from './engine/errors.js';
 
-export interface CliConfig {
+interface CliConfig {
   server?: string;
   apiKey?: string;
   /** Mode used when --mode is not given. */
@@ -64,7 +64,7 @@ export function parseMode(value: string): Mode | null {
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
-export function isLoopbackHost(hostname: string): boolean {
+function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK.has(hostname) || hostname.endsWith('.localhost');
 }
 
@@ -85,7 +85,7 @@ export function validateServerUrl(value: string, env: NodeJS.ProcessEnv = proces
   return url.toString().replace(/\/+$/, '');
 }
 
-export interface CloudCredentials { server: string; apiKey: string }
+interface CloudCredentials { server: string; apiKey: string }
 
 /**
  * Server: --server > HUGAGENT_SERVER > cli.json. API key: HUGAGENT_API_KEY > cli.json, and the saved

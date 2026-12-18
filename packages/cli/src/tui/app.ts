@@ -47,7 +47,7 @@ const CANCEL_GRACE_MS = 3000;
 /** Backend cap on steer messages; normal sends allow 100000. */
 
 
-export interface AppOptions extends RunOptions {
+interface AppOptions extends RunOptions {
   /** Injected in tests; defaults to the real terminal. */
   terminal?: Terminal;
 }

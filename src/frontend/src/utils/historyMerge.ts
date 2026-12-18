@@ -8,7 +8,7 @@ import type { ChatMessage } from '../types';
  * 来自浏览器时钟，服务端 created_at 是另一个时钟。
  * 例外只有一条：本标签页正在实时接收的那条气泡以本地为准。
  */
-export interface MergeHistoryOptions {
+interface MergeHistoryOptions {
   /** 本标签页正在给这个会话喂流。 */
   localIsWriter?: boolean;
 }

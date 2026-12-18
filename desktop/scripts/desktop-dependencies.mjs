@@ -31,7 +31,7 @@ export const DESKTOP_RUNTIME_INPUT_FILES = Object.freeze([
 ]);
 
 export const DESKTOP_REQUIREMENTS_FILE = "desktop/requirements-desktop.txt";
-export const MACOS_DESKTOP_OVERRIDES_FILE =
+const MACOS_DESKTOP_OVERRIDES_FILE =
   "desktop/requirements-desktop-macos-overrides.txt";
 export const DESKTOP_LOCK_INPUT_MARKER = "# input-sha256: ";
 
@@ -75,11 +75,6 @@ export const DESKTOP_TARGETS = Object.freeze({
 
 export const WINDOWS_DESKTOP_LOCK_FILE =
   DESKTOP_TARGETS["windows-x86_64"].lockFile;
-export const WINDOWS_LOCK_INPUT_MARKER = DESKTOP_LOCK_INPUT_MARKER;
-
-function sha256(value) {
-  return createHash("sha256").update(value).digest("hex");
-}
 
 function readNormalizedText(path) {
   return readFileSync(path, "utf8").replaceAll("\r\n", "\n");
@@ -125,10 +120,6 @@ export function desktopTargetInputHash(root, target) {
     hash.update("\0");
   }
   return hash.digest("hex");
-}
-
-export function desktopRequirementsInputHash(root) {
-  return sha256(readNormalizedText(join(root, DESKTOP_REQUIREMENTS_FILE)));
 }
 
 export function pinnedUvVersion(root) {

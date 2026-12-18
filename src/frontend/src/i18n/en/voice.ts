@@ -6,7 +6,6 @@ export const VOICE_DICT: Record<string, string> = {
   '音频转写（OpenAI 兼容）': 'Audio transcription (OpenAI compatible)',
   '语音输入': 'Voice input',
   '正在连接麦克风': 'Connecting microphone',
-  '正在转成文字': 'Transcribing',
   '完成录音': 'Finish recording',
   '取消录音': 'Cancel recording',
   '转写结果': 'Transcript',

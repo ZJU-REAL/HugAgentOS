@@ -13,7 +13,6 @@ def update_document_status(document_id: str, status: str, error: Optional[str] =
     failure reason without digging through logs; for non-failure statuses, clear the historical error marker to avoid a stale error lingering after a successful re-index.
     """
     try:
-        from datetime import datetime
         from sqlalchemy.orm.attributes import flag_modified
 
         from core.db.engine import SessionLocal

@@ -17,7 +17,7 @@ const bridge = { identity_ready: false, capabilities_ready: false, models_ready:
 const frame = (value: unknown) => listeners.at(-1)!.onmessage!({ data: JSON.stringify(value) });
 frame({ ...service, bridge });
 assert.deepEqual(useDeploymentModeStore.getState().localService, service,
-  'Tauri flattened setup status must reach the retry UI');
+  'flattened setup status must reach the retry UI');
 frame({ service: { ...service, phase: 'ready', progress: 100, ready: true }, bridge });
 assert.equal(useDeploymentModeStore.getState().localService?.ready, true, 'UOS nested frames still work');
 const previous = useDeploymentModeStore.getState();
@@ -61,4 +61,4 @@ frame({ service: ready, bridge: { ...bridge, identity_ready: true } });
 assert.equal(plane(), 'ready');
 assert.equal(localPlaneOf({ ...useDeploymentModeStore.getState(), provisionMode: 'cloud_only', localReady: false }), 'ready',
   'only dual mode has a local plane');
-console.log('desktop status: Tauri/UOS service state, unchanged-frame deduplication, first-sync-only gate and local plane states passed');
+console.log('desktop status: flat/nested service state, unchanged-frame deduplication, first-sync-only gate and local plane states passed');

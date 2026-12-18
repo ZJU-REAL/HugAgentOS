@@ -29,7 +29,7 @@ In CE, the frontend shows only **Private Knowledge Base**, and `/v1/catalog` ret
   Object storage write (storage_key)           │    · embed_text(query)
     │                                          │    · Milvus hybrid_search:
     ▼  BackgroundTask                          │      dense (IP) + sparse (BoW) → RRF(k=60)
-  core/files/content/kb_processing.py                │    · child hit → fetch parent chunk
+  features/knowledge/processing.py                   │    · child hit → fetch parent chunk
   vectorise_document_background()              │      text from kb_chunks (PostgreSQL)
     · kb_parser.parse_and_chunk()              │    · optional reranker pass
     · (optional) LLM keywords / questions      │    · user_id isolation + global public KBs
@@ -74,7 +74,7 @@ Child chunks never touch the relational DB — they are vectorized into the Milv
 
 ### Chunking and indexing
 
-Parsing and chunking happen in `core/kb/kb_parser.py::parse_and_chunk()`, supporting five `chunk_method` values:
+Parsing and chunking happen in `features/knowledge/kb_parser.py::parse_and_chunk()`, supporting five `chunk_method` values:
 
 | Method | Best for |
 |---|---|
@@ -141,7 +141,7 @@ indexing and retrieval downstream are unchanged.
 
 1. Resolve the allowed `kb_id` set (environment variables in stdio mode; `x-allowed-kb-ids` and friends as HTTP headers in streamable-http mode);
 2. `embed_text(query)` produces the query vector (embedding config reuses `MEM0_EMBED_*` or the DB `embedding` model role);
-3. `core/kb/kb_vector.py::hybrid_search()`: two `AnnSearchRequest`s — dense vectors (IP metric) and sparse vectors (bag-of-words hashing into a 100k-dimension space) — fused with `RRFRanker(k=60)`; private spaces are filtered by `user_id == current user`, while EE public spaces pass only after their authorized `kb_id` is resolved;
+3. `features/knowledge/kb_vector.py::hybrid_search()`: two `AnnSearchRequest`s — dense vectors (IP metric) and sparse vectors (bag-of-words hashing into a 100k-dimension space) — fused with `RRFRanker(k=60)`; private spaces are filtered by `user_id == current user`, while EE public spaces pass only after their authorized `kb_id` is resolved;
 4. Child-chunk / question-row / image-row hits are deduplicated, then the **parent chunk text** is fetched from PostgreSQL `kb_chunks` and returned to the LLM along with that chunk's image references;
 5. If the user enabled reranking, results get a second pass through the reranker API (`RERANKER_URL/MODEL/API_KEY` or the DB `reranker` role).
 
@@ -202,7 +202,7 @@ The general-purpose parser `core/files/content/file_parser.py::parse_file()` (sh
 ## Frontend
 
 - KB browsing and toggling is integrated into the capability center catalog (`src/frontend/src/components/catalog/`, state in `stores/catalogStore.ts`); CE shows one private module, while EE shows public and private modules;
-- Creation / re-index modals: `src/frontend/src/components/kb/CreateKBModal.tsx`, `ReindexModal.tsx`;
+- Creation and re-indexing: `src/frontend/src/components/kb/KbEditor.tsx`, `KbReindex.tsx`;
 - Media thumbnails `components/kb/KBAssetThumbs.tsx`: shared by the chunk viewer and the
   retrieval / citation cards in chat, click to enlarge. Retrieval hits use the `images`
   array they carry (captions included); older hits fall back to the asset links embedded

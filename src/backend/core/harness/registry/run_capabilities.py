@@ -25,7 +25,7 @@ class PreparedCapabilities(Protocol):
 
 class RunCapabilityProvider(Protocol):
     def cloud_plugin_selection(self, plugin_id, user_id): ...
-    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids): ...
+    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids, explicit_skill_ids=()): ...
     def plugin_skill_defaults(self, user_id, skill_ids): ...
     def ensure_ready(self, user_id, *, skill_keys=None, plugin_keys=None): ...
     def available_skill_names(self, names, *, user_id): ...
@@ -37,7 +37,7 @@ class CloudCapabilities:
     def cloud_plugin_selection(self, plugin_id, user_id):
         return None
 
-    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids):
+    def resolve_explicit_ids(self, user_id, skill_ids, mcp_ids, explicit_skill_ids=()):
         return skill_ids, mcp_ids
 
     def plugin_skill_defaults(self, user_id, skill_ids):
@@ -94,8 +94,10 @@ def plugin_skill_defaults(user_id, skill_ids):
     return run_capability_provider().plugin_skill_defaults(user_id, skill_ids)
 
 
-def resolve_explicit_ids(user_id, skill_ids, mcp_ids):
-    return run_capability_provider().resolve_explicit_ids(user_id, skill_ids, mcp_ids)
+def resolve_explicit_ids(user_id, skill_ids, mcp_ids, explicit_skill_ids=()):
+    return run_capability_provider().resolve_explicit_ids(
+        user_id, skill_ids, mcp_ids, explicit_skill_ids
+    )
 
 
 def cloud_plugin_selection(plugin_id, user_id):

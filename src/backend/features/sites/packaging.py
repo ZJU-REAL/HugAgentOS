@@ -9,7 +9,6 @@ from __future__ import annotations
 import inspect
 
 import io
-import json
 import logging
 import tarfile
 import uuid
@@ -82,7 +81,6 @@ async def pack_and_fetch_dir(
     extra_excludes: Tuple[str, ...] = (),
 ) -> Tuple[Optional[List[Tuple[str, bytes]]], Optional[str]]:
     """tar the directory inside the sandbox → fetch it back → safely unpack. Returns exactly one of (files, error)."""
-    from pathlib import Path
     from core.sandbox import ProcessRequest, get_sandbox_provider
     from core.sandbox import SandboxError, SandboxConnectError
     import core.sandbox.workspace.archive as directory_archive

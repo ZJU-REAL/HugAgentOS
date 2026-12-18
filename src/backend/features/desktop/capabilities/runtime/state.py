@@ -106,7 +106,10 @@ def _validate_skill_binding(name: str, binding: dict, run: PreparedRun) -> None:
     """
     if binding["profile"] != BUILTIN_PROFILE:
         inst = registry.get(binding["install_id"])
-        if inst is None or inst.state == "removed" or not inst.enabled:
+        # A skill selected explicitly for this turn was frozen with its switch
+        # off; removal and ownership still revoke it.
+        switched_off = inst is not None and not inst.enabled and not binding.get("explicit_selection")
+        if inst is None or inst.state == "removed" or switched_off:
             raise PermissionDenied("capability is no longer authorized", runtime_name=name)
         owner = inst.payload.get("owner_user_id")
         if owner and str(owner) != run.user_id:

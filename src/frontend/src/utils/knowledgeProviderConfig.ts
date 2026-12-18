@@ -1,5 +1,5 @@
-export type ExternalKnowledgeProvider = 'dify' | 'fastgpt' | 'weknora';
-export type KnowledgeProviderConfigField = 'url' | 'api_key' | 'allowed_dataset_ids';
+type ExternalKnowledgeProvider = 'dify' | 'fastgpt' | 'weknora';
+type KnowledgeProviderConfigField = 'url' | 'api_key' | 'allowed_dataset_ids';
 
 const EXTERNAL_PROVIDERS = new Set<ExternalKnowledgeProvider>([
   'dify',

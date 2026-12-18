@@ -41,7 +41,7 @@ def _emit_ui_progress(
     活性信号解决的是「后端别把它当卡死杀掉」，这条解决的是「用户看得见它在动」。
 
     走 subagent_event 旁路：``sub_type`` 不是 ``progress`` 就会被 workflow 原样下发、
-    被 chat_run_executor 写进 run 的 Redis 流（断线续播也能重放）；``attach_subagent_step``
+    被 run 事件写入器（core.runs.events.writer）写进 run 的 Redis 流（断线续播也能重放）；``attach_subagent_step``
     不认这个 sub_type，所以**不落**持久化工具日志——刷新后由 tool_result 说明结局，
     不留一行过期的中途进度。
 

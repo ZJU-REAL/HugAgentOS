@@ -8,7 +8,7 @@ import { writeLocal } from '../storage';
  */
 export type Lang = 'zh-CN' | 'en';
 
-export const LANG_STORAGE_KEY = 'jx_lang';
+const LANG_STORAGE_KEY = 'jx_lang';
 
 function detectLang(): Lang {
   try {

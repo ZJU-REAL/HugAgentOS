@@ -1,7 +1,7 @@
 import {authFetch,getApiUrl} from '../api';
 import {assertActive,safeFileName,type PlatformAdapter} from './platformAdapter';
-export interface PlatformFileReference {fileId:string;name:string;size:number;mimeType?:string}
-export interface PlatformFileScope {executionScope:'local'|'cloud';origin:string}
+interface PlatformFileReference {fileId:string;name:string;size:number;mimeType?:string}
+interface PlatformFileScope {executionScope:'local'|'cloud';origin:string}
 /** Device selection is uploaded only after explicit host approval. The
  * broker then selects it with the same owner and exact installation checks. */
 export async function pickPlatformFile(

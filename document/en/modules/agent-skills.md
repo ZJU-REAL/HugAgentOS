@@ -224,11 +224,11 @@ daily cron (default 02:30, DISTILL_CRON_EXPRESSION)
   → orchestration/schedulers/distillation_cron_scheduler.py
      scans yesterday's active chats (Redis day-lock against duplicate instances)
      → inserts distillation_runs
-  → core/llm/skill_distiller.py
+  → features/distillation/llm/skill.py
      trajectory pre-check → strict-JSON LLM distillation
      (model role 'skill_distiller', falling back to 'main_agent')
      → decision = new_skill / patch → writes admin_skill_drafts (with cost records)
-  → admins review drafts in /config (api/routes/v1/admin_skill_drafts.py)
+  → admins review drafts in /config (features/distillation/api/admin_skill_drafts.py)
      approve → promoted to AdminSkill; reject / delete; manual trigger-daily-scan available
 ```
 
@@ -283,7 +283,6 @@ only submission, never conversation or continued local editing.
 | `src/backend/core/capabilities/skills/registry.py` | SKILL.md parsing, metadata / full-spec dataclasses |
 | `src/backend/core/capabilities/skills/loader.py` | Multi-source loading, DB-skill materialization, sandbox path repointing |
 | `src/backend/core/capabilities/skills/config.py` | Source priorities, unified sandbox skills dir, built-in sync |
-| `src/backend/core/llm/skill_selection.py` | LLM-based skill selection per user intent (progressive disclosure) |
 | `src/backend/core/capabilities/skills/deps/detector.py` | Static pip/apt dependency detection for scripts |
 | `src/backend/core/capabilities/skills/backends/` | filesystem / database / composite loading backends |
 | `src/backend/core/llm/tools/skill_tool.py` | Restricted view_text_file + {baseDir} substitution + Runtime Hint |

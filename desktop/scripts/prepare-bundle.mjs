@@ -39,13 +39,8 @@ if (!["full", "thin"].includes(bundleFlavor)) {
 }
 if (bundleFlavor === "full") {
   // The offline runtime is a native payload, so a cross-architecture target
-  // cannot be packaged with it. Thin bundles carry no runtime — any target,
-  // including universal-apple-darwin, is buildable on any host.
-  validateDesktopBuildTarget(
-    process.env.TAURI_ENV_TARGET_TRIPLE
-      ? ["--target", process.env.TAURI_ENV_TARGET_TRIPLE]
-      : [],
-  );
+  // cannot be packaged with it (build-desktop.mjs passes its --arch arguments).
+  validateDesktopBuildTarget(process.argv.slice(2));
 }
 const desktopTarget = currentDesktopTarget();
 const dependencyFingerprint = desktopDependencyFingerprint(repoRoot, desktopTarget);

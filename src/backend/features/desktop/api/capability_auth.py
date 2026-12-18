@@ -6,7 +6,6 @@ router = APIRouter(prefix="/v1/desktop/capability", tags=["Desktop Capability"],
 from core.infra.responses import success_response
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from features.desktop.api import desktop_capability_state
 
 class CapabilityTokenBody(BaseModel):
     device_id: str = Field(

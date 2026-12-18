@@ -272,6 +272,7 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 计划模式 | `plans.py` | `/v1/plans` | `POST /generate`、`POST /{plan_id}/execute`、`POST /{plan_id}/cancel` | 用户 |
 | 系统信息 | `config.py` | `/v1/config` | `GET /tool-names`（工具显示名映射，公开） | 公开 |
 | 系统信息 | `meta.py` | `/v1/meta` | `GET /edition`（版本/模式/能力位布尔表，公开探针，绝不暴露 license 详情） | 公开 |
+| 提示词管理 | `prompt_management.py` | `/v1/admin/prompts` | `GET /parts`、`GET/POST /versions`、`POST /preview` | CONFIG |
 | —（仅 Schema） | `kb_models.py` | — | 无端点：知识库路由共用的 Pydantic 模型定义 | — |
 
 ### 商业版（EE）路由
@@ -283,7 +284,6 @@ curl http://localhost:3000/api/v1/chat-runs/run_9f8e7d/steers \
 | 审计 | `audit.py` | `/v1/audit` | `GET /logs`、`GET /logs/export/csv`、`GET /stats` | 用户 | `audit` |
 | 内容管理台 | `admin_skills.py` | `/v1/admin/skills` | `GET/POST /`、`POST /upload`、`PUT /{skill_id}/toggle` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_kb.py` | `/v1/admin/kb` | `GET/POST /`、`POST /{kb_id}/documents`、`GET /{kb_id}/chunks` | CONFIG | `content_admin` |
-| 内容管理台 | `admin_prompts.py` | `/v1/admin/prompts` | `GET /parts`、`GET/POST /versions`、`POST /preview` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_mcp_servers.py` | `/v1/admin/mcp-servers` | `GET/POST /`、`POST /{server_id}/test`、`POST /reload-pool` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_agents.py` | `/v1/admin/agents` | `GET/POST /`、`PUT /{agent_id}/toggle`、`GET /export` | CONFIG | `content_admin` |
 | 内容管理台 | `admin_skill_drafts.py` | `/v1/admin/skill-drafts` | `GET /`、`POST /{draft_id}/approve`（技能蒸馏审核） | CONFIG | `content_admin` |

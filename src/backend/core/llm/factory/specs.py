@@ -1,6 +1,6 @@
 """Agent Registry.
 
-Registry specs are intentionally data-oriented so routing/workflow can decide
+Registry specs are intentionally data-oriented so the agent runtime can decide
 which runtime profile to use without hardcoding all details in one place.
 """
 

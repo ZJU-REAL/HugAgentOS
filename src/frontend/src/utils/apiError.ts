@@ -4,18 +4,18 @@
  */
 type JsonObject = Record<string, unknown>;
 
-export interface OntologyToolDetail {
+interface OntologyToolDetail {
   name: string;
   display_name: string;
 }
 
-export interface OntologyMcpBindingSuggestion {
+interface OntologyMcpBindingSuggestion {
   server_id: string;
   display_name: string;
   provided_tools: OntologyToolDetail[];
 }
 
-export interface OntologyBuildIssueDetails {
+interface OntologyBuildIssueDetails {
   missing_tools: Array<OntologyToolDetail & {
     mcp_servers: Array<{ server_id: string; display_name: string }>;
   }>;
@@ -23,7 +23,7 @@ export interface OntologyBuildIssueDetails {
   unmapped_tools: OntologyToolDetail[];
 }
 
-export interface OntologyBuildIssue {
+interface OntologyBuildIssue {
   severity: string;
   code: string;
   message: string;

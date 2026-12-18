@@ -10,7 +10,7 @@ export interface ChatInvocationContext {
   quote?: QuotedFollowUp;
 }
 
-export interface ChatInvocationSource {
+interface ChatInvocationSource {
   activeSkill?: { id: string; name: string } | null;
   activePlugin?: { id: string; name: string } | null;
   activeConnector?: { id: string; name: string } | null;
@@ -18,7 +18,7 @@ export interface ChatInvocationSource {
   quotedFollowUp?: QuotedFollowUp | null;
 }
 
-export interface QueuedChatTurnSnapshot {
+interface QueuedChatTurnSnapshot {
   id: string;
   content: string;
   createdAt: number;

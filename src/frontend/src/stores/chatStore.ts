@@ -116,4 +116,4 @@ useChatStore.subscribe((state, previous) => {
   }
 });
 export type { ChatMode, ThinkingEffort, QueuedChatMessage } from './chatState';
-export { SITES_PLUGIN_SLUG, isThinkingMode, isTurboMode } from './chatSupport';
+export { isThinkingMode } from './chatSupport';

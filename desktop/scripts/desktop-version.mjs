@@ -11,40 +11,27 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-export function readDesktopVersions(desktopDir) {
+const CARGO_LOCK_PACKAGE = /(\[\[package\]\]\r?\nname = "hugagent-native"\r?\nversion = ")([^"]+)("\r?\n)/;
+
+/**
+ * Version sources of the Electron desktop: package.json, package-lock.json and the native
+ * module's Cargo manifest (plus Cargo.lock when it is committed).
+ */
+function readDesktopVersions(desktopDir) {
   const packageJson = readJson(join(desktopDir, "package.json"));
   const packageLock = readJson(join(desktopDir, "package-lock.json"));
-  const tauriConfig = readJson(
-    join(desktopDir, "src-tauri", "tauri.conf.json"),
-  );
-  const cargoToml = readFileSync(
-    join(desktopDir, "src-tauri", "Cargo.toml"),
-    "utf8",
-  );
-  const cargoLock = readFileSync(
-    join(desktopDir, "src-tauri", "Cargo.lock"),
-    "utf8",
-  );
-  const cargoVersion = cargoToml.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-  const cargoLockVersion = cargoLock.match(
-    /\[\[package\]\]\r?\nname = "hugagent-desktop"\r?\nversion = "([^"]+)"/,
-  )?.[1];
-
   const versions = {
     package: packageJson.version,
     packageLock: packageLock.version,
     packageLockRoot: packageLock.packages?.[""]?.version,
-    tauri: tauriConfig.version,
-    cargo: cargoVersion,
-    cargoLock: cargoLockVersion,
   };
-  const uosDir = join(desktopDir, "..", "desktop-uos");
-  if (existsSync(join(uosDir, "package.json"))) {
-    const uosPackage = readJson(join(uosDir, "package.json"));
-    const uosLock = readJson(join(uosDir, "package-lock.json"));
-    versions.uosPackage = uosPackage.version;
-    versions.uosPackageLock = uosLock.version;
-    versions.uosPackageLockRoot = uosLock.packages?.[""]?.version;
+  const cargoToml = join(desktopDir, "native", "Cargo.toml");
+  if (existsSync(cargoToml)) {
+    versions.nativeCargo = readFileSync(cargoToml, "utf8").match(/^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
+  }
+  const cargoLock = join(desktopDir, "native", "Cargo.lock");
+  if (existsSync(cargoLock)) {
+    versions.nativeCargoLock = readFileSync(cargoLock, "utf8").match(CARGO_LOCK_PACKAGE)?.[2];
   }
   return versions;
 }
@@ -94,16 +81,11 @@ export function setDesktopVersion(desktopDir, version) {
   }
 
   const packagePath = join(desktopDir, "package.json");
-  const packageLockPath = join(desktopDir, "package-lock.json");
-  const tauriPath = join(desktopDir, "src-tauri", "tauri.conf.json");
-  const cargoPath = join(desktopDir, "src-tauri", "Cargo.toml");
-  const cargoLockPath = join(desktopDir, "src-tauri", "Cargo.lock");
-  const uosDir = join(desktopDir, "..", "desktop-uos");
-
   const packageJson = readJson(packagePath);
   packageJson.version = version;
   writeJson(packagePath, packageJson);
 
+  const packageLockPath = join(desktopDir, "package-lock.json");
   const packageLock = readJson(packageLockPath);
   packageLock.version = version;
   if (packageLock.packages?.[""]) {
@@ -111,32 +93,17 @@ export function setDesktopVersion(desktopDir, version) {
   }
   writeJson(packageLockPath, packageLock);
 
-  const tauriConfig = readJson(tauriPath);
-  tauriConfig.version = version;
-  writeJson(tauriPath, tauriConfig);
-
-  const cargoToml = readFileSync(cargoPath, "utf8").replace(
-    /(^\[package\][\s\S]*?^version\s*=\s*")[^"]+(".*$)/m,
-    `$1${version}$2`,
-  );
-  writeFileSync(cargoPath, cargoToml, "utf8");
-
-  const cargoLock = readFileSync(cargoLockPath, "utf8").replace(
-    /(\[\[package\]\]\r?\nname = "hugagent-desktop"\r?\nversion = ")[^"]+("\r?\n)/,
-    `$1${version}$2`,
-  );
-  writeFileSync(cargoLockPath, cargoLock, "utf8");
-
-  if (existsSync(join(uosDir, "package.json"))) {
-    const uosPackagePath = join(uosDir, "package.json");
-    const uosLockPath = join(uosDir, "package-lock.json");
-    const uosPackage = readJson(uosPackagePath);
-    uosPackage.version = version;
-    writeJson(uosPackagePath, uosPackage);
-    const uosLock = readJson(uosLockPath);
-    uosLock.version = version;
-    if (uosLock.packages?.[""]) uosLock.packages[""].version = version;
-    writeJson(uosLockPath, uosLock);
+  const cargoPath = join(desktopDir, "native", "Cargo.toml");
+  if (existsSync(cargoPath)) {
+    const cargoToml = readFileSync(cargoPath, "utf8").replace(
+      /(^\[package\][\s\S]*?^version\s*=\s*")[^"]+(".*$)/m,
+      `$1${version}$2`,
+    );
+    writeFileSync(cargoPath, cargoToml, "utf8");
+  }
+  const cargoLockPath = join(desktopDir, "native", "Cargo.lock");
+  if (existsSync(cargoLockPath)) {
+    writeFileSync(cargoLockPath, readFileSync(cargoLockPath, "utf8").replace(CARGO_LOCK_PACKAGE, `$1${version}$3`), "utf8");
   }
 
   return readDesktopVersion(desktopDir);

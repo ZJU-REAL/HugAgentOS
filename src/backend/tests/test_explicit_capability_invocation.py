@@ -231,6 +231,47 @@ def test_explicit_skill_injection_guides_skill_loading(monkeypatch):
     assert "回答前必须" not in hint["content"]
 
 
+def test_explicit_skill_missing_from_catalog_is_found_in_run_loader(monkeypatch):
+    catalog = SimpleNamespace(load_all_metadata=lambda: {}, get_skill_dir=lambda _sid: None)
+    run_loader = SimpleNamespace(
+        load_all_metadata=lambda: {"feishu-sync": SimpleNamespace(name="飞书表格一键同步")},
+        get_skill_dir=lambda _sid: "/tmp/feishu-sync",
+    )
+    monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: catalog)
+    context = {"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"}
+
+    hint = _build_skill_injection(context, loaders=[catalog, run_loader])
+
+    assert "/feishu-sync/SKILL.md" in hint["content"]
+    assert "飞书表格一键同步" in hint["content"]
+    assert "当前不可用" not in hint["content"]
+
+
+def test_catalog_skill_does_not_list_the_run_loader(monkeypatch):
+    catalog = SimpleNamespace(
+        load_all_metadata=lambda: {"feishu-sync": SimpleNamespace(name="x")},
+        get_skill_dir=lambda _sid: "/tmp/feishu-sync",
+    )
+
+    def unexpected():
+        raise AssertionError("run loader listed although the catalog resolved every skill")
+
+    run_loader = SimpleNamespace(load_all_metadata=unexpected, get_skill_dir=lambda _sid: None)
+    hint = _build_skill_injection({"skill_id": "feishu-sync"}, loaders=[catalog, run_loader])
+    assert "/feishu-sync/SKILL.md" in hint["content"]
+
+
+def test_unavailable_explicit_skill_is_named_to_the_model(monkeypatch):
+    catalog = SimpleNamespace(load_all_metadata=lambda: {}, get_skill_dir=lambda _sid: None)
+    monkeypatch.setattr(loader_factory_module, "get_skill_loader", lambda: catalog)
+
+    hint = _build_skill_injection({"skill_id": "feishu-sync", "skill_name": "飞书表格一键同步"})
+
+    assert "飞书表格一键同步" in hint["content"]
+    assert "当前不可用" in hint["content"]
+    assert "view_text_file" not in hint["content"]
+
+
 @pytest.mark.parametrize("field_name", ["skill_ids", "mcp_ids"])
 def test_legacy_client_expanded_plugin_components_are_rejected(field_name):
     with pytest.raises(ValueError, match="client-expanded capability fields are not supported"):

@@ -187,7 +187,7 @@ CE routes live under `api/routes/v1/`; physically split commercial routes live u
 | Content and files | `content.py`, `file_upload.py`, `file_parse.py`, `artifacts.py`, `myspace_folders.py`, `kb.py` (+ `kb_models.py`, Pydantic models only), `projects.py` |
 | Capabilities and config | `catalog.py`, `models.py`, `config.py`, `marketplace.py`, `me_capabilities.py` (self-service capability center), `agents.py`, `plans.py`, `automations.py`, `meta.py` (edition / feature probe, unauthenticated) |
 | Users and auth | `users.py`, `me.py`, `api_keys.py`, `mock_sso.py` (dev) |
-| Console content management (Enterprise Edition, EE; backend of `/config`) | `admin_skills.py`, `admin_prompts.py`, `admin_kb.py`, `admin_agents.py`, `admin_mcp_servers.py`, `admin_marketplace.py`, `admin_skill_drafts.py`, `admin_sandbox.py`, `admin_logs.py`, `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py` |
+| Console content management (Enterprise Edition, EE; backend of `/config`) | `admin_skills.py`, `admin_kb.py`, `admin_agents.py`, `admin_mcp_servers.py`, `admin_marketplace.py`, `admin_skill_drafts.py`, `admin_sandbox.py`, `admin_logs.py`, `admin_usage_logs.py`, `admin_billing.py`, `admin_chat_history.py` |
 | Console system configuration (Enterprise Edition, EE; backend of `/config`) | `config_users.py`, `config_teams.py`, `config_invites.py`, `config_security.py`, `config_verify.py`, `config_license.py`, `service_configs.py` |
 | Other Enterprise Edition (EE) | `auth.py` (SSO ticket exchange), `audit.py`, `team_files.py`, `data_sources.py`, `db_metadata.py`, `gateway_admin.py`, `gateway_anthropic.py` |
 
@@ -199,7 +199,7 @@ CE routes live under `api/routes/v1/`; physically split commercial routes live u
 
 ## prompts/ — prompt assembly
 
-`prompt_runtime.py` is the assembly entry point: active DB version (`prompt_versions` in `content_blocks`) → file fallback in `prompt_text/default/system/*.md` → minimal hardcoded fallback. `prompt_config.py` / `provider.py` provide pluggable configuration and loading; `project_section.py` and `kb_lite_section.py` render the project-mode and lightweight KB-catalog sections; `prompt_text/` also carries `code_exec` / `distillation` / `plan_mode` scenario prompts.
+`prompt_runtime.py` is the assembly entry point: active DB version (`prompt_pool_active` / `prompt_pool_versions` tables) → file fallback in `prompt_text/default/system/*.md` → minimal hardcoded fallback. `prompt_config.py` / `provider.py` provide pluggable configuration and loading; `project_section.py` and `kb_lite_section.py` render the project-mode and lightweight KB-catalog sections; `prompt_text/` also carries `code_exec` / `distillation` / `plan_mode` scenario prompts.
 
 ## Layering Principles
 
