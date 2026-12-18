@@ -24,7 +24,7 @@ export async function prepareChatAttachments(
   for (const file of files) {
     let result = await uploads.get(file)?.catch(() => undefined);
     if (!result?.file_id || result.origin !== target) {
-      const pending = uploadFile(file, chatId, undefined, { apiUrl, target });
+      const pending = uploadFile(file, chatId, undefined, { apiUrl, target, projectId });
       uploads.set(file, pending);
       result = await pending;
     }
@@ -43,7 +43,7 @@ export async function prepareChatAttachments(
     });
     if (!response.ok) throw new Error(t('无法读取引用文件：{name}', { name: file.name }));
     const blob = await readReferencedFile(response, file.name);
-    const uploaded = await uploadFile(new File([blob], file.name, { type: file.mime_type }), chatId, undefined, { apiUrl, target });
+    const uploaded = await uploadFile(new File([blob], file.name, { type: file.mime_type }), chatId, undefined, { apiUrl, target, projectId });
     if (!uploaded.file_id) throw new Error(t('文件上传失败，请移除后重试：{names}', { names: file.name }));
     attachments.push({ ...uploaded, name: file.name, mime_type: file.mime_type });
   }

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Button, type MenuProps } from 'antd';
 import { Plus } from 'lucide-react';
 import { t } from '../../i18n';
@@ -14,11 +14,9 @@ interface KbLibrariesProps {
   onCreate?: () => void;
   onSelect: (id: string) => void;
   menu: (item: KBItem) => MenuProps['items'];
-  /** 一个库都没有时直接在这里新建 */
-  editor: ReactNode;
 }
 
-export function KbLibraries({ items, loading, isPrivate, selected, onCreate, onSelect, menu, editor }: KbLibrariesProps) {
+export function KbLibraries({ items, loading, isPrivate, selected, onCreate, onSelect, menu }: KbLibrariesProps) {
   const [query, setQuery] = useState('');
   const shown = items.filter(item => `${item.name} ${item.desc}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.name.localeCompare(b.name, 'zh-CN'));
@@ -30,7 +28,8 @@ export function KbLibraries({ items, loading, isPrivate, selected, onCreate, onS
     {onCreate && items.length > 0 && <IconButton label={t('新建知识库')} icon={<Plus />} onClick={onCreate} />}
   </>}>
     {loading && !items.length ? <ListSkeleton boxed />
-      : !items.length ? editor || <Blank inline title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')} />
+      : !items.length ? <Blank inline title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')}
+        action={onCreate && <Button size="small" icon={<Plus />} onClick={onCreate}>{t('新建知识库')}</Button>} />
       : !shown.length ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} /> : null}
     {shown.length > off.length && <List boxed>{shown.filter(item => item.enabled).map(row)}</List>}
     {off.length > 0 && <Section title={t('已停用')}><List boxed>{off.map(row)}</List></Section>}

@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Button, Dropdown, Input, Popover, message } from 'antd';
-import { ChevronDown, Search, User } from 'lucide-react';
+import { Button, Form, Input, Modal, Segmented, message } from 'antd';
 import { createKBSpace, polishKBDescription, updateKBSpace } from '../../api';
-import { t } from '../../i18n';
+import { t, tCtx } from '../../i18n';
 import type { KBIndexMode, KBItem, WikiGranularity } from '../../types';
 import IndexModePicker from './IndexModePicker';
 
@@ -12,14 +11,13 @@ interface KbEditorProps {
   /** 新建时可选的范围 */
   visibilities?: Array<'private' | 'public'>;
   onSaved: (id?: string) => void;
-  onCancel?: () => void;
+  onCancel: () => void;
 }
 
 const VISIBILITY = { private: t('仅自己可见'), public: t('所有人可见') };
 const failure = (error: unknown) => void message.error(error instanceof Error ? error.message : String(error));
 
-/** 新建知识库，或改它的名称、简介和用途。 */
-export function KbEditor({ item, visibilities = ['private'], onSaved, onCancel }: KbEditorProps) {
+function KbEditorForm({ item, visibilities = ['private'], onSaved, onCancel }: KbEditorProps) {
   const [name, setName] = useState(item?.name ?? '');
   const [desc, setDesc] = useState(item?.desc ?? '');
   const [visibility, setVisibility] = useState(visibilities[0]);
@@ -47,29 +45,34 @@ export function KbEditor({ item, visibilities = ['private'], onSaved, onCancel }
     const text = await polishKBDescription(name.trim(), desc.trim() || undefined);
     if (text) setDesc(text); else void message.warning(t('简介生成失败，请稍后重试'));
   });
-  const use = modes.includes('wiki') ? (modes.includes('rag') ? t('检索和 Wiki') : t('仅 Wiki')) : t('检索');
 
-  return <form className="jx-kbEditor" aria-label={item ? t('改名和简介') : t('新建知识库')} onSubmit={event => { event.preventDefault(); if (name.trim()) void save(); }}>
-    <div className="jx-kbEditorContext">
-      {!item && (visibilities.length > 1 ? <Dropdown trigger={['click']} menu={{ selectable: true, selectedKeys: [visibility], items: visibilities.map(key => ({ key, label: VISIBILITY[key] })),
-        onClick: ({ key }) => setVisibility(key as typeof visibility) }}>
-        <Button type="text" size="small" icon={<User />}>{VISIBILITY[visibility]}<ChevronDown /></Button>
-      </Dropdown> : <span><User />{VISIBILITY[visibility]}</span>)}
-      <Popover trigger="click" placement="bottomLeft" arrow={false} content={<IndexModePicker value={modes} onChange={setModes} granularity={granularity} onGranularityChange={setGranularity}
-        extractionInstructions={extraction} onExtractionInstructionsChange={setExtraction} contentInstructions={content} onContentInstructionsChange={setContent} />}>
-        <Button type="text" size="small" icon={<Search />}>{use}<ChevronDown /></Button>
-      </Popover>
+  return <Form layout="vertical" className="jx-kbEditor" onFinish={() => { if (name.trim() && !busy) void save(); }}>
+    <Form.Item label={t('名称')} required>
+      <Input autoFocus value={name} maxLength={255} placeholder={t('知识库名称')} aria-label={t('知识库名称')} onChange={event => setName(event.target.value)} />
+    </Form.Item>
+    <Form.Item label={<span className="jx-kbEditorLabel">{t('简介')}
+      <Button type="link" size="small" disabled={!name.trim()} loading={busy === 'polish'} onClick={() => void polish()}>{t('AI 润色')}</Button>
+    </span>}>
+      <Input.TextArea value={desc} maxLength={500} showCount autoSize={{ minRows: 3, maxRows: 8 }} placeholder={t('简介（选填）')} aria-label={t('知识库简介')}
+        onChange={event => setDesc(event.target.value)} />
+    </Form.Item>
+    {!item && visibilities.length > 1 && <Form.Item label={t('可见范围')}>
+      <Segmented value={visibility} onChange={setVisibility} options={visibilities.map(key => ({ value: key, label: VISIBILITY[key] }))} />
+    </Form.Item>}
+    <Form.Item label={tCtx('kb', '用途')}>
+      <IndexModePicker value={modes} onChange={setModes} granularity={granularity} onGranularityChange={setGranularity}
+        extractionInstructions={extraction} onExtractionInstructionsChange={setExtraction} contentInstructions={content} onContentInstructionsChange={setContent} />
+    </Form.Item>
+    <div className="jx-kbEditor-actions">
+      <Button type="text" onClick={onCancel} disabled={busy === 'save'}>{t('取消')}</Button>
+      <Button type="primary" htmlType="submit" disabled={!name.trim()} loading={busy === 'save'}>{item ? t('保存') : t('新建')}</Button>
     </div>
-    <div className="jx-kbEditorBody">
-      <Input variant="borderless" autoFocus value={name} maxLength={255} placeholder={t('知识库名称')} aria-label={t('知识库名称')} onChange={event => setName(event.target.value)} />
-      <Input.TextArea variant="borderless" value={desc} maxLength={500} autoSize={{ minRows: 1, maxRows: 6 }} placeholder={t('简介（选填）')} aria-label={t('知识库简介')} onChange={event => setDesc(event.target.value)} />
-      <footer>
-        <Button type="text" size="small" disabled={!name.trim()} loading={busy === 'polish'} onClick={() => void polish()}>{t('AI 润色')}</Button>
-        {desc && <span>{desc.length} / 500</span>}
-        <i />
-        {onCancel && <Button type="text" onClick={onCancel}>{t('取消')}</Button>}
-        <Button type="primary" htmlType="submit" disabled={!name.trim()} loading={busy === 'save'}>{item ? t('保存') : t('新建')}</Button>
-      </footer>
-    </div>
-  </form>;
+  </Form>;
+}
+
+/** 新建知识库，或改它的名称、简介和用途：弹出一张卡片填写。 */
+export function KbEditor(props: KbEditorProps) {
+  return <Modal open centered destroyOnHidden width={520} footer={null} title={props.item ? t('编辑知识库') : t('新建知识库')} onCancel={props.onCancel}>
+    <KbEditorForm {...props} />
+  </Modal>;
 }
