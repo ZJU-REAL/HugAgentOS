@@ -82,8 +82,8 @@ def get_default_skill_sources() -> List[SkillSourceConfig]:
 
     # 3. User skills (flat ``<id>/SKILL.md`` folders). On a desktop with a
     #    capability store this directory *is* ``<root>/skills`` and is owned by
-    #    the store (profile sub-trees); hand-dropped folders are imported into
-    #    the ``local`` profile by the startup migration instead of being scanned.
+    #    the store (profile sub-trees); hand-dropped folders are listed as
+    #    pending and installed only when the user asks.
     user_skills_dir = os.getenv(
         "HUGAGENT_USER_SKILLS_DIR",
         "~/.hugagent/skills",
@@ -415,60 +415,6 @@ def purge_skill_sandbox_files(skill_id: str) -> bool:
 
 def _builtin_skills_dir() -> Path:
     return SKILLS_DIR / "default"
-
-
-def prune_orphan_sandbox_skill_dirs(live_skill_owners: dict) -> int:
-    from core.capabilities.skills.publication import publication_lock
-
-    with publication_lock():
-        return _prune_orphan_sandbox_skill_dirs(live_skill_owners)
-
-
-def _prune_orphan_sandbox_skill_dirs(live_skill_owners: dict) -> int:
-    """Drop materialized dirs that no longer match a live skill, returning the number removed.
-
-    Sweeps three kinds of leftovers: skills deleted before the purge-on-delete
-    path existed, and — after the introduction of per-user dirs — private skills
-    still sitting in the shared dir plus dirs under the wrong owner. A skill
-    whose files are dropped while still live re-materializes on demand, so the
-    sweep is safe; built-in bundles are re-synced at every startup.
-    """
-    import shutil
-
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if has_run_capabilities():
-        from core.harness.registry.local_publication import local_publication
-
-        return local_publication().prune_local(live_skill_owners)
-
-    builtin = {d.name for d in _builtin_skills_dir().iterdir() if d.is_dir()}
-    removed = 0
-
-    shared = get_sandbox_skills_dir()
-    for entry in shared.iterdir():
-        if not entry.is_dir() or entry.is_symlink() or entry.name in builtin:
-            continue
-        # Only skills with no owner belong in the shared dir.
-        if entry.name in live_skill_owners and not live_skill_owners[entry.name]:
-            continue
-        shutil.rmtree(entry)
-        removed += 1
-
-    for user_dir in get_user_skills_root().iterdir():
-        if user_dir.name in _RESERVED_VIEW_NAMES or not user_dir.is_dir() or user_dir.is_symlink():
-            continue
-        for entry in user_dir.iterdir():
-            if entry.is_symlink() or not entry.is_dir():
-                continue
-            if live_skill_owners.get(entry.name) == user_dir.name:
-                continue
-            shutil.rmtree(entry)
-            removed += 1
-
-    if removed:
-        logger.info("[skills-purge] pruned %d stale skill dirs", removed)
-    return removed
 
 
 def model_facing_skill_dir(skill_id: str, real_dir: str) -> str:

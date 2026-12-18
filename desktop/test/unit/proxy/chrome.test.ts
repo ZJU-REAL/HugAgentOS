@@ -84,19 +84,6 @@ test('mac titlebar steps aside for the app\'s title row', () => {
   assert.ok(macTitlebarBlock(assets, false).includes('padding-top:40px!important'));
 });
 
-test('both platforms drag from the title row but not its controls', () => {
-  for (const block of [titlebarBlock(assets, true, false), macTitlebarBlock(assets, true)]) {
-    assert.ok(block.includes(assets.dragJs));
-  }
-  for (const surface of ['.jx-desktopTitlebar', '.jx-chatTopbar', '.jx-frameTop', '#hugagent-titlebar', '#hugagent-mac-titlebar']) {
-    assert.ok(assets.dragJs.includes(surface), `${surface} should drag the window`);
-  }
-  for (const control of ['button', 'input', '[role=menuitem]', '.tb-drop']) assert.ok(assets.dragJs.includes(control));
-  assert.ok(assets.dragJs.includes('action=drag'));
-  assert.ok(assets.dragJs.includes('action=toggle-maximize'));
-  assert.ok(assets.dragJs.includes('quickask'));
-});
-
 test('injected shell styles carry no hardcoded colors', () => {
   for (const css of [OVERLAY_OFFSET, MAC_OFFSET_SPA, MAC_OFFSET_PAGE, TB_OFFSET_SPA, TB_OFFSET_PAGE, assets.workspaceCss]) {
     assert.ok(!css.includes('#'), css);

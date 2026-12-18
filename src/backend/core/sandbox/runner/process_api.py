@@ -6,18 +6,20 @@ import os
 import signal
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from core.sandbox.processes.sessions import ProcessSessionError, ProcessSessions
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from .process_runtime import terminate_process_group
+
 
 def install(server):
     sessions = ProcessSessions()
 
     class StartRequest(server.ProcessRequest):
-        timeout: int | None = None
         yield_time_ms: int = 60000
         yield_on_output: bool = False
         capability_run_id: str | None = None
@@ -45,7 +47,7 @@ def install(server):
         )
         cwd = root
         if req.cwd is not None:
-            if os.getenv("DEPLOY_PROFILE", "").strip().lower() != "local":
+            if not server._is_local():
                 raise HTTPException(400, "Explicit cwd is supported only by the local runner")
             from .desktop_workspace import execution_directory
 
@@ -61,10 +63,7 @@ def install(server):
         for files in (req.resource_files, req.input_files, req.input_files_b64):
             for name in files or {}:
                 server._validate_filename(name)
-        seeded = set()
-        server._seed_text_files(root, req.resource_files, seeded)
-        server._seed_text_files(root, req.input_files, seeded)
-        server._seed_b64_files(root, req.input_files_b64, seeded)
+        server._seed_files(req)
         params = dict(req.params)
         raw_args = params.pop("_args", [])
         args = (
@@ -79,17 +78,26 @@ def install(server):
         async def spawn():
             directory = Path(tempfile.mkdtemp(prefix=".__process_", dir=root))
             suffix = {"bash": ".sh", "python": ".py", "javascript": ".js"}[req.language]
-            fd, name = tempfile.mkstemp(prefix=".__process_script_", suffix=suffix, dir=root)
+            fd, name = tempfile.mkstemp(
+                prefix=".__process_script_",
+                suffix=suffix,
+                dir=server._workspace_rules().script_directory(
+                    root, server.WORKSPACE_ROOT, req.language
+                ),
+            )
             script = Path(name)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                 stream.write(command)
-            handle = LocalHandle(server, directory)
+            handle = LocalHandle(directory)
             handle.script = script
             if req.params or req.language != "bash":
                 handle.stdin.close()
                 stdin_path = directory / "stdin.json"
                 stdin_path.write_text(json.dumps(params, ensure_ascii=False), encoding="utf-8")
                 handle.stdin = stdin_path.open("rb")
+                if os.name != "nt":
+                    # Parameters carry plugin worker tokens; the open file is enough.
+                    stdin_path.unlink()
             handle.metadata = (
                 {
                     "_capability": {
@@ -170,11 +178,11 @@ def install(server):
 
 
 class LocalHandle:
-    def __init__(self, server, directory):
-        self.server = server
+    def __init__(self, directory):
         self.script = None
         self.proc = None
-        self.native_deadline = None
+        self.started = time.monotonic()
+        self.behind = False
         self.stdin = open(os.devnull, "rb")
         self.stdout = (directory / "stdout.log").open("wb")
         self.stderr = (directory / "stderr.log").open("wb")
@@ -190,7 +198,8 @@ class LocalHandle:
             chunks.append(decoder.decode(reader.read(262144)))
         code = self.proc.returncode
         # Drain remaining output before declaring completion.
-        if code is not None and any(r.tell() < os.fstat(r.fileno()).st_size for r in self.readers):
+        self.behind = any(r.tell() < os.fstat(r.fileno()).st_size for r in self.readers)
+        if self.behind:
             code = None
         if code is not None:
             chunks = [
@@ -198,6 +207,12 @@ class LocalHandle:
                 for text, decoder in zip(chunks, self.decoders)
             ]
         return chunks[0], chunks[1], code
+
+    def next_poll_delay(self):
+        """Notice a short command's exit at once and stay idle beside a long one."""
+        if self.behind:
+            return 0
+        return min(0.1, max(0.005, (time.monotonic() - self.started) / 8))
 
     async def interrupt(self):
         if self.proc is None or self.proc.returncode is not None:
@@ -207,7 +222,7 @@ class LocalHandle:
             return
         if os.name == "nt":
             # Headless Windows children have no console for CTRL_C_EVENT.
-            await self.server._terminate_process_group(self.proc)
+            await terminate_process_group(self.proc)
         else:
             try:
                 os.killpg(self.proc.pid, signal.SIGINT)
@@ -225,7 +240,7 @@ class LocalHandle:
         return hasattr(self.proc, "group_stopped") and self.proc.group_stopped()
 
     async def close(self):
-        await self.server._terminate_process_group(self.proc)
+        await terminate_process_group(self.proc)
         close = getattr(self.proc, "close", None)
         if close:
             close()

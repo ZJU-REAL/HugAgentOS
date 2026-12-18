@@ -129,6 +129,9 @@ export async function extractRuntime(archive: string, destination: string): Prom
       cwd: destination,
       strict: true,
       preservePaths: false,
+      // Each block is gunzipped in one go on the main thread, which also runs the proxy: the 16 MiB
+      // default stalls it for up to 140 ms at a time (1 MiB: about 50 ms, and no slower).
+      maxReadSize: 1024 * 1024,
       filter(entryPath, entry) {
         if (violation) return false;
         try {

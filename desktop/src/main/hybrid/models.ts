@@ -5,23 +5,8 @@ import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 
-/** Characters percent-encoded in a URL path segment on http/https (unchanged from 1.0.x). */
-const SEGMENT_RESERVED = new Set([' ', '"', '#', '<', '>', '?', '`', '{', '}', '/', '%', '\\']);
-
-function encodeSegment(segment: string): string {
-  let out = '';
-  for (const byte of Buffer.from(segment, 'utf8')) {
-    const ch = String.fromCharCode(byte);
-    out += byte < 0x20 || byte >= 0x7f || SEGMENT_RESERVED.has(ch) ? `%${byte.toString(16).toUpperCase().padStart(2, '0')}` : ch;
-  }
-  return out;
-}
-
-const SINGLE_DOT = new Set(['.', '%2e']);
-const DOUBLE_DOT = new Set(['..', '.%2e', '%2e.', '%2e%2e']);
-
-/** `<cloud>/api/v1/desktop/capability/gateway/models/<provider_id>` with those segment rules. */
-export function modelGatewayUrl(cloudBase: string, providerId: string): string {
+/** `<cloud>/api/v1/desktop/capability/gateway/models/<provider_id>`. */
+function modelGatewayUrl(cloudBase: string, providerId: string): string {
   let url: URL;
   try {
     url = new URL(cloudBase);
@@ -29,20 +14,7 @@ export function modelGatewayUrl(cloudBase: string, providerId: string): string {
     throw new Error(sessionStrings.hybridCloudBaseInvalid(errorText(error)));
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(sessionStrings.hybridCloudBaseNotBase);
-  const segments = url.pathname.split('/').slice(1);
-  if (segments.length > 0 && segments[segments.length - 1] === '') segments.pop(); // pop_if_empty
-  for (const raw of ['api', 'v1', 'desktop', 'capability', 'gateway', 'models', providerId]) {
-    const encoded = encodeSegment(raw);
-    const lower = encoded.toLowerCase();
-    if (SINGLE_DOT.has(lower)) continue;
-    if (DOUBLE_DOT.has(lower)) {
-      segments.pop();
-      continue;
-    }
-    segments.push(encoded);
-  }
-  url.pathname = `/${segments.join('/')}`;
-  return trimTrailingSlashes(url.toString());
+  return `${trimTrailingSlashes(url.href)}/api/v1/desktop/capability/gateway/models/${encodeURIComponent(providerId)}`;
 }
 
 export interface ModelImportPayload {

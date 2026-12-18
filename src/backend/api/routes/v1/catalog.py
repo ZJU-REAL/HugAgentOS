@@ -38,6 +38,7 @@ def _kb_capabilities(space) -> Dict[str, bool]:
         return {"vector": True, "keyword": True, "wiki": False, "graph": False}
 
 
+from core.capabilities.catalog.overrides import market_installed
 from features.marketplace.api.catalog_ownership import (
     _load_owned_capability_items,
     _plugin_component_ids,
@@ -81,11 +82,14 @@ def _get_catalog_items_sync(
         user_overrides = {"skills": [], "agents": [], "mcps": []}
 
     # Merge base catalog with user overrides
-    def merge_items(base_items: List[Dict], override_items: List[Dict]) -> List[Dict]:
+    def merge_items(
+        base_items: List[Dict], override_items: List[Dict], *, market_unlock: bool = False
+    ) -> List[Dict]:
         """Merge base catalog items with user overrides.
 
         Admin lock rule: if an item is disabled in the base catalog
-        (catalog.json enabled=false), user overrides cannot re-enable it.
+        (catalog.json enabled=false), user overrides cannot re-enable it —
+        except, with ``market_unlock`` (connectors), a market install.
         """
         # Create a map of overrides by id
         override_map = {item["id"]: item for item in override_items}
@@ -95,8 +99,9 @@ def _get_catalog_items_sync(
             item_id = base_item.get("id")
             base_enabled = bool(base_item.get("enabled", True))
 
-            # Admin-disabled items are completely hidden from user frontend
-            if not base_enabled:
+            # Admin-disabled items are hidden from the user's library unless the
+            # user installed them from the market (organization connectors).
+            if not base_enabled and not (market_unlock and market_installed(override_map.get(item_id))):
                 continue
 
             # Start with base item
@@ -141,7 +146,7 @@ def _get_catalog_items_sync(
 
     # Merge each category
     mcp_items = merge_items(
-        base_catalog.get("mcp", []) + owned_mcp_items, user_overrides.get("mcps", [])
+        base_catalog.get("mcp", []) + owned_mcp_items, user_overrides.get("mcps", []), market_unlock=True
     )
 
     is_ce = settings.edition.edition == "ce"

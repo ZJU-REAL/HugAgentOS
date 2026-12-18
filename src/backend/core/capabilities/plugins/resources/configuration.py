@@ -1,6 +1,21 @@
 """Resolve declared non-secret runtime settings at the installation boundary."""
+import logging
 import os
 import re
+
+logger = logging.getLogger(__name__)
+
+# A manifest is written by whoever uploaded the plugin, and its worker receives the
+# values. The host therefore names what it offers: filtering secret-looking names
+# still handed over DATABASE_URL and other addresses that carry credentials.
+PLUGIN_READABLE_ENV = frozenset({
+    "BROWSER_ALLOWED_HOSTS",
+    "BROWSER_ALLOW_PRIVATE_NETWORK",
+    "BROWSER_CHROMIUM_SANDBOX",
+    "BROWSER_DNS_RESOLVER_URL",
+    "HUGAGENT_BROWSER_CDP_ENDPOINT",
+    "PLAYWRIGHT_CHROMIUM_EXECUTABLE",
+})
 
 def runtime_configuration(resource):
     config = {}
@@ -8,9 +23,12 @@ def runtime_configuration(resource):
         if not isinstance(spec, dict) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key):
             raise ValueError("invalid_runtime_configuration")
         env = spec.get("env", "")
-        if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,127}", env) or re.search(r"TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY", env):
-            raise ValueError("secret_environment_not_allowed")
-        value = os.getenv(env)
+        value = None
+        if env in PLUGIN_READABLE_ENV:
+            value = os.getenv(env)
+        else:
+            # The declared default applies, so a package newer than this host still starts.
+            logger.warning("plugin runtime setting %r is not offered by this host", env)
         kind = spec.get("type", "string")
         if value is None:
             value = spec.get("default")

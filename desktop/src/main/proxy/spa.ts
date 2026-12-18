@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { injectAfterBody } from './chrome.ts';
 
-/** Content types (unchanged from 1.0.x) for the file types a frontend dist and its viewers ship. */
+/** Content types for the file types a frontend dist and its viewers ship. */
 export const MIME: Readonly<Record<string, string>> = {
   '.aac': 'audio/aac',
   '.avif': 'image/avif',
@@ -63,8 +63,7 @@ export interface BootValues {
 }
 
 /**
- * `window.__HG_DESKTOP__` / `__HG_PLATFORM__`. Earlier releases wrote object keys sorted,
- * so the keys are written in that order to stay byte-identical with them.
+ * `window.__HG_DESKTOP__` / `__HG_PLATFORM__`: how the SPA learns it runs in the desktop shell.
  */
 export function bootScript(values: BootValues): string {
   const desktop = JSON.stringify({

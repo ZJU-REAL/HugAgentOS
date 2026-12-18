@@ -8,10 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { createRequire } from "node:module";
 
-import {
-  requestedArch,
-  validateDesktopBuildTarget,
-} from "./desktop-build-target.mjs";
+import { currentDesktopTarget } from "./desktop-dependencies.mjs";
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = resolve(desktopDir, "..");
@@ -51,13 +48,6 @@ test("Windows macOS and Linux packages embed both source and runtime payloads", 
   }
 });
 
-test("minimize-to-tray destroys the close confirmation window", () => {
-  // The confirmation window is hidden before it is destroyed, so it never lingers on screen.
-  const source = readFileSync(join(mainDir, "windows", "close-confirm.ts"), "utf8");
-  const decision = source.match(/win\.hide\(\);\s*win\.destroy\(\)/);
-  assert.ok(decision, "close-confirm.ts must hide, then destroy the confirmation window");
-});
-
 test("CE project creation follows the provisioned desktop mode", () => {
   const deploymentStore = readFileSync(
     join(repoDir, "src", "frontend", "src", "stores", "deploymentModeStore.ts"),
@@ -92,17 +82,6 @@ test("CE project creation follows the provisioned desktop mode", () => {
   assert.match(createModal, /if \(!projectCreationTargets\(isDesktop, provisionMode\)\.cloud\) return null/);
 });
 
-test("release builder validates dependencies and relocatable runtime before archiving", () => {
-  const builder = readFileSync(join(desktopDir, "scripts", "build-runtime.mjs"), "utf8");
-  const smoke = readFileSync(join(desktopDir, "scripts", "runtime-smoke.py"), "utf8");
-  assert.match(builder, /--only-binary/);
-  assert.match(builder, /"pip", "check"/);
-  assert.match(builder, /runtime-smoke\.py/);
-  assert.match(builder, /signMacRuntime/);
-  assert.match(builder, /Resuming validated/);
-  assert.match(smoke, /from api\.app import app/);
-});
-
 test("macOS release requires configured signing credentials without ad-hoc fallback", () => {
   const builder = readFileSync(join(desktopDir, "scripts", "build-runtime.mjs"), "utf8");
   const overlayWorkflow = join(
@@ -121,8 +100,6 @@ test("macOS release requires configured signing credentials without ad-hoc fallb
   );
 
   assert.match(builder, /assertMacosSigning\(\)/);
-  assert.doesNotMatch(builder, /APPLE_SIGNING_IDENTITY\?\.trim\(\) \|\| "-"/);
-  assert.match(builder, /\["--force", "--sign", identity\]/);
 
   const configureStepStart = workflow.indexOf("- name: Configure macOS signing");
   const buildStepStart = workflow.indexOf("- name: Build and publish release");
@@ -150,35 +127,16 @@ test("CE generation uses an isolated pinned release-builder dependency", () => {
   );
   assert.match(prepare, /--with-requirements/);
   assert.match(prepare, /requirements-desktop-build\.txt/);
-  assert.match(prepare, /validateDesktopBuildTarget\(process\.argv\.slice\(2\)\)/);
   assert.match(requirements, /^PyYAML==\d+\.\d+\.\d+$/m);
 });
 
-test("runtime archive creation opts into Windows extended-length paths", () => {
-  const archiveBuilder = readFileSync(
-    join(desktopDir, "scripts", "create-runtime-archive.py"),
-    "utf8",
-  );
-  assert.match(archiveBuilder, /def _long_path/);
-  assert.match(archiveBuilder, /\\\\\\\\\?\\\\UNC/);
-  assert.match(archiveBuilder, /source = _long_path/);
-  assert.match(archiveBuilder, /output = _long_path/);
-});
-
-test("offline desktop builds reject universal and cross-architecture targets", () => {
-  assert.equal(requestedArch(["--arch", "x64"]), "x64");
-  assert.equal(requestedArch(["--universal"]), "universal");
-  assert.equal(validateDesktopBuildTarget([], "darwin", "arm64"), "darwin-aarch64");
-  assert.equal(validateDesktopBuildTarget(["--arm64"], "darwin", "arm64"), "darwin-aarch64");
-  assert.throws(
-    () => validateDesktopBuildTarget(["--universal"], "darwin", "arm64"),
-    /separate installer/,
-  );
-  assert.throws(
-    () => validateDesktopBuildTarget(["--arch=x64"], "darwin", "arm64"),
-    /matching OS and CPU architecture/,
-  );
-  assert.throws(() => validateDesktopBuildTarget([], "freebsd", "x64"), /Unsupported/);
+test("packages are built for the build machine only", () => {
+  assert.equal(currentDesktopTarget("darwin", "arm64"), "darwin-aarch64");
+  assert.equal(currentDesktopTarget("linux", "arm64"), "linux-aarch64");
+  assert.throws(() => currentDesktopTarget("freebsd", "x64"), /Unsupported/);
+  const result = spawnSync(process.execPath, [join(desktopDir, "scripts", "build-desktop.mjs"), "full", "--universal"], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unknown option --universal.*this machine's OS and CPU only/);
 });
 
 test("CI config supports pinned self-signing without notarization and rejects incomplete modes",

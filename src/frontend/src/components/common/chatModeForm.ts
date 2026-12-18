@@ -107,3 +107,4 @@ export function useChatModeCapabilities(
   }, deps);
   return caps;
 }
+

@@ -72,10 +72,17 @@ export class RotatingLog extends Writable {
   }
 }
 
-/** Drain one child output stream into the log; ends when the pipe closes. */
-export function pumpOutput(source: Readable, log: RotatingLog): void {
-  source.on('error', () => {});
-  source.pipe(log, { end: false });
+/** Drain a child's output streams into the log, which ends after the last of them closed. */
+export function pumpOutput(sources: Readable[], log: RotatingLog): void {
+  let open = sources.length;
+  for (const source of sources) {
+    source.on('error', () => {});
+    source.pipe(log, { end: false });
+    source.once('close', () => {
+      open -= 1;
+      if (open === 0) log.end();
+    });
+  }
 }
 
 /** The last `maxLines` lines, reading only the file's tail and widening until enough. */

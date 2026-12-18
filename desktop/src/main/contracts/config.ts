@@ -22,7 +22,7 @@ export interface Brand {
   appIdentifier?: string;
 }
 
-/** server.json, JSON shape and snake_case keys unchanged from 1.0.x. */
+/** server.json, JSON shape and snake_case keys of every installed client. */
 export interface AppConfig {
   deployment_mode: DeploymentMode;
   provision_mode: ProvisionMode | null;
@@ -47,8 +47,10 @@ export interface ConfigStore {
   load(): ConfigView;
   saveServerBase(serverBase: string): void;
   provision(mode: ProvisionMode, localBase: string, cloudBase: string): void;
-  pendingInstallerMode(): ProvisionMode | null;
-  preselectProvisionMode(mode: ProvisionMode): void;
+  /** The silent installer's one-shot choice (/HUGAGENT_LOCAL, /HUGAGENT_REMOTE). */
+  pendingInstallerMode(): 'local_only' | 'cloud_only' | null;
+  /** Remember a cloud mode whose server address is still to be entered. */
+  preselectProvisionMode(mode: 'cloud_only' | 'dual'): void;
   clearPendingInstallerMode(): void;
   applyFixedDualMode(cfg: ConfigView): ConfigView;
 }
@@ -56,20 +58,18 @@ export interface ConfigStore {
 export interface Prefs {
   loadCloseAction(): 'minimize' | 'exit' | null;
   saveCloseAction(action: 'minimize' | 'exit' | null): void;
-  loadUiZoom(): number;
+  /** The saved zoom factor, unchecked (windows/zoom-steps.ts sanitizeZoom). */
+  loadUiZoom(): number | null;
   saveUiZoom(zoom: number): void;
 }
 
-/**
- * Absolute paths, unchanged from earlier releases on each OS.
- * `electronUserData` is the only new directory.
- */
+/** Absolute paths (see config/paths.ts). */
 export interface AppPaths {
   configDir: string; // <config root>/<identifier>
   localDataDir: string; // <local data root>/<identifier>
   cacheDir: string; // <cache root>/<identifier> (updates live in cacheDir/updates)
   localServerRoot: string; // localDataDir/local-server
-  localServerDataDir: string; // business data, see resolveLocalServerDataDir
+  localServerDataDir: string; // business data
   capsRoot: string; // HUGAGENT_CAPS_ROOT
   resourceDir: string; // packaged resources (server-ce.zip, runtime-core.tar.gz, web/, shared/)
   webDir: string; // built frontend dist

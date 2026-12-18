@@ -58,7 +58,7 @@ export async function installMcpMarketItem(
   slug: string,
   credentials: Record<string, string> = {},
   authMethod?: string,
-): Promise<{ server_id: string; action: string }> {
+): Promise<{ server_id: string; action: string; system_provided?: boolean }> {
   const wrapped = await apiRequest<unknown>('/v1/mcp-market/install', {
     method: 'POST',
     body: JSON.stringify({

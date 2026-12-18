@@ -4,15 +4,16 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import test from 'node:test';
 import type { ManagedChild } from '../../../src/main/contracts/index.ts';
 import { probeHealth } from '../../../src/main/local-server/health.ts';
 import { managerFromConfig } from '../../../src/main/local-server/index.ts';
 import { ManagerState, type ManagerConfig } from '../../../src/main/local-server/state.ts';
-import { monitorHealth, startServer, stopServer } from '../../../src/main/local-server/supervisor.ts';
+import { monitorHealth, shutdown, startServer, stopServer } from '../../../src/main/local-server/supervisor.ts';
 import { atomicWriteJson } from '../../../src/main/util/fs.ts';
 import { activePath } from '../../../src/main/payload/layout.ts';
-import { runtimeReleaseDir, sourceReleaseDir } from '../../../src/main/payload/index.ts';
+import { releasesRoot, runtimeReleaseDir, sourceReleaseDir } from '../../../src/main/payload/index.ts';
 import { killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
 import { tempDir } from '../payload/fixtures.ts';
 
@@ -34,13 +35,13 @@ function config(base: string, overrides: Partial<ManagerConfig> = {}): ManagerCo
   };
 }
 
-function fakeChild(pid: number): ManagedChild {
-  return { pid, kill: async () => {}, exited: new Promise(() => {}) };
+function fakeChild(pid: number, exited: Promise<number | null> = new Promise(() => {})): ManagedChild {
+  return { pid, kill: async () => {}, exited, stdout: Readable.from([]), stderr: Readable.from([]) };
 }
 
 test('missing or invalid payload requires reinstall', (t) => {
   const manager = managerFromConfig(config(tempDir(t, 'manifest')));
-  assert.equal(manager.isInstalled(), false);
+  assert.equal(manager.snapshot().installed, false);
   assert.equal(manager.needsInstall(), true);
   assert.equal(manager.snapshot().message, '尚未安装本机服务');
   assert.equal(manager.snapshot().supported, true);
@@ -73,7 +74,7 @@ test('the health monitor notices a process exit at once, not on the next probe t
   const state = new ManagerState(config(tempDir(t, 'monitor-exit'), { probe: async () => {} }));
   let exit!: (code: number | null) => void;
   const exited = new Promise<number | null>((resolve) => (exit = resolve));
-  const own = { child: { pid: 4242, kill: async () => {}, exited }, exitCode: undefined as number | null | undefined };
+  const own = { child: fakeChild(4242, exited), exitCode: undefined as number | null | undefined };
   void exited.then((code) => (own.exitCode = code));
   state.child = own;
   state.update('ready', 100, 'ready');
@@ -202,6 +203,7 @@ test('start spawns the backend with the expected environment, then stop reaps it
   assert.deepEqual(seen.argv.slice(-6), ['serve', '--host', '127.0.0.1', '--port', String(port), '--no-browser']);
   assert.equal(seen.env.HUGAGENT_HOME, cfg.dataRoot);
   assert.equal(seen.env.HUGAGENT_CAPS_ROOT, base);
+  assert.equal(seen.env.HUGAGENT_RELEASES_ROOT, releasesRoot(cfg.layout));
   assert.equal(seen.env.SANDBOX_RUNNER_URL, 'http://127.0.0.1:2');
   assert.equal(seen.env.HUGAGENT_LOCAL_MCP_PORT_OFFSET, '3');
   assert.equal(seen.env.HUGAGENT_DESKTOP_BRIDGE_SECRET, 'secret');
@@ -258,4 +260,71 @@ test('a listener this process did not spawn is reclaimed, else the port is repor
     alive = false;
   };
   await assert.rejects(startServer(state), /^Error: spawned$/);
+});
+
+test('a server whose app died is reclaimed even when it does not answer', { skip: !unix }, async (t) => {
+  const killed: number[] = [];
+  const cfg = config(tempDir(t, 'stale-silent'), {
+    findStaleServer: async () => [778],
+    killStaleServer: async (pid) => { killed.push(pid); },
+    spawnManaged: () => { throw new Error('spawned'); },
+  });
+  installFakeRelease(cfg, 'serve');
+  const state = new ManagerState(cfg);
+  await assert.rejects(startServer(state), /^Error: spawned$/);
+  assert.deepEqual(killed, [], 'a clean start scans nothing');
+  writeFileSync(state.pidPath(), '778');
+  await assert.rejects(startServer(state), /^Error: spawned$/);
+  assert.deepEqual(killed, [778]);
+});
+
+test('quitting while the server is about to be spawned spawns nothing', { skip: !unix }, async (t) => {
+  let spawned = 0;
+  const cfg = config(tempDir(t, 'quit-race'), { spawnManaged: () => { spawned += 1; throw new Error('spawned'); } });
+  installFakeRelease(cfg, 'serve');
+  const state = new ManagerState(cfg);
+  // shutdown() lands on every await of startServer in turn.
+  for (let turns = 0; turns < 40; turns += 1) {
+    state.shuttingDown = false;
+    let quitting = false;
+    let afterQuit = 0;
+    cfg.spawnManaged = () => { if (quitting) afterQuit += 1; throw new Error('spawned'); };
+    const starting = startServer(state).catch(() => {});
+    for (let i = 0; i < turns; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    quitting = true;
+    await shutdown(state);
+    await starting;
+    assert.equal(afterQuit, 0, `spawned after quitting at turn ${turns}`);
+  }
+  assert.equal(spawned, 0);
+});
+
+test('another server answering on the port does not hide that ours exited', { skip: !unix }, async (t) => {
+  let probes = 0;
+  const cfg = config(tempDir(t, 'foreign'), {
+    // Free at first; by the time our child has failed to bind, something else answers.
+    probe: () => (++probes === 1 ? Promise.reject(new Error('down')) : new Promise((resolve) => setTimeout(resolve, 1_500))),
+  });
+  installFakeRelease(cfg, 'exit');
+  const state = new ManagerState(cfg);
+  await assert.rejects(startServer(state), /本机服务提前退出/);
+  assert.equal(state.status.ready, false);
+});
+
+test('a long install does not turn the health monitor into a busy loop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const state = new ManagerState(config(tempDir(t, 'monitor-install'), { probe: async () => {} }));
+  state.child = { child: fakeChild(4243), exitCode: undefined };
+  state.update('ready', 100, 'ready');
+  monitorHealth(state);
+  t.after(() => (state.shuttingDown = true));
+  const turn = async (ms: number) => { t.mock.timers.tick(ms); for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+  await turn(5_000); // first probe
+  state.installRunning = true;
+  let waits = 0;
+  const alive = state.childAlive.bind(state);
+  state.childAlive = () => { waits += 1; return alive(); };
+  await turn(30_000);
+  for (let i = 0; i < 50; i += 1) await turn(1);
+  assert.ok(waits <= 2, `${waits} rounds within 50 ms`);
 });

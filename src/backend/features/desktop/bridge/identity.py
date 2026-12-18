@@ -11,6 +11,18 @@ import logging
 logger = logging.getLogger(__name__)
 from features.desktop.bridge import client_state as bridge_client_state
 
+def require_account_profile(state: Dict[str, Any]) -> str:
+    """The profile that owns this account's installations; refuses a token without a subject."""
+    from core.capabilities.manifest_protocol import token_subject
+    from core.capabilities.reference import profile_id
+    from core.harness.capability_errors import CloudUnavailable
+
+    subject = token_subject(str(state.get("token") or ""))
+    if not subject:
+        raise CloudUnavailable("capability token carries no subject; cannot map an account profile")
+    return profile_id(str(state["cloud_base"]), subject)
+
+
 def state_fingerprint(state: Optional[Dict[str, Any]]) -> str:
     """Bind a manifest snapshot to exactly one cloud/token identity."""
     if not state:
@@ -148,7 +160,6 @@ def clear_state() -> None:
 
 
 def rebuild_identity_views() -> None:
-    from features.desktop.capabilities import skills
     from features.desktop.capabilities.paths import capabilities_enabled
 
     if not capabilities_enabled():

@@ -1,10 +1,9 @@
-"""capability manifests responsibilities."""
+"""Cloud side: the signed-in account's capability manifests and package bundles."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute
 router = APIRouter(prefix="/v1/desktop/capability", tags=["Desktop Capability"], route_class=ObservedGatewayRoute)
-from core.infra.responses import success_response
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, Request, Response
 from starlette.concurrency import run_in_threadpool
 from features.desktop.api import capability_dependencies
 from typing import Optional
@@ -47,12 +46,7 @@ async def get_manifest(
         capability_dependencies.public_content, user_id,
         lambda: build_user_capability_manifest(user_id, use_cache=use_cache),
     )
-    etag = f'"{manifest["revision"]}"'
-    headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers=headers)
-    response.headers.update(headers)
-    return success_response(data=manifest)
+    return capability_dependencies.manifest_response(request, response, manifest)
 
 
 @router.get("/models", summary="桌面本机执行面的无密钥模型清单")
@@ -66,12 +60,7 @@ async def get_model_manifest(
     manifest = await run_in_threadpool(
         capability_dependencies.public_content, user_id, lambda: build_user_model_manifest(user_id)
     )
-    etag = f'"{manifest["revision"]}"'
-    headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers=headers)
-    response.headers.update(headers)
-    return success_response(data=manifest)
+    return capability_dependencies.manifest_response(request, response, manifest)
 
 
 @router.get("/skills/manifest", summary="当前用户的云端技能清单")
@@ -89,12 +78,7 @@ async def get_skill_manifest(
         capability_dependencies.public_content, user_id,
         lambda: build_user_skill_manifest(user_id, use_cache=use_cache),
     )
-    etag = f'"{manifest["revision"]}"'
-    headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers=headers)
-    response.headers.update(headers)
-    return success_response(data=manifest)
+    return capability_dependencies.manifest_response(request, response, manifest)
 
 
 @router.get("/skills/{skill_id}/bundle", summary="下载一个当前授权技能的完整 zip 包")
@@ -105,17 +89,10 @@ async def get_skill_bundle(
 ):
     from features.desktop.capability.service import resolve_skill_bundle
 
-    resolved = capability_dependencies.public_content(
-        user_id, lambda: resolve_skill_bundle(user_id, skill_id), bundle=True
+    return capability_dependencies.bundle_response(
+        request,
+        capability_dependencies.public_content(user_id, lambda: resolve_skill_bundle(user_id, skill_id), bundle=True),
     )
-    if resolved is None:
-        raise HTTPException(status_code=404, detail="skill not available")
-    data, content_hash = resolved
-    etag = f'"{content_hash}"'
-    headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers=headers)
-    return Response(content=data, media_type="application/zip", headers=headers)
 
 
 @router.get("/agents/manifest", summary="当前用户可见的智能体定义清单")
@@ -131,7 +108,7 @@ async def get_agent_manifest(
         capability_dependencies.public_content, user_id,
         lambda: build_user_agent_manifest(user_id, use_cache=use_cache),
     )
-    return capability_dependencies.entity_manifest_response(request, response, manifest)
+    return capability_dependencies.manifest_response(request, response, manifest)
 
 
 @router.get(
@@ -161,7 +138,7 @@ async def get_plugin_manifest(
         capability_dependencies.public_content, user_id,
         lambda: build_user_plugin_manifest(user_id, use_cache=use_cache),
     )
-    return capability_dependencies.entity_manifest_response(request, response, manifest)
+    return capability_dependencies.manifest_response(request, response, manifest)
 
 
 @router.get("/plugins/{install_id}/bundle", summary="下载一个插件定义包（plugin.json）")

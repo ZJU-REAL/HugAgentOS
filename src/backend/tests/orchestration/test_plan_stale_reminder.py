@@ -7,7 +7,9 @@
 
 锁住的不变量：
 - 建过清单且还有未结算步骤时，停滞满 10 轮才回灌一次；
-- **只催更、不催建**：没调用过 ``update_plan`` 就一个字都不发；
+- 停滞提醒**只催更、不催建**：没调用过 ``update_plan`` 就一个字都不发（催建是另一个
+  一次性钩子 ``PlanStartHook`` 的活，两者互斥）；
+- 清单按所有 ``update_plan`` 调用依次重放（含 advance / done / start 增量写法）；
 - 模型自己更新了清单，计时立刻清零；
 - 清单全部结算完就不再打扰；
 - 提醒文案必须是软表述，明确允许模型忽略。
@@ -17,7 +19,7 @@ import json
 
 import pytest
 
-from core.llm.context.workspace_hooks import PlanStaleHook, plan_stale_hook
+from core.llm.context.workspace_hooks import PlanStaleHook, PlanStartHook, plan_hooks, plan_stale_hook
 from core.harness.hooks import Invocation, HookStage
 from core.llm.runtime.context_hook_adapter import append_hook_context
 from tests.orchestration.hook_support import make_adapter
@@ -190,8 +192,174 @@ def test_reminder_wording_stays_soft():
     assert "不适用就忽略" in text
     assert "仅在确实相关时才使用" in text
     assert "立刻调用" not in text
+    assert "不要为了回应它而打断手上的工作" in text
+    assert "不要向用户提起" in text
+    assert "advance" in text and "done" in text
 
 
 def test_interval_is_not_aggressive():
     """间隔一旦调回个位数，就会重演"拿改计划替代干活"的活锁。"""
     assert _PLAN_REMINDER_INTERVAL >= 10
+
+
+# ── 增量写法的重放 ────────────────────────────────────────────────────────────
+
+
+def test_incremental_calls_are_replayed_into_the_checklist():
+    """advance / done 推进过的清单才是当前状态：停滞提醒念的是重放后的进度。"""
+    mw = PlanStaleHook()
+    agent = _FakeAgent()
+    _plan_call(agent, "call_1", _plan("in_progress", "pending", "pending", "pending"))
+    _plan_call(agent, "call_2", {"advance": True})
+    _plan_call(agent, "call_3", {"done": [2], "start": 4}, as_json=True)
+    _plan_call(agent, "call_4", {"start": 99})  # 越界：工具和计划栏都跳过它
+    _spin(mw, agent, 1 + _PLAN_REMINDER_INTERVAL)
+    rem = _reminders(agent)
+    assert len(rem) == 1
+    assert "2/4" in rem[0]
+    assert "4. [in_progress] 第 4 步" in rem[0]
+    assert "3. [pending] 第 3 步" in rem[0]
+
+
+def test_incremental_update_resets_the_clock():
+    mw = PlanStaleHook()
+    agent = _FakeAgent()
+    _plan_call(agent, "call_1", _plan("in_progress", "pending", "pending"))
+    _spin(mw, agent, _PLAN_REMINDER_INTERVAL)
+    _plan_call(agent, "call_2", {"advance": True})
+    _spin(mw, agent, _PLAN_REMINDER_INTERVAL)
+    assert _reminders(agent) == []
+
+
+def test_advancing_through_the_last_step_ends_the_reminders():
+    mw = PlanStaleHook()
+    agent = _FakeAgent()
+    _plan_call(agent, "call_1", _plan("completed", "in_progress"))
+    _plan_call(agent, "call_2", {"advance": True})
+    _spin(mw, agent, _PLAN_REMINDER_INTERVAL + 5)
+    assert _reminders(agent) == []
+
+
+
+def test_wrap_up_ends_the_reminders():
+    """收尾工具也在重放之列：wrap_up 之后清单已完成，不再催更。"""
+    mw = PlanStaleHook()
+    agent = _FakeAgent()
+    _plan_call(agent, "call_1", _plan("in_progress", "pending", "pending"))
+    agent.state.context.append(_ToolCallMsg(_Block("wrap_up", "call_2", {})))
+    _spin(mw, agent, _PLAN_REMINDER_INTERVAL + 5)
+    assert _reminders(agent) == []
+
+
+# ── 还没建计划的一次性提醒 ──────────────────────────────────────────────────
+
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+def _tool_done(hook, name, call_id):
+    hook.observe_tool(Invocation.create(run_id="plan-test", stage=HookStage.AFTER_TOOL, operation_name=name,
+        data={"tool_result": {}, "metadata": {"tool_call_id": call_id}}))
+
+
+def _fresh_start_hook():
+    clock = _Clock()
+    hook = PlanStartHook(clock=clock)
+    hook.reset(Invocation.create(run_id="plan-test", stage=HookStage.BEFORE_RUN, operation_name="agent_reply",
+                                 data={}))
+    return hook, clock
+
+
+def _start_reminders(agent):
+    return [r for r in _reminders(agent) if "建计划清单" in r]
+
+
+def test_start_reminder_after_three_tool_calls_only_once():
+    hook, _clock = _fresh_start_hook()
+    agent = _FakeAgent()
+    for i in range(2):
+        _tool_done(hook, "bash", f"t{i}")
+    _tool_done(hook, "bash", "t1")  # 同一次调用的重复事件不算两次
+    _remind(hook, agent)
+    assert _start_reminders(agent) == []
+    _tool_done(hook, "bash", "t2")
+    _remind(hook, agent)
+    _tool_done(hook, "bash", "t3")
+    _remind(hook, agent)
+    rem = _start_reminders(agent)
+    assert len(rem) == 1
+    assert "update_plan" in rem[0] and "不要单独调用" in rem[0] and "不要向用户提起" in rem[0]
+
+
+def test_start_reminder_after_sixty_seconds():
+    hook, clock = _fresh_start_hook()
+    agent = _FakeAgent()
+    _tool_done(hook, "bash", "t1")
+    clock.now += 59
+    _remind(hook, agent)
+    assert _start_reminders(agent) == []
+    clock.now += 1
+    _remind(hook, agent)
+    _remind(hook, agent)
+    assert len(_start_reminders(agent)) == 1
+
+
+def test_start_reminder_skipped_once_a_plan_exists():
+    hook, clock = _fresh_start_hook()
+    agent = _FakeAgent()
+    _tool_done(hook, "update_plan", "p1")
+    for i in range(5):
+        _tool_done(hook, "bash", f"t{i}")
+    clock.now += 120
+    _remind(hook, agent)
+    assert _reminders(agent) == []
+
+
+def test_start_reminder_defers_to_an_unfinished_plan_in_context():
+    """上下文里还有没走完的计划（停滞提醒管它）→ 不再催建，两条提醒不会同时出现。"""
+    hook, clock = _fresh_start_hook()
+    agent = _FakeAgent()
+    _plan_call(agent, "call_1", _plan("in_progress", "pending"))
+    for i in range(5):
+        _tool_done(hook, "bash", f"t{i}")
+    _remind(hook, agent)
+    assert _reminders(agent) == []
+
+
+def test_start_reminder_rearms_for_the_next_run():
+    hook, _clock = _fresh_start_hook()
+    agent = _FakeAgent()
+    for i in range(3):
+        _tool_done(hook, "bash", f"t{i}")
+    _remind(hook, agent)
+    hook.reset(None)
+    _remind(hook, agent)
+    assert len(_start_reminders(agent)) == 1
+    for i in range(3):
+        _tool_done(hook, "bash", f"u{i}")
+    _remind(hook, agent)
+    assert len(_start_reminders(agent)) == 2
+
+
+@pytest.mark.asyncio
+async def test_plan_hooks_only_append_reminders():
+    """整组钩子挂在真实 adapter 上：推理事件原样透传，没有任何钩子能改工具调用。"""
+    specs = plan_hooks()
+    assert {spec.stage for spec in specs} == {HookStage.TRANSFORM_CONTEXT, HookStage.BEFORE_RUN,
+                                              HookStage.AFTER_TOOL}
+    for spec in specs:
+        assert spec.failure_mode.name == "OPEN"
+        assert set(spec.mutable_fields or ()) <= {"context_items"}
+    mw = make_adapter(*specs)
+    agent = _FakeAgent()
+
+    async def next_handler(**kwargs):
+        yield "evt"
+
+    seen = [evt async for evt in mw.on_reasoning(agent, {}, next_handler)]
+    assert seen == ["evt"]

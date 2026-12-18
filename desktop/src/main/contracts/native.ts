@@ -7,8 +7,8 @@ export interface NativeModule {
   jobCreate(): number; // returns handle id
   jobAssign(job: number, pid: number): void;
   jobTerminate(job: number): void;
-  /** Close the job handle (added by runtime); the kernel then ends whatever is left in it. */
-  jobClose?(job: number): void;
+  /** Close the job handle ; the kernel then ends whatever is left in it. */
+  jobClose(job: number): void;
 
   // Credentials: Windows CredMan GENERIC / LOCAL_MACHINE,
   // user "desktop-session"; macOS Keychain service "HugAgentOS Desktop".

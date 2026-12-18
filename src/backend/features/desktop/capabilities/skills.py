@@ -78,9 +78,7 @@ def _resolve(
     *,
     default: Optional[Resolution] = None,
 ) -> Resolution:
-    from features.desktop.capabilities.discovery import scan
     from features.desktop.capabilities.readiness import eligible_skill_candidates
-    scan(user_id)
     key = user_id or ""
     if explicit:
         # A per-turn selection is not the device's default answer: memo it
@@ -208,8 +206,3 @@ def merge_skill_infos(groups: Dict[str, List[Any]], *, backend_hash) -> Dict[str
     for name in res.conflicts:
         logger.warning("[caps] skill name conflict, nothing loaded for '%s'", name)
     return {name: lookup[c.install_id] for name, c in res.chosen.items()}
-
-
-def loader_resolution() -> Optional[Resolution]:
-    with skills_state.resolution_lock:
-        return skills_state.last_resolution.get("__loader__")

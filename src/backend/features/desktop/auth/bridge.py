@@ -119,7 +119,7 @@ def resolve_bridge_user(request: Request, db: Session):
     presented = request.headers.get(BRIDGE_SECRET_HEADER, "")
     if not presented:
         return None
-    if not hmac.compare_digest(presented, secret):
+    if not hmac.compare_digest(presented.encode("utf-8"), secret.encode("utf-8")):
         logger.warning("desktop-bridge: secret mismatch (request rejected to normal auth)")
         return None
     info = _decode_user_header(request.headers.get(BRIDGE_USER_HEADER, ""))

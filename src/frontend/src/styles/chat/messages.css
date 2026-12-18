@@ -116,6 +116,30 @@
 .jx-userQuote{display:flex;flex-direction:column;margin-bottom:4px;color:var(--color-text-tertiary);}
 .jx-userQuoteText{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
 
+/* 长用户消息默认折叠：显示 8 行（段落行高 1.76em），末行渐隐，"查看更多"展开；
+   超过 12 行才折叠（CollapsibleUserText.tsx）。mask 只取透明度，渐变色值与主题无关。 */
+.jx-userCollapse.is-collapsed{
+  max-height:calc(1.76em * 8);
+  overflow:hidden;
+  -webkit-mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent);
+  mask-image:linear-gradient(to bottom, var(--color-text) calc(100% - 3.5em), transparent);
+}
+.jx-userCollapse-toggle{
+  display:block;
+  margin:6px 0 2px;
+  padding:0;
+  border:0;
+  background:none;
+  color:var(--color-text);
+  font:inherit;
+  font-weight:500;
+  cursor:pointer;
+  -webkit-user-select:none;
+  user-select:none;
+}
+.jx-userCollapse-toggle:hover{color:var(--color-text-secondary);}
+.jx-userCollapse-toggle:focus-visible{outline:2px solid var(--color-primary);outline-offset:2px;border-radius:4px;}
+
 /* ── Assistant 消息：无气泡，直接渲染文字 ── */
 
 .jx-msg.assistant .jx-bubble{

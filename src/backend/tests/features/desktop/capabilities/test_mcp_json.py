@@ -32,16 +32,13 @@ def test_empty_then_write_and_generation_conflict(caps_root):
     )
 
 
-def test_corrupt_file_is_kept_until_explicit_repair(caps_root):
+def test_corrupt_file_is_reported_and_never_replaced(caps_root):
     path = caps_root / "mcp.json"
     caps_root.mkdir(parents=True, exist_ok=True)
     path.write_text("{not json")
     with pytest.raises(mcp_json.McpJsonCorrupt):
         mcp_json.load()
     assert path.read_text() == "{not json"
-    moved = mcp_json.quarantine_corrupt()
-    assert moved is not None and moved.exists() and not path.exists()
-    assert mcp_json.load().generation == 0
 
 
 def test_local_server_validation_rejects_inline_headers_and_bad_transports():

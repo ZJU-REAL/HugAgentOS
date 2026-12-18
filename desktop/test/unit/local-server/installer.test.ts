@@ -2,14 +2,14 @@
 // generated payload whose "python" runs JavaScript through node.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import * as tar from 'tar';
 import { runInstall } from '../../../src/main/local-server/installer.ts';
 import { ManagerState, type ManagerConfig } from '../../../src/main/local-server/state.ts';
-import { stopServer } from '../../../src/main/local-server/supervisor.ts';
+import { shutdown, stopServer } from '../../../src/main/local-server/supervisor.ts';
 import { resolvedActive } from '../../../src/main/payload/index.ts';
 import { killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
 import { makeZip, tempDir } from '../payload/fixtures.ts';
@@ -92,6 +92,45 @@ test('install, then a failing upgrade rolls back the release and the data', { sk
   assert.equal(upgrade.status.ready, true);
   assert.ok(upgrade.status.logs.includes('new version cannot migrate'));
   assert.equal(readFileSync(path.join(state.config.dataRoot, 'data.db'), 'utf8'), 'v1 data');
+});
+
+/** v1 installed and running with data, and a manager for the v2 package. */
+async function upgradeFixture(t: test.TestContext, name: string, v2Fails: boolean): Promise<ManagerState> {
+  const base = tempDir(t, name);
+  const port = await freePort();
+  await writePayload(path.join(base, 'v1'), '1.0.0', '1'.repeat(64), false);
+  const state = new ManagerState(config(base, path.join(base, 'v1'), port));
+  await runInstall(state);
+  mkdirSync(state.config.dataRoot, { recursive: true });
+  writeFileSync(path.join(state.config.dataRoot, 'data.db'), 'v1 data');
+  await writePayload(path.join(base, 'v2'), '2.0.0', '2'.repeat(64), v2Fails);
+  const upgrade = new ManagerState(config(base, path.join(base, 'v2'), port));
+  upgrade.child = state.child;
+  t.after(() => stopServer(upgrade));
+  return upgrade;
+}
+
+test('a data backup that fails brings the installed version back up', { skip: process.platform === 'win32' }, async (t) => {
+  const upgrade = await upgradeFixture(t, 'installer-backup', false);
+  // Links in the data directory are refused by the backup.
+  symlinkSync('/nowhere', path.join(upgrade.config.dataRoot, 'catalog.json'));
+  await assert.rejects(runInstall(upgrade));
+  assert.equal(upgrade.status.ready, true);
+  assert.equal(resolvedActive(upgrade.config.layout)?.active.desktop_version, '1.0.0');
+});
+
+test('quitting while the new version starts is not a failed upgrade', { skip: process.platform === 'win32' }, async (t) => {
+  const upgrade = await upgradeFixture(t, 'installer-quit', false);
+  // Quit as soon as the new backend has been spawned.
+  const spawn = upgrade.config.spawnManaged;
+  upgrade.config.spawnManaged = (cmd, args, opts) => {
+    const child = spawn(cmd, args, opts);
+    if (args.includes('serve')) setImmediate(() => void shutdown(upgrade));
+    return child;
+  };
+  await assert.rejects(runInstall(upgrade));
+  assert.equal(resolvedActive(upgrade.config.layout)?.active.desktop_version, '2.0.0', 'no rollback on quit');
+  assert.equal(readFileSync(path.join(upgrade.config.dataRoot, 'data.db'), 'utf8'), 'v1 data');
 });
 
 test('install refuses bundles without the offline resources and unsupported targets', async (t) => {

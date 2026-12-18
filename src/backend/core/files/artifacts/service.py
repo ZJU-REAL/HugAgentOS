@@ -314,3 +314,5 @@ def copy_deliverables_to_space(
             message = exc.detail if isinstance(exc, HTTPException) else "保存到空间失败"
             failures.append({"file_id": art.get("file_id"), "error": message})
     return failures
+
+

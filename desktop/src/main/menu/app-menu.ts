@@ -1,5 +1,5 @@
-// Application and tray menu templates, unchanged from 1.0.x item for item (order, ids,
-// accelerators). Pure: only type imports from electron, so test/parity can import it under plain Node.
+// Application and tray menu templates (test/parity records the items,
+// order, ids and accelerators users know). Pure: only type imports from electron, so test/parity can import it under plain Node.
 import type { MenuItemConstructorOptions } from 'electron';
 import { fmt, uiStrings } from '../strings/ui.ts';
 
@@ -16,7 +16,6 @@ export function menuFlags(hybridOnly: boolean, provisionMode: string): MenuFlags
 
 export interface AppMenuTemplateContext extends MenuFlags {
   brand: string;
-  version?: string;
 }
 
 /** macOS application menu. `click` receives the menu action id. */

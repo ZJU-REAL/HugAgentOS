@@ -1,11 +1,10 @@
 // macOS: unpack `<App>.app.tar.gz` next to the running bundle (same volume), require the new
 // bundle to satisfy the running bundle's code-signing designated requirement, swap the two with
-// renames (admin prompt via AppleScript when the folder is not writable), then relaunch.
+// renames (admin prompt via AppleScript when the folder is not writable).
 import { lstatSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { app } from 'electron';
 import { run } from './run.ts';
 
 /** `<bundle>.app/Contents/MacOS/<exe>` → `<bundle>.app`. */
@@ -52,7 +51,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-export async function installDarwin(pkg: string): Promise<never> {
+export async function installDarwin(pkg: string): Promise<'relaunch'> {
   const bundle = bundlePath(process.execPath);
   const work = await sameVolumeTemp(bundle, '.hugagent-update-');
   try {
@@ -84,7 +83,5 @@ export async function installDarwin(pkg: string): Promise<never> {
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => {});
   }
-  app.relaunch({ execPath: process.execPath, args: process.argv.slice(1) });
-  app.exit(0);
-  return new Promise<never>(() => {});
+  return 'relaunch';
 }

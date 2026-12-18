@@ -268,15 +268,15 @@ test('local session restore waits for the local server, then enters the app', as
   }
 });
 
-test('sentinels: cancelDeviceLogin and clearToLogin land on the idle login card', async () => {
+test('sentinels: cancelDeviceLogin and an external navigation land on the idle login card', async () => {
   const fx = await fixture();
   const h = harness(fx, 'saved');
   try {
-    h.flows.clearToLogin();
+    void h.flows.logout();
     await until(() => h.navigations.length === 1);
     assert.equal(h.session.token(), null);
     assert.deepEqual(fx.logoutCookies, ['jx_session=saved']);
-    h.flows.cancelDeviceLogin();
+    void h.flows.cancelDeviceLogin();
     await until(() => h.navigations.length === 2);
     assert.deepEqual(h.navigations, ['http://127.0.0.1:4242/__desktop/login', 'http://127.0.0.1:4242/__desktop/login']);
   } finally {

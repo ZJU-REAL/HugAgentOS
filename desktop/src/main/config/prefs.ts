@@ -6,26 +6,15 @@ import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { atomicWrite } from '../util/fs.ts';
 
-export type CloseAction = 'minimize' | 'exit';
+type CloseAction = 'minimize' | 'exit';
 
 interface StoredPrefs {
   close_action: CloseAction | null;
   ui_zoom: number | null;
 }
 
-/** Zoom ladder bounds and the default zoom. */
-export const DEFAULT_ZOOM = 1.0;
-export const ZOOM_MIN = 0.5;
-export const ZOOM_MAX = 3.0;
-
-/** Unset or non-finite → 1.0, otherwise clamped to the step range. */
-export function sanitizeZoom(value: number | null | undefined): number {
-  if (value === null || value === undefined || !Number.isFinite(value)) return DEFAULT_ZOOM;
-  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
-}
-
 /** An invalid field type discards the whole file (all defaults). */
-export function parsePrefs(text: string): StoredPrefs {
+function parsePrefs(text: string): StoredPrefs {
   const empty: StoredPrefs = { close_action: null, ui_zoom: null };
   let value: unknown;
   try {
@@ -47,12 +36,6 @@ export function parsePrefs(text: string): StoredPrefs {
   return out;
 }
 
-/** Compact JSON, fixed field order, zoom always written with a fraction (byte-identical to 1.0.x). */
-export function serializePrefs(prefs: StoredPrefs): string {
-  const zoom = prefs.ui_zoom === null ? 'null' : Number.isInteger(prefs.ui_zoom) ? `${prefs.ui_zoom}.0` : JSON.stringify(prefs.ui_zoom);
-  return `{"close_action":${JSON.stringify(prefs.close_action)},"ui_zoom":${zoom}}`;
-}
-
 export function createPrefs(paths: { configDir: string }): Prefs {
   const dir = paths.configDir;
   const file = path.join(dir, 'prefs.json');
@@ -70,7 +53,7 @@ export function createPrefs(paths: { configDir: string }): Prefs {
     const prefs = read();
     change(prefs);
     try {
-      atomicWrite(file, serializePrefs(prefs), { mode: 0o600 });
+      atomicWrite(file, JSON.stringify(prefs), { mode: 0o600 });
     } catch (error) {
       console.error(sessionStrings.prefsWriteFailed(errorText(error)));
     }
@@ -83,7 +66,7 @@ export function createPrefs(paths: { configDir: string }): Prefs {
         p.close_action = action;
       });
     },
-    loadUiZoom: () => sanitizeZoom(read().ui_zoom),
+    loadUiZoom: () => read().ui_zoom,
     saveUiZoom(zoom) {
       update((p) => {
         p.ui_zoom = zoom;

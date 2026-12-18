@@ -1,31 +1,16 @@
 // User-visible strings of the session area (config/, session/, hybrid/, net/).
-// Wording is unchanged from earlier releases.
 export const sessionStrings = {
   // brand
   defaultTagline: 'HugAgentOS AI 智能助手',
 
   // server.json / prefs.json
   configParseFailed: '[config] server.json 解析失败，回退默认配置',
-  configSerializeFailed: (error: string) => `序列化失败: ${error}`,
   configWriteFailed: (error: string) => `写入 server.json 失败: ${error}`,
   pendingInstallerClearFailed: (error: string) => `清理安装器选择失败: ${error}`,
   prefsWriteFailed: (error: string) => `[prefs] 写入失败: ${error}`,
 
-  // business-data directory
-  dataDirMigrationFailed: (error: string) => `[local-server] 迁移本机数据目录失败，继续使用旧目录：${error}`,
-  dataDirNoParent: (dir: string) => `目标目录没有父目录：${dir}`,
-  dataDirCreateFailed: (dir: string, error: string) => `创建 ${dir} 失败：${error}`,
-  dataDirReadFailed: (dir: string, error: string) => `读取 ${dir} 失败：${error}`,
-  dataDirKeepsPreferred: (preferred: string, legacy: string) =>
-    `[local-server] ${preferred} 已有数据，将其作为统一数据目录；旧目录 ${legacy} 保留为备份`,
-  dataDirRemoveEmptyFailed: (dir: string, error: string) => `移除空目录 ${dir} 失败：${error}`,
-  dataDirMoveFailed: (legacy: string, preferred: string, error: string) =>
-    `无法把 ${legacy} 移到 ${preferred}：${error}`,
-
   // session token storage
-  legacyAuthRemoveFailed: (error: string) => `[auth] 无法删除旧会话文件: ${error}`,
   credentialStoreUnavailable: (error: string) => `[auth] 系统凭据库不可用: ${error}`,
-  credentialMigrationFailed: (error: string) => `[auth] 凭据迁移未能持久化，本次仅内存会话: ${error}`,
   credentialSaveFailed: (error: string) => `[auth] 系统凭据保存/清除失败（不会回落明文）: ${error}`,
 
   // session flows

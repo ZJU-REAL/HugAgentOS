@@ -3,7 +3,7 @@
 双端模式下，桌面本机后端不再各自维护一套 MCP 能力，而是从云端拉取
 「当前用户最终可用」的 MCP 清单（manifest），并把工具调用经云端能力网关
 路由回云端真实 MCP 进程。桌面本机侧从 manifest 缓存完整工具 schema，只有
-模型真正调用工具时才请求 JSON 调用网关；旧版 MCP 透明反代端点继续兼容。
+模型真正调用工具时才请求 JSON 调用网关。
 本模块提供两块地基：
 
 1. **capability token**：短时、最小权限的桌面能力令牌。桌面壳用云端会话
@@ -39,7 +39,7 @@ from features.desktop.capability.credentials import CapabilityContentRejected
 from features.desktop.capability.entities import build_user_agent_manifest, build_user_plugin_manifest, resolve_agent_bundle, resolve_plugin_bundle
 
 # Public entry points remain stable for route consumers; implementations own their state.
-from features.desktop.capability.mcp import build_user_capability_manifest, invoke_gateway_tool, resolve_gateway_target, resolve_gateway_tool
+from features.desktop.capability.mcp import build_user_capability_manifest, invoke_gateway_tool, resolve_gateway_tool
 from features.desktop.capability.models import build_user_model_manifest, resolve_model_gateway_target
 from features.desktop.capability.security import (
     gateway_stream_secrets,
@@ -53,7 +53,7 @@ from features.desktop.capability.skills import build_user_skill_manifest, resolv
 logger = logging.getLogger(__name__)
 
 # Access tokens are memory-only credentials; only the shell renews them from
-# its still-valid session. Legacy dcap1 tokens are deliberately not accepted.
+# its still-valid session.
 CAPABILITY_TOKEN_TTL_S = 10 * 60
 CAPABILITY_AUDIENCE = "hugagent-desktop-runtime"
 CAPABILITY_SCOPE = "desktop_runtime"

@@ -10,3 +10,4 @@ const sourceRoot = join(desktopDir, "generated", "server-ce");
 const python = findPython("archive the offline runtime");
 
 buildDesktopRuntime({ desktopDir, repoRoot, sourceRoot, python });
+

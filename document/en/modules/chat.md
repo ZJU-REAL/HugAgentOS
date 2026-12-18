@@ -293,7 +293,7 @@ Plan Mode splits complex tasks into "generate plan → user reviews/edits → ex
 
 - **Generate** (`astream_generate_plan` / `POST /v1/plans/generate`): a "bare LLM" agent (`disable_tools=True`) produces a structured JSON plan. System-prompt resolution: active `plan_mode` version in the prompt pool → legacy `system/90_plan_mode` part → fallback file `prompts/prompt_text/plan_mode/plan_mode.system.md` → hardcoded minimal prompt.
 - **Execute** (`astream_execute_plan` / `POST /v1/plans/{plan_id}/execute`): each step gets its own agent, executed sequentially, with step-level MCP/skill/sub-agent bindings and cancellation (`is_run_cancelled` polling); execution also goes through ChatRun + Redis Stream, so it survives disconnects.
-- **Frontend presentation and title**: manual Plan Mode keeps plan previews and execution progress in the in-conversation plan card. In regular chats, the model's `update_plan` checklist shows inside the latest reply, above that reply's tool calls (`components/chat/AgentPlanCard.tsx`); it is a plain, always-open list of steps. Neither the composer nor the run monitor rail shows the plan any more. The rail's "Capability Bindings" card lists the skills, plugins and connectors the user picked for the latest turn, followed by those the agent loaded or called in it. A model-generated conversation title is requested as soon as the preview is ready, with a first-task title used as the temporary fallback.
+- **Frontend presentation and title**: manual Plan Mode keeps plan previews and execution progress in the in-conversation plan card. In regular chats, the model's `update_plan` checklist shows inside the latest reply, above that reply's tool calls (`components/chat/AgentPlanCard.tsx`); it is a plain, always-open list of steps. Neither the composer nor the run monitor rail shows the plan any more. The model creates the checklist with `steps` alongside its first tool call of the turn and advances it with `advance` (`done`/`start` for out-of-order steps; resend `steps` to change the plan), then calls `wrap_up` once before the final answer to close it (`not_done` lists unfinished steps); the backend resolves these deltas into the full checklist before emitting `plan_update`, so the frontend is unchanged. If a turn goes too long without a plan (≥3 tool calls or ≥60 seconds), the harness injects one `<system-reminder>` nudge. The rail's "Capability Bindings" card lists the skills, plugins and connectors the user picked for the latest turn, followed by those the agent loaded or called in it. A model-generated conversation title is requested as soon as the preview is ready, with a first-task title used as the temporary fallback.
 - **History is separate from the active mode**: the chat's `planChat` marker and `plan_snapshot` only preserve its sidebar classification and historical plan cards; an independent per-chat composer state decides whether the next message uses Plan Mode. Turning Plan Mode off keeps prior plans and reports visible, while later requests (for example, generating a presentation from a report) run as ordinary chat and stay that way after refresh or re-entry.
 - **Model role**: plan mode prefers the `plan_agent` role and falls back to `main_agent` (role selection in `factory/runtime/model_selection.py`).
 
@@ -309,9 +309,13 @@ user-created agent:
 
 | ID | Role | Conversation context | Project workspace | Capability boundary |
 |---|---|---|---|---|
-| `builtin.explorer` | Explorer | Independent brief; no parent history | Shared, read-only | No Bash; only the intersection of parent-enabled query MCPs |
+| `builtin.explorer` | Explorer | Independent brief; no parent history | Shared; read-only by prompt | Inherits the parent's effective capabilities, including Bash, without new grants; the prompt limits them to reading |
 | `builtin.worker` | Worker | Full parent conversation history | Shared, writable | Inherits this run's parent skills, MCPs, and KBs; grants nothing new |
-| `builtin.reviewer` | Reviewer | Independent brief; no producer history | Shared, read-only | No Bash; independently verifies and returns `pass / revise / escalate` |
+| `builtin.reviewer` | Reviewer | Independent brief; no producer history | Shared; read-only by prompt | Inherits the parent's effective capabilities, including Bash, without new grants; may run checks that change no state, such as tests; returns `pass / revise / escalate` |
+
+All three roles receive the same tools. The read-only rule for Explorer and
+Reviewer lives in their prompts and is not enforced by removing tools: both can
+still call Write, Edit and Bash, so neither role is a security boundary.
 
 All three appear directly in the user-facing **Sub-agents** page with a
 **Built-in** badge and start enabled for every user. Each user can toggle them
@@ -323,16 +327,15 @@ agent's initial context and autonomous routing table, and is added temporarily
 only when the user explicitly selects it with `@` or a strict invocation
 command. Its prompt
 is shown read-only on the detail page instead of as an editable Config prompt
-tab. The detail page's **Capability Policy** shows that these roles load the
-main agent's effective capabilities dynamically at runtime and makes the
-read-only narrowing for Explorer and Reviewer explicit, instead of presenting
-dynamic inheritance as “not bound.”
+tab. The detail page lists their available capabilities as all the skills,
+connectors and plugins you have enabled, instead of presenting dynamic
+inheritance as “not bound.”
 
 Context and workspace sharing are separate dimensions: Explorer and Reviewer
 can inspect current files without being anchored by the parent conversation or
 implementation trace, while Worker needs the complete user constraints and
 prior decisions. The main agent's dynamic routing table lists only capabilities
-that are enabled for the current run and permitted by the role policy. A skill,
+that are enabled for the current run. A skill,
 MCP server, knowledge base, or native tool that the parent disabled, lacks
 permission to use, or lost during runtime filtering is neither advertised nor
 delegated to a platform default. None of the three may delegate further. There

@@ -1,4 +1,4 @@
-// User-visible strings of the update area, unchanged from earlier releases.
+// User-visible strings of the update area.
 export const updateStrings = {
   dialogTitle: (brand: string) => `${brand} 更新`,
   versionAvailable: (current: string, next: string) => `当前版本：${current}\n发现新版本：${next}`,
@@ -10,7 +10,6 @@ export const updateStrings = {
   updateNow: '立即更新',
   later: '稍后',
   invalidEndpoint: (e: string) => `更新地址非法：${e}`,
-  initFailed: (e: string) => `初始化更新器失败：${e}`,
   checkFailed: (e: string) => `检查更新失败：${e}`,
   stagingDirFailed: (e: string) => `无法准备更新目录：${e}`,
   progressWindowFailed: (e: string) => `无法打开更新进度卡片：${e}`,

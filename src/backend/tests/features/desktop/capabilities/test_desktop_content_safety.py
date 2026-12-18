@@ -166,8 +166,7 @@ def test_json_tool_success_result_is_checked(monkeypatch):
     assert CANARY not in response.text
 
 
-@pytest.mark.parametrize("model", [False, True])
-def test_both_streaming_gateways_block_cross_chunk_canary(monkeypatch, model):
+def test_streaming_model_gateway_blocks_cross_chunk_canary(monkeypatch):
     import httpx
 
     class Stream(httpx.AsyncByteStream):
@@ -191,18 +190,10 @@ def test_both_streaming_gateways_block_cross_chunk_canary(monkeypatch, model):
             "path": "chat/completions",
         },
     )
-    monkeypatch.setattr(
-        cap,
-        "resolve_gateway_target",
-        lambda *a, **k: {
-            "url": "https://upstream.example",
-            "headers": {"Authorization": "Bearer " + CANARY},
-        },
-    )
     app = FastAPI()
     app.include_router(desktop_capability.router)
     app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    path = "/gateway/models/example/chat/completions" if model else "/gateway/example/mcp"
+    path = "/gateway/models/example/chat/completions"
     with TestClient(app) as client:
         response = client.post("/v1/desktop/capability" + path, json={"messages": []})
     asyncio.run(remote.aclose())

@@ -22,9 +22,10 @@ from core.sandbox.permissions.os_gate import LocalAccessDecision
 from core.sandbox.permissions.os_gate import build_context
 from core.sandbox.permissions.os_gate import build_policy
 from core.sandbox.permissions.os_gate import confine
+from core.sandbox.permissions.os_gate import protected_read_paths
 from core.sandbox.oslayer import SandboxLaunch
 from core.sandbox.protocol import ProcessRequest
-from core.sandbox.runner import server
+from core.sandbox.runner import process_api, server
 
 
 def test_both_ends_describe_the_same_launch():
@@ -41,7 +42,7 @@ def test_a_launch_round_trips_through_the_wire_model():
     assert wire.backend == launch.backend
     assert tuple(wire.argv_prefix) == launch.argv_prefix
     assert wire.env == dict(launch.env)
-    assert SandboxLaunch.from_json(wire.model_dump()) == launch
+    assert wire.spawn_plan is None
 
 
 def test_the_provider_sends_the_launch_to_the_sidecar(monkeypatch):
@@ -119,8 +120,7 @@ def test_the_runner_spawns_with_the_prefix_and_env_it_was_given(monkeypatch, tmp
         return None
 
     monkeypatch.setattr(server.asyncio, "create_subprocess_exec", _fake_exec)
-    monkeypatch.setattr(server, "_wait_for_process_exit", lambda proc: _noop())
-    monkeypatch.setattr(server, "_terminate_process_group", _noop)
+    monkeypatch.setattr(process_api, "terminate_process_group", _noop)
 
     if launch is not None:
         launch = server.SandboxLaunch(
@@ -172,7 +172,7 @@ def test_the_runner_really_confines_a_command_end_to_end(monkeypatch, tmp_path):
 
     launch = confine(
         build_policy(LocalAccessDecision(approval_mode="ask", writable_roots=(str(workspace),))),
-        build_context(workspace_root=str(workspace)),
+        build_context(),
     )
     wire = server.SandboxLaunch(**launch.to_json())
 
@@ -225,7 +225,7 @@ def test_the_runner_really_confines_git_bash_on_windows(monkeypatch, tmp_path):
 
     launch = confine(
         build_policy(LocalAccessDecision(approval_mode="ask", writable_roots=(str(workspace),))),
-        build_context(workspace_root=str(workspace)),
+        build_context(),
     )
     wire = server.SandboxLaunch(**launch.to_json())
 
@@ -260,10 +260,85 @@ def test_the_runner_really_confines_git_bash_on_windows(monkeypatch, tmp_path):
         build_policy(
             LocalAccessDecision(approval_mode="ask", writable_roots=(str(workspace), str(outside)))
         ),
-        build_context(workspace_root=str(workspace)),
+        build_context(),
     )
     wire = server.SandboxLaunch(**granted.to_json())
     assert _run(f"echo once > \"$(cygpath '{outside}')/once.txt\"")["exit_code"] == 0
     wire = server.SandboxLaunch(**launch.to_json())
     assert _run(f"echo again > \"$(cygpath '{outside}')/again.txt\"")["exit_code"] != 0
     assert (outside / "once.txt").exists() and not (outside / "again.txt").exists()
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or server._BASH_EXECUTABLE is None,
+    reason="真机验证需要 Windows 与 Git Bash",
+)
+def test_windows_keeps_the_install_private_and_its_programs_usable(monkeypatch, tmp_path):
+    """The layout of a real client: data, runtime and workspace inside one denied tree."""
+    from core.sandbox.runner.runtime_tools import windows_tool_path_entries
+
+    install = tmp_path / "install"
+    data, runtime = install / "server" / "data", install / "server" / "runtime"
+    workspace = data / "workspace"
+    session = workspace / ".sessions" / "one"
+    for path in (session, workspace / ".runtime", runtime / "lib"):
+        path.mkdir(parents=True)
+    (data / "data.db").write_text("secret", encoding="utf-8")
+    (install / "bridge").write_text("secret", encoding="utf-8")
+    (runtime / "lib" / "tool.sh").write_text("echo tool", encoding="utf-8")
+    monkeypatch.setenv("DEPLOY_PROFILE", "local")
+    monkeypatch.setenv("HUGAGENT_HOME", str(data))
+    monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(install))
+    monkeypatch.setitem(
+        server.SAFE_ENV, "PATH", os.pathsep.join(windows_tool_path_entries(server._BASH_EXECUTABLE))
+    )
+
+    def _launch(*readable: str) -> server.SandboxLaunch:
+        decision = LocalAccessDecision(
+            approval_mode="ask",
+            writable_roots=(str(workspace),),
+            readable_roots=readable,
+            denied_paths=protected_read_paths(),
+        )
+        return server.SandboxLaunch(**confine(build_policy(decision), build_context()).to_json())
+
+    def _run(cmd: list[str], wire: server.SandboxLaunch) -> dict:
+        return asyncio.run(
+            run_spawn(cmd=cmd, stdin_data="{}", timeout=60, cwd=str(session), sandbox_launch=wire)
+        )
+
+    def _bash(script: str, wire: server.SandboxLaunch) -> dict:
+        path = workspace / ".runtime" / "probe.sh"
+        path.write_text(script, encoding="utf-8")
+        return _run([server._BASH_EXECUTABLE, str(path)], wire)
+
+    wire = _launch(str(runtime))
+    used = _bash(
+        "echo ok > out.txt && cat out.txt && mkdir -p a/b && echo deep > a/b/c && cat a/b/c && "
+        f"bash \"$(cygpath '{runtime}')/lib/tool.sh\"",
+        wire,
+    )
+    assert used["exit_code"] == 0, used
+    assert used["stdout"].split() == ["ok", "deep", "tool"]
+
+    # A file that appeared since is closed by the next command's own plan.
+    (data / "data.db-wal").write_text("secret", encoding="utf-8")
+    wire = _launch(str(runtime))
+    for secret in (data / "data.db", data / "data.db-wal", install / "bridge"):
+        for cmd in (
+            [server._BASH_EXECUTABLE, "-c", f"cat \"$(cygpath '{secret}')\""],
+            ["cmd.exe", "/d", "/c", "type", str(secret)],
+            [sys.executable, "-c", f"print(open({str(secret)!r}).read())"],
+        ):
+            read = _run(cmd, wire)
+            assert read["exit_code"] != 0 and "secret" not in read["stdout"], (cmd, read)
+        assert secret.read_text(encoding="utf-8") == "secret"
+    for target in (data / "data.db", runtime / "lib" / "tool.sh", workspace / ".runtime" / "x"):
+        wrote = _bash(f"echo no > \"$(cygpath '{target}')\"", wire)
+        assert wrote["exit_code"] != 0, wrote
+
+    # A directory closed by one plan and opened by the next, as a late install is.
+    read_tool = f"cat \"$(cygpath '{runtime}')/lib/tool.sh\""
+    assert _bash(read_tool, wire)["exit_code"] == 0
+    assert _bash(read_tool, _launch())["exit_code"] != 0
+    assert _bash(read_tool, _launch(str(runtime)))["exit_code"] == 0

@@ -266,7 +266,12 @@ def materialise_skill_candidate(
             candidate.status = ACTIVE
         candidate.approved_by = approver
         candidate.approved_at = datetime.now(timezone.utc)
-        db.commit()
+        from core.capabilities.skills.versions import version_context
+
+        with version_context(
+            db, source="evolution", actor=f"evolution:{approver}", source_ref=release.release_id
+        ):
+            db.commit()
 
         release_id = release.release_id
         new_version = row.version

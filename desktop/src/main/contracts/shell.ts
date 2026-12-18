@@ -2,11 +2,6 @@
 // Electron UI. Implemented by app/shell-host.ts. This is the ONLY way
 // non-UI modules reach windows, dialogs and menus; they never import 'electron'.
 
-export type WindowLabel = string; // 'main' | `main-${n}` | 'quickask'
-
-/** Menu action ids (zoom-in, zoom-out, zoom-reset, new-chat, ...). */
-export type ShellActionId = string;
-
 export interface OpenFileOptions {
   title?: string;
   filters?: { name: string; extensions: string[] }[];
@@ -16,10 +11,10 @@ export interface OpenFileOptions {
 }
 
 export interface ShellHost {
-  /** Run a menu action. */
-  dispatchAction(id: ShellActionId, source?: WindowLabel): void;
-  /** Navigate every main window (or one) to a URL on the proxy origin. */
-  navigateMain(url: string, label?: WindowLabel): void;
+  /** Run a menu action by its id (menu/actions.ts). */
+  dispatchAction(id: string): void;
+  /** Navigate every session window, or the one called `label`, to a URL on the proxy origin. */
+  navigateMain(url: string, label?: string): void;
   /** Native "info" message box with an OK button (text comes from strings/). */
   showInfo(title: string, message: string): Promise<void>;
   confirm(title: string, message: string, ok: string, cancel: string): Promise<boolean>;
@@ -28,20 +23,16 @@ export interface ShellHost {
   /** Workbench platform ops. */
   openFileDialog(opts: OpenFileOptions): Promise<string[] | null>;
   saveFileDialog(opts: OpenFileOptions): Promise<string | null>;
-  revealInFolder(path: string): void;
-  openPath(path: string): Promise<string>;
-  /** Relaunch the whole app (save-server, switch mode). */
-  relaunch(): void;
+  /** Open with the default application; a program is only shown in the file manager. */
+  openPath(path: string): Promise<void>;
   /** Update progress window. */
   updateProgress: {
     /** May return a Promise that rejects when the page fails to load within 15 s. */
     show(): void | Promise<void>;
-    /** phase 'download' → __set(percent (-1 = indeterminate), downloadedMb, totalMb); 'done' → __done; 'fail' → __fail. */
-    set(state: { phase: string; percent?: number; message?: string; downloadedMb?: number; totalMb?: number }): void;
+    /** 'download' shows the transfer (percent -1 = indeterminate), 'done' the installing state. */
+    set(state: { phase: 'download' | 'done'; percent?: number; downloadedMb?: number; totalMb?: number }): void;
     close(): void;
   };
-  /** Notify the tray/menu that "ask again on close" pref changed, etc. */
-  refreshMenus(): void;
   /** Open an http(s) URL in the system browser. */
   openExternal(url: string): Promise<void>;
   /** Show, unminimize and focus the active desktop window. */

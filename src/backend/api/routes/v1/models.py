@@ -954,7 +954,7 @@ def import_endpoint(
 ):
     """导入模型配置（供应商 + 角色分配）。仅限管理员（CONFIG_TOKEN / can_system_config，同 export）；overwrite=True 时覆盖同名条目，导入后刷新模型配置缓存。"""
     from features.desktop.bridge.model_credentials import sanitize_import
-    if any(str(p.get("api_key") or "").startswith(("dcap1.", "dcap2.", "desktop-capability:")) for p in body.providers):
+    if any(str(p.get("api_key") or "").startswith(("dcap2.", "desktop-capability:")) for p in body.providers):
         from features.desktop.capability.service import is_desktop_shell_control
         if not is_desktop_shell_control(request.headers.get("authorization", ""), request.headers.get("origin")):
             raise HTTPException(status_code=403, detail="desktop shell control required")

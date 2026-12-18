@@ -41,18 +41,11 @@ export function loadOrCreateDeviceId(paths: { configDir: string }): string {
     throw new Error(sessionStrings.hybridDeviceIdInvalid);
   }
   const id = crypto.randomBytes(32).toString('hex');
-  fs.mkdirSync(paths.configDir, { recursive: true });
-  let fd: number;
+  // Atomic: a half-written id is refused above, and then the app could never start again.
   try {
-    fd = fs.openSync(file, 'wx');
+    atomicWrite(file, id);
   } catch (error) {
     throw new Error(sessionStrings.hybridDeviceIdSaveFailed(errorText(error)));
-  }
-  try {
-    fs.writeSync(fd, id);
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
   }
   return id;
 }
@@ -71,21 +64,17 @@ export async function clearCloudBridge(http: HttpClient, localBase: string, brid
   if (!response.ok) throw new Error(sessionStrings.hybridClearBridgeHttp(formatStatus(response.status)));
 }
 
-const DEFAULT_PORTS: Record<string, number> = { 'http:': 80, 'https:': 443, 'ws:': 80, 'wss:': 443, 'ftp:': 21 };
-
-/** `host:port` with the scheme's default port (80 when unknown), or "cloud". */
-export function cloudHostKey(cloudBase: string): string {
+/** `host:port` of the cloud, or "cloud" for an address that does not parse. Part of stored user ids. */
+function cloudHostKey(cloudBase: string): string {
   try {
     const url = new URL(cloudBase);
-    if (!url.hostname) return 'cloud';
-    const port = url.port ? Number(url.port) : (DEFAULT_PORTS[url.protocol] ?? 80);
-    return `${url.hostname}:${port}`;
+    return `${url.hostname}:${url.port || (url.protocol === 'https:' ? 443 : 80)}`;
   } catch {
     return 'cloud';
   }
 }
 
-/** The bridge user JSON from `/api/v1/me` data (keys sorted, unchanged from 1.0.x). */
+/** The bridge user JSON from `/api/v1/me` data. */
 export function bridgeUserJson(cloudBase: string, data: Record<string, unknown>): string | null {
   const center = data.user_center_id;
   const ucid =
@@ -158,9 +147,4 @@ export async function issueCapabilityOnce(
     throw new Error(sessionStrings.hybridTokenEpochMissing);
   }
   return { token: capability, expiresIn: ttl };
-}
-
-/** Standard padded base64. */
-export function base64Encode(input: Uint8Array | string): string {
-  return Buffer.from(typeof input === 'string' ? Buffer.from(input, 'utf8') : input).toString('base64');
 }

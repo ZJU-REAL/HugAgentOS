@@ -7,19 +7,23 @@ import type { Duplex } from 'node:stream';
 import type { ProxyDeps, ProxyHandle, StartProxy } from '../contracts/index.ts';
 import { createWorkbenchPlatform } from '../workbench/index.ts';
 import { loadChromeAssets, platformTitlebarBlock } from './chrome.ts';
-import { DEFAULT_TUNING, ProxyContext, sendJson, sendStatus, sendText, type ProxyTuning } from './context.ts';
+import { DEFAULT_TUNING, ProxyContext, sendJson, sendStatus, type ProxyTuning } from './context.ts';
 import { StatusHub, desktopEvents, desktopEventsSocket, setupStatus, startLocalInstall } from './events.ts';
-import { isProxyPath, isSameOrigin } from './origin.ts';
+import { isOwnHost, isProxyPath, isSameOrigin } from './origin.ts';
 import { loadPageTemplates, renderShellPages } from './pages.ts';
 import { HTML_TYPE, bootScript, injectedIndex, sendIndex, serveStatic } from './spa.ts';
 import { proxyHandler } from './transport.ts';
 import { RESOURCE_STREAM, resourceUpgrade } from './websocket.ts';
 import { rejectUpgrade } from './ws.ts';
 
-
 const ZOOM_ACTIONS = new Set(['zoom_in', 'zoom_out', 'zoom_reset']);
 
 type Route = { method: 'GET' | 'POST'; handle: (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => void | Promise<void> };
+
+/** null for a request target that is not a URL (`//`): new URL() throws on it. */
+function requestUrl(req: http.IncomingMessage): URL | null {
+  return URL.canParse(req.url ?? '/', 'http://127.0.0.1') ? new URL(req.url ?? '/', 'http://127.0.0.1') : null;
+}
 
 function sendHtml(req: http.IncomingMessage, res: http.ServerResponse, html: string): void {
   const body = Buffer.from(html);
@@ -45,27 +49,27 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
   const chrome = loadChromeAssets(deps.paths.sharedDir);
   const templates = loadPageTemplates(deps.paths.sharedDir);
   const hybridOnly = deps.brand.hybridOnly;
-  // Inputs are fixed at startup except localSupported(): render each page once.
+  // Every input is fixed at startup: render each page once.
   const pages = renderShellPages({
     templates,
     brand: deps.brand,
     pageChrome: platformTitlebarBlock(chrome, deps.chromeVariant, false, hybridOnly),
     platformName: deps.platformName,
     serverBase: ctx.serverBase,
-    activeLocal: deps.activeLocal,
-    provisionMode: deps.provisionMode,
+    activeLocal: ctx.activeLocal,
+    provisionMode: ctx.provisionMode,
     initModePrefill: deps.initModePrefill,
-    cloudServerBase: deps.cloudServerBase,
-    localSupported: () => deps.localServer.snapshot().supported,
+    cloudServerBase: deps.config.cloudBase(),
+    localSupported: deps.localServer.snapshot().supported,
   });
   // The SPA learns the desktop shape from the document itself: no probe, no race.
   const index = injectedIndex(
     deps.paths.webDir,
     bootScript({
-      provisionMode: deps.provisionMode,
-      activeLocal: deps.activeLocal,
+      provisionMode: ctx.provisionMode,
+      activeLocal: ctx.activeLocal,
       serverBase: ctx.serverBase,
-      localBase: deps.localBase,
+      localBase: ctx.localBase,
       workbenchKey: workbench.key,
     }),
     platformTitlebarBlock(chrome, deps.chromeVariant, true, hybridOnly),
@@ -88,14 +92,11 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
     ['/__desktop/close-confirm', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.closeConfirm) }],
     ['/__desktop/update-progress', { method: 'GET', handle: (req, res) => sendHtml(req, res, templates.updateProgress) }],
     ['/__desktop/server-config', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.serverConfig) }],
-    ['/__desktop/init', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.init()) }],
-    ['/__desktop/setup', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.setup()) }],
+    ['/__desktop/init', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.init) }],
+    ['/__desktop/setup', { method: 'GET', handle: (req, res) => sendHtml(req, res, pages.setup) }],
     ['/__desktop/setup/status', { method: 'GET', handle: (_req, res) => setupStatus(hub, res) }],
     ['/__desktop/setup/install', { method: 'POST', handle: (req, res) => startLocalInstall(ctx, hub, req, res) }],
     ['/__desktop/events', { method: 'GET', handle: (req, res, url) => desktopEvents(ctx, hub, req, res, url) }],
-    // Plain HTTP on the WebSocket routes: same 400 text as 1.0.x.
-    ['/__desktop/events/socket', { method: 'GET', handle: (_req, res) => sendText(res, 400, 'Connection header did not include \'upgrade\'') }],
-    ['/__desktop/update/status', { method: 'GET', handle: (_req, res) => sendJson(res, 200, hub.update) }],
   ]);
 
   const zoom = (req: http.IncomingMessage, res: http.ServerResponse, action: string): void => {
@@ -112,7 +113,8 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
   };
 
   const dispatch = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const url = requestUrl(req);
+    if (!url || !isOwnHost(req.headers, ctx.port)) return sendStatus(res, 400);
     const method = req.method ?? 'GET';
     const pathname = url.pathname;
     const route = routes.get(pathname);
@@ -132,10 +134,6 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
       }
       return zoom(req, res, action);
     }
-    if (RESOURCE_STREAM.test(pathname)) {
-      if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed(res, 'GET,HEAD');
-      return sendText(res, 400, 'Connection header did not include \'upgrade\'');
-    }
     if (isProxyPath(pathname)) return proxyHandler(ctx, req, res, url);
     if (pathname === '/' || pathname === '/index.html') return sendIndex(req, res, index);
     return serveStatic(req, res, deps.paths.webDir, pathname, index);
@@ -149,19 +147,16 @@ export async function startProxyWith(deps: ProxyDeps, tuning: Partial<ProxyTunin
   });
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on('error', () => socket.destroy());
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const url = requestUrl(req);
+    if (!url || !isOwnHost(req.headers, ctx.port)) return rejectUpgrade(socket, 400, 'Bad Request');
     if (req.method !== 'GET') return rejectUpgrade(socket, 405, 'Method Not Allowed');
     if (url.pathname === '/__desktop/events/socket') return desktopEventsSocket(ctx, hub, req, socket);
     if (RESOURCE_STREAM.test(url.pathname)) return resourceUpgrade(ctx, req, socket, head, url);
     rejectUpgrade(socket, 400, 'Bad Request');
   });
   server.on('clientError', (_error, socket) => socket.destroy());
-  const sockets = new Set<Socket | Duplex>();
+  const sockets = new Set<Socket>();
   server.on('connection', (socket: Socket) => {
-    sockets.add(socket);
-    socket.once('close', () => sockets.delete(socket));
-  });
-  server.on('upgrade', (_req: http.IncomingMessage, socket: Duplex) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
   });

@@ -112,12 +112,7 @@ async def consume_ticket(token: str) -> Optional[Dict[str, Any]]:
     r = get_redis()
     full = f"{TICKET_KEY_PREFIX}{key}"
     # GETDEL atomically reads and deletes (redis ≥ 6.2); prevents concurrent replay
-    try:
-        raw = await r.getdel(full)
-    except AttributeError:  # older clients lack getdel: degrade to get + delete
-        raw = await r.get(full)
-        if raw is not None:
-            await r.delete(full)
+    raw = await r.getdel(full)
     if raw is None:
         return None
     try:

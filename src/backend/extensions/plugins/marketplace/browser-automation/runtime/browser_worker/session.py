@@ -11,6 +11,12 @@ from .egress import BrowserEgress
 from .protocol import packet, VIEWPORT_LIMITS
 from .viewer import Viewer
 
+async def discard_download(download):
+    """Stops it and removes its file; one that never finished has none, and delete() would raise."""
+    await download.cancel()
+    if await download.failure() is None:
+        await download.delete()
+
 class BrowserSession:
     def __init__(self, config):
         self.config = config
@@ -63,17 +69,24 @@ class BrowserSession:
                    "proxy": {"server": proxy}, "args": ["--proxy-bypass-list=<-loopback>", "--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]}
         if self.config.get("executable"):
             options["executable_path"] = self.config["executable"]
-        from .launch import launch_browser
+        from .launch import connect_browser, launch_browser
+        # A container worker cannot reach the desktop shell's loopback.
+        endpoint = "" if self.config.get("_container_isolated", False) else self.config.get("cdp_endpoint", "")
         try:
-            self.browser = await launch_browser(self.playwright, options, container_isolated=self.config.get("_container_isolated", False))
+            if endpoint:
+                self.browser = await connect_browser(self.playwright, endpoint)
+            else:
+                self.browser = await launch_browser(self.playwright, options, container_isolated=self.config.get("_container_isolated", False))
         except BaseException:
             await self.egress.close()
             await self.playwright.stop()
             raise
-        self.context = await self.browser.new_context(
-            viewport={"width": 1280, "height": 800}, accept_downloads=True,
-            service_workers="block", storage_state=self.config.get("checkpoint"),
-        )
+        context_options = {"viewport": {"width": 1280, "height": 800}, "accept_downloads": True,
+                           "service_workers": "block", "storage_state": self.config.get("checkpoint")}
+        if endpoint:
+            # The shell's Chromium takes no launch flags: egress is set per context instead.
+            context_options["proxy"] = {"server": proxy, "bypass": "<-loopback>"}
+        self.context = await self.browser.new_context(**context_options)
         await self.context.route("**/*", self.policy.route)
         await self.context.route_web_socket("**/*", self.policy.websocket)
         self.context.on("page", lambda page: self.spawn(self.add_page(page)))
@@ -129,7 +142,7 @@ class BrowserSession:
         page = self.pages.get(tab)
         if not page or not cdp or self.closed:
             return
-        viewport = page.viewport_size
+        viewport, shown = page.viewport_size, self.latest_frame
         try:
             await cdp.send("Page.startScreencast", {"format": "jpeg", "quality": 75, "maxWidth": 1600, "maxHeight": 1200})
             data = await page.screenshot(type="jpeg", quality=75)
@@ -139,6 +152,9 @@ class BrowserSession:
             return
         # A new viewer's screenshot can finish after a popup switches targets.
         if self.closed or cdp != self.cdp or tab != self.active_tab or revision != self.viewport_revision or viewport != page.viewport_size:
+            return
+        # A live frame that arrived meanwhile is newer than the screenshot; every viewer has it.
+        if self.latest_frame is not shown:
             return
         self.frame_id += 1
         self.latest_frame = packet({"type": "frame", "tab_id": tab, "frame_id": self.frame_id, "viewport_revision": revision, "viewport": viewport}, data)
@@ -234,9 +250,7 @@ class BrowserSession:
 
     async def download_open(self, tab, download):
         if len(self.downloads) >= 50:
-            old = self.downloads.pop(next(iter(self.downloads)))
-            await old.cancel()
-            await old.delete()
+            await discard_download(self.downloads.pop(next(iter(self.downloads))))
         key = uuid.uuid4().hex
         self.downloads[key] = download
         await self.publish_state()

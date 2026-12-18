@@ -6,6 +6,7 @@ Interfaces between areas live in `src/main/contracts/`.
 |---|---|
 | Runtime | `native/` (N-API: Job Object, credentials, Windows process scan), `src/main/{local-server,payload,process}/` |
 | Proxy | `src/main/{proxy,workbench}/` (local reverse proxy, shell pages, events, workbench platform router) |
+| Browser host | `src/main/browser-host/` (CDP endpoint for browser workers, render socket for skill scripts, Chrome browser-target emulation), `src/main/windows/browser-{pages,render}.ts` (hidden offscreen pages, relayed loads, PDF), `scripts/render-relay.py` (Playwright's headless shell in the runtime) |
 | Session and config | `src/main/{config,session,hybrid,net}/` |
 | UI shell | `src/main/{index.ts,app,platform,windows,chrome,menu,navigation}/`, `src/preload/`, `shared/pages/download-flyout.html` |
 | Update and packaging | `src/main/update/`, `build/`, `electron-builder.config.cjs`, `scripts/` |

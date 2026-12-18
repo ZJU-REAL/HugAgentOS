@@ -349,9 +349,9 @@ def test_resolve_gateway_tool_rejects_a_stale_schema(monkeypatch, db_session):
     monkeypatch.setattr(
         mcp_cap,
         "resolve_gateway_target",
-        lambda uid, sid, **kwargs: (
+        lambda uid, sid: (
             {"transport": "streamable_http", "url": "https://mcp.example/mcp"}
-            if (uid, sid, kwargs.get("fresh")) == ("user-1", "allowed-server", True)
+            if (uid, sid) == ("user-1", "allowed-server")
             else None
         ),
     )

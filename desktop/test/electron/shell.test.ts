@@ -3,7 +3,7 @@
 // zoom persistence and close behaviour. Service modules are fakes (fixtures/fake-modules.ts).
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { mainWindowDimensions } from '../../src/main/windows/sizing.ts';
 import { calls, launch, pageMatching, trapExit, waitFor, type Launched } from './harness.ts';
@@ -64,18 +64,6 @@ describe('ui-shell', () => {
     assert.ok(!names.includes('flows.localSessionRestore'));
     assert.equal(await t.app.evaluate(() => (globalThis as any).__shellTest.state.updateStarted), true);
     assert.equal(new URL(t.main.url()).pathname, '/');
-    // Session and update ProxyDeps members are wired by bootstrap.
-    const extras = await t.app.evaluate(() => {
-      const d = (globalThis as any).__shellTest.state.proxyDeps;
-      return {
-        logout: typeof d.logout, sessionActive: typeof d.sessionActive, bridgeSync: typeof d.bridgeSync,
-        loginView: typeof d.loginView, updateStatus: typeof d.updateStatus, bridgeSecret: d.bridgeSecret,
-      };
-    });
-    assert.deepEqual(extras, {
-      logout: 'function', sessionActive: 'function', bridgeSync: 'function',
-      loginView: 'function', updateStatus: 'function', bridgeSecret: 'secret',
-    });
     await t.app.evaluate(() => (globalThis as any).__shellTest.state.proxyDeps.logout());
     assert.ok((await calls(t.app)).includes('flows.logout'));
   });
@@ -158,6 +146,8 @@ describe('ui-shell', () => {
   });
 
   it('sentinels: login flows, external and login-landing navigations', async () => {
+    const logouts = async () => (await calls(t.app)).filter((name) => name === 'flows.logout').length;
+    const before = await logouts();
     await navigate('main', '/__desktop/open-login');
     await navigate('main', '/__desktop/cancel-login');
     await navigate('main', 'https://example.com/');
@@ -166,13 +156,11 @@ describe('ui-shell', () => {
     const names = await calls(t.app);
     assert.ok(names.includes('flows.startDeviceLogin'));
     assert.ok(names.includes('flows.cancelDeviceLogin'));
-    assert.equal(names.filter((n) => n === 'flows.clearToLogin').length, 3);
+    assert.equal((await logouts()) - before, 3);
     assert.equal(new URL(t.main.url()).pathname, '/');
   });
 
-  it('sentinels: /__desktop/win minimize, toggle-maximize; drag is a no-op', async () => {
-    await navigate('main', '/__desktop/win?action=drag');
-    assert.equal(new URL(t.main.url()).pathname, '/');
+  it('sentinels: /__desktop/win minimize, toggle-maximize', async () => {
     await navigate('main', '/__desktop/win?action=toggle-maximize');
     await waitFor(t.app, () => (globalThis as any).__shellTest.shell.windows.get('main').isMaximized());
     await navigate('main', '/__desktop/win?action=toggle-maximize');
@@ -181,6 +169,38 @@ describe('ui-shell', () => {
     await waitFor(t.app, () => (globalThis as any).__shellTest.shell.windows.get('main').isMinimized());
     await t.app.evaluate(() => (globalThis as any).__shellTest.shell.windows.showMain());
     await waitFor(t.app, () => !(globalThis as any).__shellTest.shell.windows.get('main').isMinimized());
+  });
+
+  it('unsaved edits: window buttons still work, leaving asks, the login card does not', async () => {
+    const answer = (response: number) => t.app.evaluate(({ dialog }, r) => {
+      const g = globalThis as any;
+      (dialog as any).showMessageBox = async (...args: any[]) => { g.__dialogs.push(args[args.length - 1]); return { response: r, checkboxChecked: false }; };
+    }, response);
+    const asked = () => t.app.evaluate(() => (globalThis as any).__dialogs.filter((d: any) => d.type === 'question').length);
+    const edit = () => t.app.evaluate(async () => {
+      await (globalThis as any).__shellTest.shell.windows.get('main').webContents.executeJavaScript(
+        "window.__edited=true;window.addEventListener('beforeunload',(e)=>{e.preventDefault();e.returnValue='x';})", true);
+    });
+    const edited = () => t.main.evaluate(() => (window as any).__edited === true);
+    await edit();
+    await navigate('main', '/__desktop/win?action=toggle-maximize');
+    await waitFor(t.app, () => (globalThis as any).__shellTest.shell.windows.get('main').isMaximized());
+    await navigate('main', '/__desktop/win?action=toggle-maximize');
+    assert.equal(await asked(), 0);
+    await answer(1);
+    await t.app.evaluate(() => (globalThis as any).__shellTest.shell.dispatch('reload'));
+    await waitFor(t.app, () => (globalThis as any).__dialogs.some((d: any) => d.type === 'question'));
+    assert.equal(await edited(), true, 'staying keeps the edits');
+    await answer(0);
+    await navigate('main', '/');
+    await t.main.waitForFunction(() => (window as any).__edited === undefined && !!document.getElementById('ready'));
+    assert.equal(await asked(), 2);
+    await edit();
+    await t.app.evaluate(() => { const s = (globalThis as any).__shellTest.shell; s.windows.navigateSessionWindows(s.url('/__desktop/login')); });
+    await t.main.waitForURL('**/__desktop/login');
+    assert.equal(await asked(), 2);
+    await navigate('main', '/');
+    await t.main.waitForSelector('#ready');
   });
 
   it('menu sentinel new_window opens main-1; closing extra windows vs. the main anchor', async () => {
@@ -270,7 +290,11 @@ describe('ui-shell', () => {
     await new Promise((r) => setTimeout(r, 100));
     assert.ok((await calls(t.app)).includes('update.checkInteractive'));
   });
-  it('sentinels (last: exit leaves the shell quitting): config changes relaunch; save-server confirms first; connect-server opens the server page', async () => {
+  it('sentinels (last: exit leaves the shell quitting): config changes relaunch; save-server confirms first; the menu opens the server page', async () => {
+    // A link in the app's own pages (a chat message) cannot repoint the client.
+    await navigate('main', '/__desktop/provision?mode=cloud&base=https://evil.test');
+    assert.ok(!(await calls(t.app)).includes('config.provision'));
+    await navigate('main', '/__desktop/init');
     await navigate('main', '/__desktop/provision?mode=cloud&base=https://x.test');
     await navigate('main', '/__desktop/activate-local');
     await navigate('main', '/__desktop/save-server?base=https://y.test');
@@ -284,7 +308,10 @@ describe('ui-shell', () => {
     const exits = await t.app.evaluate(() => (globalThis as any).__exits);
     assert.deepEqual(exits[0], ['relaunch']);
     assert.ok(exits.some((e: unknown[]) => e[0] === 'exit'));
-    await navigate('main', '/__desktop/connect-server');
+    // app.exit() emits no 'will-quit': the exit path itself removes the render socket directory.
+    const socket = await t.app.evaluate(() => (globalThis as any).__shellTest.state.browserHost?.renderSocket);
+    if (process.platform !== 'win32') assert.equal(existsSync(path.dirname(socket)), false, socket);
+    await t.app.evaluate(() => (globalThis as any).__shellTest.shell.dispatch('server_config'));
     await waitFor(t.app, () => (globalThis as any).__shellTest.shell.windows.get('main').webContents.getURL().includes('/__desktop/server-config'));
     await navigate('main', '/');
     await t.main.waitForSelector('#ready');
@@ -317,6 +344,20 @@ describe('ui-shell persistence', () => {
       assert.ok(!names.includes('localServer.start'));
     } finally {
       fresh.app.process().kill();
+    }
+  });
+
+  it('a crashed page is loaded again', async () => {
+    const crashed = await launch();
+    try {
+      await crashed.app.evaluate(() => {
+        const wc = (globalThis as any).__shellTest.shell.windows.get('main').webContents;
+        wc.once('did-finish-load', () => { (globalThis as any).__reloaded = true; });
+        wc.forcefullyCrashRenderer();
+      });
+      await waitFor(crashed.app, () => (globalThis as any).__reloaded && !(globalThis as any).__shellTest.shell.windows.get('main').webContents.isCrashed());
+    } finally {
+      crashed.app.process().kill();
     }
   });
 });

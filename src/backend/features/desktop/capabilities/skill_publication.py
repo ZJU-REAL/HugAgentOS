@@ -1,4 +1,4 @@
-"""skill publication responsibilities."""
+"""Publish and retire device-local skills in the store and the installation index."""
 from __future__ import annotations
 from features.desktop.capabilities import skills
 from typing import Dict, Optional
@@ -7,7 +7,6 @@ from core.capabilities.identity_rules import KIND_SKILL, LOCAL_PROFILE
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import local_ref
 from features.desktop.capabilities.resolver import SOURCE_LOCAL, SOURCE_PLUGIN
-from features.desktop.capabilities import skills
 
 def publish_local_skill(
     skill_id: str,

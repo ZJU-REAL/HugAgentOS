@@ -1,5 +1,4 @@
-// User-visible strings of the ui area, unchanged from earlier releases.
-// Source of each entry is noted; `{name}`/`{version}`/`{error}` are filled by fmt().
+// User-visible strings of the ui area. `{name}`/`{version}`/`{error}` are filled by fmt().
 
 export const uiStrings = {
   // windows
@@ -61,7 +60,12 @@ export const uiStrings = {
   },
   // Default OK button of native message boxes, by system language.
   ok: { zh: '确定', en: 'OK' },
-  // Default context menu wording (as in 1.0.x), by system language.
+  // Leaving a page with unsaved edits, by system language.
+  unsaved: {
+    zh: { message: '这个页面有未保存的修改，离开后会丢失。', leave: '离开', stay: '留在此页' },
+    en: { message: 'This page has unsaved changes that will be lost.', leave: 'Leave', stay: 'Stay' },
+  },
+  // Default context menu wording, by system language.
   contextMenu: {
     zh: {
       undo: '撤销', redo: '重做', cut: '剪切', copy: '复制', paste: '粘贴', selectAll: '全选',

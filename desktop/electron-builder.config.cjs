@@ -6,7 +6,6 @@
 "use strict";
 
 const path = require("node:path");
-const fs = require("node:fs");
 
 const desktopDir = __dirname;
 const brandName = process.env.JX_BRAND_NAME || "HugAgentOS";
@@ -24,7 +23,6 @@ const variant = null;
 const productName = variant?.productName ?? brandName;
 
 const generated = (name) => path.join(desktopDir, "generated", name);
-const nativeModule = path.join(desktopDir, "native", "dist", "hugagent_native.node");
 
 /** Packaged resources: web app, shell pages, offline payloads, build metadata and the native module. */
 const extraResources = [
@@ -38,8 +36,7 @@ const extraResources = [
   },
   { from: generated("runtime-manifest.json"), to: "runtime-manifest.json" },
   { from: generated("bundle-flavor.json"), to: "bundle-flavor.json" },
-  { from: generated("brand.json"), to: "brand.json" },
-  ...(fs.existsSync(nativeModule) ? [{ from: nativeModule, to: "native/hugagent_native.node" }] : []),
+  { from: path.join(desktopDir, "native", "dist", "hugagent_native.node"), to: "native/hugagent_native.node" },
 ];
 
 module.exports = {
@@ -49,8 +46,11 @@ module.exports = {
   asar: true,
   compression: "normal",
   directories: { output: flavor === "update" ? "release-update" : "release", buildResources: "build" },
-  files: ["dist/**/*", "!dist/**/*.map", "package.json"],
-  extraMetadata: { main: "dist/main/index.cjs" },
+  // esbuild bundles every dependency into dist/.
+  files: ["dist/**/*", "!dist/**/*.map", "package.json", "!node_modules/**/*"],
+  // Chromium's own strings, in the languages the shell speaks (zh-TW users get its Chinese UI).
+  // macOS names them zh_CN.lproj, the other platforms zh-CN.pak.
+  electronLanguages: ["en-US", "zh-CN", "zh_CN", "zh-TW", "zh_TW"],
   extraResources,
   protocols: [{ name: `${brandName} desktop authentication`, schemes: ["hugagent"] }],
   publish: null,

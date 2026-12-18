@@ -19,14 +19,15 @@ What the backend can and cannot enforce is declared, not discovered at runtime:
   else is Medium or higher and not writable. The honest limit is the few Low
   areas other low-integrity software keeps for itself, such as
   ``%USERPROFILE%/AppData/LocalLow``.
-* **Reads** — *not* enforceable here. Integrity levels block writes upward, not
-  reads, so a policy that narrows reads or denies any path is refused rather
-  than half-applied. Codex refuses in the same situation and for the same
-  reason.
+* **Reads** — denied paths are enforced. Windows lets an object's own label also
+  forbid reading from below, so the private files and directories of a denied
+  path carry a Medium "no read up" label. Those labels stay on disk: they change
+  nothing for the user's own (Medium) programs. A file created next to something
+  the policy reopens is covered from the next command on.
 * **Network** — no mechanism without administrator rights (the filtering
   platform needs them). A policy that restricts the network is refused.
 
-Every one of those refusals is surfaced to the permission layer, which turns it
+A refusal is surfaced to the permission layer, which turns it
 into a message telling the user which permission scope would let the command run
 — never into a silently unconfined execution.
 """
@@ -35,10 +36,17 @@ from __future__ import annotations
 
 import os
 
-from core.sandbox.oslayer.models import AccessMode, PolicyContext, ResolvedFileSystem, SandboxPolicy
+from core.sandbox.oslayer.models import (
+    AccessMode,
+    PolicyContext,
+    ResolvedFileSystem,
+    SandboxPolicy,
+)
 
-from .backend import BasePlatformBackend, SandboxLaunch
+from .backend import SandboxBackend, SandboxLaunch
 from .errors import SandboxUnavailableError
+from .paths import is_within
+from .windows_runtime import root_key
 
 # Name of the private scratch directory the sandbox uses instead of the user's
 # shared temp folder. See :func:`scratch_directory` for why it exists.
@@ -59,6 +67,48 @@ def scratch_directory(state_dir: str) -> str:
     the same outcome with a private tmpfs; this is the Windows spelling of it.
     """
     return os.path.join(state_dir, SCRATCH_DIRNAME)
+
+
+def _real_key(path: str) -> str:
+    """One spelling per directory: a policy may name it through a link or a short (8.3) name."""
+    return root_key(os.path.realpath(path))
+
+
+def _reading_boundary(resolved: ResolvedFileSystem, scratch: str) -> tuple[list[str], list[str]]:
+    """``(no_read, readable)``: what to close inside the denied paths, and what stays open there.
+
+    A label is written to every file below it. Closing a denied directory as a
+    whole and reopening the installed programs inside would touch tens of
+    thousands of files twice, so the walk steps around whatever stays open and
+    closes only its neighbours: the databases, credentials and logs.
+    """
+    access = {_real_key(entry.path): entry.access for entry in resolved.entries}
+    open_keys = {key for key, mode in access.items() if mode is not AccessMode.DENY}
+    open_keys.add(_real_key(scratch))
+    no_read: list[str] = []
+    readable: list[str] = []
+    seen: set[str] = set()
+
+    def visit(path: str) -> None:
+        key = _real_key(path)
+        # A link holds nothing: labeling it would label wherever it points.
+        if key in seen or key != root_key(path):
+            return
+        seen.add(key)
+        if key in open_keys:
+            # Writable roots are labeled on their own.
+            if access.get(key) is AccessMode.READ:
+                readable.append(path)
+        elif any(is_within(other, key) for other in open_keys):
+            for child in os.scandir(path):
+                visit(child.path)
+        else:
+            no_read.append(path)
+
+    for entry in resolved.entries:
+        if entry.access is AccessMode.DENY and os.path.exists(entry.path):
+            visit(os.path.realpath(entry.path))
+    return no_read, readable
 
 
 def build_plan(resolved: ResolvedFileSystem, context: PolicyContext) -> dict:
@@ -88,15 +138,21 @@ def build_plan(resolved: ResolvedFileSystem, context: PolicyContext) -> dict:
             {"path": access_root.root, "read_only": [p for p in read_only if os.path.exists(p)]}
         )
 
-    plan: dict = {"state_dir": context.state_dir, "writable_roots": writable}
+    scratch = scratch_directory(context.state_dir)
+    no_read, readable = _reading_boundary(resolved, scratch)
+    plan: dict = {
+        "state_dir": context.state_dir,
+        "writable_roots": writable,
+        "readable": readable,
+        "no_read": no_read,
+    }
     if wants_scratch:
-        scratch = scratch_directory(context.state_dir)
         writable.append({"path": scratch, "read_only": []})
         plan["scratch_dir"] = scratch
     return plan
 
 
-class WindowsLowIntegrityBackend(BasePlatformBackend):
+class WindowsLowIntegrityBackend(SandboxBackend):
     """Confines a command with a Low-integrity token and per-root labels."""
 
     name = "windows_low_integrity"
@@ -114,10 +170,6 @@ class WindowsLowIntegrityBackend(BasePlatformBackend):
                 "Windows 低完整性沙箱无法在不提权的情况下阻断网络"
                 "（需要管理员权限的网络过滤平台），已拒绝执行"
             )
-        if not resolved.has_full_disk_read_access:
-            return "Windows 低完整性沙箱无法限制读取范围，已拒绝执行"
-        if resolved.roots_for(AccessMode.DENY):
-            return "Windows 低完整性沙箱无法执行「禁止访问」条目，已拒绝执行"
         return ""
 
     def _build_launch(

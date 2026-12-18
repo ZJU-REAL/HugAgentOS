@@ -5,7 +5,6 @@ export const UI_CHAT_DICT: Record<string, string> = {
   '{count} 个版本': '{count} versions',
   '{id}、你': '{id}, you',
   '{time}失效': 'expires {time}',
-  '不放进项目': 'No project',
   '默认': 'Default',
   '从网络下载': 'Download from the internet',
   '保存 {n} 个文件': 'Save {n} files',

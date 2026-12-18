@@ -64,7 +64,9 @@ async def test_plan_bar_and_canonical_results_survive_workflow_and_persistence(
                 user_id="",
                 chat_id="",
                 run_id="",
-                tool_effect_links={},
+                # What DurableToolDispatch records: the tool's result metadata,
+                # which carries update_plan's resolved checklist.
+                tool_effect_links={"plan-1": {"plan": plan}},
                 apply_request_context=lambda ctx, text: None,
                 context=[Msg(name="assistant", role="assistant", content=[result])],
                 pending_model_steps=[

@@ -1,4 +1,4 @@
-"""capability workcopies responsibilities."""
+"""Cloud side: read and commit editable copies of account-owned capabilities."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute

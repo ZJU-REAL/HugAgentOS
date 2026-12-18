@@ -24,10 +24,6 @@ export class StatusHub {
     this.#unsubscribe.push(ctx.deps.session.onChange(() => this.notify()));
   }
 
-  get update(): UpdateStatus {
-    return this.#update;
-  }
-
   /** ProxyHandle.emit: 'update' replaces the update field; anything else re-reads the status. */
   emit(event: string, payload: unknown): void {
     if (event === 'update' && payload && typeof payload === 'object') {
@@ -53,7 +49,7 @@ export class StatusHub {
     return () => this.#listeners.delete(listener);
   }
 
-  /** Status frame, field order unchanged (service fields first). */
+  /** The status frame: service fields first, then shell fields. */
   status(withLogs = true): Record<string, unknown> {
     const { deps } = this.#ctx;
     const service = deps.localServer.snapshot();
@@ -66,13 +62,13 @@ export class StatusHub {
       ready: service.ready,
       supported: service.supported,
       server_base: service.server_base,
-      active_local: deps.activeLocal,
+      active_local: this.#ctx.activeLocal,
       current_server_base: this.#ctx.serverBase,
-      local_server_base: deps.localBase,
-      provision_mode: deps.provisionMode,
+      local_server_base: this.#ctx.localBase,
+      provision_mode: this.#ctx.provisionMode,
       has_session: deps.session.token() !== null,
       session_restoring: deps.session.restoring,
-      bridge: this.#ctx.bridgeSync(),
+      bridge: deps.session.snapshot().bridge,
       update: this.#update,
     };
   }

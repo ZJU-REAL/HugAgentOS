@@ -1,4 +1,4 @@
-"""skill hashes responsibilities."""
+"""Content digests of skill packages, cached on their file signatures."""
 from __future__ import annotations
 import hashlib
 from pathlib import Path

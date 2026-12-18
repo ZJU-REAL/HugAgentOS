@@ -4,7 +4,7 @@ from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_candidates as skill_catalog
 from features.desktop.capabilities import skills
 
-from features.desktop.capabilities import connectors, plugins, registry, skills
+from features.desktop.capabilities import connectors, plugins, registry
 from core.harness.capability_errors import NameConflict
 
 
@@ -79,7 +79,6 @@ def resolve_explicit_ids(user_id, allowed_skill_ids, allowed_mcp_ids, explicit_s
     For names present in the desktop store, its current resolver is authoritative.
     This function never installs a component or imports a cloud credential.
     """
-    from features.desktop.bridge import client as bridge
 
     skill_candidates = skill_catalog.candidates(user_id)
     # The selected names may use a ready skill whose default switch is off.

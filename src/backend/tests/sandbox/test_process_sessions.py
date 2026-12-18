@@ -113,6 +113,8 @@ async def test_cancelled_http_wait_does_not_cancel_process(runner, yield_on_outp
         await waiting
     result = (await poll(runner, started["session_id"])).json()
     assert result["stdout"] == "survived"
+    while result["status"] == "running":  # woken by the output, just before the exit
+        result = (await poll(runner, started["session_id"])).json()
     assert result["exit_code"] == 0
 
 
@@ -366,3 +368,29 @@ async def test_output_wait_wakes_for_new_increment_without_repeating_old_output(
     assert response.json()["stdout"] == "second"
     assert response.json()["status"] == "running"
     await poll(runner, result["session_id"], chars="\x03")
+
+
+async def test_a_large_log_is_drained_without_waiting_between_reads(runner):
+    """The wait between polls paces a running command, not the reading of its output."""
+    size = 8 * 1024 * 1024
+    started = asyncio.get_running_loop().time()
+    result = await start_command(runner, f"head -c {size} /dev/zero", yield_time_ms=10000)
+    assert result["exit_code"] == 0
+    assert len(result["stdout"]) + result["output_omitted_chars"] == size
+    # 32 reads of 256 KiB used to take 3.2 s at one read per 100 ms.
+    assert asyncio.get_running_loop().time() - started < 2
+
+
+def test_a_short_command_is_polled_sooner_than_a_long_one(tmp_path, monkeypatch):
+    from core.sandbox.runner import process_api
+
+    now = [100.0]
+    monkeypatch.setattr(process_api.time, "monotonic", lambda: now[0])
+    handle = process_api.LocalHandle(tmp_path)
+    delays = []
+    for elapsed in (0, 0.2, 60):
+        now[0] = 100.0 + elapsed
+        delays.append(handle.next_poll_delay())
+    for stream in (handle.stdin, handle.stdout, handle.stderr, *handle.readers):
+        stream.close()
+    assert delays == [0.005, pytest.approx(0.025), 0.1]

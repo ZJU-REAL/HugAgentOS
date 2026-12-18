@@ -22,7 +22,6 @@ export function createShell(rt: ShellRuntime, lifecycle: Lifecycle): Shell {
     () => windows.all().filter(({ label }) => isSessionWindow(label)).map(({ win }) => win),
     (message, error) => log('zoom', message, error),
   );
-  const origin = () => `http://127.0.0.1:${rt.port}`;
   shell = {
     rt,
     windows,
@@ -33,10 +32,8 @@ export function createShell(rt: ShellRuntime, lifecycle: Lifecycle): Shell {
     },
     exit: (opts) => lifecycle.exit(opts),
     isQuitting: () => lifecycle.isQuitting(),
-    url: (path) => `${origin()}${path.startsWith('/') ? path : `/${path}`}`,
-    homeUrl: () => `${origin()}/`,
-    loginIdleUrl: () => `${origin()}/__desktop/login`,
-    waitingUrl: () => `${origin()}/__desktop/login?waiting=1`,
+    url: (path) => `http://127.0.0.1:${rt.port}${path}`,
+    homeUrl: () => shell.url('/'),
     async info(message, title) {
       const parent = BrowserWindow.getFocusedWindow();
       const options = { type: 'info' as const, title: title ?? rt.brand.name, message, buttons: [okLabel()] };

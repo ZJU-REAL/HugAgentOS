@@ -161,21 +161,6 @@ def _render_apt(merged: Dict[str, Optional[str]]) -> str:
     return "".join([_APT_HEADER, *(f"{name}\n" for name in sorted(merged, key=str.lower))])
 
 
-def render_pip_requirements(db: Session) -> str:
-    """Return the body of `requirements-skills.txt`."""
-    return _render_pip(_collect(db, "pip"))
-
-
-def render_npm_package_json(db: Session) -> str:
-    """Return the body of `package-skills.json`."""
-    return _render_npm(_collect(db, "npm"))
-
-
-def render_apt_packages(db: Session) -> str:
-    """Return the body of `apt-skills.txt`."""
-    return _render_apt(_collect(db, "apt"))
-
-
 def aggregate_all(db: Session) -> Dict[str, Any]:
     """Compute all three manifest bodies + names + a stable hash, without touching disk.
 

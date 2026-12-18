@@ -1,7 +1,7 @@
 // Shared state of the local-server manager: status, subscribers, ready generation, child.
 import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import path from 'node:path';
-import type { LocalServerStatus, ManagedChild, PayloadTarget, SpawnOptions } from '../contracts/index.ts';
+import type { BrowserHostEndpoints, LocalServerStatus, ManagedChild, PayloadTarget, SpawnOptions } from '../contracts/index.ts';
 import { type Layout, type PayloadPaths, resolvedActive } from '../payload/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { probeHealth } from './health.ts';
@@ -44,9 +44,12 @@ export class ManagerState {
   readyChildPid: number | null = null;
   installRunning = false;
   shuttingDown = false;
+  /** A data rollback in progress; never rejects. */
+  restoring: Promise<void> = Promise.resolve();
   healthMonitor = false;
   readyCache: { at: number; ready: boolean } | null = null;
   bridgeSecret: string | null = null;
+  browserHost: BrowserHostEndpoints | null = null;
   runtimeSources: string[] | null = null;
   private listeners = new Set<() => void>();
   private startChain: Promise<unknown> = Promise.resolve();

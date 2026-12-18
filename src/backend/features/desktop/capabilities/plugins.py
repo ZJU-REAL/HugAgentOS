@@ -35,7 +35,6 @@ def cloud_binding_ids(
     plugin_ids: Iterable[str], *, user_id: Optional[str]
 ) -> tuple[list[str], list[str]]:
     """Expand selected, authorized cloud definitions without preparing their files."""
-    from features.desktop.capabilities import skills
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier, component_hash
     from core.harness.capability_errors import IntegrityFailed, NameConflict
 
@@ -235,7 +234,6 @@ def readiness(
 
 def enabled_cloud_skill_intents(user_id):
     """Skill intentions of enabled plugins in the current authorized account."""
-    from features.desktop.capabilities import skills
     from features.desktop.capabilities.dependency import _identifier
 
     if not skill_account.account_authorized_for(user_id):

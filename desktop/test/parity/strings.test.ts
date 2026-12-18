@@ -31,6 +31,13 @@ const NO_ELECTRON_COUNTERPART: Record<string, string> = {
   '本机版本状态路径无父目录': 'path.dirname always returns a parent',
   '运行时下载路径无效': 'path.dirname always returns a parent',
   '运行时目录无效': 'path.dirname always returns a parent',
+  '序列化失败: {}': 'JSON.stringify of a plain server.json object cannot fail',
+  // The one-time move of <root>/data to ~/.hugagent: every client since 0.5.185 has done it.
+  '目标目录没有父目录：{}': 'the data-directory migration is gone',
+  '移除空目录 {} 失败：{}': 'the data-directory migration is gone',
+  '无法把 {} 移到 {}：{}': 'the data-directory migration is gone',
+  '初始化更新器失败：{}': 'the updater is plain fetch; there is nothing to initialize',
+  '缺少自检输出管道': 'spawn always provides the output pipes',
   // Archive steps that node-tar / extract-zip do not expose separately.
   '恢复服务文件权限失败：{}': 'extract-zip creates each file with its mode; there is no separate chmod step',
   '读取运行时路径失败：{}': 'node-tar always decodes entry paths, so non-UTF-8 names cannot fail here',

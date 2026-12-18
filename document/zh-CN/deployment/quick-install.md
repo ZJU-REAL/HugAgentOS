@@ -140,7 +140,7 @@ hugagent-server doctor     # 环境自检（Python 版本、端口占用、数�
 
 **开箱可用**
 - **核心对话 + ReAct 工具编排 + 计划模式 + 断线续播 + 引用标注**。
-- **代码执行（bash / Python）**：以宿主子进程执行，并由操作系统自己的沙箱约束——Linux 用 `bubblewrap`、macOS 用 `sandbox-exec`、Windows 用低完整性级别（Low IL）进程。除「完全放开」外的每一档权限都会进沙箱：可写范围限定在工作区与你授权的文件夹，可写目录里的 `.git` 保持只读，临时目录是命令私有的；把「网络」这一类设为「阻止」时，Linux 与 macOS 会连网络一起断开。沙箱后端不可用、或这条策略在当前系统上无法完整执行时，命令会被拒绝并说明原因，不会退化成裸执行。文件工具使用同一套读写权限策略，工作区位于 `~/.hugagent/workspace/`。这仍是单用户本机形态，不等同于多租户容器隔离。
+- **代码执行（bash / Python）**：以宿主子进程执行，并由操作系统自己的沙箱约束——Linux 用 `bubblewrap`、macOS 用 `sandbox-exec`、Windows 用低完整性级别（Low IL）进程。除「完全放开」外的每一档权限都会进沙箱：可写范围限定在工作区与你授权的文件夹，可写目录里的 `.git` 保持只读，本程序自己的数据目录（对话库、凭据）不可读，临时目录是命令私有的；把「网络」这一类设为「阻止」时，Linux 与 macOS 会连网络一起断开。沙箱后端不可用、或这条策略在当前系统上无法完整执行时，命令会被拒绝并说明原因，不会退化成裸执行。文件工具使用同一套读写权限策略，工作区位于 `~/.hugagent/workspace/`。这仍是单用户本机形态，不等同于多租户容器隔离。
 - **内置技能**（word / excel / ppt / pdf 编辑等 5 个）：安装时同步到工作区，沙箱可直接调用其脚本。
 - **内置工具型 MCP**：互联网搜索 / 网页抓取 / 知识库检索等——服务本身正常运行（部分需配置对应外部服务或密钥才有数据，见下）。
 - **数据可视化（图表）**：安装脚本会装 matplotlib；装上即可用。
@@ -175,7 +175,7 @@ hugagent-server doctor     # 环境自检（Python 版本、端口占用、数�
 | 想换模型 / 改配置 | 重跑 `hugagent-server onboard`，或登录后到「设置 → 系统管理 → 模型服务 / 服务配置」调整 |
 | PPT/Word 预览提示 LibreOffice 未安装 | 重新运行一键安装器并在提示时选择安装；Debian/Ubuntu 也可执行 `sudo apt-get update && sudo apt-get install -y libreoffice-impress libreoffice-writer libreoffice-calc`，然后重启 HugAgentOS |
 | bash 提示缺少 OS 沙箱运行器 | Linux 安装 `bubblewrap`（Debian/Ubuntu：`sudo apt-get install bubblewrap`）后重启。装上之前，除「完全放开」外的权限档会直接拒绝执行本机命令——这是设计如此，不会退化成无隔离运行 |
-| bash 提示当前系统无法执行这条策略 | 说明这一档要求的隔离超出了本系统能力，例如 Windows 的低完整性沙箱无法限制读取范围、也无法在不提权的情况下断网。按提示放宽对应设置（如把「网络」类别从「阻止」改回「确认」），或换到能提供该能力的系统 |
+| bash 提示当前系统无法执行这条策略 | 说明这一档要求的隔离超出了本系统能力，例如 Windows 的低完整性沙箱无法在不提权的情况下断网。按提示放宽对应设置（如把「网络」类别从「阻止」改回「确认」），或换到能提供该能力的系统 |
 | 技能执行反复出现 `fork: Resource temporarily unavailable` | 停止当前服务，重新运行公开安装器完成升级，再启动 `hugagent-server`。旧版本若留下子进程，先检查当前用户的进程，必要时注销当前登录会话后重试。 |
 | 环境是否就绪 | `hugagent-server doctor` 一次性自检 |
 

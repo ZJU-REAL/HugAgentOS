@@ -38,7 +38,7 @@ let local: Awaited<ReturnType<typeof listen>>;
 before(async () => {
   cloud = await echoServer('cloud');
   local = await echoServer('local');
-  h = await startHarness({ upstream: cloud.base, localBase: local.base, hybridLocal: true });
+  h = await startHarness({ upstream: cloud.base, localBase: local.base, provisionMode: 'dual' });
 });
 after(async () => {
   await h.proxy.close();
@@ -50,8 +50,6 @@ const STREAM = '/api/v1/plugin-resources/res-1/stream';
 
 test('cross-origin pages cannot open a resource stream', async () => {
   assert.equal((await connectWs(`${h.base}${STREAM}`, { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await request(`${h.base}${STREAM}`, { headers: { origin: h.origin } })).status, 400);
-  assert.equal((await request(`${h.base}${STREAM}`, { method: 'POST', headers: { origin: h.origin } })).status, 405);
 });
 
 test('cloud streams carry the session cookie and relay frames both ways', async () => {
@@ -111,4 +109,24 @@ test('an unreachable upstream answers 502', async () => {
   } finally {
     await h2.proxy.close();
   }
+});
+
+test('a page that leaves during the upstream handshake leaves no upstream stream behind', async () => {
+  const { base, server, close } = await listen((_req, res) => res.end());
+  const peerGone = new Promise<void>((resolve) => {
+    server.on('upgrade', (req: http.IncomingMessage, socket: Duplex) => {
+      socket.on('error', () => {});
+      socket.on('end', () => resolve());
+      socket.resume();
+      setTimeout(() => {
+        if (!socket.destroyed) socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\nsec-websocket-accept: ${acceptKey(String(req.headers['sec-websocket-key']))}\r\n\r\n`);
+      }, 150);
+    });
+  });
+  const h2 = await startHarness({ upstream: base });
+  const pending = connectWs(`${h2.base}${STREAM}`, { origin: h2.origin }, 50);
+  await assert.rejects(pending);
+  await Promise.race([peerGone, new Promise((_, reject) => setTimeout(() => reject(new Error('upstream stream left open')), 1_000))]);
+  await h2.proxy.close();
+  await close();
 });

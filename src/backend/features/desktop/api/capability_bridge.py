@@ -1,4 +1,4 @@
-"""capability bridge responsibilities."""
+"""Desktop shell → local backend: push or clear the cloud identity and report sync progress."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute

@@ -1,7 +1,6 @@
 // User-visible strings of the local-server area (local-server/, payload/, process/).
-// Wording is unchanged from earlier releases.
 // A string ending in "：" is a prefix the caller completes with the underlying error.
-export const local_serverStrings = {
+export const localServerStrings = {
   // manager / supervisor
   notInstalled: '尚未安装本机服务',
   ready: '本机服务已就绪',
@@ -161,7 +160,6 @@ export const local_serverStrings = {
   staleKillUnavailable: '无法回收上次本机服务进程：',
   staleKillFailed: (code: number) => `回收上次本机服务进程失败（退出码 ${code}）`,
   runningCheckFailed: '无法检查已运行的本机服务：',
-  diagnosticNoPipe: '缺少自检输出管道',
   diagnosticCancelled: '自检已取消',
   diagnosticTimeout: '运行环境自检超时',
   diagnosticFailed: '离线 Python 自检失败：',

@@ -4,14 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import type {
-  AppConfig, AppPaths, Brand, ConfigStore, ConfigView, LocalServerManager, Prefs, ProvisionMode, ProxyDeps, ProxyHandle, UpdateStatus,
+  AppConfig, AppPaths, Brand, BrowserHostEndpoints, ConfigStore, ConfigView, LocalServerManager, Prefs, ProvisionMode, ProxyDeps, ProxyHandle, UpdateStatus,
 } from '../../../src/main/contracts/index.ts';
 import type { ShellModules } from '../../../src/main/app/modules.ts';
-import type { DesktopHybridBridge } from '../../../src/main/hybrid/index.ts';
 import type { HttpClient } from '../../../src/main/net/index.ts';
 import { loadChromeAssets, platformTitlebarBlock } from '../../../src/main/proxy/chrome.ts';
 import {
-  createDeviceLogin, emptyBridgeSync, Epoch, type DesktopSessionState, type SessionFlows,
+  createDeviceLogin, emptyBridgeSync, Epoch, type DesktopSessionState, type SessionFlows, type SessionHybridHooks,
 } from '../../../src/main/session/index.ts';
 
 export interface TestState {
@@ -20,6 +19,7 @@ export interface TestState {
   provisioned: boolean;
   proxyDeps: ProxyDeps | null;
   updateStarted: boolean;
+  browserHost: BrowserHostEndpoints | null;
   record(name: string, ...args: unknown[]): void;
 }
 
@@ -29,6 +29,7 @@ export const state: TestState = {
   provisioned: process.env.HUGAGENT_TEST_PROVISIONED !== '0',
   proxyDeps: null,
   updateStarted: false,
+  browserHost: null,
   record(name, ...args) { this.calls.push({ name, args }); },
 };
 
@@ -117,6 +118,7 @@ function startFakeProxy(deps: ProxyDeps) {
         origin: `http://127.0.0.1:${port}`,
         close: () => new Promise<void>((done) => server.close(() => done())),
         emit: () => {},
+        workbenchKey: 'key',
       });
     });
   });
@@ -124,7 +126,6 @@ function startFakeProxy(deps: ProxyDeps) {
 
 const localServer = {
   serverBase: 'http://127.0.0.1:32101',
-  isInstalled: () => true,
   needsInstall: () => false,
   installInBackground: () => state.record('localServer.install'),
   startInBackground: () => state.record('localServer.start'),
@@ -141,6 +142,7 @@ const localServer = {
   subscribe: () => () => {},
   notifyChanged: () => {},
   setBridgeSecret: () => {},
+  setBrowserHost: (host) => { state.browserHost = host; },
   setRuntimeSources: (bases: string[]) => state.record('localServer.setRuntimeSources', bases),
 } satisfies LocalServerManager;
 
@@ -166,7 +168,6 @@ const updateStatus = (): UpdateStatus => ({ current_version: brand.appVersion, a
 
 /** The shell never reaches the network with the fakes. */
 const httpClient = {
-  insecureTls: false,
   request: async () => { throw new Error('no network in shell tests'); },
   agentFor: () => new http.Agent(),
   destroy: () => {},
@@ -218,54 +219,27 @@ export const fakeModules = {
       saveUiZoom: (zoom: number) => write({ ui_zoom: zoom }),
     } satisfies Prefs;
   },
-  currentTarget: () => 'darwin-aarch64',
   createLocalServerManager: () => localServer,
   loadOrCreateBridgeSecret: () => 'secret',
   loadOrCreateDeviceId: () => 'device',
-  createHybridBridge: (deps) => ({
-    context: {
-      http: deps.http,
-      cloudBase: deps.config.serverBaseTrimmed(),
-      cookieName: deps.config.raw.cookie_name,
-      session: deps.session,
-      bridgeSecret: deps.bridgeSecret,
-      deviceId: deps.deviceId,
-      localBase: deps.localServer.serverBase,
-      notifyChanged: () => {},
-    },
-    onCloudLogin: () => {},
-    onLogout: () => {},
-    clearCloudBridge: async () => {},
-    bridgeSecret: deps.bridgeSecret,
-    deviceId: deps.deviceId,
-  } satisfies DesktopHybridBridge),
+  createHybridBridge: () => ({ onCloudLogin: () => {}, clearCloudBridge: async () => {} } satisfies SessionHybridHooks),
   createHttpClient: () => httpClient,
   createSessionState: () => sessionState(),
   createTokenStore: () => ({ load: () => state.token, save: () => {}, clear: () => {} }),
   createDeviceLogin: () => createDeviceLogin(),
-  createSessionFlows: (input) => ({
+  createSessionFlows: () => ({
     startupProbe: () => state.record('flows.startupProbe'),
     localSessionRestore: () => state.record('flows.localSessionRestore'),
     handleDeepLink: (url: string) => state.record('flows.handleDeepLink', url),
     logout: async () => state.record('flows.logout'),
     startDeviceLogin: () => state.record('flows.startDeviceLogin'),
-    cancelDeviceLogin: () => state.record('flows.cancelDeviceLogin'),
-    clearToLogin: () => state.record('flows.clearToLogin'),
-    cancelLogin: async () => state.record('flows.cancelLogin'),
-    clearDesktopSession: async () => { state.record('flows.clearDesktopSession'); return input.session.epoch.current(); },
-    cancelAttempt: () => state.record('flows.cancelAttempt'),
-    resetLoginState: async () => { state.record('flows.resetLoginState'); return true; },
-    homeUrl: () => input.urls.home,
-    waitingUrl: () => input.urls.waiting,
-    loginIdleUrl: () => input.urls.loginIdle,
+    cancelDeviceLogin: async () => state.record('flows.cancelDeviceLogin'),
   } satisfies SessionFlows),
   startProxy: (deps) => startFakeProxy(deps),
   createUpdateService: () => ({
     start: () => { state.updateStarted = true; },
     checkInteractive: async () => state.record('update.checkInteractive'),
     stop: () => {},
-    status: updateStatus,
-    subscribe: () => () => {},
   }),
   updateStatus,
   subscribeUpdateStatus: () => () => {},

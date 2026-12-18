@@ -8,10 +8,13 @@ from core.harness import log_audit
 from core.harness import log_context
 from core.harness import log_records
 from core.harness import log_writer_constants
+from core.harness.run_overrides import records_logs
 
 logger = get_logger(__name__)
 
 async def write_tool_call(record: Dict[str, Any]) -> None:
+    if not records_logs():  # a shadow run leaves no call logs
+        return
     record.setdefault("source", log_context.current_source())
     record.setdefault("subagent_log_id", log_context.current_subagent_log_id())
     ctx = log_context.context_ids()
@@ -43,7 +46,7 @@ async def write_tool_call(record: Dict[str, Any]) -> None:
 async def start_subagent_log(record: Dict[str, Any]) -> str:
     log_id = record.get("id") or log_context.new_id()
     record["id"] = log_id
-    if not log_writer_constants.SUBAGENT_LOG_ENABLED:
+    if not log_writer_constants.SUBAGENT_LOG_ENABLED or not records_logs():
         return log_id
     ctx = log_context.context_ids()
     record.setdefault("trace_id", ctx["trace_id"])
@@ -72,7 +75,7 @@ async def finish_subagent_log(
     error_message: Optional[str] = None,
     duration_ms: Optional[int] = None,
 ) -> None:
-    if not log_writer_constants.SUBAGENT_LOG_ENABLED or not subagent_log_id:
+    if not log_writer_constants.SUBAGENT_LOG_ENABLED or not subagent_log_id or not records_logs():
         return
     updates = {
         "output_content": output_content,
@@ -92,6 +95,8 @@ async def finish_subagent_log(
 async def write_skill_call(record: Dict[str, Any]) -> str:
     log_id = record.get("id") or log_context.new_id()
     record["id"] = log_id
+    if not records_logs():  # a shadow run leaves no call logs
+        return log_id
     ctx = log_context.context_ids()
     record.setdefault("trace_id", ctx["trace_id"])
     record.setdefault("user_id", ctx["user_id"])

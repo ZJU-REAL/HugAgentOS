@@ -37,7 +37,7 @@ export function usePluginMarket({ active, onInstalled, scopeLabel, excludedSlugs
   };
   const start = (plugin: PluginListItem) => { if (secretsOf(plugin).length) setAsking(plugin.slug); else void install(plugin, {}); };
 
-  // 公司统一装的也算已安装，能直接打开
+  // 组织统一装的也算已安装，能直接打开
   const openerOf = (plugin: PluginListItem) => open?.(plugin);
 
   return {

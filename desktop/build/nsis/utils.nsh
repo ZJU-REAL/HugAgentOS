@@ -1,22 +1,8 @@
 ; From the MIT-licensed installer template (see LICENSE-nsis-template.txt); CheckIfAppIsRunning uses nsProcess.
-; Change shell and registry context based on running
-; architecture and chosen install mode.
+; Per-user, x64-only installer: the current user's folders and the 64-bit registry view.
 !macro SetContext
-  !if "${INSTALLMODE}" == "currentUser"
-    SetShellVarContext current
-  !else if "${INSTALLMODE}" == "perMachine"
-    SetShellVarContext all
-  !endif
-
-  ${If} ${RunningX64}
-    !if "${ARCH}" == "x64"
-      SetRegView 64
-    !else if "${ARCH}" == "arm64"
-      SetRegView 64
-    !else
-      SetRegView 32
-    !endif
-  ${EndIf}
+  SetShellVarContext current
+  SetRegView 64
 !macroend
 
 ; Checks whether app is running or not and prompts to kill it.
@@ -129,21 +115,6 @@
           ${IUnknown::Release} $1 ""
       ${EndIf}
       ${IUnknown::Release} $0 ""
-  ${EndIf}
-!macroend
-
-; Set target path for a .lnk shortcut
-!macro SetShortcutTarget shortcut target
-  !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
-  ${If} $0 P<> 0
-    ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
-    ${If} $1 P<> 0
-      ${IPersistFile::Load} $1 '("${shortcut}", ${STGM_READWRITE})'
-      ${IShellLink::SetPath} $0 '(w "${target}")'
-      ${IPersistFile::Save} $1 '("${shortcut}",1)'
-      ${IUnknown::Release} $1 ""
-    ${EndIf}
-    ${IUnknown::Release} $0 ""
   ${EndIf}
 !macroend
 

@@ -334,6 +334,7 @@ async def create(
                 "chromium_sandbox_unavailable",
                 "chromium_runtime_missing",
                 "chromium_launch_failed",
+                "browser_host_unavailable",
                 "runtime_process_failed",
                 "runtime_start_timeout",
                 "runtime_start_failed",

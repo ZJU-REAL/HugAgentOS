@@ -1,8 +1,8 @@
 // Start, watch and stop the local backend.
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { resolvedActive, stringEnv } from '../payload/index.ts';
+import { releasesRoot, resolvedActive, stringEnv } from '../payload/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { pumpOutput, RotatingLog, tailFile } from './logging.ts';
@@ -80,20 +80,21 @@ export function startServer(state: ManagerState): Promise<void> {
     if (!state.isInstalled()) throw new Error(S.notInstalledYet);
     const release = resolvedActive(state.config.layout);
     if (!release) throw new Error(S.releaseStateInvalid);
-    if (await state.probeReady()) {
-      if (state.childAlive()) {
-        state.update('ready', 100, S.ready);
-        monitorHealth(state);
-        return;
-      }
-      // A listener this process did not spawn is never adopted: it may run an older
-      // release, it would outlive us, and on macOS its TCC attribution is already broken.
+    const listening = await state.probeReady();
+    if (listening && state.childAlive()) {
+      state.update('ready', 100, S.ready);
+      monitorHealth(state);
+      return;
+    }
+    // A listener this process did not spawn is never adopted: it may run an older release, it
+    // would outlive us, and on macOS its TCC attribution is already broken. A pid file without
+    // our child is a server whose app died: it may still be starting, or hang on to the port.
+    if (!state.childAlive() && (listening || existsSync(state.pidPath()))) {
       await reclaimStale(state);
       if (await state.probeReady()) throw new Error(S.portBusy(state.config.port));
     }
     if (!state.childAlive()) {
       state.child = null;
-      if (state.shuttingDown) throw new Error(S.shuttingDownNoStart);
       await attemptAsync(S.createLogDirFailed, () => mkdir(path.join(state.config.root, 'logs'), { recursive: true }));
       const log = await attemptAsync(S.openServiceLogFailed, () => RotatingLog.open(state.logPath()));
       const c = state.config;
@@ -101,6 +102,7 @@ export function startServer(state: ManagerState): Promise<void> {
         ...(c.baseEnv ?? stringEnv(process.env)),
         HUGAGENT_HOME: c.dataRoot,
         HUGAGENT_CAPS_ROOT: state.capabilityRoot(),
+        HUGAGENT_RELEASES_ROOT: releasesRoot(c.layout),
         PYTHONUTF8: '1',
         PYTHONIOENCODING: 'utf-8',
         PYTHONDONTWRITEBYTECODE: '1',
@@ -111,6 +113,13 @@ export function startServer(state: ManagerState): Promise<void> {
         PLAYWRIGHT_BROWSERS_PATH: path.join(path.dirname(release.smokeTest), 'native', 'browser'),
       };
       toolPathEnv(state, env);
+      // Browser workers drive the shell's Chromium (HUGAGENT_* never reaches agent shell commands).
+      // PLAYWRIGHT_BROWSERS_PATH holds only the headless shell that skills render with.
+      delete env.HUGAGENT_BROWSER_CDP_ENDPOINT;
+      delete env.HUGAGENT_RENDER_SOCKET;
+      if (state.browserHost) env.HUGAGENT_BROWSER_CDP_ENDPOINT = state.browserHost.cdpEndpoint;
+      // Skill commands reach it through the runtime's render relay; the sandbox allows exactly this socket.
+      if (state.browserHost?.renderSocket) env.HUGAGENT_RENDER_SOCKET = state.browserHost.renderSocket;
       if (state.bridgeSecret) {
         env.HUGAGENT_DESKTOP_BRIDGE_SECRET = state.bridgeSecret;
         env.CONFIG_TOKEN = state.bridgeSecret;
@@ -118,23 +127,26 @@ export function startServer(state: ManagerState): Promise<void> {
         env.HUGAGENT_BOOTSTRAP_DEFAULT_PLUGINS = '1';
       }
       const backendCli = path.join(release.sourceDir, 'src', 'backend', 'cli.py');
+      // After the last await: shutdown() finds no child yet, and the server would outlive the app.
+      if (state.shuttingDown) {
+        log.end();
+        throw new Error(S.shuttingDownNoStart);
+      }
       let child;
       try {
         child = c.spawnManaged(
           release.executable,
           [backendCli, 'serve', '--host', '127.0.0.1', '--port', String(c.port), '--no-browser'],
-          { cwd: release.sourceDir, env, pipeOutput: true },
+          { cwd: release.sourceDir, env },
         );
       } catch (error) {
         log.end();
         throw error;
       }
-      if (child.stdout) pumpOutput(child.stdout, log);
-      if (child.stderr) pumpOutput(child.stderr, log);
+      pumpOutput([child.stdout, child.stderr], log);
       const own = { child, exitCode: undefined as number | null | undefined };
       void child.exited.then((code) => {
         own.exitCode = code;
-        setTimeout(() => log.end(), 200).unref();
       });
       try {
         writeFileSync(state.pidPath(), String(child.pid));
@@ -149,18 +161,20 @@ export function startServer(state: ManagerState): Promise<void> {
     const started = Date.now();
     let shownStep: number | null = null;
     while (Date.now() - started < STARTUP_TIMEOUT_MS) {
-      if (await state.probeReady()) {
-        state.update('ready', 100, S.ready);
-        monitorHealth(state);
-        return;
-      }
+      const answering = await state.probeReady();
       const own = state.child;
+      // Our own process first: something else may answer on the port it failed to take.
       if (!own || own.exitCode !== undefined) {
         // The backend's own last words come first: they are the cause.
         state.appendLogs(tailFile(state.logPath(), 30));
         const exited = S.exitedEarly(own ? exitLabel(own.exitCode) : S.processMissing);
         await attemptAsync(`${exited}${S.cleanupFailed}`, () => stopServer(state));
         throw new Error(exited);
+      }
+      if (answering) {
+        state.update('ready', 100, S.ready);
+        monitorHealth(state);
+        return;
       }
       // Push a frame only when the visible progress moves (every 12 s).
       const step = Math.floor((Date.now() - started) / 12_000);
@@ -191,6 +205,8 @@ export function monitorHealth(state: ManagerState): void {
       if (state.shuttingDown) return;
       if (state.installRunning) {
         failures = 0;
+        // Counts as a probe: an expired one would make the next wait zero, round after round.
+        lastProbe = Date.now();
         continue;
       }
       const alive = state.childAlive();
@@ -234,7 +250,9 @@ export async function stopServer(state: ManagerState): Promise<void> {
 }
 
 /** Stop the service and permanently block respawn in this desktop process. */
-export function shutdown(state: ManagerState): Promise<void> {
+export async function shutdown(state: ManagerState): Promise<void> {
   state.shuttingDown = true;
-  return stopServer(state);
+  await stopServer(state);
+  // The app exits after this: never in the middle of putting the data files back.
+  await state.restoring;
 }

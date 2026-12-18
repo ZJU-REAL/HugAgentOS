@@ -1,5 +1,4 @@
-// The /__desktop/* sentinels. Each returns false (navigation cancelled) except
-// retry-server, which relaunches. Work that touches windows runs on the next tick so it never
+// The /__desktop/* sentinels. Each returns false (navigation cancelled). Work that touches windows runs on the next tick so it never
 // re-enters the navigation callback.
 import type { Shell } from '../app/types.ts';
 import { provisionModeOf, type Sentinel } from './policy.ts';
@@ -18,8 +17,6 @@ function windowAction(shell: Shell, label: string, action: string): void {
     case 'minimize': win.minimize(); break;
     case 'toggle-maximize': if (win.isMaximized()) win.unmaximize(); else win.maximize(); break;
     case 'fullscreen': win.setFullScreen(!win.isFullScreen()); break;
-    // Electron drags through -webkit-app-region (chrome/drag-regions.ts): nothing to start here.
-    case 'drag': break;
     // Deferred so the CloseRequested handler never nests inside navigation.
     case 'close': setImmediate(() => { if (!win.isDestroyed()) win.close(); }); break;
     case 'quit': shell.exit(); break;
@@ -34,10 +31,7 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
       rt.flows?.startDeviceLogin();
       return false;
     case '/__desktop/cancel-login':
-      rt.flows?.cancelDeviceLogin();
-      return false;
-    case '/__desktop/connect-server':
-      shell.windows.openServerConfigIn(label);
+      void rt.flows?.cancelDeviceLogin();
       return false;
     case '/__desktop/save-server': {
       const base = query.get('base') ?? '';
@@ -63,10 +57,6 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
       setImmediate(() => shell.dispatch(action, label));
       return false;
     }
-    case '/__desktop/retry-server':
-      // The app relaunches; the navigation is moot.
-      shell.exit({ relaunch: true });
-      return false;
     case '/__desktop/activate-local':
       later(() => {
         // Dual is always cloud-primary: never switch the whole session to the local server.
@@ -75,18 +65,6 @@ export function handleSentinel(shell: Shell, label: string, path: Sentinel, quer
           return;
         }
         rt.configStore.provision('local_only', rt.localServer.serverBase, '');
-        shell.exit({ relaunch: true });
-      }, shell, 'config');
-      return false;
-    case '/__desktop/activate-cloud':
-      later(() => {
-        const base = rt.configStore.load().cloudBase();
-        if (!base.trim()) {
-          // No remembered address: fall back to the manual server page.
-          shell.windows.openServerConfigIn(label);
-          return;
-        }
-        rt.configStore.saveServerBase(base);
         shell.exit({ relaunch: true });
       }, shell, 'config');
       return false;

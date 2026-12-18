@@ -1,17 +1,17 @@
 // Desktop build: prepare-bundle → esbuild (bundle-main.mjs) → native module → electron-builder
 // → updater artifacts (.app.tar.gz) and minisign signatures.
 //
-//   node scripts/build-desktop.mjs <full|thin|update> [--hybrid-only] [--uos] [--arch <a>] [--dir]
+//   node scripts/build-desktop.mjs <full|thin|update> [--hybrid-only] [--uos] [--dir]
 //
 // full: offline runtime included. thin: no runtime (remote-only). update: the full build with an
 // empty runtime placeholder and `-update` artifact names; reuses generated/ of a full build.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertMacosSigning } from "./macos-signing.mjs";
-import { validateDesktopBuildTarget } from "./desktop-build-target.mjs";
+import { currentDesktopTarget } from "./desktop-dependencies.mjs";
 import { resolveHybridOnly } from "./desktop-hybrid-only.mjs";
 import { readDesktopVersion } from "./desktop-version.mjs";
 import { writeSignature } from "./minisign.mjs";
@@ -22,12 +22,16 @@ const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const flavor = process.argv[2] || "full";
 if (!["full", "thin", "update"].includes(flavor)) throw new Error(`Unknown desktop bundle flavor: ${flavor}`);
 const args = process.argv.slice(3);
+const unknown = args.filter((arg) => !["--hybrid-only", "--uos", "--dir"].includes(arg));
+if (unknown.length) {
+  throw new Error(`Unknown option ${unknown.join(" ")}. Packages are built for this machine's OS and CPU only: ` +
+    "build other architectures on a matching machine.");
+}
 const uos = args.includes("--uos");
 const directoryOnly = args.includes("--dir");
 const hybridOnly = resolveHybridOnly(args, process.env);
 if (hybridOnly && flavor === "thin") throw new Error("--hybrid-only needs the offline runtime; use full or update.");
-const builderArgs = args.filter((arg) => !["--hybrid-only", "--uos", "--dir"].includes(arg));
-const target = validateDesktopBuildTarget(builderArgs);
+const target = currentDesktopTarget();
 if (uos && target !== "linux-aarch64" && flavor !== "thin") {
   throw new Error("The UOS package must be built on a native Linux aarch64 machine (thin builds excepted).");
 }
@@ -41,28 +45,25 @@ const env = {
   ...(uos ? { HUGAGENT_DESKTOP_UOS: "1" } : {}),
   ...(hybridOnly ? { JX_DESKTOP_HYBRID_ONLY: "1" } : {}),
 };
-const node = (script, scriptArgs = [], options = {}) =>
-  run(process.execPath, [join(desktopDir, script), ...scriptArgs], { cwd: desktopDir, env, ...options });
+const node = (script, scriptArgs = []) =>
+  run(process.execPath, [join(desktopDir, script), ...scriptArgs], { cwd: desktopDir, env });
 const generated = join(desktopDir, "generated");
 
-// 1. Resources: the web app, CE payload and runtime (prepare-bundle.mjs, unchanged).
+// 1. Resources: the web app, CE payload and runtime.
 if (flavor === "update") {
-  writeUpdateBundleInputs(desktopDir);
+  writeUpdateBundleInputs(desktopDir, { version, target, hybridOnly, uos });
 } else {
-  node("scripts/prepare-bundle.mjs", builderArgs, { env: { ...env, HUGAGENT_DESKTOP_BUNDLE: flavor } });
-  const brand = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith("JX_")));
+  node("scripts/prepare-bundle.mjs");
   mkdirSync(generated, { recursive: true });
   writeFileSync(join(generated, "bundle-flavor.json"),
     `${JSON.stringify({ schema: 1, flavor, target: flavor === "thin" ? "unsupported" : target, hybrid_only: hybridOnly, uos }, null, 2)}\n`);
-  writeFileSync(join(generated, "brand.json"),
-    `${JSON.stringify({ ...brand, ...(hybridOnly ? { JX_DESKTOP_HYBRID_ONLY: "1" } : {}) }, null, 2)}\n`);
 }
 
 // 2. Main process and preload (JX_* brand constants are injected by esbuild define).
 node("scripts/bundle-main.mjs");
 
-// 3. Native module (desktop/native).
-buildNative();
+// 3. Native module: credential store, Windows Job Object and process scan.
+node("native/build.mjs");
 
 // 4. Installers.
 const output = join(desktopDir, flavor === "update" ? "release-update" : "release");
@@ -95,29 +96,6 @@ if (!directoryOnly) {
     console.log("[desktop] HUGAGENT_UPDATER_PRIVATE_KEY is not set; updater artifacts are unsigned (local build).");
   }
   console.log(`[desktop] ${flavor} packages ready in ${output}`);
-}
-
-function buildNative() {
-  const nativeDir = join(desktopDir, "native");
-  if (existsSync(join(nativeDir, "build.mjs"))) {
-    node("native/build.mjs");
-  } else if (existsSync(join(nativeDir, "Cargo.toml"))) {
-    run("cargo", ["build", "--release", "--manifest-path", join(nativeDir, "Cargo.toml")], { cwd: nativeDir, env });
-    const library = { darwin: "libhugagent_native.dylib", win32: "hugagent_native.dll", linux: "libhugagent_native.so" }[process.platform];
-    mkdirSync(join(nativeDir, "dist"), { recursive: true });
-    copyFileSync(join(nativeDir, "target", "release", library), join(nativeDir, "dist", "hugagent_native.node"));
-  } else if (process.env.HUGAGENT_SKIP_NATIVE === "1" && !release) {
-    console.warn("[desktop] HUGAGENT_SKIP_NATIVE=1: packaging without hugagent_native.node (local test only; " +
-      "credentials, Job Objects and the Windows process scan will not work).");
-    return;
-  } else {
-    throw new Error("desktop/native is missing, so hugagent_native.node (credential store, Windows Job Object, " +
-      "process scan) cannot be built. Restore desktop/native, or set " +
-      "HUGAGENT_SKIP_NATIVE=1 for a local test build.");
-  }
-  if (!existsSync(join(nativeDir, "dist", "hugagent_native.node"))) {
-    throw new Error("The native build did not produce native/dist/hugagent_native.node.");
-  }
 }
 
 /** The files the update manifest points at: setup.exe, .app.tar.gz, AppImage or the UOS deb. */

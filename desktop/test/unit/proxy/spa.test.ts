@@ -97,17 +97,12 @@ test('SPA and static routes refuse other methods; shell routes keep their method
   assert.equal((await request(`${h.base}/__desktop/unknown`)).headers['content-type'], 'text/html; charset=utf-8');
 });
 
-test('shell pages, update page and status routes are served', async () => {
+test('shell pages, update page are served', async () => {
   for (const route of ['/__desktop/login', '/__desktop/init', '/__desktop/setup', '/__desktop/server-config', '/__desktop/close-confirm', '/__desktop/update-progress']) {
     const response = await request(`${h.base}${route}`);
     assert.equal(response.status, 200, route);
     assert.equal(response.headers['content-type'], 'text/html; charset=utf-8');
   }
-  const update = await request(`${h.base}/__desktop/update/status`);
-  assert.deepEqual(JSON.parse(update.body.toString()), { current_version: '1.0.5', available_version: null, busy: false });
-  h.proxy.emit('update', { current_version: '1.0.5', available_version: '1.0.6', busy: true });
-  const changed = await request(`${h.base}/__desktop/update/status`);
-  assert.equal(JSON.parse(changed.body.toString()).available_version, '1.0.6');
 });
 
 test('login status is same-origin only and never cached', async () => {

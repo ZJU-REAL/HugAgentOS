@@ -126,3 +126,4 @@ async def renew(user_id, key, instance_id, resource_id):
     else:
         await arm(resource_id)
     return await run_in_session(_public, user_id, resource_id)
+

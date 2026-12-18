@@ -1,6 +1,5 @@
 // Windows: Electron has no download UI, so files go to the Downloads folder and this small window
-// shows the Edge-style download flyout users saw in 1.0.x
-// (desktop/shared/pages/download-flyout.html): file name, progress, Open file, Show in folder.
+// shows an Edge-style download flyout (desktop/shared/pages/download-flyout.html): file name, progress, Open file, Show in folder.
 import { BrowserWindow, shell, type DownloadItem } from 'electron';
 import path from 'node:path';
 import { langOf, uiStrings } from '../strings/ui.ts';

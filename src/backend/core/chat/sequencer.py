@@ -427,3 +427,4 @@ class ChatSequencer:
         )
         self.db.commit()
         return bool(affected)
+

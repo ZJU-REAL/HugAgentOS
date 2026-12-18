@@ -71,13 +71,13 @@ test('spawning a missing executable fails synchronously', () => {
   assert.throws(() => spawnPosixGroup('/definitely/missing/python', [], {}), /启动本机服务失败/);
 });
 
-test('pipeOutput exposes stdout and stderr', { skip: !unix }, async () => {
-  const child = spawnPosixGroup('/bin/sh', ['-c', 'echo out; echo err >&2'], { pipeOutput: true });
-  const read = (stream: NodeJS.ReadableStream | null | undefined): Promise<string> =>
+test('stdout and stderr are readable', { skip: !unix }, async () => {
+  const child = spawnPosixGroup('/bin/sh', ['-c', 'echo out; echo err >&2'], {});
+  const read = (stream: NodeJS.ReadableStream): Promise<string> =>
     new Promise((resolve) => {
       let text = '';
-      stream?.on('data', (chunk) => (text += String(chunk)));
-      stream?.on('end', () => resolve(text));
+      stream.on('data', (chunk) => (text += String(chunk)));
+      stream.on('end', () => resolve(text));
     });
   const [out, err] = await Promise.all([read(child.stdout), read(child.stderr)]);
   assert.deepEqual([out, err], ['out\n', 'err\n']);

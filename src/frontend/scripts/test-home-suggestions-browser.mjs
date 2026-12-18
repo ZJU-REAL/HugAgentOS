@@ -21,10 +21,18 @@ ${hasAdmin ? "import { PageConfigEditor } from './src/components/admin/PageConfi
 import { PublicChatContext } from './src/public-chat/PublicChatContext';
 import { useAuthStore } from './src/stores/authStore';
 import { usePageConfigStore } from './src/stores/pageConfigStore';
+import { useChatStore } from './src/stores/chatStore';
+import { useTaskNotificationStore } from './src/stores/taskNotificationStore';
 const query = new URLSearchParams(location.search);
 const configure = (homepage) => {
   const { config } = usePageConfigStore.getState();
   usePageConfigStore.getState().setConfig({ ...config, homepage: { ...config.homepage, suggested_questions: ['配置一', '配置二', '配置三', '配置四'], ...homepage } });
+};
+const results = (count) => {
+  const ids = Array.from({ length: count }, (_, i) => 'result-' + (i + 1));
+  const { store } = useChatStore.getState();
+  useChatStore.setState({ store: { ...store, chats: Object.fromEntries(ids.map((id, i) => [id, { id, title: i ? id : '很长的任务名称'.repeat(8), createdAt: 1, updatedAt: 100 - i, messages: [] }])) } });
+  useTaskNotificationStore.setState({ notices: Object.fromEntries(ids.map((id) => ['chat:' + id, { key: 'chat:' + id, id: 'run-' + id, status: 'completed', startedAt: 1, updatedAt: 2, seen: false }])) });
 };
 const login = (id) => useAuthStore.setState({ authUser: id ? { user_id: id, username: id } : null });
 setHybridDual(true); setCapabilityPlaneReady(true);
@@ -38,7 +46,7 @@ const publicChat = { kind: 'agents', name: 'Public', description: '', suggested_
 function Fixture() {
   const [view, setView] = useState(query.get('view') || 'home');
   const [id, setId] = useState('chat-1');
-  window.fixture = { configure, login, setView, newChat: () => setId((value) => value + '+') };
+  window.fixture = { configure, results, login, setView, newChat: () => setId((value) => value + '+') };
   return <AppThemeProvider>
     <div style={{ display: view === 'home' || view === 'public' ? 'block' : 'none', height: '100vh' }}>
       {view === 'public' ? <PublicChatContext.Provider value={publicChat}><Home id={id} /></PublicChatContext.Provider> : <Home id={id} />}
@@ -201,6 +209,31 @@ try {
     t.server.questions = ['换一批'];
     await t.start();
     await t.expectShown(['换一批']);
+    await t.close();
+  }
+  for (const width of [1280, 390]) { // unread results: the newest four, the rest behind a button
+    const t = await open({ viewport: { width, height: 844 } });
+    await t.start();
+    await t.expectShown(personal);
+    const rows = t.page.locator('.jx-homeRow:has(.jx-homeDot)');
+    const more = t.page.locator('.jx-homeMore');
+    await t.page.evaluate(() => window.fixture.results(4));
+    await rows.nth(3).waitFor();
+    assert.equal(await more.count(), 0, 'nothing more to show');
+    await t.page.evaluate(() => window.fixture.results(7));
+    await more.waitFor();
+    assert.equal(await rows.count(), 4);
+    assert((await rows.last().textContent()).startsWith('result-4'), 'newest first');
+    const tops = await rows.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+    assert.equal(new Set(tops).size, width === 1280 ? 2 : 4);
+    assert(await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal scroll');
+    await t.shoot(`attention-${width}`);
+    await more.click();
+    assert.equal(await rows.count(), 7);
+    assert.equal(await more.textContent(), '收起');
+    await t.shoot(`attention-${width}-open`);
+    await more.click();
+    assert.equal(await rows.count(), 4);
     await t.close();
   }
   if (hasAdmin) { // administrator switch: off for a saved config without the key, kept by saving

@@ -1,7 +1,6 @@
 //! Windows process scan for stale local servers.
 //!
-//! Replaces the PowerShell `Get-CimInstance Win32_Process` scan of
-//! local_server/process.rs: lists processes whose image path equals `executable`, or lies
+//! Lists processes whose image path equals `executable`, or lies
 //! below it when `executable` names a directory (the local-server install root), compared
 //! case-insensitively on full paths like `[IO.Path]::GetFullPath(...).StartsWith(...)`.
 

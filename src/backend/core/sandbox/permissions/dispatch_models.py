@@ -113,10 +113,6 @@ class ToolPermissionSpec:
     key: str
     resolver: IntentResolver
 
-    def with_resolver(self, resolver: IntentResolver) -> ToolPermissionSpec:
-        return replace(self, resolver=resolver)
-
-
 # 本机命令的隔离范围完全由用户自己选的权限档决定，只有两种结果：
 #   ``full``     —— 用户明确选了「以我的身份直接跑」，本次不加任何 OS 约束；
 #   其余任何档   —— 一律进 OS 沙箱。宿主装不了后端、或这条策略在这个平台上执行不了，
@@ -163,13 +159,21 @@ class LocalCommandAuthorization:
             SandboxUnavailableError,
             SandboxUnenforceableError,
         )
+        from core.sandbox.oslayer.paths import is_within
 
         if not self.confined:
             return None
-        policy = os_sandbox.build_policy(self.access)
-        context = os_sandbox.build_context(workspace_root=self.workspace_root, cwd=self.cwd)
+        access = self.access
+        if not any(is_within(self.workspace_root, root) for root in access.writable_roots):
+            # A preset that forbids writing still has to let a command read the
+            # session directory it runs in. Naming it while it is writable would
+            # do the opposite: the narrower entry wins and makes it read-only.
+            access = replace(
+                access, readable_roots=(*access.readable_roots, self.workspace_root)
+            )
+        policy = os_sandbox.build_policy(access)
         try:
-            return os_sandbox.confine(policy, context)
+            return os_sandbox.confine(policy, os_sandbox.build_context())
         except (SandboxUnavailableError, SandboxUnenforceableError) as exc:
             raise LocalConfinementUnavailableError(
                 f"{exc}；当前「{self.approval_mode}」权限档要求由操作系统强制隔离，"
@@ -293,3 +297,19 @@ def current_local_command_authorization(
         return None
     auth = ticket.local_command
     return auth if auth is not None and auth.command == command else None
+
+
+def authorized_local_command(command: str) -> Optional[LocalCommandAuthorization]:
+    """This dispatch's verdict on ``command``; ``None`` only outside local mode.
+
+    Every tool that starts a host process goes through here, so none of them can
+    run a command in local mode that the permission layer did not rule on.
+    """
+    from core.config.local_mode import local_mode_enabled
+
+    if not local_mode_enabled():
+        return None
+    authorization = current_local_command_authorization(command)
+    if authorization is None:
+        raise PermissionEnforcementError("本机命令缺少匹配的预执行授权票据，已拒绝执行")
+    return authorization

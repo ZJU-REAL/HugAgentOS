@@ -14,7 +14,7 @@ import pytest
 from core.sandbox.permissions.approval import APPROVAL_ASK, APPROVAL_AUTO, APPROVAL_FULL
 from core.sandbox.permissions.dispatch_models import FAIL_CLOSED_MODE, UNCONFINED_APPROVAL_MODES, LocalCommandAuthorization, LocalConfinementUnavailableError
 from core.sandbox.permissions.os_gate import LocalAccessDecision
-from core.sandbox.oslayer import SandboxUnavailableError, SandboxUnenforceableError
+from core.sandbox.oslayer import AccessMode, SandboxUnavailableError, SandboxUnenforceableError
 
 _CONFINE = "core.sandbox.permissions.os_gate.confine"
 
@@ -83,3 +83,35 @@ def test_an_available_backend_produces_a_real_launch(tmp_path):
     assert launch is not None
     assert launch.backend
     assert launch.argv_prefix
+
+
+@pytest.mark.parametrize("may_write", [True, False])
+def test_a_command_can_write_its_own_session_directory_when_the_preset_lets_it(
+    may_write, tmp_path
+):
+    """The session directory lies inside the writable workspace, and narrower wins.
+
+    Naming it as readable on its own took writing away from every command.
+    """
+    session = tmp_path / "workspace" / ".sessions" / "one"
+    session.mkdir(parents=True)
+    authorization = LocalCommandAuthorization(
+        command="touch x",
+        approval_mode=APPROVAL_ASK,
+        workspace_root=str(session),
+        access=LocalAccessDecision(
+            approval_mode=APPROVAL_ASK,
+            writable_roots=(str(tmp_path / "workspace"),) if may_write else (),
+            denied_paths=(str(tmp_path),),
+        ),
+    )
+    with patch(_CONFINE) as confine:
+        authorization.confine()
+
+    [policy, context] = confine.call_args.args
+    around = [
+        entry
+        for entry in policy.filesystem.resolve(context).entries
+        if session.is_relative_to(entry.path)
+    ]
+    assert around[-1].access is (AccessMode.WRITE if may_write else AccessMode.READ)

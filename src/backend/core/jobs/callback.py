@@ -69,7 +69,7 @@ print("NONE")
 """
 
 
-async def resolve_callback_base(*, session_id: str, user_id: str) -> str:
+async def resolve_callback_base(*, session_id: str, user_id: str, sandbox_launch=None) -> str:
     """从沙箱里探出一个真正可达的回调基址；一个都不通就抛错（**不许静默启动**）。
 
     宁可在提交作业这一步就失败——错误会原样回到模型和用户手上，而"启动成功但永远
@@ -86,7 +86,13 @@ async def resolve_callback_base(*, session_id: str, user_id: str) -> str:
     probe = f'import base64; exec(base64.b64decode("{_b64(_PROBE_SOURCE)}"))'
     cmd = f'"${{PY_BIN:-python3}}" -c {shlex.quote(probe)} {shlex.quote(payload)}'
     try:
-        code, out, _err = await _sbx_bash(cmd, session_id=session_id, user_id=user_id, timeout=60)
+        code, out, _err = await _sbx_bash(
+            cmd,
+            session_id=session_id,
+            user_id=user_id,
+            timeout=60,
+            sandbox_launch=sandbox_launch,
+        )
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"回调地址探测失败（沙箱不可用）: {exc}") from exc
 

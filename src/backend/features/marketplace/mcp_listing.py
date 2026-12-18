@@ -6,6 +6,7 @@ from features.marketplace.models import McpMarketInstallation, McpMarketItem, Mc
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import edition as ml
 from sqlalchemy.orm import Session
+from features.marketplace import mcp_org
 from features.marketplace import mcp_copies
 from features.marketplace import mcp_credentials
 from features.marketplace import mcp_oauth_clients
@@ -100,9 +101,12 @@ def list_market_items(
     viewer_user_id: Optional[str],
     include_disabled: bool = False,
     summary: bool = False,
+    include_org: bool = False,
 ) -> Dict[str, Any]:
     """List market items. ``summary`` drops the fields only the detail view shows
-    (tool schemas and the long introduction) to keep the list payload small."""
+    (tool schemas and the long introduction) to keep the list payload small.
+    ``include_org`` adds the organization connectors that have no market item
+    (user side; see ``mcp_org``)."""
     query = db.query(McpMarketItem).filter(McpMarketItem.deleted_at.is_(None))
     if not include_disabled:
         query = query.filter(McpMarketItem.status == "active")
@@ -129,6 +133,8 @@ def list_market_items(
         )
         for row in rows
     ]
+    if include_org:
+        items.extend(mcp_org.list_org_items(db, viewer_user_id))
     if summary:
         for item in items:
             # The detail endpoint returns these; the list and install flow do not read them.
@@ -159,18 +165,22 @@ def get_market_item(
     viewer_user_id: Optional[str],
     admin: bool = False,
 ) -> Dict[str, Any]:
-    item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).first()
-    if not item or (not admin and item.status != "active"):
-        raise ResourceNotFoundError("mcp_market_item", slug)
-    if not admin:
+    if not admin and mcp_org.is_org_slug(slug):
         ml.ensure_item_visible(db, ml.KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
-    data = item_dict(
-        db,
-        item,
-        mcp_versions.version_for_item(db, item),
-        installed=slug in installed_slug_set(db, owner_user_id),
-        system_provided=slug in mcp_copies.system_server_ids(db),
-    )
+        data = mcp_org.get_org_item(db, slug, viewer_user_id)
+    else:
+        item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).first()
+        if not item or (not admin and item.status != "active"):
+            raise ResourceNotFoundError("mcp_market_item", slug)
+        if not admin:
+            ml.ensure_item_visible(db, ml.KIND_MCP, slug, viewer_user_id, resource="mcp_market_item")
+        data = item_dict(
+            db,
+            item,
+            mcp_versions.version_for_item(db, item),
+            installed=slug in installed_slug_set(db, owner_user_id),
+            system_provided=slug in mcp_copies.system_server_ids(db),
+        )
     state = ml.annotate_and_filter(
         db,
         ml.KIND_MCP,

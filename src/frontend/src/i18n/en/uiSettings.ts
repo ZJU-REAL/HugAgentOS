@@ -92,6 +92,7 @@ export const UI_SETTINGS_DICT: Record<string, string> = {
   '调用地址': 'Endpoints',
   '运行脚本': 'Run script',
   '连接{name}账号': 'Connect {name} account',
+  '正在检查登录状态': 'Checking sign-in status',
   '连接信息': 'Connection details',
   '连接已断开': 'Disconnected',
   '连接邮箱': 'Connect email',

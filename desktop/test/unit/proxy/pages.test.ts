@@ -35,7 +35,7 @@ function ctx(patch: Partial<PageContext> = {}, brand: Partial<Brand> = {}): Page
     provisionMode: 'cloud_only',
     initModePrefill: 'cloud_only',
     cloudServerBase: '',
-    localSupported: () => true,
+    localSupported: true,
     ...patch,
   };
 }
@@ -166,22 +166,11 @@ test('__PLATFORM__ follows the platform name (windows install copy differs from 
     (template.length - T.setup.replaceAll('__PLATFORM__', 'macos').length));
 });
 
-test('pages rendered at startup match per-request rendering and follow localSupported()', () => {
-  for (const brand of [{}, { hybridOnly: true, name: 'Acme' }]) {
-    let supported = true;
-    const live = ctx({ provisionMode: 'dual', activeLocal: true, localSupported: () => supported }, brand);
-    const pages = renderShellPages(live);
-    assert.equal(pages.login, loginPage(live));
-    assert.equal(pages.closeConfirm, closeConfirmPage(live));
-    assert.equal(pages.serverConfig, serverConfigPage(live));
-    for (const value of [true, false, true]) {
-      supported = value;
-      assert.equal(pages.setup(), setupPage(live));
-      assert.equal(pages.init(), initPage(live));
-    }
-    supported = false;
-    const off = pages.setup();
-    supported = true;
-    assert.notEqual(off, pages.setup());
-  }
+test('every page is rendered, and the init and setup pages know whether local mode is available', () => {
+  const on = ctx({ provisionMode: 'dual', activeLocal: true });
+  const off = { ...on, localSupported: false };
+  const pages = renderShellPages(on);
+  assert.deepEqual(pages, { login: loginPage(on), closeConfirm: closeConfirmPage(on), serverConfig: serverConfigPage(on), setup: setupPage(on), init: initPage(on) });
+  assert.notEqual(renderShellPages(off).setup, pages.setup);
+  assert.notEqual(renderShellPages(off).init, pages.init);
 });

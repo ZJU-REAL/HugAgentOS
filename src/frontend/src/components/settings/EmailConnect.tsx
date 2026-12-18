@@ -10,6 +10,7 @@ import {
 } from '../../api';
 import { t } from '../../i18n';
 import { AskCard, confirmDanger } from '../ui';
+import { AccountChecking } from './AccountConnectPanel';
 
 const SECURITY_OPTS = [
   { value: 'tls', label: 'TLS / SSL' },
@@ -27,7 +28,7 @@ interface EmailConnectProps {
 /** 连接邮箱：用授权码登录，后端当场连一次确认能用。 */
 export function EmailConnect({ target, onChange }: EmailConnectProps = {}) {
   const [status, setStatus] = useState<EmailStatus | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [manual, setManual] = useState(false);
@@ -109,6 +110,7 @@ export function EmailConnect({ target, onChange }: EmailConnectProps = {}) {
   const openForm = () => { setEmail(status?.email_address || ''); setShowForm(true); };
 
   if (!showForm) {
+    if (!status && loading) return <AccountChecking />;
     if (problem) return <AskCard title={problem} actions={<Button type="primary" size="small" onClick={openForm}>{t('重新连接')}</Button>} />;
     return <div className="jx-account">
       {connected && <span>{t('已连接 {account}', { account: status?.email_address || t('邮箱') })}</span>}

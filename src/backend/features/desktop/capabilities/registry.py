@@ -81,12 +81,6 @@ def preference_id(kind: str, runtime_name: str, user_id: Optional[str] = None) -
     return f"{kind}:user:{key}"
 
 
-
-
-
-
-
-
 @contextmanager
 def _session(db: Optional[Session] = None) -> Iterator[Session]:
     if db is not None:
@@ -427,14 +421,6 @@ def component_edges(db: Optional[Session] = None) -> Dict[str, List[str]]:
         ):
             out.setdefault(owner, []).append(cid)
         return out
-
-
-def owners_of(component_install_id: str, db: Optional[Session] = None) -> List[str]:
-    with _session(db) as s:
-        rows = s.query(DeviceCapabilityComponent.owner_install_id).filter(
-            DeviceCapabilityComponent.component_install_id == component_install_id
-        )
-        return [r[0] for r in rows]
 
 
 # ── transactions ──────────────────────────────────────────────────────

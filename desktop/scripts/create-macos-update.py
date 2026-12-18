@@ -13,7 +13,12 @@ def create_archive(app, output, version):
     if output.is_relative_to(app):
         raise ValueError("Output must be outside the application bundle")
     def keep_member(member):
-        return None if any(p.startswith("._") or p == "__MACOSX" for p in member.name.split("/")) else member
+        if any(p.startswith("._") or p == "__MACOSX" for p in member.name.split("/")):
+            return None
+        # The build account is nobody's business, and no account of the user's machine.
+        member.uid = member.gid = 0
+        member.uname = member.gname = ""
+        return member
     with tarfile.open(output, "w:gz") as archive:
         archive.add(app, arcname=app.name, recursive=True, filter=keep_member)
     spec = importlib.util.spec_from_file_location("publisher", Path(__file__).with_name("publish-desktop.py"))

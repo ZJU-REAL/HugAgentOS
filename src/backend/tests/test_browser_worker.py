@@ -421,3 +421,29 @@ async def test_subscription_screenshot_cannot_be_relabelled_after_tab_switch(bro
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         await events.aclose()
+
+
+async def test_clearing_downloads_stops_an_unfinished_one(browser):
+    async def serve(reader, writer):
+        head = await reader.readuntil(b"\r\n\r\n")
+        if b"/slow" not in head:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<a href=/slow>download</a>")
+        else:
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Disposition: attachment; filename=a.bin\r\n\r\n")
+            try:
+                while True:
+                    writer.write(b"x" * 1024)
+                    await writer.drain()
+                    await asyncio.sleep(.02)
+            except OSError:
+                stopped.set()
+        writer.close()
+    stopped = asyncio.Event()
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    await command(browser, "navigate", {"url": f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/"})
+    await command(browser, "click", {"selector": "a"})
+    while not browser.downloads:
+        await asyncio.sleep(.05)
+    assert (await command(browser, "clear_downloads"))["downloads"] == []
+    await asyncio.wait_for(stopped.wait(), 5)
+    server.close()

@@ -59,6 +59,12 @@ function isFile(file: string): Promise<boolean> {
   return stat(file).then((info) => info.isFile(), () => false);
 }
 
+/** The upgrade failed before the switch: the installed version goes back to work. */
+async function restartOldService(state: ManagerState): Promise<void> {
+  state.appendLog(S.restoringOldService);
+  await startServer(state).catch((error) => state.appendLog(`${S.restoreOldFailed}${errorText(error)}`));
+}
+
 export async function runInstall(state: ManagerState): Promise<void> {
   const c = state.config;
   if (state.shuttingDown) throw new Error(S.shuttingDownNoInstall);
@@ -74,7 +80,12 @@ export async function runInstall(state: ManagerState): Promise<void> {
   let dataBackup: string | null = null;
   if (upgrading) {
     state.update('installing', 3, S.backingUpData);
-    dataBackup = await backupLocalData(c.dataRoot, path.join(c.root, 'backups'));
+    try {
+      dataBackup = await backupLocalData(c.dataRoot, path.join(c.root, 'backups'));
+    } catch (error) {
+      await restartOldService(state);
+      throw error;
+    }
   }
   // Lines already queued on the log handle must land before the truncation, not after it.
   await state.closeLog();
@@ -109,10 +120,7 @@ export async function runInstall(state: ManagerState): Promise<void> {
   // Unpacked into runtimes/<fingerprint>; the downloaded archive is no longer needed.
   if (downloaded && !installError) await rm(downloaded.file, { force: true });
   if (installError) {
-    if (state.isInstalled()) {
-      state.appendLog(S.restoringOldService);
-      await startServer(state).catch((error) => state.appendLog(`${S.restoreOldFailed}${errorText(error)}`));
-    }
+    if (state.isInstalled()) await restartOldService(state);
     throw installError;
   }
 
@@ -121,6 +129,8 @@ export async function runInstall(state: ManagerState): Promise<void> {
   try {
     await startServer(state);
   } catch (startError) {
+    // The app is quitting and stopped it: that says nothing about the new version.
+    if (state.shuttingDown) throw startError;
     const reason = errorText(startError);
     // A process that cannot be stopped may still hold the data files: nothing is restored over it.
     try {
@@ -137,7 +147,9 @@ export async function runInstall(state: ManagerState): Promise<void> {
     if (!restored) throw startError;
     if (dataBackup) {
       try {
-        await restoreLocalData(c.dataRoot, dataBackup);
+        const restore = restoreLocalData(c.dataRoot, dataBackup);
+        state.restoring = restore.catch(() => {});
+        await restore;
       } catch (error) {
         throw new Error(S.rollbackDataFailed(reason, errorText(error)));
       }

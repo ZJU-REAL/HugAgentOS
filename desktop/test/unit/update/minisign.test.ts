@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { generateKeyPair, parseSecretKey, scryptParams, signFile, writeSignature } from '../../../scripts/minisign.mjs';
-import { UPDATER_PUBLIC_KEY, parsePublicKey, verifyBytes, verifyFile } from '../../../src/main/update/minisign.ts';
+import { UPDATER_PUBLIC_KEY, parsePublicKey, verifyFile } from '../../../src/main/update/minisign.ts';
 import { KEY, SIGNATURE } from './fixtures.ts';
 
 const scratch = (t: test.TestContext) => {
@@ -13,17 +13,24 @@ const scratch = (t: test.TestContext) => {
   return dir;
 };
 
-test('signature rejects tampered package', () => {
-  assert.doesNotThrow(() => verifyBytes(Buffer.from('test'), SIGNATURE, KEY));
-  assert.throws(() => verifyBytes(Buffer.from('tampered'), SIGNATURE, KEY));
-  assert.throws(() => verifyBytes(Buffer.from('test'), 'invalid', KEY));
+const packageOf = (t: test.TestContext, text: string) => {
+  const file = join(scratch(t), 'pkg');
+  writeFileSync(file, text);
+  return file;
+};
+
+test('signature rejects tampered package', async (t) => {
+  await verifyFile(packageOf(t, 'test'), SIGNATURE, KEY);
+  await assert.rejects(verifyFile(packageOf(t, 'tampered'), SIGNATURE, KEY), /verification failed/);
+  await assert.rejects(verifyFile(packageOf(t, 'test'), 'invalid', KEY), /invalid signature/);
 });
 
-test('a tampered trusted comment or another key is rejected', () => {
-  const textValue = Buffer.from(SIGNATURE, 'base64').toString().replace('file:test', 'file:evil');
-  assert.throws(() => verifyBytes(Buffer.from('test'), Buffer.from(textValue).toString('base64'), KEY), /trusted comment/);
-  const other = generateKeyPair();
-  assert.throws(() => verifyBytes(Buffer.from('test'), SIGNATURE, other.publicKey), /key id/);
+test('a tampered trusted comment, another key or a non-prehashed signature is rejected', async (t) => {
+  const file = packageOf(t, 'test');
+  const edited = (from: string, to: string) => Buffer.from(Buffer.from(SIGNATURE, 'base64').toString().replace(from, to)).toString('base64');
+  await assert.rejects(verifyFile(file, edited('file:test', 'file:evil'), KEY), /trusted comment/);
+  await assert.rejects(verifyFile(file, SIGNATURE, generateKeyPair().publicKey), /key id/);
+  await assert.rejects(verifyFile(file, edited('RUQf', 'RWQf'), KEY), /unsupported signature algorithm/);
 });
 
 test('the shipped public key is the updater key installed clients trust (id 28228CD179B81766)', () => {
@@ -40,12 +47,6 @@ test('prehashed signatures from the build signer verify on files and fail after 
   await verifyFile(file, signature, pair.publicKey);
   writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 8));
   await assert.rejects(verifyFile(file, signature, pair.publicKey), /verification failed/);
-});
-
-test('legacy signatures verify on files too', async (t) => {
-  const file = join(scratch(t), 'pkg');
-  writeFileSync(file, 'test');
-  await verifyFile(file, SIGNATURE, KEY);
 });
 
 test('password-protected keys decrypt with libsodium scrypt parameters', async (t) => {

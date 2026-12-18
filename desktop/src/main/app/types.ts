@@ -30,7 +30,6 @@ export interface ShellRuntime {
 
 export interface WindowRegistry {
   get(label: string): BrowserWindow | null;
-  labelOf(win: BrowserWindow): string | null;
   all(): { label: string; win: BrowserWindow }[];
   activeDesktopLabel(): string;
   build(label: string, url: string): BrowserWindow;
@@ -61,8 +60,6 @@ export interface Shell {
   isQuitting(): boolean;
   url(path: string): string;
   homeUrl(): string;
-  loginIdleUrl(): string;
-  waitingUrl(): string;
   /** Message box with brand title and a single OK. */
   info(message: string, title?: string): Promise<void>;
   /** Native folder picker. */

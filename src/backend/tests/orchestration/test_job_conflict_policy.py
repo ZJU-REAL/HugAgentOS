@@ -56,7 +56,7 @@ def _make_tool(monkeypatch, db_session, cancelled: list):
                 db.commit()
         return True
 
-    async def fake_sbx_bash(cmd, *, session_id, user_id, timeout=60):
+    async def fake_sbx_bash(cmd, *, session_id, user_id, timeout=60, sandbox_launch=None):
         import base64
 
         return 0, base64.b64encode(b"print(1)").decode(), ""

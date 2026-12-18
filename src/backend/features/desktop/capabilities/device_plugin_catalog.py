@@ -31,9 +31,10 @@ def plugin_entries(user_id=None) -> List[Dict[str, Any]]:
         return []
     from features.desktop.capabilities.management_context import management_context
     from features.desktop.capabilities.readiness import file_readiness
+    rows = catalog.installations(KIND_PLUGIN, user_id=user_id)
     context = management_context(user_id)
     entries: List[Dict[str, Any]] = []
-    for inst in catalog.installations(KIND_PLUGIN, user_id=user_id):
+    for inst in rows:
         components = dict(inst.payload.get("components") or {})
         readiness = file_readiness(inst, context)
         entries.append(

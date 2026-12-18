@@ -1,18 +1,17 @@
 // Linux (AppImage/deb): frameless window with
 // the injected title bar, secret-tool credentials, WebKitGTK-style silent downloads.
-import type { App, BrowserWindow, DownloadItem } from 'electron';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import type { CredentialStore, Size } from '../contracts/index.ts';
+import type { CredentialStore } from '../contracts/index.ts';
 import { installAppImage } from '../update/install/index.ts';
-import { downloadsDir, iconFrom, posixSpawn, uniqueDownloadPath } from './common.ts';
-import { findStaleServerProc, killStalePosix } from '../process/index.ts';
+import { downloadsDir, iconFrom, uniqueDownloadPath } from './common.ts';
+import { findStaleServerProc, killStalePosix, spawnPosixGroup } from '../process/index.ts';
 import type { ShellPlatform } from './types.ts';
 import { cascadePosition, closeDecisionFromPref } from './win32.ts';
 
 /** Linux credential store: libsecret's CLI, secrets only through stdin. */
-export const secretToolStore: CredentialStore = {
+const secretToolStore: CredentialStore = {
   read(key) {
     const out = spawnSync('secret-tool', ['lookup', 'service', 'HugAgentOS', 'account', key], { encoding: 'utf8' });
     if (out.error) throw new Error('System Secret Service is unavailable');
@@ -37,30 +36,27 @@ function isAppImage(): boolean {
 
 export function createLinuxAdapter(arch: string): ShellPlatform {
   return {
-    os: 'linux',
-    arch,
     target: arch === 'arm64' ? 'linux-aarch64' : 'linux-x86_64',
     name: 'linux',
     chromeVariant: 'windows',
     bundleKind: 'appimage',
-    quickAskAccelerator: 'Control+Shift+Space',
     trayMenuMode: 'native',
     registersProtocolAtRuntime: true,
     restoresOnActivate: false,
-    configureBeforeReady(_electronApp: App) {},
-    mainWindowOptions(size: Size) {
+    mainWindowOptions(size) {
       return { width: size.width, height: size.height, frame: false, autoHideMenuBar: true };
     },
     mainWindowPosition: cascadePosition,
-    installAppMenu() {},
-    onCloseRequested: (_win: BrowserWindow, pref) => closeDecisionFromPref(pref),
-    handleDownload(item: DownloadItem) {
+    onCloseRequested: closeDecisionFromPref,
+    handleDownload(item) {
       item.setSavePath(uniqueDownloadPath(downloadsDir(), item.getFilename()));
     },
     credentialStore: secretToolStore,
-    spawnManaged: posixSpawn,
+    spawnManaged: spawnPosixGroup,
     findStaleServer: (root, port) => findStaleServerProc(root, port),
     killStaleServer: killStalePosix,
+    // The AppImage's mount goes away with this process: start the file itself.
+    relaunchOptions: () => (isAppImage() ? { execPath: process.env.APPIMAGE, args: process.argv.slice(1) } : undefined),
     // Linux builds auto-update only as an AppImage (the linux-x86_64 manifest entry is always
     // the AppImage), never via dpkg.
     installUpdate: (pkg) => {
@@ -71,6 +67,5 @@ export function createLinuxAdapter(arch: string): ShellPlatform {
     pathInputs(electronApp) {
       return { localAppData: null, cache: process.env.XDG_CACHE_HOME || path.join(electronApp.getPath('home'), '.cache') };
     },
-    attach() {},
   };
 }

@@ -2,6 +2,7 @@
 // credentials, routing, 503/409/504/502 and CSP.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { after, before, test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { createHttpClient } from '../../../src/main/net/index.ts';
@@ -78,7 +79,7 @@ before(async () => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ local: true, headers: req.headers }));
   });
-  h = await startHarness({ upstream: upstream.base, localBase: local.base, hybridLocal: true }, { headerBudgetMs: 150 });
+  h = await startHarness({ upstream: upstream.base, localBase: local.base, provisionMode: 'dual' }, { headerBudgetMs: 150 });
 });
 after(async () => {
   await h.proxy.close();
@@ -271,4 +272,65 @@ test('forwarded requests ride the shared HttpClient agents', async () => {
     await h2.proxy.close();
     client.destroy();
   }
+});
+
+test('SVG and XML documents are sandboxed like HTML; other types are not', async () => {
+  const types: Record<string, string> = {
+    '/files/a.html': 'text/html; charset=utf-8', '/files/a.svg': 'image/svg+xml', '/files/a.xhtml': 'application/xhtml+xml', '/files/a.xml': 'text/xml',
+    '/files/a.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '/files/a.png': 'image/png',
+  };
+  const { base, close } = await listen((req, res) => { res.setHeader('content-type', types[req.url!]!); res.end('x'); });
+  const h2 = await startHarness({ upstream: base });
+  const sandboxed: string[] = [];
+  for (const file of Object.keys(types)) {
+    const { headers } = await request(`${h2.base}${file}`, { headers: { origin: h2.origin } });
+    if (headers['content-security-policy'] !== undefined) sandboxed.push(file);
+  }
+  assert.deepEqual(sandboxed, ['/files/a.html', '/files/a.svg', '/files/a.xhtml', '/files/a.xml']);
+  await h2.proxy.close();
+  await close();
+});
+
+test('a GET on a keep-alive connection the server just closed is sent once more; a POST is not', async () => {
+  // Answers the first request of each connection and resets it on the second.
+  let connections = 0;
+  const server = net.createServer((socket) => {
+    connections += 1;
+    let seen = 0;
+    socket.on('error', () => {});
+    socket.on('data', () => {
+      seen += 1;
+      if (seen === 1) socket.write('HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok');
+      else socket.resetAndDestroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const h2 = await startHarness({ upstream: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}` });
+  const send = async (method: string) => {
+    const { status } = await request(`${h2.base}/api/x`, { method, headers: { origin: h2.origin } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return status;
+  };
+  assert.equal(await send('GET'), 200);
+  assert.equal(await send('GET'), 200);
+  assert.equal(connections, 2);
+  assert.equal(await send('POST'), 502);
+  await h2.proxy.close();
+  await new Promise((resolve) => server.close(resolve));
+});
+
+test('a request for another host name or with an unusable target is refused', async () => {
+  const port = new URL(h.base).port;
+  for (const path of ['/', '/__desktop/setup/status', '/api/v1/me']) {
+    assert.equal((await request(`${h.base}${path}`, { headers: { host: `rebound.example:${port}` } })).status, 400, path);
+  }
+  const raw = (head: string) => new Promise<string>((resolve) => {
+    let text = '';
+    const socket = net.connect(Number(port), '127.0.0.1', () => socket.write(head));
+    socket.on('data', (chunk) => { text += String(chunk); });
+    socket.on('close', () => resolve(text));
+  });
+  assert.match(await raw(`GET // HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`), /^HTTP\/1\.1 400/);
+  // The same target on an upgrade used to throw outside any handler.
+  assert.match(await raw(`GET // HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`), /^HTTP\/1\.1 400/);
 });

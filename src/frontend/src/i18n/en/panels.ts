@@ -195,6 +195,7 @@ export const PANELS_DICT: Record<string, string> = {
   '保存文件': 'Save File',
   '下载文件': 'Download File',
   '收起': 'Collapse',
+  '查看更多': 'Show more',
   '展开': 'Expand',
   '查看关联企业': 'View related companies',
   '企业列表': 'Company list',

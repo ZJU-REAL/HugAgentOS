@@ -1,5 +1,5 @@
-// Session tokens live in the OS credential store under a per-config, per-server account key,
-// auth.json is migration-only, and the `auth-cleared` tombstone stops a resurrected account.
+// Session tokens live in the OS credential store under a per-config, per-server account key;
+// the `auth-cleared` tombstone stops a resurrected account.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,13 +9,12 @@ import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 
-const LEGACY_FILE = 'auth.json';
-export const TOMBSTONE = 'auth-cleared';
+const TOMBSTONE = 'auth-cleared';
 
 /**
- * Canonical config dir as earlier releases hashed it. On Windows that was the verbatim form
- * (`\\?\C:\…`, `\\?\UNC\server\share\…`) while Node's realpath strips it, so add it back:
- * the hash input must stay byte-identical to earlier releases or every user is logged out.
+ * Canonical config dir, the hash input of every stored credential key: changing one byte logs
+ * every user out. On Windows it is the verbatim form (`\\?\C:\…`, `\\?\UNC\server\share\…`),
+ * which Node's realpath strips, so add it back.
  */
 export function canonicalConfigDir(configDir: string): string {
   let resolved: string;
@@ -43,57 +42,15 @@ export function accountKey(configDir: string, serverBase: string): string {
   return `HugAgentOS/session/${hash.digest('hex')}`;
 }
 
-function removeLegacy(configDir: string): void {
-  try {
-    fs.unlinkSync(path.join(configDir, LEGACY_FILE));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error(sessionStrings.legacyAuthRemoveFailed(errorText(error)));
-  }
-}
-
-function readLegacyToken(configDir: string): string | null {
-  try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(path.join(configDir, LEGACY_FILE), 'utf8'));
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const token = (parsed as { token?: unknown }).token;
-    // A non-string, non-null token fails the whole record.
-    return typeof token === 'string' && token.length > 0 ? token : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Load the token: tombstone first, then the credential store, then the legacy auth.json migration. */
+/** Load the token: nothing after a logout (tombstone), otherwise what the credential store holds. */
 export function loadToken(configDir: string, serverBase: string, store: CredentialStore): string | null {
-  const key = accountKey(configDir, serverBase);
-  if (fs.existsSync(path.join(configDir, TOMBSTONE))) {
-    removeLegacy(configDir);
-    return null;
-  }
-  let stored: string | null = null;
+  if (fs.existsSync(path.join(configDir, TOMBSTONE))) return null;
   try {
-    const value = store.read(key);
-    stored = value ? value : null;
+    return store.read(accountKey(configDir, serverBase)) || null;
   } catch (error) {
     console.error(sessionStrings.credentialStoreUnavailable(errorText(error)));
+    return null;
   }
-  const legacy = readLegacyToken(configDir);
-  const token = stored ?? legacy;
-  if (legacy !== null && token !== null) {
-    try {
-      store.write(key, token);
-    } catch (error) {
-      console.error(sessionStrings.credentialMigrationFailed(errorText(error)));
-      try {
-        fs.writeFileSync(path.join(configDir, TOMBSTONE), '');
-      } catch {
-        // best effort
-      }
-    }
-  }
-  // Never retain the old plaintext file, including malformed/empty legacy records.
-  removeLegacy(configDir);
-  return token;
 }
 
 /** Save or clear (`token === null`) the token. */
@@ -127,7 +84,6 @@ export function saveToken(configDir: string, serverBase: string, token: string |
       // best effort
     }
   }
-  removeLegacy(configDir);
 }
 
 export function createTokenStore(paths: { configDir: string }, credentials: CredentialStore): TokenStore {

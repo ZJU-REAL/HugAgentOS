@@ -249,19 +249,94 @@ def test_inaccessible_cloud_name_can_be_forked_without_reading_foreign_files(cli
 
 
 def test_listing_reads_a_baseline_revision_without_redecrypting_unchanged_rows(client, monkeypatch):
-    from features.desktop.capabilities import change_sync
+    from features.desktop.capabilities import change_hints, change_sync
 
     key = change_sync._key("cap-change-base:", "user", "profile", "skill:local:news")
-    assert change_sync._base_revision(key) is None
+    assert change_hints._base_revision(key) is None
     change_sync._save(key, {"files": {"SKILL.md": "a"}, "revision": "rev-1", "cloud_key": "news"})
 
     decrypted = []
     real = change_sync.decrypt_secret
     monkeypatch.setattr(change_sync, "decrypt_secret", lambda t: decrypted.append(1) or real(t))
 
-    assert change_sync._base_revision(key) == "rev-1"
-    assert change_sync._base_revision(key) == "rev-1"
+    assert change_hints._base_revision(key) == "rev-1"
+    assert change_hints._base_revision(key) == "rev-1"
     assert len(decrypted) == 1
 
     change_sync._save(key, {"files": {"SKILL.md": "b"}, "revision": "rev-2", "cloud_key": "news"})
-    assert change_sync._base_revision(key) == change_sync._read(key)["revision"] == "rev-2"
+    assert change_hints._base_revision(key) == change_sync._read(key)["revision"] == "rev-2"
+
+
+def test_listing_rereads_only_packages_that_changed(client, monkeypatch):
+    from tests.features.desktop.capabilities.test_desktop_capabilities_api import _iid, USER
+    from features.desktop.capabilities import change_hints, change_sync
+
+    client.post("/v1/desktop/capabilities/sync")
+    iid = _iid("market-x")
+    path = change_sync.source(USER, iid)[3]
+    change_hints._package_revisions.clear()
+    read = []
+    real = change_sync.read_package
+    monkeypatch.setattr(change_sync, "read_package", lambda p: read.append(p) or real(p))
+
+    def state():
+        response = client.get("/v1/desktop/capabilities/installations?kind=skill")
+        return {row["install_id"]: row["change_state"] for row in response.json()["data"]["items"]}[iid]
+
+    assert state() == "synced" and path in read
+    read.clear()
+    assert state() == "synced" and path not in read
+    path.joinpath("a.py").write_text("local edit")
+    assert state() == "modified" and path in read
+
+
+def test_listing_includes_a_skill_synced_while_it_is_being_built(client, monkeypatch):
+    from core.capabilities.manifest_protocol import skill_content_hash
+    from features.desktop.api import desktop_capabilities as api
+
+    real = api._readiness_context
+
+    def sync_meanwhile(user_id):
+        context = real(user_id)
+        md = "---\nname: late\ndescription: d\n---\nBody"
+        skill_publication.publish_local_skill("late", files={"SKILL.md": md}, content_hash=skill_content_hash(md, {}))
+        return context
+
+    monkeypatch.setattr(api, "_readiness_context", sync_meanwhile)
+    for kind in ("skill", "plugin"):
+        assert client.get(f"/v1/desktop/capabilities/installations?kind={kind}").status_code == 200
+    rows = client.get("/v1/desktop/capabilities/installations?kind=skill").json()["data"]["items"]
+    assert next(row for row in rows if row["install_id"] == "skill:local:late")["readiness"]["ready"]
+
+
+def test_listing_queries_do_not_grow_with_the_number_of_skills(client, monkeypatch):
+    """Every row used to be fetched again, on its own session, for each item and check."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+    # A background sync would add its own queries to the count.
+    monkeypatch.setattr("features.desktop.bridge.client.refresh_manifest_async", lambda force=False: None)
+    from core.capabilities.manifest_protocol import skill_content_hash
+
+    def publish(count):
+        for n in range(count):
+            md = f"---\nname: s{n}\ndescription: d\n---\nBody {n}"
+            skill_publication.publish_local_skill(f"s{n}", files={"SKILL.md": md}, content_hash=skill_content_hash(md, {}))
+
+    def queries():
+        seen = []
+        listener = lambda *args: seen.append(args[2])  # noqa: E731
+        event.listen(Engine, "before_cursor_execute", listener)
+        try:
+            items = client.get("/v1/desktop/capabilities/installations?kind=skill").json()["data"]["items"]
+        finally:
+            event.remove(Engine, "before_cursor_execute", listener)
+        return len(seen), len(items)
+
+    publish(3)
+    queries()
+    few, items = queries()
+    publish(30)
+    queries()
+    many, more_items = queries()
+    assert more_items >= items + 27
+    assert many == few

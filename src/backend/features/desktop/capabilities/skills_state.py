@@ -1,4 +1,4 @@
-"""skills state responsibilities."""
+"""Shared caches and locks of skill resolution and hashing."""
 from __future__ import annotations
 import threading
 from collections import OrderedDict

@@ -42,7 +42,15 @@ def get_version(
 
 
 def get_active_version(kind: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
-    """Return the active version for a kind, or None if not found / DB empty."""
+    """Return the active version for a kind, or None if not found / DB empty.
+
+    A run trying a draft prompt (``core.harness.run_overrides``) gets the draft instead.
+    """
+    from core.harness.run_overrides import prompt_override
+
+    draft = prompt_override(kind)
+    if draft is not None:
+        return draft
     if not prompt_kinds.is_valid_kind(kind, db):
         return None
     return prompt_storage.get_active_version(kind, db=db)

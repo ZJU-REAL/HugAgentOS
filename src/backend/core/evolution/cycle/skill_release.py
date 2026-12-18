@@ -179,13 +179,14 @@ def rollback_skill_activation(
         invalidated: List[str] = []
         if row is not None:
             if previous:
-                row.skill_content = previous["skill_content"]
+                content, files = _previous_content(db, skill_id, release, previous)
+                row.skill_content = content
                 row.display_name = previous["display_name"]
                 row.description = previous["description"]
                 row.version = previous["version"]
                 row.tags = previous["tags"]
                 row.allowed_tools = previous["allowed_tools"]
-                row.extra_files = previous["extra_files"]
+                row.extra_files = files
                 row.is_enabled = previous["is_enabled"]
             else:
                 row.is_enabled = False
@@ -215,7 +216,12 @@ def rollback_skill_activation(
         if candidate is not None:
             candidate.status = ROLLED_BACK
         candidate_id = release.candidate_id
-        db.commit()
+        from core.capabilities.skills.versions import version_context
+
+        # The restored content becomes a new version labelled as a rollback of this
+        # release; the version it restores keeps its own row.
+        with version_context(db, source="rollback", actor=actor, source_ref=release_id):
+            db.commit()
 
     # The reverse edge of the promotion chain. Materialisation down-weighted the
     # memories this skill was compiled from; rolling the skill back must restore
@@ -260,6 +266,26 @@ def rollback_skill_activation(
         "invalidated_profiles": invalidated,
         "reason": reason,
     }
+
+
+def _previous_content(db, skill_id: str, release, previous: Dict[str, Any]):
+    """SKILL.md and files to restore: the recorded version when history has it.
+
+    Releases created before version history existed only carry the inline snapshot in
+    ``guardrails.previous``; that stays the fallback.
+    """
+    from core.capabilities.skills import versions
+    from core.infra.exceptions import ResourceNotFoundError
+
+    target = str(release.rollback_version_id or previous.get("version") or "")
+    if target:
+        try:
+            recorded = versions.get_version(db, skill_id, target)
+        except ResourceNotFoundError:
+            recorded = None
+        if recorded is not None and recorded.skill_content == previous.get("skill_content", recorded.skill_content):
+            return recorded.skill_content, recorded.extra_files
+    return previous["skill_content"], previous["extra_files"]
 
 
 def retire_skill_candidate(candidate_id: str, *, approver: str) -> Dict[str, Any]:

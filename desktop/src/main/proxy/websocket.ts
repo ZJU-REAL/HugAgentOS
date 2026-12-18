@@ -6,7 +6,7 @@ import https from 'node:https';
 import type { Duplex } from 'node:stream';
 import { BRIDGE_SECRET_HEADER, BRIDGE_USER_HEADER, type ProxyContext } from './context.ts';
 import { isSameOrigin, queryTargetsLocal } from './origin.ts';
-import { FrameMeter, acceptKey, rejectUpgrade } from './ws.ts';
+import { FrameMeter, acceptKey, acceptUpgrade, rejectUpgrade } from './ws.ts';
 
 export const RESOURCE_STREAM = /^\/api\/v1\/plugin-resources\/[^/]+\/stream$/;
 export const MAX_CLIENT_MESSAGE = 24 * 1024 * 1024;
@@ -19,11 +19,11 @@ export function resourceUpgrade(ctx: ProxyContext, req: http.IncomingMessage, so
   const { session } = ctx.deps;
   const expected = session.epoch.current();
   const snapshot = session.snapshot();
-  const local = ctx.deps.hybridLocal && queryTargetsLocal(url.search.slice(1));
-  if (local && !ctx.bridgeSync().identity_ready) {
+  const local = ctx.hybridLocal && queryTargetsLocal(url.search.slice(1));
+  if (local && !snapshot.bridge.identity_ready) {
     return rejectUpgrade(socket, 503, 'Service Unavailable', 'Local identity is not ready');
   }
-  const base = local ? ctx.deps.localBase : ctx.serverBase;
+  const base = local ? ctx.localBase : ctx.serverBase;
   let target: URL;
   try {
     target = new URL(`${base}${url.pathname}${url.search}`);
@@ -69,7 +69,17 @@ export function resourceUpgrade(ctx: ProxyContext, req: http.IncomingMessage, so
     response.resume();
     fail();
   });
-  socket.once('error', () => upstreamRequest.destroy());
+  // The page left during the handshake. Its socket is half-open: 'end' is the only notice, and relay()
+  // would wait for another one for ever.
+  const left = (): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    upstreamRequest.destroy();
+    socket.destroy();
+  };
+  socket.once('end', left);
+  socket.once('close', left);
   upstreamRequest.once('upgrade', (response, peer, upstreamHead) => {
     if (settled) return peer.destroy();
     settled = true;
@@ -99,17 +109,18 @@ function relay(ctx: ProxyContext, expected: number, client: Duplex, clientHead: 
   };
   const fromClient = new FrameMeter(MAX_CLIENT_MESSAGE);
   const fromUpstream = new FrameMeter(MAX_UPSTREAM_MESSAGE);
-  const forward = (meter: FrameMeter, to: Duplex) => (chunk: Buffer): void => {
+  const forward = (meter: FrameMeter, from: Duplex, to: Duplex) => (chunk: Buffer): void => {
     if (closed) return;
     if (!meter.push(chunk)) return close();
-    to.write(chunk);
+    // A slow reader pauses the sender instead of queueing its stream in memory.
+    if (!to.write(chunk)) {
+      from.pause();
+      to.once('drain', () => from.resume());
+    }
   };
-  client.write(
-    'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n' +
-      `sec-websocket-accept: ${acceptKey(key)}\r\n\r\n`,
-  );
-  const toClient = forward(fromUpstream, client);
-  const toPeer = forward(fromClient, peer);
+  acceptUpgrade(client, key);
+  const toClient = forward(fromUpstream, peer, client);
+  const toPeer = forward(fromClient, client, peer);
   if (upstreamHead.length) toClient(upstreamHead);
   if (clientHead.length) toPeer(clientHead);
   peer.on('data', toClient);

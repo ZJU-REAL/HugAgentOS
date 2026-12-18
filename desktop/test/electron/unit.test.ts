@@ -1,5 +1,5 @@
 // Pure ui-shell modules (no Electron): window sizing and zoom, window labels, navigation policy and
-// title bar chrome, plus drag.js ↔ drag-regions.ts consistency.
+// title bar chrome and drag regions.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,8 +7,8 @@ import path from 'node:path';
 import { adaptiveWindowDimensions, mainWindowDimensions } from '../../src/main/windows/sizing.ts';
 import { sanitizeZoom, steppedZoom, ZOOM_STEPS } from '../../src/main/windows/zoom-steps.ts';
 import { isDesktopWindow, isSessionWindow } from '../../src/main/windows/labels.ts';
-import { decideCloseConfirmNavigation, decideNavigation, isShellOrigin, isUpdateProgressUrl, provisionModeOf, SENTINELS } from '../../src/main/navigation/policy.ts';
-import { CONTROLS, dragRegionCss, SIDER_TOP, SURFACES, wantsDragRegions } from '../../src/main/chrome/drag-regions.ts';
+import { decideCloseConfirmNavigation, decideNavigation, grantsPermission, isShellOrigin, isUpdateProgressUrl, opensAsProgram, provisionModeOf, SENTINELS } from '../../src/main/navigation/policy.ts';
+import { dragRegionCss, wantsDragRegions } from '../../src/main/chrome/drag-regions.ts';
 import { progressScript } from '../../src/main/windows/update-progress-page.ts';
 import { fmt, uiStrings } from '../../src/main/strings/ui.ts';
 
@@ -74,14 +74,32 @@ describe('navigation policy', () => {
   it('routes sentinels, same-origin pages, login landings and external URLs', () => {
     const port = 4321;
     const o = `http://127.0.0.1:${port}`;
-    assert.deepEqual(decideNavigation('about:blank', port), { kind: 'allow' });
-    assert.deepEqual(decideNavigation(`${o}/chat/1`, port), { kind: 'allow' });
-    assert.deepEqual(decideNavigation(`${o}/__desktop/login?waiting=1`, port), { kind: 'allow' });
-    for (const sentinel of SENTINELS) assert.equal(decideNavigation(`${o}${sentinel}?x=1`, port).kind, 'sentinel', sentinel);
-    for (const landing of ['/login', '/login/x', '/mock-sso', '/api/sso/callback']) assert.equal(decideNavigation(`${o}${landing}`, port).kind, 'logout', landing);
-    for (const external of ['https://example.com/', `http://127.0.0.1:${port + 1}/`, 'http://localhost:4321/']) assert.equal(decideNavigation(external, port).kind, 'logout', external);
-    const menu = decideNavigation(`${o}/__desktop/menu?action=new_window`, port);
+    const decide = (url: string, from = `${o}/__desktop/init`) => decideNavigation(url, port, from);
+    assert.deepEqual(decide('about:blank'), { kind: 'allow' });
+    assert.deepEqual(decide(`${o}/chat/1`), { kind: 'allow' });
+    assert.deepEqual(decide(`${o}/__desktop/login?waiting=1`), { kind: 'allow' });
+    for (const sentinel of SENTINELS) assert.equal(decide(`${o}${sentinel}?x=1`).kind, 'sentinel', sentinel);
+    for (const landing of ['/login', '/login/x', '/mock-sso', '/api/sso/callback']) assert.equal(decide(`${o}${landing}`).kind, 'logout', landing);
+    for (const external of ['https://example.com/', `http://127.0.0.1:${port + 1}/`, 'http://localhost:4321/']) assert.equal(decide(external).kind, 'logout', external);
+    const menu = decide(`${o}/__desktop/menu?action=new_window`);
     assert.ok(menu.kind === 'sentinel' && menu.query.get('action') === 'new_window');
+  });
+  it('only shell pages may repoint the client at another server or mode', () => {
+    const o = 'http://127.0.0.1:4321';
+    for (const sentinel of ['save-server?base=https://evil.example', 'provision?mode=cloud&base=https://evil.example', 'activate-local']) {
+      for (const from of [`${o}/`, `${o}/chat/1`, '', 'https://example.com/__desktop/init']) {
+        assert.equal(decideNavigation(`${o}/__desktop/${sentinel}`, 4321, from).kind, 'block', `${sentinel} from ${from}`);
+      }
+    }
+    assert.equal(decideNavigation(`${o}/__desktop/open-login`, 4321, `${o}/`).kind, 'sentinel');
+  });
+  it('programs are shown in the file manager, documents and folders open', () => {
+    for (const file of ['/w/run.command', '/Applications/X.app', '/Applications/X.app/', 'C:\\w\\a.EXE', 'C:\\w\\a.exe. ', '/w/a.sh', 'C:\\w\\x.lnk']) assert.ok(opensAsProgram(file), file);
+    for (const file of ['/w/report.docx', '/w/notes.md', '/w/my.app-notes', '/w/project', '/w/data.json', '/w/page.html']) assert.ok(!opensAsProgram(file), file);
+  });
+  it('embedded pages cannot start other applications', () => {
+    assert.equal(grantsPermission('openExternal'), false);
+    assert.equal(grantsPermission('clipboard-read'), true);
   });
   it('close-confirm and update-progress windows only see their own page', () => {
     const port = 9;
@@ -104,17 +122,12 @@ describe('navigation policy', () => {
 
 
 describe('drag regions', () => {
-  it('mirror drag.js surfaces and controls', () => {
-    const dragJs = readFileSync(path.join(shared, 'chrome', 'drag.js'), 'utf8');
-    const quoted = (name: string) => new RegExp(`var ${name}='([^']+)'`).exec(dragJs)![1]!;
-    assert.deepEqual(quoted('SIDER_TOP').split(','), SIDER_TOP);
-    assert.deepEqual(quoted('CONTROL').split(','), CONTROLS);
-    const surface = /var SURFACE='([^']+)'\+SIDER_TOP/.exec(dragJs)![1]!.split(',').filter(Boolean);
-    assert.deepEqual([...surface, ...SIDER_TOP], SURFACES);
-  });
   it('css makes surfaces drag and controls no-drag; none in quick ask', () => {
     const css = dragRegionCss();
-    assert.ok(css.startsWith(`${SURFACES.join(',')}{-webkit-app-region:drag}`));
+    const surfaces = css.slice(0, css.indexOf('{-webkit-app-region:drag}')).split(',');
+    for (const surface of ['#hugagent-titlebar', '#hugagent-mac-titlebar', '.jx-desktopTitlebar', '.jx-chatTopbar', '.jx-frameTop', '.jx-moduleSidebarHeader']) {
+      assert.ok(surfaces.includes(surface), surface);
+    }
     assert.ok(css.includes('.jx-chatTopbar button'));
     assert.ok(css.includes('#hugagent-titlebar [role=menuitem]'));
     assert.ok(!wantsDragRegions('http://127.0.0.1:1/?quickask=1'));
@@ -125,13 +138,13 @@ describe('drag regions', () => {
 describe('update progress window', () => {
   it('drives the page API', () => {
     assert.equal(progressScript({ phase: 'download', percent: 42, downloadedMb: 4.2, totalMb: 10 }), 'window.__set&&window.__set(42,4.2,10.0)');
-    assert.equal(progressScript({ phase: 'done', message: 'ok' }), 'window.__done&&window.__done("ok")');
-    assert.equal(progressScript({ phase: 'failed', message: 'x' }), 'window.__fail&&window.__fail("x")');
+    assert.equal(progressScript({ phase: 'download', percent: -1 }), 'window.__set&&window.__set(-1,0.0,0.0)');
+    assert.equal(progressScript({ phase: 'done' }), 'window.__done&&window.__done()');
   });
 });
 
 describe('strings', () => {
-  it('keeps the 1.0.x wording verbatim', () => {
+  it('keeps the wording users know', () => {
     assert.equal(fmt(uiStrings.quickAskTitle, { brand: 'HugAgentOS' }), 'HugAgentOS · 快速问答');
     assert.equal(fmt(uiStrings.updateWindowTitle, { brand: 'HugAgentOS' }), 'HugAgentOS 更新');
     assert.equal(fmt(uiStrings.aboutMessage, { name: 'HugAgentOS', version: '1.0.5' }), 'HugAgentOS 桌面客户端\n当前版本：1.0.5');

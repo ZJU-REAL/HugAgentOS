@@ -114,16 +114,6 @@ async def _startup_preload():
         #     dir on demand. Must run before sandboxes are created/used.
         def _sync_builtin_skills() -> None:
             from core.capabilities.skills.config import sync_builtin_skills_to_sandbox_dir
-            from core.harness.registry.run_capabilities import has_run_capabilities
-
-            if has_run_capabilities():
-                # Desktop store: move the pre-store layout aside first (idempotent,
-                # quarantines instead of deleting), then the views are link-only.
-                from features.desktop.capabilities.migration import migrate_legacy_layout
-
-                report = migrate_legacy_layout()
-                if report is not None and (report.changed or report.skipped):
-                    logger.info("[startup] Capability layout migration: %s", report.to_dict())
 
             n = sync_builtin_skills_to_sandbox_dir()
             logger.info("[startup] Built-in skills synced to sandbox dir: %d", n)

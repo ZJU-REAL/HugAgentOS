@@ -18,7 +18,6 @@ from core.capabilities.plugins.runtime import resolution as plugin_resolution
 
 def prepare_desktop_plugin_skill_defaults(user_id, skill_ids):
     """Include enabled cloud plugin intentions before ready-only skill filtering."""
-    from features.desktop.capabilities import skills
     from features.desktop.capabilities.plugins import enabled_cloud_skill_intents
     from features.desktop.capabilities.preparation import ensure_cloud_ready
 
@@ -43,7 +42,7 @@ def resolve_desktop_progressive_plugins(
     Only model-facing skills and MCP connections are delayed until load_plugin.
     The device registry, not legacy cloud InstalledPlugin rows, owns identities.
     """
-    from features.desktop.capabilities import registry, skills
+    from features.desktop.capabilities import registry
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier
     from core.capabilities.identity_rules import LOCAL_PROFILE
 
@@ -113,7 +112,7 @@ def resolve_desktop_progressive_plugins(
                 advertised_skills & allowed_skills or advertised_mcp & allowed_mcp
             ):
                 continue
-            from features.desktop.bridge import client as desktop_cloud_bridge, bundles as desktop_cloud_bundles
+            from features.desktop.bridge import bundles as desktop_cloud_bundles
 
             results = desktop_cloud_bundles.prepare(
                 bridge_identity.get_state(), [row.install_id]

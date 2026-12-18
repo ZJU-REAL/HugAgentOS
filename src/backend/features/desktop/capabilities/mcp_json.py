@@ -22,7 +22,6 @@ import logging
 import os
 import tempfile
 import threading
-import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -248,18 +247,6 @@ def write(
         doc.digest = hashlib.sha256(payload).hexdigest()
         invalidate(path)
     return doc
-
-
-def quarantine_corrupt(path: Optional[Path] = None) -> Optional[Path]:
-    """Explicit repair action: move an unreadable file aside (never automatic)."""
-    path = path or mcp_json_path()
-    try:
-        load(path)
-        return None
-    except McpJsonCorrupt:
-        target = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
-        os.replace(path, target)
-        return target
 
 
 # ── local scope ─────────────────────────────────────────────────────────

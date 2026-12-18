@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { AppConfig, Brand, ConfigStore, ConfigView, DeploymentMode, ProvisionMode } from '../contracts/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
+import { atomicWriteJson } from '../util/fs.ts';
 import { trimTrailingSlashes } from '../util/url.ts';
 import { localServerBase, trimBase } from './brand.ts';
 
@@ -57,19 +58,6 @@ export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | nu
     cfg.insecure_tls = raw.insecure_tls;
   }
   return cfg;
-}
-
-/** Fixed field order and 2-space indentation, byte-identical to 1.0.x. */
-export function serializeAppConfig(cfg: AppConfig): string {
-  const ordered: AppConfig = {
-    deployment_mode: cfg.deployment_mode,
-    provision_mode: cfg.provision_mode,
-    cloud_server_base: cfg.cloud_server_base,
-    server_base: cfg.server_base,
-    cookie_name: cfg.cookie_name,
-    insecure_tls: cfg.insecure_tls,
-  };
-  return JSON.stringify(ordered, null, 2);
 }
 
 export function provisionModeOf(cfg: AppConfig): ProvisionMode {
@@ -140,7 +128,8 @@ export function createConfigStore(
     }
     // The local backend port comes from the brand namespace; correct stale ports in memory only.
     if (cfg.deployment_mode === 'local') cfg.server_base = localServerBase(brand);
-    // Dual is always cloud-primary: normalize legacy local targets back to the cloud.
+    // Dual is always cloud-primary. Files written before that rule say `local` and were never
+    // rewritten, so the correction stays.
     if (provisionModeOf(cfg) === 'dual' && cfg.deployment_mode === 'local') {
       const cloud = createConfigView(cfg, brand, env).cloudBase();
       if (cloud.trim()) {
@@ -152,19 +141,8 @@ export function createConfigStore(
   }
 
   function save(cfg: AppConfig): void {
-    let text: string;
     try {
-      text = serializeAppConfig(cfg);
-    } catch (error) {
-      throw new Error(sessionStrings.configSerializeFailed(errorText(error)));
-    }
-    try {
-      fs.mkdirSync(configDir, { recursive: true });
-    } catch {
-      // Ignored: the write below reports the real failure.
-    }
-    try {
-      fs.writeFileSync(serverJson, text);
+      atomicWriteJson(serverJson, cfg);
     } catch (error) {
       throw new Error(sessionStrings.configWriteFailed(errorText(error)));
     }
@@ -219,8 +197,6 @@ export function createConfigStore(
           return 'local_only';
         case 'remote':
           return 'cloud_only';
-        case 'dual':
-          return 'dual';
         default:
           return null;
       }
@@ -228,6 +204,10 @@ export function createConfigStore(
     preselectProvisionMode(mode) {
       const cfg = loadRaw();
       cfg.provision_mode = mode;
+      // Only cloud modes are preselected: a server.json of an earlier local install must not keep
+      // the session on the local server.
+      cfg.deployment_mode = 'remote';
+      cfg.server_base = trimBase(cfg.cloud_server_base) || brand.defaultServerBase;
       save(cfg);
     },
     clearPendingInstallerMode() {

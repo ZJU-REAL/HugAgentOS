@@ -1,6 +1,7 @@
 // Device login: create a device-bound request, open the browser, poll until
 // the cloud delivers the session, then persist it, start the hybrid bridge and enter the app.
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { retryTransient } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { action, begin, browserUrl, LoginError, newSecret, type Attempt, type Grant } from './device-login.ts';
@@ -16,7 +17,7 @@ async function openBrowser(ctx: FlowContext, grant: Grant): Promise<boolean> {
     return true; // An invalid base opens nothing and reports nothing.
   }
   try {
-    await ctx.openExternal(url);
+    await ctx.shell.openExternal(url);
     return true;
   } catch {
     return false;
@@ -24,7 +25,7 @@ async function openBrowser(ctx: FlowContext, grant: Grant): Promise<boolean> {
 }
 
 export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
-  const { session, deviceLogin: login, http, flows } = ctx;
+  const { session, deviceLogin: login, http } = ctx;
   const requestedGeneration = login.generation();
   const releaseStart = await login.startLock.lock();
   let startHeld = true;
@@ -45,8 +46,8 @@ export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
     const generation = login.generation();
     const epoch = session.epoch.advance();
     login.setView({ status: 'starting', message: sessionStrings.loginStarting });
-    ctx.shell.navigateMain(flows.waitingUrl());
-    if (!(await flows.resetLoginState(epoch)) || login.generation() !== generation) return;
+    ctx.shell.navigateMain(ctx.urls.waiting);
+    if (!(await ctx.resetLoginState(epoch)) || login.generation() !== generation) return;
     let secret: string;
     try {
       secret = newSecret();
@@ -105,12 +106,13 @@ export async function startDeviceLogin(ctx: FlowContext): Promise<void> {
 }
 
 async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<void> {
-  const { session, deviceLogin: login, http, flows } = ctx;
+  const { session, deviceLogin: login, http } = ctx;
   const { epoch, generation } = attempt;
+  const sleep = ctx.sleep ?? ((ms: number) => delay(ms));
   const live = () => login.matches(attempt) && session.epoch.matches(epoch);
-  let delay = clamp(attempt.grant.interval, 2, 10);
+  let interval = clamp(attempt.grant.interval, 2, 10);
   for (;;) {
-    await ctx.sleepMs(delay * 1000);
+    await sleep(interval * 1000);
     if (!live()) break;
     let data: Record<string, unknown> | null = null;
     let failure: LoginError | null = null;
@@ -123,10 +125,10 @@ async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<voi
     if (failure) {
       if (failure.kind === 'expired') break;
       login.setMessage(failure.message);
-      delay = Math.min(delay * 2, 10);
+      interval = Math.min(interval * 2, 10);
       continue;
     }
-    delay = clamp(attempt.grant.interval, 2, 10);
+    interval = clamp(attempt.grant.interval, 2, 10);
     const status = typeof data?.status === 'string' ? data.status : '';
     if (status === 'pending') {
       login.setMessage(sessionStrings.loginWaitingBrowser);
@@ -153,8 +155,8 @@ async function pollUntilSettled(ctx: FlowContext, attempt: Attempt): Promise<voi
       if (login.generation() !== generation || !session.epoch.matches(epoch)) return;
       login.setView({ status: 'completed', message: sessionStrings.loginSucceeded, confirm_code: attempt.grant.confirm_code });
       login.attempt = null;
-      ctx.shell.navigateMain(flows.homeUrl());
-      ctx.showMainWindow();
+      ctx.shell.navigateMain(ctx.urls.home);
+      ctx.shell.showMain();
       // A lost ack never delays the user entering the app.
       for (let i = 0; i < 3; i++) {
         if (!live()) break;

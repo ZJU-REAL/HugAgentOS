@@ -1,7 +1,7 @@
 """Shared connector resolution and dependency context for management surfaces."""
 from features.desktop.capabilities import skill_account
 from typing import Any, Dict
-from features.desktop.capabilities import registry, skills
+from features.desktop.capabilities import registry
 
 
 def _authorized_profile(user_id):
@@ -22,7 +22,7 @@ def management_context(user_id: str):
 
 def connectors_view(user_id: str) -> Dict[str, Any]:
     """Connector bindings as the resolver last decided them for this device."""
-    from features.desktop.capabilities import connectors, skills, mcp_json
+    from features.desktop.capabilities import connectors, mcp_json
     from core.capabilities.mcp.service import McpServerConfigService
 
     svc = McpServerConfigService.get_instance()

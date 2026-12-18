@@ -41,6 +41,7 @@ export function LarkConnect({ target }: { target?: RequestTarget } = {}) {
   const pending = status?.status === 'pending';
 
   return <AccountConnectPanel name={t('飞书')} loses={t('断开后智能体将无法使用文档、日历和消息。')} connected={status?.status === 'connected'}
+    checking={!status && conn.loading}
     account={status?.lark_name} problem={status?.last_error} connecting={conn.connecting}
     onConnect={() => void conn.connect()} onDisconnect={() => void conn.disconnect()} onRefresh={() => void conn.refresh(true)}
     flow={pending && <ScanCard title={t('使用飞书扫码')} qrAlt={t('飞书授权二维码')} image={status.qr_data_uri} code={status.user_code}

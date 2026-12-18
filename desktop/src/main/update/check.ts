@@ -3,10 +3,10 @@
 import { copyFile, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { PayloadTarget } from '../contracts/index.ts';
+import type { BundleKind, PayloadTarget } from '../contracts/index.ts';
 import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
-import { parseManifest, updateEndpoint, type BundleKind, type UpdateOffer } from './manifest.ts';
+import { parseManifest, updateEndpoint, type UpdateOffer } from './manifest.ts';
 import { MAX_BYTES, verifyFile } from './minisign.ts';
 import type { FetchFn } from './staging.ts';
 
@@ -16,7 +16,6 @@ export interface FindUpdateOptions {
   updateBase: string;
   target: PayloadTarget;
   currentVersion: string;
-  kind: BundleKind;
   fetch?: FetchFn;
 }
 
@@ -38,7 +37,7 @@ export async function findUpdate(options: FindUpdateOptions): Promise<UpdateOffe
       await response.body?.cancel();
       throw new Error('Could not fetch a valid release JSON from the remote');
     }
-    return parseManifest(await response.json(), options.target, options.currentVersion, options.kind);
+    return parseManifest(await response.json(), options.target, options.currentVersion);
   } catch (error) {
     throw new Error(t.checkFailed(errorText(error)));
   }

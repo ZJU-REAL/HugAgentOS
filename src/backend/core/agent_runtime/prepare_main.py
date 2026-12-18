@@ -56,6 +56,8 @@ async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: boo
         )
     turn.agent, turn.mcp_clients = await factory.create_agent_executor(
         agent_spec=None,
+        # The question this turn answers; skill-appendix providers match cases against it.
+        user_query=getattr(turn, "user_message", None),
         # A module's dedicated agent (core.harness.registry.AgentProfile) can run
         # as a normal ChatRun: the run's context names it and it survives launch,
         # steer, handoff and recovery snapshots with the rest of the context.

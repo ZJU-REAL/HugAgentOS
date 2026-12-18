@@ -25,7 +25,7 @@ class SandboxUnenforceableError(SandboxError):
     """The backend exists but cannot enforce the requested policy.
 
     Raised when a policy asks for a restriction the platform backend has no
-    mechanism for — the Windows low-integrity backend and read denials, for
+    mechanism for — the Windows low-integrity backend and a blocked network, for
     example. Refusing is the only correct answer: running anyway would report a
     confinement that is not there.
     """

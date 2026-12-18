@@ -229,3 +229,4 @@ export function hasLatex(text: string): boolean {
 export function hasMermaid(text: string): boolean {
   return /```mermaid\b/.test(text);
 }
+

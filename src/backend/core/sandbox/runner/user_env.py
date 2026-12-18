@@ -26,6 +26,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Mapping
 
+from core.sandbox.workspace.paths import RUNTIME_DIRNAME
+
 _MARKER = "__HUGAGENT_LOGIN_ENV__"
 _CAPTURE_TIMEOUT = 8
 _SECRET_NAME = re.compile(r"KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL", re.IGNORECASE)
@@ -38,7 +40,7 @@ _INTERNAL_NAMES = frozenset({
     "_", "PWD", "OLDPWD", "SHLVL", "PS1", "PS2", "PROMPT", "TERM_SESSION_ID",
 })
 # Managed values the runner relies on; the user's copy never replaces them.
-_MANAGED = ("PY_BIN", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "JX_FONT_DIR", "PDF_SKILL_DIR",
+_MANAGED = ("PY_BIN", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "HUGAGENT_RENDER_SOCKET", "JX_FONT_DIR", "PDF_SKILL_DIR",
             "OFFICECLI_SKIP_UPDATE", "OFFICECLI_RESIDENT_FLUSH", "PYTHONIOENCODING", "PYTHONDONTWRITEBYTECODE")
 _MANAGED_PREFIXES = ("SITE_", "SCRIPT_RUNNER_")
 
@@ -136,14 +138,14 @@ def login_environment() -> dict[str, str]:
 
 
 @lru_cache(maxsize=4)
-def _shim_directory(workspace_root: str) -> str:
+def shim_directory(workspace_root: str) -> str:
     """Write the python shims once per runner, where confined commands can read them.
 
-    Only the runner's own workspace: a shared temp directory could be created
+    Only the runner's own directory: a shared temp directory could be created
     first by another local user. Without it the caller keeps the clean
     environment.
     """
-    return _write_shims(Path(workspace_root) / ".runtime" / "bin")
+    return _write_shims(Path(workspace_root) / RUNTIME_DIRNAME / "bin")
 
 
 def _write_shims(directory: Path) -> str:
@@ -188,7 +190,7 @@ def project_environment(managed: Mapping[str, str], workspace_root: str, skill_r
     if os.name == "nt":
         env["PATH"] = _join_path(user_path, managed_path)
         return env
-    shim = _shim_directory(workspace_root)
+    shim = shim_directory(workspace_root)
     env[SHIM_DIR_ENV] = shim
     # A skill may be named through its workspace link or the store it points to.
     env[SHIM_ROOTS_ENV] = os.pathsep.join(

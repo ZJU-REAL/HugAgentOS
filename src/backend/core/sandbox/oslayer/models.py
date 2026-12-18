@@ -18,17 +18,15 @@ Two dimensions, both first-class:
   restriction raise instead of ignoring it.
 
 Paths may be literal absolute paths or one of the :class:`SpecialPath` tokens,
-which are resolved against a :class:`PolicyContext` at build time. Keeping them
-symbolic is what lets one policy travel from the permission layer to a launcher
-process on the other side of a process boundary without either side hardcoding
-the caller's directory layout."""
+which are resolved against a :class:`PolicyContext` at build time.
+"""
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Mapping, Optional
+from typing import Optional, Sequence
 
 from core.sandbox.oslayer.errors import SandboxPolicyError
 from core.sandbox.oslayer.paths import filesystem_root, is_within, normalize_logical, path_depth
@@ -51,10 +49,6 @@ class AccessMode(str, Enum):
         return self is not AccessMode.DENY
 
     @property
-    def can_write(self) -> bool:
-        return self is AccessMode.WRITE
-
-    @property
     def precedence(self) -> int:
         return _ACCESS_PRECEDENCE[self]
 
@@ -65,37 +59,14 @@ _ACCESS_PRECEDENCE = {AccessMode.READ: 0, AccessMode.WRITE: 1, AccessMode.DENY: 
 class SpecialPath(str, Enum):
     """Symbolic path tokens resolved against a :class:`PolicyContext`.
 
-    ``ROOT`` is the whole filesystem, ``PROJECT_ROOTS`` expands to every
-    workspace root the run is anchored on, and the two temp tokens exist because
-    "may write scratch files" is a decision the policy owner makes, not a
-    courtesy the backend grants on its own.
-
-    ``MINIMAL`` names no path. It is the policy's request for the platform's
-    baseline of system paths and services — the loader, the shared libraries,
-    the logging and directory-service endpoints a process needs before it can
-    execute anything at all. A policy that narrows reads has to ask for it
-    explicitly, which is what keeps the baseline out of policies that already
-    grant full read access.
+    ``ROOT`` is the whole filesystem. The two temp tokens exist because "may
+    write scratch files" is a decision the policy owner makes, not a courtesy
+    the backend grants on its own.
     """
 
     ROOT = "root"
-    MINIMAL = "minimal"
-    PROJECT_ROOTS = "project_roots"
-    HOME = "home"
     TMPDIR = "tmpdir"
     SLASH_TMP = "slash_tmp"
-
-
-class FileSystemKind(str, Enum):
-    """Whether the filesystem dimension is enforced at all.
-
-    ``UNRESTRICTED`` is the explicit "no filesystem confinement" choice a user
-    makes by picking the unrestricted permission preset. It is a policy the
-    caller states, never a state the layer falls back into.
-    """
-
-    RESTRICTED = "restricted"
-    UNRESTRICTED = "unrestricted"
 
 
 class NetworkPolicy(str, Enum):
@@ -123,57 +94,21 @@ class PolicyContext:
     scratch directory.
     """
 
-    cwd: str
-    workspace_roots: tuple[str, ...] = ()
-    home_dir: Optional[str] = None
     temp_dirs: tuple[str, ...] = ()
     protected_metadata_names: tuple[str, ...] = ()
     state_dir: Optional[str] = None
+    # Unix sockets the command may connect to even when its network is restricted: local
+    # services that act inside the command's own sandbox (the desktop render relay's host).
+    local_sockets: tuple[str, ...] = ()
 
     def resolve_special(self, special: SpecialPath) -> tuple[str, ...]:
         if special is SpecialPath.ROOT:
             return (filesystem_root(),)
-        if special is SpecialPath.MINIMAL:
-            # Names no path: it is a request for the platform baseline, which
-            # each backend expresses in its own vocabulary.
-            return ()
-        if special is SpecialPath.PROJECT_ROOTS:
-            roots = self.workspace_roots or (self.cwd,)
-            return tuple(normalize_logical(root) for root in roots)
-        if special is SpecialPath.HOME:
-            if not self.home_dir:
-                raise SandboxPolicyError("策略引用了 home 目录，但执行上下文没有提供")
-            return (normalize_logical(self.home_dir),)
         if special is SpecialPath.TMPDIR:
             if not self.temp_dirs:
                 raise SandboxPolicyError("策略引用了临时目录，但执行上下文没有提供")
             return tuple(normalize_logical(temp) for temp in self.temp_dirs)
-        if special is SpecialPath.SLASH_TMP:
-            return (normalize_logical("/tmp"),)
-        raise SandboxPolicyError(f"未知的特殊路径：{special}")
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "cwd": self.cwd,
-            "workspace_roots": list(self.workspace_roots),
-            "home_dir": self.home_dir,
-            "temp_dirs": list(self.temp_dirs),
-            "protected_metadata_names": list(self.protected_metadata_names),
-            "state_dir": self.state_dir,
-        }
-
-    @classmethod
-    def from_json(cls, payload: Mapping[str, Any]) -> "PolicyContext":
-        return cls(
-            cwd=str(payload["cwd"]),
-            workspace_roots=tuple(str(item) for item in payload.get("workspace_roots") or ()),
-            home_dir=payload.get("home_dir") or None,
-            temp_dirs=tuple(str(item) for item in payload.get("temp_dirs") or ()),
-            protected_metadata_names=tuple(
-                str(item) for item in payload.get("protected_metadata_names") or ()
-            ),
-            state_dir=payload.get("state_dir") or None,
-        )
+        return (normalize_logical("/tmp"),)
 
 
 @dataclass(frozen=True)
@@ -206,29 +141,6 @@ class FileSystemEntry:
             return context.resolve_special(self.special)
         return (normalize_logical(self.path or ""),)
 
-    def to_json(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {"access": self.access.value}
-        if self.special is not None:
-            payload["special"] = self.special.value
-        else:
-            payload["path"] = self.path
-        if self.skip_if_missing:
-            payload["skip_if_missing"] = True
-        if self.ephemeral:
-            payload["ephemeral"] = True
-        return payload
-
-    @classmethod
-    def from_json(cls, payload: Mapping[str, Any]) -> "FileSystemEntry":
-        special = payload.get("special")
-        return cls(
-            access=AccessMode(payload["access"]),
-            path=payload.get("path"),
-            special=SpecialPath(special) if special else None,
-            skip_if_missing=bool(payload.get("skip_if_missing")),
-            ephemeral=bool(payload.get("ephemeral")),
-        )
-
 
 @dataclass(frozen=True)
 class ResolvedEntry:
@@ -236,7 +148,6 @@ class ResolvedEntry:
 
     path: str
     access: AccessMode
-    skip_if_missing: bool = False
     ephemeral: bool = False
 
 
@@ -258,40 +169,14 @@ class AccessRoot:
 
 @dataclass(frozen=True)
 class ResolvedFileSystem:
-    """The backend-facing view of a filesystem policy resolved for one run."""
+    """The backend-facing view of a filesystem policy resolved for one run.
 
-    kind: FileSystemKind
+    Paths are unique and ordered from broadest to narrowest, so an entry's own
+    ``access`` is the mode that applies at its path.
+    """
+
     entries: tuple[ResolvedEntry, ...]
     protected_metadata_names: tuple[str, ...]
-    include_platform_defaults: bool = False
-
-    @property
-    def is_restricted(self) -> bool:
-        return self.kind is FileSystemKind.RESTRICTED
-
-    def effective_access(self, path: str) -> AccessMode:
-        """Access mode that applies to ``path``, narrowest matching entry wins."""
-        if not self.is_restricted:
-            return AccessMode.WRITE
-        winner = AccessMode.DENY
-        best_depth = -1
-        for entry in self.entries:
-            if not is_within(path, entry.path):
-                continue
-            depth = path_depth(entry.path)
-            if depth > best_depth:
-                best_depth, winner = depth, entry.access
-            elif depth == best_depth and entry.access.precedence > winner.precedence:
-                winner = entry.access
-        return winner
-
-    @property
-    def has_full_disk_read_access(self) -> bool:
-        return not self.is_restricted or self.effective_access(filesystem_root()).can_read
-
-    @property
-    def has_full_disk_write_access(self) -> bool:
-        return not self.is_restricted or self.effective_access(filesystem_root()).can_write
 
     def roots_for(self, access: AccessMode) -> tuple[AccessRoot, ...]:
         """Roots whose *own* effective mode is ``access``, with their carve-outs.
@@ -299,29 +184,28 @@ class ResolvedFileSystem:
         A write root is also a read root; asking for :attr:`AccessMode.READ`
         therefore returns every root the command may read, write roots included.
         """
-        wanted = [
-            entry
-            for entry in self.entries
-            if self._effective_for_entry(entry) is access
-            or (access is AccessMode.READ and self._effective_for_entry(entry).can_read)
-        ]
         roots: list[AccessRoot] = []
-        for entry in wanted:
-            read_only: list[str] = []
-            denied: list[str] = []
-            for other in self.entries:
-                if other.path == entry.path or not is_within(other.path, entry.path):
-                    continue
-                other_access = self._effective_for_entry(other)
-                if other_access is AccessMode.DENY:
-                    denied.append(other.path)
-                elif access is AccessMode.WRITE and not other_access.can_write:
-                    read_only.append(other.path)
+        for entry in self.entries:
+            if entry.access is not access and not (
+                access is AccessMode.READ and entry.access.can_read
+            ):
+                continue
+            inside = [
+                other
+                for other in self.entries
+                if other is not entry and is_within(other.path, entry.path)
+            ]
+            denied = [other.path for other in inside if other.access is AccessMode.DENY]
+            read_only = [
+                other.path
+                for other in inside
+                if access is AccessMode.WRITE and other.access is AccessMode.READ
+            ]
             roots.append(
                 AccessRoot(
                     root=entry.path,
-                    read_only_subpaths=tuple(sorted(set(read_only))),
-                    denied_subpaths=tuple(sorted(set(denied))),
+                    read_only_subpaths=tuple(read_only),
+                    denied_subpaths=tuple(denied),
                     protected_metadata_names=(
                         self._protected_names_for(entry.path)
                         if access is AccessMode.WRITE and not entry.ephemeral
@@ -331,14 +215,6 @@ class ResolvedFileSystem:
                 )
             )
         return tuple(roots)
-
-    def _effective_for_entry(self, entry: ResolvedEntry) -> AccessMode:
-        """Mode that actually applies *at* an entry's own path.
-
-        An entry can be overridden at its own path by an equally specific, more
-        restrictive entry, so this is not simply ``entry.access``.
-        """
-        return self.effective_access(entry.path)
 
     def _protected_names_for(self, root: str) -> tuple[str, ...]:
         """Protected basenames that no entry explicitly opens for writing.
@@ -360,7 +236,6 @@ class ResolvedFileSystem:
 class FileSystemPolicy:
     """Filesystem dimension of a sandbox policy."""
 
-    kind: FileSystemKind = FileSystemKind.RESTRICTED
     entries: tuple[FileSystemEntry, ...] = ()
 
     def resolve(self, context: PolicyContext) -> ResolvedFileSystem:
@@ -373,7 +248,6 @@ class FileSystemPolicy:
                     ResolvedEntry(
                         path=path,
                         access=entry.access,
-                        skip_if_missing=entry.skip_if_missing,
                         ephemeral=entry.ephemeral,
                     )
                 )
@@ -383,28 +257,8 @@ class FileSystemPolicy:
             if existing is None or entry.access.precedence > existing.access.precedence:
                 deduped[entry.path] = entry
         ordered = sorted(deduped.values(), key=lambda item: (path_depth(item.path), item.path))
-        wants_baseline = any(
-            entry.special is SpecialPath.MINIMAL and entry.access.can_read for entry in self.entries
-        )
         return ResolvedFileSystem(
-            kind=self.kind,
-            entries=tuple(ordered),
-            protected_metadata_names=context.protected_metadata_names,
-            include_platform_defaults=wants_baseline and self.kind is FileSystemKind.RESTRICTED,
-        )
-
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "kind": self.kind.value,
-            "entries": [entry.to_json() for entry in self.entries],
-        }
-
-    @classmethod
-    def from_json(cls, payload: Mapping[str, Any]) -> "FileSystemPolicy":
-        return cls(
-            kind=FileSystemKind(payload.get("kind", FileSystemKind.RESTRICTED.value)),
-            entries=tuple(FileSystemEntry.from_json(item) for item in payload.get("entries") or ()),
+            entries=tuple(ordered), protected_metadata_names=context.protected_metadata_names
         )
 
 
@@ -415,12 +269,38 @@ class SandboxPolicy:
     filesystem: FileSystemPolicy = field(default_factory=FileSystemPolicy)
     network: NetworkPolicy = NetworkPolicy.RESTRICTED
 
-    def to_json(self) -> dict[str, Any]:
-        return {"filesystem": self.filesystem.to_json(), "network": self.network.value}
 
-    @classmethod
-    def from_json(cls, payload: Mapping[str, Any]) -> "SandboxPolicy":
-        return cls(
-            filesystem=FileSystemPolicy.from_json(payload.get("filesystem") or {}),
-            network=NetworkPolicy(payload.get("network", NetworkPolicy.RESTRICTED.value)),
+def build_filesystem_policy(
+    *,
+    writable_roots: Sequence[str],
+    readable_roots: Sequence[str] = (),
+    denied_paths: Sequence[str] = (),
+    writable_temp: bool = True,
+) -> FileSystemPolicy:
+    """Assemble a restricted filesystem policy from a caller's access decision.
+
+    The parameters are the vocabulary the permission layer already speaks —
+    which folders the user authorized for writing, which for reading only, which
+    paths are off-limits — so callers never hand-build entry lists. Everything
+    not denied is readable.
+    """
+    entries = [FileSystemEntry(access=AccessMode.READ, special=SpecialPath.ROOT)]
+    for root in readable_roots:
+        entries.append(FileSystemEntry(access=AccessMode.READ, path=root))
+    for root in writable_roots:
+        entries.append(FileSystemEntry(access=AccessMode.WRITE, path=root))
+    if writable_temp:
+        entries.append(
+            FileSystemEntry(access=AccessMode.WRITE, special=SpecialPath.TMPDIR, ephemeral=True)
         )
+        entries.append(
+            FileSystemEntry(
+                access=AccessMode.WRITE,
+                special=SpecialPath.SLASH_TMP,
+                skip_if_missing=True,
+                ephemeral=True,
+            )
+        )
+    for path in denied_paths:
+        entries.append(FileSystemEntry(access=AccessMode.DENY, path=path))
+    return FileSystemPolicy(entries=tuple(entries))

@@ -1,5 +1,4 @@
-// Electron shows no context menu by default; 1.0.x had the platform's default one. Rebuild the
-// common subset: spelling suggestions, editable (undo … select all), selection copy, link, image.
+// Electron shows no context menu by default. Build the common one: spelling suggestions, editable (undo … select all), selection copy, link, image.
 import { app, clipboard, Menu, type BrowserWindow, type ContextMenuParams, type MenuItemConstructorOptions } from 'electron';
 import { langOf, uiStrings } from '../strings/ui.ts';
 

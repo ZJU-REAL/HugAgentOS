@@ -32,7 +32,7 @@ def test_space_file_and_command_entrypoints_reject_revoked_grants(monkeypatch, e
     session = SimpleNamespace(sandbox=SimpleNamespace(id="live", files=SimpleNamespace(read_bytes=AsyncMock())), user_id="owner")
     monkeypatch.setattr(_OpenSandboxBindingMixin, "_resolve_bound_session", AsyncMock(return_value=session))
     async def denied(session, *, newly_bound):
-        assert session_registry.claim_active()
+        assert session_registry._lease_state.get() and session_registry.claim_valid()
         return False
     provider._grants_match = AsyncMock(side_effect=denied)
     provider._destroy_session = AsyncMock()

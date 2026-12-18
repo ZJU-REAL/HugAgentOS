@@ -7,6 +7,7 @@ import core.chat.context as chat_context
 import core.db.engine as db_engine
 import core.chat.service as chat_services_ChatService_module
 from core.chat import evaluation
+from core.harness.registry import feedback_events
 from core.auth.backend import UserContext
 from core.db.models import ChatMessage, MessageFeedback
 from core.infra.exceptions import ResourceNotFoundError

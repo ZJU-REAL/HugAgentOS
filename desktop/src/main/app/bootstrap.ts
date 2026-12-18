@@ -1,12 +1,15 @@
 // Assemble the configured services and the first window, in startup order.
 import { app, BrowserWindow, session as electronSession } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AppPaths, Brand, ConfigView } from '../contracts/index.ts';
-import type { DesktopHybridBridge } from '../hybrid/index.ts';
 import type { ShellPlatform } from '../platform/index.ts';
+import { startBrowserHost, startRenderHost } from '../browser-host/index.ts';
 import { buildTray } from '../menu/tray.ts';
+import { createElectronBrowserBackend } from '../windows/browser-pages.ts';
 import { registerShortcuts } from '../menu/shortcuts.ts';
+import { grantsPermission, startPath } from '../navigation/policy.ts';
 import type { DeepLinks } from './deep-link.ts';
 import { createLifecycle, installActivateRestore } from './lifecycle.ts';
 import type { ShellModules } from './modules.ts';
@@ -44,21 +47,13 @@ export function prepare(modules: ShellModules, platform: ShellPlatform, appRoot:
   return { modules, platform, brand, paths, appRoot, deepLinks };
 }
 
-/** Start page from local facts only; reachability and token validity are checked after the window shows. */
-export function startPath(input: { needsInitialization: boolean; usesLocalServer: boolean; localNeeded: boolean; needsInstall: boolean; hasToken: boolean }): string {
-  if (input.needsInitialization) return '/__desktop/init';
-  if (input.usesLocalServer || (input.localNeeded && input.needsInstall)) return '/__desktop/setup';
-  if (input.hasToken) return '/';
-  return '/__desktop/login';
-}
-
 export async function bootstrap(p: Prepared): Promise<Shell> {
   const { modules: m, platform, brand, paths } = p;
-  const lifecycle = createLifecycle(log);
+  const lifecycle = createLifecycle(log, platform.relaunchOptions);
 
   // 2. Configuration directory.
   mkdirSync(paths.configDir, { recursive: true });
-  platform.attach({ resourceDir: paths.resourceDir, appRoot: p.appRoot, configDir: paths.configDir, sharedDir: paths.sharedDir });
+  platform.attach?.({ resourceDir: paths.resourceDir, appRoot: p.appRoot, configDir: paths.configDir, sharedDir: paths.sharedDir });
   const configStore = m.createConfigStore(paths, brand);
   const prefs = m.createPrefs(paths);
   const needsInitialization = !configStore.isProvisioned();
@@ -85,8 +80,28 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
   const hybridLocal = cfg.provisionMode() === 'dual';
   localServer.setRuntimeSources([cfg.updateBase(), cfg.cloudBase(), brand.desktopUpdateBase]);
   const bridgeSecret = m.loadOrCreateBridgeSecret(paths);
+  // Throws on a damaged file: before the local server is started, or it would outlive the failed launch.
+  const deviceId = m.loadOrCreateDeviceId(paths);
   if (hybridLocal) localServer.setBridgeSecret(bridgeSecret);
   const localNeeded = cfg.usesLocalServer() || hybridLocal;
+  // Browser workers drive this shell's Chromium; the endpoint must exist before the server starts.
+  // Always on: first-run setup and a later switch to local mode start the server without a relaunch.
+  // An idle host is one loopback socket; it opens pages only for a connected worker.
+  // Skill rendering: macOS and Linux runtimes ship a relay instead of Chromium's headless shell.
+  try {
+    const backend = createElectronBrowserBackend({ framesOnGpu: platform.name === 'macos' });
+    const browserHost = await startBrowserHost({
+      backend,
+      allowedRoots: [os.tmpdir(), paths.localServerDataDir],
+      log: (message) => log('browser', message),
+    });
+    const renderHost = platform.name === 'windows' ? null : await startRenderHost({ backend, log: (message) => log('browser', message) });
+    localServer.setBrowserHost({ cdpEndpoint: browserHost.endpoint, renderSocket: renderHost?.socketPath });
+    lifecycle.onExit(() => browserHost.close());
+    if (renderHost) lifecycle.onExit(() => renderHost.close());
+  } catch (error) {
+    log('browser', 'browser host unavailable; browser automation will report browser_host_unavailable', error);
+  }
   // Read the payload manifests once: the same answer picks install/start and the first page.
   const needsInstall = !needsInitialization && localNeeded && localServer.needsInstall();
   if (!needsInitialization && localNeeded) {
@@ -99,17 +114,13 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
 
   // 7. Saved token (validity is checked after the window appears) and device id.
   const tokens = m.createTokenStore(paths, platform.credentialStore);
-  const migrated = platform.migrateLegacyCredentials?.({ configDir: paths.configDir, serverBase: cfg.serverBaseTrimmed() });
-  if (migrated && migrated !== 'none') log('session', `legacy credential migration: ${migrated}`);
   const token0 = tokens.load(cfg.serverBaseTrimmed());
   const sessionState = m.createSessionState(token0);
-  const deviceId = m.loadOrCreateDeviceId(paths);
-  let hybrid: DesktopHybridBridge | null = null;
-  if (hybridLocal) {
-    hybrid = m.createHybridBridge({ config: cfg, session: sessionState, localServer, bridgeSecret, deviceId, http });
-    if (token0) hybrid.onCloudLogin(sessionState.epoch.current());
-  }
-  const initModePrefill = !existsSync(path.join(paths.configDir, 'server.json')) && m.currentTarget(paths.resourceDir) !== 'unsupported'
+  const hybrid = hybridLocal
+    ? m.createHybridBridge({ config: cfg, session: sessionState, localServer, bridgeSecret, deviceId, http })
+    : null;
+  if (token0) hybrid?.onCloudLogin(sessionState.epoch.current());
+  const initModePrefill = !existsSync(path.join(paths.configDir, 'server.json')) && localServer.snapshot().supported
     ? 'local_only' as const
     : cfg.provisionMode();
   const deviceLogin = m.createDeviceLogin();
@@ -137,12 +148,7 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
     brand, paths, config: cfg, session: sessionState, localServer,
     shell: shell.host,
     http,
-    activeLocal: cfg.usesLocalServer(),
-    provisionMode: cfg.provisionMode(),
     initModePrefill,
-    cloudServerBase: cfg.cloudBase(),
-    localBase: localServer.serverBase,
-    hybridLocal,
     platformName: platform.name,
     chromeVariant: platform.chromeVariant,
     // Session flows exist only after the proxy port is known: read them lazily.
@@ -150,8 +156,6 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
       if (!rt.flows) throw new Error('session flows not ready');
       await rt.flows.logout();
     },
-    sessionActive: () => sessionState.epoch.isActive(),
-    bridgeSync: () => sessionState.snapshot().bridge,
     loginView: () => deviceLogin.view(),
     updateStatus: m.updateStatus,
     bridgeSecret,
@@ -160,12 +164,11 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
   // Push bridge/update changes to the page event channel.
   sessionState.onChange(() => proxy.emit('bridge', null));
   m.subscribeUpdateStatus((status) => proxy.emit('update', status));
-  app.once('will-quit', () => { void proxy.close().catch(() => {}); });
 
   rt.flows = m.createSessionFlows({
-    brand, paths, config: cfg, configStore, session: sessionState, tokens, deviceLogin, localServer, hybrid,
+    config: cfg, session: sessionState, tokens, deviceLogin, localServer, hybrid,
     shell: shell.host,
-    urls: { home: shell.homeUrl(), waiting: shell.waitingUrl(), loginIdle: shell.loginIdleUrl() },
+    urls: { home: shell.homeUrl(), waiting: shell.url('/__desktop/login?waiting=1'), loginIdle: shell.url('/__desktop/login') },
     http,
   });
 
@@ -173,18 +176,18 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
   p.deepLinks.register(platform.registersProtocolAtRuntime, log);
   p.deepLinks.setHandler((url) => rt.flows?.handleDeepLink(url));
 
+  electronSession.defaultSession.setPermissionRequestHandler((_wc, permission, decide) => decide(grantsPermission(permission)));
   // Page downloads (default partition = session windows).
   electronSession.defaultSession.on('will-download', (_event, item, wc) => {
-    platform.handleDownload(item, BrowserWindow.fromWebContents(wc) as BrowserWindow);
+    platform.handleDownload(item, BrowserWindow.fromWebContents(wc));
   });
   if (platform.restoresOnActivate) installActivateRestore(() => shell.windows.showMain());
 
   // 10. First window, straight to its final URL.
   const start = startPath({
-    needsInitialization,
+    provisioned: !needsInitialization,
     usesLocalServer: cfg.usesLocalServer(),
-    localNeeded,
-    needsInstall,
+    needsInstall: () => needsInstall,
     hasToken: token0 !== null,
   });
   shell.windows.build('main', shell.url(start));
@@ -202,11 +205,14 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
   try {
     rt.update = m.createUpdateService({
       brand, paths, updateBase: cfg.updateBase(), target: platform.target, shell: shell.host,
-      install: (pkg) => platform.installUpdate(pkg),
+      install: async (pkg) => {
+        // Through the lifecycle: app.exit() alone would leave the local server running.
+        lifecycle.exit({ relaunch: (await platform.installUpdate(pkg)) === 'relaunch' });
+        return new Promise<never>(() => {});
+      },
       bundleKind: platform.bundleKind,
     });
     rt.update.start();
-    app.once('will-quit', () => rt.update?.stop());
   } catch (error) {
     log('update', 'update monitor not started', error);
   }

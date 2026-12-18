@@ -1,6 +1,5 @@
 // POSIX managed children: own process group, SIGTERM → 3 s → SIGKILL to the whole group.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { closeSync, openSync } from 'node:fs';
 import type { ManagedChild, SpawnOptions } from '../contracts/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
 import { errorText } from '../util/errors.ts';
@@ -30,23 +29,6 @@ export function processExists(pid: number): boolean {
   } catch (error) {
     return errno(error) === 'EPERM';
   }
-}
-
-export type Stdio = 'ignore' | 'pipe' | number;
-
-export function outputStdio(opts: SpawnOptions): { stdout: Stdio; stderr: Stdio; close(): void } {
-  const fds: number[] = [];
-  const pick = (file: string | undefined): Stdio => {
-    if (file) {
-      const fd = openSync(file, 'a');
-      fds.push(fd);
-      return fd;
-    }
-    return opts.pipeOutput ? 'pipe' : 'ignore';
-  };
-  const stdout = pick(opts.stdoutFile);
-  const stderr = opts.stderrFile && opts.stderrFile === opts.stdoutFile ? stdout : pick(opts.stderrFile);
-  return { stdout, stderr, close: () => fds.forEach((fd) => closeSync(fd)) };
 }
 
 export interface Exit {
@@ -86,18 +68,12 @@ export function spawnFailed(child: ChildProcess, cmd: string): never {
 }
 
 export function spawnPosixGroup(cmd: string, args: string[], opts: SpawnOptions): ManagedChild {
-  const stdio = outputStdio(opts);
-  let child: ChildProcess;
-  try {
-    child = spawn(cmd, args, {
-      cwd: opts.cwd,
-      env: opts.env,
-      detached: true, // setsid → the child leads its own process group
-      stdio: ['ignore', stdio.stdout, stdio.stderr],
-    });
-  } finally {
-    stdio.close();
-  }
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    env: opts.env,
+    detached: true, // setsid → the child leads its own process group
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   if (child.pid === undefined) spawnFailed(child, cmd);
   const pid = child.pid;
   child.on('error', () => {});

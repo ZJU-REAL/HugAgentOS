@@ -23,3 +23,7 @@ def session_root(root: str, session_id: str) -> str:
 # CLI exports it once so both the backend and the sidecar child agree. Kept as the
 # single source for every model-facing ``/workspace`` mention and path we build.
 WORKSPACE = os.getenv("SCRIPT_RUNNER_WORKSPACE", "/workspace")
+
+# Below the workspace root, owned by the local runner: interpreter shims and the
+# script files of running commands. Confined commands may read it, not write it.
+RUNTIME_DIRNAME = ".runtime"

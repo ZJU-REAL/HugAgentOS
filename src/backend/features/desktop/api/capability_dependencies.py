@@ -86,7 +86,7 @@ async def checked_upstream_bytes(upstream: httpx.Response, secrets: set[str]):
         await upstream.aclose()
 
 
-def entity_manifest_response(request: Request, response: Response, manifest: dict):
+def manifest_response(request: Request, response: Response, manifest: dict):
     etag = f'"{manifest["revision"]}"'
     headers = {"ETag": etag, "Cache-Control": "private, max-age=0, must-revalidate"}
     if request.headers.get("if-none-match") == etag:

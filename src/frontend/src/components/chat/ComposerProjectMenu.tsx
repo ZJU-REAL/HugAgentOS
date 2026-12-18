@@ -98,7 +98,7 @@ export function ComposerProjectMenu({ state }: { state: ComposerState }) {
   } else {
     body = <>
       <div className="jx-menuScroll">
-        {!needle && <MenuItem label={t('不放进项目')} icon={<MessageCircle />} checked={!boundProjectId} onClick={() => pickPlain(false)} />}
+        {!needle && <MenuItem label={t('默认')} icon={<MessageCircle />} checked={!boundProjectId} onClick={() => pickPlain(false)} />}
         {matches.map((p) => projectRow(p))}
         {matches.length === 0 && empty}
       </div>

@@ -1,10 +1,11 @@
 // server.json and install-mode resolution.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { createConfigStore, serializeAppConfig } from '../../../src/main/config/index.ts';
+import { createConfigStore } from '../../../src/main/config/index.ts';
 
 const brand = { defaultServerBase: 'http://localhost:3000', desktopUpdateBase: '', localServerPort: 32101 };
 const env: NodeJS.ProcessEnv = {};
@@ -111,8 +112,6 @@ test('pending installer choice is one time', () => {
   s.clearPendingInstallerMode();
   assert.equal(s.pendingInstallerMode(), null);
   s.clearPendingInstallerMode(); // NotFound is fine
-  fs.writeFileSync(path.join(configDir, 'install-mode.pending'), 'dual');
-  assert.equal(s.pendingInstallerMode(), 'dual');
   fs.writeFileSync(path.join(configDir, 'install-mode.pending'), ' Remote\n');
   assert.equal(s.pendingInstallerMode(), 'cloud_only');
 });
@@ -129,6 +128,37 @@ test('preselected cloud mode waits for address', () => {
   assert.ok(!s.isProvisioned());
   s.provision('dual', 'http://127.0.0.1:32101', 'https://team.example.test');
   assert.ok(s.isProvisioned());
+});
+
+test('preselecting the cloud over a local install leaves the local server', () => {
+  const { store: s } = store('preselect-over-local');
+  s.provision('local_only', 'http://127.0.0.1:32101', '');
+  s.preselectProvisionMode('cloud_only');
+  assert.ok(!s.load().usesLocalServer());
+  assert.equal(s.load().cloudBase(), brand.defaultServerBase);
+  assert.ok(!s.isProvisioned(), 'the address is still to be entered');
+  // With a remembered cloud the choice takes effect at once.
+  s.provision('dual', 'http://127.0.0.1:32101', 'https://cloud.example.test');
+  s.provision('local_only', 'http://127.0.0.1:32101', '');
+  s.preselectProvisionMode('cloud_only');
+  assert.ok(s.isProvisioned());
+  assert.equal(s.load().serverBaseTrimmed(), 'https://cloud.example.test');
+});
+
+test('a failed write keeps the previous server.json', (t) => {
+  const { configDir, store: s } = store('atomic');
+  s.saveServerBase('https://one.example.test');
+  const before = fs.readFileSync(path.join(configDir, 'server.json'), 'utf8');
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('simulated rename failure'); });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => s.saveServerBase('https://two.example.test'), /写入 server.json 失败/);
+  } finally {
+    rename.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(fs.readFileSync(path.join(configDir, 'server.json'), 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(configDir), ['server.json']);
 });
 
 test('invalid server.json falls back to defaults', () => {
@@ -158,7 +188,7 @@ test('update base: env override, local release source, remote server', () => {
   assert.equal(local.load().updateBase(), 'https://cloud.test');
 });
 
-test('server.json is written in the 1.0.x layout (field order, 2-space indent)', () => {
+test('server.json field order and indentation', () => {
   const { configDir, store: s } = store('pretty');
   s.provision('dual', 'http://127.0.0.1:32101', 'https://team.example.test');
   assert.equal(
@@ -171,9 +201,5 @@ test('server.json is written in the 1.0.x layout (field order, 2-space indent)',
   "cookie_name": "jx_session",
   "insecure_tls": false
 }`,
-  );
-  assert.equal(
-    serializeAppConfig({ insecure_tls: true, cookie_name: 'c', server_base: 's', cloud_server_base: '', provision_mode: null, deployment_mode: 'local' }).split('\n')[2],
-    '  "provision_mode": null,',
   );
 });

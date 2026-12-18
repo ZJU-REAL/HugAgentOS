@@ -10,7 +10,8 @@ Two things are deliberate for a long-lived caller. The child's environment is
 passed explicitly rather than inherited, because a server must not rewrite its
 own ``TEMP`` in order to redirect one command's scratch space. And only the
 three stdio handles are made inheritable, matching what ``subprocess`` itself
-does, so a concurrent request's handles cannot travel into this child.
+does, and only while the child is created, so one command's handles cannot
+travel into another's child.
 """
 
 from __future__ import annotations
@@ -105,9 +106,6 @@ def spawn_with_token(
         raise ValueError("沙箱启动缺少要执行的命令")
 
     handles = [msvcrt.get_osfhandle(fd) for fd in (stdin, stdout, stderr)]
-    for handle in handles:
-        os.set_handle_inheritable(handle, True)
-
     startup = ffi.STARTUPINFOW()
     startup.cb = ctypes.sizeof(ffi.STARTUPINFOW)
     startup.dwFlags = ffi.STARTF_USESTDHANDLES
@@ -115,22 +113,32 @@ def spawn_with_token(
 
     information = ffi.PROCESS_INFORMATION()
     command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(command))
-    ffi.check(
-        ffi.CreateProcessAsUserW(
-            token,
-            None,
-            command_line,
-            None,
-            None,
-            True,
-            ffi.CREATE_UNICODE_ENVIRONMENT | ffi.CREATE_NO_WINDOW | ffi.CREATE_NEW_PROCESS_GROUP,
-            _environment_block(env),
-            cwd,
-            ctypes.byref(startup),
-            ctypes.byref(information),
-        ),
-        "CreateProcessAsUserW",
-    )
+    try:
+        for handle in handles:
+            os.set_handle_inheritable(handle, True)
+        ffi.check(
+            ffi.CreateProcessAsUserW(
+                token,
+                None,
+                command_line,
+                None,
+                None,
+                True,
+                ffi.CREATE_UNICODE_ENVIRONMENT
+                | ffi.CREATE_NO_WINDOW
+                | ffi.CREATE_NEW_PROCESS_GROUP,
+                _environment_block(env),
+                cwd,
+                ctypes.byref(startup),
+                ctypes.byref(information),
+            ),
+            "CreateProcessAsUserW",
+        )
+    finally:
+        # These stay open for the whole command; left inheritable, they would
+        # travel into every command started meanwhile.
+        for handle in handles:
+            os.set_handle_inheritable(handle, False)
     return TokenProcess(
         information.hProcess, information.hThread, int(information.dwProcessId), on_close
     )

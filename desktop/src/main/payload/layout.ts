@@ -1,29 +1,13 @@
 // Directory layout of the installed payload. Windows keeps paths short (`r/s`, `r/p` and
 // 32-character ids) to stay under MAX_PATH; other systems use the readable names.
 import { existsSync, readdirSync } from 'node:fs';
-import { arch, platform } from 'node:os';
 import path from 'node:path';
 import type { PayloadTarget } from '../contracts/index.ts';
-
-export type SupportedTarget = Exclude<PayloadTarget, 'unsupported'>;
 
 /** Root plus which layout the OS uses. */
 export interface Layout {
   root: string;
   windows: boolean;
-}
-
-/** The OS/CPU pair of this process, for callers that do not get it from platform/. */
-export function hostTarget(): PayloadTarget {
-  const key = `${platform()}-${arch()}`;
-  const table: Record<string, SupportedTarget> = {
-    'win32-x64': 'windows-x86_64',
-    'darwin-arm64': 'darwin-aarch64',
-    'darwin-x64': 'darwin-x86_64',
-    'linux-x64': 'linux-x86_64',
-    'linux-arm64': 'linux-aarch64',
-  };
-  return table[key] ?? 'unsupported';
 }
 
 /** Whether the packaged resources carry the offline server (thin bundles do not). */

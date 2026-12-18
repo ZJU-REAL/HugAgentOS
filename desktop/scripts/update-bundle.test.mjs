@@ -52,14 +52,26 @@ test("the update flavor swaps only the runtime archive and builds the updater ar
   assert.deepEqual(full.mac.target.map((t) => t.target), ["dmg", "dir"]);
 });
 
-test("update inputs need the full build and leave its runtime cache intact", (t) => {
+test("update inputs need the matching full build and leave its runtime cache intact", (t) => {
   const root = scratch(t);
-  assert.throws(() => writeUpdateBundleInputs(root), /run the full build/);
-  mkdirSync(join(root, "generated"));
-  for (const name of ["runtime-core.tar.gz", "runtime-manifest.json", "server-ce.zip", "bundle-flavor.json"]) {
+  const build = { version: "1.0.6", target: "darwin-aarch64", hybridOnly: false, uos: false };
+  assert.throws(() => writeUpdateBundleInputs(root, build), /run the full build/);
+  mkdirSync(join(root, "generated", "server-ce"), { recursive: true });
+  for (const name of ["runtime-core.tar.gz", "runtime-manifest.json", "server-ce.zip"]) {
     writeFileSync(join(root, "generated", name), "full");
   }
-  const placeholder = writeUpdateBundleInputs(root);
+  const prepare = (version, flavor) => {
+    writeFileSync(join(root, "generated", "server-ce", "desktop-bundle.json"), JSON.stringify({ desktop_version: version }));
+    writeFileSync(join(root, "generated", "bundle-flavor.json"),
+      JSON.stringify({ schema: 1, flavor, target: "darwin-aarch64", hybrid_only: false, uos: false }));
+  };
+  prepare("1.0.5", "full");
+  assert.throws(() => writeUpdateBundleInputs(root, build), /holds version=1\.0\.5 .* needs version=1\.0\.6/);
+  prepare("1.0.6", "thin");
+  assert.throws(() => writeUpdateBundleInputs(root, build), /flavor=thin/);
+  prepare("1.0.6", "full");
+  assert.throws(() => writeUpdateBundleInputs(root, { ...build, hybridOnly: true }), /hybrid_only=false/);
+  const placeholder = writeUpdateBundleInputs(root, build);
   assert.equal(readFileSync(placeholder, "utf8"), "");
   assert.equal(readFileSync(join(root, "generated", "runtime-core.tar.gz"), "utf8"), "full");
 });

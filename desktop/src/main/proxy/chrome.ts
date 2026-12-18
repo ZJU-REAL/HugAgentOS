@@ -25,7 +25,6 @@ export interface ChromeAssets {
   menuJs: string;
   macCss: string;
   macJs: string;
-  dragJs: string;
   workspaceCss: string;
 }
 
@@ -38,7 +37,6 @@ export function loadChromeAssets(sharedDir: string): ChromeAssets {
     menuJs: read('menu.js'),
     macCss: read('mac.css'),
     macJs: read('mac.js'),
-    dragJs: read('drag.js'),
     workspaceCss: read('workspace.css'),
   };
 }
@@ -62,7 +60,7 @@ export function titlebarBlock(assets: ChromeAssets, spa: boolean, hybridOnly: bo
   return (
     `<style id="hugagent-titlebar-style">${css}${offsetCss}${OVERLAY_OFFSET}</style>` +
     `<header id="hugagent-titlebar" data-height="${TITLEBAR_HEIGHT}">${titlebarMenuFor(assets.menuHtml, hybridOnly)}<div class="tb-spacer"></div>${assets.controlsHtml}</header>` +
-    `<script>${assets.menuJs}${assets.dragJs}</script>`
+    `<script>${assets.menuJs}</script>`
   );
 }
 
@@ -72,7 +70,7 @@ export function macTitlebarBlock(assets: ChromeAssets, spa: boolean): string {
   const css = `${assets.macCss}${spa ? assets.workspaceCss : ''}`;
   return (
     `<style id="hugagent-titlebar-style">${css}${offsetCss}${OVERLAY_OFFSET}</style>` +
-    `<header id="hugagent-mac-titlebar" data-height="${MAC_TITLEBAR_HEIGHT}" aria-hidden="true"></header><script>${assets.macJs}${assets.dragJs}</script>`
+    `<header id="hugagent-mac-titlebar" data-height="${MAC_TITLEBAR_HEIGHT}" aria-hidden="true"></header><script>${assets.macJs}</script>`
   );
 }
 

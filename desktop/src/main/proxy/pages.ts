@@ -1,5 +1,5 @@
 // Shell pages: login, init, fixed init, setup, server config, close confirm.
-// Templates are desktop/shared/pages/*; placeholder replacement order is unchanged from 1.0.x.
+// Templates are desktop/shared/pages/*.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Brand, ProvisionMode } from '../contracts/index.ts';
@@ -80,7 +80,8 @@ export interface PageContext {
   provisionMode: ProvisionMode;
   initModePrefill: ProvisionMode;
   cloudServerBase: string;
-  localSupported: () => boolean;
+  /** This package can install the local server. */
+  localSupported: boolean;
 }
 
 const bool = (value: boolean): string => (value ? 'true' : 'false');
@@ -111,7 +112,7 @@ export function setupPage(ctx: PageContext): string {
     .replaceAll('__ACTIVE_LOCAL__', bool(ctx.activeLocal))
     .replaceAll('__HYBRID_DUAL__', bool(ctx.provisionMode === 'dual'))
     .replaceAll('__HYBRID_ONLY__', bool(ctx.brand.hybridOnly))
-    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported()))
+    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
     .replaceAll('__PLATFORM__', ctx.platformName)
     .replaceAll('HugAgentOS', ctx.brand.name);
   return framed(html, ctx);
@@ -128,7 +129,7 @@ export function initPage(ctx: PageContext): string {
   const html = ctx.templates.init
     .replaceAll('__CURRENT_MODE__', MODE_VALUE[ctx.initModePrefill])
     .replaceAll('__CLOUD_BASE__', htmlEscape(cloudPrefill.trim()))
-    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported()))
+    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
     .replaceAll('__PLATFORM__', ctx.platformName)
     .replaceAll('HugAgentOS', ctx.brand.name);
   return framed(html, ctx);
@@ -136,34 +137,27 @@ export function initPage(ctx: PageContext): string {
 
 export function fixedInitPage(ctx: PageContext): string {
   const html = ctx.templates.initFixed
-    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported()))
+    .replaceAll('__LOCAL_SUPPORTED__', bool(ctx.localSupported))
     .replaceAll('__PLATFORM__', ctx.platformName)
     .replaceAll('__TAGLINE__', ctx.brand.tagline)
     .replaceAll('HugAgentOS', ctx.brand.name);
   return framed(html, ctx);
 }
 
-/** Every shell page, rendered once: only `localSupported()` varies after startup. */
 export interface ShellPages {
   login: string;
   closeConfirm: string;
   serverConfig: string;
-  setup(): string;
-  init(): string;
+  setup: string;
+  init: string;
 }
 
-/** Same bytes as calling the page functions per request, rendered at startup. */
 export function renderShellPages(ctx: PageContext): ShellPages {
-  const byLocalSupport = (render: (ctx: PageContext) => string): (() => string) => {
-    const supported = render({ ...ctx, localSupported: () => true });
-    const unsupported = render({ ...ctx, localSupported: () => false });
-    return () => (ctx.localSupported() ? supported : unsupported);
-  };
   return {
     login: loginPage(ctx),
     closeConfirm: closeConfirmPage(ctx),
     serverConfig: serverConfigPage(ctx),
-    setup: byLocalSupport(setupPage),
-    init: byLocalSupport(initPage),
+    setup: setupPage(ctx),
+    init: initPage(ctx),
   };
 }

@@ -6,7 +6,6 @@ explicit. Authorization is rechecked before exposing the frozen files.
 """
 
 from __future__ import annotations
-from core.harness.registry.capability_runtime import child_scope
 from features.desktop.capabilities import skill_account
 from features.desktop.capabilities import skill_hashes
 from features.desktop.capabilities import skills
@@ -20,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from features.desktop.capabilities import registry, skills, store, view
+from features.desktop.capabilities import registry, store, view
 from features.desktop.run_capabilities.provider import PreparedCapabilityOperations
 from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing, PermissionDenied, ViewUnavailable
 from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE
@@ -33,8 +32,6 @@ _PREFIX = "desktop_capability_run:"
 
 def _key(run_id):
     return hashlib.sha256(str(run_id).encode()).hexdigest()
-
-
 
 
 def _snapshot_key(run_id, scope_id=""):
@@ -181,7 +178,7 @@ def validate(
     _validate_skill_binding(only_skill, binding, run)
 
 
-def rebuild(run: PreparedRun) -> Path:
+def rebuild(run: PreparedRun) -> None:
     """把执行视图链到冻结的版本目录上。
 
     视图是派生物，随时可以从绑定重建；这里只创建和删除链接，绝不复制字节。
@@ -217,7 +214,6 @@ def rebuild(run: PreparedRun) -> Path:
         _view_built.move_to_end(key)
         while len(_view_built) > _VIEW_BUILT_MAX:
             _view_built.popitem(last=False)
-    return run.view_dir
 
 
 def _bind_cloud_identity(run):
@@ -253,8 +249,8 @@ _view_build_lock = threading.Lock()
 # (run_id, scope_id) -> fingerprint of the frozen skill set last materialized.
 # The frozen store is content-addressed, so an unchanged fingerprint means the
 # junction view on disk is already correct; rebuilding it (deep validate + all
-# junctions) on every agent assembly was pure per-session waste. A capability
-# change re-resolves to new revisions → new fingerprint → rebuild.
+# junctions) on every agent assembly and every command was pure waste. Publishing,
+# disabling or removing a capability moves a generation → new fingerprint → rebuild.
 # Bounded LRU: an evicted entry only costs one extra rebuild.
 _VIEW_BUILT_MAX = 256
 _view_built: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
@@ -262,6 +258,7 @@ _view_built: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
 
 def _view_fingerprint(run: PreparedRun) -> tuple:
     return (
+        registry.generation(),
         skills.view_generation(),
         tuple(sorted((name, b.get("revision")) for name, b in run.bindings.items())),
     )
@@ -294,7 +291,8 @@ def view_for_execution(run_id: str, user_id: str, scope_id: str = "") -> Optiona
     if run is None:
         return None
     validate(run, user_id=user_id)
-    return rebuild(run)
+    _ensure_view(run)
+    return run.view_dir
 
 
 _TOOL_SCOPE_PREFIX = "desktop_capability_tool_scope:"

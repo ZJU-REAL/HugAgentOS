@@ -90,7 +90,13 @@ async def middleware_stack(
 
     from core.llm.tool_permissions.hook import ToolPermissionHook
     permission_policy = ToolPermissionHook(_permission_service)
-    adapter = AgentScopeHookAdapter(permission_policy=permission_policy, durable_tools=True)
+    from core.harness import run_overrides
+
+    _overrides = run_overrides.current()
+    # A shadow run has no durable chat_runs row, so it cannot keep a tool-effect ledger.
+    adapter = AgentScopeHookAdapter(
+        permission_policy=permission_policy, durable_tools=run_overrides.durable_tools()
+    )
     from core.harness.registry.hook_factories import create_steering_policy
     steering = None
     if request.profile:
@@ -126,11 +132,12 @@ async def middleware_stack(
     adapter.bus.register(attachment_context_hook())
     from core.llm.context.reasoning_hooks import iteration_budget_hook
     adapter.bus.register(iteration_budget_hook())
-    from core.llm.context.workspace_hooks import workspace_pin_hooks, plan_stale_hook
+    from core.llm.context.workspace_hooks import workspace_pin_hooks, plan_hooks
     for spec in workspace_pin_hooks(allow_finish=_api_scope is None and _eval_scope is None):
         adapter.bus.register(spec)
     if _plan_tool_enabled:
-        adapter.bus.register(plan_stale_hook())
+        for spec in plan_hooks():
+            adapter.bus.register(spec)
     for spec in hook_specs(request):
         adapter.bus.register(spec)
     _middlewares: list = [adapter]
@@ -138,6 +145,10 @@ async def middleware_stack(
     # At this point the collector has gathered all tools (including any subagent tools) → construct the final Toolkit.
     toolkit = _build_toolkit()
     toolkit.set_tool_permission_service(_permission_service)
+    if _overrides is not None and _overrides.tool_hooks is not None:
+        # Run-scoped tool policy (shadow replay / block) sees the final toolkit.
+        for spec in _overrides.tool_hooks(toolkit):
+            adapter.bus.register(spec)
 
     # Allow all registered tools via native allow_rules (replacing BYPASS, see the explanation above).
     from agentscope.permission import PermissionBehavior, PermissionRule

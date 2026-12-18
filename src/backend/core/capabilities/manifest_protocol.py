@@ -50,7 +50,7 @@ def token_claims(token: str) -> Dict[str, Any]:
     """Read routing labels only; server-side signature/session checks authorize use."""
     try:
         raw = str(token).split(".")
-        if len(raw) != 3 or raw[0] not in ("dcap1", "dcap2"):
+        if len(raw) != 3 or raw[0] != "dcap2":
             return {}
         payload = json.loads(base64.urlsafe_b64decode(raw[1] + "=" * (-len(raw[1]) % 4)))
         return payload if isinstance(payload, dict) else {}

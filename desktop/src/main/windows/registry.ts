@@ -1,5 +1,6 @@
 // Window labels, the main/quick-ask factories, session navigation, show/focus.
-import { BrowserWindow, dialog, screen } from 'electron';
+import { BrowserWindow, screen } from 'electron';
+import { startPath } from '../navigation/policy.ts';
 import { uiStrings, fmt } from '../strings/ui.ts';
 import type { Shell, WindowRegistry } from '../app/types.ts';
 import { errorText } from '../util/errors.ts';
@@ -17,14 +18,6 @@ export function showWindow(win: BrowserWindow | null): void {
   win.focus();
 }
 
-/** Start path of a new desktop window. */
-export function startPathForNewWindow(input: { provisioned: boolean; usesLocalServer: boolean; hybridLocal: boolean; needsInstall: () => boolean; hasToken: boolean }): string {
-  if (!input.provisioned) return '/__desktop/init';
-  if (input.usesLocalServer || (input.hybridLocal && input.needsInstall())) return '/__desktop/setup';
-  if (input.hasToken) return '/';
-  return '/__desktop/login';
-}
-
 export function createWindowRegistry(shell: () => Shell): WindowRegistry {
   const windows = new Map<string, BrowserWindow>();
   let nextWindow = 1;
@@ -34,10 +27,6 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
     get(label) {
       const win = windows.get(label);
       return win && !win.isDestroyed() ? win : null;
-    },
-    labelOf(win) {
-      for (const [label, candidate] of windows) if (candidate === win) return label;
-      return null;
     },
     all() {
       return [...windows].filter(([, win]) => !win.isDestroyed()).map(([label, win]) => ({ label, win }));
@@ -69,7 +58,7 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       attachShellWindow(s, win, label);
       if (label === 'main') {
         try {
-          rt.platform.installAppMenu({ shell: s });
+          rt.platform.installAppMenu?.(s);
         } catch (error) {
           s.log('menu', 'cannot install the application menu', error);
         }
@@ -83,11 +72,10 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
       const label = `main-${nextWindow++}`;
       try {
         const cfg = rt.configStore.load();
-        const path = startPathForNewWindow({
+        const path = startPath({
           provisioned: rt.configStore.isProvisioned(),
           usesLocalServer: cfg.usesLocalServer(),
-          hybridLocal: rt.hybridLocal,
-          needsInstall: () => rt.localServer.needsInstall(),
+          needsInstall: () => rt.hybridLocal && rt.localServer.needsInstall(),
           hasToken: rt.session.hasToken(),
         });
         registry.build(label, s.url(path));
@@ -141,9 +129,4 @@ export function createWindowRegistry(shell: () => Shell): WindowRegistry {
     },
   };
   return registry;
-}
-
-/** Error box used before any window exists. */
-export function showStartupError(title: string, message: string): void {
-  dialog.showErrorBox(title, message);
 }

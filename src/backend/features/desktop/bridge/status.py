@@ -1,4 +1,4 @@
-"""status responsibilities."""
+"""Read-only bridge status: first-sync progress and the diagnostic view."""
 from __future__ import annotations
 from typing import Any, Dict
 from features.desktop.bridge import client_state as bridge_client_state
@@ -35,7 +35,7 @@ def initial_sync_status() -> Dict[str, Any]:
         progress.append({"kind": kind, "total": len(rows), "completed": done,
                          "failed": failed, "manifest_ready": bool(group.get("revision"))})
     complete_manifests = all(group.get("revision") for group in groups.values())
-    partial = session_availability.active(desktop_cloud_skills._profile(st))
+    partial = session_availability.active(bridge_identity.require_account_profile(st))
     # Progress is read without the identity lock: package rows may wait on the
     # database, and the shell's token push must never queue behind that wait.
     bridge_identity.require_current_account(st)

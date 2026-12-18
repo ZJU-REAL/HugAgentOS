@@ -4,6 +4,7 @@ from __future__ import annotations
 from core.capabilities.mcp import oauth as oauth_module
 from core.capabilities.mcp import oauth_client
 from features.marketplace import mcp_listing
+from features.marketplace import mcp_org
 from features.marketplace import mcp_curated
 from features.marketplace import mcp_installation
 from features.marketplace import mcp_submissions
@@ -52,6 +53,7 @@ def list_items(
             owner_user_id=str(user.user_id),
             viewer_user_id=str(user.user_id),
             summary=fields == "summary",
+            include_org=True,
         )
     )
 
@@ -189,6 +191,10 @@ async def install_item(
 ):
     user_id = str(user.user_id)
     await run_in_session(lambda db: _require_can_install_market_mcp(user_id, db))
+    if mcp_org.is_org_slug(body.slug):
+        return created_response(
+            data=await run_in_session(lambda db: mcp_org.install_org_item(db, body.slug, user_id))
+        )
     result = await mcp_installation.install_market_item(
         body.slug,
         owner_user_id=user_id,

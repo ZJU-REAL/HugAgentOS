@@ -6,7 +6,7 @@ import type { BridgeSync, LocalServerManager } from '../contracts/index.ts';
 import { envelopeData, formatStatus } from '../net/index.ts';
 import { sessionStrings } from '../strings/session.ts';
 import { errorText } from '../util/errors.ts';
-import { base64Encode, fetchCloudUser } from './identity.ts';
+import { fetchCloudUser } from './identity.ts';
 import { syncDesktopRuntimeOnce, type BridgeContext, type RevisionSlot } from './sync.ts';
 
 /**
@@ -166,7 +166,7 @@ export async function runCloudLogin(ctx: BridgeContext, local: LocalReadiness, e
   const release = await session.epoch.localWrite.lock();
   try {
     if (!session.isCurrent(expected, token)) return;
-    session.setBridgeUser(expected, base64Encode(userJson));
+    session.setBridgeUser(expected, Buffer.from(userJson).toString('base64'));
   } finally {
     release();
   }

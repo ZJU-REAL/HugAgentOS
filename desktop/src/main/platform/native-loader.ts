@@ -9,14 +9,14 @@ import { errorText } from '../util/errors.ts';
 let loaded: NativeModule | null = null;
 
 /** Candidate locations: packaged resources first, then the dev tree next to dist/. */
-export function nativeModuleCandidates(resourceDir: string, appRoot: string): string[] {
+function nativeModuleCandidates(resourceDir: string, appRoot: string): string[] {
   return [
     path.join(resourceDir, 'native', 'hugagent_native.node'),
     path.join(appRoot, 'native', 'dist', 'hugagent_native.node'),
   ];
 }
 
-export class NativeModuleError extends Error {
+class NativeModuleError extends Error {
   readonly modulePath: string;
   constructor(modulePath: string, cause: unknown) {
     super(fmt(uiStrings.nativeModuleMissing, { path: modulePath, error: errorText(cause) }));
@@ -25,16 +25,8 @@ export class NativeModuleError extends Error {
   }
 }
 
-let override: NativeModule | null = null;
-/** Tests inject a fake native module. */
-export function setNativeModuleForTesting(fake: NativeModule | null): void {
-  override = fake;
-  loaded = null;
-}
-
 /** Load once; throws NativeModuleError naming the path and cause when it cannot be loaded. */
 export function loadNative(resourceDir: string, appRoot: string): NativeModule {
-  if (override) return override;
   if (loaded) return loaded;
   const candidates = nativeModuleCandidates(resourceDir, appRoot);
   const found = candidates.find((candidate) => existsSync(candidate));

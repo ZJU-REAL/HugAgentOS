@@ -25,7 +25,7 @@ test('hybrid-only flag needs an explicit truthy build value', () => {
   assert.ok(!envFlag(undefined));
 });
 
-test('defaults are unchanged from 1.0.x', () => {
+test('defaults', () => {
   const saved = { ...process.env };
   for (const key of Object.keys(process.env)) if (key.startsWith('JX_')) delete process.env[key];
   try {

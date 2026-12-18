@@ -21,6 +21,7 @@ from core.db.models.agent import AgentLoop, LoopIteration, Plan, PlanStep, UserA
 from core.db.models.agent_api import AgentApiCallLog
 from core.db.models.artifact import Artifact, ContentBlock
 from core.db.models.prompt_pool import PromptPoolActive, PromptPoolKind, PromptPoolVersion
+from core.db.models.skill_versions import AdminSkillVersion
 
 from core.db.models.chat_mode import ChatMode
 from core.db.models.config import ModelProvider, ModelRoleAssignment, SystemConfig
@@ -118,6 +119,7 @@ __all__ = [
     'SystemConfig',
     'ModelRoleAssignment',
     'AdminSkill',
+    'AdminSkillVersion',
     'SkillDependencyRequest',
     'AdminPromptPart',
     'AdminMcpServer',

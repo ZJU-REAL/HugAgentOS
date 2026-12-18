@@ -16,7 +16,7 @@ export function acceptKey(key: string): string {
   return createHash('sha1').update(key + GUID).digest('base64');
 }
 
-/** Plain HTTP response on a raw upgrade socket, as rejected upgrades were answered in 1.0.x. */
+/** Refuse an upgrade with a plain HTTP response. */
 export function rejectUpgrade(socket: Duplex, status: number, reason: string, body = ''): void {
   const payload = Buffer.from(body);
   const head = [
@@ -67,20 +67,16 @@ export interface FrameHeader {
  */
 export class FrameMeter {
   #maxMessage: number;
-  #onFrame: (frame: FrameHeader, payload: Buffer | null) => void;
-  #collectControl: boolean;
+  #onFrame: (frame: FrameHeader) => void;
   #header = Buffer.alloc(0);
   #remaining = 0;
   #current: FrameHeader | null = null;
-  #mask: Buffer | null = null;
-  #control: Buffer[] = [];
   #message = 0;
   #failed = false;
 
-  constructor(maxMessage: number, onFrame: (frame: FrameHeader, payload: Buffer | null) => void = () => {}, collectControl = false) {
+  constructor(maxMessage: number, onFrame: (frame: FrameHeader) => void = () => {}) {
     this.#maxMessage = maxMessage;
     this.#onFrame = onFrame;
-    this.#collectControl = collectControl;
   }
 
   push(chunk: Buffer): boolean {
@@ -89,7 +85,6 @@ export class FrameMeter {
     while (offset < chunk.length) {
       if (this.#current) {
         const take = Math.min(this.#remaining, chunk.length - offset);
-        if (this.#collectControl && this.#current.opcode >= 0x8) this.#control.push(chunk.subarray(offset, offset + take));
         offset += take;
         this.#remaining -= take;
         if (this.#remaining === 0) this.#complete();
@@ -136,11 +131,8 @@ export class FrameMeter {
       length = Number(big);
       size = 10;
     }
-    if (masked) {
-      if (h.length < size + 4) return null;
-      this.#mask = Buffer.from(h.subarray(size, size + 4));
-      size += 4;
-    } else this.#mask = null;
+    if (masked) size += 4;
+    if (h.length < size) return null;
     const frame: FrameHeader = { fin: (h[0]! & 0x80) !== 0, opcode: h[0]! & 0x0f, length };
     if (length > MAX_FRAME_SIZE) return false;
     if (frame.opcode < 0x8) {
@@ -155,13 +147,7 @@ export class FrameMeter {
   #complete(): void {
     const frame = this.#current!;
     this.#current = null;
-    let payload: Buffer | null = null;
-    if (this.#collectControl && frame.opcode >= 0x8) {
-      payload = Buffer.concat(this.#control);
-      if (this.#mask) for (let i = 0; i < payload.length; i++) payload[i]! ^= this.#mask[i % 4]!;
-      this.#control = [];
-    }
     if (frame.opcode < 0x8 && frame.fin) this.#message = 0;
-    this.#onFrame(frame, payload);
+    this.#onFrame(frame);
   }
 }

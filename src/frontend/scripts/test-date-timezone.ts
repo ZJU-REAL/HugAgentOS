@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import assert from 'node:assert/strict';
-import { formatDateTime, formatDateKey, parseServerTime, dateRangeBoundary } from '../src/utils/date';
+import { formatDateTime, formatDateKey, formatMessageTime, parseServerTime, dateRangeBoundary } from '../src/utils/date';
 import { getHistoryDayDiff } from '../src/utils/history';
 
 const instant = Date.parse('2026-09-28T06:06:15.900Z');
@@ -17,3 +17,10 @@ for (const zone of ['UTC', 'Asia/Shanghai', 'America/Los_Angeles']) {
   assert.ok(Number.isNaN(parseServerTime('invalid')));
 }
 console.log('Timezone parsing and display passed in 3 host zones');
+
+// Message times show the date once the message is not from today (Beijing days, not UTC days).
+const now = Date.parse('2026-12-14T02:00:00Z');
+assert.equal(formatMessageTime('2026-12-13T16:00:00Z', now), '00:00');
+assert.equal(formatMessageTime('2026-12-13T15:59:00Z', now), '12/13 23:59');
+assert.equal(formatMessageTime('2025-12-14T02:00:00Z', now), '2025/12/14 10:00');
+assert.equal(formatMessageTime(NaN, now), '');

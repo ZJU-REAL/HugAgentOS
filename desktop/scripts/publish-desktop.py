@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 SLIM_PACKAGE = re.compile(r"-update[-_.]")
 EXTRA_ROLES = ("runtime_archive", "runtime_manifest", "installer")
-TARGET = re.compile(r"^(windows|darwin|linux)-(x86_64|aarch64|i686|armv7)$")
+TARGET = re.compile(r"^(windows-x86_64|(darwin|linux)-(x86_64|aarch64))$")
 
 
 def version_key(version):
@@ -91,25 +91,36 @@ def validate_macos_archive(artifact, version):
             raise ValueError("macOS application version does not match release version")
 
 
+def single_artifact(items, version, label, named=True):
+    """The one package of this version. A leftover of another version is never published as it:
+    clients would install the old package and be offered the same update again."""
+    items = sorted(items)
+    own = [item for item in items
+           if re.search(rf"(?<![0-9.]){re.escape(version)}(?!\.?[0-9])", item.name)]
+    choices = own or ([] if named else items)
+    if len(choices) != 1:
+        found = ", ".join(item.name for item in items) or "none"
+        raise ValueError(f"Expected exactly one {label} of version {version}; found: {found}")
+    return choices[0]
+
+
 def select_artifact(bundle, target, version):
     if bundle is None or not bundle.is_dir():
         raise ValueError("--bundle must be an existing artifact directory")
     if target.startswith("windows-"):
-        pattern = "*-setup.exe" if list(bundle.glob("*-setup.exe")) else "*.nsis.zip"
+        pattern = "*-setup.exe"
     elif target.startswith("darwin-"):
         pattern = "*.app.tar.gz"
     else:
         # UOS (linux-aarch64) ships a Debian package; other Linux desktops update the
         # AppImage. electron-builder writes both next to each other in release/.
         pattern = "*.deb" if target == "linux-aarch64" else "*.AppImage"
-    matches = sorted(bundle.glob(pattern))
-    exact = [item for item in matches if version in item.name]
-    choices = exact or matches
-    if len(choices) != 1:
-        raise ValueError("Expected exactly one matching updater artifact")
     if target.startswith("darwin-"):
-        validate_macos_archive(choices[0], version)
-    return choices[0]
+        # Checked against the version inside the application instead of the file name.
+        artifact = single_artifact(bundle.glob(pattern), version, "updater artifact", named=False)
+        validate_macos_archive(artifact, version)
+        return artifact
+    return single_artifact(bundle.glob(pattern), version, "updater artifact")
 
 
 def select_installer(bundle, target, version):
@@ -119,12 +130,8 @@ def select_installer(bundle, target, version):
     pattern = {"windows": "*-setup.exe", "darwin": "*.dmg"}.get(target.split("-")[0], "*.AppImage")
     if target == "linux-aarch64":
         pattern = "*.deb"  # UOS: the full offline .deb next to the slim *-update.deb
-    matches = sorted(item for item in bundle.glob(pattern) if not SLIM_PACKAGE.search(item.name))
-    exact = [item for item in matches if version in item.name]
-    choices = exact or matches
-    if len(choices) != 1:
-        raise ValueError("Expected exactly one matching full installer")
-    return choices[0]
+    full = (item for item in bundle.glob(pattern) if not SLIM_PACKAGE.search(item.name))
+    return single_artifact(full, version, "full installer", named=False)
 
 
 def store_immutable(directory, name, source, sha256, label):

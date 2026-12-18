@@ -27,7 +27,7 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from features.desktop.capabilities import registry, skills, store
+from features.desktop.capabilities import registry, store
 from core.harness.capability_errors import CapabilityError
 from core.capabilities.identity_rules import BUILTIN_PROFILE, LOCAL_PROFILE
 

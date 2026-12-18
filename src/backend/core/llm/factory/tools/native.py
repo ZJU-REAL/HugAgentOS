@@ -59,7 +59,12 @@ async def native_tools(
             loader,
             loaded_skill_ids=loaded_skill_ids,
             user_id=request.current_user_id,
+            user_question=request.user_query or "",
         )
+        # Cases referenced from SKILL.md appendices; only when a case reader is installed.
+        from core.llm.tools.read_case_tool import register_read_case
+
+        register_read_case(toolkit, user_id=str(request.current_user_id or ""))
 
         # ── Phase 3.5: Register sandbox tools (Bash + artifact in/out) ──
         # Skill files reach the sandbox via the unified /workspace/skills bind
@@ -252,6 +257,7 @@ async def native_tools(
             loader,
             loaded_skill_ids=loaded_skill_ids,
             user_id=request.current_user_id,
+            user_question=request.user_query or "",
         )
         register_agent_api_tools(
             toolkit,

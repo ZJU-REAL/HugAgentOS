@@ -21,8 +21,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/file", tags=["file"])
 
-_MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
-
 @router.post("/upload", summary="上传用户文件到 OSS 持久存储")
 def upload_user_file(
     file: UploadFile = File(...),
@@ -47,9 +45,9 @@ def upload_user_file(
 
     from core.db.personal_file_names import validate_filename
     validate_filename(file.filename)
-    file_bytes = file.file.read(_MAX_UPLOAD_BYTES + 1)
-    if len(file_bytes) > _MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件过大，最大支持 50 MB")
+    # No fixed size cap here: the per-file cap is the role/team/user "my_space_upload_limit_mb"
+    # setting, enforced below once the target space is known.
+    file_bytes = file.file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="文件内容为空")
 
@@ -178,9 +176,7 @@ def overwrite_file(
     """
     用新内容覆盖已有文件，保持 file_id 和 download_url 不变。
     """
-    file_bytes = file.file.read(_MAX_UPLOAD_BYTES + 1)
-    if len(file_bytes) > _MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="文件过大，最大支持 50 MB")
+    file_bytes = file.file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="文件内容为空")
 

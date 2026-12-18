@@ -17,3 +17,4 @@ export function saveBlob(blob: Blob, filename: string): void {
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   }
 }
+

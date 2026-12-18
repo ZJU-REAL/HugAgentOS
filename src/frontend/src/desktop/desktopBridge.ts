@@ -5,3 +5,4 @@ function desktopActionUrl(route: 'menu' | 'win', action: string): string {
 export function desktopMenuActionUrl(action: string): string {
   return desktopActionUrl('menu', action);
 }
+

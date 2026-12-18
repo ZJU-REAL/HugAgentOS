@@ -56,11 +56,6 @@ export class Epoch implements SessionEpoch {
     return this.#value;
   }
 
-  /** Contract alias of `advance`. */
-  bump(): number {
-    return this.advance();
-  }
-
   advanceIfCurrent(expected: number): number | null {
     if (this.#value !== expected) return null;
     return this.advance();

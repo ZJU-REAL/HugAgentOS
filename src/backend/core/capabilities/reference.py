@@ -120,3 +120,5 @@ def profile_id(cloud_base: str, subject: str) -> str:
     # Wider v2 IDs cannot alias the old host-only 40-bit profiles. Old profile
     # bytes remain untouched and are never automatically merged or adopted.
     return f"p_{digest[:32]}"
+
+

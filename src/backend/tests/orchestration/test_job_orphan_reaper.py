@@ -167,7 +167,7 @@ def test_explicit_env_wins_and_skips_probing(monkeypatch):
 def test_probe_picks_the_reachable_base(monkeypatch):
     monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
 
-    async def fake_bash(cmd, *, session_id, user_id, timeout=60):
+    async def fake_bash(cmd, *, session_id, user_id, timeout=60, sandbox_launch=None):
         return 0, "PICK http://backend:8011\n", ""
 
     monkeypatch.setattr(jobs_callback, "_sbx_bash", fake_bash)
@@ -184,7 +184,7 @@ def test_unreachable_callback_refuses_to_start(monkeypatch):
     """
     monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
 
-    async def fake_bash(cmd, *, session_id, user_id, timeout=60):
+    async def fake_bash(cmd, *, session_id, user_id, timeout=60, sandbox_launch=None):
         return 0, "NONE\n", ""
 
     monkeypatch.setattr(jobs_callback, "_sbx_bash", fake_bash)

@@ -22,11 +22,21 @@ export function isSameOrigin(headers: IncomingHttpHeaders, port: number): boolea
   return lower === 'same-origin' || lower === 'none';
 }
 
+/**
+ * Whether the request names this listener. A site whose DNS name was re-pointed at 127.0.0.1
+ * reaches the port under its own name and would read the page with its native key.
+ */
+export function isOwnHost(headers: IncomingHttpHeaders, port: number): boolean {
+  return headers.host === `127.0.0.1:${port}` || headers.host === `localhost:${port}`;
+}
+
 const ASSET_ID = /^[A-Za-z0-9_-]{43}$/;
 
 /** Opaque, capability-scoped module assets may be read cross-origin (GET/HEAD only). */
 export function isModuleAssetRequest(method: string, path: string): boolean {
   if (method !== 'GET' && method !== 'HEAD') return false;
+  // An encoded separator could leave the asset prefix once a server further on decodes it.
+  if (/%2f|%5c/i.test(path)) return false;
   const parts = path.replace(/^\/+/, '').split('/');
   return (
     parts.length >= 6 &&

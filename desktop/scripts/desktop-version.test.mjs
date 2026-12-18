@@ -8,7 +8,6 @@ import {
   readDesktopVersion,
   resolveDesktopReleaseTag,
   setDesktopVersion,
-  validateDesktopReleaseTag,
 } from "./desktop-version.mjs";
 
 function createDesktopFixture(versions = {}) {
@@ -42,7 +41,7 @@ test("accepts matching desktop versions and release tag", () => {
   try {
     assert.equal(readDesktopVersion(fixture.desktopDir), "1.2.3");
     assert.deepEqual(
-      validateDesktopReleaseTag(fixture.desktopDir, "desktop-v1.2.3"),
+      resolveDesktopReleaseTag(fixture.desktopDir, "desktop-v1.2.3"),
       {
         version: "1.2.3",
         expectedTag: "desktop-v1.2.3",
@@ -69,7 +68,7 @@ test("rejects a release tag that does not match the desktop version", () => {
   const fixture = createDesktopFixture();
   try {
     assert.throws(
-      () => validateDesktopReleaseTag(fixture.desktopDir, "desktop-v1.2.2"),
+      () => resolveDesktopReleaseTag(fixture.desktopDir, "desktop-v1.2.2"),
       /received=desktop-v1\.2\.2, expected=desktop-v1\.2\.3/,
     );
   } finally {
@@ -109,7 +108,7 @@ test("version command synchronizes every desktop manifest", () => {
     assert.equal(setDesktopVersion(fixture.desktopDir, "1.3.0"), "1.3.0");
     assert.equal(readDesktopVersion(fixture.desktopDir), "1.3.0");
     assert.deepEqual(
-      validateDesktopReleaseTag(fixture.desktopDir, "desktop-v1.3.0"),
+      resolveDesktopReleaseTag(fixture.desktopDir, "desktop-v1.3.0"),
       { version: "1.3.0", expectedTag: "desktop-v1.3.0" },
     );
   } finally {
@@ -117,15 +116,13 @@ test("version command synchronizes every desktop manifest", () => {
   }
 });
 
-test("the native module is optional until it lands, and its dependency versions are untouched", () => {
+test("setting the version leaves the native module's dependency versions untouched", () => {
   const fixture = createDesktopFixture();
   try {
     assert.equal(setDesktopVersion(fixture.desktopDir, "1.4.0"), "1.4.0");
     const cargo = readFileSync(join(fixture.desktopDir, "native", "Cargo.toml"), "utf8");
     assert.match(cargo, /^version = "1\.4\.0"$/m);
     assert.match(cargo, /napi = \{ version = "2" \}/);
-    rmSync(join(fixture.desktopDir, "native"), { recursive: true });
-    assert.equal(readDesktopVersion(fixture.desktopDir), "1.4.0");
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

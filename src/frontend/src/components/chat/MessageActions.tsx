@@ -16,14 +16,7 @@ import { copyHtmlToClipboard } from '../../utils/clipboard';
 import { message } from 'antd';
 import { useChatFork } from '../../hooks/useChatFork';
 import { formatTurnSeconds } from '../../utils/elapsed';
-
-function formatMsgTime(ts: number, full = false): string {
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  return full ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}:${pad(d.getSeconds())}` : time;
-}
+import { formatDateKey, formatMessageTime, formatTime } from '../../utils/date';
 
 /**
  * The settled turn time as "41秒" / "1分05秒" — whole seconds, the same
@@ -174,7 +167,7 @@ export function MessageActions({ m, messageIndex, currentChatId, exportChatRecor
     {showEvaluationCard && m.messageId && <EvaluationCard chatId={currentChatId} messageId={m.messageId} />}
     {!m.isStreaming && !isEditing && <div className={`jx-msgActions${m.role === 'user' ? ' user' : ''}${isDisliking ? ' is-open' : ''}`}>
       {duration && <span className="jx-msgDuration" title={duration.exact}>{duration.label}</span>}
-      {m.role === 'user' && <span className="jx-msgTime" title={formatMsgTime(m.ts, true)}>{formatMsgTime(m.ts)}</span>}
+      {m.role === 'user' && <span className="jx-msgTime" title={`${formatDateKey(m.ts)} ${formatTime(m.ts, '')}`.trim()}>{formatMessageTime(m.ts)}</span>}
       <IconButton className="jx-msgActionBtn" label={copied ? t('已复制') : t('复制内容')} icon={copied ? <Check /> : <Copy />} onClick={() => { void doCopy(); }} />
       {m.role === 'user' && editAndResend && <IconButton className="jx-msgActionBtn" label={t('编辑消息')} icon={<Pencil />}
         onClick={() => { setEditText(m.content); setEditingMessageUid(m.uid); }} />}

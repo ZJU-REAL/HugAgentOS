@@ -20,19 +20,15 @@ export async function runDiagnostic(
   args: string[],
   opts: DiagnosticOptions,
 ): Promise<void> {
-  const child = spawnManaged(cmd, args, { cwd: opts.cwd, env: opts.env, pipeOutput: true });
-  if (!child.stderr) {
-    await child.kill();
-    throw new Error(S.diagnosticNoPipe);
-  }
-  child.stdout?.resume();
+  const child = spawnManaged(cmd, args, { cwd: opts.cwd, env: opts.env });
+  child.stdout.resume();
   let tail = Buffer.alloc(0);
   const drained = new Promise<void>((resolve) => {
-    child.stderr?.on('data', (chunk: Buffer) => {
+    child.stderr.on('data', (chunk: Buffer) => {
       tail = Buffer.concat([tail, chunk.subarray(-TAIL_BYTES)]).subarray(-TAIL_BYTES);
     });
-    child.stderr?.once('close', resolve);
-    child.stderr?.once('error', () => resolve());
+    child.stderr.once('close', resolve);
+    child.stderr.once('error', () => resolve());
   });
   const started = Date.now();
   let code: number | null | undefined;

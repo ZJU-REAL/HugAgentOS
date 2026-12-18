@@ -3,13 +3,7 @@ import { app, Menu } from 'electron';
 import type { Shell } from '../app/types.ts';
 import { appMenuTemplate, menuFlags } from './app-menu.ts';
 
-export interface AppMenuContext {
-  shell: Shell;
-}
-
-/** macOS menus are app-wide; rebuilt by refreshMenus(). */
-export function installAppMenu(ctx: AppMenuContext): void {
-  const { shell } = ctx;
+export function installAppMenu(shell: Shell): void {
   const { rt } = shell;
   let mode = 'cloud_only';
   try {
@@ -17,9 +11,8 @@ export function installAppMenu(ctx: AppMenuContext): void {
   } catch (error) {
     shell.log('menu', 'cannot read config for the menu', error);
   }
-  app.setAboutPanelOptions({ applicationName: rt.brand.name, applicationVersion: rt.brand.appVersion || app.getVersion() });
+  app.setAboutPanelOptions({ applicationName: rt.brand.name, applicationVersion: rt.brand.appVersion });
   // The quit roles go through before-quit → lifecycle, which stops the local server first.
-  const version = rt.brand.appVersion || app.getVersion();
-  const template = appMenuTemplate({ brand: rt.brand.name, version, ...menuFlags(rt.brand.hybridOnly, mode) }, (id) => shell.dispatch(id));
+  const template = appMenuTemplate({ brand: rt.brand.name, ...menuFlags(rt.brand.hybridOnly, mode) }, (id) => shell.dispatch(id));
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }

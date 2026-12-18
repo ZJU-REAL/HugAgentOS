@@ -1,6 +1,6 @@
 // Runtime view of ProxyDeps shared by the proxy routes.
 import type http from 'node:http';
-import type { BridgeSync, ProxyDeps } from '../contracts/index.ts';
+import type { ProvisionMode, ProxyDeps } from '../contracts/index.ts';
 
 // The TCP + TLS connect budget (10 s) belongs to the shared HttpClient's agents.
 export interface ProxyTuning {
@@ -30,6 +30,12 @@ export class ProxyContext {
   readonly tuning: ProxyTuning;
   readonly serverBase: string;
   readonly cookieName: string;
+  readonly localBase: string;
+  readonly provisionMode: ProvisionMode;
+  /** The session talks to the local server itself (LocalOnly). */
+  readonly activeLocal: boolean;
+  /** Dual mode: marked requests go to the local execution plane. */
+  readonly hybridLocal: boolean;
   readonly insecureTls: boolean;
   readonly bridgeSecret: string;
   /** Bound port, set once the listener is up. */
@@ -40,17 +46,18 @@ export class ProxyContext {
     this.tuning = tuning;
     this.serverBase = deps.config.serverBaseTrimmed();
     this.cookieName = deps.config.raw.cookie_name;
+    this.localBase = deps.localServer.serverBase;
+    this.provisionMode = deps.config.provisionMode();
+    this.activeLocal = deps.config.usesLocalServer();
+    this.hybridLocal = this.provisionMode === 'dual';
     this.insecureTls = deps.config.raw.insecure_tls;
     this.bridgeSecret = deps.bridgeSecret;
   }
 
   /** SessionEpoch: `matches(expected) && isActive()`. */
   sessionCurrent(expected: number): boolean {
-    return this.deps.session.epoch.current() === expected && this.deps.sessionActive();
-  }
-
-  bridgeSync(): BridgeSync {
-    return { ...this.deps.bridgeSync() };
+    const { epoch } = this.deps.session;
+    return epoch.current() === expected && epoch.isActive();
   }
 
   /** Keep-alive agent of the shared HttpClient; it times out fresh connects. */

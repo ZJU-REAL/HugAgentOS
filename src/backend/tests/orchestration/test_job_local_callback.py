@@ -46,7 +46,7 @@ def test_local_probe_reaches_backend_with_private_python(monkeypatch, tmp_path):
     monkeypatch.setenv("PY_BIN", str(python))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
 
-    async def host_bash(command, *, session_id, user_id, timeout):
+    async def host_bash(command, *, session_id, user_id, timeout, sandbox_launch=None):
         result = await asyncio.to_thread(
             subprocess.run,
             ["bash", "-c", command],

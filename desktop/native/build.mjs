@@ -2,8 +2,6 @@
 //   node native/build.mjs                 release build for the host
 //   node native/build.mjs --debug         debug build
 //   node native/build.mjs --target x86_64-pc-windows-msvc
-// Suggested npm script (package.json belongs to update-packaging):
-//   "native:build": "node native/build.mjs"
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';

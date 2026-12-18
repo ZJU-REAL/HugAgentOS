@@ -11,6 +11,8 @@ interface AccountConnectPanelProps {
   /** 断开后智能体不能做什么 */
   loses: string;
   connected: boolean;
+  /** 还没拿到登录状态：先显示检查中，不要让已登录的人看到「连接账号」 */
+  checking?: boolean;
   account?: string | null;
   /** 正在扫码或选组织时的卡片；没有时按连接状态显示 */
   flow?: ReactNode;
@@ -23,8 +25,9 @@ interface AccountConnectPanelProps {
 }
 
 /** 连接自己的工作账号（飞书、钉钉、宜搭共用）。 */
-export function AccountConnectPanel({ name, loses, connected, account, flow, problem, connecting, onConnect, onDisconnect, onRefresh }: AccountConnectPanelProps) {
+export function AccountConnectPanel({ name, loses, connected, checking, account, flow, problem, connecting, onConnect, onDisconnect, onRefresh }: AccountConnectPanelProps) {
   if (flow) return flow;
+  if (checking) return <AccountChecking />;
   if (connected) {
     return <div className="jx-connected"><i className="jx-connectedDot" aria-hidden />
       <span>{t('已连接')}{account && <small>{account}</small>}</span>
@@ -34,6 +37,11 @@ export function AccountConnectPanel({ name, loses, connected, account, flow, pro
   }
   const connect = <Button type="primary" size="small" loading={connecting} onClick={onConnect}>{problem ? t('重新登录') : t('连接{name}账号', { name })}</Button>;
   return problem ? <AskCard title={problem} actions={connect} /> : <div className="jx-account">{connect}</div>;
+}
+
+/** 打开时正在读取登录状态。 */
+export function AccountChecking() {
+  return <div className="jx-account" role="status"><Spin size="small" />{t('正在检查登录状态')}</div>;
 }
 
 interface ScanCardProps {

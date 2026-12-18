@@ -323,6 +323,14 @@ def test_persist_route_writes_snapshot_and_payload(db_session, monkeypatch):
     assert run.request_payload["routed_mode_slug"] == "turbo"
 
 
+def test_task_monitor_prefers_routed_slug():
+    from features.task_monitor import classify
+
+    names = {"standard": "标准模式", "turbo": "极速模式"}
+    assert classify.task_type({"mode_slug": "auto", "routed_mode_slug": "turbo"}, via_api=False,
+                              mode_names=names) == "对话 · 极速模式"
+
+
 def test_mode_spec_resolution_prefers_routed_slug(monkeypatch):
     from core.agent_runtime import targets
 

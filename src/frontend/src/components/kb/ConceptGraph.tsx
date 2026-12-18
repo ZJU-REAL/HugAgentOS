@@ -341,7 +341,7 @@ export const ConceptGraph = forwardRef<ConceptGraphHandle, ConceptGraphProps>(
       edgeElsRef.current = edgeEls;
 
       const nodeEls: NodeEl[] = [];
-
+  
       for (const n of nodes) {
         const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
         g.style.cursor = 'pointer';

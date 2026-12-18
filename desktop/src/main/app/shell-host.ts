@@ -1,6 +1,7 @@
 // contracts/shell.ts ShellHost: the only way proxy/, session/, workbench/ and update/ reach the UI.
 import { app, BrowserWindow, dialog, shell as electronShell, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import type { OpenFileOptions, ShellHost } from '../contracts/index.ts';
+import { opensAsProgram } from '../navigation/policy.ts';
 import { createUpdateProgress } from '../windows/update-progress.ts';
 import { langOf, uiStrings } from '../strings/ui.ts';
 import type { Shell } from './types.ts';
@@ -20,8 +21,8 @@ export function createShellHost(shell: () => Shell): ShellHost {
     return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
   };
   return {
-    dispatchAction(id, source) {
-      setImmediate(() => shell().dispatch(id, source));
+    dispatchAction(id) {
+      setImmediate(() => shell().dispatch(id));
     },
     navigateMain(url, label) {
       const s = shell();
@@ -61,24 +62,14 @@ export function createShellHost(shell: () => Shell): ShellHost {
       const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
       return result.canceled || !result.filePath ? null : result.filePath;
     },
-    revealInFolder(path) {
-      electronShell.showItemInFolder(path);
-    },
-    openPath(path) {
-      return electronShell.openPath(path);
-    },
-    relaunch() {
-      shell().exit({ relaunch: true });
+    async openPath(path) {
+      if (opensAsProgram(path)) electronShell.showItemInFolder(path);
+      else await electronShell.openPath(path);
     },
     updateProgress: {
       show: () => progress.show(),
       set: (state) => progress.set(state),
       close: () => progress.close(),
-    },
-    refreshMenus() {
-      const s = shell();
-      const main = s.windows.get('main');
-      if (main) s.rt.platform.installAppMenu({ shell: s });
     },
     async openExternal(url) {
       let parsed: URL;

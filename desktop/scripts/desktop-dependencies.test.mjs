@@ -15,27 +15,30 @@ import {
   DESKTOP_TARGETS,
   DESKTOP_RUNTIME_INPUT_FILES,
   DESKTOP_REQUIREMENTS_FILE,
-  WINDOWS_DESKTOP_LOCK_FILE,
   desktopDependencyFingerprint,
-  readAndValidateWindowsDesktopLock,
   readAndValidateDesktopLock,
 } from "./desktop-dependencies.mjs";
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(desktopDir, "..");
 
+const WINDOWS_DESKTOP_LOCK_FILE = DESKTOP_TARGETS["windows-x86_64"].lockFile;
+
 function assertExactLock(lock) {
   const source = readFileSync(join(repoRoot, DESKTOP_REQUIREMENTS_FILE), "utf8")
     .match(/^agentscope @ https:\/\/github\.com\/agentscope-ai\/agentscope\/archive\/[a-f0-9]{40}\.tar\.gz$/m)?.[0];
   assert.ok(source, "AgentScope must use an immutable commit archive");
   assert.ok(readFileSync(join(repoRoot, "requirements.txt"), "utf8").split(/\r?\n/).includes(source));
-  assert.ok(lock.split(/\r?\n/).includes(source));
-  for (const line of lock.split(/\r?\n/)) {
-    if (/^[A-Za-z0-9_.-]+/.test(line) && line !== source) {
-      assert.match(line, /^[A-Za-z0-9_.-]+==[^\s]+$/);
-    }
+  const lines = lock.split(/\r?\n/);
+  for (const [index, line] of lines.entries()) {
+    if (!/^[A-Za-z0-9_.-]+/.test(line)) continue;
+    const requirement = line.replace(/ \\$/, "");
+    if (requirement !== source) assert.match(requirement, /^[A-Za-z0-9_.-]+==[^\s]+$/);
+    // The installer runs with --require-hashes.
+    assert.match(lines[index + 1], /^ {4}--hash=sha256:[0-9a-f]{64}/, `${requirement} has no hash`);
   }
-  assert.match(lock, /^mcp==2\.3\.0$/m);
+  assert.ok(lines.includes(`${source} \\`));
+  assert.match(lock, /^mcp==2\.3\.0 /m);
 }
 
 function requirementNames(contents) {
@@ -85,15 +88,15 @@ test("desktop dependency profile excludes server and container providers", () =>
 });
 
 test("Windows Python 3.11 lock is exact and matches its desktop input", () => {
-  const lock = readAndValidateWindowsDesktopLock(repoRoot);
+  const lock = readAndValidateDesktopLock(repoRoot, "windows-x86_64");
   const names = requirementNames(lock);
   assert.ok(names.size > 100, "the transitive desktop lock must be complete");
   assertExactLock(lock);
-  assert.match(lock, /^pymilvus==2\.5\.18$/m);
-  assert.match(lock, /^milvus-lite==3\.2\.2$/m);
+  assert.match(lock, /^pymilvus==2\.5\.18 /m);
+  assert.match(lock, /^milvus-lite==3\.2\.2 /m);
   // Some platform locks pull boto3 through LiteLLM; it is not a storage backend.
   if (names.has("boto3"))
-    assert.match(lock, /^boto3==[^\s]+\r?\n    # via litellm$/m);
+    assert.match(lock, /^boto3==[^\s]+ \\\r?\n(?:    --hash=.+\r?\n)+    # via litellm$/m);
   for (const excluded of ["oss2", "neo4j", "opensandbox"])
     assert.equal(names.has(excluded), false);
 });
@@ -120,7 +123,7 @@ test("desktop dependency hash is independent of checkout line endings", () => {
       const contents = readFileSync(join(repoRoot, file), "utf8");
       writeFileSync(join(fixture, file), contents.replaceAll("\n", "\r\n"));
     }
-    assert.doesNotThrow(() => readAndValidateWindowsDesktopLock(fixture));
+    assert.doesNotThrow(() => readAndValidateDesktopLock(fixture, "windows-x86_64"));
     assert.equal(
       desktopDependencyFingerprint(fixture, "windows-x86_64"),
       desktopDependencyFingerprint(repoRoot, "windows-x86_64"),
@@ -213,26 +216,23 @@ test("Mac runtime fingerprint separates signing modes and normalizes certificate
 test("runtime fingerprint covers every repository file the runtime build reads", () => {
   // Downloads previously published bytes; it never shapes runtime contents.
   const fetchOnly = new Set(["desktop/scripts/published-runtime.mjs"]);
-  const source = readFileSync(join(desktopDir, "scripts", "build-runtime.mjs"), "utf8");
   const referenced = new Set();
-  for (const [, name] of source.matchAll(/join\(desktopDir, "scripts", "([^"]+)"\)/g)) {
-    referenced.add(`desktop/scripts/${name}`);
-  }
-  for (const [, name] of source.matchAll(/new URL\("\.\/([^"]+)", import\.meta\.url\)/g)) {
-    referenced.add(`desktop/scripts/${name}`);
-  }
-  for (const [, name] of source.matchAll(/^import .* from "\.\/([^"]+)";$/gm)) {
-    referenced.add(`desktop/scripts/${name}`);
-  }
-  for (const [, name] of source.matchAll(/join\(repoRoot, "([^"]+)"\)/g)) {
-    referenced.add(name);
-  }
-  for (const [, name] of source.matchAll(/join\(desktopDir, "([^"]+)"\)/g)) {
-    if (name !== "generated") referenced.add(`desktop/${name}`);
-  }
-  const licenses = source.match(/for \(const name of (\[[^\]]+\])\) \{\n\s+copyFileSync\(join\(desktopDir, "licenses"/);
-  assert.ok(licenses, "license list moved; update this test");
-  for (const name of JSON.parse(licenses[1])) referenced.add(`desktop/licenses/${name}`);
+  const scan = (script) => {
+    if (referenced.has(script) || fetchOnly.has(script)) return;
+    referenced.add(script);
+    const source = readFileSync(join(repoRoot, script), "utf8");
+    for (const [, name] of source.matchAll(/ from "\.\/([^"]+)";$/gm)) scan(`desktop/scripts/${name}`);
+    for (const [, name] of source.matchAll(/join\(desktopDir, "scripts", "([^"]+)"\)/g)) referenced.add(`desktop/scripts/${name}`);
+    for (const [, name] of source.matchAll(/entitlements\("([^"]+)"\)/g)) referenced.add(`desktop/scripts/${name}.entitlements.plist`);
+    for (const [, name] of source.matchAll(/join\(repoRoot, "([^"]+)"\)/g)) referenced.add(name);
+    for (const [, name] of source.matchAll(/join\(desktopDir, "([^"]+)"\)/g)) {
+      if (name !== "generated") referenced.add(`desktop/${name}`);
+    }
+    for (const [, name] of source.matchAll(/"([\w.-]+-(?:LICENSE|COPYING|NOTICES|THIRD_PARTY_NOTICES)\.(?:txt|md))"/g)) {
+      referenced.add(`desktop/licenses/${name}`);
+    }
+  };
+  scan("desktop/scripts/build-runtime.mjs");
 
   const inputs = new Set([
     ...DESKTOP_RUNTIME_INPUT_FILES,

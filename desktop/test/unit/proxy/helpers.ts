@@ -12,6 +12,7 @@ import type {
   LocalServerManager,
   LocalServerStatus,
   OpenFileOptions,
+  ProvisionMode,
   ProxyDeps,
   ProxyHandle,
   SessionState,
@@ -46,6 +47,7 @@ export class FakeSession implements SessionState {
   restoring = false;
   current: string | null;
   bridgeUser: string | null = null;
+  readonly bridge: BridgeSync = emptyBridgeSync();
   #listeners = new Set<() => void>();
   #epochListeners = new Set<() => void>();
   readonly epoch = {
@@ -66,7 +68,7 @@ export class FakeSession implements SessionState {
     this.current = token;
   }
   snapshot() {
-    return { token: this.current, bridgeUser: this.bridgeUser, bridge: emptyBridgeSync() };
+    return { token: this.current, bridgeUser: this.bridgeUser, bridge: { ...this.bridge } };
   }
   token() {
     return this.current;
@@ -100,7 +102,10 @@ export class FakeSession implements SessionState {
 }
 
 export class FakeLocalServer implements LocalServerManager {
-  readonly serverBase = 'http://127.0.0.1:32101';
+  readonly serverBase: string;
+  constructor(serverBase = 'http://127.0.0.1:32101') {
+    this.serverBase = serverBase;
+  }
   status: LocalServerStatus = {
     phase: 'idle',
     progress: 0,
@@ -114,7 +119,6 @@ export class FakeLocalServer implements LocalServerManager {
   installed = false;
   calls: string[] = [];
   #listeners = new Set<() => void>();
-  isInstalled() { return this.installed; }
   needsInstall() { return !this.installed; }
   installInBackground() { this.calls.push('install'); }
   startInBackground() { this.calls.push('start'); }
@@ -133,6 +137,7 @@ export class FakeLocalServer implements LocalServerManager {
     return () => this.#listeners.delete(listener);
   }
   setBridgeSecret() {}
+  setBrowserHost() {}
   setRuntimeSources() {}
   notifyChanged() {
     for (const listener of [...this.#listeners]) listener();
@@ -172,11 +177,8 @@ export class FakeShell implements ShellHost {
     await this.gate;
     return this.saveResult;
   }
-  revealInFolder() {}
-  async openPath() { return ''; }
-  relaunch() {}
+  async openPath() {}
   updateProgress = { show() {}, set() {}, close() {} };
-  refreshMenus() {}
   async openExternal(url: string) { this.opened.push(url); }
   showMain() {}
 }
@@ -195,17 +197,22 @@ export interface Harness {
 
 export const INDEX_HTML = '<!doctype html><html><head></head><body><div id="root"></div></body></html>';
 
-export async function startHarness(
-  overrides: Partial<ProxyDeps> & { upstream?: string } = {},
-  tuning: Partial<ProxyTuning> = {},
-): Promise<Harness> {
+export interface HarnessOptions extends Partial<ProxyDeps> {
+  /** Cloud base. */
+  upstream?: string;
+  /** Local server base. */
+  localBase?: string;
+  provisionMode?: ProvisionMode;
+}
+
+export async function startHarness(options: HarnessOptions = {}, tuning: Partial<ProxyTuning> = {}): Promise<Harness> {
+  const { upstream, localBase = 'http://127.0.0.1:9', provisionMode = 'cloud_only', ...overrides } = options;
   const webDir = mkdtempSync(path.join(tmpdir(), 'proxy-web-'));
   writeFileSync(path.join(webDir, 'index.html'), INDEX_HTML);
   const session = new FakeSession();
-  const localServer = new FakeLocalServer();
+  const localServer = new FakeLocalServer(localBase);
   const shell = new FakeShell();
-  const bridge: BridgeSync = emptyBridgeSync();
-  const serverBase = overrides.upstream ?? 'http://127.0.0.1:9';
+  const serverBase = upstream ?? 'http://127.0.0.1:9';
   const client = createHttpClient();
   const deps: ProxyDeps = {
     brand: BRAND,
@@ -214,10 +221,10 @@ export async function startHarness(
       capsRoot: webDir, resourceDir: webDir, webDir, sharedDir: SHARED_DIR, homeDir: webDir, electronUserData: webDir,
     },
     config: {
-      raw: { deployment_mode: 'remote', provision_mode: 'cloud_only', cloud_server_base: serverBase, server_base: serverBase, cookie_name: 'jx_session', insecure_tls: false },
+      raw: { deployment_mode: 'remote', provision_mode: provisionMode, cloud_server_base: serverBase, server_base: serverBase, cookie_name: 'jx_session', insecure_tls: false },
       serverBaseTrimmed: () => serverBase.replace(/\/+$/, ''),
       usesLocalServer: () => false,
-      provisionMode: () => 'cloud_only',
+      provisionMode: () => provisionMode,
       cloudBase: () => serverBase,
       updateBase: () => serverBase,
     },
@@ -225,17 +232,10 @@ export async function startHarness(
     localServer,
     shell,
     http: client,
-    activeLocal: false,
-    provisionMode: 'cloud_only',
     initModePrefill: 'cloud_only',
-    cloudServerBase: '',
-    localBase: overrides.localBase ?? 'http://127.0.0.1:9',
-    hybridLocal: false,
     platformName: 'macos',
     chromeVariant: 'mac',
     logout: async () => {},
-    sessionActive: () => session.active,
-    bridgeSync: () => bridge,
     loginView: () => ({ status: '', message: '', confirm_code: '' }),
     updateStatus: () => ({ current_version: BRAND.appVersion, available_version: null, busy: false }),
     bridgeSecret: 'secret',
@@ -249,7 +249,7 @@ export async function startHarness(
       client.destroy();
     },
   };
-  return { proxy, base: proxy.origin, origin: proxy.origin, session, localServer, shell, bridge, webDir, deps };
+  return { proxy, base: proxy.origin, origin: proxy.origin, session, localServer, shell, bridge: session.bridge, webDir, deps };
 }
 
 /** A throwaway HTTP server on 127.0.0.1:0. */
@@ -325,7 +325,8 @@ export interface WsClient {
   next(predicate?: (frame: { opcode: number; payload: Buffer }) => boolean): Promise<{ opcode: number; payload: Buffer }>;
 }
 
-export function connectWs(url: string, headers: Record<string, string> = {}): Promise<WsClient> {
+/** `abandonMs` drops the connection that long after the request if it was not answered. */
+export function connectWs(url: string, headers: Record<string, string> = {}, abandonMs?: number): Promise<WsClient> {
   return new Promise((resolve, reject) => {
     const req = http.request(url, {
       agent: false,
@@ -379,5 +380,6 @@ export function connectWs(url: string, headers: Record<string, string> = {}): Pr
     });
     req.on('error', reject);
     req.end();
+    if (abandonMs !== undefined) setTimeout(() => req.destroy(new Error('abandoned')), abandonMs);
   });
 }

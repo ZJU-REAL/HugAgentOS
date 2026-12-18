@@ -48,7 +48,6 @@ export interface HttpResponse {
 }
 
 export interface HttpClient {
-  readonly insecureTls: boolean;
   request(url: string, options?: HttpRequestOptions): Promise<HttpResponse>;
   /** The keep-alive agent with the connect timeout, for streaming callers (proxy/). */
   agentFor(url: string | URL): http.Agent;
@@ -202,7 +201,6 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   }
 
   return {
-    insecureTls,
     request,
     agentFor,
     destroy() {

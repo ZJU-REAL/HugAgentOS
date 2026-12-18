@@ -12,6 +12,7 @@ from core.sandbox.providers.opensandbox.recovery import (
     recover_execution,
     release_execution,
 )
+from core.sandbox.permissions.tool_specs import DEFAULT_JOB_INTERPRETER
 
 from . import state
 from .callback import resolve_callback_base
@@ -98,11 +99,12 @@ class Execution:
             session_id=self.request.session_id,
             user_id=self.request.user_id,
             timeout=15,
+            sandbox_launch=self.request.sandbox_launch,
         )
         return out[-4000:]
 
 
-def request_for(row, directory, script):
+def request_for(row, script, sandbox_launch=None):
     return ProcessRequest(
         script_content=script,
         script_name="job_runner.sh",
@@ -112,15 +114,18 @@ def request_for(row, directory, script):
         # The supervisor enforces the durable job budget and always interrupts
         # this exact handle on expiry. HTTP wait duration is not its lifetime.
         timeout=None,
+        sandbox_launch=sandbox_launch,
     )
 
 
-async def launch(row):
+async def launch(row, sandbox_launch=None):
     provider = get_sandbox_provider()
     execution = row["meta"]["execution"]
     attempt = execution["attempt_id"]
     directory = attempt_directory(row["session_id"], row["job_id"], attempt)
-    callback = await resolve_callback_base(session_id=row["session_id"], user_id=row["user_id"])
+    callback = await resolve_callback_base(
+        session_id=row["session_id"], user_id=row["user_id"], sandbox_launch=sandbox_launch
+    )
     config = {
         "JOB_ID": row["job_id"],
         "JOB_TOKEN": row["meta"]["token"],
@@ -137,15 +142,15 @@ async def launch(row):
         await provider.put_file(
             row["session_id"], directory + "/" + name, content.encode(), user_id=row["user_id"]
         )
-    interpreter = row["meta"].get("start_params", {}).get("interpreter") or "${PY_BIN:-python3}"
-    if interpreter == "${PY_BIN:-python3}":
-        interpreter = '"${PY_BIN:-python3}"'
+    interpreter = row["meta"].get("start_params", {}).get("interpreter") or DEFAULT_JOB_INTERPRETER
+    if interpreter == DEFAULT_JOB_INTERPRETER:
+        interpreter = f'"{DEFAULT_JOB_INTERPRETER}"'
     script = (
         f"cd {_quote_path(directory)}\n"
         "chmod 600 execution.json\n"
         f"exec {interpreter} -u _runner.py > runner.log 2>&1"
     )
-    req = request_for(row, directory, script)
+    req = request_for(row, script, sandbox_launch)
     current = state.snapshot(row["job_id"])
     if current["status"] != "pending":
         raise RuntimeError("作业在准备期间已取消")
@@ -182,7 +187,7 @@ async def recover(row):
     if not ref:
         raise RuntimeError("缺少原执行实例的持久引用，无法确认进程状态；禁止重复续跑")
     provider = get_sandbox_provider()
-    req = request_for(row, execution["directory"], "")
+    req = request_for(row, "")
     result = await recover_execution(provider, ref, req)
     return Execution(
         row["job_id"], execution["attempt_id"], execution["directory"], req, result, provider

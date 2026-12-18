@@ -11,7 +11,6 @@
     "build:hybrid-only": "node scripts/build-desktop.mjs full --hybrid-only",
     "verify:macos": "node scripts/verify-macos-signing.mjs",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "lock:windows": "node scripts/generate-platform-requirements-locks.mjs windows-x86_64",
     "lock:desktop": "node scripts/generate-platform-requirements-locks.mjs all",
     "runtime:build": "node scripts/build-offline-runtime.mjs",
     "version:desktop": "node scripts/set-desktop-version.mjs",

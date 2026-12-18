@@ -77,7 +77,7 @@ export function PluginsPage() {
   const on = matched.filter(plugin => plugin.enabled !== false);
   const groups: LibraryGroup[] = [
     { key: 'mine', title: t('我的'), rows: on.filter(plugin => !plugin.is_global).map(rowOf) },
-    { key: 'company', title: t('公司'), rows: on.filter(plugin => plugin.is_global).map(rowOf) },
+    { key: 'org', title: t('组织'), rows: on.filter(plugin => plugin.is_global).map(rowOf) },
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(plugin => plugin.enabled === false).map(rowOf) },
   ];
   const market = usePluginMarket({

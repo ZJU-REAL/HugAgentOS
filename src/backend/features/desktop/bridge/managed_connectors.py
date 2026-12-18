@@ -1,4 +1,4 @@
-"""managed connectors responsibilities."""
+"""The account's cloud connectors: mcp.json projection and their on/off switch here."""
 from __future__ import annotations
 from typing import Any, Dict, List
 from features.desktop.auth import bridge as bridge_auth

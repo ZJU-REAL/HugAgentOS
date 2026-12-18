@@ -115,20 +115,15 @@ def meta_root() -> Path:
     return path
 
 
-def staging_root() -> Path:
-    path = assert_managed_path(meta_root() / "staging")
+def staging_root(kind: str) -> Path:
+    """Where packages of ``kind`` are unpacked; sandboxed commands may read the skills' one."""
+    path = assert_managed_path(meta_root() / f"staging-{kind}")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def manifests_root() -> Path:
     path = assert_managed_path(meta_root() / "manifests")
-    path.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def migrations_root() -> Path:
-    path = assert_managed_path(meta_root() / "migrations")
     path.mkdir(parents=True, exist_ok=True)
     return path
 

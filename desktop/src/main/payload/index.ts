@@ -9,7 +9,7 @@ import { attemptAsync, errorText } from '../util/errors.ts';
 import { readOptional } from '../util/fs.ts';
 import { activate, commitDirectory, pruneChildren, removeTree, STAGING_MARKER, stagingPath, writeState, writeStateJson } from './activation.ts';
 import { extractRuntime, extractZip, safeRelative, sha256Bytes, sha256File, validateIdentifier, verifyFileHash } from './archive.ts';
-import { activePath, bundleHasPayload, hostTarget, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
+import { activePath, bundleHasPayload, isDir, type Layout, previousPath, runtimeReleaseDir, runtimesRoot, sourceReleaseDir, sourcesRoot, storageId } from './layout.ts';
 import {
   type ActiveRelease, ensureFreeSpace, isFile, readRuntimeManifestSync, readServerManifestSync, resolveRelease,
   type ResolvedRelease, type RuntimeBundleManifest, validateManifests, validateRuntimeSync, validateSource,
@@ -17,17 +17,12 @@ import {
 
 export type { ActiveRelease, RuntimeBundleManifest, ServerBundleManifest } from './validation.ts';
 export type { Layout } from './layout.ts';
-export { hostTarget, isWindowsTarget, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
+export { isWindowsTarget, releasesRoot, runtimesRoot, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
 export { removeTree } from './activation.ts';
 
-/**
- * Payload target of this build; 'unsupported' for thin bundles (no offline payload in
- * the packaged resources). `platformTarget` comes from PlatformAdapter.target; without it
- * the host OS/CPU is used.
- */
-export function currentTarget(resourceDir: string, platformTarget?: PayloadTarget): PayloadTarget {
-  if (!bundleHasPayload(resourceDir)) return 'unsupported';
-  return platformTarget ?? hostTarget();
+/** `platformTarget`, or 'unsupported' for thin bundles (no offline payload in the packaged resources). */
+export function currentTarget(resourceDir: string, platformTarget: PayloadTarget): PayloadTarget {
+  return bundleHasPayload(resourceDir) ? platformTarget : 'unsupported';
 }
 
 export interface PayloadPaths {

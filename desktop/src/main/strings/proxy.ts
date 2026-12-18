@@ -1,4 +1,4 @@
-// User-visible strings of the proxy area, unchanged from earlier releases.
+// User-visible strings of the proxy area.
 export const proxyStrings = {
   /** Default reason when the local bridge is not synced yet. */
   localSyncPending: '正在同步本机身份、模型与技能，请同步完成后重试',

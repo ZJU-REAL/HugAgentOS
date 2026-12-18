@@ -1,7 +1,6 @@
 // Process start: single-instance lock → prepare (before ready) → bootstrap (after ready).
 import { app, dialog } from 'electron';
-import path from 'node:path';
-import { platform as currentPlatform } from '../platform/index.ts';
+import { selectPlatform } from '../platform/index.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 import { errorText } from '../util/errors.ts';
 import { bootstrap, prepare, type Prepared } from './bootstrap.ts';
@@ -17,7 +16,7 @@ export interface StartOptions {
 }
 
 export function start(opts: StartOptions): void {
-  const platform = currentPlatform();
+  const platform = selectPlatform();
   const appRoot = opts.appRoot ?? app.getAppPath();
   const deepLinks = createDeepLinks();
   let prepared: Prepared | undefined;
@@ -32,7 +31,7 @@ export function start(opts: StartOptions): void {
     app.exit(0);
     return;
   }
-  platform.configureBeforeReady(app);
+  platform.configureBeforeReady?.(app);
   let shell: Shell | null = null;
   // A second launch (often from a hugagent:// link) hands its argv to this instance.
   app.on('second-instance', (_event, argv) => {
@@ -54,9 +53,4 @@ export function start(opts: StartOptions): void {
     dialog.showErrorBox(prepared?.brand.name ?? app.getName(), fmt(uiStrings.startupFailed, { error: message }));
     app.exit(1);
   }
-}
-
-export function defaultAppRoot(mainFile: string): string {
-  // dist/main/index.cjs → desktop/
-  return path.resolve(path.dirname(mainFile), '..', '..');
 }

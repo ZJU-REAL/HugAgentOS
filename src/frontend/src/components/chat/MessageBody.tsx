@@ -10,7 +10,7 @@ import { InvocationBadges } from './InvocationBadges';
 import { PlanCard } from './PlanCard';
 import { AgentPlanCard } from './AgentPlanCard';
 import { MessageInheritedPlan } from './MessageInheritedPlan';
-import { UserMarkdownBlock } from './UserMarkdownBlock';
+import { CollapsibleUserText } from './CollapsibleUserText';
 import { CitationMarkdownBlock } from '../citation';
 import { useChatStore } from '../../stores';
 import { quoteSourceLabel } from '../../utils/quotedFollowUp';
@@ -219,7 +219,7 @@ export function MessageBody({ m, messageIndex, currentChatId }: MessageBodyProps
                     <div key={segKey} className={`jx-bubble ${m.role === 'user' ? 'user' : ''} jx-md ${m.isStreaming && isLastSeg ? 'streaming' : ''}`}>
                       {segIdx === 0 && renderUserQuote()}
                       {segIdx === 0 && renderChipBadges()}
-                      {m.role === 'user' ? <UserMarkdownBlock className="jx-msgText" text={textContent} /> : <CitationMarkdownBlock
+                      {m.role === 'user' ? <CollapsibleUserText className="jx-msgText" text={textContent} /> : <CitationMarkdownBlock
                         className="jx-msgText"
                         text={textContent}
                         isMarkdown
@@ -289,7 +289,7 @@ export function MessageBody({ m, messageIndex, currentChatId }: MessageBodyProps
             <div className={`jx-bubble ${m.role === 'user' ? 'user' : ''} jx-md ${m.isStreaming ? 'streaming' : ''}`}>
               {renderUserQuote()}
               {renderChipBadges()}
-              {m.role === 'user' ? <UserMarkdownBlock className="jx-msgText" text={m.content} /> : <CitationMarkdownBlock
+              {m.role === 'user' ? <CollapsibleUserText className="jx-msgText" text={m.content} /> : <CitationMarkdownBlock
                 className="jx-msgText"
                 text={m.content}
                 isMarkdown

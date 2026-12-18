@@ -9,9 +9,9 @@ inside them, and the network section.
 Ported from Codex's ``codex-rs/sandboxing/src/seatbelt.rs`` (Apache-2.0). Two
 details from that implementation are load-bearing and easy to lose:
 
-* Paths are passed as ``-D`` parameters and referenced as ``(param "NAME")``
-  rather than interpolated into the profile text, so a directory whose name
-  contains a quote or a backslash cannot alter the policy.
+* Every path is passed as a ``-D`` parameter and referenced as
+  ``(param "NAME")``, never interpolated into the profile text, so a directory
+  whose name contains a quote cannot alter the policy.
 * A writable root is normalized *without* resolving its own symlinks. Resolving
   them would grant the link's target, and the link is something the sandboxed
   command itself may be able to rewrite.
@@ -27,14 +27,12 @@ Windows give the command private scratch because their mechanisms allow it.
 from __future__ import annotations
 
 import os
-import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
 from core.sandbox.oslayer.models import (
     AccessMode,
-    AccessRoot,
     NetworkPolicy,
     PolicyContext,
     ResolvedFileSystem,
@@ -42,11 +40,13 @@ from core.sandbox.oslayer.models import (
 )
 from core.sandbox.oslayer.paths import (
     filesystem_root,
+    is_within,
     normalize_trusted_top_level_alias,
+    parents_between,
     resolve_symlinks,
 )
 
-from .backend import BasePlatformBackend, SandboxLaunch
+from .backend import SandboxBackend, SandboxLaunch
 
 # Only ever the system binary: an attacker who can put a different
 # ``sandbox-exec`` earlier on PATH would otherwise choose the sandbox. If this
@@ -61,103 +61,40 @@ def _profile(name: str) -> str:
     return (_PROFILE_DIR / f"{name}.sbpl").read_text(encoding="utf-8")
 
 
-def _quote_regex_literal(value: str) -> str:
-    """Escape ``value`` for a Seatbelt ``#"..."`` regex literal."""
-    return re.escape(value).replace('"', '\\"')
-
-
-def _protected_metadata_regex(root: str, name: str) -> str:
-    """Anchored regex matching ``<root>/<name>`` and everything under it."""
-    trimmed = root.rstrip("/") or "/"
-    escaped_name = _quote_regex_literal(name)
-    if trimmed == "/":
-        return rf"^/{escaped_name}(/.*)?$"
-    return rf"^{_quote_regex_literal(trimmed)}/{escaped_name}(/.*)?$"
-
-
 class _ParamTable:
-    """Accumulates ``-D`` definitions and hands back their ``(param ...)`` names."""
+    """Accumulates ``-D`` definitions and hands back their ``(param ...)`` terms."""
 
     def __init__(self) -> None:
-        self._items: list[tuple[str, str]] = []
+        self._names: dict[str, str] = {}
 
-    def add(self, name: str, value: str) -> str:
-        self._items.append((name, value))
-        return name
+    def add(self, value: str) -> str:
+        name = self._names.setdefault(value, f"PATH_{len(self._names)}")
+        return f'(param "{name}")'
 
     @property
     def definitions(self) -> tuple[str, ...]:
-        return tuple(f"-D{name}={value}" for name, value in self._items)
+        return tuple(f"-D{name}={value}" for value, name in self._names.items())
 
 
-def _access_section(
-    action: str,
-    prefix: str,
-    roots: Iterable[AccessRoot],
-    params: _ParamTable,
-    *,
-    writable: bool,
-) -> str:
-    """Build one ``(allow file-read*|file-write* ...)`` section for ``roots``.
+def _subtree(root: str, carve_outs: Iterable[str], params: _ParamTable) -> str:
+    """Filter matching ``root`` and everything below it except ``carve_outs``.
 
-    Each root becomes a ``subpath`` filter; its read-only children, denied
-    children and protected metadata names become ``require-not`` clauses on that
-    same filter, which is how a narrower rule reopens or closes part of a
-    broader one without rule ordering mattering.
+    This is how a narrower rule closes part of a broader one without rule
+    ordering mattering. The exact carve-out is excluded as well as everything
+    beneath it: ``subpath`` alone still permits first-time creation of the path
+    itself.
     """
-    components: list[str] = []
-    anchor_denies: list[str] = []
-    for index, access_root in enumerate(roots):
-        root = (
-            normalize_trusted_top_level_alias(access_root.root)
-            if writable
-            else resolve_symlinks(access_root.root)
-        )
-        root_param = params.add(f"{prefix}_{index}", root)
-        if writable:
-            # The sandboxed process must not be able to replace an authority
-            # boundary that the next policy will be built from.
-            anchor_denies.append(
-                f'(deny file-write-unlink (require-all (literal (param "{root_param}"))'
-                " (vnode-type DIRECTORY)))"
-            )
-        root_filter = f'(subpath (param "{root_param}"))'
-        carve_outs = tuple(access_root.denied_subpaths) + tuple(
-            access_root.read_only_subpaths if writable else ()
-        )
-        if not carve_outs and not access_root.protected_metadata_names:
-            components.append(root_filter)
-            continue
+    parts = [f"(subpath {params.add(root)})"]
+    for carve_out in carve_outs:
+        param = params.add(carve_out)
+        parts.append(f"(require-not (literal {param}))")
+        parts.append(f"(require-not (subpath {param}))")
+    return parts[0] if len(parts) == 1 else "(require-all " + " ".join(parts) + ")"
 
-        require_parts = [root_filter]
-        for carve_index, carve_out in enumerate(carve_outs):
-            logical = (
-                normalize_trusted_top_level_alias(carve_out)
-                if writable
-                else resolve_symlinks(carve_out)
-            )
-            carve_param = params.add(f"{prefix}_{index}_EXCLUDED_{carve_index}", logical)
-            # Exclude the exact path as well as everything beneath it: `subpath`
-            # alone still permits first-time creation of the path itself.
-            require_parts.append(f'(require-not (literal (param "{carve_param}")))')
-            require_parts.append(f'(require-not (subpath (param "{carve_param}")))')
-            resolved = resolve_symlinks(logical)
-            if writable and resolved != logical:
-                resolved_param = params.add(
-                    f"{prefix}_{index}_EXCLUDED_{carve_index}_RESOLVED", resolved
-                )
-                require_parts.append(f'(require-not (literal (param "{resolved_param}")))')
-                require_parts.append(f'(require-not (subpath (param "{resolved_param}")))')
-        for name in access_root.protected_metadata_names:
-            regex = _protected_metadata_regex(root, name)
-            require_parts.append(f'(require-not (regex #"{regex}"))')
-        components.append("(require-all " + " ".join(require_parts) + " )")
 
-    if not components:
-        return ""
-    sections = [f"(allow {action}\n" + " ".join(components) + "\n)"]
-    sections.extend(anchor_denies)
-    return "\n".join(sections)
+def _pins(paths: Iterable[str], params: _ParamTable) -> list[str]:
+    """Keep ``paths`` where they are: a later rule wins, so these beat the write grants."""
+    return [f"(deny file-write-unlink (literal {params.add(path)}))" for path in paths]
 
 
 def _network_section(network: NetworkPolicy) -> str:
@@ -171,7 +108,22 @@ def _network_section(network: NetworkPolicy) -> str:
     return "(allow network-outbound)\n(allow network-inbound)\n" + _profile("network")
 
 
-class SeatbeltBackend(BasePlatformBackend):
+def _socket_section(sockets: tuple[str, ...], params: _ParamTable) -> str:
+    """Connections to named local sockets, allowed whatever the network policy.
+
+    The socket itself stays out of reach for writing: it lives in the shared temp
+    directory, and a command that could swap it would be answering the next one.
+    """
+    rules: list[str] = []
+    for path in sockets:
+        param = params.add(path)
+        rules.append(f"(allow network-outbound (remote unix-socket (path-literal {param})))")
+        rules.append(f"(deny file-write* (literal {param}))")
+        rules += _pins(parents_between(path, filesystem_root()), params)
+    return "\n".join(rules)
+
+
+class SeatbeltBackend(SandboxBackend):
     """Confines a command with ``sandbox-exec`` and a generated profile."""
 
     name = "seatbelt"
@@ -193,39 +145,60 @@ class SeatbeltBackend(BasePlatformBackend):
         sections.append(self._read_section(resolved, params))
         sections.append(self._write_section(resolved, params))
         sections.append(_network_section(policy.network))
-        if resolved.has_full_disk_read_access:
-            sections.append(_profile("preferences"))
-        if resolved.include_platform_defaults:
-            sections.append(_profile("platform_defaults"))
-            sections.append(_profile("process_defaults"))
+        sections.append(_socket_section(context.local_sockets, params))
+        sections.append(_profile("preferences"))
 
         profile_text = "\n".join(section for section in sections if section)
         argv = (SEATBELT_EXECUTABLE, "-p", profile_text, *params.definitions, "--")
         return SandboxLaunch(backend=self.name, argv_prefix=argv)
 
     def _read_section(self, resolved: ResolvedFileSystem, params: _ParamTable) -> str:
-        if resolved.has_full_disk_read_access and not resolved.roots_for(AccessMode.DENY):
-            return "; allow read-only file operations\n(allow file-read*)"
+        denied = [resolve_symlinks(entry.root) for entry in resolved.roots_for(AccessMode.DENY)]
+        if not denied:
+            return "(allow file-read*)"
         # Every readable root with its own carve-outs, already resolved
         # narrowest-wins: a root granted inside a denied one (the workspace in
         # the install's data directory) reopens reads there, since Seatbelt's
         # file-write* alone would not let a command read its own script.
-        section = _access_section(
-            "file-read*", "READABLE_ROOT", resolved.roots_for(AccessMode.READ), params, writable=False
-        )
-        return f"; allow read-only file operations\n{section}" if section else ""
+        filters: list[str] = []
+        parents: dict[str, None] = {}
+        for access_root in resolved.roots_for(AccessMode.READ):
+            root = resolve_symlinks(access_root.root)
+            carve_outs = [resolve_symlinks(path) for path in access_root.denied_subpaths]
+            filters.append(_subtree(root, carve_outs, params))
+            for hidden in denied:
+                if root != hidden and is_within(root, hidden):
+                    parents.update(dict.fromkeys((hidden, *parents_between(root, hidden))))
+        rules = ["(allow file-read*\n" + "\n".join(filters) + "\n)"]
+        # node, git and realpath() stat every directory above the file they open.
+        # Their names are already in the command's own path; listing and reading
+        # them stays closed.
+        rules += [f"(allow file-read-metadata (literal {params.add(path)}))" for path in parents]
+        return "\n".join(rules)
 
     def _write_section(self, resolved: ResolvedFileSystem, params: _ParamTable) -> str:
-        if resolved.has_full_disk_write_access:
-            denied = resolved.roots_for(AccessMode.DENY)
-            root = AccessRoot(
-                root=filesystem_root(),
-                denied_subpaths=tuple(entry.root for entry in denied),
-                protected_metadata_names=resolved.protected_metadata_names,
-            )
-            return _access_section("file-write*", "WRITABLE_ROOT", [root], params, writable=True)
-        writable = resolved.roots_for(AccessMode.WRITE)
-        return _access_section("file-write*", "WRITABLE_ROOT", writable, params, writable=True)
+        filters: list[str] = []
+        pinned: dict[str, None] = {}
+        for access_root in resolved.roots_for(AccessMode.WRITE):
+            root = normalize_trusted_top_level_alias(access_root.root)
+            carve_outs: dict[str, None] = {}
+            for path in (
+                *access_root.denied_subpaths,
+                *access_root.read_only_subpaths,
+                *(os.path.join(root, name) for name in access_root.protected_metadata_names),
+            ):
+                logical = normalize_trusted_top_level_alias(path)
+                carve_outs.update(dict.fromkeys((logical, resolve_symlinks(logical))))
+            filters.append(_subtree(root, carve_outs, params))
+            # Rules match paths, so moving the root, or a directory between it and
+            # a carve-out, would carry the protected files out from under them.
+            pinned[root] = None
+            for carve_out in carve_outs:
+                pinned.update(dict.fromkeys(parents_between(carve_out, root)))
+        if not filters:
+            return ""
+        rules = ["(allow file-write*\n" + "\n".join(filters) + "\n)"]
+        return "\n".join(rules + _pins(pinned, params))
 
 
 __all__ = ["SEATBELT_EXECUTABLE", "SeatbeltBackend"]

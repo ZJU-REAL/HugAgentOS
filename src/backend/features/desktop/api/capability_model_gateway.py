@@ -1,4 +1,4 @@
-"""capability model gateway responsibilities."""
+"""Cloud side: stream a desktop model call to the upstream the account may use."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute

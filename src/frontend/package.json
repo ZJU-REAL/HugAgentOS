@@ -67,6 +67,7 @@
     "test:slide-panel-browser": "node scripts/test-slide-panel-browser.mjs",
     "test:canvas-viewers-browser": "node scripts/test-canvas-viewers-browser.mjs",
     "test:chat-width-browser": "node scripts/test-chat-width-browser.mjs",
+    "test:user-message-collapse-browser": "node scripts/test-user-message-collapse-browser.mjs",
     "test:html-preview-browser": "node scripts/test-html-preview-browser.mjs",
     "test:desktop-menu-update": "esbuild scripts/test-desktop-folder.ts scripts/test-client-download.ts --bundle --platform=node --format=esm --jsx=automatic --packages=external --define:import.meta.env={} --outdir=node_modules/.tmp/desktop-menu-update --out-extension:.js=.mjs && node node_modules/.tmp/desktop-menu-update/test-desktop-folder.mjs && node node_modules/.tmp/desktop-menu-update/test-client-download.mjs",
     "test:attachment-routing": "esbuild scripts/test-attachment-routing.ts --bundle --platform=node --format=esm --define:import.meta.env={} --outfile=node_modules/.tmp/test-attachment-routing.mjs && node node_modules/.tmp/test-attachment-routing.mjs",

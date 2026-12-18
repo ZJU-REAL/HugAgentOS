@@ -148,17 +148,15 @@ HUGAGENT_SERVER_BASE=https://你的后端 npm run dev
 `scripts/build-desktop.mjs <full|thin|update> [--hybrid-only] [--dir]` 依次执行：
 
 1. `scripts/prepare-bundle.mjs`：网页、CE 服务资源与离线运行时（`update` 复用已有 `generated/`）；
-   另写 `generated/bundle-flavor.json`（包型）与 `generated/brand.json`（`JX_*` 值）；
+   另写 `generated/bundle-flavor.json`（包型）。`update` 会校验 `generated/` 与当前版本、包型一致；
 2. `scripts/bundle-main.mjs`：esbuild 把主进程和 preload 打成 `dist/main/index.cjs`、`dist/preload/index.cjs`；
-3. 原生模块：有 `native/build.mjs` 时执行它，否则 `cargo build --release` 并复制成
-   `native/dist/hugagent_native.node`；`native/` 缺失时构建失败（仅本地测试可设
-   `HUGAGENT_SKIP_NATIVE=1` 跳过，CI 与发布构建不允许）；
+3. 原生模块：`native/build.mjs` 生成 `native/dist/hugagent_native.node`；
 4. electron-builder（`electron-builder.config.cjs`），输出到 `release/`（`update` 包为 `release-update/`）；
 5. 更新包签名：为 `*-setup.exe`、`*.app.tar.gz`、`*.AppImage`写 minisign `.sig`。
 
 包内资源位于 `resources/`：`web/`、`shared/`、`server-ce.zip`、
 `server-ce-manifest.json`、`runtime-core.tar.gz`、`runtime-manifest.json`，另加
-`bundle-flavor.json`、`brand.json` 与 `native/hugagent_native.node`。应用标识
+`bundle-flavor.json` 与 `native/hugagent_native.node`。应用标识
 `com.hugagent.desktop`、产品名（`JX_BRAND_NAME`，默认 `HugAgentOS`）、`hugagent://` 协议、
 Windows 安装位置 `%LOCALAPPDATA%\<产品名>` 与快捷方式均与 1.0.x 版相同，已安装用户升级后入口不变。
 
@@ -216,8 +214,8 @@ JX_DESKTOP_HYBRID_ONLY=1 JX_DEFAULT_SERVER_BASE=https://你的后端 npm run bui
 
 > 平台打包目标都在 `electron-builder.config.cjs`：Windows NSIS、macOS dmg + app、
 > Linux AppImage + deb、UOS arm64 deb。Linux 只有 **AppImage 支持自动更新**，deb 仅作首装分发。
-> 完整离线包的 Python 运行时与 CPU 架构绑定；构建脚本拒绝 `--universal` 或与本机不同的
-> `--arch`。Apple Silicon 与 Intel 必须在对应架构构建并分别发布。
+> 完整离线包的 Python 运行时与 CPU 架构绑定；构建脚本没有架构选项，
+> 只为本机系统与架构打包。Apple Silicon 与 Intel 必须在对应架构构建并分别发布。
 
 > Windows 安装器 `build/nsis/installer.nsi` 基于 MIT 许可的 NSIS 模板（版权声明见
 > `build/nsis/LICENSE-nsis-template.txt`）：向导页、简体中文 + 英文且不显示语言选择、按用户安装、
@@ -231,7 +229,7 @@ JX_DESKTOP_HYBRID_ONLY=1 JX_DEFAULT_SERVER_BASE=https://你的后端 npm run bui
 > 单个 `server-ce.zip` 后交给 electron-builder 打包。源代码仓存在
 > `scripts/build_ce.py` 时，脚本正常运行生成器并执行开源边界门禁；公开 CE 仓不含生成器，脚本会先
 > 校验根目录 `.hugagent-edition` 为 `ce`，再只复制当前已派生 checkout 中的 Git tracked 文件。
-> 同时生成与当前系统/架构匹配的 `runtime-core.tar.gz`。dev 模式从仓库内
+> 同时生成与当前系统/架构匹配的 `runtime-core.tar.gz`（内容为 zstd 压缩，沿用原文件名；`scripts/prune-runtime.mjs` 列出裁掉的内容与原因）。dev 模式从仓库内
 > `src/frontend/dist` 读取静态资源；终端用户安装或首次启动时不会运行这些构建步骤。
 
 ### 跨平台本机服务依赖
@@ -284,7 +282,7 @@ CI 和发布构建禁止该例外。更新包签名用的 `HUGAGENT_UPDATER_PRIV
 
 应用签名由 electron-builder 的 `mac.sign` 钩子（`scripts/electron-builder-hooks.cjs`）按
 `scripts/macos-signing.mjs` 的同一策略完成：hardened runtime，应用 entitlements 为
-`audio-input` + `allow-jit`（`build/macos/`），最低系统 12.0，`Info.plist` 保留原麦克风用途说明；
+`audio-input` + `allow-jit`（`build/macos/`），最低系统 12.0，麦克风用途说明在 `electron-builder.config.cjs` 的 `extendInfo`；
 Developer ID 发布构建随后用 `@electron/notarize` 公证（沿用 `APPLE_ID`/`APPLE_PASSWORD`/
 `APPLE_TEAM_ID` 或 `APPLE_API_KEY`/`APPLE_API_ISSUER`/`APPLE_API_KEY_PATH`）。
 钥匙串条目绑定签名身份，升级后不弹授权框的前提是 bundle id 与签名证书都与 1.0.x 版相同。
@@ -303,7 +301,7 @@ Developer ID 模式还验证公证票据及 Gatekeeper 状态。CI 全部检查�
 | `src/main/update/` | 自动更新：清单（`manifest.ts`）、minisign 验签（`minisign.ts`）、预下载（`staging.ts`）、发版通知（`monitor.ts`）、交互流程（`service.ts`）、各平台安装（`install/`） |
 | `src/main/strings/` | 外壳全部用户可见文案（与 `test/parity/strings.baseline.json` 逐字一致） |
 | `electron-builder.config.cjs` | 全部平台的打包配置；品牌与包型由环境变量注入 |
-| `build/` | 打包资源：`icons/`、`nsis/`（移植的向导 + 原 hooks）、`macos/`（entitlements、Info.plist） |
+| `build/` | 打包资源：`icons/`、`nsis/`（移植的向导 + 原 hooks）、`macos/`（entitlements、图标脚本） |
 | `scripts/build-desktop.mjs` | 构建入口：prepare-bundle → esbuild → native → electron-builder → 更新包签名 |
 | `scripts/minisign.mjs` | 用 `HUGAGENT_UPDATER_PRIVATE_KEY` 生成 minisign `.sig` |
 | `scripts/electron-builder-hooks.cjs` | macOS 签名与公证钩子 |
@@ -403,8 +401,8 @@ npm run build
 ```
 <DESKTOP_RELEASE_DIR>/
   ├─ latest.json                              # 更新清单（见下）
-  ├─ HugAgentOS_0.2.0_x64-setup.nsis.zip        # 构建产物（updater 安装包）
-  └─ HugAgentOS_0.2.0_x64-setup.nsis.zip.sig    # 对应签名
+  ├─ HugAgentOS_0.2.0_x64-setup.exe              # 构建产物（updater 安装包）
+  └─ HugAgentOS_0.2.0_x64-setup.exe.sig          # 对应签名
 ```
 
 `latest.json`（`platforms.*.url` 可写**裸文件名**，后端按请求来源自动改写成绝对下载地址、并把 `.sig`
@@ -417,8 +415,8 @@ npm run build
   "pub_date": "2026-07-16T00:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "HugAgentOS_0.2.0_x64-setup.nsis.zip.sig",
-      "url": "HugAgentOS_0.2.0_x64-setup.nsis.zip"
+      "signature": "HugAgentOS_0.2.0_x64-setup.exe.sig",
+      "url": "HugAgentOS_0.2.0_x64-setup.exe"
     },
     "linux-x86_64": {
       "signature": "HugAgentOS_0.2.0_amd64.AppImage.sig",
@@ -509,7 +507,7 @@ Linux 目标（`--target linux-*`）取目录里的 `.deb`，没有则取 `.AppI
 会话 token 保存到系统凭据库，以安装目录和云端地址共同隔离。Windows 使用
 Credential Manager，macOS 使用 Keychain，Linux 使用系统的 `secret-tool`
 连接 Secret Service。系统凭据库不可用或被锁定时，本次会话仅存在于内存，
-不会写入明文文件；下次启动需要重新登录。旧 `auth.json` 在读取后迁移并删除。
+不会写入明文文件；下次启动需要重新登录。
 退出会留下不含凭据的 `auth-cleared` 标记，防止凭据库不可用时恢复旧账号。
 
 双模式在配置目录中保存不含凭据的稳定 `device-id`，在设备能力令牌（有效期

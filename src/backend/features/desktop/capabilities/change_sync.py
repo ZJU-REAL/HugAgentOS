@@ -13,7 +13,6 @@ from core.db.models import ContentBlock
 from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
-from features.desktop.capabilities import skills
 from features.desktop.capabilities import store
 from core.capabilities.identity_rules import LOCAL_PROFILE, BUILTIN_PROFILE
 from features.desktop.capabilities.paths import assert_managed_path
@@ -36,30 +35,6 @@ def _read(key):
     with registry._session() as db:
         row = db.get(ContentBlock, key)
         return json.loads(decrypt_secret(row.payload["encrypted"])) if row else None
-
-
-# key -> (updated_at, revision). A baseline blob holds every file of the capability
-# (several MB each); listings only need its revision, so decrypt a row only when
-# its updated_at moved. Every write goes through ``_save``, which bumps updated_at.
-_base_revisions: dict = {}
-
-
-def _base_revision(key):
-    """The recorded baseline's revision, without decrypting an unchanged blob again."""
-    with registry._session() as db:
-        found = db.query(ContentBlock.id, ContentBlock.updated_at).filter(ContentBlock.id == key).first()
-    if found is None:
-        _base_revisions.pop(key, None)
-        return None
-    stamp = found.updated_at
-    cached = _base_revisions.get(key)
-    if stamp is not None and cached is not None and cached[0] == stamp:
-        return cached[1]
-    base = _read(key)
-    value = base["revision"] if base else None
-    if stamp is not None and value is not None:
-        _base_revisions[key] = (stamp, value)
-    return value
 
 
 def _save(key, payload):
@@ -109,7 +84,12 @@ def cloud_request(state, method, kind, key, body=None):
         raise HTTPException(502, detail="云端返回内容无法验证，本地文件已保留") from exc
 
 
-def source(user_id, iid):
+def locate(user_id, iid, rows=None):
+    """Authorize one installation: ``(kind, cloud key, connector files, package directory)``.
+
+    A connector is a few lines and comes back read; a package comes back as its
+    directory, so a listing can tell whether it changed without reading every byte.
+    """
     try:
         kind, profile, key = iid.split(":", 2)
     except ValueError as exc:
@@ -121,7 +101,7 @@ def source(user_id, iid):
         raise HTTPException(403, detail="该能力不属于当前账号")
     if profile == current and not skill_account.account_authorized_for(user_id):
         raise HTTPException(403, detail="账号不匹配")
-    inst = registry.get(iid)
+    inst = registry.get(iid) if rows is None else rows.get(iid)
     if kind == "mcp":
         if profile == LOCAL_PROFILE:
             from core.db.models import AdminMcpServer
@@ -173,6 +153,10 @@ def source(user_id, iid):
         if comp is None:
             raise HTTPException(409, detail="本机文件缺失，无法比较")
         path = comp.path
+    return kind, inst.payload.get("cloud_install_id") or key, None, path
+
+
+def read_package(path):
     entries = [(name, file) for name, file in archive.iter_files(path) if name != ".inventory.json"]
     sizes = [file.stat().st_size for _, file in entries]
     if (
@@ -182,7 +166,12 @@ def source(user_id, iid):
     ):
         raise HTTPException(413, detail="能力文件超过单次提交大小限制")
     files = {name: encode_upload(name, file.read_bytes()) for name, file in entries}
-    return kind, inst.payload.get("cloud_install_id") or key, validate_files(files), path
+    return validate_files(files)
+
+
+def source(user_id, iid):
+    kind, key, files, path = locate(user_id, iid)
+    return kind, key, read_package(path) if files is None else files, path
 
 
 def preview(user_id, iid, state):
@@ -290,9 +279,6 @@ def _apply_local(user_id, iid, files, path, expected_revision):
         except OSError:
             os.replace(backup, path)
             raise
-        from features.desktop.capabilities.discovery import scan
-
-        scan(user_id)
     else:
         comp = store.write_from_files(
             kind, profile, key, revision_for_hash(digest) + "-" + uuid.uuid4().hex[:8], decoded
@@ -402,52 +388,6 @@ def commit(user_id, token, choices, state, *, acknowledge_sensitive=False, fork_
         record["result"] = result
         _save(record_key, record)
     return result
-
-
-def annotate(user_id, listing):
-    """Local-only change hints. Network comparison happens only on explicit preview."""
-    profile = skill_account.current_account_profile()
-    for item in listing["items"]:
-        iid = item["install_id"]
-        item["change_state"] = "unavailable"
-        try:
-            kind, _, files, _ = source(user_id, iid)
-            base_revision = _base_revision(_key("cap-change-base:", user_id, profile, iid))
-            if base_revision is not None:
-                item["change_state"] = (
-                    "synced" if revision(files) == base_revision else "modified"
-                )
-            elif item["source"] == "local":
-                item["change_state"] = "new"
-            else:
-                inst = registry.get(iid)
-                if kind == "skill" and inst:
-                    from core.capabilities.manifest_protocol import skill_content_hash
-
-                    digest = skill_content_hash(
-                        files.get("SKILL.md", ""),
-                        {k: v for k, v in files.items() if k != "SKILL.md"},
-                    )
-                    item["change_state"] = "modified" if digest != inst.content_hash else "compare"
-                elif kind == "plugin" and inst:
-                    from core.capabilities.manifest_protocol import entity_content_hash
-
-                    item["change_state"] = (
-                        "modified" if entity_content_hash(files) != inst.content_hash else "compare"
-                    )
-                else:
-                    item["change_state"] = "compare"
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            HTTPException,
-            CapabilityError,
-            McpJsonError,
-            SQLAlchemyError,
-        ):
-            pass
-    return listing
 
 
 def record_downloaded(inst):

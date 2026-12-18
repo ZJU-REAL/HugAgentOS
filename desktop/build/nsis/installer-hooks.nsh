@@ -41,7 +41,7 @@
   ; 清理助手嵌入卸载器，先验证根路径；不访问 junction 重定向的运行目录。
   InitPluginsDir
   File /oname=$PLUGINSDIR\hugagent-uninstall-cleanup.ps1 "${HUGAGENT_UNINSTALL_CLEANUP_SOURCE}"
-  nsExec::ExecToStack `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\com.hugagent.desktop" -ValidateOnly`
+  nsExec::ExecToStack `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\hugagent-uninstall-cleanup.ps1" -AppRoot "$LOCALAPPDATA\com.hugagent.desktop" -ValidateOnly`
   Pop $R4
   Pop $R3
   StrCmp $R4 "0" hugagent_uninstall_root_valid
@@ -78,7 +78,7 @@
   ; 结束所有从 local-server 运行目录里启动的进程：服务本体、脚本执行、内置 MCP，
   ; 以及上次异常退出留下的孤儿。只看可执行文件所在位置，不会碰其它产品或系统 Python。
   ; 进程退出后再原子移走运行目录。
-  nsExec::ExecToLog `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$root=[IO.Path]::GetFullPath('$LOCALAPPDATA\com.hugagent.desktop\local-server').TrimEnd('\') + '\'; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$root,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { & taskkill.exe /PID $$_.ProcessId /T /F | Out-Null }"`
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$root=[IO.Path]::GetFullPath('$LOCALAPPDATA\com.hugagent.desktop\local-server').TrimEnd('\') + '\'; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$root,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { & taskkill.exe /PID $$_.ProcessId /T /F | Out-Null }"`
   Sleep 500
 
   StrCpy $R6 "$LOCALAPPDATA\com.hugagent.desktop\local-server"

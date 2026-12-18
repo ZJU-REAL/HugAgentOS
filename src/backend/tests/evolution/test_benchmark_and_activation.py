@@ -110,3 +110,5 @@ def test_constraints_reorder_only_what_they_constrain():
     # Unconstrained pairs keep their relative order — applying one rule must not
     # silently reshuffle everything else.
     assert ordered.index("chart") < ordered.index("export")
+
+

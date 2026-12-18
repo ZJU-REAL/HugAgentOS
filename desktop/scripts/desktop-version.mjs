@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -11,29 +11,24 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
+const CARGO_TOML_VERSION = /(^\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m;
 const CARGO_LOCK_PACKAGE = /(\[\[package\]\]\r?\nname = "hugagent-native"\r?\nversion = ")([^"]+)("\r?\n)/;
 
 /**
  * Version sources of the Electron desktop: package.json, package-lock.json and the native
- * module's Cargo manifest (plus Cargo.lock when it is committed).
+ * module's Cargo manifest and lock file.
  */
 function readDesktopVersions(desktopDir) {
   const packageJson = readJson(join(desktopDir, "package.json"));
   const packageLock = readJson(join(desktopDir, "package-lock.json"));
-  const versions = {
+  const native = (file) => readFileSync(join(desktopDir, "native", file), "utf8");
+  return {
     package: packageJson.version,
     packageLock: packageLock.version,
     packageLockRoot: packageLock.packages?.[""]?.version,
+    nativeCargo: native("Cargo.toml").match(CARGO_TOML_VERSION)?.[2],
+    nativeCargoLock: native("Cargo.lock").match(CARGO_LOCK_PACKAGE)?.[2],
   };
-  const cargoToml = join(desktopDir, "native", "Cargo.toml");
-  if (existsSync(cargoToml)) {
-    versions.nativeCargo = readFileSync(cargoToml, "utf8").match(/^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"/m)?.[1];
-  }
-  const cargoLock = join(desktopDir, "native", "Cargo.lock");
-  if (existsSync(cargoLock)) {
-    versions.nativeCargoLock = readFileSync(cargoLock, "utf8").match(CARGO_LOCK_PACKAGE)?.[2];
-  }
-  return versions;
 }
 
 export function readDesktopVersion(desktopDir) {
@@ -55,22 +50,12 @@ export function readDesktopVersion(desktopDir) {
   return version;
 }
 
-export function validateDesktopReleaseTag(desktopDir, releaseTag) {
-  const version = readDesktopVersion(desktopDir);
-  const expectedTag = `desktop-v${version}`;
-  if (releaseTag !== expectedTag) {
-    throw new Error(
-      `Desktop release tag mismatch: received=${releaseTag || "missing"}, expected=${expectedTag}`,
-    );
-  }
-  return { version, expectedTag };
-}
-
+/** The tag this version is released under; an explicit `releaseTag` must equal it. */
 export function resolveDesktopReleaseTag(desktopDir, releaseTag) {
   const version = readDesktopVersion(desktopDir);
   const expectedTag = `desktop-v${version}`;
-  if (releaseTag) {
-    return validateDesktopReleaseTag(desktopDir, releaseTag);
+  if (releaseTag && releaseTag !== expectedTag) {
+    throw new Error(`Desktop release tag mismatch: received=${releaseTag}, expected=${expectedTag}`);
   }
   return { version, expectedTag };
 }
@@ -88,22 +73,12 @@ export function setDesktopVersion(desktopDir, version) {
   const packageLockPath = join(desktopDir, "package-lock.json");
   const packageLock = readJson(packageLockPath);
   packageLock.version = version;
-  if (packageLock.packages?.[""]) {
-    packageLock.packages[""].version = version;
-  }
+  packageLock.packages[""].version = version;
   writeJson(packageLockPath, packageLock);
 
-  const cargoPath = join(desktopDir, "native", "Cargo.toml");
-  if (existsSync(cargoPath)) {
-    const cargoToml = readFileSync(cargoPath, "utf8").replace(
-      /(^\[package\][\s\S]*?^version\s*=\s*")[^"]+(".*$)/m,
-      `$1${version}$2`,
-    );
-    writeFileSync(cargoPath, cargoToml, "utf8");
-  }
-  const cargoLockPath = join(desktopDir, "native", "Cargo.lock");
-  if (existsSync(cargoLockPath)) {
-    writeFileSync(cargoLockPath, readFileSync(cargoLockPath, "utf8").replace(CARGO_LOCK_PACKAGE, `$1${version}$3`), "utf8");
+  for (const [file, pattern] of [["Cargo.toml", CARGO_TOML_VERSION], ["Cargo.lock", CARGO_LOCK_PACKAGE]]) {
+    const path = join(desktopDir, "native", file);
+    writeFileSync(path, readFileSync(path, "utf8").replace(pattern, `$1${version}$3`), "utf8");
   }
 
   return readDesktopVersion(desktopDir);

@@ -459,7 +459,7 @@ async def system_prompt(
 
             # 计划栏的催更中间件挂在同一个正向开关上：工具没注册就绝不该有人催更新。
             _plan_tool_enabled = True
-            register_plan_update_tool(toolkit)
+            register_plan_update_tool(toolkit, chat_id=str(request.chat_id or ""))
             _pu_section = await run_db(build_plan_update_prompt_section)
             if _pu_section:
                 system_prompt = system_prompt + "\n\n" + _pu_section

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from core.capabilities.skills.skill_archive import build_skill_tar
 from tests.skills.test_skill_publication import cloud, upload
 
 IMAGE = os.getenv("SKILL_PUBLICATION_DOCKER_IMAGE")
@@ -108,10 +109,10 @@ def test_cube_delivery_replaces_complete_tree_and_is_readable_by_nonroot(tmp_pat
     sandbox = SimpleNamespace(files=Files(), commands=Commands(), sandbox_id=container)
     try:
         docker("exec", "-u", "0", container, "mkdir", "-p", "/workspace")
-        asyncio.run(provider._push_skill_dir(sandbox, "sample", source))
+        asyncio.run(provider._push_skill_archive(sandbox, "sample", build_skill_tar("sample", source)))
         (source / "old.txt").unlink()
         (source / "new.txt").write_text("new")
-        asyncio.run(provider._push_skill_dir(sandbox, "sample", source))
+        asyncio.run(provider._push_skill_archive(sandbox, "sample", build_skill_tar("sample", source)))
         result = docker(
             "exec",
             "-u",

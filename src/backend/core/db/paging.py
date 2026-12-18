@@ -38,3 +38,5 @@ def apply_page(query: Any, *, page: Any = 1, page_size: Any = DEFAULT_PAGE_SIZE)
     if size is None:
         return query
     return query.offset((normalize_page(page) - 1) * size).limit(size)
+
+

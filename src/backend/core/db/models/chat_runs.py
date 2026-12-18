@@ -48,6 +48,10 @@ class ChatRun(Base):
     last_event_offset = Column(Integer, default=0, nullable=False)
     error_message = Column(Text)
     usage = Column(JSONType)
+    # Prompt versions in effect when the run was accepted: {kind: version_id}. A run
+    # with a prompt override records the override's id instead. Read through
+    # core.runs.versions.get_run_versions.
+    prompt_versions = Column(JSONType)
     # Durable run-journal state. Redis remains an event projection only; these
     # columns decide ownership, recovery and terminal CAS after a restart.
     run_phase = Column(String(40), nullable=False, default="accepted")
@@ -145,6 +149,27 @@ def assign_task_number(_mapper, connection, target: ChatRun) -> None:
         if at.tzinfo is None:
             at = at.replace(tzinfo=timezone.utc)
         target.task_no = reserve_task_number(connection, at)
+
+
+@event.listens_for(ChatRun, "before_insert")
+def record_prompt_versions(_mapper, connection, target: ChatRun) -> None:
+    """Remember which prompt version of each kind was active when the run was admitted."""
+    if target.prompt_versions is not None:
+        return
+    from core.db.models.prompt_pool import PromptPoolActive
+
+    table = PromptPoolActive.__table__
+    query = table.select().with_only_columns(table.c.kind, table.c.version_id)
+    try:
+        if connection.dialect.name == "postgresql":
+            # A missing table must not abort the transaction that admits the run.
+            with connection.begin_nested():
+                rows = connection.execute(query).all()
+        else:
+            rows = connection.execute(query).all()
+    except Exception:  # noqa: BLE001 - version bookkeeping never blocks a run
+        return
+    target.prompt_versions = {row.kind: row.version_id for row in rows}
 
 
 class ChatRunOperation(Base):

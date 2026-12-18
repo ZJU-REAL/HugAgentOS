@@ -2,8 +2,7 @@
 import { app, nativeImage, type NativeImage } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { CredentialStore, ManagedChild, SpawnOptions } from '../contracts/index.ts';
-import { spawnPosixGroup } from '../process/index.ts';
+import type { CredentialStore, NativeModule } from '../contracts/index.ts';
 
 export function firstExisting(dirs: string[], names: string[]): string | null {
   for (const dir of dirs) for (const name of names) {
@@ -34,15 +33,11 @@ export function downloadsDir(): string {
   return dir;
 }
 
-export function posixSpawn(cmd: string, args: string[], opts: SpawnOptions): ManagedChild {
-  return spawnPosixGroup(cmd, args, opts);
-}
-
-/** Credential store that is only usable after attach() supplied the native module. */
-export function lazyCredentialStore(get: () => CredentialStore): CredentialStore {
+/** The native module's credential functions; `native` loads it on first use, after attach(). */
+export function nativeCredentialStore(native: () => NativeModule): CredentialStore {
   return {
-    read: (key) => get().read(key),
-    write: (key, token) => get().write(key, token),
-    delete: (key) => get().delete(key),
+    read: (key) => native().credentialRead(key),
+    write: (key, token) => native().credentialWrite(key, token),
+    delete: (key) => native().credentialDelete(key),
   };
 }

@@ -29,7 +29,7 @@ export function renderShellPage(page, ctx) {
     provisionMode: ctx.dual ? 'dual' : MODE[ctx.mode ?? 'local'],
     initModePrefill: MODE[ctx.mode ?? 'local'],
     cloudServerBase: ctx.cloudBase ?? '',
-    localSupported: () => ctx.localSupported !== false,
+    localSupported: ctx.localSupported !== false,
   };
   switch (page) {
     case 'login': return loginPage(pages);

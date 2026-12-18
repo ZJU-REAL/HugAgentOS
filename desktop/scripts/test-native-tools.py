@@ -115,6 +115,7 @@ class NativeToolsTests(unittest.TestCase):
                         str(runtime),
                         "--output",
                         str(archive),
+                        "--uncompressed",
                     ],
                     capture_output=True,
                     text=True,
@@ -176,9 +177,10 @@ class NativeToolsTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location(
             "office_helpers", SCRIPT.parents[2] / "src/backend/core/files/content/office.py")
         office = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(office)
+        with patch.object(sys, "path", [str(SCRIPT.parents[2] / "src/backend"), *sys.path]):
+            spec.loader.exec_module(office)
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / "relocated runtime"
+            root = Path(folder).resolve() / "relocated runtime"
             (root / "python/bin").mkdir(parents=True)
             pandoc = root / "python/bin/pandoc"
             pandoc.write_bytes(BINARY)

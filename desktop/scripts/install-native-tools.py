@@ -68,6 +68,23 @@ def download(asset, destination):
     raise RuntimeError(f"Native tool download failed after trying {len(urls)} pinned source(s)") from last_error
 
 
+def fetch(asset, destination, cache):
+    """Copy a verified download from the build machine's cache, downloading it first if needed."""
+    cached = cache / asset["sha256"]
+    if not cached.is_file() or file_digest(cached) != asset["sha256"]:
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".download-", dir=cache) as folder:
+            partial = Path(folder) / "download"
+            download(asset, partial)
+            os.replace(partial, cached)
+    shutil.copyfile(cached, destination)
+
+
+def file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def unpack(archive, destination, kind):
     """Extract files and confined links without letting paths escape staging."""
     destination.mkdir(parents=True, exist_ok=True)
@@ -220,7 +237,7 @@ def stage_git_bash(archive, destination):
     return destination / "usr/bin/bash.exe"
 
 
-def install(manifest_path: Path, target: str, runtime: Path, executable: str) -> dict:
+def install(manifest_path: Path, target: str, runtime: Path, executable: str, cache: Path | None = None) -> dict:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("schema") != 1:
         raise ValueError("Unsupported native tools manifest")
@@ -240,7 +257,10 @@ def install(manifest_path: Path, target: str, runtime: Path, executable: str) ->
         with tempfile.TemporaryDirectory(prefix=".native-", dir=runtime) as folder:
             scratch = Path(folder)
             archive = scratch / "download"
-            download(asset, archive)
+            if cache:
+                fetch(asset, archive, cache)
+            else:
+                download(asset, archive)
             if name == "git-bash":
                 staged = scratch / "git-bash"
                 stage_git_bash(archive, staged)
@@ -287,8 +307,9 @@ def main():
     parser.add_argument("--target", required=True)
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--executable", required=True)
+    parser.add_argument("--cache", type=Path, help="keep verified downloads here between builds")
     args = parser.parse_args()
-    tools = install(args.manifest, args.target, args.runtime, args.executable)
+    tools = install(args.manifest, args.target, args.runtime, args.executable, args.cache)
     (args.runtime / "native-tools.json").write_text(json.dumps(tools, indent=2) + "\n", encoding="utf-8")
     print("Verified and staged " + ", ".join(f"{name} {tool['version']}" for name, tool in tools.items()))
 

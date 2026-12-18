@@ -5,6 +5,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from .protocol import Command, VIEWPORT_LIMITS
+from .session import discard_download
 
 CONTROL_ACTIONS = {"take_control", "release_control", "heartbeat", "disconnect"}
 
@@ -93,8 +94,7 @@ async def dispatch(s, c):
         downloads = list(s.downloads.values())
         s.downloads.clear()
         for download in downloads:
-            await download.cancel()
-            await download.delete()
+            await discard_download(download)
         return await s.state()
     if action == "state":
         return await s.state()

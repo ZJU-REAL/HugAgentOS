@@ -1,17 +1,14 @@
-// drag.js → -webkit-app-region. Electron has no startDragging(), so the drag surfaces and
-// excluded controls listed in desktop/shared/chrome/drag.js become CSS. The
-// /__desktop/win?action=drag sentinel drag.js still sends stays a no-op in main.
-// Pure: no electron import.
+// Window drag regions: the title row of the shell chrome and of the SPA, minus its controls, as
+// -webkit-app-region CSS. The OS handles the drag and the double click to zoom. Pure: no electron
+// import.
 
-/** Kept in sync with drag.js (SIDER_TOP / SURFACE / CONTROL); test/electron checks it. */
-export const SIDER_TOP = ['.jx-sider>.ant-layout-sider-children', '.jx-classicModuleShell>.ant-layout-sider-children'];
-export const SURFACES = ['#hugagent-titlebar', '#hugagent-mac-titlebar', '.jx-desktopTitlebar', '.jx-chatTopbar', '.jx-frameTop', '.jx-moduleSidebarHeader', ...SIDER_TOP];
-export const CONTROLS = ['button', 'a', 'input', 'textarea', 'select', 'label', '[role=button]', '[role=tab]', '[role=menuitem]', '[contenteditable]', '.tb-drop', '.ant-segmented', '.ant-select'];
+const SIDER_TOP = ['.jx-sider>.ant-layout-sider-children', '.jx-classicModuleShell>.ant-layout-sider-children'];
+const SURFACES = ['#hugagent-titlebar', '#hugagent-mac-titlebar', '.jx-desktopTitlebar', '.jx-chatTopbar', '.jx-frameTop', '.jx-moduleSidebarHeader', ...SIDER_TOP];
+const CONTROLS = ['button', 'a', 'input', 'textarea', 'select', 'label', '[role=button]', '[role=tab]', '[role=menuitem]', '[contenteditable]', '.tb-drop', '.ant-segmented', '.ant-select'];
 
 /**
- * drag.js only drags from the surface itself or its non-control descendants; inside the
- * sidebar only the strip the title bar leaves free (the sider-children element itself) drags.
- * Every control inside a surface is `no-drag`, otherwise app-region swallows its clicks.
+ * A surface drags as a whole, except that inside the sidebar only the strip the title bar
+ * leaves free (the sider-children element itself) does. Every control inside a surface is `no-drag`, otherwise app-region swallows its clicks.
  */
 export function dragRegionCss(): string {
   const surfaces = SURFACES.join(',');
@@ -24,7 +21,7 @@ export function dragRegionCss(): string {
     + '#hugagent-titlebar .tb-menuGroup.open .tb-drop,#hugagent-titlebar .tb-drop *{-webkit-app-region:no-drag}';
 }
 
-/** drag.js returns early in the compact quick-ask window: no drag regions there either. */
+/** The compact quick-ask window has a native title bar: no drag regions there. */
 export function wantsDragRegions(url: string): boolean {
   try {
     return new URL(url).searchParams.get('quickask') !== '1';

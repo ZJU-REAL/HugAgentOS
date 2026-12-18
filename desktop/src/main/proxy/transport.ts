@@ -2,7 +2,7 @@
 // Streams both directions, injects the session cookie (cloud) or bridge headers (local),
 // passes compressed bytes through untouched and fences every response by session epoch.
 // Bodies are relayed byte-for-byte (Accept-Encoding goes upstream, nothing is decoded or
-// rewritten; HTML only gains a CSP header), so an upstream Content-Length stays valid.
+// rewritten; documents only gain a CSP header), so an upstream Content-Length stays valid.
 import http from 'node:http';
 import https from 'node:https';
 import { proxyStrings } from '../strings/proxy.ts';
@@ -37,12 +37,14 @@ const DROP_REQUEST = new Set([
 /** Hop-by-hop response headers; Node frames the body itself (length or chunked). */
 const DROP_RESPONSE = new Set(['connection', 'transfer-encoding', 'keep-alive']);
 
+/** Documents that run scripts when navigated to: HTML, and XML types such as SVG and XHTML. */
+const ACTIVE_DOCUMENT = /^\s*(?:text\/html|image\/svg\+xml|application\/xhtml\+xml|(?:text|application)\/xml)\b/i;
 export const HTML_SANDBOX = 'sandbox allow-scripts allow-forms allow-popups';
 const SESSION_CHANGED = 'Desktop session changed';
 
 /** Whether the request is routed to the local execution plane (Dual mode only). */
 export function routesToLocal(ctx: ProxyContext, req: http.IncomingMessage, url: URL): boolean {
-  if (!ctx.deps.hybridLocal || isCloudSitePath(url.pathname)) return false;
+  if (!ctx.hybridLocal || isCloudSitePath(url.pathname)) return false;
   const target = req.headers[TARGET_HEADER];
   const marked = typeof target === 'string' && target.toLowerCase() === 'local';
   return marked || queryTargetsLocal(url.search.slice(1)) || url.pathname.startsWith('/api/v1/plugin-resource-assets/local/');
@@ -65,8 +67,8 @@ function responseHeaderList(upstream: http.IncomingMessage): string[] {
     if (!DROP_RESPONSE.has(raw[i]!.toLowerCase())) out.push(raw[i]!, raw[i + 1]!);
   }
   const type = upstream.headers['content-type'];
-  // Upstream HTML is untrusted even when routed through the loopback origin.
-  if (typeof type === 'string' && type.toLowerCase().includes('text/html')) out.push('content-security-policy', HTML_SANDBOX);
+  // Upstream documents are untrusted even when routed through the loopback origin.
+  if (typeof type === 'string' && ACTIVE_DOCUMENT.test(type)) out.push('content-security-policy', HTML_SANDBOX);
   return out;
 }
 
@@ -83,7 +85,6 @@ function openUpstream(
     // Array headers keep duplicates and casing, but Node then adds no Host of its own.
     headers: [['host', target.host], ...headers].flat(),
     agent: ctx.agentFor(target),
-    rejectUnauthorized: !ctx.insecureTls,
   } as http.RequestOptions);
   const response = new Promise<http.IncomingMessage>((resolve, reject) => {
     request.once('response', resolve);
@@ -104,7 +105,7 @@ export async function proxyHandler(ctx: ProxyContext, req: http.IncomingMessage,
   if (!ctx.sessionCurrent(expected)) return sendText(res, 409, SESSION_CHANGED);
   if (toLocal) {
     // The local backend only trusts a synced cloud identity; say why instead of a 401.
-    const sync = ctx.bridgeSync();
+    const sync = snapshot.bridge;
     if (!sync.identity_ready || (url.pathname.endsWith('/agents/responses') && !sync.capabilities_ready)) {
       const reason = sync.error ?? proxyStrings.localSyncPending;
       return sendJson(res, 503, { code: 503, message: `${proxyStrings.localNotReadyPrefix}${reason}`, data: null });
@@ -121,14 +122,25 @@ export async function proxyHandler(ctx: ProxyContext, req: http.IncomingMessage,
     headers.push(['cookie', `${ctx.cookieName}=${snapshot.token}`]);
   }
 
-  const base = toLocal ? ctx.deps.localBase : ctx.serverBase;
+  const base = toLocal ? ctx.localBase : ctx.serverBase;
   let target: URL;
   try {
     target = new URL(`${base}${url.pathname}${url.search}`);
   } catch (error) {
     return sendText(res, 502, `${proxyStrings.upstreamFailedPrefix}${(error as Error).message}`);
   }
-  const { request, response } = openUpstream(ctx, target, method, headers);
+  let { request, response } = openUpstream(ctx, target, method, headers);
+  // The server may close an idle keep-alive connection just as it is reused. Nothing was
+  // answered yet and a GET is repeatable, so send it once more.
+  if (!hasBody && (method === 'GET' || method === 'HEAD')) {
+    response = response.catch((error: NodeJS.ErrnoException) => {
+      if (!request.reusedSocket || error.code !== 'ECONNRESET' || res.destroyed) throw error;
+      const retry = openUpstream(ctx, target, method, headers);
+      request = retry.request;
+      request.end();
+      return retry.response;
+    });
+  }
   // The downstream response owns the upstream exchange (SSE and downloads outlive the upload).
   const abort = (): void => {
     if (!res.writableFinished) request.destroy();

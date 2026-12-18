@@ -39,9 +39,8 @@ def _pending_closure(profile):
 
 def prepare_component(state, inst, *, download, content_hash, after_publish=None):
     from features.desktop.bridge.identity import account_scope, require_current_account
-    from features.desktop.bridge.skills import _profile
 
-    if inst.profile_id != _profile(state):
+    if inst.profile_id != bridge_identity.require_account_profile(state):
         raise PackageMissing("installation belongs to another account", ref=inst.install_id)
     if not inst.content_hash:
         raise IntegrityFailed("cloud manifest published no content hash", ref=inst.install_id)
@@ -147,8 +146,7 @@ def ensure_cloud_ready(user_id, *, skill_keys=(), plugin_keys=(), install_ids=()
     时，这里就是"按需拉取"的落点。桥未激活、没有对应的云端安装记录、或组件已就绪时不做
     任何事。返回准备失败的 install_id 列表（下载/校验失败），由调用方决定如何报错。
     """
-    from features.desktop.capabilities import registry, skills
-    from features.desktop.bridge import client as bridge
+    from features.desktop.capabilities import registry
 
     if not skill_account.account_authorized_for(user_id):
         return []

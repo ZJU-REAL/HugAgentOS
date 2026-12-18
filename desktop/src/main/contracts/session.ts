@@ -2,10 +2,9 @@
 
 export interface SessionEpoch {
   current(): number;
-  bump(): number;
   /** True while the current epoch's account is active (not mid-switch). */
   isActive(): boolean;
-  /** Wakes on every bump/activate. */
+  /** Wakes on every advance/activate. */
   subscribe(listener: () => void): () => void;
 }
 
@@ -38,7 +37,7 @@ export interface SessionState {
   onChange(listener: () => void): () => void;
 }
 
-/** OS credential store. Entry keys are unchanged from earlier releases so logins survive upgrades. */
+/** OS credential store. Entry keys must not change, or every user is logged out. */
 export interface CredentialStore {
   read(key: string): string | null;
   write(key: string, token: string): void;
@@ -46,7 +45,7 @@ export interface CredentialStore {
 }
 
 export interface TokenStore {
-  /** Honours the auth-cleared tombstone and migrates legacy auth.json. */
+  /** null after a logout (auth-cleared tombstone) or when nothing is stored. */
   load(serverBase: string): string | null;
   save(serverBase: string, token: string): void;
   clear(serverBase: string): void;
@@ -62,12 +61,4 @@ export interface DeviceLoginView {
 export interface DeviceLogin {
   /** Current login card state for /__desktop/login/status. */
   view(): DeviceLoginView;
-}
-
-export interface HybridBridge {
-  /** Start the cloud→local bridge; re-pushes when local server ready_generation changes. */
-  onCloudLogin(epoch: number): void;
-  onLogout(): void;
-  readonly bridgeSecret: string;
-  readonly deviceId: string;
 }

@@ -35,6 +35,7 @@ class ApplicationSmokeTests(unittest.TestCase):
             "assert 'DATABASE_URL' not in os.environ\n"
             "assert os.environ['HOME'] == os.environ['USERPROFILE']\n"
             "assert os.environ['HUGAGENT_HOME'].startswith(os.environ['HOME'])\n"
+            "import atexit; atexit.register(print, 'output while exiting')\n"
             "app = object()\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["modules"], ["cli", "api.app"])

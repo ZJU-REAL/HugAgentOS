@@ -45,7 +45,7 @@ async def run_spawn(cmd, stdin_data, timeout, cwd, sandbox_launch=None):
 
     async def spawn():
         directory = Path(tempfile.mkdtemp(prefix=".__test_process_", dir=cwd))
-        handle = LocalHandle(server, directory)
+        handle = LocalHandle(directory)
         handle.stdin.close()
         path = directory / "stdin.json"
         path.write_text(stdin_data)

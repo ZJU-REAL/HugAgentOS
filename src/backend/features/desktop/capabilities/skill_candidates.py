@@ -1,4 +1,4 @@
-"""skill candidates responsibilities."""
+"""Collect every skill source as resolver candidates: shipped, device-local and account."""
 from __future__ import annotations
 from features.desktop.capabilities import registry_types
 import os

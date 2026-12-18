@@ -12,6 +12,7 @@ import core.agent_runtime.skills as skills
 import core.chat.tool_payloads as tool_payloads
 import core.config.display_names as display_names
 from core.agent_runtime.direct_state import DirectTurn
+from core.llm.tools.plan_update import PLAN_TOOLS
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ async def stream_direct(turn: DirectTurn):
 
             elif event_type == "tool_call_start":
                 tool_name = payload.get("name", "unknown")
-                if tool_name != "update_plan":
+                if tool_name not in PLAN_TOOLS:
                     yield {
                         "type": "tool_call_start",
                         "tool_name": tool_name,
@@ -75,7 +76,7 @@ async def stream_direct(turn: DirectTurn):
 
             elif event_type == "tool_call_delta":
                 tool_name = payload.get("name", "unknown")
-                if tool_name != "update_plan" and payload.get("delta"):
+                if tool_name not in PLAN_TOOLS and payload.get("delta"):
                     yield {
                         "type": "tool_call_delta",
                         "tool_name": tool_name,

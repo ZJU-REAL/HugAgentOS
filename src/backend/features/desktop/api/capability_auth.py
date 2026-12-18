@@ -1,4 +1,4 @@
-"""capability auth responsibilities."""
+"""Exchange a live cloud login session for a short-lived desktop capability token."""
 from __future__ import annotations
 from fastapi import APIRouter
 from features.desktop.gateway.observability import ObservedGatewayRoute

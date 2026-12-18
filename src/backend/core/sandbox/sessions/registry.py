@@ -80,10 +80,6 @@ async def _read(session_id: str) -> Optional[Tuple[str, float]]:
 _lease_state: ContextVar[Optional[dict]] = ContextVar("sandbox_claim_lease", default=None)
 
 
-def claim_active() -> bool:
-    return _lease_state.get() is not None and claim_valid()
-
-
 def claim_valid() -> bool:
     state = _lease_state.get()
     while state is not None:

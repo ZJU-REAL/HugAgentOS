@@ -6,13 +6,8 @@ export function emptyBridgeSync(): BridgeSync {
   return { identity_ready: false, capabilities_ready: false, models_ready: false, error: null, retrying: false };
 }
 
-export interface DesktopSnapshot extends SessionSnapshot {
-  bridge: BridgeSync;
-}
-
 export interface DesktopSessionState extends SessionState {
   readonly epoch: Epoch;
-  snapshot(): DesktopSnapshot;
   setBridgeUser(expected: number, user: string): boolean;
   updateBridge(expected: number, change: (sync: BridgeSync) => void): boolean;
   /** Wake onChange listeners without a state change (local-server notifyChanged callers). */
@@ -22,7 +17,7 @@ export interface DesktopSessionState extends SessionState {
 export function createSessionState(token: string | null): DesktopSessionState {
   const epoch = new Epoch();
   const listeners = new Set<() => void>();
-  let state: DesktopSnapshot = { token, bridgeUser: null, bridge: emptyBridgeSync() };
+  let state: SessionSnapshot = { token, bridgeUser: null, bridge: emptyBridgeSync() };
   let restoring = false;
   const notify = () => {
     for (const listener of [...listeners]) {

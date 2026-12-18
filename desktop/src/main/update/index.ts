@@ -4,5 +4,5 @@ import { createService } from './service.ts';
 
 export const createUpdateService: CreateUpdateService = (deps) => createService(deps);
 
-/** Update status for /__desktop/update/status and the setup status `update` field. */
+/** Update status, the `update` field of the desktop status frames. */
 export { status as updateStatus, subscribe as subscribeUpdateStatus } from './state.ts';

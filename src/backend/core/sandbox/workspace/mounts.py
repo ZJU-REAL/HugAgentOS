@@ -84,21 +84,6 @@ def ensure_local_project_link(
     return link
 
 
-def remove_local_project_link(slug: str, *, workspace_root: Optional[str] = None) -> None:
-    """Remove the ``local/<slug>`` link if present. Never touches the real folder."""
-    if not slug:
-        return
-    link = local_link_path(slug, workspace_root=workspace_root)
-    try:
-        if os.path.islink(link):
-            os.unlink(link)
-        elif _is_junction(link):
-            # A junction reports as a dir; rmdir removes the junction, not contents.
-            os.rmdir(link)
-    except OSError:
-        pass
-
-
 def _windows_junction(link: str, real: str) -> None:  # pragma: no cover - Windows only
     import subprocess
 
@@ -148,6 +133,5 @@ def list_local_files(real_path: str, *, limit: int = 2000) -> list[dict]:
 __all__ = [
     "local_link_path",
     "ensure_local_project_link",
-    "remove_local_project_link",
     "list_local_files",
 ]

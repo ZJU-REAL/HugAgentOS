@@ -31,3 +31,4 @@ export function attentionTasks(tasks: PersonalTask[], now: number) {
   const waiting = tasks.filter(task => !task.pending_approval && needsUser(task) && (task.status !== 'failed' || now - Date.parse(task.updated_at || '') < DAY));
   return [...waiting.filter(task => task.question), ...waiting.filter(task => !task.question)];
 }
+

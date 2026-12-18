@@ -1,32 +1,27 @@
 // macOS: traffic-light overlay, native app menu, close = hide, Save panel downloads, Keychain.
-import { BrowserWindow, dialog, nativeImage, type DownloadItem } from 'electron';
+import { nativeImage, type DownloadItem } from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { CloseDecision, Size } from '../contracts/index.ts';
 import { installDarwin } from '../update/install/index.ts';
-import { installAppMenu, type AppMenuContext } from '../menu/install-app-menu.ts';
-import { downloadsDir, firstExisting, lazyCredentialStore, posixSpawn } from './common.ts';
+import { installAppMenu } from '../menu/install-app-menu.ts';
+import { downloadsDir, firstExisting, nativeCredentialStore } from './common.ts';
 import { loadNative } from './native-loader.ts';
-import { findStaleServerPs, killStalePosix } from '../process/index.ts';
+import { findStaleServerPs, killStalePosix, spawnPosixGroup } from '../process/index.ts';
 import { electronTrafficLights, windowSpecs } from '../windows/specs.ts';
-import type { PlatformAttach, ShellPlatform } from './types.ts';
+import type { PlatformAttach, ShellPlatform, Size } from './types.ts';
 
-export const MAC_TRAFFIC_LIGHTS = electronTrafficLights(windowSpecs.main.trafficLightPosition.macos);
+const MAC_TRAFFIC_LIGHTS = electronTrafficLights(windowSpecs.main.trafficLightPosition.macos);
 
 /** Last directory chosen in the Save panel during this run. */
 let lastDir: string | null = null;
 
-export function darwinDownload(item: DownloadItem, win: BrowserWindow | null): void {
-  const fileName = item.getFilename() || 'download';
+/** Electron's own Save panel: a synchronous one would stop the proxy and every open stream. */
+function darwinDownload(item: DownloadItem): void {
   const start = lastDir && existsSync(lastDir) && statSync(lastDir).isDirectory() ? lastDir : downloadsDir();
-  const options = { defaultPath: path.join(start, fileName) };
-  const chosen = win && !win.isDestroyed() ? dialog.showSaveDialogSync(win, options) : dialog.showSaveDialogSync(options);
-  if (!chosen) {
-    item.cancel();
-    return;
-  }
-  item.setSavePath(chosen);
-  lastDir = path.dirname(chosen);
+  item.setSaveDialogOptions({ defaultPath: path.join(start, item.getFilename() || 'download') });
+  item.once('done', (_event, state) => {
+    if (state === 'completed') lastDir = path.dirname(item.getSavePath());
+  });
 }
 
 export function createDarwinAdapter(arch: string): ShellPlatform {
@@ -36,17 +31,13 @@ export function createDarwinAdapter(arch: string): ShellPlatform {
     return loadNative(deps.resourceDir, deps.appRoot);
   };
   return {
-    os: 'darwin',
-    arch,
     target: arch === 'arm64' ? 'darwin-aarch64' : 'darwin-x86_64',
     name: 'macos',
     chromeVariant: 'mac',
     bundleKind: 'app',
-    quickAskAccelerator: 'Control+Shift+Space',
     trayMenuMode: 'popup',
     registersProtocolAtRuntime: false,
     restoresOnActivate: true,
-    configureBeforeReady() {},
     mainWindowOptions(size: Size) {
       return {
         width: size.width,
@@ -58,18 +49,11 @@ export function createDarwinAdapter(arch: string): ShellPlatform {
     },
     // NSWindow -center, same as tao when no position is given.
     mainWindowPosition: () => null,
-    installAppMenu(ctx: unknown) {
-      installAppMenu(ctx as AppMenuContext);
-    },
-    onCloseRequested(): CloseDecision {
-      return 'hide';
-    },
+    installAppMenu,
+    onCloseRequested: () => 'hide',
     handleDownload: darwinDownload,
-    credentialStore: lazyCredentialStore(() => {
-      const n = native();
-      return { read: (k) => n.credentialRead(k), write: (k, v) => n.credentialWrite(k, v), delete: (k) => n.credentialDelete(k) };
-    }),
-    spawnManaged: posixSpawn,
+    credentialStore: nativeCredentialStore(native),
+    spawnManaged: spawnPosixGroup,
     findStaleServer: findStaleServerPs,
     killStaleServer: killStalePosix,
     installUpdate: installDarwin,

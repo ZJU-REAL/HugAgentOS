@@ -1,27 +1,4 @@
-"""Platform-neutral sandbox policy model.
-
-This is the single description of "what may this command touch", shared by every
-platform backend. It is a port of the Codex sandbox permission model
-(``codex-rs/protocol/src/permissions.rs``, Apache-2.0) so the three backends can
-be written the way Codex writes them: a *closed* policy that lists what is
-allowed, rather than an open one that subtracts a few denials.
-
-Two dimensions, both first-class:
-
-* **Filesystem** — an ordered set of entries, each mapping a path to
-  :class:`AccessMode` (``read`` / ``write`` / ``deny``). Entries are resolved by
-  *path specificity*: a broader entry is applied first and a narrower one
-  overrides it, so ``/repo = write``, ``/repo/a = deny``, ``/repo/a/b = write``
-  means exactly what it reads like. At equal specificity the more restrictive
-  mode wins (``deny`` > ``write`` > ``read``).
-* **Network** — ``restricted`` or ``enabled``. Backends that cannot enforce a
-  restriction raise instead of ignoring it.
-
-Paths may be literal absolute paths or one of the :class:`SpecialPath` tokens,
-which are resolved against a :class:`PolicyContext` at build time. Keeping them
-symbolic is what lets one policy travel from the permission layer to a launcher
-process on the other side of a process boundary without either side hardcoding
-the caller's directory layout."""
+"""Path normalization shared by the policy model and the platform backends."""
 
 from __future__ import annotations
 
@@ -86,3 +63,13 @@ def is_within(path: str, root: str) -> bool:
 def filesystem_root() -> str:
     """The single root every backend anchors ``:root`` on."""
     return os.path.abspath(os.sep)
+
+
+def parents_between(path: str, top: str) -> tuple[str, ...]:
+    """Directories strictly below ``top`` that contain ``path``, broadest first."""
+    found: list[str] = []
+    parent = os.path.dirname(path)
+    while parent != top and is_within(parent, top):
+        found.append(parent)
+        parent = os.path.dirname(parent)
+    return tuple(reversed(found))

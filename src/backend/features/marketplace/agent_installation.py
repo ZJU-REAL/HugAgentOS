@@ -293,3 +293,4 @@ def _expand_portable_bindings(db, mcp_ids: List[str], available: set,
                   if mcp_owner(r.extra_config) == aliases[mid] and r.server_id in available]
         out.extend(family or [mid])  # none reachable: reported as dropped
     return out
+

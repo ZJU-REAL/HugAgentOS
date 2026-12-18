@@ -8,7 +8,6 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import {
-  base64Encode,
   bridgeUserJson,
   fetchCloudUser,
   fetchModelPayload,
@@ -34,15 +33,6 @@ test('readiness polling backs off and is capped', () => {
   assert.equal(readinessPollDelayMs(4), 8_000);
   assert.equal(readinessPollDelayMs(5), READINESS_POLL_MAX_MS);
   assert.equal(readinessPollDelayMs(0xffffffff), READINESS_POLL_MAX_MS);
-});
-
-test('base64 matches known vectors', () => {
-  assert.equal(base64Encode(''), '');
-  assert.equal(base64Encode('f'), 'Zg==');
-  assert.equal(base64Encode('fo'), 'Zm8=');
-  assert.equal(base64Encode('foo'), 'Zm9v');
-  assert.equal(base64Encode('foobar'), 'Zm9vYmFy');
-  assert.equal(base64Encode('{"user_center_id":"u1"}'), 'eyJ1c2VyX2NlbnRlcl9pZCI6InUxIn0=');
 });
 
 const scratch = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `hugagent-${name}-`));
@@ -254,7 +244,8 @@ test('renewal wait ignores unrelated status bumps', async () => {
   const wake = await waitRenewalOrRestart(deadline, changes, 1, () => 1);
   clearInterval(timer);
   assert.equal(wake, 'deadline');
-  assert.ok(performance.now() >= deadline - 1);
+  // A timer may fire a little early; a bump would have woken it 75 ms early.
+  assert.ok(performance.now() >= deadline - 10);
   changes.close();
 });
 

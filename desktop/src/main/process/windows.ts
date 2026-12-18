@@ -1,33 +1,24 @@
 // Windows managed children: hidden console, the whole tree in a KILL_ON_JOB_CLOSE Job Object.
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import type { ManagedChild, NativeModule, SpawnOptions } from '../contracts/index.ts';
 import { localServerStrings as S } from '../strings/index.ts';
-import { outputStdio, spawnFailed, watchExit } from './posix.ts';
+import { spawnFailed, watchExit } from './posix.ts';
 
 export function spawnWindowsJob(cmd: string, args: string[], opts: SpawnOptions, native: NativeModule): ManagedChild {
   const job = native.jobCreate();
   const release = (): void => {
     try {
-      native.jobClose?.(job);
+      native.jobClose(job);
     } catch {
       // Closing an already closed job is harmless.
     }
   };
-  const stdio = outputStdio(opts);
-  let child: ChildProcess;
-  try {
-    child = spawn(cmd, args, {
-      cwd: opts.cwd,
-      env: opts.env,
-      windowsHide: true, // CREATE_NO_WINDOW: no black console for python.exe / powershell.exe
-      stdio: ['ignore', stdio.stdout, stdio.stderr],
-    });
-  } catch (error) {
-    release();
-    throw error;
-  } finally {
-    stdio.close();
-  }
+  const child = spawn(cmd, args, {
+    cwd: opts.cwd,
+    env: opts.env,
+    windowsHide: true, // CREATE_NO_WINDOW: no black console for python.exe / powershell.exe
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   if (child.pid === undefined) {
     release();
     spawnFailed(child, cmd);

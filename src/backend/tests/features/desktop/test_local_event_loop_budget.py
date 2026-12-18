@@ -269,7 +269,7 @@ def test_unchanged_definition_manifest_skips_upserts_and_cache_write(monkeypatch
 
     kind = "agent"
     manifest = {"revision": "r1", "entries": [{"agent_id": "a1"}, {"agent_id": "a2"}]}
-    ticket = manifest_order.begin(kind, bundles._profile(state))
+    ticket = manifest_order.begin(kind, bridge_identity.require_account_profile(state))
     snapshot = manifest_order.stamp(manifest, ticket, not_modified=True)
     assert bundles._reconcile(kind, snapshot, state) == 1
     assert prepared == ["a2"], "only unfinished packages are retried"
@@ -291,7 +291,7 @@ def test_unchanged_skill_manifest_skips_upserts_and_cache_write(monkeypatch):
     ]
     monkeypatch.setattr(registry, "list_installations", lambda **kw: rows)
     manifest = {"revision": "r1", "skills": [{"skill_id": "s1"}, {"skill_id": "s2"}]}
-    ticket = manifest_order.begin("skill", skills._profile(state))
+    ticket = manifest_order.begin("skill", bridge_identity.require_account_profile(state))
     snapshot = manifest_order.stamp(manifest, ticket, not_modified=True)
     assert skills._reconcile_intent(snapshot, state) == ["i2"]
 

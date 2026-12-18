@@ -2,6 +2,7 @@
 import { BrowserWindow } from 'electron';
 import type { Shell } from '../app/types.ts';
 import { decideCloseConfirmNavigation } from '../navigation/policy.ts';
+import { hideWindow } from './hide.ts';
 import { CLOSE_CONFIRM } from './labels.ts';
 import { dialogWebPreferences } from './web-prefs.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
@@ -43,7 +44,10 @@ export function openCloseConfirm(shell: Shell, targetLabel: string, windows: Map
     setImmediate(() => {
       if (!win.isDestroyed()) { win.hide(); win.destroy(); }
       if (decision.exit) shell.exit();
-      else shell.windows.get(targetLabel)?.hide();
+      else {
+        const target = shell.windows.get(targetLabel);
+        if (target) hideWindow(target);
+      }
     });
   });
   void win.loadURL(shell.url('/__desktop/close-confirm')).catch((error) => shell.log('window', 'cannot load close confirm', error));

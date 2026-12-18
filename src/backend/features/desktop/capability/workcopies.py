@@ -86,7 +86,9 @@ def snapshot_in_session(db, user, kind, key):
                 ]
             }
         else:
-            allowed = set(capabilities._user_capability_configs(user, use_cache=False)[0])
+            from features.desktop.capability import configs
+
+            allowed = set(configs._user_capability_configs(user, use_cache=False)[0])
         if key not in allowed:
             raise HTTPException(404, detail="capability not available")
     current = _files(row, kind)

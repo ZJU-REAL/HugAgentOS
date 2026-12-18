@@ -25,19 +25,10 @@ class MemoryStore implements CredentialStore {
 
 const scratch = (name: string) => fs.mkdtempSync(path.join(os.tmpdir(), `hugagent-auth-${name}-`));
 
-test('legacy token migrates without plaintext fallback', () => {
-  for (const fail of [false, true]) {
-    const dir = scratch(String(fail));
-    fs.writeFileSync(path.join(dir, 'auth.json'), '{"token":"legacy-session"}');
-    const store = new MemoryStore();
-    store.fail = fail;
-    assert.equal(loadToken(dir, 'https://cloud', store), 'legacy-session');
-    assert.ok(!fs.existsSync(path.join(dir, 'auth.json')));
-    assert.equal(store.values.size > 0, !fail);
-    // A failed migration leaves the tombstone: the next launch starts logged out.
-    assert.equal(fs.existsSync(path.join(dir, 'auth-cleared')), fail);
-    fs.rmSync(dir, { recursive: true });
-  }
+test('an unavailable credential store reads as logged out', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const store: CredentialStore = { read() { throw new Error('locked'); }, write() {}, delete() {} };
+  assert.equal(loadToken(scratch('locked'), 'https://cloud', store), null);
 });
 
 test('credentials are scoped to cloud and installation', () => {
@@ -46,7 +37,7 @@ test('credentials are scoped to cloud and installation', () => {
   assert.equal(accountKey('/app-a', 'https://cloud'), accountKey('/app-a', 'https://cloud/'));
 });
 
-test('account key hashes canonical path, NUL and trimmed base (unchanged from 1.0.x)', () => {
+test('account key hashes canonical path, NUL and trimmed base', () => {
   const dir = scratch('key');
   const real = verbatimPath(fs.realpathSync.native(dir));
   const expected = crypto.createHash('sha256').update(`${real}\0https://cloud.test`).digest('hex');
@@ -57,7 +48,7 @@ test('account key hashes canonical path, NUL and trimmed base (unchanged from 1.
   assert.equal(accountKey(missing, 'b'), `HugAgentOS/session/${raw}`);
 });
 
-test('windows canonical paths get the \\?\\ verbatim prefix (unchanged from 1.0.x)', () => {
+test('windows canonical paths get the \\?\\ verbatim prefix', () => {
   // canonicalConfigDir only adds the prefix to resolved Windows-shaped paths; simulate via a
   // non-existent path: it is returned untouched (canonicalize failure keeps the input).
   assert.equal(canonicalConfigDir('C:\\does\\not\\exist'), 'C:\\does\\not\\exist');

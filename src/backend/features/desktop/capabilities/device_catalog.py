@@ -41,8 +41,6 @@ def active() -> bool:
 
 
 def _profile() -> Optional[str]:
-    from features.desktop.capabilities import skills
-
     try:
         return skill_account.current_account_profile()
     except Exception as exc:  # noqa: BLE001 - 身份未就绪时清单为空，不是错误
@@ -51,7 +49,7 @@ def _profile() -> Optional[str]:
 
 
 def installations(kind: str, user_id=None) -> List[Any]:
-    from features.desktop.capabilities import registry, skills
+    from features.desktop.capabilities import registry
     from core.capabilities.identity_rules import LOCAL_PROFILE
 
     if not capabilities_enabled():

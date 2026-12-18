@@ -53,7 +53,7 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
   state.initStatus(deps.brand.appVersion);
 
   const find = () => findUpdate({
-    updateBase: deps.updateBase, target: deps.target, currentVersion: deps.brand.appVersion, kind,
+    updateBase: deps.updateBase, target: deps.target, currentVersion: deps.brand.appVersion,
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
   const open = (offer: UpdateOffer) => {
@@ -217,7 +217,5 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
       stopMonitor?.();
       stopMonitor = null;
     },
-    status: state.status,
-    subscribe: state.subscribe,
   };
 }

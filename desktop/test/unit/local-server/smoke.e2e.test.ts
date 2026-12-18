@@ -15,7 +15,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { managerFromConfig } from '../../../src/main/local-server/index.ts';
 import { tailFile } from '../../../src/main/local-server/logging.ts';
-import { hostTarget, installPayloads, isWindowsTarget, resolvedActive, runtimeReleaseDir } from '../../../src/main/payload/index.ts';
+import type { PayloadTarget } from '../../../src/main/contracts/index.ts';
+import { installPayloads, isWindowsTarget, resolvedActive, runtimeReleaseDir } from '../../../src/main/payload/index.ts';
 import { findStaleServerProc, findStaleServerPs, killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
 
 const enabled = process.env.HG_E2E_LOCAL === '1';
@@ -51,7 +52,7 @@ test('packaged payload installs into a temporary root and passes the health chec
     t.skip('the Windows smoke needs the native Job Object module; run it from the Electron build');
     return;
   }
-  const target = hostTarget();
+  const target = `${{ darwin: 'darwin', linux: 'linux', win32: 'windows' }[process.platform as string]}-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}` as PayloadTarget;
   const base = mkdtempSync(path.join(realpathSync(tmpdir()), 'hugagent-smoke-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const root = path.join(base, 'local-server');

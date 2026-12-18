@@ -9,7 +9,6 @@ import copy
 
 from core.capabilities import archive as archive
 from features.desktop.capabilities import registry
-from features.desktop.capabilities import skills
 from features.desktop.capabilities import store
 from core.harness.capability_errors import CapabilityError, IntegrityFailed, PackageMissing
 from core.capabilities.identity_rules import BUILTIN_PROFILE, KIND_SKILL, LOCAL_PROFILE

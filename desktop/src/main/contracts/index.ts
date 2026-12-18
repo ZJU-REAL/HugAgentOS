@@ -5,4 +5,3 @@ export type * from './native.ts';
 export type * from './shell.ts';
 export type * from './proxy.ts';
 export type * from './update.ts';
-export type * from './platform.ts';

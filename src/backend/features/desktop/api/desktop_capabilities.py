@@ -84,7 +84,6 @@ def _require_desktop_store() -> None:
 
 
 def _authorized_profile(user_id: str) -> Optional[str]:
-    from features.desktop.capabilities import skills
 
     return skill_account.current_account_profile() if skill_account.account_authorized_for(user_id) else None
 
@@ -119,7 +118,7 @@ from features.desktop.capabilities.management_context import management_context 
 
 def _agents_view(user_id: str) -> Dict[str, Any]:
     from features.desktop.capabilities import agents as caps_agents
-    from features.desktop.capabilities import registry, skills
+    from features.desktop.capabilities import registry
     from core.capabilities.identity_rules import KIND_AGENT
     from core.db.engine import SessionLocal
     from core.capabilities.agents.edition import UserAgentService
@@ -133,12 +132,13 @@ def _agents_view(user_id: str) -> Dict[str, Any]:
     conflicted = {c.install_id for cs in res.conflicts.values() for c in cs}
     items: List[Dict[str, Any]] = []
     profile = _authorized_profile(user_id)
+    rows = registry.list_installations(
+        kind=KIND_AGENT, profiles=[p for p in ("local", profile) if p]
+    )
     context = _readiness_context(user_id)
     from features.desktop.capabilities.readiness import apply_to_item, file_readiness, files_ready
 
-    for inst in registry.list_installations(
-        kind=KIND_AGENT, profiles=[p for p in ("local", profile) if p]
-    ):
+    for inst in rows:
         if inst.profile_id == "local" and inst.payload.get("owner_user_id") not in (None, user_id):
             continue
         entry = _device_item(inst, runtime_name=inst.display_name, usable=inst.ready)
@@ -168,13 +168,14 @@ def _plugins_view(user_id: str) -> Dict[str, Any]:
     from core.capabilities.identity_rules import KIND_PLUGIN
 
     profile = _authorized_profile(user_id)
+    rows = registry.list_installations(
+        kind=KIND_PLUGIN, profiles=[p for p in ("local", profile) if p]
+    )
     context = _readiness_context(user_id)
     from features.desktop.capabilities.readiness import file_readiness, files_ready
 
     items: List[Dict[str, Any]] = []
-    for inst in registry.list_installations(
-        kind=KIND_PLUGIN, profiles=[p for p in ("local", profile) if p]
-    ):
+    for inst in rows:
         owner = inst.payload.get("owner_user_id")
         if owner and owner != user_id:
             continue
@@ -197,7 +198,6 @@ def _plugins_view(user_id: str) -> Dict[str, Any]:
 
 
 def _installations_view(user_id: str, kind: str) -> Dict[str, Any]:
-    from features.desktop.capabilities import skills
     from core.capabilities.identity_rules import KIND_AGENT, KIND_MCP, KIND_PLUGIN, KIND_SKILL
 
     if kind == KIND_MCP:
@@ -227,15 +227,15 @@ def _installations_view(user_id: str, kind: str) -> Dict[str, Any]:
             return {"outcome": "unusable", "reason": res.reasons.get(unusable[install_id])}
         return {"outcome": "absent", "reason": None}
 
+    # List first: the context's snapshot must include a skill a background sync just added.
+    candidates = skill_candidates.candidates(user_id)
     context = _readiness_context(user_id)
     from features.desktop.capabilities.readiness import apply_to_item, builtin_readiness, file_readiness, files_ready
 
     items: List[Dict[str, Any]] = []
-    for cand in skill_candidates.candidates(user_id):
+    for cand in candidates:
         entry = cand.to_dict()
-        from features.desktop.capabilities import registry
-
-        inst = registry.get(cand.install_id)
+        inst = context.installations.get(cand.install_id)
         entry["registered"] = inst is not None
         entry["enabled"] = inst.enabled if inst else True
         if inst:
@@ -266,7 +266,7 @@ def _preferences(kind: str, user_id: str) -> Dict[str, str]:
 @quiet_access_log
 async def list_installations(kind: str = "skill", user: UserContext = Depends(get_current_user)):
     _require_desktop_store()
-    from features.desktop.capabilities.change_sync import annotate
+    from features.desktop.capabilities.change_hints import annotate
     def listing():
         return annotate(str(user.user_id), _installations_view(str(user.user_id), kind))
     return success_response(
@@ -305,7 +305,6 @@ async def sync_now(user: UserContext = Depends(get_current_user)):
             status_code=502,
             detail={"code": "cloud_unavailable", "message": "; ".join(errors), "retryable": True},
         )
-    from features.desktop.capabilities import skills
 
     await asyncio.to_thread(skill_views.rebuild_views, str(user.user_id))
     return success_response(data=status)
@@ -314,7 +313,6 @@ async def sync_now(user: UserContext = Depends(get_current_user)):
 @router.post("/views/rebuild", summary="重建运行视图")
 async def rebuild_views(user: UserContext = Depends(get_current_user)):
     _require_desktop_store()
-    from features.desktop.capabilities import skills
 
     reports = await asyncio.to_thread(skill_views.rebuild_views, str(user.user_id))
     return success_response(data={k: v.to_dict() for k, v in reports.items()})
@@ -324,7 +322,7 @@ async def rebuild_views(user: UserContext = Depends(get_current_user)):
 
 
 def _mcp_json_doc(user_id: str) -> Dict[str, Any]:
-    from features.desktop.capabilities import mcp_json, skills
+    from features.desktop.capabilities import mcp_json
 
     try:
         doc = mcp_json.load()
@@ -374,7 +372,7 @@ async def retry_initial_sync_route(user: UserContext = Depends(get_current_user)
 def _accept_synced_capabilities(st, user_id):
     from features.desktop.bridge.identity import account_scope
     from features.desktop.bridge.status import initial_sync_status
-    from features.desktop.capabilities import registry, session_availability, skills
+    from features.desktop.capabilities import registry, session_availability
     from features.desktop.capabilities.readiness import file_readiness
     from features.desktop.capabilities.paths import revision_for_hash
 

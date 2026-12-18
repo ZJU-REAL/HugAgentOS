@@ -45,7 +45,17 @@ async def interactive_tools(
     # resident composer to answer them; turbo mode keeps its bounded fast path.
     from core.llm.tools import ask_user_question_tool
 
-    if ask_user_question_tool.should_register_ask_user_question(
+    from core.harness.run_overrides import current as _run_overrides
+
+    _overrides = _run_overrides()
+    # A shadow run has no chat, but may replay the questions the original run asked.
+    _shadow_questions = bool(
+        _overrides is not None
+        and _overrides.answers_user_questions
+        and not request.turbo_mode
+        and not request.disable_tools
+    )
+    if _shadow_questions or ask_user_question_tool.should_register_ask_user_question(
         top_level_chat=request.top_level_chat,
         turbo_mode=request.turbo_mode,
         disable_tools=request.disable_tools,
@@ -119,6 +129,7 @@ async def interactive_tools(
                 loader,
                 loaded_skill_ids=loaded_skill_ids,
                 user_id=request.current_user_id,
+                user_question=request.user_query or "",
             )
 
     return (

@@ -19,13 +19,9 @@ export interface SessionHybridHooks {
 /** The ShellHost members the session flows use. */
 export type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
 
-/** What bootstrap passes (ui-shell call shape). */
-export interface SessionFlowInput {
-  brand?: Brand;
-  paths?: AppPaths;
-  /** Source of server_base, cookie_name and insecure_tls. */
-  config: ConfigView;
-  configStore?: ConfigStore;
+export interface SessionFlowDeps {
+  /** Source of server_base and cookie_name. */
+  config: Pick<ConfigView, 'raw'>;
   session: DesktopSessionState;
   tokens: TokenStore;
   deviceLogin: DeviceLoginController;
@@ -35,29 +31,8 @@ export interface SessionFlowInput {
   shell: SessionShell;
   /** Proxy URLs, known only after startProxy: http://127.0.0.1:<port>/, /__desktop/login?waiting=1, /__desktop/login. */
   urls: { home: string; waiting: string; loginIdle: string };
-  /** Shared client; created from config.raw.insecure_tls when omitted. */
-  http?: HttpClient;
-  /** Test hooks. */
-  retry?: RetryOptions;
-  sleep?: (ms: number) => Promise<void>;
-}
-
-/** Normalized dependencies used by the flows. */
-export interface SessionFlowDeps {
-  session: DesktopSessionState;
-  tokens: TokenStore;
-  deviceLogin: DeviceLoginController;
   http: HttpClient;
-  serverBase: string;
-  cookieName: string;
-  urls: { home: string; waiting: string; loginIdle: string; setup: string };
-  localServer: Pick<LocalServerManager, 'reportedReady' | 'subscribe' | 'notifyChanged'>;
-  hybrid: SessionHybridHooks | null;
-  shell: SessionShell;
-  /** Open in the system browser; rejects when the browser could not be opened. */
-  openExternal(url: string): Promise<void>;
-  /** Show, unminimize and focus the main window. */
-  showMainWindow(): void;
+  /** Test hooks. */
   retry?: RetryOptions;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -67,28 +42,22 @@ export interface SessionFlows {
   startupProbe(): void;
   localSessionRestore(): void;
   handleDeepLink(url: string): void;
-  /** Host-initiated logout: invalidates at once, cleans up in the background, lands on the login card. */
+  /**
+   * Invalidates the session at once, cleans up, then lands on the login card. Also the answer to
+   * an external or login-landing navigation.
+   */
   logout(): Promise<void>;
   /** `/__desktop/open-login` sentinel: start a device login. */
   startDeviceLogin(): void;
-  /** `/__desktop/cancel-login` sentinel: cancel + epoch advance + reset_login_state + login card. */
-  cancelDeviceLogin(): void;
-  /** External / login-landing navigation: clearDesktopSession + login card. */
-  clearToLogin(): void;
-  /** Awaitable forms of the two sentinels above. */
-  cancelLogin(): Promise<void>;
-  clearDesktopSession(): Promise<number>;
-  /** In-memory cancel of the running attempt only. */
-  cancelAttempt(): void;
-  resetLoginState(expected: number): Promise<boolean>;
-  homeUrl(): string;
-  waitingUrl(): string;
-  loginIdleUrl(): string;
+  /** `/__desktop/cancel-login` sentinel: drop the attempt and any session, back to the login card. */
+  cancelDeviceLogin(): Promise<void>;
 }
 
+/** What startDeviceLogin (login-flow.ts) works with. */
 export interface FlowContext extends SessionFlowDeps {
-  flows: SessionFlows;
-  sleepMs(ms: number): Promise<void>;
+  serverBase: string;
+  cookieName: string;
+  resetLoginState(expected: number): Promise<boolean>;
 }
 
 /** Resolves on the next local-server status bump (or any epoch change). */
@@ -104,29 +73,10 @@ function nextLocalChange(deps: SessionFlowDeps): Promise<void> {
   });
 }
 
-function normalize(input: SessionFlowInput): SessionFlowDeps {
-  const { shell } = input;
-  return {
-    session: input.session,
-    tokens: input.tokens,
-    deviceLogin: input.deviceLogin,
-    http: input.http ?? createHttpClient({ insecureTls: input.config.raw.insecure_tls }),
-    serverBase: input.config.raw.server_base,
-    cookieName: input.config.raw.cookie_name,
-    urls: { ...input.urls, setup: new URL('/__desktop/setup', input.urls.home).toString() },
-    localServer: input.localServer,
-    hybrid: input.hybrid,
-    shell,
-    openExternal: async (url) => shell.openExternal(url),
-    showMainWindow: () => shell.showMain(),
-    retry: input.retry,
-    sleep: input.sleep,
-  };
-}
-
-export function createSessionFlows(input: SessionFlowInput): SessionFlows {
-  const deps = normalize(input);
-  const { session, deviceLogin: login, http } = deps;
+export function createSessionFlows(deps: SessionFlowDeps): SessionFlows {
+  const { session, deviceLogin: login, http, urls } = deps;
+  const { server_base: serverBase, cookie_name: cookieName } = deps.config.raw;
+  const setupUrl = new URL('/__desktop/setup', urls.home).toString();
   const notifyChanged = () => {
     deps.localServer.notifyChanged();
     session.notifyChanged();
@@ -139,7 +89,7 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
     try {
       if (!session.epoch.matches(expected)) return;
       oldToken = session.clear(expected);
-      deps.tokens.clear(deps.serverBase);
+      deps.tokens.clear(serverBase);
       if (deps.hybrid) {
         try {
           await deps.hybrid.clearCloudBridge();
@@ -154,9 +104,9 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
     notifyChanged();
     if (oldToken === null) return;
     try {
-      const response = await http.request(`${trimTrailingSlashes(deps.serverBase)}/api/v1/auth/logout`, {
+      const response = await http.request(`${trimTrailingSlashes(serverBase)}/api/v1/auth/logout`, {
         method: 'POST',
-        headers: { cookie: `${deps.cookieName}=${oldToken}` },
+        headers: { cookie: `${cookieName}=${oldToken}` },
         timeoutMs: CLOUD_REQUEST_TIMEOUT_MS,
       });
       if (!response.ok) console.error(sessionStrings.cloudLogoutHttp(response.status));
@@ -170,7 +120,7 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
     login.invalidate();
     const old = login.attempt && login.attempt.generation <= cancelledGeneration ? login.attempt : null;
     if (old) login.attempt = null;
-    if (old) void action(http, deps.serverBase, old, 'cancel').catch(() => undefined);
+    if (old) void action(http, serverBase, old, 'cancel').catch(() => undefined);
   }
 
   async function resetLoginState(expected: number): Promise<boolean> {
@@ -178,7 +128,7 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
     try {
       if (!session.epoch.matches(expected)) return false;
       session.clear(expected);
-      deps.tokens.clear(deps.serverBase);
+      deps.tokens.clear(serverBase);
       if (deps.hybrid) await deps.hybrid.clearCloudBridge().catch(() => undefined);
       notifyChanged();
       return session.epoch.matches(expected);
@@ -190,7 +140,7 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
   async function verifySavedSession(epoch: number, token: string): Promise<SessionVerdict | undefined> {
     return retryTransient(
       () => session.epoch.matches(epoch),
-      () => checkSession(http, deps.serverBase, deps.cookieName, token),
+      () => checkSession(http, serverBase, cookieName, token),
       deps.retry,
     );
   }
@@ -201,38 +151,26 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
     if (expected === null) return;
     cancelAttempt();
     await clearInvalidatedSession(expected);
-    if (session.epoch.matches(expected)) navigate(flows.loginIdleUrl());
+    if (session.epoch.matches(expected)) navigate(urls.loginIdle);
   }
 
-  const flows: SessionFlows = {
-    homeUrl: () => deps.urls.home,
-    waitingUrl: () => deps.urls.waiting,
-    loginIdleUrl: () => deps.urls.loginIdle,
-
-    logout() {
-      cancelAttempt();
-      const expected = session.epoch.advance();
-      return (async () => {
-        await clearInvalidatedSession(expected);
-        if (session.epoch.matches(expected)) navigate(flows.loginIdleUrl());
-      })();
-    },
-
-    async clearDesktopSession() {
+  const context: FlowContext = { ...deps, serverBase, cookieName, resetLoginState };
+  return {
+    async logout() {
       cancelAttempt();
       const expected = session.epoch.advance();
       await clearInvalidatedSession(expected);
-      return expected;
+      if (session.epoch.matches(expected)) navigate(urls.loginIdle);
     },
 
     startupProbe() {
       void (async () => {
         const epoch = session.epoch.current();
         const alive = () => session.epoch.matches(epoch);
-        const reachable = await cloudReachable(http, deps.serverBase, alive, deps.retry);
+        const reachable = await cloudReachable(http, serverBase, alive, deps.retry);
         if (!alive()) return;
         if (!reachable) {
-          deps.shell.navigateMain(deps.urls.setup, 'main');
+          deps.shell.navigateMain(setupUrl, 'main');
           return;
         }
         const token = session.token();
@@ -256,9 +194,9 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
           }
           const verdict = await verifySavedSession(epoch, token);
           if (!session.epoch.matches(epoch)) return;
-          if (verdict === 'valid') navigate(flows.homeUrl());
+          if (verdict === 'valid') navigate(urls.home);
           // Undecided: keep the token so the next launch can try again.
-          else if (verdict === undefined) navigate(flows.loginIdleUrl());
+          else if (verdict === undefined) navigate(urls.loginIdle);
           else await dropRejectedSession(epoch);
         } finally {
           // The setup page waits while this is set; clearing it wakes the page to route itself.
@@ -276,38 +214,17 @@ export function createSessionFlows(input: SessionFlowInput): SessionFlows {
       } catch {
         return;
       }
-      if (url.protocol === 'hugagent:' && url.hostname === 'auth' && url.pathname === '/focus') deps.showMainWindow();
+      if (url.protocol === 'hugagent:' && url.hostname === 'auth' && url.pathname === '/focus') deps.shell.showMain();
     },
 
     startDeviceLogin() {
       void startDeviceLogin(context);
     },
 
-    async cancelLogin() {
+    async cancelDeviceLogin() {
       cancelAttempt();
       const expected = session.epoch.advance();
-      if (await resetLoginState(expected)) navigate(flows.loginIdleUrl());
+      if (await resetLoginState(expected)) navigate(urls.loginIdle);
     },
-
-    cancelDeviceLogin() {
-      void flows.cancelLogin();
-    },
-
-    clearToLogin() {
-      void (async () => {
-        const expected = await flows.clearDesktopSession();
-        if (session.epoch.matches(expected)) navigate(flows.loginIdleUrl());
-      })();
-    },
-
-    cancelAttempt,
-    resetLoginState,
   };
-
-  const context: FlowContext = {
-    ...deps,
-    flows,
-    sleepMs: deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
-  };
-  return flows;
 }
