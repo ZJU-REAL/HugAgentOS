@@ -209,19 +209,22 @@ test('renewal failure keeps synced capabilities available', () => {
   assert.ok(!first.capabilities_ready && !first.models_ready);
 });
 
-test('stalled control response releases session write budget', { timeout: 20_000 }, async () => {
-  // A connected but silent endpoint: fetchCloudUser's 15 s budget must release the write lock.
-  const fx = await serve(() => undefined);
+test('stalled control response releases session write budget', { timeout: 10_000 }, async (t) => {
+  const arrived = Promise.withResolvers<void>();
+  const fx = await serve(() => arrived.resolve());
   const session = createSessionState('alice');
   const client = createHttpClient();
+  const requestWithBudget = client.request.bind(client);
+  const observed = t.mock.method(client, 'request', (url, options) =>
+    requestWithBudget(url, { ...options, timeoutMs: 750 }),
+  );
   try {
     const request = session.epoch.localWrite.run(() => fetchCloudUser(client, fx.base, 'session', 'alice'));
-    await new Promise((r) => setTimeout(r, 50));
+    await arrived.promise;
     session.epoch.advance();
-    const started = performance.now();
     const release = await session.epoch.localWrite.lock();
     release();
-    assert.ok(performance.now() - started < 17_000);
+    assert.equal(observed.mock.calls[0]?.arguments[1]?.timeoutMs, 15_000);
     assert.equal(await request, null);
   } finally {
     client.destroy();
