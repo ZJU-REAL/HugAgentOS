@@ -44,7 +44,9 @@ test('bridge secret is persistent and hex', () => {
   assert.equal(first, second);
   assert.equal(first.length, 64);
   assert.match(first, /^[0-9a-f]+$/);
-  assert.equal(fs.statSync(path.join(configDir, 'bridge.secret')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(configDir, 'bridge.secret')).mode & 0o777, 0o600);
+  }
 });
 
 test('device identity is stable and separate from bridge secret', () => {
