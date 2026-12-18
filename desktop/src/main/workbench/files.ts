@@ -53,7 +53,7 @@ export async function readSnapshot(file: string): Promise<Buffer> {
     if (info.size > MAX_BYTES) throw new WorkbenchError('file_too_large');
     // Sized from the stat with one spare byte: a file that grew since fills it and is read on to
     // the limit. Only the bytes read are returned, never the rest of the unzeroed buffer.
-    let buffer = Buffer.allocUnsafe(info.size + 1);
+    let buffer = Buffer.allocUnsafe(Number(info.size) + 1);
     let total = 0;
     try {
       for (;;) {
