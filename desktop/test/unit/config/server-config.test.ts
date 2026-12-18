@@ -1,6 +1,7 @@
 // server.json and install-mode resolution.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -144,15 +145,17 @@ test('preselecting the cloud over a local install leaves the local server', () =
   assert.equal(s.load().serverBaseTrimmed(), 'https://cloud.example.test');
 });
 
-test('a failed write keeps the previous server.json', () => {
+test('a failed write keeps the previous server.json', (t) => {
   const { configDir, store: s } = store('atomic');
   s.saveServerBase('https://one.example.test');
   const before = fs.readFileSync(path.join(configDir, 'server.json'), 'utf8');
-  fs.chmodSync(configDir, 0o500);
+  const rename = t.mock.method(fs, 'renameSync', () => { throw new Error('simulated rename failure'); });
+  syncBuiltinESMExports();
   try {
     assert.throws(() => s.saveServerBase('https://two.example.test'), /写入 server.json 失败/);
   } finally {
-    fs.chmodSync(configDir, 0o700);
+    rename.mock.restore();
+    syncBuiltinESMExports();
   }
   assert.equal(fs.readFileSync(path.join(configDir, 'server.json'), 'utf8'), before);
   assert.deepEqual(fs.readdirSync(configDir), ['server.json']);

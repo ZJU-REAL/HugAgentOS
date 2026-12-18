@@ -1,8 +1,8 @@
 // File access for workbench platform ops: snapshot reads that refuse links and special files,
 // and atomic writes next to the chosen destination.
 import { randomBytes } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { atomicWriteAsync } from '../util/fs.ts';
 
 export const MAX_BYTES = 8 * 1024 * 1024;
@@ -23,7 +23,12 @@ export function randomKey(): string {
 export async function readSnapshot(file: string): Promise<Buffer> {
   const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
   let handle;
+  let original: BigIntStats | undefined;
   try {
+    if (!constants.O_NOFOLLOW) {
+      original = await lstat(file, { bigint: true });
+      if (!original.isFile()) throw new WorkbenchError('permission_denied');
+    }
     handle = await open(file, flags);
   } catch {
     throw new WorkbenchError('permission_denied');
@@ -31,7 +36,16 @@ export async function readSnapshot(file: string): Promise<Buffer> {
   try {
     let info;
     try {
-      info = await handle.stat();
+      info = await handle.stat({ bigint: true });
+      if (original) {
+        // Windows lacks O_NOFOLLOW. Verify the path still names the regular
+        // file we opened before reading from the descriptor.
+        const current = await lstat(file, { bigint: true });
+        if (!current.isFile() || original.ino !== info.ino || original.dev !== info.dev
+          || current.ino !== info.ino || current.dev !== info.dev) {
+          throw new WorkbenchError('permission_denied');
+        }
+      }
     } catch {
       throw new WorkbenchError('permission_denied');
     }

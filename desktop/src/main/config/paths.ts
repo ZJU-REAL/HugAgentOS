@@ -53,14 +53,14 @@ function underProfileRoot(input: PathInputs, os: DesktopOs): PathInputs {
 
 function xdg(value: string | undefined, fallback: string): string {
   // Relative XDG values are ignored.
-  return value && path.isAbsolute(value) ? value : fallback;
+  return value && path.posix.isAbsolute(value) ? value : fallback;
 }
 
 export function localDataRoot(input: PathInputs, os: DesktopOs): string {
   if (input.localData) return input.localData;
   if (os === 'windows') return input.localAppData ?? input.appData;
   if (os === 'macos') return input.appData;
-  return xdg(process.env.XDG_DATA_HOME, path.join(input.home, '.local', 'share'));
+  return xdg(process.env.XDG_DATA_HOME, path.posix.join(input.home, '.local', 'share'));
 }
 
 export function resolvePaths(raw: PathInputs, os: DesktopOs): AppPaths {

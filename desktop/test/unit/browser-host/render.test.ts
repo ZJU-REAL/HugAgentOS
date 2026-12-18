@@ -77,7 +77,7 @@ test('pipe framing splits messages and raw bodies at any chunk boundary, and bou
   assert.equal(new PipeReader(4, () => {}).push(Buffer.from('toolong')), false);
 });
 
-test('render clients get relayed loads, a private socket, and no browser file access', { timeout: 5000 }, async () => {
+test('render clients get relayed loads, a private socket, and no browser file access', { timeout: 5000, skip: process.platform === 'win32' && 'The desktop render relay uses a private Unix socket and is disabled on Windows' }, async () => {
   const { backend, contexts } = fakeBackend();
   const host = await startRenderHost({ backend });
   try {
