@@ -48,7 +48,7 @@ test('credentials are scoped to cloud and installation', () => {
 
 test('account key hashes canonical path, NUL and trimmed base (unchanged from 1.0.x)', () => {
   const dir = scratch('key');
-  const real = fs.realpathSync.native(dir);
+  const real = verbatimPath(fs.realpathSync.native(dir));
   const expected = crypto.createHash('sha256').update(`${real}\0https://cloud.test`).digest('hex');
   assert.equal(accountKey(dir, 'https://cloud.test//'), `HugAgentOS/session/${expected}`);
   // A missing directory is hashed as given (canonicalize() failed).

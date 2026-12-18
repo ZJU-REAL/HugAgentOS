@@ -160,16 +160,15 @@ test('a blank profileRoot changes nothing', () => {
 });
 
 test('data directory: ~/.hugagent on macOS/Linux, <root>/data on Windows or without a home', () => {
-  const dir = scratch('data-dir');
-  const root = path.join(dir, 'local-server');
-  assert.equal(resolveLocalServerDataDir(root, dir, 'macos'), path.join(dir, '.hugagent'));
-  assert.equal(resolveLocalServerDataDir(root, dir, 'linux'), path.join(dir, '.hugagent'));
+  const dir = '/home/desktop-test';
+  const root = path.posix.join(dir, 'local-server');
+  assert.equal(resolveLocalServerDataDir(root, dir, 'macos', false), path.posix.join(dir, '.hugagent'));
+  assert.equal(resolveLocalServerDataDir(root, dir, 'linux', false), path.posix.join(dir, '.hugagent'));
   assert.equal(resolveLocalServerDataDir('C:\\lsr', 'C:\\Users\\u', 'windows'), 'C:\\lsr\\data');
-  assert.equal(resolveLocalServerDataDir(root, null, 'macos'), path.join(root, 'data'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(resolveLocalServerDataDir(root, null, 'macos'), path.posix.join(root, 'data'));
 });
 
-test('a failed migration keeps using the legacy data directory', () => {
+test('a failed migration keeps using the legacy data directory', { skip: process.platform === 'win32' && 'Home directory relocation applies only on macOS and Linux' }, () => {
   const dir = scratch('data-fail');
   const root = path.join(dir, 'local-server');
   fs.mkdirSync(path.join(root, 'data'), { recursive: true });

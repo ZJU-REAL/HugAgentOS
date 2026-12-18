@@ -38,7 +38,7 @@ test('setup install is same-origin only and installs or starts', async () => {
   assert.deepEqual(h.localServer.calls, ['install', 'start']);
 });
 
-function sse(path: string): { frames: string[]; next: () => Promise<string>; close: () => void } {
+function sse(path: string): { frames: string[]; next: () => Promise<string>; keepAlive: () => Promise<void>; close: () => void } {
   const frames: string[] = [];
   const waiters: (() => void)[] = [];
   let buffer = '';
@@ -69,12 +69,20 @@ function sse(path: string): { frames: string[]; next: () => Promise<string>; clo
       };
       look();
     }),
+    keepAlive: () => new Promise((resolve) => {
+      const look = (): void => {
+        if (frames.includes(':')) resolve();
+        else waiters.push(look);
+      };
+      look();
+    }),
     close: () => req.destroy(),
   };
 }
 
-test('SSE pushes a frame per change, skips identical ones and keeps alive', async () => {
+test('SSE pushes a frame per change, skips identical ones and keeps alive', { timeout: 5000 }, async (t) => {
   const stream = sse('/__desktop/events');
+  t.after(() => stream.close());
   const first = JSON.parse(await stream.next());
   assert.deepEqual(first.logs, [], 'the SPA stream leaves the installer log out');
   h.localServer.change({ logs: ['line 1', 'line 2'] }); // log-only change: no frame
@@ -85,11 +93,11 @@ test('SSE pushes a frame per change, skips identical ones and keeps alive', asyn
   const third = JSON.parse(await stream.next());
   assert.equal(third.update.available_version, '1.0.6');
   assert.equal(stream.frames.filter((f) => f.startsWith('data: ')).length, 3);
-  await new Promise((r) => setTimeout(r, 80));
-  assert.ok(stream.frames.includes(':'), 'keep-alive comment');
+  await stream.keepAlive();
   stream.close();
 
   const withLogs = sse('/__desktop/events?logs=1');
+  t.after(() => withLogs.close());
   assert.deepEqual(JSON.parse(await withLogs.next()).logs, ['line 1', 'line 2']);
   withLogs.close();
 });
