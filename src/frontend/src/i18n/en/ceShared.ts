@@ -30,6 +30,7 @@ export const CE_SHARED_DICT: Record<string, string> = {
   '证据': 'Evidence',
   '级别': 'Level',
   '结论': 'Verdict',
+  '系统没有保存当前内容。请按下方建议修改名称、简介、指令或能力绑定，然后重新保存。':
     'Nothing was saved. Follow the guidance below to update the name, description, instructions, or capability bindings, then save again.',
   '未命中': 'No match',
   '别名': 'Aliases',
