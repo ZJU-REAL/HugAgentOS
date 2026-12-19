@@ -3,15 +3,14 @@
 import asyncio
 from types import SimpleNamespace
 
-import core.auth.backend as auth_backend
 import core.db.engine as db_engine
 import core.chat.service as chat_services_ChatService_module
 import httpx
 import pytest
 from api.routes.v1 import chats
 from core.llm.tools import user_questions
-from fastapi import FastAPI
 from core.llm.constants import MAX_USER_QUESTIONS
+from tests.http_support import make_api_app
 
 _QUESTION = {
     "id": "scope",
@@ -42,12 +41,7 @@ def api_app(monkeypatch):
             return {cid for cid in chat_ids if self.get_session(cid, user_id) is not None}
 
     monkeypatch.setattr(chat_services_ChatService_module, "ChatService", FakeChatService)
-    app = FastAPI()
-    app.include_router(chats.router)
-    app.dependency_overrides[auth_backend.get_current_user] = lambda: SimpleNamespace(
-        user_id="owner",
-    )
-    app.dependency_overrides[db_engine.get_db] = lambda: object()
+    app = make_api_app(chats.router, user=lambda: SimpleNamespace(user_id='owner'), overrides={db_engine.get_db: lambda: object()})
     return app
 
 

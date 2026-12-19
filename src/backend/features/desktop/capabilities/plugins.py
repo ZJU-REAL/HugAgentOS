@@ -1,10 +1,4 @@
-"""Plugin kind on the desktop store: ``R/plugins/<profile>/<slug>/<revision>/plugin.json``.
-
-A plugin is never invoked. Its components are sorted into their own kinds
-(skills → the skill store, connectors → mcp bindings) and the plugin directory
-keeps only the manifest and its own assets. Readiness is derived: every
-required component must itself be ready on this device.
-"""
+"""Plugin kind on the desktop store: ``R/plugins/<profile>/<slug>/<revision>/plugin.json``."""
 
 from __future__ import annotations
 from features.desktop.capabilities import registry_types
@@ -23,22 +17,16 @@ from features.desktop.constants import SOURCE_LOCAL
 
 logger = logging.getLogger(__name__)
 
-
 def plugin_manifest_files(definition: Dict[str, Any]) -> Dict[str, str]:
     return {"plugin.json": json.dumps(definition, ensure_ascii=False, sort_keys=True, indent=2)}
-
 
 def load_manifest(comp: store.StoredComponent) -> Dict[str, Any]:
     return json.loads((comp.path / "plugin.json").read_text(encoding="utf-8"))
 
-
-def cloud_binding_ids(
-    plugin_ids: Iterable[str], *, user_id: Optional[str]
-) -> tuple[list[str], list[str]]:
+def cloud_binding_ids(plugin_ids: Iterable[str], *, user_id: Optional[str]) -> tuple[list[str], list[str]]:
     """Expand selected, authorized cloud definitions without preparing their files."""
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier, component_hash
     from core.harness.capability_errors import IntegrityFailed, NameConflict
-
     if not skill_account.account_authorized_for(user_id):
         return [], []
     profile = skill_account.current_account_profile()
@@ -64,13 +52,10 @@ def cloud_binding_ids(
                 ):
                     expected = inst.payload.get("resolved_content_hash") or inst.content_hash
                     if expected and component_hash(comp) != expected:
-                        raise IntegrityFailed(
-                            "selected plugin definition changed", ref=inst.install_id
-                        )
+                        raise IntegrityFailed("selected plugin definition changed", ref=inst.install_id)
             # Inspector traverses only prepared, enabled definitions owned by the
             # current user/profile. Missing required files remain preflight errors.
             super().visit(entry, profile, chain, required)
-
     collector = BindingCollector(Context(user_id=user_id))
     for ident in plugin_ids:
         matches = [
@@ -84,17 +69,11 @@ def cloud_binding_ids(
             collector.visit({"kind": KIND_PLUGIN, "id": matches[0].key}, profile)
     return sorted(selected_skills), sorted(selected_mcp)
 
-
 def component_install_ids(profile: str, definition: Dict[str, Any]) -> Dict[str, bool]:
     """Ownership edges for a stored plugin manifest: {component install_id: required}."""
     comps = definition.get("components") or {}
     edges: Dict[str, bool] = {}
-    for field, kind in (
-        ("skills", KIND_SKILL),
-        ("agents", KIND_AGENT),
-        ("mcp", KIND_MCP),
-        ("plugins", KIND_PLUGIN),
-    ):
+    for field, kind in (("skills", KIND_SKILL), ("agents", KIND_AGENT), ("mcp", KIND_MCP), ("plugins", KIND_PLUGIN),):
         for entry in comps.get(field) or []:
             if isinstance(entry, dict):
                 ident = (
@@ -116,13 +95,9 @@ def component_install_ids(profile: str, definition: Dict[str, Any]) -> Dict[str,
                     raise ValueError(f"invalid required {kind} component: {ident!r}")
     return edges
 
-
-def publish_local_plugin(
-    definition: Dict[str, Any], *, owner_user_id: Optional[str]
-) -> store.StoredComponent:
+def publish_local_plugin(definition: Dict[str, Any], *, owner_user_id: Optional[str]) -> store.StoredComponent:
     """Project a device-installed plugin row into the store and record its components."""
     from core.capabilities.manifest_protocol import entity_content_hash
-
     slug = safe_segment(str(definition["slug"]))
     files = plugin_manifest_files(definition)
     content_hash = entity_content_hash(files)
@@ -152,16 +127,13 @@ def publish_local_plugin(
     # Keep historical revisions until a reference-aware collector is available.
     return comp
 
-
 def remove_local_plugin(slug: str) -> bool:
     from features.desktop.capabilities.runtime import references
-
     if references("plugin", LOCAL_PROFILE, slug):
         # Source deletion revokes use; history still needs its exact bytes.
         return registry.mark_removed(registry.install_id("plugin", LOCAL_PROFILE, slug))
     removed = store.remove_key(KIND_PLUGIN, LOCAL_PROFILE, slug) > 0
     return registry.delete(registry.install_id(KIND_PLUGIN, LOCAL_PROFILE, slug)) or removed
-
 
 def readiness(
     inst: registry_types.Installation,
@@ -172,7 +144,6 @@ def readiness(
 ) -> Dict[str, Any]:
     """Component-by-component readiness of one plugin installation on this device."""
     from core.capabilities.mcp.service import McpServerConfigService
-
     service = McpServerConfigService.get_instance()
     selected_user = user_id or inst.payload.get("owner_user_id")
     local_ids = set(service.get_all_servers(enabled_only=True))
@@ -215,7 +186,6 @@ def readiness(
         if required and not ok:
             missing.append(cid)
     from features.desktop.capabilities.dependency import check_installation
-
     report = check_installation(
         inst,
         user_id=user_id or inst.payload.get("owner_user_id"),
@@ -232,11 +202,9 @@ def readiness(
         "dependency_report": report,
     }
 
-
 def enabled_cloud_skill_intents(user_id):
     """Skill intentions of enabled plugins in the current authorized account."""
     from features.desktop.capabilities.dependency import _identifier
-
     if not skill_account.account_authorized_for(user_id):
         return set()
     profile = skill_account.current_account_profile()

@@ -77,9 +77,9 @@ async def run():
     assert outside.enabled_mcp_ids == ["internet_search"]
     # Exercise the actual custom-child dispatch, whose cloud path deliberately
     # drops chat_id and used to drop all project restrictions as well.
-    from core.llm.subagents.tool import _run_subagent_in_thread
-    success, result, _, _ = await asyncio.to_thread(
-        _run_subagent_in_thread, "unbound", "Unbound", "test", "", "owner",
+    from core.llm.subagents.execution import run_subagent
+    success, result, _, _ = await run_subagent(
+        "unbound", "Unbound", "test", "", "owner",
         parent_runtime={"project_ctx": request.project_ctx},
     )
     assert success is False and "未绑定" in result, (success, result)

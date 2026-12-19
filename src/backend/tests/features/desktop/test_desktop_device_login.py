@@ -1,5 +1,4 @@
 """Public device-login API: browser approval never conveys the device secret."""
-import asyncio
 import dataclasses
 import secrets
 

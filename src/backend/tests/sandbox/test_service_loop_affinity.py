@@ -3,11 +3,12 @@
 事故链条（生产日志实测）：
 
 - provider 是**进程级单例**，平台内置子智能体（explorer/worker/reviewer）**复用主对话
-  的 session_id**，为的是看同一份 workspace；但它们跑在 ``_subagent_pool`` 线程里的
-  独立事件循环上（``core/llm/subagents/tool.py`` 的 ``asyncio.new_event_loop()``）。
+  的 session_id**，为的是看同一份 workspace；当时它们跑在独立线程的独立事件循环上。
+  如今子智能体跑在父对话的循环上，但工作线程里 ``asyncio.run`` 起的临时循环、脚本和
+  测试仍会从别的循环碰到同一个 provider。
 - opensandbox SDK 的 Sandbox / CodeInterpreter、``SandboxPool`` 的锁、共享 httpx client
   都在首次使用时绑定当时的运行循环，被另一个循环碰就抛
-  ``is bound to a different event loop``；子智能体线程 ``loop.close()`` 之后，主循环
+  ``is bound to a different event loop``；那个循环 ``loop.close()`` 之后，主循环
   再用同一批对象就变成 ``Event loop is closed``。
 - 这些异常被判成"沙箱坏了"→ 标记 stale → 下次 acquire 重建一个**全新空沙箱**，
   主智能体先前写在 ``/workspace`` 下的文件随之消失。
@@ -49,12 +50,11 @@ class _FakeProvider:
 
 
 async def _run_in_own_loop(coro_factory):
-    """在独立线程的独立事件循环里跑一次，模拟子智能体。
+    """在独立线程的独立事件循环里跑一次，模拟工作线程里的临时循环。
 
     必须走 ``run_in_executor`` 等它，**不能**同步 ``join()``：转发的前提就是服务
-    循环在等待期间照常运转。生产里子智能体正是
-    ``await loop.run_in_executor(_subagent_pool, ...)`` 派出去的
-    （``core/llm/subagents/tool.py``），同步阻塞服务循环会直接死锁。
+    循环在等待期间照常运转（见 ``dispatch._on_service_loop`` 的无死锁说明），
+    同步阻塞服务循环会直接死锁。
     """
     box = {}
 
@@ -76,7 +76,7 @@ async def _run_in_own_loop(coro_factory):
 
 @pytest.mark.asyncio
 async def test_cross_loop_call_is_forwarded_to_service_loop():
-    """子智能体循环调用 provider，实际执行必须落在服务循环上。"""
+    """别的循环调用 provider，实际执行必须落在服务循环上。"""
     provider = _FakeProvider()
     provider._service_loop = asyncio.get_running_loop()
     service_loop_id = id(provider._service_loop)
@@ -84,7 +84,7 @@ async def test_cross_loop_call_is_forwarded_to_service_loop():
     # 先由服务循环自己碰一次，把"SDK 对象"绑到服务循环上（复现主智能体先建沙箱）。
     assert await provider.touch_sdk() == service_loop_id
 
-    # 再由子智能体的独立循环调用：修好之后应当转发回服务循环，而不是就地执行。
+    # 再由另一个线程的独立循环调用：修好之后应当转发回服务循环，而不是就地执行。
     box = await _run_in_own_loop(provider.touch_sdk)
 
     assert "error" not in box, f"跨循环调用不该抛：{box.get('error')!r}"
@@ -94,15 +94,15 @@ async def test_cross_loop_call_is_forwarded_to_service_loop():
 
 @pytest.mark.asyncio
 async def test_service_loop_survives_subagent_loop_close():
-    """子智能体循环关闭后，主循环继续用同一个 session 不能受影响。
+    """另一个循环关闭后，主循环继续用同一个 session 不能受影响。
 
-    这是"重建 44 个沙箱"的直接触发点：子循环 close 掉之后，绑在它上面的连接作废，
+    这是"重建 44 个沙箱"的直接触发点（当时是子智能体的循环）：子循环 close 掉之后，绑在它上面的连接作废，
     主循环下一次调用就抛 Event loop is closed 并把沙箱判死。
     """
     provider = _FakeProvider()
     provider._service_loop = asyncio.get_running_loop()
 
-    await _run_in_own_loop(provider.touch_sdk)  # 子智能体跑完，它的循环已 close
+    await _run_in_own_loop(provider.touch_sdk)  # 临时循环跑完，已 close
 
     # 主循环继续用：必须照常成功，不能因为子循环没了就报错。
     assert await provider.touch_sdk() == id(provider._service_loop)

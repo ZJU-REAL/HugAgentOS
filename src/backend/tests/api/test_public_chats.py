@@ -2,7 +2,6 @@ from core.auth.public_identity import resolve_public_user
 """Public links cannot inherit cookies or cross visitor/resource boundaries."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 from core.chat.schemas import ChatRequest

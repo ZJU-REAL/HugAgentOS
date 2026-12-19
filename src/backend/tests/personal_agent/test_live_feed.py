@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 
-import core.db.engine as engine_module
 from core.db.models import Base, ChatMessage, ChatSession
 from personal_agent.conversation import live
 from personal_agent.models import PersonalAgent, PersonalDevice, PersonalWorkItem

@@ -1,13 +1,8 @@
-"""Storage for chat share snapshots: Redis, with an in-process fallback.
-
-A share is two records: the payload (the frozen messages, expiring with the
-link) and the metadata (owner, revoked flag, view count) that outlives the
-payload so the owner's share list can still show expired links.
-"""
+"""Storage for chat share snapshots: Redis, with an in-process fallback."""
 
 import json
 from datetime import datetime
-from typing import Literal, Optional
+from typing import Any, Awaitable, Callable, Literal, Optional, TypeVar
 
 from redis.exceptions import RedisError
 
@@ -25,6 +20,7 @@ _MEMORY_SHARE_PAYLOADS: dict[str, dict] = {}
 _MEMORY_SHARE_METADATA: dict[str, dict] = {}
 _MEMORY_SHARE_HISTORY: dict[str, list[tuple[float, str]]] = {}
 _REDIS_FALLBACK_EXCEPTIONS = (RedisError, OSError, TimeoutError)
+_T = TypeVar("_T")
 
 
 def _share_key(share_id: str) -> str:
@@ -39,11 +35,9 @@ def _share_history_key(user_id: str) -> str:
     return f"{SHARE_HISTORY_REDIS_PREFIX}{user_id}"
 
 
-
 def resolve_status(payload: dict, now: datetime) -> Literal["valid", "expired"]:
     if payload.get("revoked"):
         return "expired"
-
     expires_at_raw = payload.get("expires_at")
     if not expires_at_raw:
         return "valid"
@@ -51,11 +45,7 @@ def resolve_status(payload: dict, now: datetime) -> Literal["valid", "expired"]:
         expires_at = datetime.fromisoformat(expires_at_raw) if isinstance(expires_at_raw, str) else None
     except ValueError:
         expires_at = None
-
-    if expires_at and expires_at > now:
-        return "valid"
-    return "expired"
-
+    return "valid" if (expires_at and expires_at > now) else "expired"
 
 
 def _use_memory_share_store() -> bool:
@@ -63,220 +53,164 @@ def _use_memory_share_store() -> bool:
 
 
 def _prune_memory_shares(now: datetime) -> None:
-    expired_share_ids = [
-        share_id
-        for share_id, payload in _MEMORY_SHARE_PAYLOADS.items()
-        if resolve_status(payload, now) == "expired"
-    ]
-    for share_id in expired_share_ids:
-        _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-        _MEMORY_SHARE_METADATA.pop(share_id, None)
-
-    if not expired_share_ids:
+    expired = {sid for sid, p in _MEMORY_SHARE_PAYLOADS.items() if resolve_status(p, now) == "expired"}
+    if not expired:
         return
-
-    expired_set = set(expired_share_ids)
-    for user_id, history in list(_MEMORY_SHARE_HISTORY.items()):
-        next_history = [(score, share_id) for score, share_id in history if share_id not in expired_set]
-        if next_history:
-            _MEMORY_SHARE_HISTORY[user_id] = next_history
+    for sid in expired:
+        _MEMORY_SHARE_PAYLOADS.pop(sid, None)
+        _MEMORY_SHARE_METADATA.pop(sid, None)
+    for uid, history in list(_MEMORY_SHARE_HISTORY.items()):
+        kept = [(s, sid) for s, sid in history if sid not in expired]
+        if kept:
+            _MEMORY_SHARE_HISTORY[uid] = kept
         else:
-            _MEMORY_SHARE_HISTORY.pop(user_id, None)
+            _MEMORY_SHARE_HISTORY.pop(uid, None)
 
 
-async def set_payload(share_id: str, payload: dict, ttl_seconds: Optional[int]) -> None:
+def _dump(value: Optional[dict]) -> Optional[str]:
+    return json.dumps(value, ensure_ascii=False) if value else None
+
+
+async def _with_redis(
+    redis_op: Callable[[Any], Awaitable[_T]],
+    mem_op: Callable[[], _T],
+    event: str,
+    **log_kw: Any,
+) -> _T:
     if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        _MEMORY_SHARE_PAYLOADS[share_id] = payload
-        return
-
-    redis = get_redis()
+        return mem_op()
     try:
-        if ttl_seconds is None:
-            await redis.set(_share_key(share_id), json.dumps(payload, ensure_ascii=False))
-        else:
-            await redis.set(_share_key(share_id), json.dumps(payload, ensure_ascii=False), ex=ttl_seconds)
-        return
+        return await redis_op(get_redis())
     except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_store_fallback_to_memory", share_id=share_id, error=str(exc))
+        logger.warning(event, error=str(exc), **log_kw)
+        return mem_op()
 
+
+def _mem_put(store: dict[str, dict], share_id: str, value: dict) -> None:
     _prune_memory_shares(utc_now())
-    _MEMORY_SHARE_PAYLOADS[share_id] = payload
+    store[share_id] = value
 
 
-async def set_metadata(share_id: str, metadata: dict) -> None:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        _MEMORY_SHARE_METADATA[share_id] = metadata
-        return
-
-    redis = get_redis()
-    try:
-        await redis.set(_share_meta_key(share_id), json.dumps(metadata, ensure_ascii=False))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_fallback_to_memory", share_id=share_id, error=str(exc))
-
+def _mem_get(store: dict[str, dict], share_id: str) -> Optional[str]:
     _prune_memory_shares(utc_now())
-    _MEMORY_SHARE_METADATA[share_id] = metadata
+    return _dump(store.get(share_id))
 
 
-async def append_history(user_id: str, share_id: str, score: float) -> None:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        history = _MEMORY_SHARE_HISTORY.setdefault(user_id, [])
-        history = [
-            (existing_score, existing_share_id)
-            for existing_score, existing_share_id in history
-            if existing_share_id != share_id
-        ]
-        history.append((score, share_id))
-        history.sort(key=lambda item: item[0], reverse=True)
-        _MEMORY_SHARE_HISTORY[user_id] = history
-        return
-
-    redis = get_redis()
-    try:
-        await redis.zadd(_share_history_key(user_id), {share_id: score})
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_fallback_to_memory", user_id=user_id, share_id=share_id, error=str(exc))
-
+def _mem_append_history(user_id: str, share_id: str, score: float) -> None:
     _prune_memory_shares(utc_now())
-    history = _MEMORY_SHARE_HISTORY.setdefault(user_id, [])
-    history = [(existing_score, existing_share_id) for existing_score, existing_share_id in history if existing_share_id != share_id]
+    history = [(s, sid) for s, sid in _MEMORY_SHARE_HISTORY.setdefault(user_id, []) if sid != share_id]
     history.append((score, share_id))
     history.sort(key=lambda item: item[0], reverse=True)
     _MEMORY_SHARE_HISTORY[user_id] = history
-
-
-async def get_payload(share_id: str) -> Optional[str]:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        payload = _MEMORY_SHARE_PAYLOADS.get(share_id)
-        return json.dumps(payload, ensure_ascii=False) if payload else None
-
-    redis = get_redis()
-    try:
-        return await redis.get(_share_key(share_id))
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_payload_read_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    payload = _MEMORY_SHARE_PAYLOADS.get(share_id)
-    return json.dumps(payload, ensure_ascii=False) if payload else None
-
-
-async def get_metadata(share_id: str) -> Optional[str]:
-    if _use_memory_share_store():
-        _prune_memory_shares(utc_now())
-        metadata = _MEMORY_SHARE_METADATA.get(share_id)
-        return json.dumps(metadata, ensure_ascii=False) if metadata else None
-
-    redis = get_redis()
-    try:
-        return await redis.get(_share_meta_key(share_id))
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_read_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    metadata = _MEMORY_SHARE_METADATA.get(share_id)
-    return json.dumps(metadata, ensure_ascii=False) if metadata else None
-
-
-async def delete_payload(share_id: str) -> None:
-    if _use_memory_share_store():
-        _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.delete(_share_key(share_id))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_payload_delete_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _MEMORY_SHARE_PAYLOADS.pop(share_id, None)
-
-
-async def delete_metadata(share_id: str) -> None:
-    if _use_memory_share_store():
-        _MEMORY_SHARE_METADATA.pop(share_id, None)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.delete(_share_meta_key(share_id))
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_meta_delete_fallback_to_memory", share_id=share_id, error=str(exc))
-
-    _MEMORY_SHARE_METADATA.pop(share_id, None)
 
 
 def _drop_from_memory_history(user_id: str, share_id: str) -> None:
     history = _MEMORY_SHARE_HISTORY.get(user_id)
     if not history:
         return
-    next_history = [(score, existing_share_id) for score, existing_share_id in history if existing_share_id != share_id]
-    if next_history:
-        _MEMORY_SHARE_HISTORY[user_id] = next_history
+    kept = [(s, sid) for s, sid in history if sid != share_id]
+    if kept:
+        _MEMORY_SHARE_HISTORY[user_id] = kept
     else:
         _MEMORY_SHARE_HISTORY.pop(user_id, None)
 
 
+async def set_payload(share_id: str, payload: dict, ttl_seconds: Optional[int]) -> None:
+    raw = json.dumps(payload, ensure_ascii=False)
+    kw = {} if ttl_seconds is None else {"ex": ttl_seconds}
+    await _with_redis(
+        lambda r: r.set(_share_key(share_id), raw, **kw),
+        lambda: _mem_put(_MEMORY_SHARE_PAYLOADS, share_id, payload),
+        "chat_share_store_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def set_metadata(share_id: str, metadata: dict) -> None:
+    raw = json.dumps(metadata, ensure_ascii=False)
+    await _with_redis(
+        lambda r: r.set(_share_meta_key(share_id), raw),
+        lambda: _mem_put(_MEMORY_SHARE_METADATA, share_id, metadata),
+        "chat_share_meta_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def append_history(user_id: str, share_id: str, score: float) -> None:
+    await _with_redis(
+        lambda r: r.zadd(_share_history_key(user_id), {share_id: score}),
+        lambda: _mem_append_history(user_id, share_id, score),
+        "chat_share_history_fallback_to_memory", user_id=user_id, share_id=share_id,
+    )
+
+
+async def get_payload(share_id: str) -> Optional[str]:
+    return await _with_redis(
+        lambda r: r.get(_share_key(share_id)),
+        lambda: _mem_get(_MEMORY_SHARE_PAYLOADS, share_id),
+        "chat_share_payload_read_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def get_metadata(share_id: str) -> Optional[str]:
+    return await _with_redis(
+        lambda r: r.get(_share_meta_key(share_id)),
+        lambda: _mem_get(_MEMORY_SHARE_METADATA, share_id),
+        "chat_share_meta_read_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def delete_payload(share_id: str) -> None:
+    await _with_redis(
+        lambda r: r.delete(_share_key(share_id)),
+        lambda: _MEMORY_SHARE_PAYLOADS.pop(share_id, None),
+        "chat_share_payload_delete_fallback_to_memory", share_id=share_id,
+    )
+
+
+async def delete_metadata(share_id: str) -> None:
+    await _with_redis(
+        lambda r: r.delete(_share_meta_key(share_id)),
+        lambda: _MEMORY_SHARE_METADATA.pop(share_id, None),
+        "chat_share_meta_delete_fallback_to_memory", share_id=share_id,
+    )
+
+
 async def remove_history(user_id: str, share_id: str) -> None:
-    if _use_memory_share_store():
-        _drop_from_memory_history(user_id, share_id)
-        return
-
-    redis = get_redis()
-    try:
-        await redis.zrem(_share_history_key(user_id), share_id)
-        return
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_delete_fallback_to_memory", user_id=user_id, share_id=share_id, error=str(exc))
-
-    _drop_from_memory_history(user_id, share_id)
+    await _with_redis(
+        lambda r: r.zrem(_share_history_key(user_id), share_id),
+        lambda: _drop_from_memory_history(user_id, share_id),
+        "chat_share_history_delete_fallback_to_memory", user_id=user_id, share_id=share_id,
+    )
 
 
 async def list_share_ids(user_id: str) -> list[str]:
-    if _use_memory_share_store():
+    async def _redis_list(r: Any) -> list[str]:
+        return list(await r.zrevrange(_share_history_key(user_id), 0, -1))
+
+    def _mem_list() -> list[str]:
         _prune_memory_shares(utc_now())
-        return [share_id for _, share_id in _MEMORY_SHARE_HISTORY.get(user_id, [])]
+        return [sid for _, sid in _MEMORY_SHARE_HISTORY.get(user_id, [])]
 
-    redis = get_redis()
-    try:
-        share_ids = await redis.zrevrange(_share_history_key(user_id), 0, -1)
-        return list(share_ids)
-    except _REDIS_FALLBACK_EXCEPTIONS as exc:
-        logger.warning("chat_share_history_read_fallback_to_memory", user_id=user_id, error=str(exc))
-
-    _prune_memory_shares(utc_now())
-    return [share_id for _, share_id in _MEMORY_SHARE_HISTORY.get(user_id, [])]
+    return await _with_redis(
+        _redis_list, _mem_list, "chat_share_history_read_fallback_to_memory", user_id=user_id,
+    )
 
 
-async def load_open_payload(share_id: str) -> Optional[dict]:
-    """The share's payload while a visitor may still open it, else ``None``.
-
-    Expired, revoked, missing and corrupt shares all read as ``None``: a visitor
-    learns only that the link no longer works.
-    """
-    raw = await get_payload(share_id)
+def _loads_dict(raw: Optional[str]) -> Optional[dict]:
     if not raw:
         return None
     try:
-        payload = json.loads(raw)
+        parsed = json.loads(raw)
     except json.JSONDecodeError:
         return None
-    if not isinstance(payload, dict) or resolve_status(payload, utc_now()) != "valid":
+    return parsed if isinstance(parsed, dict) else None
+
+
+async def load_open_payload(share_id: str) -> Optional[dict]:
+    """Return the share's payload while a visitor may still open it, else ``None``."""
+    payload = _loads_dict(await get_payload(share_id))
+    if not payload or resolve_status(payload, utc_now()) != "valid":
         return None
-    raw_meta = await get_metadata(share_id)
-    if raw_meta:
-        try:
-            metadata = json.loads(raw_meta)
-        except json.JSONDecodeError:
-            metadata = None
-        if isinstance(metadata, dict) and metadata.get("revoked"):
-            return None
+    metadata = _loads_dict(await get_metadata(share_id))
+    if metadata and metadata.get("revoked"):
+        return None
     return payload

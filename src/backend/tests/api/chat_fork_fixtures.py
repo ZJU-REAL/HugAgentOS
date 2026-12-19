@@ -3,7 +3,7 @@
 import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.db.engine import Base, get_db
-from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, Project, TaskNumberCounter
+from core.db.models import ChatCompactionState, ChatMessage, ChatRun, ChatSession, ContentBlock, Project, TaskNumberCounter
 from core.db.models.command import CommandTask
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -31,6 +31,8 @@ def fork_env(tmp_path, monkeypatch):
             ChatCompactionState.__table__,
             Project.__table__,
             CommandTask.__table__,
+            # Chat deletions bump the access revision row (core.db.access_revision).
+            ContentBlock.__table__,
         ],
     )
     sessions = sessionmaker(bind=engine)

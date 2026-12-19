@@ -52,15 +52,9 @@ class UserAgentRepository:
         return agent
 
     def update(self, agent_id: str, data: Dict[str, Any]) -> Optional[UserAgent]:
-        agent = self.get_by_id(agent_id)
-        if not agent:
-            return None
-        for key, value in data.items():
-            setattr(agent, key, value)
-        agent.updated_at = utc_now()
-        self.db.commit()
-        self.db.refresh(agent)
-        return agent
+        from core.db.repository._crud import update_record
+
+        return update_record(self.db, self.get_by_id(agent_id), data)
 
     def delete(self, agent_id: str) -> bool:
         agent = self.get_by_id(agent_id)

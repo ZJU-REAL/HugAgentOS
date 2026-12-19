@@ -8,7 +8,6 @@ from core.chat.schemas import ChatRequest
 from features.desktop.capabilities import registry, skills, store
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.catalog import resolver as catalog_resolver
-from features.desktop.bridge import client as bridge
 from fastapi import HTTPException
 from tests.features.desktop.capabilities.test_cloud_plugin_binding_runtime import cloud_plugin
 

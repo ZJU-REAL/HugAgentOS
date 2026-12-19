@@ -168,50 +168,20 @@ def register_personal_tools(toolkit, request, loader=None):
             from personal_agent.conversation.router.kinds import speaker_role
             return response([{"seq": m.chat_seq, "role": speaker_role(m), "content": m.content[:4000]} for m in rows])
 
-    @off_loop
-    def pa_set_name(name: str) -> ToolChunk:
-        """Change your own name when the user asks for a new one. Updates settings, IDENTITY.md and the name shown in the app."""
-        owned_task(ident, uid)
-        from personal_agent.context import AgentContext
-        with SessionLocal() as db:
-            view = AgentContext(db, uid).identity.configure({"name": name})
-        return response({"name": view["config"]["name"]})
+    from contextlib import contextmanager
+    from personal_agent.scheduling.schedules import listing
+    from personal_agent.tools._shared import build_schedule_tools, build_set_name_tool
 
-    @off_loop
-    def pa_schedule_create(title: str, instruction: str, cron: str = "", run_at: str = "", timezone: str = "") -> ToolChunk:
-        """Create a scheduled task that runs later as a new task. Use cron (five fields, local time) for repeats,
-        for example "0 8 * * *" for 08:00 every day or "*/30 * * * *" for every 30 minutes (at least ten minutes apart), or run_at (ISO local time) for one time. timezone defaults to the user's."""
-        owned_task(ident, uid)
-        from personal_agent.scheduling.schedules import create
-        with SessionLocal() as db:
-            return response(create(db, uid, title, instruction, cron, run_at, timezone))
-
-    async def pa_schedule_list() -> ToolChunk:
-        """List the user's scheduled tasks and their next run times."""
-        state = owned_task(ident, uid)
-        from personal_agent.scheduling.schedules import listing
-        return response(listing(state["config"]))
-
-    @off_loop
-    def pa_schedule_update(schedule_id: str, title: str | None = None, instruction: str | None = None,
-                                 cron: str | None = None, run_at: str | None = None,
-                                 timezone: str | None = None, enabled: bool | None = None) -> ToolChunk:
-        """Edit an existing schedule in place. List schedules first to identify it. Omit unchanged fields;
-        use enabled=false to pause. Give cron for repeats or run_at for a one-time ISO local time."""
-        from personal_agent.scheduling.schedules import update_schedule
-        patch = {k: v for k, v in {"title": title, "instruction": instruction, "cron": cron,
-                 "run_at": run_at, "timezone": timezone, "enabled": enabled}.items() if v is not None}
+    @contextmanager
+    def _owned_session():
         owned_task(ident, uid)
         with SessionLocal() as db:
-            return response(update_schedule(db, uid, schedule_id, patch))
+            yield db
 
-    @off_loop
-    def pa_schedule_delete(schedule_id: str) -> ToolChunk:
-        """Delete one scheduled task when the user asks to stop it."""
-        owned_task(ident, uid)
-        from personal_agent.scheduling.schedules import delete
-        with SessionLocal() as db:
-            return response(delete(db, uid, schedule_id))
+    pa_set_name = build_set_name_tool(uid, _owned_session)
+    pa_schedule_create, pa_schedule_list, pa_schedule_update, pa_schedule_delete = build_schedule_tools(
+        uid, _owned_session, lambda: listing(owned_task(ident, uid)["config"])
+    )
 
     # A scheduled run does its work now. Without these tools it cannot schedule itself again.
     managing = () if scheduled else (pa_schedule_create, pa_schedule_update, pa_schedule_delete)

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 
-from agentscope.mcp import HttpMCPConfig
 
 from core.capabilities.mcp.tool_schema import has_usable_schema
 from core.llm.tools.cloud_manifest import manifest_tools

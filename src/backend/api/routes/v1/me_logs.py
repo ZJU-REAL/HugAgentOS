@@ -1,72 +1,36 @@
-"""Personal call-log API (/v1/me/logs) — queries the user's own data only.
-
-CE has no Config data-monitoring console (`admin_logs.py` /
-`admin_usage_logs.py` belong to EE and physically don't exist in the derived
-tree), so regular users previously could only see inline tool_calls in
-conversation messages. This router exposes tool / skill / sub-agent call logs
-and model usage in a **self-filtered** form: gate = ``get_current_user``, all
-queries force ``user_id = the current user``, detail endpoints verify
-ownership, and no admin privileges are needed. Also available under EE (own
-data, no governance conflict); cross-user review still goes through the EE
-admin console.
-
-Query logic is a trimmed-down adaptation of admin_logs.py; the row / filter
-helpers both use live in ``log_queries.py`` (the ``admin_*`` modules don't
-exist in the CE tree).
-"""
+"""Personal call-log API (/v1/me/logs) — queries the user's own data only."""
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime
-from typing import Dict, List, Optional
-
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import desc, func
-from sqlalchemy.orm import Session
+from typing import Dict, Optional
 
 from api.routes.v1.log_queries import (
     apply_date_range as _apply_date_range,
-    apply_filters as _apply_filters,
+    build_subagent_detail,
+    get_own_log_row,
+    list_scoped_call_logs,
     serialize_log as _serialize,
     session_title_map as _session_title_map,
 )
 from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
+from core.db.models import ChatMessage, ChatSession, SkillCallLog, SubAgentCallLog, ToolCallLog
 from core.db.usage_filters import model_usage_message_filter
-from core.db.models import (
-    ChatMessage,
-    ChatSession,
-    SkillCallLog,
-    SubAgentCallLog,
-    ToolCallLog,
-)
 from core.infra.responses import paginated_response, success_response
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import desc, func
+from sqlalchemy.orm import Session
 
 router = APIRouter(prefix="/v1/me/logs", tags=["My Logs"])
 logger = logging.getLogger(__name__)
 
 
-def _paginate(query, page: int, page_size: int, order_col):
-    total = query.count()
-    rows = (
-        query.order_by(desc(order_col))
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all()
-    )
-    return rows, total
-
-
-def _get_own_row(db: Session, model, log_id: str, user_id: str):
-    """Fetch a single row by id and verify ownership — other users' logs always 404 (don't reveal existence)."""
-    row = db.query(model).filter(model.id == log_id).one_or_none()
-    if row is None or row.user_id != user_id:
-        raise HTTPException(status_code=404, detail="Log not found")
-    return row
-
-
-# ── Tool call logs ──────────────────────────────────────────────────────────
+def _get_my_log_detail(db: Session, model, log_id: str, user_id: str):
+    row = get_own_log_row(db, model, log_id, user_id)
+    titles = _session_title_map(db, [row.chat_id] if row.chat_id else [])
+    return success_response(data=_serialize(row, titles))
 
 
 @router.get("/tools", summary="我的工具调用日志")
@@ -83,8 +47,9 @@ def list_my_tool_logs(
     db: Session = Depends(get_db),
 ):
     """分页查询本人的工具调用日志，支持按会话/工具名/状态/来源/时间过滤。"""
-    query = _apply_filters(
-        db.query(ToolCallLog),
+    return list_scoped_call_logs(
+        db,
+        ToolCallLog,
         {
             ToolCallLog.user_id: user.user_id,
             ToolCallLog.chat_id: chat_id,
@@ -92,12 +57,11 @@ def list_my_tool_logs(
             ToolCallLog.status: status,
             ToolCallLog.source: source,
         },
+        date_from=date_from,
+        date_to=date_to,
+        page=page,
+        page_size=page_size,
     )
-    query = _apply_date_range(query, ToolCallLog.created_at, date_from, date_to)
-    rows, total = _paginate(query, page, page_size, ToolCallLog.created_at)
-    titles = _session_title_map(db, [r.chat_id for r in rows if r.chat_id])
-    items = [_serialize(r, titles) for r in rows]
-    return paginated_response(items=items, page=page, page_size=page_size, total_items=total)
 
 
 @router.get("/tools/{log_id}", summary="我的工具调用日志详情")
@@ -107,12 +71,7 @@ def get_my_tool_log(
     db: Session = Depends(get_db),
 ):
     """按日志 ID 获取本人单条工具调用记录；他人日志返回 404。"""
-    row = _get_own_row(db, ToolCallLog, log_id, user.user_id)
-    titles = _session_title_map(db, [row.chat_id] if row.chat_id else [])
-    return success_response(data=_serialize(row, titles))
-
-
-# ── Skill call logs ─────────────────────────────────────────────────────────
+    return _get_my_log_detail(db, ToolCallLog, log_id, user.user_id)
 
 
 @router.get("/skills", summary="我的技能调用日志")
@@ -128,20 +87,20 @@ def list_my_skill_logs(
     db: Session = Depends(get_db),
 ):
     """分页查询本人的技能调用日志，支持按会话/技能名/状态/时间过滤。"""
-    query = _apply_filters(
-        db.query(SkillCallLog),
+    return list_scoped_call_logs(
+        db,
+        SkillCallLog,
         {
             SkillCallLog.user_id: user.user_id,
             SkillCallLog.chat_id: chat_id,
             SkillCallLog.skill_name: skill_name,
             SkillCallLog.status: status,
         },
+        date_from=date_from,
+        date_to=date_to,
+        page=page,
+        page_size=page_size,
     )
-    query = _apply_date_range(query, SkillCallLog.created_at, date_from, date_to)
-    rows, total = _paginate(query, page, page_size, SkillCallLog.created_at)
-    titles = _session_title_map(db, [r.chat_id for r in rows if r.chat_id])
-    items = [_serialize(r, titles) for r in rows]
-    return paginated_response(items=items, page=page, page_size=page_size, total_items=total)
 
 
 @router.get("/skills/{log_id}", summary="我的技能调用日志详情")
@@ -151,12 +110,7 @@ def get_my_skill_log(
     db: Session = Depends(get_db),
 ):
     """按日志 ID 获取本人单条技能调用记录；他人日志返回 404。"""
-    row = _get_own_row(db, SkillCallLog, log_id, user.user_id)
-    titles = _session_title_map(db, [row.chat_id] if row.chat_id else [])
-    return success_response(data=_serialize(row, titles))
-
-
-# ── Sub-agent call logs ─────────────────────────────────────────────────────
+    return _get_my_log_detail(db, SkillCallLog, log_id, user.user_id)
 
 
 @router.get("/subagents", summary="我的子智能体调用日志")
@@ -173,41 +127,21 @@ def list_my_subagent_logs(
     db: Session = Depends(get_db),
 ):
     """分页查询本人的子智能体调用日志；only_parents（默认开）仅取顶层节点。"""
-    query = _apply_filters(
-        db.query(SubAgentCallLog),
+    return list_scoped_call_logs(
+        db,
+        SubAgentCallLog,
         {
             SubAgentCallLog.user_id: user.user_id,
             SubAgentCallLog.chat_id: chat_id,
             SubAgentCallLog.subagent_name: subagent_name,
             SubAgentCallLog.status: status,
         },
+        date_from=date_from,
+        date_to=date_to,
+        page=page,
+        page_size=page_size,
+        only_root_parents=only_parents,
     )
-    if only_parents:
-        query = query.filter(SubAgentCallLog.parent_subagent_log_id.is_(None))
-    query = _apply_date_range(query, SubAgentCallLog.created_at, date_from, date_to)
-    rows, total = _paginate(query, page, page_size, SubAgentCallLog.created_at)
-    titles = _session_title_map(db, [r.chat_id for r in rows if r.chat_id])
-    items = [_serialize(r, titles) for r in rows]
-    return paginated_response(items=items, page=page, page_size=page_size, total_items=total)
-
-
-def _collect_subagent_subtree_ids(db: Session, root_id: str, user_id: str) -> List[str]:
-    """BFS over parent_subagent_log_id (actual depth ≤ 2, no CTE needed)."""
-    all_ids = [root_id]
-    frontier = [root_id]
-    while frontier:
-        rows = (
-            db.query(SubAgentCallLog.id)
-            .filter(SubAgentCallLog.parent_subagent_log_id.in_(frontier))
-            .filter(SubAgentCallLog.user_id == user_id)
-            .all()
-        )
-        next_ids = [r.id for r in rows]
-        if not next_ids:
-            break
-        all_ids.extend(next_ids)
-        frontier = next_ids
-    return all_ids
 
 
 @router.get("/subagents/{log_id}", summary="我的子智能体调用日志详情")
@@ -217,41 +151,8 @@ def get_my_subagent_log(
     db: Session = Depends(get_db),
 ):
     """获取本人单条子智能体日志详情，含子步骤与整棵子树下的工具/技能调用。"""
-    row = _get_own_row(db, SubAgentCallLog, log_id, user.user_id)
-    titles = _session_title_map(db, [row.chat_id] if row.chat_id else [])
-    detail = _serialize(row, titles)
-
-    child_steps = (
-        db.query(SubAgentCallLog)
-        .filter(SubAgentCallLog.parent_subagent_log_id == log_id)
-        .filter(SubAgentCallLog.user_id == user.user_id)
-        .order_by(SubAgentCallLog.step_index)
-        .all()
-    )
-    detail["child_steps"] = [_serialize(s) for s in child_steps]
-
-    subtree_ids = _collect_subagent_subtree_ids(db, log_id, user.user_id)
-    tool_logs = (
-        db.query(ToolCallLog)
-        .filter(ToolCallLog.subagent_log_id.in_(subtree_ids))
-        .filter(ToolCallLog.user_id == user.user_id)
-        .order_by(ToolCallLog.created_at)
-        .all()
-    )
-    detail["tool_calls"] = [_serialize(t) for t in tool_logs]
-
-    skill_logs = (
-        db.query(SkillCallLog)
-        .filter(SkillCallLog.subagent_log_id.in_(subtree_ids))
-        .filter(SkillCallLog.user_id == user.user_id)
-        .order_by(SkillCallLog.created_at)
-        .all()
-    )
-    detail["skill_calls"] = [_serialize(s) for s in skill_logs]
-    return success_response(data=detail)
-
-
-# ── Personal usage ──────────────────────────────────────────────────────────
+    row = get_own_log_row(db, SubAgentCallLog, log_id, user.user_id)
+    return success_response(data=build_subagent_detail(db, row, user_id=user.user_id))
 
 
 @router.get("/usage", summary="我的模型用量明细")
@@ -279,7 +180,6 @@ def list_my_usage(
         .filter(model_usage_message_filter())
     )
     query = _apply_date_range(query, ChatMessage.created_at, date_from, date_to)
-
     total = query.count()
     rows = (
         query.order_by(desc(ChatMessage.created_at))
@@ -316,11 +216,7 @@ def my_usage_summary(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """按天或模型聚合本人的请求数与 Token 用量。
-
-    Token 数在 Python 侧从 usage JSON 累加——SQLite（本地单机模式）与
-    PostgreSQL 的 JSON 取数方言不同，个人数据量小，不值得写双方言 SQL。
-    """
+    """按天或模型聚合本人的请求数与 Token 用量。"""
     group_col = func.date(ChatMessage.created_at) if group_by == "day" else ChatMessage.model
     query = (
         db.query(group_col.label("group_key"), ChatMessage.usage)

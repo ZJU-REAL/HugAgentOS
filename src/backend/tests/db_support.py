@@ -111,3 +111,23 @@ def run_alembic(repo_root: Path, database_url: str, *args: str) -> None:
         capture_output=True,
         text=True,
     )
+
+
+def memory_session(*, tables=None, monkeypatch=None, patch_modules=()):
+    """Context manager yielding a fresh in-memory SQLite Session and disposing on exit."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _cm():
+        engine = memory_engine(tables=tables)
+        factory = session_factory(engine)
+        if monkeypatch is not None:
+            patch_session_local(monkeypatch, factory, *patch_modules)
+        session = factory()
+        try:
+            yield session
+        finally:
+            session.close()
+            engine.dispose()
+
+    return _cm()

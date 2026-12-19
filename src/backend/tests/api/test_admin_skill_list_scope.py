@@ -14,7 +14,7 @@ from sqlalchemy.pool import StaticPool
 from api.routes.v1 import admin_skills
 from core.capabilities.skills.backends import CompositeBackend, DatabaseBackend, FilesystemBackend
 from core.capabilities.skills.loader import MultiSourceSkillLoader
-from core.db.models import AdminSkill
+from core.db.models import AdminSkill, ContentBlock
 
 
 @pytest.fixture
@@ -23,6 +23,7 @@ def skill_api(monkeypatch, tmp_path):
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     AdminSkill.__table__.create(engine)
+    ContentBlock.__table__.create(engine)  # skill writes move the capability revision
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(
         DatabaseBackend, "_get_session_and_model", lambda self: (sessions, AdminSkill)

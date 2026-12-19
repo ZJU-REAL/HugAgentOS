@@ -278,7 +278,8 @@ async def review_requirement(
     try:
         # The reviewer's stream is **not forwarded** to the user bubble — it's an internal judge, only its final text verdict is collected.
         # subagent_scope attributes the reviewer's internal read/grep/... tool calls to this sub-agent log (auditable).
-        with log_context.subagent_scope(sub_log_id, source="loop_reviewer"):
+        # source stays "subagent": tool_call_logs rejects other values, and the linked review record says which kind.
+        with log_context.subagent_scope(sub_log_id):
             async for et, payload in sa.stream(
                 [{"role": "user", "content": prompt}],
                 {

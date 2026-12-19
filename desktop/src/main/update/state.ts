@@ -35,7 +35,7 @@ export function subscribe(listener: Listener): () => void {
   return () => listeners.delete(listener);
 }
 
-export interface UpdateGuard {
+interface UpdateGuard {
   release(): void;
 }
 

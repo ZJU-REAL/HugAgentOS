@@ -11,7 +11,6 @@ from core.models import embedding as vector_embedding
 
 import pytest
 
-from core.evolution.cycle import loop as L
 from core.evolution.profiles import personal as PE
 from core.evolution.cycle import readiness as R
 

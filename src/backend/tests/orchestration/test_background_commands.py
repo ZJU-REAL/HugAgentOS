@@ -12,19 +12,16 @@ import core.sandbox.commands.notifications as commands_notifications
 import core.sandbox.commands.runtime as commands_runtime
 import pytest
 from core.db import models
-from core.db.engine import Base
 from core.sandbox.commands.runtime import CommandRuntime
 from core.sandbox.commands import store
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from tests.orchestration.command_test_support import source_run
+from tests.db_support import file_engine
 
 
 @pytest.fixture
 def command_db(tmp_path, monkeypatch):
-    engine = create_engine("sqlite:///" + str(tmp_path / "commands.db"),
-                           connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
+    engine = file_engine(str(tmp_path / 'commands.db'))
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     monkeypatch.setattr(store, "SessionLocal", factory)
     import core.sandbox.commands.events as events

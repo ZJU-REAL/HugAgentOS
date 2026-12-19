@@ -1,9 +1,7 @@
 """Task sessions, generated outputs, desktop ownership and local consent."""
 import time
 import pytest
-from types import SimpleNamespace
-from sqlalchemy import select
-from core.db.models import UserShadow,ChatSession,ChatRun,Artifact
+from core.db.models import UserShadow, Artifact
 from personal_agent.models import PersonalWorkItem, PersonalDeviceCommand
 from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit

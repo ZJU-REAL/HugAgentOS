@@ -4,7 +4,7 @@ import io
 import json
 import zipfile
 from urllib.parse import quote
-from tests.features.workbench.test_workbench_plugin_routes import client, upload, plugin_items, launched
+from tests.features.workbench.test_workbench_plugin_routes import client, upload, launched
 from tests.features.workbench.workbench_plugin_support import package
 
 

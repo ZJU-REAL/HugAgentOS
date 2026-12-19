@@ -43,7 +43,7 @@ def register_front_tools(toolkit, request, loader=None):
     from personal_agent.conversation.router.turn import current_turn, owned
     from personal_agent.workspace.files import read_file
     from personal_agent.workspace.files import write_file
-    from personal_agent.scheduling.schedules import create, delete, listing
+    from personal_agent.scheduling.schedules import listing
     from personal_agent.context import AgentContext
     from personal_agent.memory import store
     ident, uid = request.profile_ref, str(request.current_user_id)
@@ -254,45 +254,22 @@ def register_front_tools(toolkit, request, loader=None):
         versions[target] = data["etag"]
         return saved(data)
 
-    @off_loop
-    def pa_set_name(name: str) -> ToolChunk:
-        """Change your own name when the user gives you a new one."""
+    from personal_agent.tools._shared import build_schedule_tools, build_set_name_tool
+
+    @contextmanager
+    def _attended_session():
         attended()
         with checked(turn()) as db:
-            return response({"name": AgentContext(db, uid).identity.configure({"name": name})["config"]["name"]})
+            yield db
 
-    @off_loop
-    def pa_schedule_create(title: str, instruction: str, cron: str = "", run_at: str = "", timezone: str = "") -> ToolChunk:
-        """Create a scheduled task that later runs as a background task. cron: five fields in local time, such as
-        "0 8 * * *" for 08:00 daily or "*/30 * * * *" for every 30 minutes (at least ten minutes apart); or
-        run_at: one ISO local time. timezone defaults to the user's. For a check, say in the instruction when
-        to report and that it stays quiet otherwise."""
-        with checked(turn(changes_tasks=True)) as db:
-            return response(create(db, uid, title, instruction, cron, run_at, timezone))
-
-    @off_loop
-    def pa_schedule_list() -> ToolChunk:
-        """List the scheduled tasks and their next run times."""
+    def _list_schedules():
         with checked(turn()) as db:
-            return response(listing(db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == uid))))
+            return listing(db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == uid)))
 
-    @off_loop
-    def pa_schedule_update(schedule_id: str, title: str | None = None, instruction: str | None = None,
-                                 cron: str | None = None, run_at: str | None = None,
-                                 timezone: str | None = None, enabled: bool | None = None) -> ToolChunk:
-        """Edit an existing schedule in place. List schedules first to identify it. Omit unchanged fields;
-        use enabled=false to pause. Give cron for repeats or run_at for a one-time ISO local time."""
-        from personal_agent.scheduling.schedules import update_schedule
-        patch = {k: v for k, v in {"title": title, "instruction": instruction, "cron": cron,
-                 "run_at": run_at, "timezone": timezone, "enabled": enabled}.items() if v is not None}
-        with checked(turn(changes_tasks=True)) as db:
-            return response(update_schedule(db, uid, schedule_id, patch))
-
-    @off_loop
-    def pa_schedule_delete(schedule_id: str) -> ToolChunk:
-        """Delete one scheduled task when the user asks to stop it."""
-        with checked(turn(changes_tasks=True)) as db:
-            return response(delete(db, uid, schedule_id))
+    pa_set_name = build_set_name_tool(uid, _attended_session)
+    pa_schedule_create, pa_schedule_list, pa_schedule_update, pa_schedule_delete = build_schedule_tools(
+        uid, lambda: checked(turn(changes_tasks=True)), _list_schedules
+    )
 
     @off_loop
     def pa_stay_quiet(reason: str) -> ToolChunk:

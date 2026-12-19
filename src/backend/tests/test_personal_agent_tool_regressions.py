@@ -3,6 +3,7 @@ from personal_agent.identity import capabilities as identity_capabilities
 import personal_agent.workspace.files as _pa_files
 import pytest
 from personal_agent.context import AgentContext
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 
 @pytest.mark.asyncio
@@ -23,9 +24,7 @@ async def test_exports_with_same_requested_name_create_distinct_current_files(se
     from personal_agent.tools import email
     from personal_agent.tasks.execution import current_execution
     current_execution.set(None)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr(email, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools, email)
     class Provider:
         content = b"current-first"
         async def get_file(self, *args, **kwargs): return self.content
@@ -96,9 +95,7 @@ async def test_edit_file_replaces_one_exact_entry_after_read(sessions, monkeypat
     from personal_agent.tasks.execution import current_execution
     current_execution.set(None)
     from personal_agent.tools import email
-    for module in (tools, email):
-        monkeypatch.setattr(module, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools, email)
     class Provider:
         files = {"/workspace/USER.md": "- 优先简洁\n- 总是中文\n- 总是中文\n".encode()}
         async def get_file(self, box, path, user_id=None): return self.files[path]

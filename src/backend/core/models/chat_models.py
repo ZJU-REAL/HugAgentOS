@@ -44,10 +44,9 @@ async def close_loop_http_clients() -> None:
     import asyncio
 
     loop_id = id(asyncio.get_running_loop())
-    keys = [key for key in list(process_state().HTTP_CLIENTS) if key[0] == loop_id]
-    for key in keys:
-        client = process_state().HTTP_CLIENTS.pop(key)
-        await client.aclose()
+    clients = process_state().HTTP_CLIENTS
+    for key in [k for k in list(clients) if k[0] == loop_id]:
+        await clients.pop(key).aclose()
 
 
 def _make_http_client(
@@ -115,6 +114,8 @@ def _make_openai_compatible(
     stream: bool,
     context_size: int,
     reasoning_effort_is_wire: bool = False,
+    reasoning_field: str = "",
+    thinking_off: Optional[str] = None,
 ) -> OpenAICompatChatModel:
     azure: dict | None = None
     actual_model = model
@@ -122,12 +123,12 @@ def _make_openai_compatible(
         azure = {"api_version": provider_extra.get("api_version", "")}
         actual_model = provider_extra.get("deployment") or model
 
-    extra_body: dict[str, Any] = {
-        "chat_template_kwargs": _build_chat_template_kwargs(
-            disable_thinking=disable_thinking,
-            reasoning_effort=reasoning_effort,
-        )
-    }
+    if disable_thinking:
+        extra_body: dict[str, Any] = _thinking_off_body(thinking_off, responses=False)
+    else:
+        extra_body = {
+            "chat_template_kwargs": _build_chat_template_kwargs(reasoning_effort=reasoning_effort)
+        }
     if reasoning_effort_is_wire and reasoning_effort is not None:
         extra_body["chat_template_kwargs"] = {
             "thinking": True,
@@ -159,7 +160,26 @@ def _make_openai_compatible(
         provider_id=spec.id,
         extra_body=extra_body,
         azure=azure,
+        reasoning_field=reasoning_field,
+        thinking_off_prompt=disable_thinking and _prompt_switch(thinking_off),
     )
+
+
+def _thinking_off_body(control: Optional[str], *, responses: bool) -> dict[str, Any]:
+    """Request fields that turn thinking off with the endpoint's probed control.
+
+    ``None`` (the control is not settled, or the caller has no model row) sends the
+    template switch every endpoint received before controls were probed.
+    """
+    from core.models.thinking_off import control_or_unsettled, wire_fields
+
+    return wire_fields(control or control_or_unsettled(None, ""), responses=responses)
+
+
+def _prompt_switch(control: Optional[str]) -> bool:
+    from core.models.thinking_off import uses_prompt_switch
+
+    return bool(control) and uses_prompt_switch(control)
 
 
 def wants_responses(spec, api_protocol: Optional[str]) -> bool:
@@ -205,19 +225,20 @@ def _make_openai_responses(
     stream: bool,
     context_size: int,
     reasoning_effort_is_wire: bool = False,
+    thinking_off: Optional[str] = None,
 ):
     """Build the Responses-protocol twin of ``_make_openai_compatible``."""
     from core.models.responses import OpenAICompatResponsesModel
 
-    # The thinking switch keeps the same mechanism as the chat line: vLLM-style servers
-    # read chat_template_kwargs on both protocols, so a model behaves identically no
-    # matter which wire it is reached over.
-    extra_body: dict[str, Any] = {
-        "chat_template_kwargs": _build_chat_template_kwargs(
-            disable_thinking=disable_thinking,
-            reasoning_effort=reasoning_effort,
-        )
-    }
+    # Thinking on keeps the same mechanism as the chat line: vLLM-style servers read
+    # chat_template_kwargs on both protocols. Thinking off uses the endpoint's probed
+    # control (``reasoning.effort`` travels in the body like the other fields).
+    if disable_thinking:
+        extra_body: dict[str, Any] = _thinking_off_body(thinking_off, responses=True)
+    else:
+        extra_body = {
+            "chat_template_kwargs": _build_chat_template_kwargs(reasoning_effort=reasoning_effort)
+        }
     # The effort deliberately does not go into Parameters: that field is a strict enum
     # of the API's own vocabulary, and the product's thinking levels are UI concepts
     # that do not all map onto it ("max" raises a validation error and the model cannot
@@ -244,6 +265,7 @@ def _make_openai_responses(
         extra_body=extra_body,
         reasoning_effort=reasoning_effort,
         reasoning_effort_is_wire=reasoning_effort_is_wire,
+        thinking_off_prompt=disable_thinking and _prompt_switch(thinking_off),
     )
 
 
@@ -263,8 +285,13 @@ def make_chat_model(
     context_size: Optional[int] = None,
     api_protocol: Optional[str] = None,
     reasoning_effort_is_wire: bool = False,
+    reasoning_field: str = "",
+    thinking_off: Optional[str] = None,
 ) -> ChatModelBase:
     """Construct a ChatModel dispatched by provider (AgentScope 2.0).
+
+    ``disable_thinking`` is the caller's intent; ``thinking_off`` is how this endpoint turns
+    thinking off (``extra_config.thinking_off``, see :mod:`core.models.thinking_off`).
 
     When the provider is unknown or empty, falls back to openai_compatible (backward
     compatible with existing data).
@@ -309,6 +336,7 @@ def make_chat_model(
             provider_extra=provider_extra,
             context_size=context_size,
             stream=stream,
+            http_client=_make_http_client(timeout),
         )
     # engine == "openai" (incl. azure_openai and all OpenAI-compatible vendor presets)
     if wants_responses(spec, api_protocol):
@@ -325,6 +353,7 @@ def make_chat_model(
             stream=stream,
             context_size=context_size,
             reasoning_effort_is_wire=reasoning_effort_is_wire,
+            thinking_off=thinking_off,
         )
     return _make_openai_compatible(
         spec,
@@ -340,6 +369,8 @@ def make_chat_model(
         stream=stream,
         context_size=context_size,
         reasoning_effort_is_wire=reasoning_effort_is_wire,
+        reasoning_field=reasoning_field,
+        thinking_off=thinking_off,
     )
 
 
@@ -365,6 +396,7 @@ def build_model_for_mode(
     """
     disable_thinking = mode in ("fast", "turbo")
     from core.models.reasoning_effort import resolve_reasoning_effort
+    from core.models.thinking_off import control_for_model
 
     reasoning_effort = resolve_reasoning_effort(resolved.extra, mode)
     model = make_chat_model(
@@ -382,6 +414,8 @@ def build_model_for_mode(
         stream=stream,
         api_protocol=(resolved.extra or {}).get("api_protocol"),
         reasoning_effort_is_wire="reasoning_effort_levels" in (resolved.extra or {}),
+        reasoning_field=(resolved.extra or {}).get("reasoning_field") or "",
+        thinking_off=control_for_model(resolved) if disable_thinking else None,
     )
 
     model.resolved_model_provider_id = resolved.provider_id
@@ -420,10 +454,14 @@ def get_default_model(
     )
 
 
-def get_summarize_model(cfg: ModelConfig | None = None) -> ChatModelBase:
+def get_summarize_model(
+    cfg: ModelConfig | None = None, *, disable_thinking: bool = False
+) -> ChatModelBase:
     cfg = cfg or ModelConfig()
     resolved = _resolve_or_dummy("summarizer")
     if resolved:
+        from core.models.thinking_off import control_for_model
+
         # 2.0 OpenAIChatModel takes the bare model name; strip the 1.x "openai:" routing prefix.
         model_name = resolved.model_name.replace("openai:", "")
         return make_chat_model(
@@ -436,6 +474,9 @@ def get_summarize_model(cfg: ModelConfig | None = None) -> ChatModelBase:
             provider=resolved.provider,
             provider_extra=resolved.provider_extra,
             api_protocol=(resolved.extra or {}).get("api_protocol"),
+            reasoning_field=(resolved.extra or {}).get("reasoning_field") or "",
+            disable_thinking=disable_thinking,
+            thinking_off=control_for_model(resolved) if disable_thinking else None,
         )
     return make_chat_model(
         model="dummy-model",
@@ -444,6 +485,7 @@ def get_summarize_model(cfg: ModelConfig | None = None) -> ChatModelBase:
         timeout=cfg.timeout,
         base_url="",
         api_key="",
+        disable_thinking=disable_thinking,
         context_size=4096,  # dummy placeholder, same as above: participates in no computation
     )
 
@@ -455,14 +497,13 @@ __all__ = [
     "build_model_for_mode",
     "get_default_model",
     "get_summarize_model",
-    "close_loop_http_clients",
     "wants_responses",
 ]
 
 
 @dataclass
 class ChatModelsState:
-    HTTP_CLIENTS: dict[tuple[int, float], httpx.AsyncClient] = field(default_factory=lambda: {})
+    HTTP_CLIENTS: dict[tuple[int, float], httpx.AsyncClient] = field(default_factory=dict)
 
 
 _STATE = ChatModelsState()

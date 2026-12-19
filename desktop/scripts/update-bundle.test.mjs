@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { tempDir } from "./test-helpers.mjs";
 import { slimArtifactName, writeUpdateBundleInputs } from "./update-bundle.mjs";
 
 const require = createRequire(import.meta.url);
-
-function scratch(t) {
-  const root = mkdtempSync(join(tmpdir(), "update-bundle-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  return root;
-}
 
 function loadConfig(env) {
   const saved = { ...process.env };
@@ -53,7 +47,7 @@ test("the update flavor swaps only the runtime archive and builds the updater ar
 });
 
 test("update inputs need the matching full build and leave its runtime cache intact", (t) => {
-  const root = scratch(t);
+  const root = tempDir(t, "update-bundle-");
   const build = { version: "1.0.6", target: "darwin-aarch64", hybridOnly: false, uos: false };
   assert.throws(() => writeUpdateBundleInputs(root, build), /run the full build/);
   mkdirSync(join(root, "generated", "server-ce"), { recursive: true });

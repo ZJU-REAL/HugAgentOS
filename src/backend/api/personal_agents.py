@@ -23,6 +23,30 @@ router = APIRouter(prefix="/v1/agents", tags=["User Agents"])
 logger = logging.getLogger(__name__)
 
 
+def parse_agent_upload_file(file: UploadFile) -> List[Dict[str, Any]]:
+    raw = file.file.read()
+    try:
+        return parse_agents_upload(file.filename or "", raw)
+    except ValueError as exc:
+        raise BadRequestError(str(exc))
+
+
+def call_agent_service(
+    fn,
+    *,
+    not_found_message: str = "Agent not found",
+    forbidden_status: int = 403,
+    forbidden_message: str = "Access denied",
+):
+    try:
+        return success_response(data=fn())
+    except LookupError:
+        return error_response(code=404, message=not_found_message, status_code=404)
+    except PermissionError as exc:
+        msg = forbidden_message or str(exc)
+        return error_response(code=forbidden_status, message=msg, status_code=forbidden_status)
+
+
 def _require_can_add_agent(user_id: str, db: Session) -> None:
     require_capability(db, user_id, "can_add_agent", "管理员未开放自建子智能体功能")
 
@@ -124,11 +148,7 @@ def import_agents(
     JSON 数组文件。需 ``can_add_agent`` 权限。
     """
     _require_can_add_agent(str(user.user_id), db)
-    raw = file.file.read()
-    try:
-        items = parse_agents_upload(file.filename or "", raw)
-    except ValueError as exc:
-        raise BadRequestError(str(exc))
+    items = parse_agent_upload_file(file)
 
     svc = UserAgentService(db)
     agents = []
@@ -194,13 +214,7 @@ def get_agent(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    try:
-        agent = UserAgentService(db).get_by_id(agent_id, user_id=user.user_id)
-    except LookupError:
-        return error_response(code=404, message="Agent not found", status_code=404)
-    except PermissionError:
-        return error_response(code=403, message="Access denied", status_code=403)
-    return success_response(data=agent)
+    return call_agent_service(lambda: UserAgentService(db).get_by_id(agent_id, user_id=user.user_id))
 
 
 class AgentToggleRequest(BaseModel):
@@ -265,19 +279,15 @@ def update_agent(
 
     require_edit_permission(db, user.user_id, data)
 
-    try:
-        agent = UserAgentService(db).update(
+    return call_agent_service(
+        lambda: UserAgentService(db).update(
             agent_id,
             user_id=user.user_id,
             operator_name=user.username,
             owner_type="user",
             data=data,
         )
-    except LookupError:
-        return error_response(code=404, message="Agent not found", status_code=404)
-    except PermissionError:
-        return error_response(code=403, message="Access denied", status_code=403)
-    return success_response(data=agent)
+    )
 
 
 @router.delete("/{agent_id}", summary="删除个人子智能体")
@@ -286,13 +296,12 @@ def delete_agent(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    try:
-        UserAgentService(db).delete(agent_id, user_id=user.user_id, owner_type="user")
-    except LookupError:
-        return error_response(code=404, message="Agent not found", status_code=404)
-    except PermissionError:
-        return error_response(code=403, message="Access denied", status_code=403)
-    return success_response(data={"deleted": True})
+    return call_agent_service(
+        lambda: (
+            UserAgentService(db).delete(agent_id, user_id=user.user_id, owner_type="user"),
+            {"deleted": True},
+        )[1]
+    )
 
 
 __all__ = ["AgentCreateRequest", "AgentUpdateRequest", "router"]

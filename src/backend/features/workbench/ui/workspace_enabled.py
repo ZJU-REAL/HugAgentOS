@@ -5,7 +5,6 @@ from core.db.models import ContentBlock, UserShadow
 from core.infra.time import utc_now
 from sqlalchemy.orm.attributes import flag_modified
 
-
 def workspace_only(row):
     components = row.component_ids or {}
     ui = row.ui_contributions or {}
@@ -16,18 +15,15 @@ def workspace_only(row):
         and bool((ui.get("contributes") or {}).get("applications"))
     )
 
-
 def preference_key(user_id, install_id):
     digest = hashlib.sha256((user_id + "\0" + install_id).encode()).hexdigest()
     return "workbench.plugin_enabled:" + digest
-
 
 def enabled(db, row, user_id):
     if not workspace_only(row) or (row.import_report or {}).get("workspace_enabled") is False:
         return False
     preference = db.get(ContentBlock, preference_key(user_id, row.install_id)) if user_id else None
     return preference is None or preference.payload.get("enabled") is True
-
 
 def set_enabled(db, row, value, user_id=None):
     if not workspace_only(row):

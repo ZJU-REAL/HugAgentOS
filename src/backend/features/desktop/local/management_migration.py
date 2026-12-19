@@ -1,9 +1,4 @@
-"""Move legacy desktop skill rows once into the authoritative capability index.
-
-Backups and row removal share the registry transaction. Historical immutable bytes
-remain available; a removed installation is never reactivated by a legacy row.
-Plugin-owned rows remain owned by their legacy plugin until that package migrates.
-"""
+"""Move legacy desktop skill rows once into the authoritative capability index."""
 from sqlalchemy import inspect as inspect_model
 import hashlib
 import tempfile
@@ -20,7 +15,6 @@ from features.desktop.local.skills import service as lifecycle
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 from core.capabilities.constants import SKILL_MD_NAME
 
-
 def _backup(db, row):
     key = "local-management-v1:" + hashlib.sha256(row.skill_id.encode()).hexdigest()
     if db.get(ContentBlock, key) is None:
@@ -30,7 +24,6 @@ def _backup(db, row):
         import json
         from core.infra.crypto import encrypt_secret
         db.add(ContentBlock(id=key, payload={"encrypted": encrypt_secret(json.dumps({"table": "admin_skills", "row": payload})), "version": 1}))
-
 
 @serialized
 def migrate():

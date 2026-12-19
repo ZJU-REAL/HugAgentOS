@@ -4,10 +4,9 @@ from __future__ import annotations
 import pytest
 
 from core.models import embedding as vector_embedding
-from core.models import embedding_state
+from core.models import embedding_facts
 from features.knowledge import kb_vector, kb_vector_state, vector_client, vector_indexing
 from tests.features.knowledge.kb_vector_support import CURRENT, LEGACY, FakeClient, install_fake_pymilvus
-from core.config.settings import settings
 from features.knowledge.vector_client import PARTITION_COUNT, SPARSE_TEXT_FIELD_MAX_BYTES
 
 
@@ -49,7 +48,7 @@ def test_lite_keeps_legacy_collection(monkeypatch):
 def test_ready_collection_costs_no_round_trip(monkeypatch):
     client = FakeClient({CURRENT}, dim=8)
     monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 8)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: 8)
 
     vector_client.get_or_create_collection()
     first = len(client.calls)
@@ -90,8 +89,7 @@ def test_new_server_collection_uses_hnsw_partition_key_and_bm25(monkeypatch):
     install_fake_pymilvus(monkeypatch)
     client = FakeClient()
     monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 8)
-    monkeypatch.setattr(vector_embedding, "measured_embed_dim", lambda: 8)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: 8)
 
     vector_client.get_or_create_collection()
 
@@ -111,14 +109,17 @@ def test_new_server_collection_uses_hnsw_partition_key_and_bm25(monkeypatch):
     assert kb_vector_state.VERIFIED_COLLECTION_DIM == 8
 
 
-def test_collection_is_not_created_at_a_guessed_dimension(monkeypatch):
+def test_collection_is_not_created_when_the_dimension_is_unknown(monkeypatch):
     install_fake_pymilvus(monkeypatch)
     client = FakeClient()
     monkeypatch.setattr(vector_client, "get_client", lambda: client)
-    monkeypatch.setattr(vector_embedding, "detect_embed_dim", lambda: 1024)
-    monkeypatch.setattr(vector_embedding, "measured_embed_dim", lambda: None)
 
-    with pytest.raises(RuntimeError, match="无法确认向量维度"):
+    def _unsettled():
+        raise embedding_facts.EmbeddingFactsUnavailable("向量模型的输出维度尚未探明")
+
+    monkeypatch.setattr(vector_embedding, "embedding_dim", _unsettled)
+
+    with pytest.raises(RuntimeError, match="尚未探明"):
         vector_client.get_or_create_collection()
 
     assert client.created == {}
@@ -136,25 +137,6 @@ def test_dense_search_params_follow_the_active_index(monkeypatch, index, params)
     monkeypatch.setattr(kb_vector_state, "ACTIVE_INDEX", index)
 
     assert vector_client.dense_search_params(90) == params
-
-
-def test_failed_dimension_probe_is_not_retried_immediately(monkeypatch):
-    calls = []
-
-    def _down(*_args, **_kwargs):
-        calls.append(1)
-        raise ConnectionError("embedding down")
-
-    monkeypatch.setattr(vector_embedding, "resolve_embed_config", lambda: ("http://e", "m", ""))
-    monkeypatch.setattr(vector_embedding, "embed_text", _down)
-    state = embedding_state.process_state()
-    monkeypatch.setattr(state, "DETECTED_DIM_CACHE", {})
-    monkeypatch.setattr(state, "FAILED_DIM_PROBE_AT", {})
-
-    for _ in range(3):
-        assert vector_embedding.detect_embed_dim() == settings.memory.embed_dims
-
-    assert len(calls) == 1
 
 
 def _embedding_down(*_args, **_kwargs):

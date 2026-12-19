@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
+from core.models.providers.registry import get_spec, serves
 from core.models.repository import get_active_role_provider
 from core.chat.constants import AUDIO_MAX_BYTES, AUDIO_MAX_SECONDS
 
@@ -24,7 +25,9 @@ def resolve_audio_model(db) -> AudioModel | None:
     provider = get_active_role_provider(db, "audio_transcription", provider_type="audio")
     if not provider or not provider.base_url.strip() or not provider.model_name.strip():
         return None
-    if provider.provider not in ("audio_compatible", "openai_compatible", "openai"):
+    # Dictation posts to ``{base_url}/audio/transcriptions``: the configured provider must
+    # declare audio support and speak the OpenAI wire protocol.
+    if not serves(provider.provider, "audio") or get_spec(provider.provider).engine != "openai":
         return None
     model = AudioModel(provider.base_url.strip().rstrip("/"), provider.api_key, provider.model_name)
     try:

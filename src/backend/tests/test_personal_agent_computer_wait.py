@@ -1,5 +1,6 @@
 """Computer contention defers work without asking its owner to retry."""
 import pytest
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions, personal_agent_on
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalWorkItem
@@ -9,8 +10,7 @@ async def test_busy_desktop_resumes_after_release_and_survives_worker_restart(se
     from core.infra.ephemeral import LocalEphemeralState
     from personal_agent.computer import computer_wait
     state = LocalEphemeralState()
-    monkeypatch.setattr(computer_wait, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, computer_wait)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", lambda: state)
     with sessions() as db:
         svc = AgentContext(db, "owner")
@@ -37,8 +37,7 @@ async def test_busy_desktop_resumes_after_release_and_survives_worker_restart(se
 async def test_auto_resume_never_overrides_user_pause_or_unknown_effect(sessions, monkeypatch, status, receipt, pending):
     from core.infra.ephemeral import LocalEphemeralState
     from personal_agent.computer import computer_wait
-    monkeypatch.setattr(computer_wait, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, computer_wait)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", LocalEphemeralState)
     with sessions() as db:
         svc = AgentContext(db, "owner")
@@ -66,8 +65,7 @@ async def test_action_not_dispatched_or_marked_unknown_while_desktop_busy(sessio
     state = ephemeral.LocalEphemeralState()
     monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", lambda: state)
-    for module in (computer_wait, tools, approvals): monkeypatch.setattr(module, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, computer_wait, tools, approvals)
     monkeypatch.setattr(computer, "LOCK_WAIT_ATTEMPTS", 1)
     monkeypatch.setattr(computer, "LOCK_POLL_SECONDS", 0)
     calls = []
@@ -119,8 +117,7 @@ async def test_action_not_dispatched_or_marked_unknown_while_desktop_busy(sessio
 async def test_legacy_busy_wait_requeues_without_manual_retry(sessions, monkeypatch):
     from core.infra.ephemeral import LocalEphemeralState
     from personal_agent.computer import computer_wait
-    monkeypatch.setattr(computer_wait, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, computer_wait)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", LocalEphemeralState)
     with sessions() as db:
         svc = AgentContext(db, "owner")

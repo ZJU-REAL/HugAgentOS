@@ -9,12 +9,12 @@ import { MINISIGN_MAX_BYTES } from '../constants.ts';
 
 const SPKI_ED25519 = Buffer.from('302a300506032b6570032100', 'hex');
 
-export interface MinisignPublicKey {
+interface MinisignPublicKey {
   keyId: Buffer;
   key: KeyObject;
 }
 
-export interface MinisignSignature {
+interface MinisignSignature {
   keyId: Buffer;
   signature: Buffer;
   trustedComment: string;
@@ -46,7 +46,7 @@ export function parsePublicKey(encoded: string): MinisignPublicKey {
   return { keyId: raw.subarray(2, 10), key };
 }
 
-export function parseSignature(encoded: string): MinisignSignature {
+function parseSignature(encoded: string): MinisignSignature {
   const textLines = lines(decodeText(encoded, 'signature'));
   if (!textLines[0]?.startsWith('untrusted comment:')) throw new Error('invalid signature');
   const raw = base64Bytes(textLines[1], 74, 'signature');

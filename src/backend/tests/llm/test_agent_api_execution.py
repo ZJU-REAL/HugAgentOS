@@ -62,7 +62,7 @@ with SessionLocal() as db:
             db, display_name=name, provider_type="chat",
             base_url=f"http://127.0.0.1:{server.server_port}/v1",
             api_key="test-only", model_name=name,
-            extra_config={"context_length": 32768, "api_protocol": "chat_completions"},
+            extra_config={"context_length": 32768, "api_protocol": "chat_completions", "thinking_off": "chat_template_kwargs"},
         ).provider_id
     main_id = add_model("owner-main")
     child_id = add_model("bound-api-agent")

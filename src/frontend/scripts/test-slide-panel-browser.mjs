@@ -2,16 +2,12 @@
 // where the panel covers the conversation, fades under reduced motion, and hands the
 // width back to CSS once it has opened.
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { buildFixture, openFixturePage, withBrowser } from './lib/browser-harness.mjs';
 
-const output = resolve('node_modules/.tmp/slide-panel-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: {
-    contents: `
+const { output } = await buildFixture({
+  name: 'slide-panel-browser',
+  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Layout } from 'antd';
@@ -53,44 +49,16 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `,
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-  },
-  outfile: resolve(output, 'fixture.js'),
-  bundle: true,
-  format: 'esm',
-  jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
 });
 
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}),
-});
-
-async function openPage({ width = 1600, reducedMotion = 'no-preference' } = {}) {
-  const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.errors = errors;
-  await page.route('http://panel.test/**', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/fixture.js' || path === '/fixture.css') {
-      return route.fulfill({
-        body: await readFile(resolve(output, path.slice(1))),
-        contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
-      });
-    }
-    return route.fulfill({
-      contentType: 'text/html',
-      body: '<html><head><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>',
-    });
+async function openPage(browser, { width = 1600, reducedMotion = 'no-preference' } = {}) {
+  const { page, errors } = await openFixturePage(browser, {
+    origin: 'http://panel.test', output, viewport: { width, height: 900 }, pageOptions: { reducedMotion },
+    style: 'body{margin:0}', fallbackApi: false, svgBody: null,
   });
-  await page.goto('http://panel.test');
+  page.errors = errors;
   await page.getByRole('button', { name: 'Chat', exact: true }).waitFor();
   await page.evaluate(() => {
-    // Count inert flips on the primary pane over the whole run.
     window.inertFlips = 0;
     new MutationObserver(records => { window.inertFlips += records.length; })
       .observe(document.querySelector('.jx-primaryPane'), { attributes: true, attributeFilter: ['inert'] });
@@ -138,9 +106,9 @@ const CANVAS = '.jx-canvasPanelSlot';
 const TOOL = '.jx-mainRow > div:last-child';
 const near = (a, b, tolerance = 1.5) => Math.abs(a - b) <= tolerance;
 
-try {
+await withBrowser(async (browser) => {
   // ── Desktop: expand is the default ──
-  const page = await openPage();
+  const page = await openPage(browser);
   const layoutWidth = await page.evaluate(mainWidth);
   const natural = Math.min(Math.max(400, layoutWidth * 0.66), layoutWidth - 420);
 
@@ -261,7 +229,7 @@ try {
   await page.close();
 
   // ── Narrow workspace: the canvas covers the pane, so it slides ──
-  const narrow = await openPage({ width: 1000 });
+  const narrow = await openPage(browser, { width: 1000 });
   frames = await sample(narrow, CANVAS, ['setOpen', true], 400);
   const cover = frames.filter(Boolean);
   const coverWidth = await narrow.evaluate(mainWidth);
@@ -276,14 +244,14 @@ try {
   await narrow.close();
 
   // ── Phone width: mobile shell also covers the pane ──
-  const phone = await openPage({ width: 390 });
+  const phone = await openPage(browser, { width: 390 });
   frames = await sample(phone, CANVAS, ['setOpen', true], 400);
   assert.equal(frames.filter(Boolean)[0].motion, 'slide');
   assert.deepEqual(phone.errors, []);
   await phone.close();
 
   // ── Reduced motion: opacity only ──
-  const still = await openPage({ reducedMotion: 'reduce' });
+  const still = await openPage(browser, { reducedMotion: 'reduce' });
   frames = await sample(still, CANVAS, ['setOpen', true], 300);
   const faded = frames.filter(Boolean);
   assert.equal(faded[0].motion, 'fade');
@@ -298,6 +266,4 @@ try {
   await still.close();
 
   console.log('PASS slide panel: expand default with pinned content and CSS width hand-off, resize target, fullscreen no-op and in-place exit, interrupt, tool panel, swap, slide mode, overlay/phone slide, reduced-motion fade, stable inert');
-} finally {
-  await browser.close();
-}
+});

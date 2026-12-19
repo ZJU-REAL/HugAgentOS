@@ -20,8 +20,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '浏览知识库、查看文档列表，并支持文档内检索。': 'Browse knowledge bases, view document lists, and search within documents.',
   '公共知识库': 'Public Knowledge Base',
   '可见性': 'Visibility',
-  '取消编辑': 'Cancel edit',
-  '保存内容': 'Save content',
   '公共': 'Public',
   '私有': 'Private',
   '已启用': 'Enabled',
@@ -40,7 +38,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '索引失败': 'Index Failed',
   '索引完成': 'Indexed',
   '重新索引文档': 'Reindex Document',
-  '文档已删除': 'Document deleted',
   '删除文档': 'Delete Document',
   '共 {n} 条': '{n} in total',
   '创建私有知识库': 'Create Private Knowledge Base',
@@ -69,7 +66,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '原文预览失败': 'Failed to preview the original file',
   '正在加载原文…': 'Loading original file…',
   '标签': 'Tags',
-  '+ 标签': '+ Tag',
   '+ 问题': '+ Question',
   '文档详情': 'Document Details',
   '重新索引': 'Reindex',
@@ -77,7 +73,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '确认上传': 'Confirm Upload',
   '分块方法': 'Chunking Method',
   '加载子块失败：{msg}': 'Failed to load child chunks: {msg}',
-  '问答对': 'Q&A Pairs',
   '推荐': 'Recommended',
 
   // SkillsPage
@@ -112,7 +107,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '加载文件失败': 'Failed to load file',
   '仅自己可见可用': 'Visible only to you',
   '上架分类': 'Marketplace Category',
-  '提交申请': 'Submit',
 
   // McpPage
   '管理连接器服务，并查看其作用范围与可靠性影响。': 'Manage connector services and review their scope and reliability impact.',
@@ -125,7 +119,6 @@ export const CATALOG_DICT: Record<string, string> = {
   '技能详情': 'Skill Details',
   '精选': 'Featured',
   '社区': 'Community',
-  '需配置': 'Config required',
   '已安装': 'Installed',
   '安装': 'Install',
   '配置凭据': 'Configure Credentials',
@@ -190,14 +183,12 @@ export const CATALOG_DICT: Record<string, string> = {
   '知道了': 'Got it',
   '已导入': 'Imported',
   '加载详情失败': 'Failed to load details',
-  '附带文件': 'Bundled files',
   '工具列表': 'Tools',
   '需运行时': 'Needs runtime',
   '{n} 个工具': '{n} tools',
   '插件管理': 'Plugin management',
   '插件市场': 'Plugin marketplace',
   '全局安装': 'Install globally',
-  '添加插件': 'Add plugin',
   '管理员配置': 'Administrator configuration',
   '账号连接': 'Account connection',
 

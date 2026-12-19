@@ -53,7 +53,7 @@ export function mimeFor(file: string): string {
   return MIME[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
 }
 
-export interface BootValues {
+interface BootValues {
   provisionMode: string;
   activeLocal: boolean;
   serverBase: string;

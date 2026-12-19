@@ -1,5 +1,4 @@
 """Regression tests for file_id-only attachment requests and bounded previews."""
-from core.llm.runtime import file_context as file_context_module
 from core.files import artifact_bytes as shared_artifact_bytes
 
 

@@ -1,11 +1,11 @@
 from features.desktop.api import desktop_capability
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 import pytest
 from features.desktop.capabilities.change_merge import revision
 from core.db.models import AdminMcpServer, AdminSkill, ContentBlock, InstalledPlugin
 from features.desktop.capability import workcopies as copies
 from fastapi import HTTPException
+from tests.http_support import make_api_client
 
 
 @pytest.fixture
@@ -159,10 +159,7 @@ def test_cloud_routes_keep_known_credentials_on_cloud(cloud, monkeypatch):
             )
         )
         db.commit()
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    client = TestClient(app)
+    client = make_api_client(desktop_capability.router, overrides={capability_dependencies.require_capability_user: lambda: 'user'})
     assert client.get("/v1/desktop/capability/workcopies/skill/secret").status_code == 422
     assert (
         client.post(

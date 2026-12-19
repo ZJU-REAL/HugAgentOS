@@ -1,27 +1,7 @@
 """Installed host implementation of local capability management."""
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Callable
+from core.harness.registry._slot import SingleSlot
 
-
-@dataclass
-class ManagerRegistration:
-    execute: Callable | None = None
-
-
-@lru_cache(maxsize=1)
-def manager_registration() -> ManagerRegistration:
-    return ManagerRegistration()
-
-
-def register_manager_executor(execute: Callable) -> None:
-    manager_registration().execute = execute
-
-
-def execute_manager(*, manager, server_id, headers, cloud_backed, tool_name, input_schema, arguments):
-    execute = manager_registration().execute
-    if execute is None:
-        raise RuntimeError("Local capability manager is not registered")
-    return execute(manager=manager, server_id=server_id, headers=headers,
-                   cloud_backed=cloud_backed, tool_name=tool_name,
-                   input_schema=input_schema, arguments=arguments)
+_slot = SingleSlot("execute", error="Local capability manager is not registered")
+manager_registration = _slot.accessor()
+register_manager_executor = _slot.register
+execute_manager = _slot.call_fn()

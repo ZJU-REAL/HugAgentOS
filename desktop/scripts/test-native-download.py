@@ -1,6 +1,5 @@
 """Regression tests for bounded, verified native downloads."""
 import hashlib
-import importlib.util
 import io
 import ssl
 import tempfile
@@ -9,9 +8,9 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location("native_installer", Path(__file__).with_name("install-native-tools.py"))
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
+from _test_helpers import load_script
+
+installer = load_script("install-native-tools")
 DATA = b"verified native executable"
 
 

@@ -7,7 +7,7 @@
  * internal layout stays free to change.
  */
 
-export { PluginView, type PluginViewProps } from './PluginView';
-export { PluginModuleFrame, type PluginModuleFrameProps } from './module/PluginModuleFrame';
+export { PluginView } from './PluginView';
+export { PluginModuleFrame } from './module/PluginModuleFrame';
 export { resolveText, fillTemplate } from './i18n';
 export { readText } from './pointer';

@@ -20,11 +20,9 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
-
 class PrivateRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
-
         async def private(request):
             try:
                 result = await handler(request)
@@ -44,12 +42,9 @@ class PrivateRoute(APIRoute):
                     "Referrer-Policy": "no-referrer",
                 }
                 raise
-
         return private
 
-
 router = APIRouter(tags=["workbench-auth"], route_class=PrivateRoute)
-
 
 def browser_write(request: Request):
     if request.headers.get("content-type", "").split(";")[0].lower().strip() != "application/json":
@@ -65,7 +60,6 @@ def browser_write(request: Request):
     if request.headers.get("sec-fetch-site") == "cross-site" and source not in allowed:
         raise HTTPException(403, detail={"code": "invalid_origin"})
 
-
 class AuthWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=0, strict=True)
@@ -80,14 +74,11 @@ class AuthWrite(BaseModel):
 
     @model_validator(mode="after")
     def mode_fields(self):
-        if self.mode != "exchange" and (
-            self.clientSecret or self.callback or self.audience or self.initiationUrl
-        ):
+        if self.mode != "exchange" and (self.clientSecret or self.callback or self.audience or self.initiationUrl):
             raise ValueError("unexpected exchange settings")
         if self.mode != "shared_identity" and (self.loginUrl or self.identityProvider):
             raise ValueError("unexpected identity settings")
         return self
-
 
 class Exchange(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -97,22 +88,17 @@ class Exchange(BaseModel):
     audience: str = Field(min_length=1, max_length=200)
     callback: str = Field(min_length=1, max_length=2048)
 
-
 @router.get("/admin/external-auth/{key}", dependencies=[Depends(require_config)])
 def auth_config(key: str, db: Session = Depends(get_db)):
     external_auth.definition(db, key)
     return success_response(data=external_auth.read(db, key))
 
-
 @router.put(
     "/admin/external-auth/{key}", dependencies=[Depends(require_config), Depends(browser_write)]
 )
-def update_auth(
-    key: str, body: AuthWrite, actor: str = Depends(console_actor), db: Session = Depends(get_db)
-):
+def update_auth(key: str, body: AuthWrite, actor: str = Depends(console_actor), db: Session = Depends(get_db)):
     data = external_auth.save(db, key, body.model_dump(), actor, trace_id_var.get())
     return success_response(data=data)
-
 
 @router.post("/external-auth/exchange", dependencies=[Depends(browser_write)])
 async def exchange(body: Exchange, request: Request):
@@ -126,7 +112,6 @@ async def exchange(body: Exchange, request: Request):
             raise HTTPException(401, detail={"code": "invalid_launch_ticket"})
     return success_response(data=data)
 
-
 class TargetChallenge(BaseModel):
     intent: str = Field(min_length=32, max_length=128)
     model_config = ConfigDict(extra="forbid")
@@ -135,12 +120,10 @@ class TargetChallenge(BaseModel):
     audience: str = Field(min_length=1, max_length=200)
     callback: str = Field(min_length=1, max_length=2048)
 
-
 class Authorization(BaseModel):
     model_config = ConfigDict(extra="forbid")
     challenge: str = Field(min_length=32, max_length=128)
     state: str = Field(min_length=32, max_length=128)
-
 
 @router.post("/external-auth/challenges", dependencies=[Depends(browser_write)])
 def challenge(body: TargetChallenge, request: Request, db: Session = Depends(get_db)):
@@ -148,13 +131,8 @@ def challenge(body: TargetChallenge, request: Request, db: Session = Depends(get
     credential = auth[len("Bearer ") :] if auth.startswith("Bearer ") else ""
     value = external_auth.challenge(db, body.model_dump(), credential)
     path = request.url.path.rsplit("/", 1)[0] + "/continue"
-    url = str(
-        request.url.replace(
-            path=path, query="", fragment=urlencode({"challenge": value, "state": body.state})
-        )
-    )
+    url = str(request.url.replace(path=path, query="", fragment=urlencode({"challenge": value, "state": body.state})))
     return success_response(data={"continueUrl": url})
-
 
 @router.post("/external-auth/authorize", dependencies=[Depends(browser_write)])
 def authorize(
@@ -175,7 +153,6 @@ def authorize(
     )
     return success_response(data={"url": url})
 
-
 @router.get("/external-auth/continue")
 def continue_login(request: Request):
     # This fixed host document contains no third-party code. A fragment never
@@ -183,7 +160,6 @@ def continue_login(request: Request):
     nonce = secrets.token_urlsafe(24)
     endpoint = request.url.path.rsplit("/", 1)[0] + "/authorize"
     import json
-
     html = f"""<!doctype html><html><body><p id="status">Authenticating…</p>
 <script nonce="{nonce}">
 const values=new URLSearchParams(location.hash.slice(1));

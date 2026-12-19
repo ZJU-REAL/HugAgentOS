@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import core.llm.runtime.model_steps as model_steps
+from core.chat.runtime.inflight_draft import persistable_step
 from core.infra.text_bounds import bound_result_for_display
 from core.chat.tool_log import (
     attach_subagent_step,
@@ -22,6 +25,26 @@ from core.chat.runtime import completion, snapshots, steering
 logger = get_logger(__name__)
 
 
+async def _record_step(turn, step) -> None:
+    # Made storable once, off the loop: a tool's full output can be large,
+    # and every later write and the final commit reuse this form.
+    turn.model_steps.append(await asyncio.to_thread(persistable_step, step))
+    turn.draft.mark_steps()
+
+
+def _opens_tool_calls(step) -> bool:
+    return any(
+        isinstance(block, dict) and block.get("type") == "tool_call"
+        for block in step.get("blocks") or ()
+    )
+
+
+async def _persist_tool_result(turn) -> None:
+    """A completed tool result is durable before anything after it is published."""
+    if not await snapshots._flush_inflight(turn) and not await snapshots._flush_inflight(turn):
+        raise RuntimeError("Could not persist completed tool result")
+
+
 async def consume_chunk(turn, chunk):
     chunk_type = chunk.get("type")
     if chunk_type == "model_dispatch":
@@ -33,10 +56,14 @@ async def consume_chunk(turn, chunk):
             phase="model_inflight",
             safety="replayable",
         )
+        # What the previous round settled (tool cards) is durable before the
+        # next model round starts — one write for all of that round's results.
+        await snapshots._flush_inflight(turn)
     elif chunk_type == "thinking":
         _thinking_evt = build_thinking_event(chunk, turn.chat_id)
         if _thinking_evt.get("delta"):
             turn.thinking_parts.append(str(_thinking_evt["delta"]))
+            turn.draft.mark_text()
         await turn.emit(_thinking_evt)
     elif chunk_type in {"ai_message", "content"}:
         delta = chunk.get("delta", "")
@@ -44,6 +71,7 @@ async def consume_chunk(turn, chunk):
             snapshots._flush_thinking(turn)
             turn.full_response += delta
             turn.segments.add_text(delta)
+            turn.draft.mark_text()
             await turn.emit(
                 {"type": "content", "event": "ai_message", "delta": delta, "chat_id": turn.chat_id}
             )
@@ -53,9 +81,15 @@ async def consume_chunk(turn, chunk):
         turn.full_response = replacement
         turn.round_block = None
         turn.thinking_log.clear()
-        model_steps.replace_final_text(turn.model_steps, replacement)
+        # Recorded steps are never changed in place (a write may be serialising
+        # them): the record is replaced, and the next write sends it whole.
+        turn.model_steps = model_steps.replace_final_text(
+            [dict(step) for step in turn.model_steps], replacement
+        )
         turn.segments.reset(preserve_compaction=True)
         turn.segments.add_text(replacement)
+        turn.draft.mark_text()
+        turn.draft.mark_steps()
         await turn.emit(
             {
                 "type": "content_replace",
@@ -72,8 +106,11 @@ async def consume_chunk(turn, chunk):
         turn.round_block = None
         _tc_evt = build_tool_call_event(chunk, turn.chat_id, turn.tool_calls_log)
         turn.segments.add_tools(turn.tool_calls_log)
+        turn.draft.touch_card(chunk.get("tool_id"))
         await turn.emit(_tc_evt)
-        await snapshots._flush_inflight(turn)
+        # No write of its own: the model response that made this call follows
+        # it as a model_step, and that step's write carries the card too —
+        # before the tool runs.
     elif chunk_type == "tool_call_start":
         snapshots._flush_thinking(turn)
         turn.round_block = None
@@ -86,29 +123,34 @@ async def consume_chunk(turn, chunk):
     elif chunk_type == "tool_result":
         step = chunk.get("model_step")
         if isinstance(step, dict):
-            turn.model_steps.append(step)
+            await _record_step(turn, step)
         _tr_evt = build_tool_result_event(chunk, turn.chat_id, turn.tool_calls_log)
         turn.segments.add_tools(turn.tool_calls_log)
+        turn.draft.touch_card(chunk.get("tool_id"))
         if isinstance(step, dict):
-            if not await snapshots._flush_inflight(turn) and (
-                not await snapshots._flush_inflight(turn)
-            ):
-                raise RuntimeError("Could not persist completed tool result")
+            # A producer that carries the canonical result on this event: the
+            # step and its card are durable, together, before it goes out.
+            await _persist_tool_result(turn)
+        # Otherwise the result step was the barrier (it precedes this event)
+        # and the settled card goes with the next write — at the latest when
+        # the next model round starts.
         await turn.emit(_tr_evt)
-        await snapshots._flush_inflight(turn)
     elif chunk_type == "model_step":
         step = chunk.get("step")
         if isinstance(step, dict):
-            turn.model_steps.append(step)
+            await _record_step(turn, step)
             if step.get("kind") == "tool_result":
-                if not await snapshots._flush_inflight(turn) and (
-                    not await snapshots._flush_inflight(turn)
-                ):
-                    raise RuntimeError("Could not persist completed tool result")
-            else:
+                # The canonical result is durable before the event that
+                # announces it (or, for plan tools, the plan bar) goes out.
+                await _persist_tool_result(turn)
+            elif _opens_tool_calls(step):
+                # The calls, their cards and the text before them are on record
+                # before the tools run. Steps that open no call (hook context,
+                # a final answer) ride along with the next write.
                 await snapshots._flush_inflight(turn)
     elif chunk_type == "compaction_progress":
         turn.segments.add_compaction(chunk)
+        turn.draft.mark_text()
         await turn.emit(chunk)
     elif chunk_type == "context_usage":
         await turn.emit({**chunk, "chat_id": turn.chat_id})
@@ -125,9 +167,10 @@ async def consume_chunk(turn, chunk):
         await turn.emit(pending_event)
     elif chunk_type == "subagent_event":
         try:
-            attach_subagent_step(
-                turn.tool_calls_log, str(chunk.get("parent_tool_id", "") or ""), chunk
-            )
+            parent_tool_id = str(chunk.get("parent_tool_id", "") or "")
+            # Only a changed card is re-serialized at the next write.
+            if attach_subagent_step(turn.tool_calls_log, parent_tool_id, chunk):
+                turn.draft.touch_card(parent_tool_id)
         except Exception:
             logger.debug("attach_subagent_step failed (ignored)", exc_info=True)
         chunk["chat_id"] = turn.chat_id

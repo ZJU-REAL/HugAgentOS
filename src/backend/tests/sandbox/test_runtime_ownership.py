@@ -5,13 +5,12 @@ from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from core.db.models import Base, ChatSandboxSnapshot
 from core.infra.time import utc_now
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
-from core.sandbox.providers.opensandbox import snapshots, tracking
+from core.sandbox.providers.opensandbox import snapshots
 from core.sandbox.sessions import registry
 
 

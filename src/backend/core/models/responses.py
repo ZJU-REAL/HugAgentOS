@@ -14,10 +14,8 @@ AgentScope 自带的 ``OpenAIResponseModel`` 回发 reasoning 条目时只带 id
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from functools import lru_cache
-from time import monotonic as _monotonic
 from typing import Any, AsyncGenerator, Optional, get_args
 
 import httpx
@@ -26,13 +24,13 @@ from agentscope.formatter import OpenAIResponseFormatter
 from agentscope.message import Msg, ThinkingBlock, ToolCallBlock
 from agentscope.model import ChatResponse, OpenAIResponseModel
 from agentscope.tool._types import ToolChoice
-from core.models.admission import check_request_admission
 from core.models.providers._image_tokens import ImageTokenCountingMixin
+from core.models.providers.openai_compat import OpenAICompatClientMixin
+from core.models.tool_schemas import wire_tools
+from core.models.reasoning_fields import is_responses_reasoning_item, responses_reasoning_text
 from core.models.reasoning_replay import ReasoningReplayMixin
 from core.models.tool_call_identity import ToolCallIdentityMixin
 from core.models.tool_result_media import NoDiskToolMediaMixin
-
-logger = logging.getLogger(__name__)
 
 WIRE_PROTOCOL = "openai_responses"
 
@@ -126,24 +124,10 @@ class _ReasoningItemCapture:
 
     def _collect(self, response: Any) -> None:
         for item in getattr(response, "output", None) or []:
-            kind = item.get("type") if isinstance(item, dict) else getattr(item, "type", None)
-            if kind == "reasoning":
+            if is_responses_reasoning_item(item):
                 data = _as_dict(item)
                 if data:
                     self.items.append(data)
-
-
-def _item_text(items: list[dict[str, Any]]) -> str:
-    """条目里模型自己的思考正文（不含加密串——那是给上游回读的，不是给人看的）。"""
-    parts: list[str] = []
-    for item in items:
-        for part in item.get("content") or []:
-            if isinstance(part, dict) and part.get("text"):
-                parts.append(str(part["text"]))
-        for part in item.get("summary") or []:
-            if isinstance(part, dict) and part.get("text"):
-                parts.append(str(part["text"]))
-    return "\n".join(parts)
 
 
 def _attach_reasoning_items(content: Any, items: list[dict[str, Any]]) -> None:
@@ -158,7 +142,7 @@ def _attach_reasoning_items(content: Any, items: list[dict[str, Any]]) -> None:
         if isinstance(block, ThinkingBlock):
             setattr(block, REASONING_ITEMS_ATTR, [dict(item) for item in items])
             if not (block.thinking or "").strip():
-                block.thinking = _item_text(items)
+                block.thinking = responses_reasoning_text(items)
             return
 
 
@@ -187,7 +171,7 @@ def _restore_reasoning_items(msgs: list[Msg], items: list[dict[str, Any]]) -> li
 
     restored: list[dict[str, Any]] = []
     for item in items:
-        if isinstance(item, dict) and item.get("type") == "reasoning":
+        if isinstance(item, dict) and is_responses_reasoning_item(item):
             captured = groups.get(str(item.get("id") or ""))
             if captured:
                 restored.extend(dict(one) for one in captured)
@@ -233,6 +217,7 @@ class ResponsesReplayFormatter(
 
 
 class OpenAICompatResponsesModel(
+    OpenAICompatClientMixin,
     ToolCallIdentityMixin,
     ImageTokenCountingMixin,
     OpenAIResponseModel,
@@ -258,6 +243,7 @@ class OpenAICompatResponsesModel(
         extra_body: dict | None = None,
         reasoning_effort: str | int | None = None,
         reasoning_effort_is_wire: bool = False,
+        thinking_off_prompt: bool = False,
     ) -> None:
         super().__init__(
             credential=credential,
@@ -273,6 +259,8 @@ class OpenAICompatResponsesModel(
                 replay_model=model,
                 replay_protocol=WIRE_PROTOCOL,
             ),
+            # 上游无条件构造 self.client；把共享传输交给它，让它就是实际发请求的那个。
+            client_kwargs={"http_client": http_client},
         )
         self._http_client = http_client
         self.provider_id = provider_id
@@ -282,23 +270,8 @@ class OpenAICompatResponsesModel(
             if reasoning_effort_is_wire
             else native_reasoning_effort(reasoning_effort)
         )
-
-    def _build_client(self):  # noqa: ANN202
-        import openai
-
-        # 每轮 ReAct 都新建 SDK 客户端会重复解析 base_url、重建鉴权头（一轮工具密集
-        # 的对话有 15-20 次），所以按模型实例缓存一个薄封装。
-        cached = getattr(self, "_openai_client", None)
-        if cached is not None:
-            return cached
-        client = openai.AsyncClient(
-            api_key=self.credential.api_key.get_secret_value(),
-            organization=self.credential.organization,
-            base_url=self.credential.base_url,
-            http_client=self._http_client,
-        )
-        self._openai_client = client
-        return client
+        # 思考已关，且这个端点只认提示词里的 "/no_think"。
+        self._thinking_off_prompt = thinking_off_prompt
 
     async def _call_api(  # type: ignore[override]
         self,
@@ -308,11 +281,12 @@ class OpenAICompatResponsesModel(
         tool_choice: ToolChoice | None = None,
         **generate_kwargs: Any,
     ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
-        from core.models.providers.openai_compat import _dump_wire_payload, _slim_tool_schemas
-        from core.models.providers.stream_retry import _stream_with_bounded_retry
-
-        client = self._build_client()
+        client = self.client
         formatted_input = await self.formatter.format(messages)
+        if self._thinking_off_prompt:
+            from core.models.thinking_off import with_prompt_switch
+
+            formatted_input = with_prompt_switch(formatted_input)
 
         kwargs: dict[str, Any] = {
             "model": model_name,
@@ -335,47 +309,18 @@ class OpenAICompatResponsesModel(
 
         kwargs.update(generate_kwargs)
 
-        fmt_tools, fmt_tool_choice = self._format_tools(tools, tool_choice)
+        fmt_tools, fmt_tool_choice = wire_tools(self, tools, tool_choice)
         if fmt_tools:
-            kwargs["tools"] = _slim_tool_schemas(fmt_tools)
+            kwargs["tools"] = fmt_tools
         if fmt_tool_choice is not None:
             kwargs["tool_choice"] = fmt_tool_choice
 
-        start_datetime = datetime.now()
-        # 记账用单调时钟：墙钟会被系统校时拖出负数/跳变的时延。
-        usage_started = _monotonic()
-        _dump_wire_payload(kwargs)
-
-        async def _issue():  # noqa: ANN202
-            check_request_admission()
-            return await client.responses.create(**kwargs)
-
-        try:
-            response = await _issue()
-        except Exception as exc:
-            from core.models.usage import record_provider_failure
-
-            logger.warning("Responses request failed: %s: %s", type(exc).__name__, exc)
-            await record_provider_failure(
-                self,
-                model_name,
-                exc,
-                started=usage_started,
-                provider=self.provider_id,
-            )
-            raise
-
-        if self.stream:
-            return _stream_with_bounded_retry(
-                self,
-                reissue=_issue,
-                parse=lambda started, raw: self._parse_stream_response(started, raw),
-                model_name=model_name,
-                start_datetime=start_datetime,
-                response=response,
-                request_started=usage_started,
-            )
-        return self._parse_completion_response(start_datetime, response)
+        return await self._issue_with_accounting(
+            client.responses.create,
+            kwargs,
+            model_name,
+            self._parse_completion_response,
+        )
 
     async def _parse_stream_response(  # type: ignore[override]
         self,
@@ -397,7 +342,7 @@ class OpenAICompatResponsesModel(
         items = [
             _as_dict(item)
             for item in getattr(response, "output", None) or []
-            if getattr(item, "type", None) == "reasoning"
+            if is_responses_reasoning_item(item)
         ]
         _attach_reasoning_items(parsed.content, [one for one in items if one])
         return parsed

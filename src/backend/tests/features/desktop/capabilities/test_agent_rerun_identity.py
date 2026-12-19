@@ -17,12 +17,11 @@ import core.chat.operations.schemas as chat_models
 import core.chat.operations.session_context as chat_session_context
 import pytest
 from core.auth.backend import UserContext
-from features.desktop.capabilities import agents, registry, runtime, skills, store
+from features.desktop.capabilities import agents, registry, runtime, store
 from features.desktop.capabilities.paths import revision_for_hash
 from core.capabilities.reference import cloud_ref, profile_id
 from core.chat.schemas import ChatRequest
 from core.db.models import ChatMessage, ChatRun, ChatSession
-from features.desktop.bridge import client as bridge
 from core.chat.service import ChatService
 from fastapi import HTTPException
 from tests.features.desktop.capabilities.test_runtime_recovery import state

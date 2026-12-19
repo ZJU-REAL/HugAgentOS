@@ -149,6 +149,8 @@ async def middleware_stack(
         # Run-scoped tool policy (shadow replay / block) sees the final toolkit.
         for spec in _overrides.tool_hooks(toolkit):
             adapter.bus.register(spec)
+    # Every hook of this run is registered: freeze the stage inventory.
+    adapter.bus.seal()
 
     # Allow all registered tools via native allow_rules (replacing BYPASS, see the explanation above).
     from agentscope.permission import PermissionBehavior, PermissionRule

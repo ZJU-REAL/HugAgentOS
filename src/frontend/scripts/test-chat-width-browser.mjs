@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { withFixturePage } from './lib/browser-harness.mjs';
 
-const output = resolve('node_modules/.tmp/chat-width-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: {
-    contents: `
+await withFixturePage({
+  name: 'chat-width-browser', origin: 'http://layout.test', viewport: { width: 1846, height: 1000 },
+  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
+  fallbackApi: false, svgBody: null,
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Layout } from 'antd';
@@ -64,38 +62,7 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
 `,
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-  },
-  outfile: resolve(output, 'fixture.js'),
-  bundle: true,
-  format: 'esm',
-  jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
-  });
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}),
-});
-try {
-  const page = await browser.newPage({ viewport: { width: 1846, height: 1000 } });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.route('http://layout.test/**', async route => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === '/fixture.js' || path === '/fixture.css') {
-      return route.fulfill({
-        body: await readFile(resolve(output, path.slice(1))),
-        contentType: path.endsWith('.js') ? 'text/javascript' : 'text/css',
-      });
-    }
-    return route.fulfill({
-      contentType: 'text/html',
-      body: '<html><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>',
-    });
-  });
-  await page.goto('http://layout.test');
+}, async ({ page, output, errors }) => {
   await page.getByRole('button', { name: 'Finish', exact: true }).waitFor();
   if (process.env.CHAT_LAYOUT_BASE_URL) {
     const base = process.env.CHAT_LAYOUT_BASE_URL;
@@ -249,6 +216,4 @@ try {
   assert.deepEqual(errors, []);
   await page.screenshot({ path: resolve(output, 'after.png') });
   console.log('PASS chat width: pane-edge scrollbar, unclipped long history, unchanged reading geometry, 8 widths, internal panels, fullscreen/overlay focus isolation and recovery, navigation, themes and non-chat layout');
-} finally {
-  await browser.close();
-}
+});

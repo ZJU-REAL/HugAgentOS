@@ -1,6 +1,5 @@
 """Exercise the real non-root workspace reader against symlinks, FIFOs and size limits."""
 import asyncio
-import base64
 import shlex
 import sys
 from types import SimpleNamespace

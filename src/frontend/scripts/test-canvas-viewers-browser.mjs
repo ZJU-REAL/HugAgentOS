@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
-import { chromium } from 'playwright';
+import { withPage } from './lib/browser-harness.mjs';
 
 const dir = resolve('node_modules/.tmp/canvas-viewers');
 await mkdir(dir, { recursive: true });
@@ -72,11 +72,8 @@ const pdf = makePdf(30);
 const code = Array.from({ length: 60 }, (_, i) => `export function fn${i}(value: number): number { return value * ${i}; } // needle ${i}`).join('\n');
 const markdown = '# Title\n\nIntro needle\n\n## Part A\n\ntext\n\n### Detail A1\n\nmore needle\n\n## Part B\n\nend';
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined });
-const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-page.setDefaultTimeout(15000);
-const errors = [];
-page.on('pageerror', (e) => errors.push(e.message));
+try {
+await withPage({ viewport: { width: 1400, height: 900 }, timeout: 15000 }, async ({ page, errors }) => {
 page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
 await page.route(/\/(files|v1)\//, (route) => {
   const url = new URL(route.request().url()); url.pathname = url.pathname.replace(/^\/api/, '');
@@ -90,7 +87,6 @@ await page.route(/\/(files|v1)\//, (route) => {
 await page.goto(`${server.resolvedUrls.local[0]}node_modules/.tmp/canvas-viewers/index.html`);
 const open = (file_id, name, mime_type) => page.evaluate((a) => window.canvasStore.getState().openCanvas({ ...a, url: '/files/' + a.file_id }), { file_id, name, mime_type });
 
-try {
   // ── PDF: render, virtualization, text layer selection ──
   await open('doc', 'fixture.pdf', 'application/pdf');
 
@@ -207,7 +203,7 @@ try {
 
   assert.deepEqual(errors.filter((e) => !/favicon|404|Failed to load resource/.test(e)), []);
   console.log('canvas viewers: pdf render/virtualize/select/zoom/fit-resize/find/outline, code highlight/lines/wrap/find, markdown outline/find passed');
+});
 } finally {
-  await browser.close();
   await server.close();
 }

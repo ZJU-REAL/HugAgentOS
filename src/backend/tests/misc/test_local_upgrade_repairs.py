@@ -246,3 +246,43 @@ def test_old_inbox_rows_are_requeued_and_classified_whatever_their_status(tmp_pa
     }
     assert report == {"requeued": ["personal_message_inbox:2"], "kinds": ["personal_message_inbox:3"]}
     assert reconcile_local_personal_inbox(engine) == {"requeued": [], "kinds": []}
+
+
+def _statements(engine):
+    from sqlalchemy import event
+
+    seen: list[str] = []
+    event.listen(engine, "before_cursor_execute", lambda *args: seen.append(" ".join(args[2].split())))
+    return seen
+
+
+def test_a_numbered_database_is_not_read_again_on_start(legacy_engine):
+    reconcile_local_task_numbers(legacy_engine)
+    reconcile_metadata_schema(legacy_engine, Base.metadata)
+    seen = _statements(legacy_engine)
+
+    assert reconcile_local_task_numbers(legacy_engine) == {"columns": [], "backfills": [], "indexes": []}
+
+    # Only the two pending-row probes touch the data; the run history is never loaded.
+    reads = [sql for sql in seen if "FROM chat_runs" in sql or "FROM subagent_call_logs" in sql]
+    assert len(reads) == 2 and all("task_no IS NULL" in sql for sql in reads)
+    assert not [sql for sql in seen if sql.startswith(("UPDATE", "INSERT"))]
+    with legacy_engine.connect() as db:
+        plan = " ".join(str(row[-1]) for row in db.exec_driver_sql(
+            "EXPLAIN QUERY PLAN SELECT 1 FROM chat_runs WHERE task_no IS NULL LIMIT 1"))
+    assert "USING COVERING INDEX" in plan or "USING INDEX" in plan
+
+
+def test_a_late_sub_agent_call_alone_is_still_numbered(legacy_engine):
+    reconcile_local_task_numbers(legacy_engine)
+    reconcile_metadata_schema(legacy_engine, Base.metadata)
+    with legacy_engine.begin() as db:  # rollback target writes a call, no new run
+        _insert_log(db, "late", "m-second", "user_agent", None, NOON + timedelta(hours=2))
+        _insert_log(db, "orphan", "m-unknown", "user_agent", None, NOON + timedelta(hours=2))
+
+    report = reconcile_local_task_numbers(legacy_engine)
+
+    assert report["backfills"] == ["task_no.subagent_calls:1"]
+    logs = _numbers(legacy_engine)[1]
+    assert logs["late"] == f"RW-{_day(NOON)}-0002-01"
+    assert logs["orphan"] is None  # no run to number it under: left alone, as before

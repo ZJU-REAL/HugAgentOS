@@ -11,14 +11,12 @@ import asyncio
 import contextlib
 
 import core.agent_runtime.runner as runner
-import core.db.engine as core_db_engine
 import core.runs.tasks as tasks
 import fakeredis.aioredis
 import httpx
 import pytest
 from api.routes.v1 import agent_responses, chat_runs, chats
 from core.auth.backend import UserContext, get_current_user
-from core.db import engine as db_engine
 from core.db.engine import get_db
 from core.db.models import ChatRun, ChatSession
 from core.models.chat_models import ReasoningEchoChatFormatter

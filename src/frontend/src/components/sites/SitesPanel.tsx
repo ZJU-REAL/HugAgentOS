@@ -8,8 +8,11 @@ import { t } from '../../i18n';
 import { formatListTime } from '../../utils/listTime';
 import PanelLoadingSkeleton from '../common/PanelLoadingSkeleton';
 import { IconButton, List, Row, SearchAction, Split } from '../ui';
-import { ApplicationDetail } from './ApplicationDetail';
-import { isMcpApplication } from './applicationApi';
+import { ApplicationDataPanel } from './ApplicationDataPanel';
+import { type Application, isMcpApplication } from './applicationApi';
+import { startMcpEdit } from './hostedResourceEditor';
+import { MCPManagementPanel } from './MCPManagementPanel';
+import { ResourceHeader } from './ResourceHeader';
 import { SiteDetail } from './SiteDetail';
 import { startSiteCreation } from './siteEditor';
 import { useApplications } from './useApplications';
@@ -94,4 +97,18 @@ function FirstSite() {
     </div>
     <div className="jx-sites-examples">{examples.map(example => <Button key={example} onClick={() => setPrompt(example)}>{example}</Button>)}</div>
   </div>;
+}
+
+function ApplicationDetail({ app, onBack, onChanged }: { app: Application; onBack?: () => void; onChanged: () => void }) {
+  const isMcp = isMcpApplication(app);
+  const [tab, setTab] = useState(isMcp ? 'mcp' : 'data');
+  const [opening, setOpening] = useState(false);
+  const edit = () => { setOpening(true); void startMcpEdit(app).finally(() => setOpening(false)); };
+  return <ResourceHeader title={app.title} onBack={onBack} tab={tab} onTab={setTab}
+    detail={isMcp ? `${app.mcp_enabled ? t('已发布') : t('未发布')}，${t('{n} 个工具', { n: app.tools.length })}` : t('{n} 个数据表', { n: Object.keys(app.tables).length })}
+    actions={isMcp && <Button loading={opening} onClick={edit}>{t('编辑')}</Button>}
+    tabs={[
+      { key: 'mcp', label: 'MCP', children: <MCPManagementPanel app={app} target="cloud" onChanged={onChanged} /> },
+      { key: 'data', label: t('数据'), children: <ApplicationDataPanel applicationId={app.id} onChanged={onChanged} /> },
+    ]} />;
 }

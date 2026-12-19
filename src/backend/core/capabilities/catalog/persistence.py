@@ -13,6 +13,7 @@ def enabled() -> bool:
 
 
 def save(data):
+    from core.db import capability_revision
     from core.db.engine import SessionLocal
     from core.db.models import ContentBlock
     from core.infra.time import utc_now
@@ -30,6 +31,8 @@ def save(data):
         else:
             row.payload = choices
             row.updated_at = utc_now()
+        # Other workers rebuild their cached catalog from the new choices.
+        capability_revision.mark_on_commit(db)
         db.commit()
 
 

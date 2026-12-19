@@ -332,7 +332,7 @@ def test_no_drift_when_assets_republish_after_binding(monkeypatch):
 
 
 def test_request_manifest_rebind_preserves_frozen_refs_and_updates_run_index(monkeypatch):
-    from core.harness.execution_manifest import PromptManifestBuilder
+    from core.harness.execution_manifest import CanonicalDocument, PromptManifestBuilder
 
     live_version = {"v": "v1"}
     monkeypatch.setattr(rb, "_prompt_refs", lambda: [])
@@ -351,7 +351,7 @@ def test_request_manifest_rebind_preserves_frozen_refs_and_updates_run_index(mon
     )
     live_version["v"] = "v2"
     request_manifest = base_manifest.with_context_manifest(
-        {"schema_version": "harness.context.v1", "included": [], "excluded": []}
+        CanonicalDocument.of_json_data({"schema_version": "harness.context.v1", "included": [], "excluded": []})
     )
 
     rebound = rb.rebind_execution_manifest(

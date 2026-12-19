@@ -12,11 +12,12 @@ import { useMySpaceStore } from '../../stores/mySpaceStore';
 import type { StorageUsage } from '../../types';
 import { formatStorageSize } from '../../utils/storageSize';
 import { AskCard, Blank, confirmDanger, FileGlyph, FrameTop, IconButton, List, ListSkeleton, MoreMenu, Page, Row, SearchAction, Section } from '../ui';
-import { askSpaceFiles } from './askSpaceFiles';
+import { useCatalogStore, useChatStore } from '../../stores';
+import { chatDraftKey, readComposer } from '../../stores/composerStore';
+import { referenceSpaceFile } from './spaceFilesApi';
 import { SpaceFileRow, NameRow } from './SpaceFileRow';
 import { SpaceImageGrid } from './SpaceImageGrid';
 import { SpacePermissions } from './SpacePermissions';
-import { ImageSkeleton } from './SpaceSkeleton';
 import {
   createSpaceDirectory, deleteSpaceEntry, downloadSpaceFile, getMySpaceUsage, joinPath, moveSpaceEntry, parentPath, spaceQuery, type SpaceEntry,
 } from './spaceFilesApi';
@@ -260,4 +261,17 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
       </div>}
     </Page>
   </section>;
+}
+
+function ImageSkeleton() {
+  return <div className="jx-spaceImages" aria-hidden="true" aria-busy="true">
+    {[180, 300, 120, 272, 150, 180].map((width, index) => <span key={index} className="jx-skeletonBlock" style={{ width, height: 168 }} />)}
+  </div>;
+}
+
+async function askSpaceFiles(space: string, paths: string[]) {
+  const files = await Promise.all(paths.map(path => referenceSpaceFile(space, path)));
+  useChatStore.getState().newChat();
+  useCatalogStore.getState().setPanel('chat');
+  readComposer(chatDraftKey(useChatStore.getState().currentChatId)).addImportedSpaceFiles(files);
 }

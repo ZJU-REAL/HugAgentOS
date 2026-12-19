@@ -11,20 +11,16 @@ from typing import List
 
 logger = logging.getLogger(__name__)
 
-
 from core.capabilities.plugins.runtime import models as plugin_runtime_models
 from core.capabilities.plugins.runtime import resolution as plugin_resolution
-
 
 def prepare_desktop_plugin_skill_defaults(user_id, skill_ids):
     """Include enabled cloud plugin intentions before ready-only skill filtering."""
     from features.desktop.capabilities.plugins import enabled_cloud_skill_intents
     from features.desktop.capabilities.preparation import ensure_cloud_ready
-
     selected = set(skill_ids) | enabled_cloud_skill_intents(user_id)
     ensure_cloud_ready(user_id, skill_keys=sorted(selected))
     return skills.filter_available_names(sorted(selected), user_id=user_id)
-
 
 def resolve_desktop_progressive_plugins(
     *,
@@ -36,16 +32,10 @@ def resolve_desktop_progressive_plugins(
     invoked_skill_ids=(),
     invoked_mcp_ids=(),
 ):
-    """Defer an authorized device plugin without changing the run's source selection.
-
-    Preparation still freezes the complete selected closure before execution.
-    Only model-facing skills and MCP connections are delayed until load_plugin.
-    The device registry, not legacy cloud InstalledPlugin rows, owns identities.
-    """
+    """Defer an authorized device plugin without changing the run's source selection."""
     from features.desktop.capabilities import registry
     from features.desktop.capabilities.dependency import Context, Inspector, _identifier
     from core.capabilities.constants import LOCAL_PROFILE
-
     profile = skill_account.current_account_profile() if skill_account.account_authorized_for(user_id) else None
     result = plugin_runtime_models.ProgressiveResolution()
     eligible: List[plugin_runtime_models.DeferredPlugin] = []
@@ -53,7 +43,6 @@ def resolve_desktop_progressive_plugins(
     active = {item for item in (activated_ids or []) if item}
     from core.harness.capability_errors import CapabilityError
     from features.desktop.capabilities.preparation import ensure_cloud_ready
-
     for skill in sorted(allowed_skills):
         try:
             ensure_cloud_ready(user_id, skill_keys=[skill])
@@ -64,14 +53,11 @@ def resolve_desktop_progressive_plugins(
         name: {"install_id": candidate.install_id, "revision": candidate.revision}
         for name, candidate in choices.chosen.items()
     }
-    installations = {
-        row.install_id: row for row in registry.list_installations(include_removed=True)
-    }
+    installations = {row.install_id: row for row in registry.list_installations(include_removed=True)}
     # Cloud projections and explicitly owned local packages are both valid.
     # Legacy shared local bundles must stay hidden in hybrid mode: their MCP
     # endpoints belong to a different execution plane.
     from features.desktop.capabilities import device_catalog
-
     hybrid = device_catalog.active() and profile
     allowed_profiles = (LOCAL_PROFILE, profile)
     prepared_rows = []
@@ -86,15 +72,9 @@ def resolve_desktop_progressive_plugins(
             if row.payload.get("owner_user_id") != user_id:
                 continue
         from features.desktop.capabilities.local_plugin_runtime import enabled_for
-
         if not enabled_for(row, user_id):
             continue
-        aliases = {
-            row.install_id,
-            row.key,
-            row.payload.get("cloud_install_id"),
-            row.payload.get("db_install_id"),
-        }
+        aliases = {row.install_id, row.key, row.payload.get("cloud_install_id"), row.payload.get("db_install_id")}
         if plugin_ids is not None and not aliases.intersection(plugin_ids):
             continue
         if not row.ready:
@@ -105,38 +85,27 @@ def resolve_desktop_progressive_plugins(
                 _identifier(x) if isinstance(x, dict) else str(x)
                 for x in advertised.get("skills", [])
             }
-            advertised_mcp = {
-                _identifier(x) if isinstance(x, dict) else str(x) for x in advertised.get("mcp", [])
-            }
-            if plugin_ids is None and not (
-                advertised_skills & allowed_skills or advertised_mcp & allowed_mcp
-            ):
+            advertised_mcp = {_identifier(x) if isinstance(x, dict) else str(x) for x in advertised.get("mcp", [])}
+            if plugin_ids is None and not (advertised_skills & allowed_skills or advertised_mcp & allowed_mcp):
                 continue
             from features.desktop.bridge import bundles as desktop_cloud_bundles
-
-            results = desktop_cloud_bundles.prepare(
-                bridge_identity.get_state(), [row.install_id]
-            )
+            results = desktop_cloud_bundles.prepare(bridge_identity.get_state(), [row.install_id])
             if not results or not results[0]["ok"]:
                 result.unavailable_skill_ids.update(advertised_skills & allowed_skills)
                 continue
-            installations = {
-                item.install_id: item for item in registry.list_installations(include_removed=True)
-            }
+            installations = {item.install_id: item for item in registry.list_installations(include_removed=True)}
             row = installations.get(row.install_id)
         prepared_rows.append((row, aliases))
 
     def inspect_plugin(prepared):
         row, aliases = prepared
         mcp_ids, declared_skills = set(), set()
-
         def record_component(entry, required):
             if entry.get("kind") == "skill":
                 declared_skills.add(_identifier(entry))
             if entry.get("kind") == "mcp" and required:
                 mcp_ids.add(_identifier(entry))
             return True
-
         inspector = Inspector(
             Context(
                 user_id=user_id,
@@ -149,7 +118,6 @@ def resolve_desktop_progressive_plugins(
         inspector.visit({"kind": "plugin", "id": row.install_id}, row.profile_id)
         report = inspector.report()
         from core.harness.capability_errors import IntegrityFailed, PackageMissing
-
         nodes = [node for node in report["nodes"] if node["kind"] in ("plugin", "agent")]
         for error in report["errors"]:
             unselected = any(
@@ -191,18 +159,13 @@ def resolve_desktop_progressive_plugins(
             return inspect_plugin(prepared)
         except (CapabilityError, OSError, ValueError):
             return None
-
     # Downloads above are serial. Workers share only the completed detached
     # registry snapshot, and each owns its walker and component-name sets.
     if os.name == "nt" and len(prepared_rows) >= 8:
         from concurrent.futures import ThreadPoolExecutor
         from contextvars import copy_context
-
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cap-plugins") as pool:
-            pending = [
-                pool.submit(copy_context().run, inspect_plugin_or_skip, row)
-                for row in prepared_rows
-            ]
+            pending = [pool.submit(copy_context().run, inspect_plugin_or_skip, row) for row in prepared_rows]
             inspected = [future.result() for future in pending]
     else:
         inspected = map(inspect_plugin_or_skip, prepared_rows)
@@ -237,13 +200,10 @@ def resolve_desktop_progressive_plugins(
         else:
             result.deferred.append(item)
     # A shared skill may still belong to another complete, authorized plugin.
-    result.unavailable_skill_ids.difference_update(
-        sid for item in eligible for sid in item.skill_ids
-    )
+    result.unavailable_skill_ids.difference_update(sid for item in eligible for sid in item.skill_ids)
     unavailable_invoked = result.unavailable_skill_ids.intersection(invoked_skill_ids or ())
     if unavailable_invoked:
         from core.harness.capability_errors import PackageMissing
-
         raise PackageMissing(
             "selected skill belongs to a plugin with unavailable MCP servers",
             runtime_name=", ".join(sorted(unavailable_invoked)),

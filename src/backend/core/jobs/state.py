@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 from core.db.engine import SessionLocal
 from core.db.models import Job
-from core.jobs.store import JobService, mint_token
+from core.jobs.store import JobService, announce_ledger_change, mint_token
 from sqlalchemy.orm.attributes import flag_modified
 from core.jobs.constants import LEASE_SECONDS, LIVE
 
@@ -91,6 +91,8 @@ def begin_attempt(jid, user_id, *, resume=False):
         }
         row.extra_data = meta
         flag_modified(row, "extra_data")
+        if resume:  # back to pending: a ledger found settled is not any more
+            announce_ledger_change(db, row)
         db.commit()
         return attempt
 

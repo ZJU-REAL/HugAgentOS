@@ -16,7 +16,7 @@ import core.chat.runtime.admission as admission
 import core.runs.events.writer as writer
 import core.runs.runtime as runtime
 import core.runs.tasks as tasks
-import core.chat.service as services_ChatService_module
+import core.chat.runtime.inflight_draft as inflight_draft
 import pytest
 from tests.clock_support import eventually
 from core.db.models import ChatMessage
@@ -159,20 +159,20 @@ async def test_tool_success_checkpoint_contains_canonical_result(
         await original_emit(run_id, offset, event)
 
     monkeypatch.setattr(writer, 'xadd_event', emit)
-    original_refresh = services_ChatService_module.ChatService.refresh_streaming_message
+    original_write = inflight_draft.write_row
     failed = []
 
-    def refresh(self, **kwargs):
+    def refresh(run_id, owner, write):
         if (
             fail_once
             and not failed
-            and any(step["kind"] == "tool_result" for step in kwargs.get("model_steps", []))
+            and any(step["kind"] == "tool_result" for step in write.model_steps or [])
         ):
             failed.append(True)
             raise RuntimeError("injected checkpoint failure")
-        return original_refresh(self, **kwargs)
+        return original_write(run_id, owner, write)
 
-    monkeypatch.setattr(services_ChatService_module.ChatService, "refresh_streaming_message", refresh)
+    monkeypatch.setattr(inflight_draft, "write_row", refresh)
     reached = asyncio.Event()
     release = asyncio.Event()
     start = asyncio.Event()
@@ -254,14 +254,14 @@ async def test_tool_success_checkpoint_contains_canonical_result(
 @pytest.mark.parametrize("combined", [False, True])
 async def test_failed_tool_checkpoint_does_not_publish_success(run_env, monkeypatch, combined):
     start = asyncio.Event()
-    original_refresh = services_ChatService_module.ChatService.refresh_streaming_message
+    original_write = inflight_draft.write_row
     original_emit = writer.xadd_event
     published = []
 
-    def refresh(self, **kwargs):
-        if any(s["kind"] == "tool_result" for s in kwargs.get("model_steps", [])):
+    def refresh(run_id, owner, write):
+        if any(s["kind"] == "tool_result" for s in write.model_steps or []):
             raise RuntimeError("database unavailable")
-        return original_refresh(self, **kwargs)
+        return original_write(run_id, owner, write)
 
     async def emit(run_id, offset, event):
         published.append(event)
@@ -286,7 +286,7 @@ async def test_failed_tool_checkpoint_does_not_publish_success(run_env, monkeypa
         }
         pytest.fail("must stop after an undurable completed tool result")
 
-    monkeypatch.setattr(services_ChatService_module.ChatService, "refresh_streaming_message", refresh)
+    monkeypatch.setattr(inflight_draft, "write_row", refresh)
     monkeypatch.setattr(writer, 'xadd_event', emit)
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
     run = await admission.start_run(

@@ -27,12 +27,6 @@
   /* Neutral secondary navigation balances the subtly tinted outer rail. */
   --module-rail-bg:var(--color-bg-layout);
   --module-rail-gradient:none;
-  --module-rail-selected:var(--color-fill);
-  --module-sidebar-bg:var(--color-bg-layout);
-  --module-nav-hover:var(--color-fill-hover);
-  --module-nav-selected:var(--color-fill);
-  --module-nav-selected-text:var(--color-text);
-  --module-border:transparent;
 
   /* ── 主色 (Primary Blue) ── */
   --color-primary:#126DFF;
@@ -47,11 +41,9 @@
   --color-primary-text:#0F62E6;
   --state-hover:rgba(0,0,0,.035);
   --state-press:rgba(0,0,0,.07);
-  --material:rgba(255,255,255,.92);
   --shadow-floating:0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.09);
   --shadow-bubble:0 1px 1px rgba(0,0,0,.02), 0 2px 10px rgba(0,0,0,.035);   /* 用户消息气泡的轻微立体感 */
   --shadow-raised:0 1px 2px rgba(0,0,0,.05), 0 1px 4px rgba(0,0,0,.03);   /* 侧边栏「新建对话」等浮起按钮 */
-  --shadow-drawer-edge:8px 0 24px -12px rgba(0,0,0,.12);
 
   /* ── 边框与填充 (Neutral Gray) ── */
   --color-fill-heavy:#767676;
@@ -92,18 +84,18 @@
   --color-success-disabled:#BDBDBD;
   --color-success-bg:#EDEDED;
   --color-success-light:#F3F3F3;
+  /* 测试通过的对勾：界面里少有的真绿色，只用在“连接测试成功”上。 */
+  --color-test-pass:#16A34A;
+  --color-test-pass-bg:#ECFDF3;
 
   /* ── 警告 (Warning Orange) ── */
   --color-warning:#767676;
-  --color-warning-hover:#5C5C5C;
   --color-warning-active:#5C5C5C;
-  --color-warning-disabled:#BDBDBD;
   --color-warning-bg:#EDEDED;
   --color-warning-light:#F3F3F3;
 
   /* ── 错误/危险 (Error Red) ── */
   --color-error:#D92D20;
-  --color-error-hover:#C9271B;
   --color-error-active:#B42318;
   --color-error-disabled:#F0A8A2;
   --color-error-bg:#F3F3F3;
@@ -115,11 +107,7 @@
   --color-error-text:#C9271B;
 
   /* ── Icon 色 ── */
-  --color-icon-blue:#5C5C5C;
-  --color-icon-red:#D92D20;
   --color-icon-purple:#5C5C5C;
-  --color-icon-green:#5C5C5C;
-  --color-icon-orange:#5C5C5C;
 
   /* ── 分类色（tint pair：浅底 + 同色系深字）──
    * 用途：技能 / 插件 / 模式 这类**只为区分类别**的胶囊、chip、徽标。
@@ -129,16 +117,11 @@
    * 底变暗、字提亮，两边一起维护。 */
   --color-tint-purple-bg:#F3F3F3;
   --color-tint-purple:#5C5C5C;
-  --color-tint-cyan-bg:#F3F3F3;
-  --color-tint-cyan:#5C5C5C;
   --color-tint-teal-bg:#F3F3F3;
   --color-tint-teal:#5C5C5C;
   --color-tint-amber-bg:#F3F3F3;
   --color-tint-amber:#5C5C5C;
-  --color-tint-green-bg:#F3F3F3;
   --color-tint-green:#5C5C5C;
-  --color-tint-red-bg:#F3F3F3;
-  --color-tint-red:#C9271B;
   --color-tint-blue-bg:#F3F3F3;
   --color-tint-blue:#5C5C5C;
 
@@ -164,9 +147,7 @@
   --font-size-xs:12px;
   --font-size-sm:14px;
   --font-size-md:16px;
-  --font-size-lg:18px;
   --font-size-xl:22px;
-  --font-size-xxl:44px;
 
   /* ── 投影 (双层: ambient + key-light) ── */
   --shadow-card:none;
@@ -203,7 +184,6 @@
      move those rules onto --color-text-secondary / --color-border / --shadow-* and delete these. */
   --muted:#5C5C5C;
   --border:var(--color-border);
-  --shadow1:none;
 }
 
 /* ══════════════════════════════════════════
@@ -225,13 +205,7 @@
 
   --module-rail-bg:var(--color-bg-layout);
   --module-rail-gradient:none;
-  --module-rail-selected:var(--color-fill);
   /* Match the sidebar surface used before modular navigation. */
-  --module-sidebar-bg:var(--color-bg-layout);
-  --module-nav-hover:var(--color-fill-hover);
-  --module-nav-selected:var(--color-fill);
-  --module-nav-selected-text:var(--color-text);
-  --module-border:transparent;
 
   color-scheme:dark;
 
@@ -247,16 +221,12 @@
   --color-primary-text:#7DB0FF;
   --state-hover:rgba(255,255,255,.06);
   --state-press:rgba(255,255,255,.10);
-  --material:rgba(30,30,30,.92);
   --shadow-floating:0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
   --shadow-bubble:0 1px 1px rgba(0,0,0,.2), 0 2px 10px rgba(0,0,0,.22);
   --shadow-raised:0 1px 2px rgba(0,0,0,.4), 0 1px 4px rgba(0,0,0,.25);
-  --shadow-drawer-edge:8px 0 24px -12px rgba(0,0,0,.6);
 
   --color-warning:#8A8A8A;
-  --color-warning-hover:#ACACAC;
   --color-warning-active:#ACACAC;
-  --color-icon-orange:#ACACAC;
   --color-control:#363636;
   --color-bubble:#151515;
   --color-composer:#121212;
@@ -290,14 +260,14 @@
   --color-success-disabled:#4A4A4A;
   --color-success-bg:#2A2A2A;
   --color-success-light:#232323;
+  --color-test-pass:#4ADE80;
+  --color-test-pass-bg:#14271B;
 
   /* warning 主三档与浅色相同，仅淡色底翻转 */
-  --color-warning-disabled:#4A4A4A;
   --color-warning-bg:#2A2A2A;
   --color-warning-light:#232323;
 
   --color-error:#E5483C;
-  --color-error-hover:#F06358;
   --color-error-disabled:#6A2A25;
   --color-error-bg:#2A2A2A;
   --color-error-light:#232323;
@@ -306,26 +276,18 @@
   --color-warning-text:#EDEDED;
   --color-error-text:#FF8A80;
 
-  --color-icon-blue:#ACACAC;
-  --color-icon-red:#FF8A80;
   --color-icon-purple:#ACACAC;
-  --color-icon-green:#ACACAC;
 
   /* 分类色深色档：底翻成低透明度同色（透出容器底、不做白斑），字提亮到暗底可读 */
   --color-tint-purple-bg:#2A2A2A;
   --color-tint-purple:#ACACAC;
-  --color-tint-cyan-bg:#2A2A2A;
-  --color-tint-cyan:#ACACAC;
   /* teal 与 green 在浅色档是两个可分辨的色相（青绿 vs 正绿），深色档也必须分开——
      否则两个不同类别的胶囊在暗底下变成同一个颜色，令牌名给的区分承诺就落空了。 */
   --color-tint-teal-bg:#2A2A2A;
   --color-tint-teal:#ACACAC;
   --color-tint-amber-bg:#2A2A2A;
   --color-tint-amber:#ACACAC;
-  --color-tint-green-bg:#2A2A2A;
   --color-tint-green:#ACACAC;
-  --color-tint-red-bg:#2A2A2A;
-  --color-tint-red:#FF8A80;
   --color-tint-blue-bg:#2A2A2A;
   --color-tint-blue:#ACACAC;
 
@@ -337,7 +299,6 @@
   /* Legacy aliases（见浅色块说明） */
   --muted:#ACACAC;
   --border:var(--color-border);
-  --shadow1:none;
 }
 
 html,body,#root{height:100%}

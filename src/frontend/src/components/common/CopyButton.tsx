@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Button, message } from 'antd';
-import type { ButtonProps } from 'antd';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, message, type ButtonProps } from 'antd';
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons';
 import { motion } from 'motion/react';
 import { t } from '../../i18n';

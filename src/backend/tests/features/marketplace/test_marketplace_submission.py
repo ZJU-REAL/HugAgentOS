@@ -5,7 +5,6 @@ entering the marketplace listing/detail/installable state after approval, going 
 """
 from __future__ import annotations
 from features.marketplace import skill_installation
-from features.marketplace import skill_versions
 from features.marketplace import skill_catalog
 from features.marketplace import skill_installation
 from features.marketplace import skill_submissions

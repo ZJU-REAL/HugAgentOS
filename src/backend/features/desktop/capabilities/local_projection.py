@@ -14,21 +14,18 @@ from core.capabilities.constants import SKILL_MD_NAME
 
 _lock = threading.RLock()
 
-
 def sync_local_skills() -> None:
     if not capabilities_enabled():
         return
     from core.db.models import AdminSkill
     from core.capabilities.skills.binary_files import decode_binary, is_binary_value
     from core.capabilities.manifest_protocol import skill_content_hash
-
     from features.desktop.local.management_migration import migrate
     migrate()
     owners = set()
     with _lock:
         with registry._session() as db:
             from sqlalchemy import inspect
-
             if not inspect(db.get_bind()).has_table(inspect_model(AdminSkill).local_table.name):
                 return
             rows = db.query(AdminSkill).order_by(AdminSkill.skill_id).all()
@@ -36,7 +33,6 @@ def sync_local_skills() -> None:
             # 它们的技能同样不投影——否则会和云端同步下来的同名技能抢运行名。用户自建的
             # 技能没有归属插件，照常投影：那是他自己的东西，只有这台机器上有。
             from features.desktop.capabilities import device_catalog
-
             hybrid = device_catalog.active()
             definitions: list[dict[str, Any]] = [
                 {
@@ -60,10 +56,7 @@ def sync_local_skills() -> None:
             existing = registry.get(registry.install_id("skill", "local", sid))
             if existing is not None and not existing.payload.get("from_db"):
                 from core.harness.capability_errors import NameConflict
-
-                raise NameConflict(
-                    "local upload key collides with an independent installation", runtime_name=sid
-                )
+                raise NameConflict("local upload key collides with an independent installation", runtime_name=sid)
             live[sid] = owner
             if owner:
                 owners.add(owner)

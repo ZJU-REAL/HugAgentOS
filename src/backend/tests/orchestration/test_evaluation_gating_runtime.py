@@ -11,13 +11,11 @@ from agentscope.message import TextBlock, ToolCallBlock
 
 from core.agent_runtime import evaluation_gating
 from core.config.store import evaluation_gate_options as gate_options
-from core.db.engine import Base
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
 from core.infra.time import utc_now
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
+from tests.db_support import memory_engine
 
 
 class FakeModel:
@@ -41,10 +39,7 @@ class FakeModel:
 
 @pytest.fixture()
 def db(monkeypatch):
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add(UserShadow(user_id="u1", username="u1"))
     session.add(ChatSession(chat_id="c1", user_id="u1", title="t"))

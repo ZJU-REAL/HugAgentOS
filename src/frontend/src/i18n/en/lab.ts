@@ -87,16 +87,13 @@ export const LAB_DICT: Record<string, string> = {
   '成功率': 'Success Rate',
   '详情': 'Details',
   '{n} 次': '{n} runs',
-  '查看进度': 'View Progress',
   '生成中': 'Generating',
 
   // ── AgentPanel ────────────────────────────────────────────────
   '选择与启用智能体，并查看其职责边界与路由提示': 'Select and enable agents, view their role boundaries and routing hints',
-  '创建智能体': 'Create Agent',
   '变更记录': 'Change History',
   '基础信息': 'Basic Info',
   '用户创建': 'User',
-  '系统内置': 'System',
   '角色设定': 'Role Prompt',
   '开场白': 'Welcome Message',
   '能力绑定': 'Capability Bindings',
@@ -108,7 +105,6 @@ export const LAB_DICT: Record<string, string> = {
   '绑定插件': 'Bound Plugins',
   '最大推理轮次': 'Max Reasoning Steps',
   '共享上下文': 'Shared Context',
-  '操作时间': 'Time',
   '变更内容': 'Change',
   '修改前': 'Before',
   '修改后': 'After',
@@ -134,7 +130,6 @@ export const LAB_DICT: Record<string, string> = {
     'To create a scheduled task through chat, first install the plugin from Capability Center → Plugins.',
   '定时任务视图': 'Scheduled task views',
   '我的定时任务': 'My Scheduled Tasks',
-  '换个关键词试试': 'Try a different keyword',
   '未命名任务': 'Untitled task',
 
   // ── 推荐任务轮播 ──
@@ -155,7 +150,6 @@ export const LAB_DICT: Record<string, string> = {
   '梳理本周周会需要的材料：本周关键数据变化、上周遗留事项的进展、需要在会上拍板的决策点，输出成一页会议提纲。': 'Prepare the material for this week\'s meeting: key metric movements, progress on last week\'s open items, and the decisions that need to be made — as a one-page agenda.',
 
   // ── #51/#52/#53/#56 定时任务表单校验与展示格式 ──
-  '请输入任务名称': 'Enter a task name',
   '执行时间已过，请重新选择一个未来的时间': 'That time has already passed — pick a future time',
   '{s} 秒': '{s}s',
   '{m} 分 {s} 秒': '{m}m {s}s',

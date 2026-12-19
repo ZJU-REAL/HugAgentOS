@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 
 from core.capabilities.reference import ResourceRef
 
-
 _generation_lock = threading.Lock()
 _generation = 0
 _WRITE_FLAG = "capability_registry_write"
@@ -29,21 +28,14 @@ _REGISTRY_MODELS = (
     DeviceCapabilityNamePreference,
 )
 
-
 def generation() -> int:
-    """Monotonic count of committed installation/component writes in this process.
-
-    Bumped by session events after the commit lands, so a snapshot taken under
-    the new value never observes pre-write rows.
-    """
+    """Monotonic count of committed installation/component writes in this process."""
     return _generation
-
 
 def _bump() -> None:
     global _generation
     with _generation_lock:
         _generation += 1
-
 
 def _flag_registry_write(session, _flush_context) -> None:
     if any(
@@ -54,24 +46,19 @@ def _flag_registry_write(session, _flush_context) -> None:
     ):
         session.info[_WRITE_FLAG] = True
 
-
 def _bump_after_commit(session) -> None:
     if session.info.pop(_WRITE_FLAG, False):
         _bump()
 
-
 def _forget_after_rollback(session) -> None:
     session.info.pop(_WRITE_FLAG, None)
-
 
 event.listen(Session, "after_flush", _flag_registry_write)
 event.listen(Session, "after_commit", _bump_after_commit)
 event.listen(Session, "after_rollback", _forget_after_rollback)
 
-
 def install_id(kind: str, profile: str, key: str) -> str:
     return f"{kind}:{profile}:{key}"
-
 
 def preference_id(kind: str, runtime_name: str, user_id: Optional[str] = None) -> str:
     if user_id is None:
@@ -79,7 +66,6 @@ def preference_id(kind: str, runtime_name: str, user_id: Optional[str] = None) -
     # Bounded key without changing the existing device database schema.
     key = hashlib.sha256((str(user_id) + "\0" + runtime_name).encode()).hexdigest()
     return f"{kind}:user:{key}"
-
 
 @contextmanager
 def _session(db: Optional[Session] = None) -> Iterator[Session]:
@@ -96,7 +82,6 @@ def _session(db: Optional[Session] = None) -> Iterator[Session]:
     finally:
         session.close()
 
-
 def upsert(
     *,
     profile_id: str,
@@ -112,12 +97,7 @@ def upsert(
     initial_enabled: Optional[bool] = None,
     db: Optional[Session] = None,
 ) -> registry_types.Installation:
-    """Create or refresh the intent row. State transitions are done by the setters below.
-
-    ``enabled`` 是本机意图，每次都写；``initial_enabled`` 只在这台机器第一次见到这个
-    条目时作初值。云端同步走后者：云端决定这台机器上装了什么，开不开是本机自己的事，
-    再同步一次不该把用户在本机关掉的东西重新打开。
-    """
+    """Create or refresh the intent row. State transitions are done by the setters below."""
     iid = install_id(ref.kind, profile_id, ref.key)
     with _session(db) as s:
         row = s.get(DeviceCapabilityInstallation, iid)
@@ -162,20 +142,13 @@ def upsert(
         s.flush()
         return registry_types.to_installation(row)
 
-
 def get(install_id_: str, db: Optional[Session] = None) -> Optional[registry_types.Installation]:
     with _session(db) as s:
         row = s.get(DeviceCapabilityInstallation, install_id_)
         return registry_types.to_installation(row) if row else None
 
-
 def get_many(install_ids, db: Optional[Session] = None) -> Dict[str, registry_types.Installation]:
-    """Whole-closure lookup in one query.
-
-    ``validate`` re-checks every frozen node and binding on every message —
-    200+ rows on a full device. Asking for them one at a time opened a session
-    per row and was half a second of pure round trips per pass.
-    """
+    """Whole-closure lookup in one query."""
     ids = [str(i) for i in dict.fromkeys(install_ids)]
     if not ids:
         return {}
@@ -189,7 +162,6 @@ def get_many(install_ids, db: Optional[Session] = None) -> Dict[str, registry_ty
             )
             found.update({row.install_id: registry_types.to_installation(row) for row in rows})
     return found
-
 
 def list_installations(
     *,
@@ -212,17 +184,8 @@ def list_installations(
         rows = q.order_by(DeviceCapabilityInstallation.kind, DeviceCapabilityInstallation.key).all()
         return [registry_types.to_installation(r) for r in rows]
 
-
 def source_token(*, kind: str, profile_id: str, db: Optional[Session] = None) -> tuple:
-    """A constant-cost value that moves whenever resolution input for ``kind`` changed.
-
-    Describing the rows in order to notice a change costs the same query and the
-    same ORM materialisation as the listing a caller wanted to avoid. Row count,
-    the newest write and the summed per-row generation move on every insert,
-    delete, state transition and edit — including one another process
-    committed — and a name preference decides which same-named candidate wins,
-    so it belongs to the same value.
-    """
+    """A constant-cost value that moves whenever resolution input for ``kind`` changed."""
     with _session(db) as s:
         installations = (
             s.query(
@@ -246,7 +209,6 @@ def source_token(*, kind: str, profile_id: str, db: Optional[Session] = None) ->
         )
     return (tuple(installations), tuple(preferences))
 
-
 def set_state(
     install_id_: str,
     state: str,
@@ -269,7 +231,6 @@ def set_state(
             payload = dict(row.payload or {})
             payload.pop("update_available", None)
             from features.desktop.capabilities.paths import revision_for_hash
-
             if row.content_hash and row.resolved_revision == revision_for_hash(row.content_hash):
                 payload["resolved_content_hash"] = row.content_hash
             row.payload = payload
@@ -277,7 +238,6 @@ def set_state(
             row.payload = {**dict(row.payload or {}), **payload_update}
         s.flush()
         return registry_types.to_installation(row)
-
 
 def set_enabled(
     install_id_: str, enabled: bool, db: Optional[Session] = None
@@ -290,7 +250,6 @@ def set_enabled(
         s.flush()
         return registry_types.to_installation(row)
 
-
 def mark_removed(install_id_: str, db: Optional[Session] = None) -> bool:
     with _session(db) as s:
         row = s.get(DeviceCapabilityInstallation, install_id_)
@@ -300,7 +259,6 @@ def mark_removed(install_id_: str, db: Optional[Session] = None) -> bool:
         row.resolved_revision = None
         s.flush()
         return True
-
 
 def delete(install_id_: str, db: Optional[Session] = None) -> bool:
     with _session(db) as s:
@@ -315,29 +273,17 @@ def delete(install_id_: str, db: Optional[Session] = None) -> bool:
         s.flush()
         return True
 
-
 # ── name preferences ───────────────────────────────────────────────────
 
-
-def preferences(
-    kind: str, db: Optional[Session] = None, *, user_id: Optional[str] = None
-) -> Dict[str, str]:
-    """Choices for one local user; an absent user means device defaults only.
-
-    Filtering by chosen_by also recognizes legacy rows whose primary key did
-    not contain the user, without exposing that choice to another identity.
-    """
+def preferences(kind: str, db: Optional[Session] = None, *, user_id: Optional[str] = None) -> Dict[str, str]:
+    """Choices for one local user; an absent user means device defaults only."""
     with _session(db) as s:
         rows = s.query(DeviceCapabilityNamePreference).filter(
             DeviceCapabilityNamePreference.kind == kind,
             DeviceCapabilityNamePreference.chosen_by == user_id,
         )
-        ordered = sorted(
-            rows,
-            key=lambda row: row.preference_id == preference_id(kind, row.runtime_name, user_id),
-        )
+        ordered = sorted(rows, key=lambda row: row.preference_id == preference_id(kind, row.runtime_name, user_id),)
         return {r.runtime_name: r.chosen_install_id for r in ordered}
-
 
 def set_preference(
     kind: str,
@@ -351,14 +297,11 @@ def set_preference(
     with _session(db) as s:
         row = s.get(DeviceCapabilityNamePreference, pid)
         if row is None:
-            row = DeviceCapabilityNamePreference(
-                preference_id=pid, kind=kind, runtime_name=runtime_name
-            )
+            row = DeviceCapabilityNamePreference(preference_id=pid, kind=kind, runtime_name=runtime_name)
             s.add(row)
         row.chosen_install_id = chosen_install_id
         row.chosen_by = chosen_by
         s.flush()
-
 
 def clear_preference(
     kind: str, runtime_name: str, db: Optional[Session] = None, *, user_id: Optional[str] = None
@@ -378,13 +321,9 @@ def clear_preference(
         s.flush()
         return bool(rows)
 
-
 # ── components (plugin ownership) ──────────────────────────────────────
 
-
-def set_components(
-    owner_install_id: str, components: Dict[str, bool], db: Optional[Session] = None
-) -> None:
+def set_components(owner_install_id: str, components: Dict[str, bool], db: Optional[Session] = None) -> None:
     """Replace the ownership edges of a plugin: {component_install_id: required}."""
     with _session(db) as s:
         s.info[_WRITE_FLAG] = True
@@ -402,14 +341,12 @@ def set_components(
             )
         s.flush()
 
-
 def components_of(owner_install_id: str, db: Optional[Session] = None) -> Dict[str, bool]:
     with _session(db) as s:
         rows = s.query(DeviceCapabilityComponent).filter(
             DeviceCapabilityComponent.owner_install_id == owner_install_id
         )
         return {r.component_install_id: bool(r.required) for r in rows}
-
 
 def component_edges(db: Optional[Session] = None) -> Dict[str, List[str]]:
     """Every ownership edge: {owner_install_id: [component_install_id, ...]}."""
@@ -422,13 +359,9 @@ def component_edges(db: Optional[Session] = None) -> Dict[str, List[str]]:
             out.setdefault(owner, []).append(cid)
         return out
 
-
 # ── transactions ──────────────────────────────────────────────────────
 
-
-def begin_transaction(
-    install_id_: str, target_generation: int, db: Optional[Session] = None
-) -> str:
+def begin_transaction(install_id_: str, target_generation: int, db: Optional[Session] = None) -> str:
     tx_id = uuid.uuid4().hex
     with _session(db) as s:
         s.add(
@@ -442,7 +375,6 @@ def begin_transaction(
         )
         s.flush()
     return tx_id
-
 
 def advance_transaction(
     tx_id: str,
@@ -461,7 +393,6 @@ def advance_transaction(
             row.file_inventory = list(inventory)
         row.error = error
         s.flush()
-
 
 def open_transactions(db: Optional[Session] = None) -> List[Dict[str, Any]]:
     with _session(db) as s:

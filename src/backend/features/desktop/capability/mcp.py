@@ -13,18 +13,10 @@ from features.desktop.capability.credentials import _secrets_from_config
 from core.capabilities.manifest_protocol import CapabilityManifestStaleError, build_manifest, canonical_hash, public_tool_schemas
 from features.desktop.capability.security import guard_capability_content
 
-
 def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> Dict[str, Any]:
-    """构建当前用户的云端能力 manifest（server 级 + 完整脱敏 schema）。
-
-    清单是账号**拥有**的连接器，云端关着的也在里面（带 ``enabled=false``）：装了
-    什么由云端定，开不开由本机定。只收 ``streamable_http`` 传输的 server——网关按
-    MCP streamable-http 协议调用；stdio / sse 传输的（本就极少）不进桌面清单。
-    凭据（URL 内嵌密钥、headers、OAuth）一律留在云端连接层，manifest 不携带任何密钥。
-    """
+    """构建当前用户的云端能力 manifest（server 级 + 完整脱敏 schema）。"""
     from core.capabilities.catalog.runtime import DEFAULT_MCP_ICONS
     from features.desktop.capability import manifest_cache
-
     built_at = time.monotonic()
     stamp = manifest_cache.capability_stamp()
     if use_cache:
@@ -33,14 +25,12 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
             return hit
     keys, enabled_keys, all_cfgs = _user_capability_configs(user_id, use_cache=use_cache)
     enabled = set(enabled_keys)
-
     meta: Dict[str, AdminMcpServer] = {}
     if keys:
         with SessionLocal() as db:
             rows = db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(keys)).all()
             meta = {r.server_id: r for r in rows}
             db.expunge_all()
-
     servers: List[Dict[str, Any]] = []
     for sid in keys:
         cfg = all_cfgs.get(sid) or {}
@@ -75,17 +65,8 @@ def build_user_capability_manifest(user_id: str, *, use_cache: bool = True) -> D
     manifest_cache.put("mcp", user_id, manifest, stamp=stamp, built_at=built_at)
     return manifest
 
-
 def resolve_gateway_target(user_id: str, server_id: str) -> Optional[dict]:
-    """网关调用前的授权解析：server 必须是该用户拥有的。
-
-    按拥有集而不是云端启用集裁决：启停已经交给本机，用户在桌面端打开的连接器
-    必须真的调得通。管理员停用的连接器不在拥有集里，这条边界没有放宽。
-
-    命中返回**已物化**（含云端侧凭据/headers、URL 已去尾斜杠）的连接配置——
-    只在云端进程内使用，绝不回传桌面。未命中 / 非 streamable_http / 无 URL
-    一律返回 None（调用方 404，不区分“不存在/无权”）。
-    """
+    """网关调用前的授权解析：server 必须是该用户拥有的。"""
     keys, _enabled, all_cfgs = _user_capability_configs(user_id, use_cache=False)
     if server_id not in keys:
         return None
@@ -99,20 +80,8 @@ def resolve_gateway_target(user_id: str, server_id: str) -> Optional[dict]:
     target["url"] = url
     return target
 
-
-def resolve_gateway_tool(
-    user_id: str,
-    server_id: str,
-    tool_name: str,
-    *,
-    schema_hash: str,
-) -> Optional[dict]:
-    """Resolve one currently-authorized tool and its private cloud target.
-
-    The desktop's cached schema is discovery data, never an authorization
-    grant. Every invocation rechecks both server visibility and the current
-    DB tool allowlist before any upstream connection is opened.
-    """
+def resolve_gateway_tool(user_id: str, server_id: str, tool_name: str, *, schema_hash: str) -> Optional[dict]:
+    """Resolve one currently-authorized tool and its private cloud target."""
     from extensions.mcp_servers.registry import gateway_server
     embedded = gateway_server(server_id)
     if embedded is not None:
@@ -129,27 +98,15 @@ def resolve_gateway_tool(
         raise CapabilityManifestStaleError("capability manifest changed")
     for tool in tools:
         if tool["name"] == wanted:
-            return {
-                "user_id": str(user_id),
-                "server_id": str(server_id),
-                "target": target,
-                "tool": tool,
-            }
+            return {"user_id": str(user_id), "server_id": str(server_id), "target": target, "tool": tool}
     return None
-
 
 async def invoke_gateway_tool(
     resolved: Dict[str, Any],
     arguments: Dict[str, Any],
     runtime_headers: Dict[str, str],
 ) -> Dict[str, Any]:
-    """Execute one MCP tool inside the cloud network and return a ToolChunk.
-
-    This deliberately terminates the desktop-facing hop as ordinary JSON. The
-    cloud process still uses the native MCP client directly against the private
-    target, preserving OAuth, upstream credentials and MCP result conversion
-    without extending an MCP SSE session across the public gateway.
-    """
+    """Execute one MCP tool inside the cloud network and return a ToolChunk."""
     from extensions.mcp_servers.registry import gateway_server
     embedded = gateway_server(resolved["server_id"])
     if embedded is not None:
@@ -158,10 +115,8 @@ async def invoke_gateway_tool(
         )
     import mcp.types
     from core.llm.mcp.client import make_client
-
     arguments = dict(arguments or {})
     from core.harness.registry.tool_operations import receipt_operations
-
     tool_name = str(resolved["tool"]["name"])
     operations = receipt_operations(tool_name)
     if operations is not None and arguments.get("tool_effect_id"):
@@ -174,7 +129,6 @@ async def invoke_gateway_tool(
             operation_id,
             arguments,
         )
-
     target = dict(resolved["target"])
     upstream_headers = {
         str(k).lower(): str(v)
@@ -192,14 +146,12 @@ async def invoke_gateway_tool(
     # a device-issued proof to an internal MCP that trusts the cloud key.
     from core.llm.mcp.invocation import for_url
     from core.llm.constants import MCP_INVOCATION_HEADER, MCP_PLUGIN_HEADER
-
     upstream_headers.pop(MCP_INVOCATION_HEADER.lower(), None)
     upstream_headers.pop(MCP_PLUGIN_HEADER.lower(), None)
     upstream_headers.update(for_url(
         target.get("url"), str(resolved["user_id"]), upstream_headers.get("x-chat-id", "")
     ))
     target["headers"] = upstream_headers
-
     from core.llm.mcp.results import tool_result
     from core.llm.mcp.client import _execution_timeout
     raw_tool = mcp.types.Tool.model_validate(resolved["tool"])

@@ -64,6 +64,7 @@ from api.startup.plugins import (
     _startup_migrate_local_capabilities,
     _startup_backfill_tool_schemas,
     _startup_backfill_api_protocol,
+    _startup_backfill_embedding_facts,
     _startup_seed_default_plugins,
 )
 from api.startup.memory import (
@@ -150,6 +151,7 @@ def _startup_steps():
         # and are exactly what can leave a server with display-only tool entries.
         (_startup_backfill_tool_schemas, None, False, _ALL_ROLES, _SINGLETON),
         (_startup_backfill_api_protocol, None, False, _ALL_ROLES, _SINGLETON),
+        (_startup_backfill_embedding_facts, None, False, _ALL_ROLES, _SINGLETON),
         (_startup_reconcile_datasource_catalog, None, True, _ALL_ROLES, _SINGLETON),
         (_startup_local_sidecars, _shutdown_local_sidecars, True, _ALL_ROLES, _SINGLETON),
         (_startup_recover_chat_runs, None, True, _ALL_ROLES, _SINGLETON),

@@ -8,15 +8,11 @@ from urllib.parse import unquote, unquote_plus, urlsplit
 
 from core.models.constants import EFFORT_KEYS
 
-
 class CapabilityContentRejected(ValueError):
     """A fixed diagnostic; never include the matching credential or content."""
 
     def __init__(self):
-        super().__init__(
-            "capability content contains configured credentials or credential policy is unavailable"
-        )
-
+        super().__init__("capability content contains configured credentials or credential policy is unavailable")
 
 # Match credential-bearing field names by whole segment, not substring: a field
 # named ``MAX_OUTPUT_TOKENS`` (a numeric limit) must not be treated as a token
@@ -29,7 +25,6 @@ _SECRET_FIELD = re.compile(
     re.I,
 )
 _URL_FIELDS = frozenset({"url", "base_url", "baseurl", "endpoint", "server_url", "api_url", "uri"})
-
 
 def _secrets_from_config(config: Dict[str, Any], *, model_config: bool = False) -> set[str]:
     found: set[str] = set()
@@ -104,6 +99,5 @@ def _secrets_from_config(config: Dict[str, Any], *, model_config: bool = False) 
         elif isinstance(value, (list, tuple)):
             for index, item in enumerate(value):
                 walk(item, path + (index,))
-
     walk(config)
     return {value for value in found if value}

@@ -5,7 +5,7 @@ import { open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { attempt } from './errors.ts';
 
-export interface AtomicWriteOptions {
+interface AtomicWriteOptions {
   /** Permission bits of the new file (0o600 for secrets); default 0o666 before the umask. */
   mode?: number;
   /** Message prefix per failing step; a step without one rethrows the original error. */

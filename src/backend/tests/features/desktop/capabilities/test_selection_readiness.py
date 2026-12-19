@@ -3,8 +3,7 @@ from features.desktop.capabilities import skill_paths
 from features.desktop.capabilities import skills
 
 from features.desktop.capabilities import registry, skills
-from tests.features.desktop.capabilities.test_desktop_capabilities_api import cloud as cloud
-from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, USER
+from tests.features.desktop.capabilities.test_desktop_capabilities_api import client, cloud, USER  # noqa: F401
 from tests.features.desktop.capabilities.test_management_readiness import _cloud_skill, _item
 
 

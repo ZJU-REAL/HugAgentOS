@@ -3,12 +3,14 @@ from __future__ import annotations
 from core.llm.context import provider_conversion
 from core.llm.context import reference_conversion
 from core.llm.context import message_defaults
+from collections.abc import Mapping
 from dataclasses import replace
-from typing import Any, Iterable, Mapping, Optional, Sequence
+from typing import Any, Iterable, Optional, Sequence
 from agentscope.message import Msg, TextBlock
 from core.infra.immutable import thaw_json
-from core.llm.context.items import ContextItem
+from core.llm.context.items import ContextItem, ContextItemCache
 from core.llm.constants import (
+    CONTEXT_META_KEY,
     CONTEXT_SEQUENCE_STRIDE,
     KIND_COMPACTION,
     KIND_USER_INPUT,
@@ -41,24 +43,34 @@ def _block_text(block: Any) -> str:
     return str(getattr(block, "text", "") or "")
 
 
-CONTEXT_META_KEY = "harness_context_items"
+# A user text block equal to the agent summary is the compaction item it stands for.
+_COMPACTION_DEFAULTS = {
+    "kind": KIND_COMPACTION,
+    "origin": "harness:compaction",
+    "trust": "system",
+    "priority": 850,
+    "truncation_policy": POLICY_HEAD_TAIL,
+    "render_role": "user",
+}
 
 
 class AgentScopeContextAdapter:
-    """Translate the IR while preserving current model-facing roles/blocks."""
+    """Translate the IR while preserving current model-facing roles/blocks.
 
+    One instance serves one agent's successive requests: its item cache makes
+    each translation pay only for the blocks that changed since the last one.
+    """
 
-    @staticmethod
-    def _defaults(role: str, block_type: str) -> dict[str, Any]:
-        return message_defaults.defaults(role, block_type)
+    def __init__(self) -> None:
+        self._items = ContextItemCache()
+        # Items of the latest translation and the SDK block each came from.
+        self._sources: dict[int, tuple[ContextItem, Any]] = {}
 
     @staticmethod
     def _metadata_entries(message: Msg) -> list[Mapping[str, Any]]:
         metadata = getattr(message, "metadata", None) or {}
         raw = metadata.get(CONTEXT_META_KEY) if isinstance(metadata, Mapping) else None
-        if not isinstance(raw, list):
-            return []
-        return [entry for entry in raw if isinstance(entry, Mapping)]
+        return [entry for entry in raw if isinstance(entry, Mapping)] if isinstance(raw, list) else []
 
     def items_from_messages(
         self,
@@ -80,6 +92,7 @@ class AgentScopeContextAdapter:
         step_unit: Optional[str] = None
         step_closed = False
         pair_units: dict[str, str] = {}
+        sources: dict[int, tuple[ContextItem, Any]] = {}
         for message_index, message in enumerate(messages):
             role = str(getattr(message, "role", "user") or "user")
             name = str(getattr(message, "name", role) or role)
@@ -88,7 +101,7 @@ class AgentScopeContextAdapter:
             for block_index, block in enumerate(blocks):
                 block_type = _block_type(block)
                 payload = _block_text(block) if block_type == "text" else _block_payload(block)
-                defaults = self._defaults(role, block_type)
+                defaults = message_defaults.defaults(role, block_type)
                 explicit = entries[block_index] if block_index < len(entries) else {}
                 if (
                     not explicit
@@ -97,14 +110,7 @@ class AgentScopeContextAdapter:
                     and isinstance(payload, str)
                     and payload == summary
                 ):
-                    defaults.update(
-                        kind=KIND_COMPACTION,
-                        origin="harness:compaction",
-                        trust="system",
-                        priority=850,
-                        truncation_policy=POLICY_HEAD_TAIL,
-                        render_role="user",
-                    )
+                    defaults = {**defaults, **_COMPACTION_DEFAULTS}
                 raw_pair_id = str(
                     payload.get("id")
                     if block_type in {"tool_call", "tool_result"} and isinstance(payload, Mapping)
@@ -132,7 +138,13 @@ class AgentScopeContextAdapter:
                         or f"message:{message_index}:block:{block_index}"
                     )
                 )
-                kind = str(explicit.get("kind") or defaults["kind"])
+                provenance = message_defaults.resolve_provenance(
+                    explicit,
+                    defaults,
+                    block_type,
+                    default_seq=message_index * CONTEXT_SEQUENCE_STRIDE + block_index,
+                )
+                kind = provenance["kind"]
                 if kind in STEP_KINDS and block_type != "tool_result":
                     if step_unit is None or step_closed:
                         step_unit = f"step:{message_index}:{block_index}"
@@ -148,34 +160,10 @@ class AgentScopeContextAdapter:
                     step_unit = None
                     step_closed = False
                     pair_units.clear()
-                created_seq = int(
-                    explicit.get("created_seq")
-                    if explicit.get("created_seq") is not None
-                    else message_index * CONTEXT_SEQUENCE_STRIDE + block_index
-                )
-                item = ContextItem.create(
+                item = self._items.create(
                     item_id=item_id,
-                    kind=kind,
-                    origin=str(explicit.get("origin") or defaults["origin"]),
-                    trust=str(explicit.get("trust") or defaults["trust"]),
-                    visibility=str(explicit.get("visibility") or VISIBILITY_MODEL),
-                    priority=int(
-                        explicit["priority"]
-                        if explicit.get("priority") is not None
-                        else defaults["priority"]
-                    ),
-                    token_budget=int(
-                        explicit["token_budget"]
-                        if explicit.get("token_budget") is not None
-                        else defaults["token_budget"]
-                    ),
-                    truncation_policy=str(
-                        explicit.get("truncation_policy") or defaults["truncation_policy"]
-                    ),
                     content=payload,
-                    cache_class=str(explicit.get("cache_class") or "dynamic"),
-                    created_seq=created_seq,
-                    render_role=str(explicit.get("render_role") or defaults["render_role"]),
+                    **provenance,
                     # The outer message carries the actual transport name.
                     # Persisted manifests contain only its hash.
                     render_name=name,
@@ -193,20 +181,26 @@ class AgentScopeContextAdapter:
                         if explicit.get("token_estimate") is not None
                         else None
                     ),
-                    metadata={},
                 )
                 items.append(item)
+                if hasattr(block, "model_dump"):
+                    sources[id(item)] = (item, block)
+        self._items.end_pass()
 
         # The latest real user instruction is a hard inclusion. Memory and
         # reminders may render as user for compatibility but keep distinct kind.
         user_indices = [i for i, item in enumerate(items) if item.kind == KIND_USER_INPUT]
         if promote_latest_user and user_indices:
             idx = user_indices[-1]
+            source = sources.pop(id(items[idx]), None)
             items[idx] = replace(
                 items[idx],
                 priority=max(900, items[idx].priority),
                 truncation_policy=POLICY_NEVER,
             )
+            if source is not None:
+                sources[id(items[idx])] = (items[idx], source[1])
+        self._sources = sources
         return items
 
     def items_from_session_dict(
@@ -215,8 +209,7 @@ class AgentScopeContextAdapter:
         *,
         created_seq: int,
     ) -> list[ContextItem]:
-        role = str(message.get("role") or "user")
-        role = {"human": "user", "ai": "assistant", "tool": "assistant"}.get(role, role)
+        role = message_defaults.alias_role(str(message.get("role") or "user"))
         content = message.get("content")
         blocks = (
             content
@@ -229,7 +222,7 @@ class AgentScopeContextAdapter:
             metadata_entries = [dict(explicit) for _ in blocks]
         msg = Msg(
             name=str(message.get("name") or role),
-            role=role if role in {"system", "assistant", "user"} else "user",
+            role=message_defaults.message_role(role),
             content=blocks,
             metadata={CONTEXT_META_KEY: metadata_entries} if metadata_entries else {},
         )
@@ -257,28 +250,6 @@ class AgentScopeContextAdapter:
             for index, item in enumerate(items)
         ]
 
-    def message_from_session_dict(
-        self,
-        message: Mapping[str, Any],
-        *,
-        created_seq: int,
-    ) -> Msg:
-        """Render one persisted history record through the canonical adapter."""
-        items = self.items_from_session_dict(message, created_seq=created_seq)
-        rendered = self.messages_from_items(items)
-        if rendered:
-            return rendered[0]
-        role = str(message.get("role") or "user")
-        role = {"human": "user", "ai": "assistant", "tool": "assistant"}.get(role, role)
-        if role not in {"system", "assistant", "user"}:
-            role = "user"
-        return Msg(
-            name=str(message.get("name") or role),
-            role=role,
-            content=[],
-            metadata={CONTEXT_META_KEY: []},
-        )
-
     def messages_from_items(self, items: Iterable[ContextItem]) -> list[Msg]:
         visible = [item for item in items if item.visibility == VISIBILITY_MODEL]
         messages: list[Msg] = []
@@ -292,6 +263,15 @@ class AgentScopeContextAdapter:
             blocks = []
             manifests = []
             for item in current_items:
+                source = self._sources.get(id(item))
+                if source is not None and source[0] is item:
+                    # Carried through assembly unchanged: the block it was
+                    # read from already is its rendering. No copy, no
+                    # re-validation — the same objects AgentScope itself
+                    # would hand the model.
+                    blocks.append(source[1])
+                    manifests.append(item.to_manifest())
+                    continue
                 content = thaw_json(item.content)
                 if isinstance(content, str):
                     blocks.append(TextBlock(type="text", text=content))

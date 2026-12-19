@@ -2,29 +2,13 @@ import { t } from '../src/i18n';
 import { chatDraftKey, readComposer } from '../src/stores/composerStore';
 /* eslint-disable react-refresh/only-export-components -- SSR test harness captures hook actions for event assertions without a browser renderer. */
 import assert from 'node:assert/strict';
-import { webcrypto } from 'node:crypto';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { message } from 'antd';
 import type { ComposerOptions } from '../src/components/chat/composerTypes';
 
-const memory = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => memory.get(key) ?? null,
-  setItem: (key: string, value: string) => { memory.set(key, value); },
-  removeItem: (key: string) => { memory.delete(key); },
-};
-if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
-Object.assign(globalThis, {
-  localStorage: storage,
-  window: {
-    location: { pathname: '/', origin: 'http://localhost' },
-    localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout,
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-    history: { pushState() {}, replaceState() {} },
-  },
-  document: { documentElement: {}, addEventListener() {}, removeEventListener() {} },
-});
+import { installDomGlobals } from './lib/ts-test-helpers';
+installDomGlobals();
 const { useChatStore } = await import('../src/stores/chatStore');
 const { useComposerState } = await import('../src/components/chat/useComposerState');
 const { useComposerSuggestions } = await import('../src/components/chat/useComposerSuggestions');

@@ -21,6 +21,7 @@ from personal_agent.context import AgentContext
 from personal_agent.constants import FILE_MAX_BYTES
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from tests.db_support import session_factory
+from tests.personal_agent_db_support import patch_pa_db
 
 
 def result(response):
@@ -30,11 +31,7 @@ def result(response):
 @pytest.fixture
 def setup(sessions, monkeypatch):
     from personal_agent.delivery import delivery
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.computer.computer_wait.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, delivery, tools, "personal_agent.computer.computer_wait")
     monkeypatch.setattr("personal_agent.tools.email.register_email_tools", lambda *args: None)
     current_execution.set(None)
     with sessions() as db:
@@ -64,8 +61,7 @@ def setup(sessions, monkeypatch):
 async def test_workspace_delivery_is_visible_before_task_finishes(sessions, setup, monkeypatch):
     assert "pa_deliver" in setup.functions
     from personal_agent.delivery import delivery
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, delivery)
     receipt = result(await setup.functions["pa_deliver"](
         request_key="report-1", path="/workspace/work/report.txt", filename="报告.txt", caption="测试文件已生成。"))
     with sessions() as db:
@@ -83,8 +79,7 @@ async def test_workspace_delivery_is_visible_before_task_finishes(sessions, setu
 
 async def test_observe_then_deliver_publishes_exact_screenshot(sessions, setup, monkeypatch):
     from personal_agent.delivery import delivery
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, delivery)
     image = io.BytesIO()
     Image.new("RGB", (8, 8), "blue").save(image, format="PNG")
     content = image.getvalue()
@@ -243,8 +238,7 @@ async def test_observation_cache_is_bounded_and_receipt_survives_expiry(sessions
 async def test_screenshot_file_and_channel_end_to_end(sessions, setup, monkeypatch):
     from integrations.channels.protocol import InboundMsg, SendResult
     from personal_agent.channels import channel_bridge
-    monkeypatch.setattr(channel_bridge, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, channel_bridge)
     with sessions() as db:
         svc = AgentContext(db, "owner")
         user = db.get(ChatMessage, svc.conversation.list()[0]["id"])
@@ -312,10 +306,7 @@ async def test_simultaneous_sqlite_deliveries_use_one_artifact_and_message(sessi
         finally: source.close()
     engine = create_engine("sqlite:///" + str(path), connect_args={"timeout": 15})
     factory = session_factory(engine)
-    monkeypatch.setattr(delivery, "SessionLocal", factory)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
-    monkeypatch.setattr(tools, "SessionLocal", factory)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
+    patch_pa_db(monkeypatch, factory, delivery, tools)
     barrier, guard = threading.Barrier(2), threading.Lock()
     reads = 0
     @event.listens_for(engine, "after_cursor_execute")

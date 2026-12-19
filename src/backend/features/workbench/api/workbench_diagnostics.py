@@ -12,7 +12,6 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-
 def summary(db, item, available=None, checked=False):
     binding = item.get("binding") or {}
     auth_record = db.get(ContentBlock, "workbench_external_auth:" + item["applicationKey"])
@@ -46,16 +45,13 @@ def summary(db, item, available=None, checked=False):
         ),
     }
 
-
 class Preview(BaseModel):
     model_config = ConfigDict(extra="forbid")
     declaration: dict[str, Any]
 
-
 class Failure(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: Literal["bridge_timeout", "page_failed"]
-
 
 def routes(route_class, require_json_write):
     router = APIRouter(route_class=route_class)
@@ -63,13 +59,10 @@ def routes(route_class, require_json_write):
     write = admin + [Depends(require_json_write)]
 
     @router.get("/admin/diagnostics", dependencies=admin)
-    def administrative(
-        response: Response, user_id: str | None = None, db: Session = Depends(get_db)
-    ):
+    def administrative(response: Response, user_id: str | None = None, db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "no-store"
         items = catalog.definitions(db) + plugin_catalog.administrative_items(db)
         from core.db.models import InstalledPlugin
-
         source = origin.current(db)
         installations = {
             plugin_catalog.application_key(row, app["id"], source): row
@@ -81,16 +74,12 @@ def routes(route_class, require_json_write):
             row = installations.get(item["applicationKey"])
             if row is not None:
                 item["revision"] = (row.import_report or {}).get("package_revision") or row.version
-                item["binding"] = {"installId": row.install_id, "executionScope": source["kind"],
-                                   "origin": source}
+                item["binding"] = {"installId": row.install_id, "executionScope": source["kind"], "origin": source}
         visible = {}
         if user_id is not None:
             if len(user_id) > 200 or db.get(UserShadow, user_id) is None:
                 raise HTTPException(404, detail={"code": "user_not_found"})
-            visible = {
-                i["applicationKey"]: i["availability"]
-                for i in catalog.directory(db, user_id)["items"]
-            }
+            visible = {i["applicationKey"]: i["availability"] for i in catalog.directory(db, user_id)["items"]}
         recent = diagnostics.recent(db)
         latest = {}
         for event in recent:
@@ -100,9 +89,7 @@ def routes(route_class, require_json_write):
                     "code": event["code"],
                     "timestamp": event["timestamp"],
                 }
-        summaries = [
-            summary(db, i, visible.get(i["applicationKey"]), user_id is not None) for i in items
-        ]
+        summaries = [summary(db, i, visible.get(i["applicationKey"]), user_id is not None) for i in items]
         for value in summaries:
             value["recentFailure"] = latest.get(value["applicationKey"])
         return success_response(
@@ -114,13 +101,8 @@ def routes(route_class, require_json_write):
         )
 
     @router.get("/me/diagnostics/resource-metrics")
-    def own_resources(
-        response: Response,
-        user: UserContext = Depends(require_auth()),
-        db: Session = Depends(get_db),
-    ):
+    def own_resources(response: Response, user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
         from features.workbench.diagnostic_resources import snapshot
-
         response.headers["Cache-Control"] = "private, no-store"
         return success_response(data=snapshot(db, user.user_id))
 
@@ -135,11 +117,7 @@ def routes(route_class, require_json_write):
         return success_response(data=diagnostics.own(db, user.user_id, identity))
 
     @router.get("/me/diagnostics")
-    def mine(
-        response: Response,
-        user: UserContext = Depends(require_auth()),
-        db: Session = Depends(get_db),
-    ):
+    def mine(response: Response, user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "private, no-store"
         return success_response(data={"items": diagnostics.recent(db, user.user_id)})
 
@@ -160,14 +138,11 @@ def routes(route_class, require_json_write):
     def preview(body: Preview, response: Response, db: Session = Depends(get_db)):
         response.headers["Cache-Control"] = "no-store"
         external.validate_definition(db, body.declaration)
-        return success_response(
-            data={"valid": True, "source": "external", "authentication": "independent"}
-        )
+        return success_response(data={"valid": True, "source": "external", "authentication": "independent"})
 
     @router.post("/admin/diagnostics/probe/{key}", dependencies=write)
     def check(key: str, response: Response, db: Session = Depends(get_db)):
         from features.workbench.diagnostic_probe import probe
-
         response.headers["Cache-Control"] = "no-store"
         item = external.record(db, key)
         external.validate_definition(db, item["declaration"])
@@ -177,15 +152,10 @@ def routes(route_class, require_json_write):
             return success_response(data=result)
         except HTTPException as error:
             value = diagnostics.record(db, "config", "probe", "probe_failed", item)
-            outcome = (
-                error.detail.get("code", "probe_failed")
-                if isinstance(error.detail, dict)
-                else "probe_failed"
-            )
+            outcome = (error.detail.get("code", "probe_failed") if isinstance(error.detail, dict) else "probe_failed")
             raise HTTPException(
                 error.status_code,
                 detail={"code": outcome, "diagnosticId": value["diagnosticId"]},
                 headers={"Cache-Control": "no-store"},
             ) from None
-
     return router

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Any, Optional
 
 from core.auth.edition import resolve_project_permission
 from core.db.models import Project
@@ -22,9 +24,99 @@ def reserve_sqlite_writer(db: Session) -> None:
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
+@dataclass(frozen=True)
+class ProjectScopeAccess:
+    """Stored facts a tool's project scope is checked against.
+
+    ``level`` is "none" for a missing, deleted or inaccessible project;
+    ``matches`` says the mounted project space is still the one the scope was
+    opened on; ``local_path`` is a local project's bound folder.
+    """
+
+    level: str
+    matches: bool = False
+    kind: Optional[str] = None
+    local_path: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ProjectScopeVerdict:
+    """One tool call's project scope outcome for reads and for writes.
+
+    Error values are the ``{"error", "status"}`` payloads tools return as-is.
+    """
+
+    scope: Any
+    actor: str
+    read_error: Optional[dict] = None
+    write_error: Optional[dict] = None
+
+    def covers(self, scope, actor) -> bool:
+        return self.scope == scope and self.actor == (actor or "")
+
+    def error(self, *, write: bool = False) -> Optional[dict]:
+        return self.write_error if write else self.read_error
+
+
+def _scope_error(message: str, status: int) -> dict:
+    return {"error": message, "status": status}
+
+
+def scope_verdict(scope, actor, access: ProjectScopeAccess) -> ProjectScopeVerdict:
+    """Apply the scope rules to stored facts; a local folder is checked live."""
+    actor = actor or ""
+    writable = access.level in ("edit", "admin")
+    if scope.is_local:
+        from core.config.local_mode import local_mode_enabled
+        from core.projects.local_workspace import local_scope_error
+
+        if not local_mode_enabled():
+            error = _scope_error("本地项目只能在本机模式下操作", 403)
+            return ProjectScopeVerdict(scope, actor, error, error)
+        if access.level == "none":
+            error = _scope_error("项目不存在或无权访问", 404)
+            return ProjectScopeVerdict(scope, actor, error, error)
+        located = local_scope_error(scope, access)
+        return ProjectScopeVerdict(
+            scope, actor, located, located if writable else _scope_error("当前项目只读", 403)
+        )
+    if access.level == "none":
+        error = _scope_error("项目不存在或无权访问", 403)
+        return ProjectScopeVerdict(scope, actor, error, error)
+    moved = None if access.matches else _scope_error("项目空间已变更，请重新打开项目会话后再操作", 409)
+    return ProjectScopeVerdict(
+        scope, actor, moved, moved if writable else _scope_error("当前项目只读", 403)
+    )
+
+
+def read_scope_access(scope, actor: str) -> ProjectScopeAccess:
+    """Stored project access for a tool's scope, in its own session (blocking)."""
+    from core.db.engine import SessionLocal
+
+    with SessionLocal() as db:
+        return ProjectSourceService(db).scope_access(scope, actor or "")
+
+
 class ProjectSourceService:
     def __init__(self, db: Session):
         self.db = db
+
+    def scope_access(self, scope, actor: str) -> ProjectScopeAccess:
+        """Facts for checking a tool's scope. Read-only: takes no locks."""
+        project = (
+            self.db.query(Project)
+            .filter(Project.project_id == scope.project_id, Project.deleted_at.is_(None))
+            .first()
+        )
+        level = resolve_project_permission(self.db, actor, project) if project else "none"
+        if level == "none":
+            return ProjectScopeAccess("none")
+        return ProjectScopeAccess(
+            level,
+            matches=ProjectFileService.matches_scope(project, scope),
+            kind=project.kind,
+            local_path=((project.extra_data or {}).get("local") or {}).get("path"),
+        )
 
     def authorized_project(self, project_id: str, actor: str, *, write: bool):
         if write:

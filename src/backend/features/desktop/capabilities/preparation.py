@@ -18,7 +18,6 @@ _prepare_lock = threading.RLock()
 _pending_lock = threading.Lock()
 _pending_snapshot = None
 
-
 def _pending_closure(profile):
     global _pending_snapshot
     gen = registry.generation()
@@ -36,10 +35,8 @@ def _pending_closure(profile):
             _pending_snapshot = snap
     return snap[2], snap[3]
 
-
 def prepare_component(state, inst, *, download, content_hash, after_publish=None):
     from features.desktop.bridge.identity import account_scope, require_current_account
-
     if inst.profile_id != bridge_identity.require_account_profile(state):
         raise PackageMissing("installation belongs to another account", ref=inst.install_id)
     if not inst.content_hash:
@@ -75,16 +72,10 @@ def prepare_component(state, inst, *, download, content_hash, after_publish=None
             # published after it; the short commit below shares its identity lock.
             with account_scope(state):
                 current = registry.get(inst.install_id)
-                if (
-                    current is None
-                    or current.state == "removed"
-                    or current.content_hash != inst.content_hash
-                ):
+                if (current is None or current.state == "removed" or current.content_hash != inst.content_hash):
                     raise CloudUnavailable("installation changed while preparing; retry")
                 if comp is None:
-                    comp = store.write_from_zip(
-                        inst.kind, inst.profile_id, inst.key, revision, data
-                    )
+                    comp = store.write_from_zip(inst.kind, inst.profile_id, inst.key, revision, data)
                 actual = content_hash(comp)
                 if actual != inst.content_hash:
                     if old_revision == revision:
@@ -138,23 +129,15 @@ def prepare_component(state, inst, *, download, content_hash, after_publish=None
                 )
         raise
 
-
 def ensure_cloud_ready(user_id, *, skill_keys=(), plugin_keys=(), install_ids=()):
-    """按需准备当前账号的云端能力：未就绪的技能 / 插件 / 智能体先下载发布，调用方再重新解析。
-
-    云端是能力真源，本机只缓存用过的组件；用户在对话里选中一个尚未下载的云端技能或插件
-    时，这里就是"按需拉取"的落点。桥未激活、没有对应的云端安装记录、或组件已就绪时不做
-    任何事。返回准备失败的 install_id 列表（下载/校验失败），由调用方决定如何报错。
-    """
+    """按需准备当前账号的云端能力：未就绪的技能 / 插件 / 智能体先下载发布，调用方再重新解析。"""
     from features.desktop.capabilities import registry
-
     if not skill_account.account_authorized_for(user_id):
         return []
     state = bridge_identity.get_state()
     profile = skill_account.current_account_profile()
     if not state or not profile:
         return []
-
     wanted = {str(iid) for iid in install_ids if iid}
     for key in skill_keys:
         wanted.add(registry.install_id("skill", profile, str(key)))
@@ -180,18 +163,15 @@ def ensure_cloud_ready(user_id, *, skill_keys=(), plugin_keys=(), install_ids=()
             if inst.kind in kind_filter and inst.enabled and not inst.ready:
                 rows.append(iid)
         return rows
-
     failures = []
     definitions = pending(("plugin", "agent"))
     if definitions:
         from features.desktop.bridge import bundles as desktop_cloud_bundles
-
         failures += [r["install_id"] for r in desktop_cloud_bundles.prepare(state, definitions) if not r["ok"]]
         for owner in definitions:
             wanted.update(registry.components_of(owner))
     skill_ids = pending(("skill",))
     if skill_ids:
         from features.desktop.bridge import skills as desktop_cloud_skills
-
         failures += [r["install_id"] for r in desktop_cloud_skills.prepare(state, skill_ids) if not r["ok"]]
     return failures

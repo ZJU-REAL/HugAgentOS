@@ -8,7 +8,8 @@ import { CONTEXT_CATEGORIES } from '../../constants/chat';
 export function ContextGauge({ draftKey, onCompact }: { draftKey?: string; onCompact?: () => void } = {}) {
   const [open, setOpen] = useState(false);
   const view = useContextUsageView(draftKey);
-  if (!view || view.level === 'ok') return null;
+  // Only a real window can say "almost full"; with no window there is nothing to warn about.
+  if (!view || view.window === null || view.pct === null || view.level === 'ok') return null;
   const { breakdown, window, pct, note, modelName } = view;
   const rows = CONTEXT_CATEGORIES.map((item) => ({ ...item, value: breakdown[item.key] as number })).filter((row) => row.value > 0);
   return <Popover trigger="click" placement="topRight" arrow={false} open={open} onOpenChange={setOpen} content={

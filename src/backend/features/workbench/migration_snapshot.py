@@ -6,23 +6,12 @@ import stat
 from hashlib import sha256
 from pathlib import Path
 
-from core.db.models import (
-    AdminMcpServer,
-    AdminSkill,
-    CatalogOverride,
-    ContentBlock,
-    InstalledPlugin,
-    UserShadow,
-)
+from core.db.models import AdminMcpServer, AdminSkill, CatalogOverride, ContentBlock, InstalledPlugin, UserShadow
 from sqlalchemy import or_
 from features.workbench.constants import RECEIPT
 
-
 def digest(value):
-    return sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
-    ).hexdigest()
-
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
 
 def state(db):
     """Capture migration scope, not passwords, files or unrelated business tables."""
@@ -40,9 +29,7 @@ def state(db):
         )
         .order_by(ContentBlock.id)
     }
-    users = {
-        row.user_id: row.extra_data for row in db.query(UserShadow).order_by(UserShadow.user_id)
-    }
+    users = {row.user_id: row.extra_data for row in db.query(UserShadow).order_by(UserShadow.user_id)}
     plugins = {
         row.install_id: {
             "owner": row.owner_user_id,
@@ -57,7 +44,6 @@ def state(db):
         for row in db.query(InstalledPlugin).order_by(InstalledPlugin.install_id)
     }
     from features.workbench.edition import snapshot_permissions
-
     permissions = snapshot_permissions(db)
     permissions["pluginSkills"] = {
         row.skill_id: {
@@ -94,7 +80,6 @@ def state(db):
     ]
     return {"blocks": blocks, "users": users, "plugins": plugins, "permissions": permissions}
 
-
 def write_snapshot(path, value):
     """Exclusive create, owner-only file and directory; fail before any DB mutation."""
     path = Path(path)
@@ -119,15 +104,10 @@ def write_snapshot(path, value):
         os.close(directory)
     return digest(value)
 
-
 def read_snapshot(path):
     fd = os.open(Path(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd) as stream:
         status = os.fstat(stream.fileno())
-        if (
-            not stat.S_ISREG(status.st_mode)
-            or status.st_uid != os.getuid()
-            or stat.S_IMODE(status.st_mode) & 0o077
-        ):
+        if (not stat.S_ISREG(status.st_mode) or status.st_uid != os.getuid() or stat.S_IMODE(status.st_mode) & 0o077):
             raise ValueError("snapshot_not_private")
         return json.load(stream)

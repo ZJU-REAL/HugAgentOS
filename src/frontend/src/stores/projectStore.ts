@@ -36,7 +36,7 @@ interface ProjectStoreState {
   // List state
   list: ProjectItem[];
   listLoading: boolean;
-  /** True once the first list request settles. */
+  /** True once the first list request settles; later refetches keep the shown list instead of a skeleton. */
   listLoaded: boolean;
   searchKeyword: string;
   sort: SortKey;

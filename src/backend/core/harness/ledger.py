@@ -228,6 +228,6 @@ class DurableEventStore:
                             created_at=event.created_at,
                         )
                     )
-                    recorded[index] = replace(event, payload=freeze_value(event.payload), event_seq=seq)
+                    recorded[index] = replace(event, event_seq=seq)
             db.commit()
         return tuple(recorded)

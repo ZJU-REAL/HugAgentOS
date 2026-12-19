@@ -7,7 +7,6 @@ from core.capabilities.archive import normalize_member as _normalize_member, val
 from core.capabilities.constants import ARCHIVE_MAX_MEMBERS, ARCHIVE_MAX_MEMBER_BYTES, ARCHIVE_MAX_TOTAL_BYTES
 from core.capabilities.skills.binary_files import decode_binary, is_binary_value
 
-
 def validate_files(files):
     if not isinstance(files, dict) or len(files) > ARCHIVE_MAX_MEMBERS:
         raise ValueError("invalid file collection")
@@ -25,13 +24,11 @@ def validate_files(files):
     _validate_names(names)
     return files
 
-
 def revision(files):
     validate_files(files)
     return hashlib.sha256(
         json.dumps(files, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     ).hexdigest()
-
 
 def plan(base, local, cloud):
     validate_files(local)
@@ -64,7 +61,6 @@ def plan(base, local, cloud):
                 }
             )
     return {"changes": changes, "merged": merged}
-
 
 def resolve(base, local, cloud, choices):
     result = plan(base, local, cloud)
@@ -102,12 +98,9 @@ def resolve(base, local, cloud, choices):
             files[path] = value
     return validate_files(files)
 
-
 def sensitive_paths(files):
     pattern = re.compile(
         r"-----BEGIN .*PRIVATE KEY-----|(?:api[_-]?key|token|password|secret|authorization)[\"']?\s*[=:]\s*\S+",
         re.I,
     )
-    return [
-        path for path, text in files.items() if not is_binary_value(text) and pattern.search(text)
-    ]
+    return [path for path, text in files.items() if not is_binary_value(text) and pattern.search(text)]

@@ -22,7 +22,6 @@ admin_router = APIRouter(
     dependencies=[Depends(require_config)],
 )
 
-
 @router.post("/batch")
 async def receive_batch(request: Request, user_id: str = Depends(_require_capability_user)):
     data = bytearray()
@@ -41,12 +40,10 @@ async def receive_batch(request: Request, user_id: str = Depends(_require_capabi
     def write():
         with SessionLocal() as db:
             return ingest(db, user_id, device, body)
-
     try:
         return success_response(data=await run_in_threadpool(write))
     except (ValueError, TypeError):
         raise HTTPException(400, "invalid observation batch") from None
-
 
 @admin_router.get("/records")
 def records(
@@ -87,21 +84,16 @@ def records(
         row["username"] = names.get(row["user_id"], row["user_id"])
     return paginated_response(items=rows, page=page, page_size=page_size, total_items=total)
 
-
 @admin_router.get("/devices")
 def devices(db=Depends(get_db)):
-    rows = db.scalars(
-        select(DesktopSyncDevice).order_by(DesktopSyncDevice.last_seen.desc()).limit(1000)
-    ).all()
+    rows = db.scalars(select(DesktopSyncDevice).order_by(DesktopSyncDevice.last_seen.desc()).limit(1000)).all()
     return success_response(
         data=[
             {c.name: getattr(r, c.name) for c in DesktopSyncDevice.__table__.columns} for r in rows
         ]
     )
 
-
 @admin_router.get("/health")
 def health():
     from features.desktop.gateway.observability import health_snapshot
-
     return success_response(data=health_snapshot())

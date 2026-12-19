@@ -29,11 +29,11 @@ _HEADER = (
 )
 
 
+from core.infra.text_bounds import clip_text
+
+
 def _clip(text: str, limit: int) -> str:
-    text = re.sub(r"\n{3,}", "\n\n", (text or "").strip())
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1].rstrip() + "…"
+    return clip_text(text, limit, collapse_newlines=True, rstrip=True, reserve_suffix=True)
 
 
 def _server_block(key: str, tool_names: list, instructions: str) -> str:

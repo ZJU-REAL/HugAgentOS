@@ -4,7 +4,6 @@ from tests.orchestration.automation_test_support import execute_queued
 import asyncio
 import threading
 
-import pytest
 from orchestration.automations import automation_delivery as module
 from orchestration.automations.automation_scheduler import AutomationScheduler
 

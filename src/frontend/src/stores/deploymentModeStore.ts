@@ -95,33 +95,13 @@ export function projectCreationTargets(
 
 function bootState(): DeploymentModeState {
   const boot = typeof window !== 'undefined' ? window.__HG_DESKTOP__ : undefined;
-  if (!boot) {
-    return {
-      desktopUpdate: null,
-      isDesktop: false,
-      activeLocal: false,
-      provisionMode: '',
-      serverBase: '',
-      localBase: '',
-      loaded: true,
-      localReady: false,
-      capabilitiesReady: false,
-      modelsReady: false,
-      capabilityGateOpen: true,
-      capabilitySynced: false,
-      partialCapabilities: false,
-      capabilitySyncError: null,
-      capabilitySyncRetrying: false,
-      localService: null,
-    };
-  }
   return {
     desktopUpdate: null,
-    isDesktop: true,
-    activeLocal: !!boot.active_local,
-    provisionMode: boot.provision_mode || '',
-    serverBase: (boot.server_base || '').replace(/\/+$/, ''),
-    localBase: (boot.local_base || '').replace(/\/+$/, ''),
+    isDesktop: !!boot,
+    activeLocal: !!boot?.active_local,
+    provisionMode: boot?.provision_mode || '',
+    serverBase: (boot?.server_base || '').replace(/\/+$/, ''),
+    localBase: (boot?.local_base || '').replace(/\/+$/, ''),
     loaded: true,
     localReady: false,
     capabilitiesReady: false,

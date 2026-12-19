@@ -1,79 +1,101 @@
 """Mid-run chat steering: Redis hand-off and ReAct middleware behavior."""
-from tests.orchestration.hook_support import make_adapter
-from agentscope.message import ToolCallBlock
 
-
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import core.agent_runtime.runner as runner
-import core.chat.runtime.compaction as compaction
-import core.chat.runtime.followups as followups
 import core.chat.runtime.handoff as handoff
 import core.chat.runtime.worker as worker
-import core.db.engine as db_engine
+import core.chat.service as services_ChatService_module
 import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
-import core.chat.service as services_ChatService_module
 import fakeredis.aioredis
 import pytest
-from agentscope.message import ToolResultState
+from agentscope.message import ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk
-from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
-from core.chat.steer_hook import SteeringHook
 from core.chat import steer as chat_steer_service
 from core.chat.service import ChatService
-from core.runs.journal import RunJournal, RunLeaseLost
+from core.chat.steer_hook import SteeringHook
+from core.infra import change_signal
 from core.chat.steer_queue import SteerQueue
+from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
+from core.runs.journal import RunJournal, RunLeaseLost
 from tests.db_support import file_engine, session_factory, share_factory
+from tests.orchestration.conftest import (
+    accept_chat_run,
+    async_noop,
+    expire_run_lease,
+    stub_post_run_side_effects,
+)
+from tests.orchestration.hook_support import make_adapter
 
 
 @pytest.fixture()
 def durable_steer_env(tmp_path, monkeypatch):
-    engine = file_engine(tmp_path / 'chat-steer.sqlite')
+    engine = file_engine(tmp_path / "chat-steer.sqlite")
     sessions = session_factory(engine)
     with sessions() as db:
         db.add(ChatSession(chat_id="chat-1", user_id="user-1", title="test"))
         db.commit()
-    RunJournal(sessions).accept(
-        run_id="r1",
-        message_id="m1",
-        chat_id="chat-1",
-        user_id="user-1",
-        request_payload={"kind": "chat"},
-        recovery_snapshot={"kind": "chat", "worker_args": {}},
-    )
+    accept_chat_run(sessions, "r1", message_id="m1")
     monkeypatch.setattr(chat_steer_service, "SessionLocal", sessions)
     yield sessions
     engine.dispose()
 
 
-@pytest.mark.asyncio
-async def test_pending_steer_round_trip_is_single_consumer(durable_steer_env, monkeypatch):
+def _patch_fake_redis(monkeypatch):
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
+    return redis
 
-    payload = {"steer_id": "s1", "message": "换一种实现", "run_id": "r1"}
-    await chat_steer_service.put_pending_steer("r1", payload)
+
+async def _run_durable_steer_workflow(
+    sessions, monkeypatch, *, steer_id: str, message: str, workflow_factory, add_user_msg: bool = False
+):
+    queue = SteerQueue(sessions)
+    accepted = queue.accept(
+        target_run_id="r1", chat_id="chat-1", user_id="user-1",
+        steer_id=steer_id, message=message, replace_latest=False,
+    )
+    claimed = queue.claim_next("r1", owner="delivery-owner", lease_seconds=90)
+    assert claimed is not None
+
+    share_factory(monkeypatch, sessions)
+    monkeypatch.setattr(runner, "astream_chat_workflow", workflow_factory(claimed))
+    monkeypatch.setattr(writer, "xadd_event", async_noop)
+    monkeypatch.setattr(writer, "expire_stream", async_noop)
+    stub_post_run_side_effects(monkeypatch)
+    if add_user_msg:
+        with sessions() as db:
+            ChatService(db).add_message(chat_id="chat-1", role="user", content="原问题")
+
+    await worker._run_workflow(
+        run_id="r1", chat_id="chat-1", user_id="user-1", message_id="m1",
+        session_messages=[{"role": "user", "content": "原问题"}],
+        effective_user_message="原问题", raw_user_message="原问题",
+        context={"chat_id": "chat-1", "user_id": "user-1"},
+        model_name="test-model", journal_owner="run-owner",
+    )
+    return accepted
+
+
+@pytest.mark.asyncio
+async def test_pending_steer_round_trip_is_single_consumer(durable_steer_env, monkeypatch):
+    _patch_fake_redis(monkeypatch)
+    await chat_steer_service.put_pending_steer("r1", {"steer_id": "s1", "message": "换一种实现", "run_id": "r1"})
 
     claimed = await chat_steer_service.take_pending_steer("r1", owner="worker-1")
-    assert claimed["steer_id"] == "s1"
-    assert claimed["message"] == "换一种实现"
-    assert claimed["status"] == "claimed"
-    assert claimed["claim_owner"] == "worker-1"
+    assert (claimed["steer_id"], claimed["message"], claimed["status"], claimed["claim_owner"]) == (
+        "s1", "换一种实现", "claimed", "worker-1"
+    )
     assert await chat_steer_service.take_pending_steer("r1") is None
 
 
 @pytest.mark.asyncio
 async def test_withdraw_only_removes_matching_steer(durable_steer_env, monkeypatch):
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
-    await chat_steer_service.put_pending_steer(
-        "r1",
-        {"steer_id": "newer", "message": "保留这条"},
-    )
+    _patch_fake_redis(monkeypatch)
+    await chat_steer_service.put_pending_steer("r1", {"steer_id": "newer", "message": "保留这条"})
 
     assert await chat_steer_service.remove_pending_steer("r1", "older") is False
     assert (await chat_steer_service.take_pending_steer("r1"))["steer_id"] == "newer"
@@ -81,92 +103,112 @@ async def test_withdraw_only_removes_matching_steer(durable_steer_env, monkeypat
 
 @pytest.mark.asyncio
 async def test_redis_loss_does_not_drop_database_instruction(durable_steer_env, monkeypatch):
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
-    await chat_steer_service.put_pending_steer(
-        "r1",
-        {"steer_id": "db-first", "message": "数据库里的指令"},
-    )
+    redis = _patch_fake_redis(monkeypatch)
+    await chat_steer_service.put_pending_steer("r1", {"steer_id": "db-first", "message": "数据库里的指令"})
     await redis.flushall()
 
     claimed = await chat_steer_service.take_pending_steer("r1", owner="worker-db")
-
-    assert claimed["steer_id"] == "db-first"
-    assert claimed["message"] == "数据库里的指令"
+    assert (claimed["steer_id"], claimed["message"]) == ("db-first", "数据库里的指令")
     with durable_steer_env() as db:
-        row = db.get(ChatSteerQueueItem, claimed["queue_id"])
-        assert row.status == "claimed"
+        assert db.get(ChatSteerQueueItem, claimed["queue_id"]).status == "claimed"
 
 
 @pytest.mark.asyncio
-async def test_redis_notification_failure_happens_after_durable_accept(
-    durable_steer_env, monkeypatch
-):
+async def test_redis_notification_failure_happens_after_durable_accept(durable_steer_env, monkeypatch):
     class BrokenRedis:
         async def set(self, *_args, **_kwargs):
             raise ConnectionError("redis unavailable")
 
     monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: BrokenRedis())
-    accepted = await chat_steer_service.put_pending_steer(
-        "r1",
-        {"steer_id": "db-before-redis", "message": "先写数据库"},
-    )
+    accepted = await chat_steer_service.put_pending_steer("r1", {"steer_id": "db-before-redis", "message": "先写数据库"})
 
     with durable_steer_env() as db:
         row = db.get(ChatSteerQueueItem, accepted["queue_id"])
-        assert row.status == "accepted"
-        assert row.message == "先写数据库"
+        assert (row.status, row.message) == ("accepted", "先写数据库")
 
 
 @pytest.mark.asyncio
-async def test_middleware_interrupts_tool_then_injects_user_instruction(monkeypatch):
-    delivery = {"steer_id": "s1", "message": "先停下来，改查第二个方案"}
+async def test_default_hook_reads_the_queue_once_until_a_steer_is_accepted(durable_steer_env, monkeypatch):
+    """Cost property against the real queue: boundaries of a run without steers
+    send no SQL after the first look; an accepted steer is claimed at the next one."""
+    from sqlalchemy import event
 
-    async def take_pending_steer(run_id: str):
-        assert run_id == "r1"
-        return delivery
+    from core.harness.hooks import DecisionKind
 
-    monkeypatch.setattr(chat_steer_service, "take_pending_steer", take_pending_steer)
-    middleware = make_adapter(*SteeringHook().specs())
-    agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
-    tool_executed = False
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("core.infra.ephemeral.get_redis", lambda **_: redis)
+    monkeypatch.setattr(change_signal, "redis_configured", lambda: False)
+    engine = durable_steer_env.kw["bind"]
+    statements = []
 
-    async def tool_handler(**_kwargs):
-        nonlocal tool_executed
-        tool_executed = True
-        yield ToolChunk(content=[], state=ToolResultState.SUCCESS)
+    def count(_conn, _cursor, statement, *_args):
+        statements.append(statement)
 
-    results = [item async for item in middleware.on_acting(agent, {"tool_call": ToolCallBlock(id="steer-tool", name="test_tool", input="{}")}, tool_handler)]
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        hook = SteeringHook()
+        tool = SimpleNamespace(run_id="r1")
+        for _ in range(10):
+            assert await hook.poll("r1") is None
+            assert (await hook.before_tool(tool)).kind == DecisionKind.CONTINUE
+        assert len(statements) == 1
 
-    assert tool_executed is False
-    assert results[-1].state == ToolResultState.INTERRUPTED
+        await chat_steer_service.put_pending_steer("r1", {"steer_id": "s1", "message": "改用方案二"})
+        statements.clear()
+        decision = await hook.before_tool(tool)
+        assert decision.kind == DecisionKind.REJECT
+        assert hook.delivery["steer_id"] == "s1" and hook.delivery["status"] == "claimed"
+        assert statements  # the look and the claim
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
 
-    async def model_handler(**_kwargs):
-        yield "model-started"
 
-    model_events = [item async for item in middleware.on_reasoning(agent, {}, model_handler)]
+class _Queue:
+    """The steer queue as the hook's gate reads it: seconds until a steer is claimable."""
 
-    assert model_events == ["model-started"]
-    assert agent.state.steer_delivery == delivery
-    assert agent.state.context[-1].role == "user"
-    assert "改查第二个方案" in agent.state.context[-1].content[0].text
+    def __init__(self, delay):
+        self.delay = delay
+
+    async def __call__(self, _run_id):
+        return self.delay
+
 
 
 @pytest.mark.asyncio
-async def test_middleware_injects_steer_received_while_tool_was_running(monkeypatch):
-    delivery = {"steer_id": "s2", "message": "工具完成后，改做新的问题"}
+@pytest.mark.parametrize(
+    ("deliveries", "expected_executed", "expected_state", "run_reasoning", "model_event", "expected_substrings"),
+    [
+        pytest.param(
+            [{"steer_id": "s1", "message": "先停下来，改查第二个方案"}],
+            False, ToolResultState.INTERRUPTED, True, "model-started", ("改查第二个方案",),
+            id="interrupts_tool_then_injects",
+        ),
+        pytest.param(
+            [None, {"steer_id": "s2", "message": "工具完成后，改做新的问题"}],
+            True, ToolResultState.SUCCESS, True, "next-model-started",
+            ("工具完成后，改做新的问题", "上一轮工具结果已经完成"),
+            id="injects_steer_received_while_tool_running",
+        ),
+        pytest.param(
+            [None],
+            True, ToolResultState.SUCCESS, False, None, (),
+            id="pass_through_without_pending_steer",
+        ),
+    ],
+)
+async def test_steering_middleware_behavior(
+    monkeypatch, deliveries, expected_executed, expected_state, run_reasoning, model_event, expected_substrings
+):
     polls = 0
 
     async def take_pending_steer(run_id: str):
         nonlocal polls
         assert run_id == "r1"
         polls += 1
-        # No instruction existed when the tool started. It arrived while that
-        # tool was running and must be picked up before the next model call.
-        return None if polls == 1 else delivery
+        return deliveries[min(polls - 1, len(deliveries) - 1)]
 
     monkeypatch.setattr(chat_steer_service, "take_pending_steer", take_pending_steer)
-    middleware = make_adapter(*SteeringHook().specs())
+    middleware = make_adapter(*SteeringHook(claimable_in=_Queue(0)).specs())
     agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
     tool_executed = False
 
@@ -175,43 +217,31 @@ async def test_middleware_injects_steer_received_while_tool_was_running(monkeypa
         tool_executed = True
         yield ToolChunk(content=[], state=ToolResultState.SUCCESS)
 
-    results = [item async for item in middleware.on_acting(agent, {"tool_call": ToolCallBlock(id="steer-tool", name="test_tool", input="{}")}, tool_handler)]
-    assert tool_executed is True
-    assert results[-1].state == ToolResultState.SUCCESS
+    results = [
+        item async for item in middleware.on_acting(
+            agent, {"tool_call": ToolCallBlock(id="steer-tool", name="test_tool", input="{}")}, tool_handler
+        )
+    ]
+    assert tool_executed is expected_executed
+    assert results[-1].state == expected_state
 
-    async def model_handler(**_kwargs):
-        yield "next-model-started"
+    if run_reasoning:
+        async def model_handler(**_kwargs):
+            yield model_event
 
-    model_events = [item async for item in middleware.on_reasoning(agent, {}, model_handler)]
-
-    assert polls == 2
-    assert model_events == ["next-model-started"]
-    assert agent.state.steer_delivery == delivery
-    assert agent.state.context[-1].role == "user"
-    assert "工具完成后，改做新的问题" in agent.state.context[-1].content[0].text
-    assert "上一轮工具结果已经完成" in agent.state.context[-1].content[0].text
-
-
-@pytest.mark.asyncio
-async def test_middleware_is_pass_through_without_pending_steer(monkeypatch):
-    async def take_pending_steer(_run_id: str):
-        return None
-
-    monkeypatch.setattr(chat_steer_service, "take_pending_steer", take_pending_steer)
-    middleware = make_adapter(*SteeringHook().specs())
-    agent = SimpleNamespace(state=SimpleNamespace(run_id="r1", context=[], steer_delivery=None))
-
-    async def tool_handler(**_kwargs):
-        yield ToolChunk(content=[], state=ToolResultState.SUCCESS)
-
-    results = [item async for item in middleware.on_acting(agent, {"tool_call": ToolCallBlock(id="steer-tool", name="test_tool", input="{}")}, tool_handler)]
-    assert results[-1].state == ToolResultState.SUCCESS
+        model_events = [item async for item in middleware.on_reasoning(agent, {}, model_handler)]
+        assert polls == len(deliveries)
+        assert model_events == [model_event]
+        assert agent.state.steer_delivery == deliveries[-1]
+        assert agent.state.context[-1].role == "user"
+        text = agent.state.context[-1].content[0].text
+        for sub in expected_substrings:
+            assert sub in text
 
 
 @pytest.mark.asyncio
 async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
-    persisted = []
-    emitted = []
+    persisted, emitted = [], []
 
     class FakeSession:
         def __enter__(self):
@@ -221,14 +251,9 @@ async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
             return False
 
         def get(self, *_args):
-            return SimpleNamespace(
-                operation_seq=1,
-                snapshot_version=1,
-                recovery_snapshot=None,
-            )
+            return SimpleNamespace(operation_seq=1, snapshot_version=1, recovery_snapshot=None)
 
         def add(self, row):
-            # 下一段的助手行在 steer 边界就建出来（空正文），和接纳时的契约一致。
             persisted.append((row.role, row.content, row.message_id))
 
     class FakeChatService:
@@ -252,18 +277,15 @@ async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
             return True
 
         def append_operation(self, *_args, **kwargs):
-            effect = kwargs.get("commit_effect")
-            if effect is not None:
-                effect(FakeSession())
-            return None
+            if kwargs.get("commit_effect") is not None:
+                kwargs["commit_effect"](FakeSession())
 
         def save_snapshot(self, *_args, **_kwargs):
             return None
 
         def complete(self, *_args, **kwargs):
-            effect = kwargs.get("commit_effect")
-            if effect is not None:
-                effect(FakeSession())
+            if kwargs.get("commit_effect") is not None:
+                kwargs["commit_effect"](FakeSession())
             return True
 
         def allocate_event_offset(self, *_args, count=1, **_kwargs):
@@ -288,49 +310,26 @@ async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
     monkeypatch.setattr(services_ChatService_module, "ChatService", FakeChatService)
     monkeypatch.setattr(handoff, "_persisted_history", lambda *_args: [])
     fake_journal = FakeJournal()
-    monkeypatch.setattr(ownership, 'journal', lambda: fake_journal)
+    monkeypatch.setattr(ownership, "journal", lambda: fake_journal)
     monkeypatch.setattr(runner, "astream_chat_workflow", fake_workflow)
-    monkeypatch.setattr(writer, 'xadd_event', fake_xadd)
+    monkeypatch.setattr(writer, "xadd_event", fake_xadd)
     monkeypatch.setattr(ownership, "_claim_run_execution", lambda _run_id: clock._utcnow())
     monkeypatch.setattr(ownership, "_acknowledge_terminal_writer", lambda _run_id: False)
     monkeypatch.setattr(ownership, "_finalize_run", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        handoff,
-        "_commit_queued_handoff_in_session",
-        lambda *_args, **_kwargs: None,
-    )
+    monkeypatch.setattr(handoff, "_commit_queued_handoff_in_session", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(runtime, "is_run_cancelled", lambda _run_id: False)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_kwargs: None)
-
-    async def fake_expire(_run_id):
-        return None
-
-    monkeypatch.setattr(writer, 'expire_stream', fake_expire)
-    monkeypatch.setattr(
-        'core.files.artifacts.service.persist_artifacts',
-        lambda *_args, **_kwargs: None,
-    )
+    monkeypatch.setattr(writer, "expire_stream", async_noop)
+    stub_post_run_side_effects(monkeypatch)
 
     context = {"chat_id": "c1", "user_id": "u1"}
     await worker._run_workflow(
-        run_id="r1",
-        chat_id="c1",
-        user_id="u1",
-        message_id="m1",
-        assistant_chat_seq=1,
-        session_messages=[],
-        effective_user_message="原始问题",
-        raw_user_message="原始问题",
-        context=context,
-        model_name="test-model",
+        run_id="r1", chat_id="c1", user_id="u1", message_id="m1", assistant_chat_seq=1,
+        session_messages=[], effective_user_message="原始问题", raw_user_message="原始问题",
+        context=context, model_name="test-model",
     )
 
     assert [(role, content) for role, content, _ in persisted] == [
-        ("assistant", "前半段"),
-        ("user", "改用第二种方案"),
-        ("assistant", ""),
-        ("assistant", "后半段"),
+        ("assistant", "前半段"), ("user", "改用第二种方案"), ("assistant", ""), ("assistant", "后半段"),
     ]
     steer_event = next(event for event in emitted if event.get("type") == "steer_applied")
     assert steer_event["previous_assistant_message_id"] == "m1"
@@ -342,52 +341,17 @@ async def test_executor_persists_steer_at_the_stream_boundary(monkeypatch):
 @pytest.mark.asyncio
 async def test_executor_atomically_applies_claimed_queue_item(durable_steer_env, monkeypatch):
     sessions = durable_steer_env
-    queue = SteerQueue(sessions)
-    accepted = queue.accept(
-        target_run_id="r1",
-        chat_id="chat-1",
-        user_id="user-1",
-        steer_id="durable-steer",
-        message="改用数据库方案",
-        replace_latest=False,
-    )
-    claimed = queue.claim_next("r1", owner="delivery-owner", lease_seconds=90)
-    assert claimed is not None
 
-    async def fake_workflow(**_kwargs):
-        yield {"type": "content", "delta": "旧方案"}
-        yield {
-            "type": "steer_applied",
-            **claimed.as_payload(),
-        }
-        yield {"type": "content", "delta": "新方案"}
-        yield {"type": "meta", "is_markdown": False, "usage": {}}
+    def make_workflow(claimed):
+        async def fake_workflow(**_kwargs):
+            yield {"type": "content", "delta": "旧方案"}
+            yield {"type": "steer_applied", **claimed.as_payload()}
+            yield {"type": "content", "delta": "新方案"}
+            yield {"type": "meta", "is_markdown": False, "usage": {}}
+        return fake_workflow
 
-    async def no_event_write(*_args, **_kwargs):
-        return None
-
-    share_factory(monkeypatch, sessions)
-    monkeypatch.setattr(runner, "astream_chat_workflow", fake_workflow)
-    monkeypatch.setattr(writer, 'xadd_event', no_event_write)
-    monkeypatch.setattr(writer, 'expire_stream', no_event_write)
-    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
-    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_kwargs: None)
-    monkeypatch.setattr(
-        'core.files.artifacts.service.persist_artifacts',
-        lambda *_args, **_kwargs: None,
-    )
-
-    await worker._run_workflow(
-        run_id="r1",
-        chat_id="chat-1",
-        user_id="user-1",
-        message_id="m1",
-        session_messages=[{"role": "user", "content": "原问题"}],
-        effective_user_message="原问题",
-        raw_user_message="原问题",
-        context={"chat_id": "chat-1", "user_id": "user-1"},
-        model_name="test-model",
-        journal_owner="run-owner",
+    accepted = await _run_durable_steer_workflow(
+        sessions, monkeypatch, steer_id="durable-steer", message="改用数据库方案", workflow_factory=make_workflow
     )
 
     with sessions() as db:
@@ -399,80 +363,37 @@ async def test_executor_atomically_applies_claimed_queue_item(durable_steer_env,
             .order_by(ChatMessage.created_at, ChatMessage.message_id)
             .all()
         )
-        assert applied.status == "applied"
-        assert applied.applied_run_id == "r1"
+        assert (applied.status, applied.applied_run_id) == ("applied", "r1")
         assert applied.applied_operation_seq is not None
         assert run.status == "completed"
         assert [(row.role, row.content) for row in messages] == [
-            ("assistant", "旧方案"),
-            ("user", "改用数据库方案"),
-            ("assistant", "新方案"),
+            ("assistant", "旧方案"), ("user", "改用数据库方案"), ("assistant", "新方案"),
         ]
 
 
 @pytest.mark.asyncio
-async def test_crash_after_steer_ack_safe_stops_with_exact_post_steer_context(
-    durable_steer_env, monkeypatch
-):
+async def test_crash_after_steer_ack_safe_stops_with_exact_post_steer_context(durable_steer_env, monkeypatch):
     sessions = durable_steer_env
-    queue = SteerQueue(sessions)
-    accepted = queue.accept(
-        target_run_id="r1",
-        chat_id="chat-1",
-        user_id="user-1",
-        steer_id="crash-steer",
-        message="崩溃后也要继续",
-        replace_latest=False,
+
+    def make_workflow(claimed):
+        async def crashing_workflow(**_kwargs):
+            yield {"type": "content", "delta": "崩溃前回答"}
+            yield {"type": "steer_applied", **claimed.as_payload()}
+            raise RunLeaseLost("simulated process loss after durable steer commit")
+        return crashing_workflow
+
+    accepted = await _run_durable_steer_workflow(
+        sessions, monkeypatch, steer_id="crash-steer", message="崩溃后也要继续",
+        workflow_factory=make_workflow, add_user_msg=True,
     )
-    claimed = queue.claim_next("r1", owner="delivery-owner", lease_seconds=90)
-    assert claimed is not None
-
-    async def crashing_workflow(**_kwargs):
-        yield {"type": "content", "delta": "崩溃前回答"}
-        yield {"type": "steer_applied", **claimed.as_payload()}
-        raise RunLeaseLost("simulated process loss after durable steer commit")
-
-    async def no_event_write(*_args, **_kwargs):
-        return None
-
-    share_factory(monkeypatch, sessions)
-    monkeypatch.setattr(runner, "astream_chat_workflow", crashing_workflow)
-    monkeypatch.setattr(writer, 'xadd_event', no_event_write)
-    monkeypatch.setattr(writer, 'expire_stream', no_event_write)
-    # Admission persists the user's message before the worker starts; the
-    # post-steer context is read back from those rows.
-    with sessions() as db:
-        ChatService(db).add_message(chat_id="chat-1", role="user", content="原问题")
-
-    await worker._run_workflow(
-        run_id="r1",
-        chat_id="chat-1",
-        user_id="user-1",
-        message_id="m1",
-        session_messages=[{"role": "user", "content": "原问题"}],
-        effective_user_message="原问题",
-        raw_user_message="原问题",
-        context={"chat_id": "chat-1", "user_id": "user-1"},
-        model_name="test-model",
-        journal_owner="run-owner",
-    )
-
-    with sessions() as db:
-        run = db.get(ChatRun, "r1")
-        run.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-        db.commit()
+    expire_run_lease(sessions, "r1")
     decisions = RunJournal(sessions).recover()
 
     assert len(decisions) == 1
-    # The acknowledgement is observed with the next provider call already in
-    # flight, so replay is unsafe. We safe-stop, but retain the exact context
-    # needed for an explicit/manual continuation.
     assert decisions[0].action == "needs_attention"
     worker_args = decisions[0].snapshot["worker_args"]
     assert worker_args["effective_user_message"] == "崩溃后也要继续"
     assert worker_args["context"]["message_id"] != "m1"
-    # The exact persisted history: the pre-steer segment replays as the
-    # assistant row it was committed as, the steer as the user row after it.
     assert worker_args["session_messages"] == [
         {"role": "user", "content": "原问题"},
         {"role": "assistant", "content": [{"type": "text", "text": "崩溃前回答"}]},

@@ -17,13 +17,12 @@ import core.runs.runtime as runtime
 import core.runs.tasks as tasks
 import pytest
 from core.chat import inflight
-from core.db.engine import Base
-from core.db.models import ChatMessage, ChatRun, ChatSession, TaskNumberCounter
-from core.db.models.chat import reserve_chat_sequences
 from core.chat.sequencer import ChatBusyError, ChatSequencer
 from core.chat.service import ChatService
-from sqlalchemy import create_engine
+from core.db.models import ChatMessage, ChatRun, ChatSession, TaskNumberCounter
+from core.db.models.chat import reserve_chat_sequences
 from sqlalchemy.orm import sessionmaker
+from tests.db_support import file_engine
 
 
 def _create_chat(db_session, chat_id: str = "chat-1", user_id: str = "user-1") -> ChatSession:
@@ -33,16 +32,74 @@ def _create_chat(db_session, chat_id: str = "chat-1", user_id: str = "user-1") -
     return session
 
 
-def test_accept_main_run_commits_user_message_and_reserved_reply_sequence_together(db_session):
-    _create_chat(db_session)
+def _accept(
+    db,
+    user_content: str = "first",
+    *,
+    chat_id: str = "chat-1",
+    user_id: str = "user-1",
+    request_payload: dict | None = None,
+    **kwargs,
+):
+    return ChatSequencer(db).accept_main_run(
+        chat_id=chat_id,
+        user_id=user_id,
+        user_content=user_content,
+        request_payload={"kind": "chat"} if request_payload is None else request_payload,
+        **kwargs,
+    )
 
-    accepted = ChatSequencer(db_session).accept_main_run(
+
+async def _noop_async(*_args, **_kwargs):
+    return None
+
+
+def _bind_session(db_session, monkeypatch, *, stub_terminal: bool = False):
+    Session = sessionmaker(bind=db_session.get_bind())
+    monkeypatch.setattr(db_engine, "SessionLocal", Session)
+    if stub_terminal:
+        monkeypatch.setattr(writer, "_write_terminal_to_stream", _noop_async)
+    return Session
+
+
+def _ordered_messages(db_session, chat_id: str | None = None):
+    q = db_session.query(ChatMessage)
+    if chat_id is not None:
+        q = q.filter_by(chat_id=chat_id)
+    return q.order_by(ChatMessage.chat_seq).all()
+
+
+async def _run_worker(accepted):
+    await runtime_worker._run_workflow(
+        run_id=accepted.run.run_id,
         chat_id="chat-1",
         user_id="user-1",
-        user_content="hello",
-        model="test-model",
-        user_extra_data={"source": "test"},
-        request_payload={"kind": "chat"},
+        message_id=accepted.run.message_id,
+        assistant_chat_seq=accepted.run.assistant_chat_seq,
+        session_messages=[],
+        effective_user_message="first",
+        raw_user_message="first",
+        context={},
+        model_name="test-model",
+    )
+
+
+def _install_forbidden_workflow(monkeypatch) -> list[bool]:
+    started: list[bool] = []
+
+    async def forbidden_workflow(**_kwargs):
+        started.append(True)
+        if False:  # pragma: no cover
+            yield None
+
+    monkeypatch.setattr(runner, "astream_chat_workflow", forbidden_workflow)
+    return started
+
+
+def test_accept_main_run_commits_user_message_and_reserved_reply_sequence_together(db_session):
+    _create_chat(db_session)
+    accepted = _accept(
+        db_session, "hello", model="test-model", user_extra_data={"source": "test"}
     )
 
     stored_message = db_session.get(ChatMessage, accepted.user_message.message_id)
@@ -64,20 +121,10 @@ def test_accept_main_run_commits_user_message_and_reserved_reply_sequence_togeth
 
 def test_busy_chat_rejects_second_run_without_orphan_message_or_sequence_gap(db_session):
     _create_chat(db_session)
-    first = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
+    first = _accept(db_session, "first")
 
     with pytest.raises(ChatBusyError) as raised:
-        ChatSequencer(db_session).accept_main_run(
-            chat_id="chat-1",
-            user_id="user-1",
-            user_content="must-not-persist",
-            request_payload={"kind": "chat"},
-        )
+        _accept(db_session, "must-not-persist")
 
     db_session.expire_all()
     assert raised.value.active_run.run_id == first.run.run_id
@@ -90,70 +137,33 @@ def test_busy_chat_rejects_second_run_without_orphan_message_or_sequence_gap(db_
 
 def test_terminal_transition_releases_writer_slot_for_next_run(db_session):
     _create_chat(db_session)
-    sequencer = ChatSequencer(db_session)
-    first = sequencer.accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
+    first = _accept(db_session, "first")
 
-    assert sequencer.release_writer(first.run.run_id, terminal_status="completed") is True
+    assert ChatSequencer(db_session).release_writer(first.run.run_id, terminal_status="completed") is True
 
-    second = sequencer.accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="second",
-        request_payload={"kind": "chat"},
-    )
+    second = _accept(db_session, "second")
     assert second.user_message.chat_seq == 3
     assert second.run.assistant_chat_seq == 4
 
 
 async def test_restart_recovery_releases_writer_slot(db_session, monkeypatch):
     _create_chat(db_session)
-    first = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
-
-
-    Session = sessionmaker(bind=db_session.get_bind())
-
-    async def fake_terminal(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(db_engine, "SessionLocal", Session)
-    monkeypatch.setattr(writer, "_write_terminal_to_stream", fake_terminal)
+    first = _accept(db_session, "first")
+    _bind_session(db_session, monkeypatch, stub_terminal=True)
 
     assert await recovery.recover_orphan_runs() == 1
     db_session.expire_all()
     recovered = db_session.get(ChatRun, first.run.run_id)
-    assert recovered.status == "failed"
-    assert recovered.writer_slot is None
+    assert (recovered.status, recovered.writer_slot) == ("failed", None)
 
-    second = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="after restart",
-        request_payload={"kind": "chat"},
-    )
+    second = _accept(db_session, "after restart")
     assert second.user_message.chat_seq == 3
 
 
 async def test_cancel_keeps_writer_fenced_until_registered_worker_stops(db_session, monkeypatch):
     _create_chat(db_session)
-    accepted = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
-
-    Session = sessionmaker(bind=db_session.get_bind())
-    monkeypatch.setattr(db_engine, "SessionLocal", Session)
+    accepted = _accept(db_session, "first")
+    Session = _bind_session(db_session, monkeypatch)
     cleaning_up = asyncio.Event()
 
     async def worker():
@@ -169,19 +179,12 @@ async def test_cancel_keeps_writer_fenced_until_registered_worker_stops(db_sessi
     task.add_done_callback(
         lambda _task: tasks.process_state().active_runs.pop(accepted.run.run_id, None)
     )
-    cancel_task = asyncio.create_task(
-        runtime.cancel_run(accepted.run.run_id, user_id="user-1")
-    )
+    cancel_task = asyncio.create_task(runtime.cancel_run(accepted.run.run_id, user_id="user-1"))
     await cleaning_up.wait()
 
     with Session() as competing_db:
         with pytest.raises(ChatBusyError):
-            ChatSequencer(competing_db).accept_main_run(
-                chat_id="chat-1",
-                user_id="user-1",
-                user_content="must wait for cleanup",
-                request_payload={"kind": "chat"},
-            )
+            _accept(competing_db, "must wait for cleanup")
 
     assert await cancel_task is True
     with Session() as check_db:
@@ -193,33 +196,16 @@ async def test_cross_process_cancel_retains_writer_fence_until_worker_acknowledg
     db_session, monkeypatch
 ):
     _create_chat(db_session)
-    accepted = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
-
-    Session = sessionmaker(bind=db_session.get_bind())
-    monkeypatch.setattr(db_engine, "SessionLocal", Session)
+    accepted = _accept(db_session, "first")
+    Session = _bind_session(db_session, monkeypatch, stub_terminal=True)
     tasks.process_state().active_runs.pop(accepted.run.run_id, None)
-
-    async def fake_terminal(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(writer, "_write_terminal_to_stream", fake_terminal)
 
     assert await runtime.cancel_run(accepted.run.run_id, user_id="user-1") is True
     with Session() as check_db:
         cancelled = check_db.get(ChatRun, accepted.run.run_id)
         assert (cancelled.status, cancelled.writer_slot) == ("cancelled", "main")
         with pytest.raises(ChatBusyError) as raised:
-            ChatSequencer(check_db).accept_main_run(
-                chat_id="chat-1",
-                user_id="user-1",
-                user_content="must stay fenced",
-                request_payload={"kind": "chat"},
-            )
+            _accept(check_db, "must stay fenced")
         assert raised.value.active_run.status == "cancelled"
 
 
@@ -227,55 +213,19 @@ async def test_cancelled_pending_run_cannot_be_revived_by_late_remote_worker(
     db_session, monkeypatch
 ):
     _create_chat(db_session)
-    accepted = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
-
-    Session = sessionmaker(bind=db_session.get_bind())
-    monkeypatch.setattr(db_engine, "SessionLocal", Session)
+    accepted = _accept(db_session, "first")
+    Session = _bind_session(db_session, monkeypatch, stub_terminal=True)
     tasks.process_state().active_runs.pop(accepted.run.run_id, None)
 
-    async def fake_terminal(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(writer, "_write_terminal_to_stream", fake_terminal)
     assert await runtime.cancel_run(accepted.run.run_id, user_id="user-1") is True
 
-    workflow_started = False
+    started = _install_forbidden_workflow(monkeypatch)
+    monkeypatch.setattr(writer, "xadd_event", _noop_async)
+    monkeypatch.setattr(writer, "expire_stream", _noop_async)
 
-    async def forbidden_workflow(**_kwargs):
-        nonlocal workflow_started
-        workflow_started = True
-        if False:  # pragma: no cover
-            yield None
+    await _run_worker(accepted)
 
-    async def fake_xadd(*_args, **_kwargs):
-        return None
-
-    async def fake_expire(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", forbidden_workflow)
-    monkeypatch.setattr(writer, 'xadd_event', fake_xadd)
-    monkeypatch.setattr(writer, 'expire_stream', fake_expire)
-
-    await runtime_worker._run_workflow(
-        run_id=accepted.run.run_id,
-        chat_id="chat-1",
-        user_id="user-1",
-        message_id=accepted.run.message_id,
-        assistant_chat_seq=accepted.run.assistant_chat_seq,
-        session_messages=[],
-        effective_user_message="first",
-        raw_user_message="first",
-        context={},
-        model_name="test-model",
-    )
-
-    assert workflow_started is False
+    assert not started
     with Session() as check_db:
         cancelled = check_db.get(ChatRun, accepted.run.run_id)
         assert (cancelled.status, cancelled.writer_slot) == ("cancelled", None)
@@ -285,15 +235,8 @@ async def test_losing_worker_cannot_release_concurrently_cancelled_winner_fence(
     db_session, monkeypatch
 ):
     _create_chat(db_session)
-    accepted = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
-
-    Session = sessionmaker(bind=db_session.get_bind())
-    monkeypatch.setattr(db_engine, "SessionLocal", Session)
+    accepted = _accept(db_session, "first")
+    Session = _bind_session(db_session, monkeypatch)
     # A successful claim hands back the instant the run was marked running; the
     # worker sends that on the first frame instead of reading the row again.
     assert ownership._claim_run_execution(accepted.run.run_id) is not None
@@ -305,55 +248,27 @@ async def test_losing_worker_cannot_release_concurrently_cancelled_winner_fence(
         assert ownership._request_run_cancel(run_id) is True
         return None
 
-    workflow_started = False
-
-    async def forbidden_workflow(**_kwargs):
-        nonlocal workflow_started
-        workflow_started = True
-        if False:  # pragma: no cover
-            yield None
-
+    started = _install_forbidden_workflow(monkeypatch)
     monkeypatch.setattr(ownership, "_claim_run_execution", lose_claim_then_cancel)
-    monkeypatch.setattr(runner, "astream_chat_workflow", forbidden_workflow)
 
-    await runtime_worker._run_workflow(
-        run_id=accepted.run.run_id,
-        chat_id="chat-1",
-        user_id="user-1",
-        message_id=accepted.run.message_id,
-        assistant_chat_seq=accepted.run.assistant_chat_seq,
-        session_messages=[],
-        effective_user_message="first",
-        raw_user_message="first",
-        context={},
-        model_name="test-model",
-    )
+    await _run_worker(accepted)
 
-    assert workflow_started is False
+    assert not started
     with Session() as check_db:
         cancelled = check_db.get(ChatRun, accepted.run.run_id)
         assert cancelled.started_at is not None
         assert (cancelled.status, cancelled.writer_slot) == ("cancelled", "main")
         with pytest.raises(ChatBusyError):
-            ChatSequencer(check_db).accept_main_run(
-                chat_id="chat-1",
-                user_id="user-1",
-                user_content="must remain fenced",
-                request_payload={"kind": "chat"},
-            )
+            _accept(check_db, "must remain fenced")
 
 
 def test_synchronous_launch_failure_releases_writer_slot(db_session):
     _create_chat(db_session)
-    sequencer = ChatSequencer(db_session)
-    accepted = sequencer.accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="first",
-        request_payload={"kind": "chat"},
-    )
+    accepted = _accept(db_session, "first")
 
-    assert sequencer.abandon_pending_run(accepted.run.run_id, reason="launch exploded") is True
+    assert ChatSequencer(db_session).abandon_pending_run(
+        accepted.run.run_id, reason="launch exploded"
+    ) is True
     db_session.expire_all()
     failed = db_session.get(ChatRun, accepted.run.run_id)
     assert (failed.status, failed.writer_slot, failed.error_message) == (
@@ -362,12 +277,7 @@ def test_synchronous_launch_failure_releases_writer_slot(db_session):
         "launch exploded",
     )
 
-    second = sequencer.accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="retry",
-        request_payload={"kind": "chat"},
-    )
+    second = _accept(db_session, "retry")
     assert second.user_message.chat_seq == 3
 
 
@@ -384,27 +294,26 @@ def test_existing_user_turn_can_reserve_a_new_reply_without_duplicating_user_mes
         request_payload={"kind": "batch_resume"},
     )
 
-    assert accepted.run.user_chat_seq == 1
-    assert accepted.run.assistant_chat_seq == 2
-    assert [
-        (row.role, row.chat_seq)
-        for row in db_session.query(ChatMessage)
-        .filter_by(chat_id="chat-1")
-        .order_by(ChatMessage.chat_seq)
-    ] == [("user", 1), ("assistant", 2)]
+    assert (accepted.run.user_chat_seq, accepted.run.assistant_chat_seq) == (1, 2)
+    assert [(row.role, row.chat_seq) for row in _ordered_messages(db_session, "chat-1")] == [
+        ("user", 1),
+        ("assistant", 2),
+    ]
+
+
+def _seed_qa(db_session, *, extra_user: str | None = None):
+    _create_chat(db_session)
+    service = ChatService(db_session)
+    user_msg = service.add_message(chat_id="chat-1", role="user", content="question")
+    reply_msg = service.add_message(chat_id="chat-1", role="assistant", content="answer")
+    if extra_user is not None:
+        service.add_message(chat_id="chat-1", role="user", content=extra_user)
+    return user_msg, reply_msg
 
 
 def test_busy_rewrite_rolls_back_history_deletion_and_sequence_reservation(db_session):
-    _create_chat(db_session)
-    service = ChatService(db_session)
-    original_user = service.add_message(chat_id="chat-1", role="user", content="question")
-    original_reply = service.add_message(chat_id="chat-1", role="assistant", content="answer")
-    active = ChatSequencer(db_session).accept_main_run(
-        chat_id="chat-1",
-        user_id="user-1",
-        user_content="currently running",
-        request_payload={"kind": "chat"},
-    )
+    original_user, original_reply = _seed_qa(db_session)
+    active = _accept(db_session, "currently running")
     next_before = db_session.get(ChatSession, "chat-1").next_message_seq
 
     with pytest.raises(ChatBusyError) as raised:
@@ -419,19 +328,17 @@ def test_busy_rewrite_rolls_back_history_deletion_and_sequence_reservation(db_se
 
     db_session.expire_all()
     assert raised.value.active_run.run_id == active.run.run_id
-    assert [
-        (row.chat_seq, row.content)
-        for row in db_session.query(ChatMessage).order_by(ChatMessage.chat_seq)
-    ] == [(1, "question"), (2, "answer"), (3, "currently running"), (4, "")]
+    assert [(row.chat_seq, row.content) for row in _ordered_messages(db_session)] == [
+        (1, "question"),
+        (2, "answer"),
+        (3, "currently running"),
+        (4, ""),
+    ]
     assert db_session.get(ChatSession, "chat-1").next_message_seq == next_before
 
 
 def test_existing_user_rewrite_deletes_tail_in_the_admission_transaction(db_session):
-    _create_chat(db_session)
-    service = ChatService(db_session)
-    original_user = service.add_message(chat_id="chat-1", role="user", content="question")
-    original_reply = service.add_message(chat_id="chat-1", role="assistant", content="answer")
-    service.add_message(chat_id="chat-1", role="user", content="later")
+    original_user, original_reply = _seed_qa(db_session, extra_user="later")
 
     accepted = ChatSequencer(db_session).accept_existing_user_run(
         chat_id="chat-1",
@@ -442,21 +349,16 @@ def test_existing_user_rewrite_deletes_tail_in_the_admission_transaction(db_sess
         request_payload={"kind": "regenerate"},
     )
 
-    assert [
-        (row.chat_seq, row.content)
-        for row in db_session.query(ChatMessage).order_by(ChatMessage.chat_seq)
-    ] == [(1, "question"), (4, "")]
-    assert accepted.run.user_chat_seq == 1
-    assert accepted.run.assistant_chat_seq == 4
+    assert [(row.chat_seq, row.content) for row in _ordered_messages(db_session)] == [
+        (1, "question"),
+        (4, ""),
+    ]
+    assert (accepted.run.user_chat_seq, accepted.run.assistant_chat_seq) == (1, 4)
     assert db_session.get(ChatSession, "chat-1").message_count == 2
 
 
 def test_rewrite_rejects_a_stale_delete_anchor_without_deleting_newer_history(db_session):
-    _create_chat(db_session)
-    service = ChatService(db_session)
-    original_user = service.add_message(chat_id="chat-1", role="user", content="question")
-    original_reply = service.add_message(chat_id="chat-1", role="assistant", content="answer")
-    service.add_message(chat_id="chat-1", role="user", content="later")
+    original_user, original_reply = _seed_qa(db_session, extra_user="later")
     next_before = db_session.get(ChatSession, "chat-1").next_message_seq
 
     with pytest.raises(ValueError, match="rewrite boundary"):
@@ -470,9 +372,7 @@ def test_rewrite_rejects_a_stale_delete_anchor_without_deleting_newer_history(db
         )
 
     db_session.expire_all()
-    assert [
-        row.content for row in db_session.query(ChatMessage).order_by(ChatMessage.chat_seq)
-    ] == [
+    assert [row.content for row in _ordered_messages(db_session)] == [
         "question",
         "answer",
         "later",
@@ -497,10 +397,11 @@ def test_replacement_user_and_tail_deletion_are_one_admission_transaction(db_ses
         user_extra_data={"edited": True},
     )
 
-    assert [
-        (row.chat_seq, row.content)
-        for row in db_session.query(ChatMessage).order_by(ChatMessage.chat_seq)
-    ] == [(1, "keep"), (4, "new wording"), (5, "")]
+    assert [(row.chat_seq, row.content) for row in _ordered_messages(db_session)] == [
+        (1, "keep"),
+        (4, "new wording"),
+        (5, ""),
+    ]
     assert accepted.user_message.chat_seq == accepted.run.user_chat_seq == 4
     assert accepted.run.assistant_chat_seq == 5
     assert db_session.get(ChatSession, "chat-1").message_count == 3
@@ -542,37 +443,34 @@ def test_delete_from_uses_sequence_boundary_not_timestamp(db_session):
     assert third_id != first_id
 
 
-def _concurrent_database(tmp_path):
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'sequencer.db'}",
-        connect_args={"check_same_thread": False, "timeout": 60},
-    )
-    Base.metadata.create_all(
-        engine,
-        tables=[ChatSession.__table__, ChatMessage.__table__, ChatRun.__table__, TaskNumberCounter.__table__],
+def _concurrent_database(tmp_path, *extra_chats: str):
+    engine = file_engine(
+        tmp_path / "sequencer.db",
+        tables=[
+            ChatSession.__table__,
+            ChatMessage.__table__,
+            ChatRun.__table__,
+            TaskNumberCounter.__table__,
+        ],
+        timeout=60,
     )
     Session = sessionmaker(bind=engine)
     with Session() as db:
-        db.add(ChatSession(chat_id="chat-1", user_id="user-1", title="test"))
+        for chat_id in ("chat-1", *extra_chats):
+            db.add(ChatSession(chat_id=chat_id, user_id="user-1", title=f"test {chat_id}"))
         db.commit()
     return engine, Session
 
 
 def test_different_chats_accept_concurrently_without_sharing_a_writer_lock(tmp_path):
-    engine, Session = _concurrent_database(tmp_path)
-    with Session() as db:
-        db.add(ChatSession(chat_id="chat-2", user_id="user-1", title="test 2"))
-        db.commit()
+    engine, Session = _concurrent_database(tmp_path, "chat-2")
     barrier = Barrier(2)
 
     def accept(chat_id):
         barrier.wait()
         with Session() as db:
-            accepted = ChatSequencer(db).accept_main_run(
-                chat_id=chat_id,
-                user_id="user-1",
-                user_content=f"hello from {chat_id}",
-                request_payload={"chat_id": chat_id},
+            accepted = _accept(
+                db, f"hello from {chat_id}", chat_id=chat_id, request_payload={"chat_id": chat_id}
             )
             return (
                 accepted.run.chat_id,
@@ -584,10 +482,7 @@ def test_different_chats_accept_concurrently_without_sharing_a_writer_lock(tmp_p
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(accept, ("chat-1", "chat-2")))
 
-    assert sorted(outcomes) == [
-        ("chat-1", "main", 1, 2),
-        ("chat-2", "main", 1, 2),
-    ]
+    assert sorted(outcomes) == [("chat-1", "main", 1, 2), ("chat-2", "main", 1, 2)]
     with Session() as db:
         assert db.query(ChatRun).count() == 2
         # 每个会话一条用户行 + 一条 in-flight 助手行
@@ -623,12 +518,7 @@ def test_two_concurrent_admissions_have_exactly_one_winner(tmp_path):
         barrier.wait()
         with Session() as db:
             try:
-                accepted = ChatSequencer(db).accept_main_run(
-                    chat_id="chat-1",
-                    user_id="user-1",
-                    user_content=label,
-                    request_payload={"label": label},
-                )
+                accepted = _accept(db, label, request_payload={"label": label})
                 return "accepted", accepted.run.run_id
             except ChatBusyError as exc:
                 return "busy", exc.active_run.run_id

@@ -4,17 +4,27 @@ from __future__ import annotations
 
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from core.infra import change_signal
 from core.db.engine import SessionLocal
 from core.db.models import ChatRun, ChatSteerQueueItem
+from core.infra.time import as_utc
 from core.runs.constants import LIVE_STATUSES
+
+_DELIVERY_MODE_ALIASES = {
+    "steer": "steer",
+    "followup": "follow_up",
+    "follow_up": "follow_up",
+    "nextrun": "next_run",
+    "next_run": "next_run",
+}
 
 
 class SteerQueueError(RuntimeError):
@@ -50,31 +60,22 @@ class SteerRecord:
     applied_operation_seq: Optional[int]
 
     def as_payload(self) -> dict:
-        return {
-            "queue_id": self.queue_id,
-            "steer_id": self.steer_id,
-            "run_id": self.target_run_id,
-            "chat_id": self.chat_id,
-            "user_id": self.user_id,
-            "steer_seq": self.steer_seq,
-            "target_operation_seq": self.target_operation_seq,
-            "delivery_mode": self.delivery_mode,
-            "status": self.status,
-            "message": self.message,
-            "claim_owner": self.claim_owner,
-            "lease_expires_at": (
-                self.lease_expires_at.isoformat() if self.lease_expires_at else None
-            ),
-            "delivery_attempt": self.delivery_attempt,
-            "superseded_by": self.superseded_by,
-            "applied_run_id": self.applied_run_id,
-            "applied_source_run_id": self.applied_source_run_id,
-            "applied_operation_seq": self.applied_operation_seq,
-        }
+        data = asdict(self)
+        data["run_id"] = data.pop("target_run_id")
+        data["lease_expires_at"] = self.lease_expires_at.isoformat() if self.lease_expires_at else None
+        return data
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _opt_str(value: object) -> Optional[str]:
+    return str(value) if value else None
+
+
+def _opt_int(value: object) -> Optional[int]:
+    return int(value) if value is not None else None
 
 
 def _record(row: ChatSteerQueueItem) -> SteerRecord:
@@ -83,42 +84,53 @@ def _record(row: ChatSteerQueueItem) -> SteerRecord:
         steer_id=str(row.steer_id),
         chat_id=str(row.chat_id),
         user_id=str(row.user_id),
-        target_run_id=(str(row.target_run_id) if row.target_run_id else None),
+        target_run_id=_opt_str(row.target_run_id),
         steer_seq=int(row.steer_seq),
-        target_operation_seq=(
-            int(row.target_operation_seq) if row.target_operation_seq is not None else None
-        ),
+        target_operation_seq=_opt_int(row.target_operation_seq),
         delivery_mode=str(row.delivery_mode),
         status=str(row.status),
         message=str(row.message),
-        claim_owner=(str(row.lease_owner) if row.lease_owner else None),
+        claim_owner=_opt_str(row.lease_owner),
         lease_expires_at=row.lease_expires_at,
         delivery_attempt=int(row.delivery_attempt or 0),
-        superseded_by=(str(row.superseded_by) if row.superseded_by else None),
-        applied_run_id=(str(row.applied_run_id) if row.applied_run_id else None),
-        applied_source_run_id=(
-            str(row.applied_source_run_id) if row.applied_source_run_id else None
-        ),
-        applied_operation_seq=(
-            int(row.applied_operation_seq)
-            if row.applied_operation_seq is not None
-            else None
-        ),
+        superseded_by=_opt_str(row.superseded_by),
+        applied_run_id=_opt_str(row.applied_run_id),
+        applied_source_run_id=_opt_str(row.applied_source_run_id),
+        applied_operation_seq=_opt_int(row.applied_operation_seq),
     )
 
 
 def normalize_delivery_mode(value: str) -> str:
-    aliases = {
-        "steer": "steer",
-        "followup": "follow_up",
-        "follow_up": "follow_up",
-        "nextrun": "next_run",
-        "next_run": "next_run",
-    }
-    normalized = aliases.get(str(value or "steer").replace("-", "_").lower())
+    normalized = _DELIVERY_MODE_ALIASES.get(str(value or "steer").replace("-", "_").lower())
     if normalized is None:
         raise ValueError(f"unsupported delivery mode: {value}")
     return normalized
+
+
+def _claimable_filter(now: datetime):
+    return or_(
+        ChatSteerQueueItem.status == "accepted",
+        and_(ChatSteerQueueItem.status == "claimed", ChatSteerQueueItem.lease_expires_at <= now),
+    )
+
+
+def _claim_update(db: Session, queue_id: str, claimable, owner: str, expires: datetime, now: datetime) -> int:
+    Q = ChatSteerQueueItem
+    return (
+        db.query(Q)
+        .filter(Q.queue_id == queue_id, claimable)
+        .update(
+            {
+                Q.status: "claimed",
+                Q.lease_owner: owner,
+                Q.lease_expires_at: expires,
+                Q.claimed_at: now,
+                Q.delivery_attempt: Q.delivery_attempt + 1,
+                Q.updated_at: now,
+            },
+            synchronize_session=False,
+        )
+    )
 
 
 def _idempotent_record_or_conflict(
@@ -129,21 +141,25 @@ def _idempotent_record_or_conflict(
     delivery_mode: str,
     message: str,
 ) -> SteerRecord:
-    same_request = (
-        (str(row.target_run_id) if row.target_run_id else None) == target_run_id
+    if not (
+        _opt_str(row.target_run_id) == target_run_id
         and str(row.user_id) == user_id
         and str(row.delivery_mode) == delivery_mode
         and str(row.message) == message
-    )
-    if not same_request:
-        raise SteerQueueConflict(
-            "steer_id already belongs to a different run, message, or delivery mode"
-        )
+    ):
+        raise SteerQueueConflict("steer_id already belongs to a different run, message, or delivery mode")
     return _record(row)
 
 
 class SteerQueue:
-    """Short-transaction state machine; Redis is only a wake-up hint."""
+    """Short-transaction state machine.
+
+    Accepting a steer announces it (:func:`core.infra.change_signal.steer_key`)
+    after the commit, so the target run's hook asks the queue only when
+    something arrived. The announcement is only a hint: every claim decision is
+    made here. Only ``steer`` items are announced: they are claimed by a running
+    hook, while the other modes wait for the run's end.
+    """
 
     def __init__(
         self,
@@ -153,6 +169,21 @@ class SteerQueue:
     ) -> None:
         self._sessions = session_factory
         self._clock = clock
+
+    def _find_existing(self, db: Session, chat_id: str, steer_id: str) -> Optional[ChatSteerQueueItem]:
+        return (
+            db.query(ChatSteerQueueItem)
+            .filter(ChatSteerQueueItem.chat_id == chat_id, ChatSteerQueueItem.steer_id == str(steer_id))
+            .one_or_none()
+        )
+
+    @staticmethod
+    def _announced_again(record: SteerRecord) -> SteerRecord:
+        # A repeated (idempotent) accept commits nothing but announces again: it
+        # is the retry of a request whose first announcement may have been lost.
+        if record.delivery_mode == "steer" and record.status == "accepted" and record.target_run_id:
+            change_signal.announce(change_signal.steer_key(record.target_run_id))
+        return record
 
     def accept(
         self,
@@ -174,27 +205,21 @@ class SteerQueue:
         if not target_run_id:
             raise SteerQueueConflict(f"{mode} requires an active target run")
 
+        Q = ChatSteerQueueItem
         for attempt in range(8):
             now = self._clock()
             queue_id = f"steerq_{uuid.uuid4().hex}"
             try:
                 with self._sessions() as db:
-                    existing = (
-                        db.query(ChatSteerQueueItem)
-                        .filter(
-                            ChatSteerQueueItem.chat_id == chat_id,
-                            ChatSteerQueueItem.steer_id == str(steer_id),
-                        )
-                        .one_or_none()
-                    )
+                    existing = self._find_existing(db, chat_id, steer_id)
                     if existing is not None:
-                        return _idempotent_record_or_conflict(
+                        return self._announced_again(_idempotent_record_or_conflict(
                             existing,
                             target_run_id=target_run_id,
                             user_id=user_id,
                             delivery_mode=mode,
                             message=text,
-                        )
+                        ))
 
                     target_operation_seq: Optional[int] = None
                     if target_run_id:
@@ -217,124 +242,61 @@ class SteerQueue:
                         or 0
                     ) + 1
                     if replace_latest and mode == "steer":
-                        db.query(ChatSteerQueueItem).filter(
-                            ChatSteerQueueItem.target_run_id == target_run_id,
-                            ChatSteerQueueItem.delivery_mode == "steer",
-                            ChatSteerQueueItem.status == "accepted",
-                        ).update(
-                            {
-                                ChatSteerQueueItem.status: "superseded",
-                                ChatSteerQueueItem.superseded_by: queue_id,
-                                ChatSteerQueueItem.updated_at: now,
-                            },
-                            synchronize_session=False,
-                        )
-                    row = ChatSteerQueueItem(
-                        queue_id=queue_id,
-                        steer_id=str(steer_id),
-                        chat_id=chat_id,
-                        user_id=user_id,
-                        target_run_id=target_run_id,
-                        steer_seq=next_seq,
-                        target_operation_seq=target_operation_seq,
-                        delivery_mode=mode,
-                        status="accepted",
-                        message=text,
-                        delivery_attempt=0,
-                        accepted_at=now,
-                        updated_at=now,
+                        db.query(Q).filter(
+                            Q.target_run_id == target_run_id, Q.delivery_mode == "steer", Q.status == "accepted",
+                        ).update({Q.status: "superseded", Q.superseded_by: queue_id, Q.updated_at: now}, synchronize_session=False)
+                    row = Q(
+                        queue_id=queue_id, steer_id=str(steer_id), chat_id=chat_id, user_id=user_id,
+                        target_run_id=target_run_id, steer_seq=next_seq,
+                        target_operation_seq=target_operation_seq, delivery_mode=mode,
+                        status="accepted", message=text, delivery_attempt=0,
+                        accepted_at=now, updated_at=now,
                     )
                     db.add(row)
+                    if mode == "steer":
+                        change_signal.announce_on_commit(db, change_signal.steer_key(target_run_id))
                     db.commit()
                     db.refresh(row)
                     return _record(row)
             except IntegrityError:
-                # A concurrent writer may have won either idempotency or seq.
                 with self._sessions() as db:
-                    existing = (
-                        db.query(ChatSteerQueueItem)
-                        .filter(
-                            ChatSteerQueueItem.chat_id == chat_id,
-                            ChatSteerQueueItem.steer_id == str(steer_id),
-                        )
-                        .one_or_none()
-                    )
+                    existing = self._find_existing(db, chat_id, steer_id)
                     if existing is not None:
-                        return _idempotent_record_or_conflict(
+                        return self._announced_again(_idempotent_record_or_conflict(
                             existing,
                             target_run_id=target_run_id,
                             user_id=user_id,
                             delivery_mode=mode,
                             message=text,
-                        )
+                        ))
             except OperationalError as exc:
                 if "locked" not in str(exc).lower() or attempt == 7:
                     raise
             time.sleep(0.005 * (attempt + 1))
         raise SteerQueueConflict("could not allocate a monotonic steer sequence")
 
-    def claim_next(
-        self,
-        target_run_id: str,
-        *,
-        owner: str,
-        lease_seconds: int = 90,
-    ) -> Optional[SteerRecord]:
+    def claim_next(self, target_run_id: str, *, owner: str, lease_seconds: int = 90) -> Optional[SteerRecord]:
         if not owner:
             raise ValueError("claim owner is required")
+        Q = ChatSteerQueueItem
         for _attempt in range(8):
             now = self._clock()
             expires = now + timedelta(seconds=max(1, int(lease_seconds)))
+            claimable = _claimable_filter(now)
             with self._sessions() as db:
                 candidate = (
-                    db.query(ChatSteerQueueItem)
-                    .filter(
-                        ChatSteerQueueItem.target_run_id == target_run_id,
-                        ChatSteerQueueItem.delivery_mode == "steer",
-                        or_(
-                            ChatSteerQueueItem.status == "accepted",
-                            and_(
-                                ChatSteerQueueItem.status == "claimed",
-                                ChatSteerQueueItem.lease_expires_at <= now,
-                            ),
-                        ),
-                    )
-                    .order_by(ChatSteerQueueItem.steer_seq)
+                    db.query(Q)
+                    .filter(Q.target_run_id == target_run_id, Q.delivery_mode == "steer", claimable)
+                    .order_by(Q.steer_seq)
                     .first()
                 )
                 if candidate is None:
                     return None
-                affected = (
-                    db.query(ChatSteerQueueItem)
-                    .filter(
-                        ChatSteerQueueItem.queue_id == candidate.queue_id,
-                        or_(
-                            ChatSteerQueueItem.status == "accepted",
-                            and_(
-                                ChatSteerQueueItem.status == "claimed",
-                                ChatSteerQueueItem.lease_expires_at <= now,
-                            ),
-                        ),
-                    )
-                    .update(
-                        {
-                            ChatSteerQueueItem.status: "claimed",
-                            ChatSteerQueueItem.lease_owner: owner,
-                            ChatSteerQueueItem.lease_expires_at: expires,
-                            ChatSteerQueueItem.claimed_at: now,
-                            ChatSteerQueueItem.delivery_attempt: (
-                                ChatSteerQueueItem.delivery_attempt + 1
-                            ),
-                            ChatSteerQueueItem.updated_at: now,
-                        },
-                        synchronize_session=False,
-                    )
-                )
+                affected = _claim_update(db, candidate.queue_id, claimable, owner, expires, now)
                 db.commit()
                 if affected:
                     db.expire_all()
-                    claimed = db.get(ChatSteerQueueItem, candidate.queue_id)
-                    return _record(claimed)
+                    return _record(db.get(Q, candidate.queue_id))
         return None
 
     def claim_batch(
@@ -346,35 +308,20 @@ class SteerQueue:
         max_chars: int = 20_000,
         lease_seconds: int = 90,
     ) -> list[SteerRecord]:
-        """Lease every claimable steer for one boundary, oldest first.
-
-        Stops before the item that would exceed ``max_items`` or ``max_chars``;
-        the first item is always taken so an oversized one cannot stall the
-        queue. Items lost to a concurrent claimer are skipped, and what is left
-        stays accepted for the next boundary.
-        """
+        """Lease every claimable steer for one boundary, oldest first."""
         if not owner:
             raise ValueError("claim owner is required")
         if int(max_items) < 1:
             raise ValueError("max_items must be at least 1")
         now = self._clock()
         expires = now + timedelta(seconds=max(1, int(lease_seconds)))
-        claimable = or_(
-            ChatSteerQueueItem.status == "accepted",
-            and_(
-                ChatSteerQueueItem.status == "claimed",
-                ChatSteerQueueItem.lease_expires_at <= now,
-            ),
-        )
+        claimable = _claimable_filter(now)
+        Q = ChatSteerQueueItem
         with self._sessions() as db:
             candidates = (
-                db.query(ChatSteerQueueItem.queue_id, ChatSteerQueueItem.message)
-                .filter(
-                    ChatSteerQueueItem.target_run_id == target_run_id,
-                    ChatSteerQueueItem.delivery_mode == "steer",
-                    claimable,
-                )
-                .order_by(ChatSteerQueueItem.steer_seq)
+                db.query(Q.queue_id, Q.message)
+                .filter(Q.target_run_id == target_run_id, Q.delivery_mode == "steer", claimable)
+                .order_by(Q.steer_seq)
                 .limit(int(max_items))
                 .all()
             )
@@ -385,37 +332,12 @@ class SteerQueue:
                 if chosen and chars > int(max_chars):
                     break
                 chosen.append(str(queue_id))
-            claimed: list[str] = []
-            for queue_id in chosen:
-                affected = (
-                    db.query(ChatSteerQueueItem)
-                    .filter(ChatSteerQueueItem.queue_id == queue_id, claimable)
-                    .update(
-                        {
-                            ChatSteerQueueItem.status: "claimed",
-                            ChatSteerQueueItem.lease_owner: owner,
-                            ChatSteerQueueItem.lease_expires_at: expires,
-                            ChatSteerQueueItem.claimed_at: now,
-                            ChatSteerQueueItem.delivery_attempt: (
-                                ChatSteerQueueItem.delivery_attempt + 1
-                            ),
-                            ChatSteerQueueItem.updated_at: now,
-                        },
-                        synchronize_session=False,
-                    )
-                )
-                if affected:
-                    claimed.append(queue_id)
+            claimed = [qid for qid in chosen if _claim_update(db, qid, claimable, owner, expires, now)]
             db.commit()
             if not claimed:
                 return []
             db.expire_all()
-            rows = (
-                db.query(ChatSteerQueueItem)
-                .filter(ChatSteerQueueItem.queue_id.in_(claimed))
-                .order_by(ChatSteerQueueItem.steer_seq)
-                .all()
-            )
+            rows = db.query(Q).filter(Q.queue_id.in_(claimed)).order_by(Q.steer_seq).all()
             return [_record(row) for row in rows]
 
     @staticmethod
@@ -429,23 +351,20 @@ class SteerQueue:
         now: Optional[datetime] = None,
     ) -> bool:
         applied_at = now or _utcnow()
+        Q = ChatSteerQueueItem
         affected = (
-            db.query(ChatSteerQueueItem)
-            .filter(
-                ChatSteerQueueItem.queue_id == queue_id,
-                ChatSteerQueueItem.status == "claimed",
-                ChatSteerQueueItem.lease_owner == claim_owner,
-            )
+            db.query(Q)
+            .filter(Q.queue_id == queue_id, Q.status == "claimed", Q.lease_owner == claim_owner)
             .update(
                 {
-                    ChatSteerQueueItem.status: "applied",
-                    ChatSteerQueueItem.applied_run_id: applied_run_id,
-                    ChatSteerQueueItem.applied_source_run_id: applied_run_id,
-                    ChatSteerQueueItem.applied_operation_seq: int(applied_operation_seq),
-                    ChatSteerQueueItem.applied_at: applied_at,
-                    ChatSteerQueueItem.lease_owner: None,
-                    ChatSteerQueueItem.lease_expires_at: None,
-                    ChatSteerQueueItem.updated_at: applied_at,
+                    Q.status: "applied",
+                    Q.applied_run_id: applied_run_id,
+                    Q.applied_source_run_id: applied_run_id,
+                    Q.applied_operation_seq: int(applied_operation_seq),
+                    Q.applied_at: applied_at,
+                    Q.lease_owner: None,
+                    Q.lease_expires_at: None,
+                    Q.updated_at: applied_at,
                 },
                 synchronize_session=False,
             )
@@ -457,15 +376,11 @@ class SteerQueue:
     @staticmethod
     def retarget_waiting(db: Session, *, chat_id: str, from_runs, to_run: str) -> int:
         """Point steers still waiting for ``from_runs`` at ``to_run``; returns how many moved."""
+        Q = ChatSteerQueueItem
         return (
-            db.query(ChatSteerQueueItem)
-            .filter(
-                ChatSteerQueueItem.chat_id == chat_id,
-                ChatSteerQueueItem.status == "accepted",
-                ChatSteerQueueItem.delivery_mode == "steer",
-                ChatSteerQueueItem.target_run_id.in_(list(from_runs)),
-            )
-            .update({ChatSteerQueueItem.target_run_id: to_run}, synchronize_session=False)
+            db.query(Q)
+            .filter(Q.chat_id == chat_id, Q.status == "accepted", Q.delivery_mode == "steer", Q.target_run_id.in_(list(from_runs)))
+            .update({Q.target_run_id: to_run}, synchronize_session=False)
         )
 
     @staticmethod
@@ -481,47 +396,36 @@ class SteerQueue:
     ) -> Optional[SteerRecord]:
         applied_at = now or _utcnow()
         handoff_targets = {source_run_id, str(root_run_id or source_run_id)}
+        Q = ChatSteerQueueItem
         candidate = (
-            db.query(ChatSteerQueueItem)
+            db.query(Q)
             .filter(
-                ChatSteerQueueItem.chat_id == chat_id,
-                ChatSteerQueueItem.status == "accepted",
+                Q.chat_id == chat_id,
+                Q.status == "accepted",
                 or_(
-                    and_(
-                        ChatSteerQueueItem.delivery_mode.in_(("steer", "follow_up")),
-                        ChatSteerQueueItem.target_run_id.in_(handoff_targets),
-                    ),
-                    ChatSteerQueueItem.delivery_mode == "next_run",
+                    and_(Q.delivery_mode.in_(("steer", "follow_up")), Q.target_run_id.in_(handoff_targets)),
+                    Q.delivery_mode == "next_run",
                 ),
             )
-            .order_by(ChatSteerQueueItem.steer_seq)
+            .order_by(Q.steer_seq)
             .with_for_update()
             .first()
         )
         if candidate is None:
             return None
-        # The queue identity makes crash recovery and a repeated completion
-        # attempt converge on the same next Run instead of double-writing.
-        next_run_id = applied_run_id or (
-            f"run_{uuid.uuid5(uuid.NAMESPACE_URL, f'steer-handoff:{candidate.queue_id}').hex[:16]}"
-        )
+        next_run_id = applied_run_id or f"run_{uuid.uuid5(uuid.NAMESPACE_URL, f'steer-handoff:{candidate.queue_id}').hex[:16]}"
         affected = (
-            db.query(ChatSteerQueueItem)
-            .filter(
-                ChatSteerQueueItem.queue_id == candidate.queue_id,
-                ChatSteerQueueItem.status == "accepted",
-            )
+            db.query(Q)
+            .filter(Q.queue_id == candidate.queue_id, Q.status == "accepted")
             .update(
                 {
-                    ChatSteerQueueItem.status: "applied",
-                    ChatSteerQueueItem.applied_run_id: next_run_id,
-                    ChatSteerQueueItem.applied_source_run_id: source_run_id,
-                    ChatSteerQueueItem.applied_operation_seq: applied_operation_seq,
-                    ChatSteerQueueItem.applied_at: applied_at,
-                    ChatSteerQueueItem.delivery_attempt: (
-                        ChatSteerQueueItem.delivery_attempt + 1
-                    ),
-                    ChatSteerQueueItem.updated_at: applied_at,
+                    Q.status: "applied",
+                    Q.applied_run_id: next_run_id,
+                    Q.applied_source_run_id: source_run_id,
+                    Q.applied_operation_seq: applied_operation_seq,
+                    Q.applied_at: applied_at,
+                    Q.delivery_attempt: Q.delivery_attempt + 1,
+                    Q.updated_at: applied_at,
                 },
                 synchronize_session=False,
             )
@@ -530,52 +434,66 @@ class SteerQueue:
             return None
         db.flush()
         db.expire_all()
-        return _record(db.get(ChatSteerQueueItem, candidate.queue_id))
+        return _record(db.get(Q, candidate.queue_id))
 
     def has_claimable(self, target_run_id: str) -> bool:
         """Whether a steer is waiting for this run's next boundary (read-only)."""
+        Q = ChatSteerQueueItem
+        with self._sessions() as db:
+            return (
+                db.query(Q.queue_id)
+                .filter(Q.target_run_id == target_run_id, Q.delivery_mode == "steer", _claimable_filter(self._clock()))
+                .first()
+                is not None
+            )
+
+    def claimable_in(self, target_run_id: str) -> Optional[float]:
+        """Seconds until a steer for this run can be claimed (read-only).
+
+        ``0`` when one is claimable now; the time left on the earliest lease
+        another claimer holds; ``None`` when no steer waits for this run.
+        """
         now = self._clock()
         with self._sessions() as db:
-            row = (
-                db.query(ChatSteerQueueItem.queue_id)
+            accepted, lease_ends = (
+                db.query(
+                    func.max(case((ChatSteerQueueItem.status == "accepted", 1), else_=0)),
+                    func.min(
+                        case(
+                            (
+                                ChatSteerQueueItem.status == "claimed",
+                                ChatSteerQueueItem.lease_expires_at,
+                            )
+                        )
+                    ),
+                )
                 .filter(
                     ChatSteerQueueItem.target_run_id == target_run_id,
                     ChatSteerQueueItem.delivery_mode == "steer",
-                    or_(
-                        ChatSteerQueueItem.status == "accepted",
-                        and_(
-                            ChatSteerQueueItem.status == "claimed",
-                            ChatSteerQueueItem.lease_expires_at <= now,
-                        ),
-                    ),
+                    ChatSteerQueueItem.status.in_(("accepted", "claimed")),
                 )
-                .first()
+                .one()
             )
-            return row is not None
+        if accepted:
+            return 0.0
+        if lease_ends is None:
+            return None
+        return max(0.0, (as_utc(lease_ends) - now).total_seconds())
 
     def cancel(self, target_run_id: str, steer_id: str) -> bool:
         now = self._clock()
+        Q = ChatSteerQueueItem
         with self._sessions() as db:
             affected = (
-                db.query(ChatSteerQueueItem)
-                .filter(
-                    ChatSteerQueueItem.target_run_id == target_run_id,
-                    ChatSteerQueueItem.steer_id == steer_id,
-                    or_(
-                        ChatSteerQueueItem.status == "accepted",
-                        and_(
-                            ChatSteerQueueItem.status == "claimed",
-                            ChatSteerQueueItem.lease_expires_at <= now,
-                        ),
-                    ),
-                )
+                db.query(Q)
+                .filter(Q.target_run_id == target_run_id, Q.steer_id == steer_id, _claimable_filter(now))
                 .update(
                     {
-                        ChatSteerQueueItem.status: "cancelled",
-                        ChatSteerQueueItem.cancelled_at: now,
-                        ChatSteerQueueItem.lease_owner: None,
-                        ChatSteerQueueItem.lease_expires_at: None,
-                        ChatSteerQueueItem.updated_at: now,
+                        Q.status: "cancelled",
+                        Q.cancelled_at: now,
+                        Q.lease_owner: None,
+                        Q.lease_expires_at: None,
+                        Q.updated_at: now,
                     },
                     synchronize_session=False,
                 )
@@ -584,16 +502,12 @@ class SteerQueue:
             return bool(affected)
 
     def list_for_run(self, target_run_id: str) -> list[SteerRecord]:
+        Q = ChatSteerQueueItem
         with self._sessions() as db:
             rows = (
-                db.query(ChatSteerQueueItem)
-                .filter(
-                    or_(
-                        ChatSteerQueueItem.target_run_id == target_run_id,
-                        ChatSteerQueueItem.applied_source_run_id == target_run_id,
-                    )
-                )
-                .order_by(ChatSteerQueueItem.steer_seq)
+                db.query(Q)
+                .filter(or_(Q.target_run_id == target_run_id, Q.applied_source_run_id == target_run_id))
+                .order_by(Q.steer_seq)
                 .all()
             )
             return [_record(row) for row in rows]

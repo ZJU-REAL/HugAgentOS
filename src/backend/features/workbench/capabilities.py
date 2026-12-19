@@ -2,7 +2,6 @@
 
 from features.workbench.coordination import runtime
 
-
 from copy import deepcopy
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -13,15 +12,7 @@ from core.db.models import ContentBlock
 from core.infra.time import as_utc, utc_now
 from features.workbench.installation_binding import exact as resolve
 
-SUPPORTED = {
-    "data.query",
-    "file.pick",
-    "file.save",
-    "chat.compose",
-    "navigation.open",
-    "platform.openExternal",
-}
-
+SUPPORTED = {"data.query", "file.pick", "file.save", "chat.compose", "navigation.open", "platform.openExternal"}
 
 def binding(db, user_id, key, revision, module_id=None, instance_id=None):
     db.expire_all()
@@ -36,7 +27,6 @@ def binding(db, user_id, key, revision, module_id=None, instance_id=None):
         external.fail(403, "instance_binding_mismatch")
     if instance_id or revision != current["packageRevision"]:
         from features.workbench.plugin_revisions import resolve_revision
-
         selected = resolve_revision(db, user_id, key, revision, instance_id)
         current = {**current, "packageRevision": revision}
     target = item["declaration"]["target"]
@@ -51,10 +41,8 @@ def binding(db, user_id, key, revision, module_id=None, instance_id=None):
         external.fail(409, "module_unavailable")
     return current, selected, set(module.get("grants", []))
 
-
 def record_id(token):
     return "workbench_approval:" + sha256(token.encode()).hexdigest()
-
 
 def approve(db, user_id, key, revision, capabilities, module_id=None, instance_id=None):
     runtime(db, user_id)
@@ -92,7 +80,6 @@ def approve(db, user_id, key, revision, capabilities, module_id=None, instance_i
         "expiresAt": value["expiresAt"],
     }
 
-
 def authorized(db, user_id, key, revision, token, capability=None, instance_id=None):
     row = db.get(ContentBlock, record_id(token))
     value = deepcopy(row.payload) if row else {}
@@ -102,9 +89,7 @@ def authorized(db, user_id, key, revision, token, capability=None, instance_id=N
         and value.get("binding", {}).get("packageRevision") != revision
     ):
         external.fail(409, "revision_conflict")
-    current, selected, requested = binding(
-        db, user_id, key, revision, value.get("moduleId"), value.get("instanceId")
-    )
+    current, selected, requested = binding(db, user_id, key, revision, value.get("moduleId"), value.get("instanceId"))
     if (
         value.get("instanceId") != instance_id
         or value.get("userId") != user_id
@@ -119,7 +104,6 @@ def authorized(db, user_id, key, revision, token, capability=None, instance_id=N
     if capability and capability not in effective:
         external.fail(403, "capability_denied")
     return row, value, selected, effective
-
 
 def revoke_matching(db, user_id, keys=None, revision=None, instance_id=None):
     """Stage revocation in the caller's transaction, including unbound old grants."""
@@ -144,7 +128,6 @@ def revoke_matching(db, user_id, keys=None, revision=None, instance_id=None):
             continue
         row.payload = {**value, "revoked": True, "leases": {}}
 
-
 def revoke(db, user_id, key, revision, token):
     runtime(db, user_id)
     db.expire_all()
@@ -160,12 +143,9 @@ def revoke(db, user_id, key, revision, token):
     row.payload = {**value, "revoked": True, "leases": {}}
     db.commit()
 
-
 def reserve(db, user_id, key, revision, token, capability, instance_id=None):
     runtime(db, user_id)
-    row, value, selected, effective = authorized(
-        db, user_id, key, revision, token, capability, instance_id
-    )
+    row, value, selected, effective = authorized(db, user_id, key, revision, token, capability, instance_id)
     now = utc_now().timestamp()
     budget_id = "workbench_budget:" + sha256((user_id + "\0" + key).encode()).hexdigest()
     budget_row = db.get(ContentBlock, budget_id)
@@ -182,13 +162,10 @@ def reserve(db, user_id, key, revision, token, capability, instance_id=None):
     if budget_row:
         budget_row.payload = updated
     else:
-        db.add(
-            ContentBlock(id=budget_id, payload=updated, updated_by=user_id, updated_at=utc_now())
-        )
+        db.add(ContentBlock(id=budget_id, payload=updated, updated_by=user_id, updated_at=utc_now()))
     row.payload = {**value, "budgetId": budget_id}
     db.commit()
     return lease, selected, effective
-
 
 def release(db, token, lease):
     owner = db.get(ContentBlock, record_id(token))
@@ -206,10 +183,7 @@ def release(db, token, lease):
             budget_row.payload = budget
     db.commit()
 
-
-def select_file(
-    db, user_id, key, revision, token, file_id, capability="file.pick", instance_id=None
-):
+def select_file(db, user_id, key, revision, token, file_id, capability="file.pick", instance_id=None):
     runtime(db, user_id)
     row, value, _, _ = authorized(db, user_id, key, revision, token, capability, instance_id)
     artifact = readable_file(db, user_id, file_id)
@@ -221,12 +195,10 @@ def select_file(
         db.commit()
     return artifact
 
-
 def readable_file(db, user_id, file_id):
     from core.auth.edition import resolve_artifact_access
     from core.db.models import Artifact
     from core.files.edition import artifact_access_metadata
-
     artifact = (
         db.query(Artifact)
         .filter(Artifact.artifact_id == file_id, Artifact.deleted_at.is_(None))
@@ -243,11 +215,9 @@ def readable_file(db, user_id, file_id):
         external.fail(404, "file_not_found")
     return artifact
 
-
 def configured_hosts(db, selected, key=None):
     """No global manifest-key trust. Legacy callers without exact identity get none."""
     if key is None:
         return set()
     from features.workbench.application_config import trusted_origins
-
     return {host for _, host, _ in trusted_origins(db, key, selected)}

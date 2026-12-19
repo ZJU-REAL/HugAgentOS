@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Button, message } from 'antd';
-import { ArrowLeft, LoaderCircle } from 'lucide-react';
-import { rebuildKBWiki } from '../../api';
+import { Button, message, type MenuProps, Modal } from 'antd';
+import { ArrowLeft, LoaderCircle, Plus, Pencil, Power, RefreshCw, Trash2 } from 'lucide-react';
+import { rebuildKBWiki, reindexKBDocument, getKBWikiStatus, getWikiCapability, getWikiStats, deleteKBSpace } from '../../api';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useResetOnChange } from '../../hooks/useResetOnChange';
 import { t } from '../../i18n';
@@ -10,18 +10,17 @@ import { useCatalogStore, useChatStore, useEditionStore } from '../../stores';
 import { useAuthStore } from '../../stores/authStore';
 import { chatDraftKey, readComposer } from '../../stores/composerStore';
 import type { KBDocument, KBItem } from '../../types';
-import { Blank, FrameTop, IconButton, List, MoreMenu, Page, Row, Split } from '../ui';
+import { Blank, FrameTop, IconButton, List, MoreMenu, Page, Row, Split, ListSkeleton, SearchAction, Section, confirmDanger } from '../ui';
 import { KbDocuments } from './KbDocuments';
 import { KbDocumentView } from './KbDocumentView';
-import { isFailedStatus, isPrivateKb } from './kbModel';
+import { isFailedStatus, isPrivateKb, kbSummary } from './kbModel';
 import { KbEditor } from './KbEditor';
-import { KbLibraries } from './KbLibraries';
-import { KbReindex } from './KbReindex';
+import { IndexingConfigFields } from './IndexingConfigFields';
+import { useIndexingConfig } from './useIndexingConfig';
 import { KbTabs } from './KbTabs';
 import { KbWiki } from './KbWiki';
 import { useKbDocuments } from './useKbDocuments';
-import { useKbWikiState } from './useKbWikiState';
-import { kbMenu } from './kbMenu';
+import { usePolling } from '../../hooks/usePolling';
 
 const WIDTH = 288;
 type View = 'documents' | 'wiki' | 'graph';
@@ -114,4 +113,111 @@ export function KnowledgePage() {
       </>}
     </Split>
   </>;
+}
+
+interface KbLibrariesProps {
+  items: KBItem[];
+  loading: boolean;
+  isPrivate: boolean;
+  selected?: string;
+  /** 没有权限新建就不给 */
+  onCreate?: () => void;
+  onSelect: (id: string) => void;
+  menu: (item: KBItem) => MenuProps['items'];
+}
+
+function KbLibraries({ items, loading, isPrivate, selected, onCreate, onSelect, menu }: KbLibrariesProps) {
+  const [query, setQuery] = useState('');
+  const shown = items.filter(item => `${item.name} ${item.desc}`.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.name.localeCompare(b.name, 'zh-CN'));
+  const row = (item: KBItem) => <Row key={item.id} title={<span title={item.name}>{item.name}</span>} muted={!item.enabled} selected={item.id === selected} end={item.document_count ?? ''}
+    onClick={() => onSelect(item.id)} actions={<MoreMenu items={menu(item)} />} />;
+  const off = shown.filter(item => !item.enabled);
+  return <Page className="jx-spacePage" title={isPrivate ? t('私有知识库') : t('公共知识库')} actions={<>
+    {items.length > 0 && <SearchAction value={query} onChange={setQuery} placeholder={t('搜索知识库')} />}
+    {onCreate && items.length > 0 && <IconButton label={t('新建知识库')} icon={<Plus />} onClick={onCreate} />}
+  </>}>
+    {loading && !items.length ? <ListSkeleton boxed />
+      : !items.length ? <Blank inline title={isPrivate ? t('暂无知识库') : t('暂无公共知识库')}
+        action={onCreate && <Button size="small" icon={<Plus />} onClick={onCreate}>{t('新建知识库')}</Button>} />
+      : !shown.length ? <Blank inline title={t('未找到“{name}”', { name: query.trim() })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} /> : null}
+    {shown.length > off.length && <List boxed>{shown.filter(item => item.enabled).map(row)}</List>}
+    {off.length > 0 && <Section title={t('已停用')}><List boxed>{off.map(row)}</List></Section>}
+  </Page>;
+}
+
+function KbReindex({ kbId, doc, onStarted, onClose }: { kbId: string; doc: KBDocument; onStarted: () => void; onClose: () => void }) {
+  const { fields, config, chunkMethod } = useIndexingConfig();
+  const [adjusting, setAdjusting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function start() {
+    setBusy(true);
+    try {
+      await reindexKBDocument(kbId, doc.id, config, chunkMethod);
+      onStarted();
+      onClose();
+    } catch (error) { void message.error(error instanceof Error ? error.message : t('重新解析失败')); } finally { setBusy(false); }
+  }
+  return <Modal open centered width={440} title={t('重新解析“{name}”？', { name: doc.title || doc.id })} onCancel={onClose} footer={<>
+    {!adjusting && <Button type="text" onClick={() => setAdjusting(true)}>{t('调整分块参数')}</Button>}
+    <Button type="text" onClick={onClose}>{t('取消')}</Button>
+    <Button type="primary" loading={busy} onClick={() => void start()}>{t('重新解析')}</Button>
+  </>}>
+    <p>{t('现有分块将被替换，手动修改的内容会丢失。')}</p>
+    {adjusting && <IndexingConfigFields s={fields} />}
+  </Modal>;
+}
+
+function kbMenu(item: KBItem, actions: { onEdit: () => void; onRefresh: () => void; onDeleted: () => void }): MenuProps['items'] {
+  const { toggleItem } = useCatalogStore.getState();
+  const managed = item.editable || item.deletable || item.uploadable;
+  const about = [kbSummary(item), ...(item.tags ?? [])].filter(Boolean).join('\n');
+  return [
+    ...(item.editable ? [{ key: 'edit', icon: <Pencil />, label: t('改名和简介'), onClick: actions.onEdit }] : []),
+    { key: 'power', icon: <Power />, label: item.enabled ? t('停用') : t('启用'), onClick: () => void toggleItem('kb', item.id, !item.enabled) },
+    { key: 'refresh', icon: <RefreshCw />, label: t('刷新'), onClick: actions.onRefresh },
+    ...(item.deletable ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => confirmDanger({
+      title: t('删除“{name}”？', { name: item.name }), content: item.document_count ? t('其中 {n} 个文档将一并删除，此操作无法恢复。', { n: item.document_count }) : t('此操作无法恢复。'),
+      onOk: async () => {
+        try { await deleteKBSpace(item.id); actions.onDeleted(); } catch (error) { void message.error(error instanceof Error ? error.message : t('删除失败')); }
+      },
+    }) }] : []),
+    ...(!managed && about ? [{ type: 'divider' as const }, { key: 'about', disabled: true, label: <span className="jx-kbAbout">{about}</span> }] : []),
+  ];
+}
+
+interface WikiState { kbId: string; pages: number; generating: boolean }
+
+// 部署是否支持 Wiki 不会在页面打开期间变化：只问一次，失败了下次再问。
+let capability: Promise<boolean> | null = null;
+const wikiSupported = () => capability ??= getWikiCapability().then(value => !!value.supports_wiki, error => { capability = null; throw error; });
+
+/** 这个库有没有 Wiki、是不是正在整理。还没问到后端时是 null，不当成「没有」。 */
+function useKbWikiState(item: KBItem | null) {
+  const [supported, setSupported] = useState(false);
+  const [state, setState] = useState<WikiState | null>(null);
+  const [revision, setRevision] = useState(0);
+  const kbId = item?.id;
+  const capable = supported && !!item?.capabilities?.wiki;
+  const local = item?.source === 'local';
+  useEffect(() => {
+    let active = true;
+    wikiSupported().then(value => { if (active) setSupported(value); }, () => undefined);
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!kbId || !capable) return;
+    let active = true;
+    void Promise.allSettled([getWikiStats(kbId), local ? getKBWikiStatus(kbId) : null]).then(([stats, status]) => {
+      // 失败时保留上一次已知值，绝不清零——清零会让已经有上百页的库退回「还没整理」
+      if (active) setState(value => ({ kbId,
+        pages: stats.status === 'fulfilled' ? stats.value.total_pages || 0 : value?.kbId === kbId ? value.pages : 0,
+        generating: status.status === 'fulfilled' ? !!status.value?.generating : value?.kbId === kbId && value.generating }));
+    });
+    return () => { active = false; };
+  }, [kbId, capable, local, revision]);
+  const current = capable && state?.kbId === kbId ? state : null;
+  const refresh = () => setRevision(value => value + 1);
+  usePolling(refresh, { interval: 10000, enabled: !!current?.generating });
+  return { wiki: current, refresh };
 }

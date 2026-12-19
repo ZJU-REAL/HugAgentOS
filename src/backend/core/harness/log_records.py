@@ -21,7 +21,7 @@ def write_tool_call_sync(record: Dict[str, Any]) -> None:
         args_safe = log_context.sanitize_tool_args(record.get("tool_args"))
         args_safe, _ = log_context.truncate_json(args_safe, harness_constants.MAX_RESULT_BYTES)
         result_safe, result_trunc = log_context.truncate_json(record.get("tool_result"), harness_constants.MAX_RESULT_BYTES)
-        username = log_context.fetch_username(db, record.get("user_id", ""))
+        username = log_context.fetch_username(db, record.get("user_id", ""), record.get("run_id"))
         effect = None
         effect_id = str(record.get("effect_id") or "")
         run_id = str(record.get("run_id") or "")
@@ -131,7 +131,7 @@ def write_subagent_create_sync(record: Dict[str, Any]) -> None:
     db: Session = SessionLocal()
     try:
         input_safe, _ = log_context.truncate_json(record.get("input_messages"), harness_constants.MAX_RESULT_BYTES)
-        username = log_context.fetch_username(db, record.get("user_id", ""))
+        username = log_context.fetch_username(db, record.get("user_id", ""), record.get("run_id"))
         row = SubAgentCallLog(
             id=record["id"],
             trace_id=record.get("trace_id"),
@@ -213,7 +213,7 @@ def write_skill_call_sync(record: Dict[str, Any]) -> None:
         stdout_safe, trunc_out = log_context.truncate_log_text(record.get("script_stdout"), harness_constants.MAX_STDOUT_BYTES)
         stderr_safe, trunc_err = log_context.truncate_log_text(record.get("script_stderr"), harness_constants.MAX_STDOUT_BYTES)
         stdin_safe, _ = log_context.truncate_log_text(record.get("script_stdin"), harness_constants.MAX_STDOUT_BYTES)
-        username = log_context.fetch_username(db, record.get("user_id", ""))
+        username = log_context.fetch_username(db, record.get("user_id", ""), record.get("run_id"))
         row = SkillCallLog(
             id=record.get("id") or log_context.new_id(),
             trace_id=record.get("trace_id"),

@@ -1,12 +1,10 @@
 """Personal Agent public service seams: ownership, admission and final-only history."""
 import personal_agent.tasks.guards as _pa_guards
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from core.db.engine import Base
 from core.db.models import UserShadow
 from personal_agent.context import AgentContext
 from personal_agent.constants import MODULE_NAME
+from tests.personal_agent_db_support import pa_file_factory, patch_pa_db
 
 @pytest.fixture(autouse=True)
 def personal_agent_on(monkeypatch):
@@ -20,12 +18,7 @@ def personal_agent_on(monkeypatch):
 
 @pytest.fixture
 def sessions(monkeypatch, tmp_path):
-    # A file database: background steps run in worker threads, each on its own connection.
-    engine = create_engine(f"sqlite:///{tmp_path / 'pa.db'}", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
-    # Async code reaches the database through core.db.threads, which opens core.db.engine sessions.
-    monkeypatch.setattr("core.db.engine.SessionLocal", factory)
+    engine, factory = pa_file_factory(monkeypatch, tmp_path / "pa.db")
     with factory() as db:
         for uid in ("owner", "other"):
             db.add(UserShadow(user_id=uid, user_center_id=uid, username=uid))
@@ -95,11 +88,8 @@ def test_expired_worker_cannot_publish_result(sessions):
 def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
     from personal_agent.tasks import approvals
     from personal_agent.models import PersonalWorkItem
-    monkeypatch.setattr(approvals, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
     from personal_agent.tools import tools
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     with sessions() as db:
         service = AgentContext(db, "owner")
         task = service.tasks.submit("Send file", "one")
@@ -127,10 +117,7 @@ def test_approval_mode_skips_only_allowed_actions(sessions, monkeypatch):
     from personal_agent.tasks import approvals
     from personal_agent.tools import tools
     from personal_agent.models import PersonalWorkItem
-    monkeypatch.setattr(approvals, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     with sessions() as db:
         service = AgentContext(db, "owner")
         task = service.tasks.submit("Use the computer", "one")
@@ -237,10 +224,7 @@ def test_expired_execution_cannot_use_tools_or_dispatch_approval(sessions, monke
     from personal_agent.tasks import approvals
     from personal_agent.tasks.execution import current_execution, bind
     from personal_agent.models import PersonalWorkItem
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr(approvals, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools, approvals)
     with sessions() as db:
         task = AgentContext(db, "owner").tasks.submit("Prepare output", "one")
         row = db.get(PersonalWorkItem, task["id"])

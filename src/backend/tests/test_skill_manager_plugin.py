@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import core.db.engine as dbe
 import pytest
 from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
-from features.marketplace.models import MarketplaceSubmission
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 

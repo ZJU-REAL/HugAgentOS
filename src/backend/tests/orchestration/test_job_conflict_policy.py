@@ -14,19 +14,14 @@ import core.db.engine as db_engine
 import core.jobs.files as files
 import core.jobs.runtime as runtime
 import pytest
-from core.db.engine import Base
 from core.db.models import Job
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from tests.db_support import memory_engine
 
 
 @pytest.fixture()
 def db_session(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     Session = sessionmaker(bind=engine)
     monkeypatch.setattr(db_engine, "SessionLocal", Session)
     return Session

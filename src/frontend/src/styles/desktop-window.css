@@ -1,8 +1,2 @@
-/* 桌面窗口的拖动区（Electron 按 -webkit-app-region 交给系统处理拖动和双击缩放）：标题这一行的各个面整体可拖，
-   侧栏里只有标题行让出来的那条（sider-children 自身）可拖；面里的控件一律不拖，否则点不到。
-   data-desktop-platform 由壳注入的标题栏脚本打在 <html> 上（Windows/Linux 与 macOS 都有）；快速问答是原生标题栏小窗，不设拖动区。
-   壳自己的标题栏（#hugagent-titlebar / #hugagent-mac-titlebar）的拖动区写在 desktop/shared/chrome。
-   放在全局样式里：工作台、/config 管理台、公开对话页的顶条在桌面窗口里都要能拖。 */
-:root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar,.jx-chatTopbar,.jx-frameTop,.jx-moduleSidebarHeader,.jx-sider>.ant-layout-sider-children,.jx-classicModuleShell>.ant-layout-sider-children){-webkit-app-region:drag;}
-:root[data-desktop-platform]:not(.quickask) :is(.jx-sider,.jx-classicModuleShell)>.ant-layout-sider-children>*{-webkit-app-region:no-drag;}
-:root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar,.jx-chatTopbar,.jx-frameTop,.jx-moduleSidebarHeader,.jx-sider>.ant-layout-sider-children,.jx-classicModuleShell>.ant-layout-sider-children) :is(button,a,input,textarea,select,label,[role=button],[role=tab],[role=menuitem],[contenteditable],.ant-segmented,.ant-select){-webkit-app-region:no-drag;}
+:root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar, .jx-chatTopbar, .jx-frameTop, .jx-moduleSidebarHeader, .jx-sider>.ant-layout-sider-children, .jx-classicModuleShell>.ant-layout-sider-children){-webkit-app-region:drag;}
+:root[data-desktop-platform]:not(.quickask) :is(.jx-sider, .jx-classicModuleShell)>.ant-layout-sider-children>*, :root[data-desktop-platform]:not(.quickask) :is(.jx-desktopTitlebar, .jx-chatTopbar, .jx-frameTop, .jx-moduleSidebarHeader, .jx-sider>.ant-layout-sider-children, .jx-classicModuleShell>.ant-layout-sider-children) :is(button, a, input, textarea, select, label, [role=button], [role=tab], [role=menuitem], [contenteditable], .ant-segmented, .ant-select){-webkit-app-region:no-drag;}

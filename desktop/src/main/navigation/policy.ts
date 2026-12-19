@@ -39,7 +39,7 @@ export const SENTINELS = [
 const SHELL_PAGE_ONLY: ReadonlySet<string> = new Set(['/__desktop/save-server', '/__desktop/activate-local', '/__desktop/provision']);
 export type Sentinel = (typeof SENTINELS)[number];
 
-export type NavigationDecision =
+type NavigationDecision =
   | { kind: 'allow' }
   | { kind: 'sentinel'; path: Sentinel; query: URLSearchParams }
   | { kind: 'block' }
@@ -70,7 +70,7 @@ export function decideNavigation(raw: string, port: number, from: string): Navig
 }
 
 /** The close-confirm window may only show its page or post its decision. */
-export type CloseConfirmDecision =
+type CloseConfirmDecision =
   | { kind: 'allow' }
   | { kind: 'block' }
   | { kind: 'decide'; exit: boolean; remember: boolean };

@@ -3,7 +3,7 @@ import json
 from contextlib import aclosing
 from agentscope.tool._response import ToolChunk, ToolResponse
 from core.harness.events import thaw_value
-from core.harness.hooks import HookStage
+from core.harness.hooks import Deferred, HookStage
 from core.llm.citations.hook import citation_candidate
 from core.llm.citations.allocator import resolve_allocator
 from core.llm.runtime.context_hook_adapter import append_hook_context
@@ -36,15 +36,16 @@ async def run_tool(adapter, agent, input_kwargs, next_handler, plain):
                     yield event
     if buffer_result:
         resolve_allocator(agent)
+    result = Deferred(lambda response=final: plain(response))
     observed = await adapter._stage(
         HookStage.AFTER_TOOL, agent, operation_name=name,
-        data={"tool_result": plain(final), "context_items": [], "result_exposed": exposed,
+        data={"tool_result": result, "context_items": [], "result_exposed": exposed,
               "metadata": {"tool_call_id": str(getattr(call, "id", "") or "")}},
     )
     append_hook_context(agent, observed)
-    patched = thaw_value(observed.data.get("tool_result"))
-    if patched is not None and patched != plain(final):
-        final = ToolResponse.model_validate(patched)
+    patched = observed.data["tool_result"] if "tool_result" in observed.patched_fields else None
+    if patched is not None and patched != result.value():
+        final = ToolResponse.model_validate(thaw_value(patched))
         yield ToolChunk(content=list(final.content), state=final.state, metadata=dict(final.metadata or {}))
     else:
         for event in buffered:

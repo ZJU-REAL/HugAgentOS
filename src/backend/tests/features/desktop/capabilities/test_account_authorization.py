@@ -4,9 +4,8 @@ from features.desktop.capabilities import skill_account
 
 from pathlib import Path
 import pytest
-from features.desktop.capabilities import connectors, registry, skills
+from features.desktop.capabilities import connectors, registry
 from features.desktop.capabilities.resolver import Candidate
-from features.desktop.bridge import client as bridge
 
 
 @pytest.mark.parametrize("token", ["dcap1.legacy.sig", "opaque", ""])

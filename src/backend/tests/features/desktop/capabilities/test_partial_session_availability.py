@@ -3,9 +3,12 @@ from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import status as bridge_status
 from features.desktop.capabilities import skill_account
 import pytest
-from features.desktop.capabilities import registry, session_availability, preparation, skills
+from features.desktop.capabilities import registry, session_availability, preparation
 from core.capabilities.reference import cloud_ref
-from features.desktop.bridge import client as bridge, skills as desktop_cloud_skills, bundles as desktop_cloud_bundles
+from features.desktop.bridge import (
+    skills as desktop_cloud_skills,
+    bundles as desktop_cloud_bundles,
+)
 from features.desktop.models import DeviceCapabilityInstallation
 
 

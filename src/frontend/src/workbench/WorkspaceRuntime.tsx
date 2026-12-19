@@ -13,13 +13,16 @@ import type {ApplicationInstance,InstanceIdentity} from './lifecycle/instancePoo
 import type {StateExtension} from './stateExtension';
 import type {WorkspaceExtension,WorkspaceRoute} from './workspaceBridge';
 import {identityKey,createSessionRegistration} from './invalidation';
-import {createWorkspaceResourceExtension} from './resourceApi';
-import {ActivityWorkspace} from './ActivityWorkspace';
+import {createResourceExtension,type ResourceBinding,type ResourceRequest} from './resourceExtension';
+import { type ReactNode } from 'react';
+import { ActivityControls } from './ActivityControls';
+import { createActivityExtension, type ActivityContext, activityPermissions } from './activityApi';
+import { useActivityGrants } from './useActivityGrants';
 import {applicationText} from './externalApi';
 import {sourceLabel} from './sourceIdentity';
 import {combineExtensions} from './combineExtensions';
-import {WorkspaceRouteHeader} from './WorkspaceRouteHeader';
-import {selectedWorkspaceView} from './workspaceView';
+import { HostButton } from './ui';
+import type { ApplicationDeclaration } from '@hugagent/workbench-protocol';
 import {X} from 'lucide-react';
 import {FrameTop,IconButton} from '../components/ui';
 import './workspace.css';
@@ -93,4 +96,80 @@ function RuntimeFrame({entry,state,actions,route,ownerScope,active,hostNavigatio
    theme={themeMode==='dark'||(themeMode==='system'&&systemPrefersDark())?'dark':'light'} locale={getLang()}
    extension={combineExtensions(state,navigation,...(launch.module.resource?[resources.extension]:[]),activityExtension)} /></>} />
  </section>;
+}
+
+function ActivityWorkspace({context, declared, resourceId, render}: {
+  context: ActivityContext; declared: string[]; resourceId?: string;
+  render: (extension: ReturnType<typeof createActivityExtension>, controls: ReactNode) => ReactNode;
+}) {
+  const extension = useMemo(() => createActivityExtension(context), [context]);
+  const permissions = activityPermissions(declared);
+  const grants = useActivityGrants(context, permissions.length > 0);
+  return <>{render(extension, permissions.length > 0 && <ActivityControls permissions={permissions} grants={grants} resourceId={resourceId} />)}</>;
+}
+
+interface HeaderView {id:string;path:string;title:string}
+interface Props {
+ active:boolean;hostNavigation:boolean;title:string;path:string;views:readonly HeaderView[];
+ label:string;onNavigate:(path:string)=>void;
+}
+let titleOwner:{token:symbol;previous:string;assigned:string}|undefined;
+/** Host-owned route chrome. Plugin navigation updates labels without stealing frame focus. */
+function WorkspaceRouteHeader({active,hostNavigation,title,path,views,label,onNavigate}:Props){
+ const heading=useRef<HTMLHeadingElement>(null);
+ const lastLocation=useRef<string|undefined>(undefined);
+ const view=selectedWorkspaceView(views,path);
+ const caption=view?view.title+' · '+title:title;
+ const pathname=path.split(/[?#]/)[0];
+ useEffect(()=>{
+  if(!active)return;
+  const token=Symbol('workspace-title');
+  const previous=titleOwner?.previous??document.title;
+  titleOwner={token,previous,assigned:caption};document.title=caption;
+  return ()=>{
+   if(titleOwner?.token!==token)return;
+   if(document.title===titleOwner.assigned)document.title=titleOwner.previous;
+   titleOwner=undefined;
+  };
+ },[active,caption]);
+ useEffect(()=>{
+  if(!active){lastLocation.current=undefined;return;}
+  const changed=lastLocation.current!==pathname;
+  lastLocation.current=pathname;
+  if(!changed || !hostNavigation)return;
+  const target=heading.current,current=document.activeElement;
+  // A retained document can be typing while a route/catalog response arrives.
+  // Only host controls or the document body yield focus to the route heading.
+  if(!target || (current && current!==document.body && current!==target
+   && !current.closest('button,a,[role="button"]')))return;
+  target.focus({preventScroll:true});
+ },[active,pathname,hostNavigation]);
+ return <div className="jx-workspaceHeader">
+  <h1 ref={heading} tabIndex={-1} className="jx-workspaceHeader-title">{caption}</h1>
+  {!!views.length&&<nav aria-label={label} className="jx-workspaceHeader-views">{views.map(value=><HostButton key={value.id}
+   tone="text" size="small" className="jx-workspaceHeader-view" aria-current={view?.id===value.id?'page':undefined}
+   onClick={()=>onNavigate('/'+value.path.replace(/^\/+/,'') )}>{value.title}</HostButton>)}</nav>}
+ </div>;
+}
+
+type WorkspaceView = NonNullable<ApplicationDeclaration['views']>[number];
+/** One URL match drives both module selection and the host's secondary navigation. */
+function selectedWorkspaceView<T extends Pick<WorkspaceView,'path'>>(views:readonly T[],path:string):T|undefined {
+ const pathname=path.split(/[?#]/)[0];
+ return [...views].sort((a,b)=>b.path.length-a.path.length).find(view=>{
+  const prefix='/'+view.path.replace(/^\/+|\/+$/g,'');
+  return pathname===prefix || (prefix!=='/' && pathname.startsWith(prefix+'/'));
+ });
+}
+
+function createWorkspaceResourceExtension(binding: ResourceBinding) {
+  const headers = { 'x-workbench-origin': binding.origin.id };
+  const request: ResourceRequest = async <T,>(path: string, init: RequestInit) =>
+    (await workbenchRequest<{ data: T }>(path, { ...init, headers: { ...init.headers, ...headers } }, binding.executionScope)).data;
+  return createResourceExtension({
+    ...binding,
+    backgroundResources: async (signal) =>
+      (await workbenchRequest<{ data: { background: { resourceId: string; applicationKey: string; instanceId: string }[] } }>('/v1/workbench/me/activity', { signal, headers }, binding.executionScope))
+        .data.background.filter((v) => v.applicationKey === binding.applicationKey && v.instanceId === binding.instanceId).map((v) => v.resourceId),
+  }, request);
 }

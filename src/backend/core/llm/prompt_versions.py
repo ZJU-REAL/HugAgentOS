@@ -6,6 +6,7 @@ import logging
 from core.llm import prompt_files
 from core.llm import prompt_kinds
 from core.llm import prompt_storage
+from core.llm import prompt_versions_state
 from core.llm.constants import DEFAULT_PROMPT_VERSION_ID
 
 logger = logging.getLogger(__name__)
@@ -45,12 +46,25 @@ def get_active_version(kind: str, db: Optional[Session] = None) -> Optional[Dict
     """Return the active version for a kind, or None if not found / DB empty.
 
     A run trying a draft prompt (``core.harness.run_overrides``) gets the draft instead.
+    Without ``db`` the version is served from this process's copy for the current
+    capability revision, which every prompt write moves; a caller passing its own
+    session reads that session's view.
     """
     from core.harness.run_overrides import prompt_override
 
     draft = prompt_override(kind)
     if draft is not None:
         return draft
+    if db is not None:
+        return _read_active_version(kind, db)
+    from core.db.capability_revision import current_revision
+
+    return prompt_versions_state.cached_active_version(
+        kind, current_revision(), _read_active_version
+    )
+
+
+def _read_active_version(kind: str, db: Optional[Session] = None) -> Optional[Dict[str, Any]]:
     if not prompt_kinds.is_valid_kind(kind, db):
         return None
     return prompt_storage.get_active_version(kind, db=db)

@@ -8,10 +8,7 @@ its own candidate. The metrics tests focus on never inventing a trend.
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
 from core.db.models.evolution import (
     EvolutionCandidate,
     EvolutionEpisode,
@@ -19,23 +16,6 @@ from core.db.models.evolution import (
     EvolutionTraceEvent,
 )
 from core.evolution.assessment import metrics as M
-
-
-@pytest.fixture
-def db():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            EvolutionEpisode.__table__,
-            EvolutionTraceEvent.__table__,
-            EvolutionCandidate.__table__,
-            EvolutionRelease.__table__,
-        ],
-    )
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
 
 
 def _episode(db, *, index, days_ago, quality=0.9):

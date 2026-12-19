@@ -10,8 +10,9 @@ from weakref import WeakValueDictionary
 class SessionLockMixin:
     """Hand out one ``asyncio.Lock`` per session **per event loop**.
 
-    Providers are process-wide singletons, but sub-agents run their own event
-    loop in a separate thread. An ``asyncio.Lock`` binds to the loop that first
+    Providers are process-wide singletons, but not every caller is on the
+    serving loop: worker threads, scripts and tests may run event loops of their
+    own (sub-agents share their parent's loop). An ``asyncio.Lock`` binds to the loop that first
     awaits it and raises "is bound to a different event loop" on any other, so
     a single lock per session would break every caller but the first loop.
 

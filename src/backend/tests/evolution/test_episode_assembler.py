@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import core.agent_runtime.integrations.evolution as evolution
 import core.agent_runtime.integrations.memory as memory
 import pytest
-from core.db.engine import Base
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
 from core.evolution.evidence import events as EV
 from core.evolution.constants import ASSET_SKILL, EV_TOOL_CALLED
@@ -21,24 +20,16 @@ from core.evolution.evidence import trace_assembler as TA
 from core.evolution.evidence import trace_store as TS
 from core.evolution.contract import AssetRef, build_bundle
 from core.harness.execution_manifest import PromptManifestBuilder
-from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
-from sqlalchemy.orm import sessionmaker
 
 
 @pytest.fixture
 def db_factory(monkeypatch):
     """In-memory database wired into both the store and the assembler."""
     # One shared connection: assembly runs its queries in a worker thread.
-    engine = create_engine(
-        "sqlite:///:memory:",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(
-        engine, tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__]
-    )
-    factory = sessionmaker(bind=engine)
+    from tests.db_support import memory_engine, session_factory
+
+    engine = memory_engine(tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__])
+    factory = session_factory(engine)
     monkeypatch.setattr(TS, "SessionLocal", factory)
     monkeypatch.setattr(TA, "SessionLocal", factory)
     # The assembler counts rows in the pre-existing log tables; they are absent

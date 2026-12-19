@@ -13,7 +13,6 @@ from features.desktop.capabilities.dependency import Context, Inspector, allowed
 from core.harness.capability_errors import CapabilityError
 from core.capabilities.constants import LOCAL_PROFILE
 
-
 def context_for_user(user_id, *, available_mcp=()):
     try:
         models = allowed_model_ids(user_id)
@@ -21,12 +20,10 @@ def context_for_user(user_id, *, available_mcp=()):
         models = None
     try:
         from features.knowledge.edition import get_accessible_local_kb_ids
-
         with registry._session() as db:
             kbs = get_accessible_local_kb_ids(db, user_id)
     except Exception:
         kbs = None
-
     choices = skills.resolve_for_user(user_id).chosen
     return Context(
         user_id=user_id,
@@ -41,7 +38,6 @@ def context_for_user(user_id, *, available_mcp=()):
         },
     )
 
-
 def _result(report, *, components=()):
     return {
         "ready": report["ready"],
@@ -55,16 +51,12 @@ def _result(report, *, components=()):
         "dependency_report": report,
     }
 
-
 def _verify_report_hashes(inspector):
     for node in list(inspector.nodes.values()):
         inst = inspector.installation(node["install_id"])
-        expected = (
-            (inst.payload.get("resolved_content_hash") or inst.content_hash) if inst else None
-        )
+        expected = ((inst.payload.get("resolved_content_hash") or inst.content_hash) if inst else None)
         if expected and expected != node["content_hash"]:
             inspector.issue("content_integrity_failed", [node["install_id"]])
-
 
 def file_readiness(inst, context):
     inspector = _BindingInspector(context, root_installation=inst)
@@ -83,16 +75,10 @@ def file_readiness(inst, context):
             if kind == "mcp":
                 ready = key in (context.available_mcp or set())
             labels = {iid, kind + ":" + key}
-            if any(
-                labels.intersection(issue["dependency_chain"])
-                for issue in report["errors"] + report["warnings"]
-            ):
+            if any(labels.intersection(issue["dependency_chain"]) for issue in report["errors"] + report["warnings"]):
                 ready = False
-            components.append(
-                {"install_id": iid, "kind": kind, "key": key, "required": required, "ready": ready}
-            )
+            components.append({"install_id": iid, "kind": kind, "key": key, "required": required, "ready": ready})
     return _result(report, components=components)
-
 
 def builtin_readiness(candidate, context):
     inspector = _BindingInspector(context)
@@ -108,28 +94,21 @@ def builtin_readiness(candidate, context):
         inspector.issue("definition_invalid", [candidate.install_id])
     return _result(inspector.report())
 
-
 def connector_readiness(candidate, config):
     inspector = Inspector(Context())
     if not candidate.usable:
         inspector.issue(candidate.state, [candidate.install_id])
     if candidate.source != "cloud":
         config = config or {}
-        inspector.definition(
-            config, kind="mcp", profile=candidate.profile, label=candidate.install_id
-        )
+        inspector.definition(config, kind="mcp", profile=candidate.profile, label=candidate.install_id)
         if config.get("transport", "stdio") == "stdio":
             command = str(config.get("command") or "")
             if not command or not shutil.which(command):
                 inspector.issue("runtime_command_missing", [candidate.install_id])
     return _result(inspector.report())
 
-
 def files_ready(inst):
-    return bool(
-        inst.ready and store.get(inst.kind, inst.profile_id, inst.key, inst.resolved_revision)
-    )
-
+    return bool(inst.ready and store.get(inst.kind, inst.profile_id, inst.key, inst.resolved_revision))
 
 def apply_to_item(entry, readiness, *, downloaded=None):
     entry["readiness"] = readiness
@@ -140,7 +119,6 @@ def apply_to_item(entry, readiness, *, downloaded=None):
         entry["resolution"] = {"outcome": "unusable", "reason": "dependency_missing"}
     return entry
 
-
 def _choice_bindings(choices):
     return {
         name: {
@@ -150,7 +128,6 @@ def _choice_bindings(choices):
         }
         for name, candidate in choices.items()
     }
-
 
 def _candidate_component(candidate, installations=None):
     inst = (
@@ -167,19 +144,10 @@ def _candidate_component(candidate, installations=None):
     )
     return candidate.install_id, inst, component
 
-
 class _BindingInspector(Inspector):
     """Evaluate the exact root while children use the caller's source decisions."""
 
-    def __init__(
-        self,
-        context,
-        *,
-        root_installation=None,
-        root_candidate=None,
-        intrinsic=False,
-        installations=None,
-    ):
+    def __init__(self, context, *, root_installation=None, root_candidate=None, intrinsic=False, installations=None):
         super().__init__(context)
         self.root_installation = root_installation
         self.root_candidate = root_candidate
@@ -215,7 +183,6 @@ class _BindingInspector(Inspector):
                 if len(parts) != 3 or parts[0] != kind:
                     return None, None, None
                 from core.capabilities.constants import BUILTIN_PROFILE
-
                 if parts[1] not in (LOCAL_PROFILE, BUILTIN_PROFILE) and (
                     parts[1] != skill_account.current_account_profile()
                     or not skill_account.account_authorized_for(self.context.user_id)
@@ -227,7 +194,6 @@ class _BindingInspector(Inspector):
                 return _candidate_component(binding["_candidate"], self.installations)
         return super().resolve(kind, profile, key)
 
-
 class _SelectionInspector(_BindingInspector):
     """Check local eligibility before per-run MCP/model/KB grants are bound."""
 
@@ -237,26 +203,14 @@ class _SelectionInspector(_BindingInspector):
             return
         super().external(entry, chain, required)
 
-
 def eligible_skill_candidates(
     candidates, user_id, *, preferences=None, requested=None, explicit_install_ids=frozenset()
 ):
-    """Use pure source decisions, never re-enter the public resolver or mutate state.
-
-    First exclude roots with intrinsic platform/runtime failures. Then evaluate
-    children against the same chosen names runtime will freeze. Re-evaluate from
-    intrinsic eligibility when a bad source disappears so parents can recover
-    through the compatible alternative. Oscillating source/dependency graphs are
-    conservatively pruned until no selected node depends on an excluded node.
-    """
+    """Use pure source decisions, never re-enter the public resolver or mutate state."""
     from dataclasses import replace
     from features.desktop.capabilities.resolver import resolve
-
     candidates = list(candidates)
-    preferences = (
-        registry.preferences("skill", user_id=user_id) if preferences is None else preferences
-    )
-
+    preferences = (registry.preferences("skill", user_id=user_id) if preferences is None else preferences)
     installations = registry.get_many(candidate.install_id for candidate in candidates)
 
     def check(candidate, choices, *, intrinsic=False):
@@ -288,7 +242,6 @@ def eligible_skill_candidates(
                 ]
                 return [future.result() for future in futures]
         return [check(candidate, choices, intrinsic=intrinsic) for candidate in items]
-
     intrinsic = check_all(candidates, {}, intrinsic=True)
     current = intrinsic
     seen = []
@@ -311,9 +264,7 @@ def eligible_skill_candidates(
     for _ in range(len(candidates) + 1):
         choices = resolve("skill", current, preferences=preferences, requested=requested).chosen
         following = check_all(current, choices)
-        if [candidate.usable for candidate in following] == [
-            candidate.usable for candidate in current
-        ]:
+        if [candidate.usable for candidate in following] == [candidate.usable for candidate in current]:
             return following
         current = following
     return current

@@ -1,7 +1,6 @@
 """HealthBoard rows for background loops, per-run telemetry and the read-only watch view."""
 import asyncio
 from datetime import timedelta
-from types import SimpleNamespace
 
 import pytest
 

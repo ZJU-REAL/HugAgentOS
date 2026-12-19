@@ -19,10 +19,11 @@ logger = logging.getLogger(__name__)
 async def close_turn(turn: Any) -> None:
     """Release the turn's MCP clients, whether or not streaming ever started.
 
-    The clients are connected during assembly, well before the streaming
-    adapter exists. A turn cancelled or failing in pre-turn compaction, memory
-    injection or intent routing still holds them, and a pooled STDIO lease that
-    is never released counts against the user's session cap until the process
+    The clients are bound during assembly, well before the streaming adapter
+    exists. A turn cancelled or failing in pre-turn compaction, memory injection
+    or intent routing still holds them. Releasing hands the chat's sessions back
+    for its next turn; a lease that is never released keeps its session from
+    idling out and counts against the user's STDIO cap until the process
     restarts. Safe to call more than once.
 
     Waits at most ``_TEARDOWN_GRACE_S``; a slower teardown carries on in a
@@ -37,9 +38,9 @@ async def close_turn(turn: Any) -> None:
 async def close_clients_within_grace(clients: list) -> None:
     """Close clients a turn stops using mid-way (an intent-route mode switch).
 
-    Pooled STDIO leases are only handed back, well inside the grace period, so
-    the reassembly that follows can reuse them; a slow HTTP disconnect finishes
-    in the background instead of delaying the first token.
+    The chat's sessions are only handed back, well inside the grace period, so
+    the reassembly that follows reuses them; a slow disconnect of a run-owned
+    session finishes in the background instead of delaying the first token.
     """
     if clients:
         await _within_grace(spawn(close_clients_concurrently(clients), name="turn_mcp_close"))

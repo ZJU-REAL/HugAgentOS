@@ -8,7 +8,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 // desktop/src/main/proxy started with the proxy unit tests' fake session, local server and shell.
 import { SHARED_DIR, startHarness } from '../../../desktop/test/unit/proxy/helpers.ts';
-const { chromium } = await import('playwright');
+import { loadChromium, defaultExecutablePath } from './lib/browser-harness.mjs';
 const output = resolve('node_modules/.tmp/desktop-proxy-browser');
 await mkdir(output, { recursive: true });
 const requests = [];
@@ -50,7 +50,8 @@ try {
   const { session, localServer, bridge } = harness;
   session.current = 'synthetic-desktop-session';
   session.bridgeUser = 'eyJ1c2VyX2lkIjoiZTJlLXVzZXIifQ==';
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM });
+  const chromium = await loadChromium();
+  browser = await chromium.launch({ headless: true, executablePath: defaultExecutablePath() });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' });
   await context.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
   const errors = [], responses = [];

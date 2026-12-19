@@ -9,7 +9,6 @@ import httpx
 
 from core.db.threads import run_in_session
 from fastapi import HTTPException
-from sqlalchemy import or_
 from core.capabilities.plugins.resources import installation, service, store
 
 logger = logging.getLogger(__name__)
@@ -22,9 +21,8 @@ def candidates(db, user_id):
         sources = [(entry["slug"], entry["install_id"]) for entry in plugin_entries(user_id)
                    if entry["enabled"] and entry["callable"]]
     else:
-        from core.db.models import InstalledPlugin
-        sources = [(row.slug, row.install_id) for row in db.query(InstalledPlugin).filter(
-            or_(InstalledPlugin.owner_user_id == user_id, InstalledPlugin.owner_user_id.is_(None))).all()]
+        from core.capabilities.plugins.runtime.models import visible_installations
+        sources = [(row.slug, row.install_id) for row in visible_installations(db, user_id)]
     for slug, install_id in sources:
         try:
             selected = installation.resolve(db, slug, user_id, install_id)

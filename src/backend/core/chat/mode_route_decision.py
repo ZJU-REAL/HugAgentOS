@@ -10,8 +10,6 @@ import logging
 import re
 from typing import Any, Dict, Optional
 
-from sqlalchemy.orm import Session
-
 from core.chat.mode_router import RoutePlan
 from core.config.constants import STRATEGY_SMART_KEEP
 # A recognition request's raw result is the shared side-call outcome.
@@ -33,11 +31,11 @@ logger = logging.getLogger(__name__)
 # ── 识别指令与输出解析 ────────────────────────────────────────────────────
 
 
-def _strategy_text(db: Optional[Session]) -> str:
+def _strategy_text() -> str:
     from core.llm import prompt_rendering
 
     try:
-        return prompt_rendering.render_kind_segment(INTENT_ROUTER_PROMPT_KIND, db=db).strip()
+        return prompt_rendering.render_kind_segment(INTENT_ROUTER_PROMPT_KIND).strip()
     except Exception:  # noqa: BLE001
         logger.debug("[intent_router] 读取识别策略提示词失败", exc_info=True)
         return ""
@@ -45,7 +43,7 @@ def _strategy_text(db: Optional[Session]) -> str:
 
 def build_instruction(plan: RoutePlan, *, strategy_text: Optional[str] = None) -> str:
     """追加在主请求末尾的识别指令：策略正文 + 候选清单 + 当前模式 + 只输出 JSON。"""
-    text = strategy_text if strategy_text is not None else _strategy_text(None)
+    text = strategy_text if strategy_text is not None else _strategy_text()
     allowed = plan.allowed()
     lines = ["<intent_routing>"]
     if text:
@@ -70,10 +68,6 @@ def build_instruction(plan: RoutePlan, *, strategy_text: Optional[str] = None) -
         "</intent_routing>",
     ]
     return "\n".join(lines)
-
-
-def build_instruction_for(plan: RoutePlan, db: Optional[Session]) -> str:
-    return build_instruction(plan, strategy_text=_strategy_text(db))
 
 
 class DecisionParseError(ValueError):

@@ -9,7 +9,7 @@ import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { resourceBinding } from '../../plugin-ui/module/resource';
+import { resourceBinding, type ResourceBinding } from '../../plugin-ui/module/resource';
 import { t } from '../../i18n';
 import { PluginModuleFrame, PluginView, resolveText } from '../../plugin-ui';
 
@@ -18,7 +18,7 @@ import { useCanvasLauncherStore } from './canvasLauncherStore';
 import { CanvasFrame } from './CanvasFrame';
 import { CanvasTabBar } from './CanvasTabBar';
 import { ViewerContext, ViewerDock, ViewerLoading, ViewerMessage } from '../file/viewer';
-import { bindCanvasResourceSource, runForCurrentCanvas } from './canvasResourceSource';
+import { useCanvasStore, type PluginPanelTarget } from '../../stores/canvasStore';
 
 export function PluginCanvasPanel() {
   const pane = useCanvasPaneId();
@@ -111,4 +111,18 @@ export function PluginCanvasPanel() {
       <div className="jx-canvas-dock"><ViewerDock slotRef={setDock} label={title} /></div>
     </ViewerContext>}
   </CanvasFrame>;
+}
+
+function bindCanvasResourceSource(resource: ResourceBinding, tabId?: string | null) {
+  useCanvasStore.getState().updatePluginView({
+    resource, slug: resource.slug, canvasId: resource.module_id,
+  }, tabId);
+}
+
+function runForCurrentCanvas(
+  tabId: string | null, target: PluginPanelTarget, action: () => void,
+) {
+  const state = useCanvasStore.getState();
+  const tab = state.tabs.find(tab => tab.id === tabId);
+  if (Object.values(state.paneTabs).includes(tabId) && tab?.kind === 'plugin' && tab.target === target) action();
 }

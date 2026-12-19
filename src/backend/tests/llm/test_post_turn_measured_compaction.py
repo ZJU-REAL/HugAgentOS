@@ -7,10 +7,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy.orm import sessionmaker
 
-import core.db.engine as engine_mod
 from core.config import settings as config_settings
 from core.db.models import ChatSession
-from core.llm.context import compaction as C
 from core.llm.context import budget as budget
 from core.chat.compaction.coordinator import CompactionCoordinator
 from core.chat.service import ChatService

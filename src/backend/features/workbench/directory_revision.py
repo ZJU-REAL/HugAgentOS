@@ -7,7 +7,6 @@ from features.workbench import catalog
 from core.config.local_mode import local_mode_enabled
 from core.db.models import ContentBlock
 
-
 def snapshot(db, user_id):
     projection = catalog.directory(db, user_id)
     scope = "local" if local_mode_enabled() else "cloud"
@@ -27,7 +26,6 @@ def snapshot(db, user_id):
     ).encode()
     revision = hashlib.sha256(encoded).hexdigest()
     return {**projection, "revision": revision}, scope
-
 
 def matches(header, revision):
     return (header or "").strip() == "*" or any(

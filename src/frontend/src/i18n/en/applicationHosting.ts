@@ -13,7 +13,6 @@ export const APPLICATION_HOSTING_DICT: Record<string, string> = {
   '值': 'Value',
   '应用数据库': 'Application database',
   '个数据表': 'tables',
-  '关联站点': 'Linked site',
   '搜索站点或 MCP 服务': 'Search sites or MCP services',
   '工具名称不能重复': 'Tool names must be unique',
   '删除工具': 'Delete tool',

@@ -5,14 +5,9 @@
  * 接线，不是聊天界面本身。
  */
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const chromium = playwright.chromium ?? playwright.default?.chromium;
-
-const output = resolve('node_modules/.tmp/chat-routing');
-await mkdir(output, { recursive: true });
+import { buildFixture, withPage } from './lib/browser-harness.mjs';
 
 const stubApp = {
   name: 'stub-app',
@@ -33,9 +28,10 @@ export default function App() {
   },
 };
 
-await build({
-  stdin: {
-    contents: `
+const { output } = await buildFixture({
+  name: 'chat-routing', splitting: true, plugins: [stubApp],
+  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'empty' },
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { RouterProvider } from 'react-router';
 import { createAppRouter } from './src/routing/routes';
@@ -115,27 +111,11 @@ const appRouter = createAppRouter();
 bindRouter(appRouter);
 createRoot(document.getElementById('root')).render(<RouterProvider router={appRouter} />);
 `,
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-  },
-  outdir: output,
-  entryNames: 'fixture',
-  splitting: true,
-  bundle: true,
-  format: 'esm',
-  jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  plugins: [stubApp],
-  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'empty' },
 });
 
 const origin = 'http://127.0.0.1:5199';
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-try {
-  const page = await browser.newPage();
-  const errors = [];
+await withPage({ logPageErrors: true }, async ({ page, errors }) => {
   const taskSessionRequests = [];
-  page.on('pageerror', (e) => { errors.push(e.message); console.error('browser error:', e.message); });
   await page.context().route(origin + '/**', async (route) => {
     const url = new URL(route.request().url());
     if (/^\/[\w.-]+\.js$/.test(url.pathname)) {
@@ -290,6 +270,4 @@ try {
   assert.equal(await panel(), 'automation', '刷新任务会话仍留在定时任务模块');
   assert.deepEqual(errors, [], '不应有运行时报错');
   console.log('chat routing: 普通会话、模块地址、项目概览与定时任务刷新/历史导航通过');
-} finally {
-  await browser.close();
-}
+});

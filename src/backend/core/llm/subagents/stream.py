@@ -1,18 +1,18 @@
 """Sub-agent streaming event side-channel — relays call_subagent's internal
 thinking / tool_call / tool_result / content events into the main chat SSE stream in real time.
 
-Background: ``call_subagent`` (core/llm/subagents/tool.py) runs the sub-agent in a
-**separate thread + separate event loop** (to avoid anyio cancel-scope cross-task
-errors). The sub-agent used to execute one-shot via ``agent.reply()``, swallowing all
-intermediate events; the frontend only saw a single "call sub-agent" tool card and the
+Background: ``call_subagent`` (core/llm/subagents/tool.py) runs the sub-agent as a
+separate task with its own (empty) ContextVar context, so it cannot reach the parent
+run's stream state directly. The sub-agent used to execute one-shot via
+``agent.reply()``, swallowing all intermediate events; the frontend only saw a single "call sub-agent" tool card and the
 final summary text, with no visibility into its internal tool calls.
 
 This module provides a per-chat side-channel shaped after the proven ``_tool_confirmation``:
 - ``stream()`` (core/llm/runtime/streaming.py) calls ``attach`` on startup with its own
   ``event_q`` + the loop it runs on, and ``detach`` on shutdown.
-- ``call_subagent`` and its worker thread deliver sub-agent events back to the main
-  ``event_q`` via ``push`` — using ``loop.call_soon_threadsafe`` for **cross-thread
-  safety**; the main stream loop is ``await event_q.get()``-ing, so an arriving event
+- ``call_subagent``, its child task and background job notifications deliver events
+  back to the main ``event_q`` via ``push`` — using ``loop.call_soon_threadsafe``, so
+  callers on any thread are safe; the main stream loop is ``await event_q.get()``-ing, so an arriving event
   wakes it immediately -> true streaming, no polling delay.
 
 Keyed by chat_id: a chat has only one active run at a time (chat_run serialization),
@@ -64,9 +64,9 @@ def detach(chat_id: Optional[str]) -> None:
 def push(chat_id: Optional[str], payload: Dict[str, Any]) -> None:
     """Deliver one sub-agent event back to the chat's main stream queue.
 
-    Thread-safe: callable from the worker thread (the sub-agent's separate loop) or
-    from a coroutine on the main loop — both go through ``loop.call_soon_threadsafe``,
-    with the main loop thread executing ``put_nowait``.
+    Thread-safe: callable from any thread or from a coroutine on the main loop —
+    both go through ``loop.call_soon_threadsafe``, with the main loop thread
+    executing ``put_nowait``.
 
     Silently discarded when there is no matching active stream (run finished /
     never registered) or the loop is already closed; never raises and drags down

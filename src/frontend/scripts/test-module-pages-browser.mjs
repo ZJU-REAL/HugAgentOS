@@ -1,118 +1,52 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { DEFAULT_WORKBENCH_PROJECT, DEFAULT_WORKBENCH_TASK, withWorkbenchAppFixture } from './lib/workbench-app-fixture.mjs';
 
-const output = resolve('node_modules/.tmp/module-pages');
-await mkdir(output, { recursive: true });
-await build({plugins:[{name:'worklet-url',setup(b){b.onResolve({filter:/\?url$/},()=>({path:'worklet',namespace:'voice'}));b.onLoad({filter:/.*/,namespace:'voice'},()=>({contents:'export default "/capture.worklet.js"',loader:'js'}));}}],
-  stdin: { contents: `
-import { createRoot } from 'react-dom/client';
-import { RouterProvider } from 'react-router';
-import { AppThemeProvider } from './src/AppThemeProvider';
-import { createAppRouter } from './src/routing/routes';
-import { bindRouter, navigateTo } from './src/routing/navigation';
-import { useSidebarLayoutStore } from './src/stores/sidebarLayoutStore';
-import { useAuthStore } from './src/stores/authStore';
-import { useDeploymentModeStore } from './src/stores/deploymentModeStore';
-import { useCanvasStore } from './src/stores/canvasStore';
+// 个人加三个团队各 9 个：每组都不折叠，整页仍然长到要滚动。
+const project = DEFAULT_WORKBENCH_PROJECT;
+const task = DEFAULT_WORKBENCH_TASK;
+const projects = Array.from({ length: 36 }, (_, n) => ({
+  ...project,
+  project_id: 'project-' + n,
+  name: 'Project ' + n,
+  description: 'A page scrolling regression project',
+  ...(n % 4 ? { kind: 'team', team_id: 'team-' + (n % 4), team_name: 'Team ' + (n % 4) } : {}),
+}));
+const files = Array.from({ length: 60 }, (_, n) => ({ name: 'Document ' + n + '.txt', path: 'Document ' + n + '.txt', is_directory: false, size: 100, modified_at: '2026-10-01T10:00:00Z' }));
+const space = { space_id: 'personal', name: 'Personal files', kind: 'personal', permission: 'admin', mount_path: '/personal' };
+const apps = Array.from({ length: 30 }, (_, n) => ({
+  applicationKey: 'external:app_' + n, revision: 1, enabled: true,
+  declaration: { schemaVersion: '1.0.0', id: 'app_' + n, title: 'Scenario ' + n, description: 'Scenario application ' + n, target: { kind: 'external', mode: 'browser', url: 'https://example.test/app/' + n } },
+  availability: { available: true, reason: null }, navigation: { defaultPinned: false, forced: false },
+}));
+
+await withWorkbenchAppFixture({
+  name: 'module-pages',
+  origin: 'http://127.0.0.1:5307',
+  serveIcons: true,
+  extraApps: apps,
+  extraImports: `import { useCanvasStore } from './src/stores/canvasStore';
 import { useAutomationChatStore } from './src/stores/automationChatStore';
-import { useChatStore } from './src/stores/chatStore';
-import './src/styles/index';
-window.__workbench = {
-  preview: () => useCanvasStore.getState().openCanvas({file_id:'report',name:'Report.txt',url:'/files/report',mime_type:'text/plain'}),
+import { useChatStore } from './src/stores/chatStore';`,
+  extraWorkbenchApi: `preview: () => useCanvasStore.getState().openCanvas({file_id:'report',name:'Report.txt',url:'/files/report',mime_type:'text/plain'}),
   automationSelection: () => {
     const state = useAutomationChatStore.getState();
     return {taskId:state.activeGroup?.taskId,runId:state.selectedRunId,chatId:useChatStore.getState().currentChatId};
+  },`,
+  onApi: async (path, _url, route) => {
+    if (path === '/files/report') { await route.fulfill({ contentType: 'text/plain', body: 'Scheduled report preview' }); return 'HANDLED'; }
+    if (path === '/v1/file/report/text') return { content: 'Scheduled report preview', revision: 'fixture-1', can_edit: false };
+    if (path === '/v1/catalog') return { skills: Array.from({ length: 36 }, (_, n) => ({ id: 'skill-' + n, name: 'Skill ' + n, desc: 'Useful skill ' + n, enabled: true, owner: 'self' })), agents: [], mcp: [], kb: [] };
+    if (path === '/v1/content/docs') return { updates: Array.from({ length: 36 }, (_, n) => ({ date: '10.18', year: '2026', title: 'Update ' + n, category: '体验优化', desc: 'A useful product update with a clear explanation.' })), capabilities: [] };
+    if (path === '/v1/projects') return { items: projects, pagination: { has_next: false } };
+    if (path === '/v1/automations') return Array.from({ length: 36 }, (_, n) => ({ ...task, task_id: 'task-' + n, name: 'Scheduled report ' + n }));
+    if (path === '/v1/myspace/mounts') return { items: [space], revision: '1' };
+    if (path === '/v1/myspace/entries') return { space, path: '', entries: files, next_cursor: null };
+    if (path === '/v1/sites') return { items: Array.from({ length: 36 }, (_, n) => ({ site_id: 'site-' + n, title: 'Site ' + n, slug: 'site-' + n, status: 'published', url: 'https://example.test/site/' + n, visibility: 'private', created_at: '2026-10-01T10:00:00Z' })), pagination: { total_items: 36 } };
+    if (path === '/v1/applications') return { items: [] };
+    return undefined;
   },
-  permissions: apps => useAuthStore.setState({authUser:{...useAuthStore.getState().authUser,allowed_apps:apps}}),
-  open: path => navigateTo(path),
-  layout: layout => useSidebarLayoutStore.setState({layout}),
-  availability: (lab, local) => {
-    useAuthStore.setState({authUser: {...useAuthStore.getState().authUser, lab_enabled: lab}});
-    useDeploymentModeStore.setState({provisionMode: local ? 'local_only' : 'web'});
-  },
-};
-const router = createAppRouter(); bindRouter(router);
-createRoot(document.getElementById('root')).render(<AppThemeProvider><RouterProvider router={router}/></AppThemeProvider>);
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  alias:{react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')},outdir:output,entryNames:'fixture',splitting:true, bundle: true, format: 'esm', jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  loader: { '.css': 'css', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
-  });
-const origin = 'http://127.0.0.1:5307';
-const user = {user_id:'wb-user', username:'tester', lab_enabled:true, allowed_apps:null};
-const sessions = [
-  {chat_id:'ordinary',title:'Ordinary saved chat',created_at:'2026-10-01T10:00:00Z',metadata:{},messages:[]},
-  {chat_id:'project-chat',title:'Project saved chat',created_at:'2026-10-02T10:00:00Z',project_id:'project-one',metadata:{},messages:[]},
-  {chat_id:'task-chat',title:'Task saved chat',created_at:'2026-10-03T10:00:00Z',metadata:{automation_task_id:'task-one',automation_run:true},messages:[]},
-];
-const project = {project_id:'project-one',name:'Research project',description:'Fixture project',kind:'personal',favorite:false,owner_type:'user',created_at:'2026-10-01T10:00:00Z'};
-// 个人加三个团队各 9 个：每组都不折叠，整页仍然长到要滚动。
-const projects = Array.from({length: 36}, (_, n) => ({...project, project_id: 'project-' + n, name: 'Project ' + n, description: 'A page scrolling regression project',
-  ...(n % 4 ? {kind: 'team', team_id: 'team-' + (n % 4), team_name: 'Team ' + (n % 4)} : {})}));
-const files = Array.from({length: 60}, (_, n) => ({name:'Document '+n+'.txt',path:'Document '+n+'.txt',is_directory:false,size:100,modified_at:'2026-10-01T10:00:00Z'}));
-const space = {space_id:'personal',name:'Personal files',kind:'personal',permission:'admin',mount_path:'/personal'};
-const apps = Array.from({length: 30}, (_, n) => ({applicationKey:'external:app_'+n,revision:1,enabled:true,declaration:{schemaVersion:'1.0.0',id:'app_'+n,title:'Scenario '+n,description:'Scenario application '+n,target:{kind:'external',mode:'browser',url:'https://example.test/app/'+n}},availability:{available:true,reason:null},navigation:{defaultPinned:false,forced:false}}));
-const task = {task_id:'task-one',name:'Daily report',status:'active',task_type:'prompt',schedule_type:'recurring',cron_expression:'0 9 * * *'};
-const browser = await chromium.launch({headless:true});
-const page = await browser.newPage({viewport:{width:1440,height:1000}});
-const errors = [];
-page.on('pageerror',e => errors.push(e.message));
-await page.addInitScript(() => localStorage.setItem('jx_lang','zh-CN'));
-try {
-  await page.route(origin+'/**',async route => {
-    const url = new URL(route.request().url());
-    if ((url.pathname.endsWith('.js')||url.pathname.endsWith('.css'))) return route.fulfill({
-      contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',
-      body:await readFile(resolve(output,url.pathname.slice(1))),
-    });
-    if (!url.pathname.startsWith('/api/')) {
-      if (url.pathname.startsWith('/home/') || url.pathname.startsWith('/icons/')) {
-        const body = await readFile(resolve('public',decodeURIComponent(url.pathname.slice(1)))).catch(()=>null);
-        return body ? route.fulfill({contentType:url.pathname.endsWith('.svg')?'image/svg+xml':'image/png',body}) : route.fulfill({status:404});
-      }
-      return route.fulfill({contentType:'text/html',body:'<html><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'});
-    }
-    const path=url.pathname.slice(4);
-    if (path==='/files/report') return route.fulfill({contentType:'text/plain',body:'Scheduled report preview'});
-    let data = [];
-    if (path==='/v1/file/report/text') data={content:'Scheduled report preview',revision:'fixture-1',can_edit:false};
-    else if (path==='/v1/workbench/catalog') data={origin:{kind:'cloud',id:'a'.repeat(32)},revision:'fixture-1',policy:{revision:0,defaultPinned:[],forced:[]},items:[
-      ...['chat','projects','my_space','ability_center','app_center','automation','sites','lab','settings','docs'].map(id=>({
-        applicationKey:'builtin:'+id,revision:1,enabled:true,declaration:{schemaVersion:'1.0.0',id,title:id,target:{kind:'builtin',componentId:id}},
-        availability:{available:true,reason:null},navigation:{defaultPinned:false,forced:false}})),
-      ...[['plan_mode','计划模式','enter_plan']].map(([id,title,commandId])=>({
-        applicationKey:'builtin:'+id,revision:1,enabled:true,declaration:{schemaVersion:'1.0.0',id,title,target:{kind:'command',commandId}},
-        availability:{available:true,reason:null},navigation:{defaultPinned:false,forced:false}})),...apps]};
-    else if (path.includes('plan_mode/launch')) data={applicationKey:'builtin:plan_mode',target:{kind:'command',commandId:'enter_plan'}};
-    else if (path==='/v1/auth/session/check'  || path==='/v1/me') data=user;
-    else if (path.endsWith('/preferences')) data={sidebar_layout:'modern'};
-    else if (path==='/v1/meta/edition') data={edition:'ee',features:{multi_tenancy:true}};
-    else if (path==='/v1/catalog') data={skills:Array.from({length:36},(_,n)=>({id:'skill-'+n,name:'Skill '+n,desc:'Useful skill '+n,enabled:true,owner:'self'})),agents:[],mcp:[],kb:[]};
-    else if (path==='/v1/content/page-config' || path==='/v1/content/app-config') data={};
-    else if (path==='/v1/content/docs') data={updates:Array.from({length:36},(_,n)=>({date:'10.18',year:'2026',title:'Update '+n,category:'体验优化',desc:'A useful product update with a clear explanation.'})),capabilities:[]};
-    else if (path==='/v1/chats') data={items:sessions,pagination:{page:1,page_size:100,total_items:3,has_next:false}};
-    else if (path.endsWith('/messages')) {
-      const id=path.split('/')[3];
-      data={items:[{message_id:'message-'+id,role:'user',content:'Saved message '+id,created_at:'2026-10-02T10:00:00Z',chat_seq:1}],pagination:{has_next:false}};
-    }
-    else if (sessions.some(s=>path==='/v1/chats/'+s.chat_id)) data=sessions.find(s=>path.endsWith('/'+s.chat_id));
-    else if (path.endsWith('/active-run')) data={active:false};
-    else if (path==='/v1/projects') data={items:projects,pagination:{has_next:false}};
-    else if (path==='/v1/projects/project-one') data=project;
-    else if (path==='/v1/automations') data=Array.from({length:36},(_,n)=>({...task,task_id:'task-'+n,name:'Scheduled report '+n}));
-    else if (path==='/v1/automations/task-one') data=task;
-    else if (path==='/v1/automations/task-one/runs') data=[{run_id:'run-one',task_id:'task-one',chat_id:'task-chat',status:'success'}];
-    else if (path==='/v1/myspace/mounts') data={items:[space],revision:'1'};
-    else if (path==='/v1/myspace/entries') data={space,path:'',entries:files,next_cursor:null};
-    else if (path==='/v1/sites') data={items:Array.from({length:36},(_,n)=>({site_id:'site-'+n,title:'Site '+n,slug:'site-'+n,status:'published',url:'https://example.test/site/'+n,visibility:'private',created_at:'2026-10-01T10:00:00Z'})),pagination:{total_items:36}};
-    else if (path==='/v1/applications') data={items:[]};
-    else if (path==='/v1/plugins/installed') data={items:[]};
-    return route.fulfill({json:{code:10000,data}});
-  });
-  await page.goto(origin + '/');
+}, async ({ page, output, origin, errors }) => {
   await page.locator('.jx-composerEditor').waitFor();
   await page.getByText('Ordinary saved chat', {exact:true}).waitFor();
   // The scheduled-task card lives in the run monitor rail, which only shows on a wide column.
@@ -228,8 +162,4 @@ try {
   }
   assert.deepEqual(errors,[]);
   console.log('module pages: app-only cards and plan keyboard launch; one full-width scroll viewport, wheel interaction and no overflow for eight modules plus the settings card, two layouts, three widths passed');
-} catch(error) {
- await page.screenshot({path:resolve(output,'failure.png'),animations:'disabled'});
- console.error('URL',page.url(),'ERRORS',errors,'UI',(await page.locator('body').innerText()).slice(-2000));
- throw error;
-} finally {await browser.close();}
+});

@@ -1,77 +1,17 @@
-/* ── Edit message ──────────────────────────────────────────────── */
-
-/* ── legacy 思考块 chevron：单图标 rotate 过渡（替代双图标硬切） ── */
-
-.jx-thinkingBlockHeader .jx-expandIcon{
-  /* 与执行卡的箭头同口径：留位不留形，悬浮或键盘聚焦才淡入 */
-  opacity:0;
-  transition:transform var(--motion-duration-fast) var(--motion-ease-brand-out), opacity .15s ease;
-}
-
-.jx-thinkingBlockHeader:hover .jx-expandIcon,
-.jx-thinkingBlockHeader:focus-visible .jx-expandIcon{
-  opacity:1;
-}
-
-.jx-thinkingBlockHeader .jx-expandIcon--open{
-  transform:rotate(180deg);
-}
-
-/* ── Chat area skeleton screen ── */
-
-.jx-chatSkeleton {
-  justify-content: center;
-}
-
-.jx-messageRenderError {
-  margin: 10px 16px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  background: var(--color-bg-container);
-  font-size: 13px;
-}
-
-/* 更早的消息：滚到顶自动续拉时的占位提示（哨兵本身，见 ChatArea 的 IntersectionObserver）。
-   刻意做得很轻——它只是"上面还有"的一行注脚，不该抢正文的注意力。 */
-
-.jx-olderLoader{
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  min-height:32px;
-  padding:8px 12px;
-  font-size:12px;
-  color:var(--color-text-tertiary, var(--color-text-tertiary));
-  user-select:none;
-}
-
-/* Keep the centered 760px chat column while allowing it to shrink in split view. */
-
-.jx-chatWrap { min-width:0; }
-
-/* Keep document text readable when the preview takes part of the window. */
-
-.jx-msg,
-.jx-msgText,
-.jx-composerWrap { min-width:0; max-width:100%; }
-
-.jx-msg .jx-bubble { overflow-wrap:anywhere; }
-
-.jx-msg .jx-bubble :not(pre) > code {
-  white-space:normal;
-  padding-inline:0;
-  overflow-wrap:anywhere;
-  box-decoration-break:clone;
-  -webkit-box-decoration-break:clone;
-}
-
-.jx-msg .jx-bubble pre { max-width:100%; overflow-x:auto; }
-
+.jx-thinkingBlockHeader .jx-expandIcon{opacity:0; transition:transform var(--motion-duration-fast) var(--motion-ease-brand-out), opacity .15s ease;}
+.jx-thinkingBlockHeader:hover .jx-expandIcon, .jx-thinkingBlockHeader:focus-visible .jx-expandIcon{opacity:1;}
+.jx-thinkingBlockHeader .jx-expandIcon--open{transform:rotate(180deg);}
+.jx-chatSkeleton{justify-content: center;}
+.jx-messageRenderError{margin: 10px 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted); background: var(--color-bg-container); font-size: 13px;}
+.jx-olderLoader{display:flex; align-items:center; justify-content:center; min-height:32px; padding:8px 12px; font-size:12px; color:var(--color-text-tertiary, var(--color-text-tertiary)); user-select:none;}
+.jx-chatWrap{min-width:0;}
+.jx-msg, .jx-msgText, .jx-composerWrap{min-width:0; max-width:100%;}
+.jx-msg .jx-bubble{overflow-wrap:anywhere;}
+.jx-msg .jx-bubble :not(pre) > code{white-space:normal; padding-inline:0; overflow-wrap:anywhere; box-decoration-break:clone; -webkit-box-decoration-break:clone;}
+.jx-msg .jx-bubble pre{max-width:100%; overflow-x:auto;}
 @container conversation-pane (max-width: 600px) {
-  .jx-panel { padding:16px 16px 12px; }
-  .jx-content { scrollbar-gutter:stable; }
-  .jx-chatTopbar { gap:6px; }
-  .jx-chatTopbarProject { max-width:32%; }
-  }
+  .jx-panel{padding:16px 16px 12px;}
+  .jx-content{scrollbar-gutter:stable;}
+  .jx-chatTopbar{gap:6px;}
+  .jx-chatTopbarProject{max-width:32%;}
+}

@@ -1,19 +1,23 @@
 """Desktop capability failures must not prevent an ordinary answer."""
-from features.desktop.capabilities import skill_account
-from features.desktop.capabilities import skill_candidates
-from features.desktop.capabilities import skill_publication
+
+from __future__ import annotations
+
+from dataclasses import replace
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
-from features.desktop.capabilities import runtime, skills
-from core.capabilities.manifest_protocol import skill_content_hash
+
+from core.harness.capability_errors import ViewUnavailable
+from core.llm.factory.tools.definitions import ToolAssembly
+from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from features.desktop.capabilities import mcp_json, registry, runtime
+from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
 
 
 def test_full_factory_can_reply_when_selected_plugin_has_no_tools(tmp_path):
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
     script = r"""
 import asyncio
 from agentscope.message import TextBlock, UserMsg
@@ -68,28 +72,17 @@ asyncio.run(main())
     }
     result = subprocess.run(
         [sys.executable, "-c", script],
-        env=env,
-        cwd=Path(__file__).resolve().parents[6],
-        capture_output=True,
-        text=True,
-        timeout=90,
+        env=env, cwd=Path(__file__).resolve().parents[6],
+        capture_output=True, text=True, timeout=90,
     )
     assert result.returncode == 0, result.stderr
 
 
 @pytest.fixture
-def local_skill(index_db, caps_root, monkeypatch):
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-
-    def publish(name):
-        md = f"---\nname: {name}\ndescription: Test skill\n---\nOriginal instructions"
-        return skill_publication.publish_local_skill(
-            name,
-            files={"SKILL.md": md},
-            content_hash=skill_content_hash(md, {}),
-            owner_user_id="owner",
-        )
+def local_skill(index_db, caps_root, isolated_local_skills):
+    def publish(name, body="Original instructions", extra_files=None):
+        md = body if body.startswith("---") else skill_md(name, body, description="Test skill")
+        return publish_local_skill(name, body=md, extra_files=extra_files)
 
     return publish
 
@@ -99,13 +92,7 @@ def test_source_edits_do_not_change_an_already_running_turn(local_skill):
     local_skill("news")
     run = runtime.prepare("first", "owner", skill_ids=["news"])
     assert "Original" in (run.view_dir / "news" / "SKILL.md").read_text()
-    updated = "---\nname: news\ndescription: Test skill\n---\nUpdated instructions"
-    skill_publication.publish_local_skill(
-        "news",
-        files={"SKILL.md": updated},
-        content_hash=skill_content_hash(updated, {}),
-        owner_user_id="owner",
-    )
+    local_skill("news", "Updated instructions")
     runtime.validate(run)
     assert "Original" in (run.view_dir / "news" / "SKILL.md").read_text()
     following = runtime.prepare("second", "owner", skill_ids=["news"])
@@ -123,27 +110,16 @@ def test_missing_skill_and_unselected_broken_skill_do_not_block(local_skill):
 
 
 def test_executable_scripts_stay_executable_in_the_view(local_skill):
-    import os
-
     if os.name == "nt":
         pytest.skip("POSIX executable bits")
     local_skill("placeholder")
-    md = "---\nname: executable\ndescription: Test skill\n---\nOriginal instructions"
-    extra = {"run.sh": "#!/bin/sh\necho ready\n"}
-    component = skill_publication.publish_local_skill(
-        "executable",
-        files={"SKILL.md": md, **extra},
-        content_hash=skill_content_hash(md, extra),
-        owner_user_id="owner",
-    )
+    component = local_skill("executable", extra_files={"run.sh": "#!/bin/sh\necho ready\n"})
     (component.path / "run.sh").chmod(0o755)
     run = runtime.prepare("executable", "owner", skill_ids=["executable"])
     assert os.access(run.view_dir / "executable" / "run.sh", os.X_OK)
 
 
 def test_disabled_skill_disappears_without_blocking_other_skills(local_skill):
-    from features.desktop.capabilities import registry
-
     local_skill("good")
     local_skill("disabled")
     run = runtime.prepare("disabled", "owner", skill_ids=["good", "disabled"])
@@ -154,21 +130,16 @@ def test_disabled_skill_disappears_without_blocking_other_skills(local_skill):
 
 
 def test_explicitly_selected_switched_off_skill_is_frozen_and_readable(local_skill):
-    from features.desktop.capabilities import registry
-
     local_skill("good")
     local_skill("off")
     registry.set_enabled("skill:local:off", False)
     default = runtime.prepare("default-off", "owner", skill_ids=["good", "off"])
     assert "off" not in default.bindings
 
-    run = runtime.prepare(
-        "explicit-off", "owner", skill_ids=["good", "off"], explicit_skill_ids=["off"]
-    )
+    run = runtime.prepare("explicit-off", "owner", skill_ids=["good", "off"], explicit_skill_ids=["off"])
     assert run.bindings["off"]["explicit_selection"] is True
     assert "explicit_selection" not in run.bindings["good"]
-    checked = runtime.preflight(run, available_models=set())
-    assert "off" not in checked.unavailable
+    assert "off" not in runtime.preflight(run, available_models=set()).unavailable
     runtime.view_for_execution(run.run_id, "owner")
     assert (run.view_dir / "off" / "SKILL.md").is_file()
 
@@ -179,13 +150,7 @@ def test_explicitly_selected_switched_off_skill_is_frozen_and_readable(local_ski
 
 
 def test_foreign_directory_is_preserved_and_the_run_stops(local_skill):
-    """视图里冒出一个真实目录：既不能删掉用户的东西，也不能把它交给沙箱。
-
-    所以这一轮明确失败，而不是另起一个影子视图继续跑——后者会留下一个永不刷新、
-    白占盘的半成品，正是不该有的兜底。
-    """
-    from core.harness.capability_errors import ViewUnavailable
-
+    """视图里冒出一个真实目录：既不能删掉用户的东西，也不能把它交给沙箱。"""
     local_skill("good")
     local_skill("disabled")
     run = runtime.prepare("foreign", "owner", skill_ids=["good", "disabled"])
@@ -205,19 +170,8 @@ def test_edited_required_dependency_is_included_and_usable(local_skill):
         "description: Test skill",
         "description: Test skill\ndependencies:\n  - kind: skill\n    id: child",
     )
-    skill_publication.publish_local_skill(
-        "parent",
-        files={"SKILL.md": parent_md},
-        content_hash=skill_content_hash(parent_md, {}),
-        owner_user_id="owner",
-    )
-    child_md = "---\nname: child\ndescription: Test skill\n---\nUpdated instructions"
-    skill_publication.publish_local_skill(
-        "child",
-        files={"SKILL.md": child_md},
-        content_hash=skill_content_hash(child_md, {}),
-        owner_user_id="owner",
-    )
+    local_skill("parent", parent_md)
+    local_skill("child", "Updated instructions")
     run = runtime.prepare("dependencies", "owner", skill_ids=["parent"])
     assert set(run.bindings) == {"parent", "child"}
     checked = runtime.preflight(run, available_models=set())
@@ -227,24 +181,17 @@ def test_edited_required_dependency_is_included_and_usable(local_skill):
 
 @pytest.mark.asyncio
 async def test_revoked_skill_returns_tool_error_and_other_skill_stays_readable(local_skill):
-    from features.desktop.capabilities import registry
-    from core.llm.factory.tools.definitions import ToolAssembly
-    from core.llm.tools.skill_tool import register_sandboxed_view_text_file
-
     local_skill("good")
     local_skill("disabled")
     run = runtime.prepare("reader", "owner", skill_ids=["good", "disabled"])
-    loader = runtime.frozen_loader(run)
     collector = ToolAssembly()
     register_sandboxed_view_text_file(
-        collector, [str(run.view_dir / n) for n in run.bindings], loader
+        collector, [str(run.view_dir / n) for n in run.bindings], runtime.frozen_loader(run)
     )
     tool = next(t for t in list(collector) if t.name == "view_text_file")
     registry.set_enabled("skill:local:disabled", False)
-    bad = await tool(file_path="/workspace/skills/disabled/SKILL.md")
-    assert "Original instructions" not in str(bad)
-    good = await tool(file_path="/workspace/skills/good/SKILL.md")
-    assert "Original instructions" in str(good)
+    assert "Original instructions" not in str(await tool(file_path="/workspace/skills/disabled/SKILL.md"))
+    assert "Original instructions" in str(await tool(file_path="/workspace/skills/good/SKILL.md"))
 
 
 def test_connector_update_excludes_only_changed_binding(local_skill):
@@ -273,15 +220,11 @@ def test_interrupted_run_drops_only_the_changed_skill(local_skill):
 
 @pytest.mark.asyncio
 async def test_connector_disabled_midrun_never_calls_underlying_tool(local_skill, monkeypatch):
-    from agentscope.tool import ToolBase, ToolChunk, Toolkit
+    from agentscope.message import TextBlock, ToolCallBlock
     from agentscope.permission import PermissionBehavior, PermissionDecision
-    from agentscope.message import TextBlock
-    from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
+    from agentscope.tool import ToolBase
     from core.llm.runtime.state import AgentRuntimeState
-    from agentscope.message import ToolCallBlock
-    from types import SimpleNamespace
-    from dataclasses import replace
-    from features.desktop.capabilities import mcp_json
+    from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
 
     calls = []
 
@@ -296,18 +239,17 @@ async def test_connector_disabled_midrun_never_calls_underlying_tool(local_skill
             calls.append("called")
             return ToolChunk(content=[TextBlock(text="result")])
 
-    async def list_tools():
-        return [Tool()]
+    from agentscope.tool import ToolChunk
 
     run = runtime.prepare("connector-disabled", "owner", skill_ids=[])
     run = replace(
-        run,
-        mcp_bindings={"one": {"install_id": "mcp:local-json:one", "authorization_checked": True}},
+        run, mcp_bindings={"one": {"install_id": "mcp:local-json:one", "authorization_checked": True}}
     )
     toolkit = OntologyFilteredToolkit(tools=[Tool()])
     toolkit.capability_guard = run.validate_tool_call
     assert (await toolkit.get_tool_schemas())[0]["function"]["name"] == "lookup"
     monkeypatch.setattr(mcp_json, "local_server_configs", lambda: {})
-    result = [chunk async for chunk in toolkit.call_tool(ToolCallBlock(id="call", name="lookup", input="{}"), AgentRuntimeState())]
-    assert not calls
-    assert "result" not in str(result)
+    result = [
+        chunk async for chunk in toolkit.call_tool(ToolCallBlock(id="call", name="lookup", input="{}"), AgentRuntimeState())
+    ]
+    assert not calls and "result" not in str(result)

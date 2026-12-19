@@ -6,11 +6,8 @@ from features.desktop.capabilities.paths import capabilities_enabled
 
 # ── 插件 ──────────────────────────────────────────────────────────────
 
-
 def _presentation(inst) -> Dict[str, Any]:
-    """名称、分类和图标：用户设置 → 安装记录 → 内置默认值。"""
     from core.capabilities.constants import BUILTIN_PLUGIN_MARKET_META
-
     custom = inst.payload.get("presentation") or {}
     default = BUILTIN_PLUGIN_MARKET_META.get(inst.key) or {}
     name = custom.get("display_name") or inst.display_name
@@ -23,7 +20,6 @@ def _presentation(inst) -> Dict[str, Any]:
         ),
         "icon": custom.get("icon") or default.get("icon"),
     }
-
 
 def plugin_entries(user_id=None) -> List[Dict[str, Any]]:
     """云端账号的插件投影成 ``/v1/plugins/installed`` 的条目结构。"""
@@ -59,19 +55,12 @@ def plugin_entries(user_id=None) -> List[Dict[str, Any]]:
         )
     return entries
 
-
 def plugin_ui_contributions(user_id=None) -> List[Dict[str, Any]]:
-    """云端投影插件的界面贡献（只给本机启用着的那些）。
-
-    界面贡献必须和启停同源：启停写在本机登记表，所以这份声明也从本机存的清单读。
-    回头去问云端的话，用户在本机关掉的插件、面板还会留在界面上。
-    """
+    """云端投影插件的界面贡献（只给本机启用着的那些）。"""
     if not capabilities_enabled():
         return []
     from core.harness.registry.package_views import public_package_view
-
     from features.desktop.capabilities import plugins as caps_plugins, store
-
     out: List[Dict[str, Any]] = []
     for inst in catalog.installations(KIND_PLUGIN, user_id=user_id):
         if not (enabled_for(inst, user_id) and inst.ready):
@@ -89,21 +78,16 @@ def plugin_ui_contributions(user_id=None) -> List[Dict[str, Any]]:
             out.append(public)
     return out
 
-
 def _projected_plugin(install_id_or_slug: str, user_id=None):
-    """按云端 install_id、slug 或本机 install_id 定位一条投影插件。"""
     for inst in catalog.installations(KIND_PLUGIN, user_id=user_id):
         cloud_id = str(inst.payload.get("cloud_install_id") or "")
         if install_id_or_slug in (inst.key, cloud_id, inst.install_id, *inst.payload.get("legacy_ids", [])):
             return inst
     return None
 
-
 def _component_skill(profile: str, skill_id: str) -> Optional[Dict[str, Any]]:
     from core.capabilities.catalog.details import skill_body_from_raw
-
     from features.desktop.capabilities import registry
-
     inst = registry.get(registry.install_id(KIND_SKILL, profile, skill_id))
     if inst is None or inst.state == "removed":
         return None
@@ -120,16 +104,12 @@ def _component_skill(profile: str, skill_id: str) -> Optional[Dict[str, Any]]:
         "has_secrets": False,
     }
 
-
 def _connector_switches(db, user_id) -> Dict[str, bool]:
-    """用户对连接器的个人开关，与运行时装配读同一份。"""
     if db is None or not user_id:
         return {}
     from core.capabilities.catalog.overrides import CatalogService
-
     overrides = CatalogService(db).get_user_overrides(user_id, "mcp")["mcps"]
     return {item["id"]: bool(item["enabled"]) for item in overrides}
-
 
 def _component_connector(server_id: str, known: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     entry = known.get(server_id, {})
@@ -146,7 +126,6 @@ def _component_connector(server_id: str, known: Dict[str, Dict[str, Any]]) -> Di
         "tools": list(entry.get("tools") or []),
     }
 
-
 def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Dict[str, Any]]:
     """云端投影插件的详情：它的技能与连接器都从登记表取，界面才不会是个空壳。"""
     if not capabilities_enabled():
@@ -156,7 +135,6 @@ def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Di
         return None
     from core.capabilities.plugins.connections import manifest_connection
     from features.desktop.capabilities import plugins, store
-
     # 包还没下载好（同步中、失败或已移除）时没有修订号，详情照样给登记表那份。
     comp = (
         store.get("plugin", inst.profile_id, inst.key, inst.resolved_revision)
@@ -195,7 +173,6 @@ def plugin_detail(install_id_or_slug: str, user_id=None, db=None) -> Optional[Di
         "connection": manifest_connection(manifest),
     }
 
-
 def resolve_resource_plugin(slug, user_id, *, install_id=None):
     """Resolve the exact device installation for a resource launch."""
     from core.capabilities.plugins.resources.installation import Installation
@@ -204,14 +181,11 @@ def resolve_resource_plugin(slug, user_id, *, install_id=None):
     from features.desktop.capabilities.device_plugin_catalog import _projected_plugin
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
     from features.desktop.capabilities.plugins import load_manifest
-
     candidate = _projected_plugin(install_id or slug, user_id=user_id)
     if candidate is not None:
         if candidate.key != slug or not candidate.ready or not enabled_for(candidate, user_id):
             raise HTTPException(403, "plugin_not_ready")
-        component = store.get(
-            "plugin", candidate.profile_id, candidate.key, candidate.resolved_revision
-        )
+        component = store.get("plugin", candidate.profile_id, candidate.key, candidate.resolved_revision)
         if component is None:
             raise HTTPException(409, "plugin_package_missing")
         manifest = load_manifest(component)
@@ -226,7 +200,6 @@ def resolve_resource_plugin(slug, user_id, *, install_id=None):
             package,
         )
     return None
-
 
 # device_catalog re-exports this module's functions at import time, so it is
 # bound last: by then those names exist whichever module was imported first.

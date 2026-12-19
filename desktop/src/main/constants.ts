@@ -24,13 +24,13 @@ export const WORKBENCH_KEY_HEADER = 'x-workbench-native';
 /** 部署方式的取值，存进 server.json，不能改。 消费方：config/brand、config/provision-mode。 */
 export const PROVISION_MODES: readonly ProvisionMode[] = ['local_only', 'cloud_only', 'dual'];
 
-/** 快速提问窗口的 label；窗口 label 受 desktop/test/parity/windows.baseline.json 约束。 消费方：windows/registry。 */
+/** 快速提问窗口的 label。 消费方：windows/registry。 */
 export const QUICKASK = 'quickask';
 
-/** 关闭确认窗口的 label；窗口 label 受 desktop/test/parity/windows.baseline.json 约束。 消费方：windows/close-confirm。 */
+/** 关闭确认窗口的 label。 消费方：windows/close-confirm。 */
 export const CLOSE_CONFIRM = 'close-confirm';
 
-/** 更新进度窗口的 label；windows/specs.ts 里 windowSpecs 的键与它相同，受 desktop/test/parity/windows.baseline.json 约束。 消费方：windows/update-progress。 */
+/** 更新进度窗口的 label；windows/specs.ts 里 windowSpecs 的键与它相同。 消费方：windows/update-progress。 */
 export const UPDATE_PROGRESS = 'hug_updater_progress';
 
 /** WebSocket 帧操作码：文本（RFC 6455）。 消费方：browser-host/server、proxy/events。 */

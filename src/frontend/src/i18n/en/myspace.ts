@@ -75,7 +75,6 @@ export const MYSPACE_DICT: Record<string, string> = {
   '文件夹不存在': 'Folder not found',
   '删除文件夹': 'Delete Folder',
   '已选 {n} 项': '{n} selected',
-  '移动到文件夹': 'Move to Folder',
   '复制失败': 'Copy failed',
 
   // ── Shared list labels ───────────────────────────────────────────────

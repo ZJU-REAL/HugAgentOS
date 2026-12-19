@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useAuthStore } from '../../stores/authStore';
 import { ApiResponseError } from '../../utils/apiError';
-import { getAudioStatus, transcribeAudio } from '../../api/audio';
+import { apiRequest } from '../../api';
 import { VoiceCapture } from './voiceCapture';
-import { voiceAnchor } from './voiceAnchor';
+import { richEditor } from '../chat/composerRichText';
 import { t } from '../../i18n';
 
 type VoicePhase = 'idle' | 'connecting' | 'recording' | 'processing' | 'error';
@@ -133,3 +133,31 @@ export function useVoiceInput(contextKey: string, input: RefObject<HTMLElement |
   return { allowed, phase, stream, error, result, seconds, busy: phase !== 'idle' && phase !== 'error', start, finish, cancel, retry, insertResult };
 }
 export type VoiceInputState = ReturnType<typeof useVoiceInput>;
+
+async function getAudioStatus(signal?: AbortSignal): Promise<{ allowed: boolean; configured: boolean }> {
+  const response = await apiRequest<{ data: { allowed: boolean; configured: boolean } }>('/v1/audio/status', { signal });
+  return response.data;
+}
+
+async function transcribeAudio(audio: Blob, signal: AbortSignal): Promise<string> {
+  const response = await apiRequest<{ data: { text: string } }>('/v1/audio/transcriptions', { method: 'POST', body: audio, headers: { 'Content-Type': 'audio/wav' }, signal });
+  return response.data.text;
+}
+
+function voiceAnchor(input: RefObject<HTMLElement | null>): (text: string) => boolean {
+  const element = input.current;
+  const editor = element && richEditor(element);
+  if (!editor) return () => false;
+  const document = editor.state.doc;
+  const { from, to } = editor.state.selection;
+  return text => {
+    if (editor.isDestroyed || input.current !== element || editor.state.doc !== document) return false;
+    // Match Claude's boundary spacing and leave the cursor before the suffix.
+    const prefix = document.textBetween(0, from, '\n');
+    const suffix = document.textBetween(to, document.content.size, '\n');
+    const leading = prefix.length > 0 && !/\s$/.test(prefix) && text.length > 0 ? ' ' : '';
+    const trailing = suffix.length > 0 && !/^\s/.test(suffix) && text.length > 0 ? ' ' : '';
+    return editor.chain().focus().insertContentAt({ from, to }, { type: 'text', text: leading + text + trailing })
+      .setTextSelection(from + leading.length + text.length).run();
+  };
+}

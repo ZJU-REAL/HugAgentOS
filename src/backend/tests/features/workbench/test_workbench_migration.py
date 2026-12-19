@@ -4,13 +4,16 @@ import json
 import stat
 
 import pytest
-from features.workbench.migration import apply, inventory, rollback
+
+from api.deps import require_config
+from api.routes.v1.content import router as content_router
+from core.auth.backend import get_current_user
+from core.auth.capabilities import resolve_user_capabilities
+from core.db.models import ContentBlock, InstalledPlugin, Role, RoleAssignment, Team, TeamMember, UserShadow
+from features.workbench.api.workbench import router as workbench_router
+from features.workbench.migration import apply, clone_origin, inventory, rollback
 from features.workbench.migration_snapshot import read_snapshot
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
-from core.db.models import ContentBlock, UserShadow
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from tests.http_support import make_api_client, make_user
 
 
 @pytest.fixture()
@@ -21,12 +24,7 @@ def seeded(db_session):
                 id="app_config",
                 payload={
                     "apps": [
-                        {
-                            "id": "case",
-                            "name": "Case",
-                            "url": "https://case.example/app",
-                            "enabled": True,
-                        },
+                        {"id": "case", "name": "Case", "url": "https://case.example/app", "enabled": True},
                         {"id": "duplicate", "name": "One", "url": "https://one.example"},
                         {"id": "duplicate", "name": "Two", "url": "https://two.example"},
                         {"id": "bad", "name": "Unsafe", "url": "javascript:alert(1)"},
@@ -49,8 +47,7 @@ def seeded(db_session):
                 },
             ),
             UserShadow(
-                user_id="alice",
-                username="Alice",
+                user_id="alice", username="Alice",
                 extra_data={
                     "allowed_apps": [],
                     "preferences": {"theme": "dark", "pinned_apps": [], "app_order": ["projects"]},
@@ -63,18 +60,22 @@ def seeded(db_session):
     return db_session
 
 
-def http(db):
-    from api.routes.v1.content import router as content_router
-    from features.workbench.api.workbench import router
-
-    app = FastAPI()
-    app.include_router(router)
-    app.include_router(content_router)
-    app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="bob", user_center_id="bob", username="Bob"
+def http(db, *, with_config: bool = False):
+    overrides = {require_config: lambda: None} if with_config else None
+    return make_api_client(
+        workbench_router, content_router, db_session=db, user=make_user("bob", "Bob"), overrides=overrides
     )
-    return TestClient(app)
+
+
+def _cutover(seeded, tmp_path, name: str = "before.json"):
+    snap = tmp_path / name
+    report = inventory(seeded, snap)
+    receipt = apply(seeded, snap, report["digest"], writes_frozen=True)
+    return snap, report, receipt
+
+
+def _restore(seeded, tmp_path, report, snap=None):
+    return rollback(seeded, snap or (tmp_path / "before.json"), report["digest"], tmp_path / "delta.json", writes_frozen=True)
 
 
 def test_readonly_inventory_protected_snapshot_and_idempotent_cutover(seeded, tmp_path):
@@ -97,12 +98,9 @@ def test_readonly_inventory_protected_snapshot_and_idempotent_cutover(seeded, tm
     assert seeded.get(UserShadow, "alice").extra_data["allowed_apps"] == []
     assert seeded.get(UserShadow, "bob").extra_data["allowed_apps"] is None
     client = http(seeded)
-    client.app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="alice", user_center_id="alice", username="Alice"
-    )
+    client.app.dependency_overrides[get_current_user] = lambda: make_user("alice", "Alice")
     pref = client.get("/v1/workbench/me/navigation-preferences").json()["data"]
-    assert pref["pinned"] == []
-    assert pref["order"] == ["builtin:projects"]
+    assert pref["pinned"] == [] and pref["order"] == ["builtin:projects"]
     assert not any(
         i["applicationKey"] == "legacy:case"
         for i in client.get("/v1/workbench/catalog").json()["data"]["items"]
@@ -121,38 +119,20 @@ def test_snapshot_change_or_live_writes_abort_before_cutover(seeded, tmp_path):
 
 
 def test_restore_retains_quarantined_raw_source_and_metadata(seeded, tmp_path):
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
-    restored = rollback(
-        seeded,
-        tmp_path / "before.json",
-        report["digest"],
-        tmp_path / "delta.json",
-        writes_frozen=True,
-    )
+    _, report, _ = _cutover(seeded, tmp_path)
+    restored = _restore(seeded, tmp_path, report)
     assert restored["status"] == "rolled_back"
     assert len(seeded.get(ContentBlock, "app_config").payload["apps"]) == 4
     assert seeded.get(UserShadow, "alice").extra_data["preferences"]["pinned_apps"] == []
-    assert (
-        seeded.get(ContentBlock, "page_config").payload["branding"]["product_name"] == "Preserved"
-    )
+    assert seeded.get(ContentBlock, "page_config").payload["branding"]["product_name"] == "Preserved"
 
 
 def test_new_state_write_is_exported_and_blocks_lossy_downgrade(seeded, tmp_path):
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
-    seeded.add(
-        ContentBlock(id="workbench_application_state:new", payload={"payload": {"draft": "New"}})
-    )
+    _, report, _ = _cutover(seeded, tmp_path)
+    seeded.add(ContentBlock(id="workbench_application_state:new", payload={"payload": {"draft": "New"}}))
     seeded.commit()
     with pytest.raises(ValueError, match="delta_not_representable"):
-        rollback(
-            seeded,
-            tmp_path / "before.json",
-            report["digest"],
-            tmp_path / "delta.json",
-            writes_frozen=True,
-        )
+        _restore(seeded, tmp_path, report)
     delta = read_snapshot(tmp_path / "delta.json")
     assert delta["delta"]["workbench_application_state:new"]["payload"] == {"draft": "New"}
     assert seeded.get(ContentBlock, "workbench_application_state:new") is not None
@@ -160,21 +140,12 @@ def test_new_state_write_is_exported_and_blocks_lossy_downgrade(seeded, tmp_path
 
 
 def test_content_v1_writes_canonical_rows_and_order_without_dual_source(seeded, tmp_path):
-    from api.deps import require_config
-
-    client = http(seeded)
-    client.app.dependency_overrides[require_config] = lambda: None
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
+    client = http(seeded, with_config=True)
+    _cutover(seeded, tmp_path)
     apps = {
         "apps": [
             {"id": "zeta", "name": "Z", "url": "https://z.example/app", "enabled": False},
-            {
-                "id": "case",
-                "name": "Case revised",
-                "url": "https://case.example/app",
-                "enabled": True,
-            },
+            {"id": "case", "name": "Case revised", "url": "https://case.example/app", "enabled": True},
         ]
     }
     response = client.put("/v1/content/app_config", json={"payload": apps})
@@ -203,46 +174,22 @@ def test_content_v1_writes_canonical_rows_and_order_without_dual_source(seeded, 
     )
     assert response.status_code == 200, response.text
     assert seeded.get(ContentBlock, "workbench_policy").payload["defaultPinned"] == [
-        "builtin:automation",
-        "builtin:projects",
+        "builtin:automation", "builtin:projects",
     ]
     assert "sidebar_items" not in seeded.get(ContentBlock, "page_config").payload["navigation"]
 
 
 def test_representable_external_update_replays_on_restore(seeded, tmp_path):
-    from api.deps import require_config
-
-    client = http(seeded)
-    client.app.dependency_overrides[require_config] = lambda: None
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
+    client = http(seeded, with_config=True)
+    _, report, _ = _cutover(seeded, tmp_path)
     response = client.put(
         "/v1/content/app_config",
-        json={
-            "payload": {
-                "apps": [
-                    {
-                        "id": "case",
-                        "name": "New name",
-                        "url": "https://case.example/new",
-                        "enabled": False,
-                    }
-                ]
-            }
-        },
+        json={"payload": {"apps": [{"id": "case", "name": "New name", "url": "https://case.example/new", "enabled": False}]}},
     )
     assert response.status_code == 200, response.text
-    rollback(
-        seeded,
-        tmp_path / "before.json",
-        report["digest"],
-        tmp_path / "delta.json",
-        writes_frozen=True,
-    )
+    _restore(seeded, tmp_path, report)
     restored = seeded.get(ContentBlock, "app_config").payload["apps"]
-    assert restored[0]["name"] == "New name"
-    assert restored[0]["url"] == "https://case.example/new"
-    assert restored[0]["enabled"] is False
+    assert (restored[0]["name"], restored[0]["url"], restored[0]["enabled"]) == ("New name", "https://case.example/new", False)
     assert len(restored) == 4  # original quarantined data is preserved, not overwritten
 
 
@@ -262,32 +209,19 @@ def test_failure_after_staging_restores_source_transaction(seeded, tmp_path):
 def test_auth_binding_and_same_service_origin_survive_restore(seeded, tmp_path):
     seeded.add(ContentBlock(id="workbench_origin_identity", payload={"id": "a" * 32}))
     seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload = {
-        "revision": 7,
-        "mode": "exchange",
-        "secretHash": "b" * 64,
-        "audience": "case",
+        "revision": 7, "mode": "exchange", "secretHash": "b" * 64, "audience": "case",
         "callback": "https://case.example/callback",
-        "initiationUrl": "https://case.example/login/workbench",
-        "ttlSeconds": 30,
+        "initiationUrl": "https://case.example/login/workbench", "ttlSeconds": 30,
     }
     seeded.commit()
-    report = inventory(seeded, tmp_path / "before.json")
+    _, report, _ = _cutover(seeded, tmp_path)
     assert report["authGaps"] == []
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
     assert seeded.get(ContentBlock, "workbench_external_auth:legacy:case").payload["revision"] == 7
-    rollback(
-        seeded,
-        tmp_path / "before.json",
-        report["digest"],
-        tmp_path / "delta.json",
-        writes_frozen=True,
-    )
+    _restore(seeded, tmp_path, report)
     assert seeded.get(ContentBlock, "workbench_origin_identity").payload["id"] == "a" * 32
 
 
 def test_clone_rotates_origin_without_remapping_plugin_permission(seeded, tmp_path):
-    from features.workbench.migration import clone_origin
-
     seeded.add(ContentBlock(id="workbench_origin_identity", payload={"id": "a" * 32}))
     seeded.get(UserShadow, "bob").extra_data = {"allowed_apps": ["plugin:old:exact:key"]}
     seeded.commit()
@@ -298,74 +232,43 @@ def test_clone_rotates_origin_without_remapping_plugin_permission(seeded, tmp_pa
 
 
 def test_personal_null_empty_force_all_and_role_team_inheritance_do_not_expand(seeded, tmp_path):
-    from core.auth.capabilities import resolve_user_capabilities
-    from core.db.models import Role, RoleAssignment, Team, TeamMember
-
     seeded.add_all(
         [
             Role(role_id="case-role", name="Case role", permissions={"allowed_apps": ["case"]}),
-            Team(
-                team_id="case-team",
-                name="Case team",
-                default_permissions={"allowed_apps": ["automation"]},
-            ),
+            Team(team_id="case-team", name="Case team", default_permissions={"allowed_apps": ["automation"]}),
             TeamMember(team_id="case-team", user_id="bob", role="member"),
             RoleAssignment(role_id="case-role", principal_type="team", principal_id="case-team"),
             UserShadow(user_id="all", username="All", extra_data={"allowed_apps": "*"}),
         ]
     )
     seeded.commit()
-    before = {
-        uid: resolve_user_capabilities(seeded, uid)["allowed_apps"]
-        for uid in ["alice", "bob", "all"]
-    }
+    before = {uid: resolve_user_capabilities(seeded, uid)["allowed_apps"] for uid in ["alice", "bob", "all"]}
     assert before == {"alice": [], "bob": ["case"], "all": None}
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
-    after = {
-        uid: resolve_user_capabilities(seeded, uid)["allowed_apps"]
-        for uid in ["alice", "bob", "all"]
-    }
+    _cutover(seeded, tmp_path)
+    after = {uid: resolve_user_capabilities(seeded, uid)["allowed_apps"] for uid in ["alice", "bob", "all"]}
     assert after == before
 
 
 def test_reapply_after_restore_requires_fresh_inventory(seeded, tmp_path):
-    report = inventory(seeded, tmp_path / "before.json")
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
-    rollback(
-        seeded,
-        tmp_path / "before.json",
-        report["digest"],
-        tmp_path / "delta.json",
-        writes_frozen=True,
-    )
+    _, report, _ = _cutover(seeded, tmp_path)
+    _restore(seeded, tmp_path, report)
     with pytest.raises(ValueError, match="migration_new_inventory_required"):
         apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
-    next_report = inventory(seeded, tmp_path / "next.json")
-    next_receipt = apply(seeded, tmp_path / "next.json", next_report["digest"], writes_frozen=True)
-    assert next_receipt["status"] == "applied"
-    assert next_receipt["revision"] == 3
+    _, _, next_receipt = _cutover(seeded, tmp_path, name="next.json")
+    assert next_receipt["status"] == "applied" and next_receipt["revision"] == 3
 
 
 def test_unknown_fields_and_plugin_contracts_never_create_grants(seeded, tmp_path):
-    from core.db.models import InstalledPlugin
-
     seeded.add(
         InstalledPlugin(
-            install_id="old@bob",
-            slug="old",
-            name="Old",
-            owner_user_id="bob",
+            install_id="old@bob", slug="old", name="Old", owner_user_id="bob",
             ui_contributions={"version": 2, "contributes": {"modules": []}},
-            component_ids={},
-            import_report={},
+            component_ids={}, import_report={},
         )
     )
     seeded.get(UserShadow, "bob").extra_data = {"allowed_apps": ["case", "future", "future"]}
     seeded.commit()
-    report = inventory(seeded, tmp_path / "before.json")
-    assert report["pluginVersions"] == {"2": 1}
-    assert len(report["permissionReferences"]) == 2
-    apply(seeded, tmp_path / "before.json", report["digest"], writes_frozen=True)
+    _, report, _ = _cutover(seeded, tmp_path)
+    assert report["pluginVersions"] == {"2": 1} and len(report["permissionReferences"]) == 2
     assert seeded.get(InstalledPlugin, "old@bob").ui_contributions["version"] == 2
     assert seeded.get(UserShadow, "bob").extra_data["allowed_apps"] == ["case", "future", "future"]

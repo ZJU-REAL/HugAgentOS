@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { DUR } from '../../utils/motionTokens';
 import { ShimmerText } from './ShimmerText';
 /** The outgoing label is dropped once its exit (--motion-duration-fast) has played. */

@@ -1,47 +1,38 @@
 ---
 name: hugagent-frontend-dev
 description:
-  HugAgentOS 前端开发规范。当需要新增或修改前端代码（组件、Store、Hook、API调用、样式等）时使用此 skill，
-  确保组件结构、状态管理、样式命名、类型安全等与项目现有规范保持一致。
+  HugAgentOS 前端开发规范。当需要新增或修改前端代码（组件、样式、Store、Hook、API 调用、路由、
+  工作台应用、动效等）时使用此 skill，确保视觉与交互符合现行设计规范，组件结构、状态管理、i18n、深色模式、
+  减弱动效和构建门禁与项目现有规范保持一致。
 ---
 
 # HugAgentOS 前端开发规范
 
-本 skill 定义了 HugAgentOS 项目前端（React + TypeScript + Ant Design + Zustand）的开发规范与流程。
-所有前端代码变更必须遵守以下规范。
+前端：React 19 + TypeScript + Ant Design 6 + Zustand 5 + react-router 7 + motion 12（Vite 构建），源码 `src/frontend/src/`。
+视觉与交互遵循 `references/ui-design-spec.md`（2026.12）。所有前端变更必须遵守本规范。
 
 ## 文件索引
 
-### 模板 (`templates/`)
-| 文件 | 用途 |
-|------|------|
-| `component.tsx` | React 组件模板（Props + Hooks + 错误处理） |
-| `store.ts` | Zustand Store 模板（CRUD + localStorage 持久化） |
-| `hook.ts` | 自定义 Hook 模板（初始化 + 清理 + abort） |
-| `css-module.css` | CSS 样式模板（.jx- 前缀 + 响应式） |
-
-### 参考文档 (`references/`)
 | 文件 | 内容 |
-|------|------|
-| `ui-design-spec.md` | **界面设计规范**：颜色、结构、智能体交互、控件、文案 |
-| `icon-assets.md` | 图标与标志的用法 |
-| `component-tree.md` | 完整组件树 |
-| `css-variables.md` | 样式命名与布局 |
-| `api-patterns.md` | API 调用模式（authFetch、SSE） |
-| `sse-events.md` | SSE 事件类型详解（run_started/content/thinking/tool_call/tool_result/tool_pending/batch_confirm/file_confirm/meta/error + [DONE]） |
+|---|---|
+| `references/ui-design-spec.md` | **界面设计规范（2026-12）**：颜色、结构、智能体交互、控件、文案 |
+| `references/css-variables.md` | 命名规则、模块页面与容器响应式布局 |
+| `references/component-tree.md` | 应用入口、路由、模块导航边界、主工作区结构 |
+| `references/api-patterns.md` | `apiRequest` / `authFetch` / 混合路由 / 聊天流相关函数 / 常用端点 |
+| `references/sse-events.md` | SSE 事件全集（解析真源 `hooks/chatStream/`）、续播订阅、已退役事件 |
+| `references/icon-assets.md` | 标志资产；界面图标用 lucide-react |
+| `assets/icons/`、`assets/mcp-icons/` | v1 设计稿图标（存量） |
+| `templates/` | `component.tsx` · `css-module.css` · `store.ts` · `hook.ts`（均按 v2 + i18n 写好） |
+| `scripts/scaffold_component.sh` | 一键生成组件 `.tsx` + `.css` + `index.ts` 导出 |
 
-### 图标资产 (`assets/`)
-| 目录 | 内容 |
-|------|------|
-| `assets/icons/` | 通用 UI 图标（30 个 SVG：logo、导航、操作按钮、场景图标等） |
-| `assets/mcp-icons/` | MCP 工具库图标（12 个 SVG：互联网、数据、报告、知识等） |
+> 模板占位符：`${ComponentName}` / `${componentName}` / `${group}` / `${Feature}` / `${feature}`。
 
-### 脚本 (`scripts/`)
-| 文件 | 用途 |
-|------|------|
-| `scaffold_component.sh` | 一键生成新组件（.tsx + .css + index.ts） |
+---
 
-> 模板中 `${ComponentName}` / `${componentName}` / `${group}` 为占位符，使用时替换。
+## 0. 开工前必读
+
+视觉与交互以 `references/ui-design-spec.md`（2026-12 版）为准，代码是唯一事实来源。令牌改动同步 `styles/variables.css`、`appTheme.ts`、`utils/motionTokens.ts`。
+`components/ui` 是公共组件。不要在模块里另写按钮、菜单、弹窗、列表的外观。
 
 ---
 
@@ -49,536 +40,335 @@ description:
 
 ```
 src/frontend/src/
-├── main.tsx                   # 入口：按路径分发应用壳
-├── App.tsx                    # 主聊天应用（用户端）
-├── ApiDocApp.tsx              # /api-docs 开放 API 文档
-├── SharePreviewApp.tsx        # ?share= 分享预览页
-├── types.ts                   # 共享 TypeScript 类型
-├── api.ts                     # API 客户端（信封解包）
-├── storage.ts                 # localStorage 工具 + defaultCatalog
-│
-├── components/                # 组件组（每组 index.ts barrel export）
-│   ├── chat/                  # ChatArea, InputArea, MessageBubble, PromptHubPanel
-│   ├── agent/                 # 子智能体
-│   ├── apidoc/                # 开放 API 文档
-│   ├── automation/            # 定时任务/自动化
-│   ├── batch/                 # 批量执行
-│   ├── canvas/                # 画布产物
-│   ├── catalog/               # CatalogPanel（能力中心）
-│   ├── citation/              # CitationBadge, CitationHtmlBlock, CitationMarkdownBlock
-│   ├── common/                # AuthExpiredModal, ImagePreview 等
-│   ├── docs/                  # DocsPanel（版本说明/能力介绍）
-│   ├── file/                  # FileAttachmentCard
-│   ├── kb/                    # 知识库（CreateKBModal, ReindexModal 等）
-│   ├── lab/                   # 实验室（技能蒸馏等）
-│   ├── memory/                # 记忆中心
-│   ├── myspace/               # 我的空间
-│   ├── projects/              # 项目空间
-│   ├── settings/              # SettingsModal（含记忆 L1/L2/L3 Tab）
-│   ├── share/                 # 分享
-│   ├── sidebar/               # Sidebar
-│   └── tool/                  # ToolOutputRenderer, ToolResultPanel
-│
-├── hooks/                     # 7 个自定义 Hook
-│   ├── useChatInit.ts         # 认证、Catalog、会话、消息初始化
-│   ├── useChatActions.ts      # 聊天 CRUD、重命名、导出
-│   ├── useStreaming.ts        # SSE 流式处理、文件上传、发送逻辑、断线续播
-│   ├── usePlanMode.ts         # Plan 模式
-│   ├── usePageConfig.ts       # 页面配置
-│   └── useDelayedFlag.ts      # 延迟标志位
-│
-├── stores/                    # 18 个 Zustand Store
-│   ├── authStore.ts           # 认证状态
-│   ├── chatStore.ts           # 聊天会话、消息、activeRun
-│   ├── catalogStore.ts        # Catalog（技能、智能体、MCP、知识库）
-│   ├── uiStore.ts             # UI 面板、搜索、筛选、pending confirm 队列
-│   ├── settingsStore.ts       # 记忆、排序、偏好
-│   ├── fileStore.ts           # 文件上传
-│   ├── kbStore.ts             # 知识库管理
-│   ├── agentStore.ts          # 子智能体
-│   ├── automationStore.ts / automationChatStore.ts  # 自动化
-│   ├── batchStore.ts          # 批量执行（pendingConfirm）
-│   ├── canvasStore.ts         # 画布
-│   ├── editionStore.ts        # CE/EE 门控（消费 /v1/meta/edition）
-│   ├── modelCapabilitiesStore.ts  # 模型能力探测
-│   ├── mySpaceStore.ts        # 我的空间
-│   ├── pageConfigStore.ts     # 页面配置
-│   ├── projectStore.ts        # 项目空间
-│   └── skillDistillStore.ts   # 技能蒸馏
-│
-├── utils/                     # 20+ 工具模块
-│   ├── citations.ts           # 引用解析与去重
-│   ├── constants.ts           # 工具名称、快捷场景、能力卡片
-│   ├── export.ts              # PDF 导出
-│   ├── fileParser.ts          # 文件解析、OSS 上传
-│   ├── history.ts             # 话题推断、日期分组
-│   ├── highlight.ts           # 代码高亮
-│   ├── markdown.ts            # Markdown 渲染
-│   ├── segments.ts            # 消息分段（thinking/tool/text）
-│   ├── apiError.ts / avatar.ts / confirmDelete.ts / date.ts / fileIcon.ts /
-│   │   folderTree.ts / iconLibrary.ts / pageConfigDefaults.ts / roles.ts /
-│   │   scroll.ts / xlsxRange.ts / codeExecParser.ts / codeExecUtils.ts
-│   └── index.ts               # Barrel export
-│
-├── styles/                    # 18 个 CSS 模块
-│   ├── variables.css          # CSS 自定义属性（颜色、阴影）
-│   ├── common.css             # 全局工具类
-│   ├── chat.css / sidebar.css / catalog.css / tool.css
-│   ├── automation.css / batch（并入相关文件）
-│   ├── canvas.css / config.css / mcp.css / myspace.css / plan.css
-│   └── projects.css / search-modal.css / settings.css / skill-distill.css / team-folder.css
+├── main.tsx                 # 入口：按路径动态 import（/chat/<token> 公开对话、?share=、/api-docs、主 App）
+├── App.tsx                  # 主应用壳（挂 RouterProvider）
+├── ApiDocApp.tsx / SharePreviewApp.tsx
+├── AppThemeProvider.tsx     # antd ConfigProvider + 深浅主题 + 减弱动效 motion:false
+├── appTheme.ts / theme.ts   # antd token（与 variables.css 一一对应）/ 主题模式 system|light|dark 真源
+├── platformTypography.ts    # 挂载前给 <html> 打 data-font-platform（apple / windows / other）
+├── api.ts                   # apiRequest / authFetch / unwrapData / 混合路由头 / 大部分领域 API 函数
+├── api/                     # 体量大的领域 API（agentApi / audio / chatForks / chatReruns / projectApi / projectEnvironment）
+├── types.ts + types/        # 共享类型（types/ 按领域拆分：messages / workspace / capabilities / models …；types.ts 统一 re-export）
+├── storage.ts               # localStorage：userScopedKey 按账号隔离、loadJsonPref/saveJsonPref、聊天数据 debounce 合并写盘
+├── routing/                 # routes.tsx（路由表）、navigation.ts（面板 ↔ 地址）、usePanel、RouteSync
+├── workbench/               # 可扩展工作台：应用目录、插件模块 iframe、外部应用嵌入/打开、活动面板、策略编辑器
+├── customization/           # 对话定制 SDK 宿主（ChatHost / ChatCustomization）
+├── plugin-ui/               # 插件界面贡献点渲染（L0 声明式视图 / L1 数据代理 / L2 插件模块）
+├── public-chat/             # 公开对话页
+├── desktop/                 # 桌面客户端桥接（更新、能力同步、菜单、登出）
+├── i18n/                    # 自研 t()/tCtx()，中文原文即 key；en/ 英文字典分片
+├── components/              # 功能组件组（每组 index.ts barrel export）：chat / sidebar / catalog / projects / myspace /
+│                            #   automation / canvas / tool / citation / kb / memory / settings / sites / personal-agent /
+│                            #   agent / lab / loop / prompts / share / voice / desktop / docs / file / common /
+│                            #   onboarding / apidoc；顶层 AppWorkspace / AppAuthGate / SidebarLayoutGate
+├── hooks/                   # chatStream/（SSE 解析真源）+ stream*.ts（发送/跟随/续播/排队）+ use*.ts
+├── stores/                  # Zustand（chatStore 由 chat*Actions.ts 拆分组合；uiStore / catalogStore / editionStore …）
+├── utils/                   # 纯函数工具（citations / contextUsage / motionTokens / date / export / adminApi …）
+└── styles/                  # variables.css（令牌真源）、motion.css（动效原语）、workspace-layout.css（模块页面几何）、
+                             #   按领域的 CSS 与子目录 chat/ catalog/ myspace/ automation/ mobile/；styles/index.ts 统一 import
 ```
 
-**核心原则：** 按功能分组，每组有 `index.ts` barrel export。
+独立包（仓库根 `packages/`）：`workbench-protocol`、`workbench-sdk`、`chat-sdk`——`npm run build` 的 prebuild 会先构建它们。
 
 ---
 
 ## 2. 组件规范
 
-### 2.1 组件文件结构
+```tsx
+import { useCallback, useMemo, useState } from 'react';
+import { Button, message } from 'antd';
+import { t } from '../../i18n';
 
-```typescript
-import React, { useState, useMemo, useCallback, useRef } from 'react';
-import { Button, Input, message } from 'antd';
-import { useChatStore } from '../../stores';
-import type { ChatMessage } from '../../types';
-import './styles.css';  // 如有独立样式
-
-// 1. Props 接口（以 Props 结尾）
-interface MyComponentProps {
-  chatId: string;
-  onClose: () => void;
-  items?: SomeItem[];
+interface TaskListProps {          // Props 接口以 Props 结尾
+  projectId: string;
+  onOpen: (id: string) => void;
 }
 
-// 2. 函数式组件（named export）
-export function MyComponent({ chatId, onClose, items = [] }: MyComponentProps) {
-  // 3. Hooks 在顶层调用
-  const { store, currentChatId } = useChatStore();
-  const [loading, setLoading] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  // 4. useMemo 用于派生状态
-  const filteredItems = useMemo(() => {
-    return items.filter(item => item.active);
-  }, [items]);
-
-  // 5. useCallback 用于稳定引用
-  const handleSubmit = useCallback(async () => {
-    setLoading(true);
-    try {
-      await someApiCall();
-      message.success('操作成功');
-    } catch (e) {
-      message.error(`操作失败：${(e as Error).message}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [chatId]);
-
-  // 6. Early return 处理空状态
-  if (!items.length) {
-    return <div className="jx-empty">暂无数据</div>;
-  }
-
-  // 7. JSX 渲染
-  return (
-    <div className="jx-myComponent">
-      {filteredItems.map(item => (
-        <div key={item.id} className="jx-myComponent-item">
-          {item.name}
-        </div>
-      ))}
-      <Button onClick={handleSubmit} loading={loading}>提交</Button>
-    </div>
-  );
+export function TaskList({ projectId, onOpen }: TaskListProps) {   // named export
+  const [saving, setSaving] = useState(false);
+  // hooks 顶层调用；派生用 useMemo；回调用 useCallback
+  ...
+  return <section className="jx-taskList">…</section>;
 }
 ```
 
-### 2.2 组件规则
+- PascalCase，一文件一组件，**named export**，在所属组 `index.ts` 导出
+- 全局状态用 Zustand，局部状态用 useState；不要复制 store 数据到本地 state
+- 错误处理：try/catch + `message.error(t('…失败：{reason}', { reason }))`——**写原因和办法**
+- 样式写在 CSS 类里；inline `style` 不写颜色（深色门禁会拦 `js-inline-color`）
+- 可访问性：图标按钮带 `aria-label`；键盘可达（Tab / 方向键 / Enter / Escape）；焦点关闭后回到触发点
+### 2.1 国际化（i18n）
 
-- **命名**: PascalCase，一个文件一个组件
-- **导出**: 使用 named export（`export function`），非 default export
-- **Props**: 必须定义 TypeScript 接口，以 `Props` 结尾
-- **Hooks**: 必须在组件顶层调用，不能在条件/循环中
-- **状态**: 全局状态用 Zustand Store，局部状态用 useState
-- **性能**: 用 `useMemo` 缓存计算，`useCallback` 稳定函数引用
-- **错误处理**: try-catch + `message.error()` 提示用户
-- **注册**: 新组件必须在对应目录的 `index.ts` 中 export
+自研轻量 i18n（`src/i18n/`），**不是** i18next：
+
+```ts
+import { t, tCtx } from '../../i18n';
+t('智能体');                          // 中文原文即 key，英文缺失回退中文
+t('已选 {n} 项', { n: 3 });           // 插值
+tCtx('catalog', '连接器');            // 同一中文按语境取不同英文（字典键 `中文#ctx`）
+```
+
+- **所有用户可见中文必须包 `t()`**——`npm run build` 前置 `scripts/check-i18n.mjs`，漏包挂构建（单跑 `npm run check:i18n`）
+- 英文翻译加进 `i18n/en/` 对应分片
+- 语言：localStorage `jx_lang` → CE 构建或 `VITE_DEFAULT_LANGUAGE=en` → 默认 `zh-CN`；`setLang()` 整页 reload
+- **文案语气**：按钮写动作（"生成报告"）、进行中写在做什么（"正在检索 3 个知识库"）、出错写原因和办法、
+  完成写结果在哪（"报告已保存到我的空间"）。不写"操作成功""哎呀，出错了！""AI 正在努力思考中…"
+
+### 2.1 回车与输入法（`check:ime`）
+
+拼音等输入法里按回车是确认候选词。`utils/ime.ts` 的 `installImeEnterGuard()`（`main.tsx` 启动时安装）在 window 捕获阶段
+拦掉属于输入法的回车——包括 WebKit（Safari）先结束组合、再派发 `isComposing=false` / keyCode 229 的那一下。
+所以组件**只写普通回车**（`e.key === 'Enter' && !e.shiftKey`、antd `onPressEnter`），**不要自己判断 `isComposing` / 229**：
+那样在 Chrome 里看着没事，Safari 里照样把消息发出去。编辑器要把 Tab、方向键也留给输入法时用 `isImeKey`。
+`scripts/check-ime-enter.mjs` 在构建前拦截零散判断；确属非按键场景（如 InputEvent）在同一行注释 `ime-ok: 原因`。
 
 ---
 
-## 3. Zustand Store 规范
+## 3. Zustand Store
 
-### 3.1 Store 定义模板
-
-```typescript
-import { create } from 'zustand';
-
-// 1. 定义 State 接口（状态 + Actions）
-interface MyState {
-  // 状态字段
-  items: Item[];
-  loading: boolean;
-  selectedId: string | null;
-
-  // Actions
-  setItems: (items: Item[]) => void;
-  setLoading: (loading: boolean) => void;
-  selectItem: (id: string | null) => void;
-  fetchItems: () => Promise<void>;
-}
-
-// 2. 创建 Store
-export const useMyStore = create<MyState>((set, get) => ({
-  // 初始状态
-  items: [],
-  loading: false,
-  selectedId: null,
-
-  // 简单 setter
-  setItems: (items) => set({ items }),
-  setLoading: (loading) => set({ loading }),
-  selectItem: (id) => set({ selectedId: id }),
-
-  // 异步操作
-  fetchItems: async () => {
-    set({ loading: true });
-    try {
-      const data = await getItemsApi();
-      set({ items: data });
-    } catch (e) {
-      console.error('Failed to fetch items:', e);
-    } finally {
-      set({ loading: false });
-    }
-  },
+```ts
+export const useTaskStore = create<TaskState>((set, get) => ({
+  items: [], loading: false,
+  fetchItems: async (signal) => { … set({ items }); },
 }));
 ```
 
-### 3.2 Store 使用方式
+- 接口驱动：状态与 actions 同一 interface；在 `stores/index.ts` re-export
+- 组件里用 selector 订阅（`useTaskStore((s) => s.items)`），回调里读最新值用 `useTaskStore.getState()`
+- 大 store 按职责拆 action 文件再组合（参考 `chatStore.ts` + `chat*Actions.ts`）
+- 业务数据缓存进 localStorage **必须** `userScopedKey(base, userId)` 按账号隔离；切账号 / 登出时 reset
+- 乐观更新要能回滚（失败时恢复旧值），不要"最大努力同步"后让界面说谎
+- 模板：`templates/store.ts`
 
-```typescript
-// 在组件中（自动订阅 re-render）
-const { items, loading, fetchItems } = useMyStore();
+## 4. 自定义 Hook
 
-// 在回调/事件中（不触发 re-render，用于读取最新值）
-const currentItems = useMyStore.getState().items;
-
-// 复杂更新（使用 updater 函数）
-useChatStore.getState().updateStore((prev) => ({
-  chats: { ...prev.chats, [id]: updatedChat },
-  order: [id, ...prev.order.filter(x => x !== id)],
-}));
-```
-
-### 3.3 Store 规则
-
-- 接口驱动：先定义 interface，再实现
-- 状态与 Actions 在同一接口中
-- 简单更新用 `set()`，复杂逻辑用 `get()` 读取当前值
-- 需要持久化的状态在 setter 中调用 `localStorage` 保存
-- Set/Map 类型用于内部状态（如 `expandedToolCalls: Set<string>`）
+- `hooks/useXxx.ts`；复杂初始化放 Hook，组件保持简洁；effect 按关注点拆分
+- 发起的请求在卸载或被新请求取代时 abort
+- `hooks/index.ts` 只导出最常用的几个，其余深路径 import
+- 聊天流相关：发送 / 跟随 / 续播 / 排队在 `useStreaming` + `stream*.ts`，**事件解析只在 `hooks/chatStream/`**
+- 模板：`templates/hook.ts`
 
 ---
 
-## 4. 自定义 Hook 规范
+## 5. API 调用
 
-```typescript
-// Hook 命名以 use 开头
-export function useMyFeature(apiUrl: string) {
-  const { someState } = useSomeStore();
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // useEffect 按关注点分离
-  useEffect(() => {
-    // 初始化逻辑
-    return () => {
-      // 清理
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    // 响应依赖变化
-  }, [someState, apiUrl]);
-
-  // 返回对象（函数 + refs）
-  return {
-    doSomething,
-    timerRef,
-  };
-}
-```
-
-**规则：**
-- Hook 文件放在 `hooks/` 目录
-- 复杂初始化逻辑提取到 Hook 中，保持组件简洁
-- 在 `hooks/index.ts` 中 barrel export
+- 首选 `apiRequest<T>(path, options?, target?)` + `unwrapData<T>()`；需要原始 Response（流、下载、FormData）用 `authFetch`
+- API 函数按领域放 `api.ts` 或 `src/api/<domain>.ts`，组件不拼 URL；请求接收 `signal?: AbortSignal`
+- 桌面混合模式由 `api.ts` 自动加 `x-hugagent-target`；会话 / 项目作用域请求要能推断出目标（见 `api-patterns.md` §3）
+- 详见 `references/api-patterns.md`
 
 ---
 
-## 5. API 调用规范
+## 6. TypeScript
 
-### 5.1 API 客户端（api.ts）
+- 共享类型放 `types/<domain>.ts`，经 `types.ts` re-export；Props 接口放组件文件
+- 优先 `interface`；联合字面量用 `type`
+- **禁止 `any`**，必要时 `unknown` + 类型守卫；后端载荷在边界解析成类型（参考 `toUserQuestionRequest`、`parseContextUsageSnapshot`）
+- `PanelKey`（`types/workspace.ts`）是有限集合，**新增应用不新增 PanelKey**，走工作台 `/apps/:key`
 
-```typescript
-// 信封类型
-interface ApiEnvelope<T> {
-  code: number;
-  message: string;
-  data: T;
-  trace_id?: string;
-  timestamp?: number;
-}
+### 6.1 常量放哪里（`scripts/check_constants.py` 强制）
 
-// 带认证的 fetch
-export async function authFetch(url: string, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers || {});
-  const token = getAuthToken();
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(url, { ...init, headers });
-  if (response.status === 401) onUnauthorized?.(loginUrl);
-  return response;
-}
+- **R1 只在本文件用的常量不加 `export`**，统一放在文件顶部。它是实现细节，不进归属模块。
+- **R2 被其他文件用的常量只能定义在归属模块**：
+  - 前端：`src/frontend/src/constants/<领域>.ts`（`storage`、`events`、`units`、`limits`、`routes`、`chat`、`models`、`workbench` …）；
+  - 桌面端：`desktop/src/main/constants.ts`，现有的 `contracts/` 保留；
+  - `packages/*`：每个包整体是一个归属，包内文件互相引用不算违规。
+  - 其他文件直接从归属模块 import；不经 barrel 转导出，也不改名再导出（`export const X = Y`）。
+  - 归属模块只放值，不 import 组件、store 或业务代码。
+- **R3 归属模块按固定顺序分节**，每节一个注释标题：取值词表（状态、种类、事件名）→ 限制与超时 → 路径与文件名 → 正则。
+  每个常量写一行注释，说明用途和消费方。取值集合用 `as const` 数组；限制与超时带单位后缀（`_MS`、`_BYTES`、`_CHARS`）。
 
-// 使用示例
-const r = await authFetch(`${apiUrl}/v1/catalog`);
-const { code, data } = await r.json();
-```
+  ```ts
+  // ── 取值词表 ──
+  export const RUN_STATUSES = ['queued', 'running', 'done'] as const; // run 状态；chat/RunBadge、hooks/chatStream
 
-### 5.2 规则
+  // ── 限制与超时 ──
+  export const STREAM_RECONNECT_MS = 1500; // 断流重连间隔；hooks/chatStream
+  ```
+- **R5 同一个值、同一个含义只定义一次。** 前后端共享的字符串（事件名、状态值、存储键）、桌面桥接头这类跨进程契约值两端各定义一份，
+  注释里写明对方位置，并加一致性测试。
+- **R6 不新建 `utils/constants.ts`、`xxxConstants.ts` 这种散装常量文件**：放进 `constants/<领域>.ts`，或下放到唯一的使用方。
+- 搬常量只搬位置，不改值、不改类型；持久化值（localStorage 键等）和契约值一个字都不动。
+- 只被测试 import 的 export 检查不会报；但优先测外部行为，不要为测试专门导出常量。
 
-- 所有 API 调用通过 `authFetch()`
-- 请求路径使用 `/v1/` 前缀
-- 响应解包：检查 `code` 字段，取 `data`
-- 401 响应自动触发登录弹窗
+**豁免**：i18n 语言包（`src/i18n/**`）；测试；
+有意冻结的副本（定义行或上一行写 `// constants: frozen`）。
 
----
-
-## 6. TypeScript 类型规范
-
-### 6.1 核心类型（types.ts）
-
-```typescript
-// 面板导航
-export type PanelKey =
-  | 'chat' | 'skills' | 'agents' | 'mcp' | 'kb' | 'docs'
-  | 'app_center' | 'settings' | 'share_records' | 'my_space'
-  | 'ability_center' | 'lab' | 'projects' | 'project_detail';
-
-// 聊天消息
-export interface ChatMessage {
-  role: ChatRole;
-  content: string;
-  isMarkdown?: boolean;
-  ts: number;
-  messageId?: string;
-  toolCalls?: ToolCall[];
-  thinking?: ThinkingBlock[];
-  segments?: MessageSegment[];
-  citations?: CitationItem[];
-  followUpQuestions?: string[];
-  attachments?: Array<{ name: string; mime_type?: string; file_id?: string; download_url?: string }>;
-}
-
-// Catalog 项
-export interface CatalogItemBase {
-  id: string;
-  name: string;
-  desc: string;
-  enabled: boolean;
-  tags?: string[];
-  detail?: string;
-}
-```
-
-### 6.2 类型规则
-
-- 所有共享类型定义在 `types.ts`
-- 组件 Props 接口定义在组件文件中
-- 使用 `interface` 而非 `type`（除非需要联合类型）
-- 避免 `any`，必要时用 `unknown` + 类型守卫
-- 枚举类型用 `type = 'a' | 'b' | 'c'` 字面量联合
-
----
-
-## 7. CSS 样式规范
-
-视觉与交互以 `references/ui-design-spec.md` 为准：黑白灰加一个蓝，先用 `components/ui` 的公共组件，图标用 `lucide-react`。命名与布局见 `references/css-variables.md`。悬停才出现的操作用 `ui.css` 的 `jx-revealHost` + `jx-reveal` / `jx-revealSwap` / `jx-revealHide`；表格式列表用 `<List cols>` / `<List stack>` 加 `--row-title`；版心只改 `--page-pad` `--page-gap` `--page-max`，占满高度用 `fill`，嵌入用 `bare`。
-
----
-
-## 8. SSE 流式处理规范
-
-```typescript
-// useStreaming.ts 中的 SSE 事件处理模式（详见 references/sse-events.md）
-const reader = response.body.getReader();
-const decoder = new TextDecoder('utf-8');
-let sseBuffer = '';
-
-// 事件类型处理（注意：没有 text/done 事件！）
-// 'run_started'   → 首帧，记录 run_id/message_id 到 chatStore.activeRun（断线续播用）
-// 'content'       → 文本 delta 增量，追加到消息内容（兼容别名 ai_message/text/delta）
-// 'thinking'      → 思考过程，追加到 thinking segments
-// 'tool_call'     → 工具调用，追加到 toolCalls 数组 + segments（兼容 tool_use/tool_start）
-// 'tool_result'   → 工具结果，更新对应 toolCall 的 output/status + citations（兼容 tool_end）
-// 'tool_pending'  → 工具等待批复，UI 进入 pending 态
-// 'batch_confirm' → 批量计划确认 → batchStore.setPendingConfirm 弹确认框
-// 'file_confirm'  → /myspace 写确认 → uiStore.enqueuePendingConfirm（流不结束，带外 POST 批复）
-// 'follow_up'     → 追问建议 follow_up_questions
-// 'meta'          → message_id、citations、workspace_files、artifacts
-// 'error'         → 抛错终止
-// 'end' / 'data: [DONE]' → 流结束；心跳是 SSE 注释行（15s）
-```
-
-断线续播：`run_started` 给出的 `run_id` 可用 `GET /v1/chats/stream/{run_id}` 重新跟随后台 run。
-
----
-
-## 9. 文件上传规范
-
-```typescript
-// 并行处理：解析内容 + 上传到 OSS
-const promise = Promise.all([
-  parseFileContent(file, apiUrl),      // 二进制 → 后端解析，文本 → FileReader
-  uploadFileToOSS(file, apiUrl, chatId), // FormData → /v1/file/upload
-]).then(([content, { file_id, download_url }]) => ({
-  name: file.name,
-  content,
-  file_id,
-  download_url,
-  mime_type: file.type,
-}));
-```
-
----
-
-## 10. localStorage 持久化
-
-```typescript
-// 存储键命名规范
-export const STORAGE_KEY = 'hugagent_ui_chat_history_v2';   // 聊天数据
-export const ENABLE_KEY = 'hugagent_ui_enabled_catalog_v1'; // Catalog 状态
-
-// ID 生成
-export function nowId(prefix = 'chat') {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${prefix}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-}
-
-// Store 中自动保存
-setStore: (store) => {
-  set({ store });
-  saveChatStore(store);  // → localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
-},
-```
-
----
-
-## 11. 状态管理模式
-
-### 乐观更新
-
-```typescript
-// catalogStore.ts
-toggleItem: async (kind, itemId, enabled) => {
-  const { catalog } = get();
-  // 1. 先更新本地状态（乐观）
-  const updated = {
-    ...catalog,
-    [kind]: catalog[kind].map(item =>
-      item.id === itemId ? { ...item, enabled } : item,
-    ),
-  };
-  set({ catalog: updated });
-  saveCatalog(updated);
-
-  // 2. 后端同步（最大努力）
-  try {
-    await updateCatalogItem(kind, itemId, enabled);
-  } catch (e) {
-    console.error('Sync failed:', e);
-  }
-},
-```
-
-### 派生状态（useMemo）
-
-```typescript
-const filteredList = useMemo(() => {
-  return list
-    .filter(item => matchesFilter(item, filter))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-}, [list, filter]);
-```
-
----
-
-## 12. Nginx 代理配置
-
-```nginx
-# SPA 路由回退
-location / {
-  try_files $uri $uri/ /index.html;
-}
-
-# API 代理（支持 SSE）
-location /api/ {
-  proxy_pass http://backend:${BACKEND_PORT}/;
-  client_max_body_size 0;  # 上传上限由后端按权限配置校验
-  proxy_buffering off;      # SSE 必须关闭缓冲
-  proxy_cache off;
-  proxy_read_timeout 300s;
-}
-
-# 静态资源（长期缓存）
-location /assets/ {
-  add_header Cache-Control "public, max-age=31536000, immutable" always;
-}
-
-# index.html（不缓存）
-location = /index.html {
-  add_header Cache-Control "no-store, no-cache, must-revalidate" always;
-}
-```
-
----
-
-## 13. Docker 开发流程
+**检查**（仓库根目录）：
 
 ```bash
-# 完整重建（慢但保证正确）
-docker-compose up -d --build frontend
-
-# 本地构建 + 热替换（快，需要 Node 20+）
-cd src/frontend
-npm run build
-docker cp dist/. hugagent-frontend:/usr/share/nginx/html/
-docker exec hugagent-frontend nginx -s reload
-
-# 前端 lint
-cd src/frontend && npm run lint
+python3 scripts/check_constants.py                      # make lint 与 CI 都跑：只拦基线之外的新违规
+python3 scripts/check_constants.py --stats              # 指标：共享常量所在文件数、常量总数等
+python3 scripts/check_constants.py --list shared-outside-owner   # 列出某一类的当前违规
 ```
+
+基线 `scripts/constants_baseline.json` 只减不增，修掉存量后用 `--update-baseline` 收紧。完整规则（含 R4 环境变量）见
+`hugagent-backend-dev` 的"常量放哪里"。
 
 ---
 
-## 14. 新功能开发检查清单
+## 7. 样式与设计令牌
 
-- [ ] 组件文件使用 PascalCase 命名
-- [ ] Props 定义了 TypeScript 接口
-- [ ] 使用 named export
-- [ ] 全局状态通过 Zustand Store 管理
-- [ ] API 调用通过 `authFetch()`
-- [ ] CSS 类名使用 `.jx-` 前缀
-- [ ] 颜色使用 CSS 变量（`--color-primary` 等），禁止硬编码色值
-- [ ] 间距以 4px 为基准（`--space-xs/sm/md/lg/xl`）
-- [ ] 字号使用规范层级（12/14/16/18/22/44px）
-- [ ] 中文字体 PingFang SC / 微软雅黑，特殊数字用 DingTalk Sans
-- [ ] 错误处理：try-catch + `message.error()`
-- [ ] 组件在 `index.ts` 中 barrel export
-- [ ] 类型定义完整（无 `any`）
-- [ ] useMemo/useCallback 用于性能优化
-- [ ] 使用 Ant Design 组件库 + ConfigProvider 主题配置
-- [ ] `npm run lint` 通过
+> 完整规则：`references/ui-design-spec.md`；令牌对照：`references/css-variables.md`。
+
+### 7.1 命名
+
+`.jx-` 前缀 + BEM（`.jx-block` / `.jx-block-element` / `.jx-block--modifier`）；关键帧 `jx-kf-*`，动效工具类 `jx-anim-*`。
+
+### 7.2 速查
+
+完整规则见 `references/ui-design-spec.md`。新界面先用 `components/ui`（`Page` `Section` `List` `Row` `Group` `AskCard` `Blank` `IconButton` `MoreMenu` `SearchAction` `confirmDanger` …），缺能力再加可选参数，不另写一套。
+
+悬停才出现的操作统一用 `ui.css` 的 `jx-revealHost` + `jx-reveal`（占位）/ `jx-revealSwap`（不占位）/ `jx-revealHide`（让位的文字），不要在模块里另写 `:hover` 显隐和 `hover:none` 兜底。表格式对齐的列表用 `<List cols>` / `<List stack>` 加 CSS 变量 `--row-title`，模块主页面的列表加 `boxed`；版心大小只改 `--page-pad` `--page-gap` `--page-max`，占满高度用 `fill`，嵌入用 `bare`。
+
+| 维度 | 规则 |
+|---|---|
+| 颜色 | 黑白灰加 `--color-primary`；红色只给失败；颜色只走令牌 |
+| 层级 | 浅灰外框 + 一张白卡；静止无投影，浮层 `--shadow-floating` |
+| 列表 | 模块主页面用 `<List boxed>` 分组卡片（细边框、行间分隔线）；侧栏、树、弹窗里用无边框行；悬停出操作；不用卡片宫格 |
+| 图标 | `lucide-react`；彩色只给第三方标志和交付文件 |
+| antd | 外观只在 `appTheme.ts`、`styles/antd.css` 改 |
+
+### 7.3 深色模式门禁（写任何样式前必读）
+
+深色模式靠 `<html data-theme="dark">` 触发 `variables.css` 末尾覆盖块。构建期门禁 `scripts/check-dark-mode.mjs`
+（挂在 `npm run build`）是**棘轮**：`scripts/dark-mode-baseline.json` 冻结存量，**新增违规直接挂构建**。
+
+```bash
+npm run check:dark              # 门禁
+npm run check:dark -- --list    # 全部违规明细
+npm run check:dark -- --update  # 修掉存量后收紧基线
+```
+
+| 规则 | 拦的写法 | 改成 |
+|---|---|---|
+| `css-literal-color` | `background:#fff`、`color:#666` | 令牌 |
+| `css-var-literal-color` | `--jx-chip-bg:#fff` | 自定义属性的值也引令牌 |
+| `js-inline-color` | `style={{ background:'#fff' }}` | 令牌或挪进 CSS 类 |
+| `undefined-var-fallback` | `var(--never-defined, #fff)` | 补定义或用已有令牌 |
+| `prefers-color-scheme` | `@media (prefers-color-scheme:dark)` | `:root[data-theme='dark'] 选择器` |
+
+- 半透明面：`color-mix(in srgb, var(--color-bg-container) 60%, transparent)`；墨色浮层：`color-mix(in srgb, var(--color-text) 5%, transparent)`
+- 品牌身份色（固定色相的资产色）：把色值当自定义属性传给 CSS，由 CSS 用 `color-mix` 推导两档（参考 `.jx-skillAvatar`）
+- 确需写死颜色（暗色代码台、导出纸张等）：注释写 `dark-ok: 原因`，整段用 `dark-ok-begin` / `dark-ok-end`
+- 深色专项覆盖统一写在文件末尾 `:root[data-theme='dark'] <选择器>` 块
+
+### 7.4 原生控件门禁（`check:controls`）
+
+裸 `<button>` / `<input>` / `<select>` / `<textarea>` 没有任何门禁会报错，却会在界面里显示成浏览器默认的灰框。
+构建期门禁 `scripts/check-native-controls.mjs`（挂在 `npm run build`，单跑 `npm run check:controls`）有两条规则：
+
+| 规则 | 范围 | 要求 |
+|---|---|---|
+| `workbench-host-ui` | `src/workbench/**`（`ui/` 除外） | **严格，零容忍**：只能用 `workbench/ui` 的 `HostButton` / `HostInput` / `HostSelect` / `HostCheckbox` / `HostTextArea` / `HostField` / `HostFieldset` / `HostSection` / `HostNotice` / `HostMeta` |
+| `unstyled-native-control` | 其余 TSX | **棘轮**：不带 `className` 的原生控件冻结在 `scripts/native-controls-baseline.json`，只能变少，修掉后 `--update` 收紧 |
+
+- 例外（自绘图标按钮、隐藏的文件 input）在同一行或上一行写 `raw-ok: 原因`；`type="hidden|file"` 不计
+- 状态 / 错误一律走 `HostNotice`（错误 `role=alert`，其余 `role=status`；`placement="page"` 用于整块界面就是该状态）
+- **不要**在外层用 `.xxx button { … }` 这类元素选择器给子组件补样式：它会盖掉 antd，而且让裸控件"看起来没问题"
+- 全局常驻挂载点（`AppWorkspace` 里 `WorkspaceRuntime` / `ActivityPanel` 这一层）不要渲染进文档流的提示；
+  这类信息放到它所属的页面里，或用浮层 / 提示条
+- 确认框用 `Modal.confirm`（破坏性操作 `okButtonProps:{danger:true}`），不用 `window.confirm`
+
+### 7.5 布局
+
+- **模块主页面**走公共滚动视口（`styles/workspace-layout.css`），面板正常文档流，不自造第二滚动容器，不用 `overflow-x:hidden`
+- **容器响应式**：容器给宽度，后代用容器查询；不用 JS 维护断点
+- **文案 + 按钮组同一行**（确认卡片、提示条、列表行、卡片页脚）：同一张卡会出现在主对话、开着画布 / 状态栏的窄栏、弹窗里，
+  窗口很宽时卡片本身也可能只有 400px，**不能只靠 `@media` 视口断点兜底**。固定写法（参照 `styles/tool.css` 的 `.jx-confirmBar`）：
+  - 行：`display:flex; flex-wrap:wrap`
+  - 文案列：`flex:1 1 <最小宽度>; min-width:0`，最小宽度用 `max(260px, 50%)` 这类值；**不要写 `flex:1`**——它的基准宽度是 0，行永远不会换行
+  - 按钮组：`flex:none; flex-wrap:wrap; max-width:100%; margin-left:auto`，放不下时整组换到下一行靠右
+  - 构建门禁 `check:layout`（`scripts/check-squeezed-rows.mjs`）拦截"不收缩、也不 `flex-wrap:wrap`"的按钮组；
+    它按类名识别（action(s) / btns / buttons / control(s)），别的命名看不见，评审时仍按本条检查；
+    纯图标按钮组、所在行本身会换行、容器恒宽时在规则里写注释 `layout-ok: 原因`
+- **聊天视口滚动**：只有一条规则——除非用户自己往上滚，视图始终停在最底部；新消息、回复、输入中提示、停靠卡片变高都落在底部，用户往上滚后不再拽回，直到他滚回底部或再次发送。不要为长回复、刚发的消息另加定位规则（滚到回复第一行、把消息顶到视图最上面等），这类规则会让视图在轮询刷新时跳上去；居中内容列两侧不要露出滚动容器自己的盒子——WebKit（桌面端）里拖选划到那里会从第一条已加载消息开始选并滚上去：滚动容器铺满面板，列表和底部停靠区自己铺满滚动容器、用内边距留出内容列（参照 Personal Agent 的 `--pa-column` / `--pa-inset-*`，滚动行为集中在 `useConversationScroll`）
+- 详见 `css-variables.md` §5
+
+---
+
+## 8. 动效
+
+> 完整规则：`ui-design-spec.md` §8。
+
+- 只动 `opacity` / `transform`（折叠展开除外）；**不动 filter / blur / 阴影**；一次性过渡 ≤ 320ms
+- 时长 / 曲线只用令牌：`--motion-duration-{instant 100|fast 160|normal 240|slow 320}`、`--motion-ease-{brand-out|standard|exit}`；
+  TS 用 `utils/motionTokens.ts` 的 `DUR` / `EASE`；**禁止** `ease` / `ease-out` / 新 cubic-bezier；退场 = 入场 × 0.7
+- 弹簧：面板 / 抽屉 / 折叠 / 布局用 **smooth**（`visualDuration .35, bounce 0`）；指示条 / 开关 / 徽标用 **snappy**（`.25, .15`）。
+  `SPRING.pop / ink / panel`（回弹 33%）不再用于新代码——motionTokens 尚无 smooth/snappy 时按迁移清单第 2 项先加
+- 编排：错开 60ms、第 8 项封顶（`staggerStyle`）；>20 项不做布局动画；历史记录不播入场，只播 2 秒内新内容
+- 先复用 `styles/motion.css` 原语（fadeInUp / fadeIn / scaleIn / statusIn / flash / shake / ripple / stagger / shimmer），入场类 `backwards`
+- 智能体过程：发送气泡 `translateY(8px) scale(.98)` 240ms；思考一行文字微光 + 计时；工具完成 `statusIn`；
+  流式**按词块淡入** opacity 180ms，不逐字、不 blur
+- **减弱动效门禁** `scripts/check-loading-motion.mjs`（挂在 `npm run build`，单跑 `npm run check:motion`）：每条 `@keyframes` 二选一——
+  装饰性 → 同文件 `@media (prefers-reduced-motion: reduce)` 内写**同名覆盖版**（只保留 opacity 淡入；循环装饰定格）；
+  工作指示器 → 使用它的规则标注 `motion-keep: 理由`。弹簧在 `useReducedMotion()` 为真时只动 opacity
+
+---
+
+## 9. 聊天流（SSE）
+
+- 解析单一真源：`hooks/chatStream/`（`consume.ts` 入口，`payload.ts` 分派，`lifecycleAndTools.ts` / `toolResultsAndMeta.ts` /
+  `controls.ts` 分领域 reducer）。**新增事件只在这些 reducer 里加分支**
+- 续播：`GET /v1/chats/stream/{run_id}/subscription`，首帧 `run_snapshot` 装入快照；Plan / Loop 从 offset 0 重放；
+  Web Locks 保证一个标签页跟随一个 run
+- "等你确认"类（`file_confirm` / `design_pick` / `user_question`）流不结束，带外批复后原地续跑；终态以后端事件为准
+- 已退役：`batch_confirm`、`model_progress`
+- 详见 `references/sse-events.md`
+
+---
+
+## 10. 导航、路由与工作台
+
+- **URL 是面板与子页面的真源**：用 `routing/navigation.ts` / `usePanel`，不另存面板状态
+- 模块导航按侧边栏排布分别配置：页面配置 `navigation.layouts.{modern,classic}` 的 `sidebar_items`（一级导航）/
+  `more_items`（更多），管理员在 Config「侧边栏布局」按模式调整；未配置时为 我的空间 / 定时任务 / 能力中心，更多 项目 / 站点 / 应用中心 / 实验室。
+  `ModuleId` 有限集合（`MODULE_KEYS`），**不接受外部应用或插件**；具体应用只在应用中心展示
+- 新增应用（内置页面 / 插件模块 / 外部网页 / 宿主命令）走工作台声明与 `/apps/:applicationKey/*`，**不改侧栏、不加 PanelKey、
+  不加工作区分支**；插件页面复用 `workbench/` + `plugin-ui/` 隔离设施，宿主不暴露 store、凭据或原生接口
+- 详见 `references/component-tree.md`、`document/zh-CN/development/workbench-*.md`
+
+---
+
+## 12. 验证
+
+```bash
+cd src/frontend
+npm run check:i18n && npm run check:dark && npm run check:motion && npm run check:controls && npm run check:layout   # 五道构建门禁
+npm run build          # 含上述门禁 + tsc -b + vite build（prebuild 先构建 packages/）
+npm run lint           # 全仓有既有错误：只要求你改的文件不新增问题（可对改动文件单跑 npx eslint <files>）
+npm run lint:desktop   # 桌面相关文件的 lint 基线
+```
+
+按改动范围挑浏览器回归（脚本在 `scripts/`，`package.json` 有对应 `test:*`），常用：
+
+| 改动 | 命令 |
+|---|---|
+| 侧栏 / 模块导航 | `npm run test:sidebar-navigation` |
+| 模块页面滚动 / 应用中心 | `npm run test:module-pages` |
+| 聊天宽度 / 容器布局 | `npm run test:chat-width-browser` · `npm run test:container-layout-browser` |
+| 流式 / 续播 | `npm run test:chat-stream` · `npm run test:stream-resume` · `npm run test:stream-reconnect-browser` |
+| 工作台 | `npm run test:workbench-browser` · `npm run test:workbench-registry` |
+| 排版 / 动效 | `scripts/test-typography-browser.mjs` · `scripts/test-reference-motion-browser.mjs` |
+
+纯样式改动：浅色、深色各截一张图人工复核；涉及动效再开系统"减弱动效"看一遍。未实测的项不要说通过。
+
+部署：服务跑在 Docker。完整重建 `docker-compose up -d --build frontend`；快速热替换 `npm run build` 后
+`docker cp dist/. hugagent-frontend:/usr/share/nginx/html/ && docker exec hugagent-frontend nginx -s reload`。
+**重建容器、部署、提交、推送都需要用户明确授权。**
+
+---
+
+## 13. 新功能检查清单
+
+- [ ] 组件 PascalCase、named export、Props 接口，已在组 `index.ts` 导出
+- [ ] 无 `any`；共享类型在 `types/`；API 函数在 `api.ts` / `src/api/`，组件不拼 URL
+- [ ] 本文件用的常量不 export，共享常量在 `constants/<领域>.ts`；`python3 scripts/check_constants.py` 通过
+- [ ] 所有用户可见文案包 `t()`，英文进 `i18n/en/`；文案语气统一（动作 / 进行时 / 原因 + 办法 / 结果在哪）
+- [ ] 动效只动 opacity / transform，用时长 / 曲线 / 弹簧令牌；有减弱动效覆盖版或 `motion-keep:` 标注
+- [ ] 用 `components/ui` 搭页面；黑白灰加一个蓝，没有副标题、说明小字和卡片宫格
+- [ ] 图标按钮有 `aria-label`；点击区桌面 ≥28、触屏 ≥44
+- [ ] 新应用走工作台，没有新增 PanelKey 或侧栏分支
+- [ ] 没有新增裸 `<button|input|select|textarea>`（工作台用 `workbench/ui` 的 Host* 组件）
+- [ ] 文案与按钮组同行时，窄容器（约 400px）里文案不被挤压：行可换行、文案列有最小宽度
+- [ ] `check:i18n` / `check:dark` / `check:motion` / `check:controls` / `check:layout` / `build` 通过；改动文件 lint 无新增；相关浏览器回归已跑

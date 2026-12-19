@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
+from core.db.model_steps_upgrade import canonicalize_stored_model_steps
+
 # 站点会话的建站 / 编辑规则曾由前端拼在用户消息尾部一起上行，于是原样落进
 # ``chat_messages.content``。拼接格式固定：两个换行 + 下面两个开头之一，方括号块收在消息末尾。
 _SITE_HINT_MARKERS = (
@@ -205,25 +207,27 @@ PLUGIN_AGENT_MARKET_SPLIT = (
     ("can_import_plugin", "can_install_market_plugin"),
     ("can_add_agent", "can_install_market_agent"),
 )
-# One marker per migration, so a database that already ran the first copy still runs the second.
-_MARKET_SPLIT_STEPS = (
+# SQLite twins of alembic data migrations, in migration order. One marker per migration, so a
+# database that already ran an earlier step still runs the later ones.
+_ONCE_STEPS = (
     ("data-repair:mktperm01", lambda conn: copy_permission_bits(conn, MARKET_PERMISSION_SPLIT)),
     ("data-repair:mktperm02", lambda conn: copy_permission_bits(conn, PLUGIN_AGENT_MARKET_SPLIT)),
     ("data-repair:evoperm01", lambda conn: grant_bit_to_all_roles(conn, "can_use_evolution")),
     ("data-repair:modeperm01", lambda conn: grant_bit_to_all_roles(conn, "can_switch_chat_mode")),
     ("data-repair:memperm01", lambda conn: copy_permission_bit(conn, "can_use_evolution", "can_use_memory")),
+    ("data-repair:stepscanon01", canonicalize_stored_model_steps),
 )
 
 
-def copy_market_permissions_once(conn: sa.engine.Connection) -> bool:
-    """SQLite twin of migrations ``mktperm01``, ``mktperm02``, ``evoperm01``, ``modeperm01``
-    and ``memperm01``.
+def run_data_repairs_once(conn: sa.engine.Connection) -> bool:
+    """Run the SQLite twins of alembic data migrations (``_ONCE_STEPS``) not yet run here.
 
     SQLite databases skip alembic.
 
-    Each copy runs exactly once, recorded by a ``content_blocks`` marker: copying on every
-    start would undo an administrator who later sets a market bit back to "follow".
-    Returns True when any copy ran.
+    Each step runs exactly once, recorded by a ``content_blocks`` marker: copying a
+    permission bit on every start would undo an administrator who later sets it back to
+    "follow", and a stored-data rewrite needs doing only once.
+    Returns True when any step ran.
     """
     from datetime import datetime, timezone
 
@@ -235,7 +239,7 @@ def copy_market_permissions_once(conn: sa.engine.Connection) -> bool:
         sa.column("updated_at"), sa.column("updated_by"),
     )
     ran = False
-    for marker, step in _MARKET_SPLIT_STEPS:
+    for marker, step in _ONCE_STEPS:
         if conn.execute(sa.select(blocks.c.id).where(blocks.c.id == marker)).first():
             continue
         step(conn)

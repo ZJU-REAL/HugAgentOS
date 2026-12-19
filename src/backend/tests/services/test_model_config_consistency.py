@@ -1,24 +1,58 @@
 """Committed model changes must be visible to independently cached workers."""
 
+import os
+import subprocess
+import sys
+import threading
+
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import sessionmaker
 
-from core.models.repository import assign_role, create_provider, unassign_role, update_provider
+import core.db.models  # noqa: F401
+from core.db import config_revision
+from core.db.constants import MODEL_CONFIG_REVISION_KEY
+from core.db.engine import Base
+from core.db.models import ModelProvider
 from core.models import config as model_config
 from core.models.config import ModelConfigService
+from core.models.repository import assign_role, create_provider, unassign_role, update_provider
 
 
-def test_independent_workers_observe_committed_role_and_provider_changes(db_session, monkeypatch):
+def _bind_session(db_session, monkeypatch):
     monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+
+
+def _add_provider(db, name: str, *, role: str | None = None, model_name: str | None = None, **kwargs):
     provider = create_provider(
-        db_session,
-        display_name="old",
+        db,
+        display_name=name,
         provider_type="chat",
         base_url="http://example.invalid",
         api_key="test",
-        model_name="old",
-        extra_config={"context_length": 8192},
+        model_name=name if model_name is None else model_name,
+        **kwargs,
     )
-    assign_role(db_session, "subagent", provider.provider_id)
+    if role is not None:
+        assign_role(db, role, provider.provider_id)
+    return provider
+
+
+def _track_revision_reads(monkeypatch) -> list[str]:
+    reads: list[str] = []
+    real_read = config_revision.read_revision
+    monkeypatch.setattr(
+        config_revision,
+        "read_revision",
+        lambda db, key: reads.append(key) or real_read(db, key),
+    )
+    return reads
+
+
+def test_independent_workers_observe_committed_role_and_provider_changes(db_session, monkeypatch):
+    _bind_session(db_session, monkeypatch)
+    provider = _add_provider(
+        db_session, "old", role="subagent", extra_config={"context_length": 8192}
+    )
     workers = [ModelConfigService(), ModelConfigService()]
     for worker in workers:
         assert worker.resolve("subagent").model_name == "old"
@@ -37,26 +71,11 @@ def test_independent_workers_observe_committed_role_and_provider_changes(db_sess
 
 
 def test_separate_process_observes_commit_without_restart(tmp_path):
-    import os
-    import subprocess
-    import sys
-    from sqlalchemy import create_engine
-    from core.db.engine import Base
-    import core.db.models
-
     url = f"sqlite:///{tmp_path / 'workers.db'}"
     engine = create_engine(url)
     Base.metadata.create_all(engine)
     with sessionmaker(bind=engine)() as db:
-        provider = create_provider(
-            db,
-            display_name="old",
-            provider_type="chat",
-            base_url="http://example.invalid",
-            api_key="test",
-            model_name="old",
-        )
-        assign_role(db, "subagent", provider.provider_id)
+        provider = _add_provider(db, "old", role="subagent")
         # Another process's commit is seen once its revision check is due
         # (at most _CHECK_INTERVAL_S later), without a restart.
         script = """
@@ -104,18 +123,8 @@ print(changed('new'), flush=True)
 
 
 def test_current_snapshot_is_served_while_another_thread_reloads(db_session, monkeypatch):
-    import threading
-
-    monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    provider = create_provider(
-        db_session,
-        display_name="main",
-        provider_type="chat",
-        base_url="http://example.invalid",
-        api_key="test",
-        model_name="main",
-    )
-    assign_role(db_session, "main_agent", provider.provider_id)
+    _bind_session(db_session, monkeypatch)
+    _add_provider(db_session, "main", role="main_agent")
     service = ModelConfigService()
     assert service.resolve("main_agent").model_name == "main"
 
@@ -130,16 +139,8 @@ def test_current_snapshot_is_served_while_another_thread_reloads(db_session, mon
 
 
 def test_context_length_falls_back_to_unassigned_providers(db_session, monkeypatch):
-    monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    create_provider(
-        db_session,
-        display_name="spare",
-        provider_type="chat",
-        base_url="http://example.invalid",
-        api_key="test",
-        model_name="spare",
-        extra_config={"context_length": 32768},
-    )
+    _bind_session(db_session, monkeypatch)
+    _add_provider(db_session, "spare", extra_config={"context_length": 32768})
     service = ModelConfigService()
     assert service.get_context_length_by_model_name("spare") == 32768
     assert service.get_context_length_by_model_name("missing") is None
@@ -147,29 +148,9 @@ def test_context_length_falls_back_to_unassigned_providers(db_session, monkeypat
 
 def test_revision_read_is_throttled_but_changes_still_take_effect(db_session, monkeypatch):
     """One revision read per interval; this process's commits are seen at once."""
-    from sqlalchemy import update
-
-    from core.db import config_revision
-    from core.db.constants import MODEL_CONFIG_REVISION_KEY
-    from core.db.models import ModelProvider
-
-    monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    reads = []
-    real_read = config_revision.read_revision
-    monkeypatch.setattr(
-        config_revision,
-        "read_revision",
-        lambda db, key: reads.append(key) or real_read(db, key),
-    )
-    provider = create_provider(
-        db_session,
-        display_name="main",
-        provider_type="chat",
-        base_url="http://example.invalid",
-        api_key="test",
-        model_name="v1",
-    )
-    assign_role(db_session, "main_agent", provider.provider_id)
+    _bind_session(db_session, monkeypatch)
+    reads = _track_revision_reads(monkeypatch)
+    provider = _add_provider(db_session, "main", role="main_agent", model_name="v1")
     service = ModelConfigService()
     monkeypatch.setattr(model_config, "_CHECK_INTERVAL_S", 3600.0)
     assert service.resolve("main_agent").model_name == "v1"
@@ -212,27 +193,11 @@ def test_revision_read_is_throttled_but_changes_still_take_effect(db_session, mo
 
 
 def test_ensure_current_checks_the_revision_for_the_lookups_that_follow(db_session, monkeypatch):
-    from core.db import config_revision
-
-    monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    provider = create_provider(
-        db_session,
-        display_name="main",
-        provider_type="chat",
-        base_url="http://example.invalid",
-        api_key="test",
-        model_name="main",
-    )
-    assign_role(db_session, "main_agent", provider.provider_id)
+    _bind_session(db_session, monkeypatch)
+    _add_provider(db_session, "main", role="main_agent")
     service = ModelConfigService()
     service.ensure_current()
-    reads = []
-    real_read = config_revision.read_revision
-    monkeypatch.setattr(
-        config_revision,
-        "read_revision",
-        lambda db, key: reads.append(key) or real_read(db, key),
-    )
+    reads = _track_revision_reads(monkeypatch)
     assert service.resolve("main_agent").model_name == "main"
     assert service.get_context_length_by_model_name("main") is None
     assert reads == []

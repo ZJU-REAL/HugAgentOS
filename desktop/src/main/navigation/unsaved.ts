@@ -5,7 +5,7 @@ import type { Shell } from '../app/types.ts';
 import { langOf, uiStrings } from '../strings/ui.ts';
 import { takePendingLoad } from '../windows/navigate.ts';
 
-export interface UnsavedGuard {
+interface UnsavedGuard {
   /** Whether the page objected to the navigation now in will-navigate; asks once per objection. */
   objected(): boolean;
   /** Ask the user, then run `leave` if they agree to lose the edits. */

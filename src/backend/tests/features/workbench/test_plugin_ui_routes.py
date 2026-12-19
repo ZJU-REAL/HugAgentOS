@@ -15,7 +15,6 @@ import json
 
 import pytest
 from core.db.models import UserShadow
-from tests.db_support import share_session
 
 OWNER = "u-ui-routes"
 SLUG = "industry-knowledge-center"
@@ -24,27 +23,19 @@ SLUG = "industry-knowledge-center"
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from api.app import app
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from fastapi.testclient import TestClient
+    from tests.http_support import app_client, make_user
 
     db_session.add(
         UserShadow(user_id=OWNER, username="Tester", extra_data={"can_import_plugin": True})
     )
     db_session.commit()
-
-    def _override_db():
-        yield db_session
-
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id=OWNER, user_center_id="c1", username="Tester", email="t@e.com"
-    )
-    app.dependency_overrides[get_db] = _override_db
-    share_session(monkeypatch, db_session)
-    try:
-        yield TestClient(app)
-    finally:
-        app.dependency_overrides.clear()
+    with app_client(
+        app,
+        db_session=db_session,
+        user=make_user(OWNER, "Tester", user_center_id="c1", email="t@e.com"),
+        monkeypatch=monkeypatch,
+    ) as c:
+        yield c
 
 
 def _install(db_session):

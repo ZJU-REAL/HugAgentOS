@@ -1,5 +1,4 @@
 """Manager commands and the desktop installation API share one source of truth."""
-from pathlib import Path
 import pytest
 from features.desktop.local.skills import service as service
 

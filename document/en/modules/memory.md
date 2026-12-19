@@ -177,7 +177,7 @@ MEM0_GRAPH_ENABLED=false          # L3 graph (requires Neo4j)
 MEM0_EMBED_URL=http://<embed-host>/v1
 MEM0_EMBED_MODEL=qwen3_embedding_8b
 MEM0_EMBED_API_KEY=sk-...
-MEM0_EMBED_DIMS=1024
+MEM0_EMBED_DIMS=                  # optional target width; empty = the model's native width (probed)
 
 # LLM used for memory extraction (falls back to MODEL_URL / API_KEY / BASE_MODEL_NAME)
 MEMORY_MODEL_NAME=...

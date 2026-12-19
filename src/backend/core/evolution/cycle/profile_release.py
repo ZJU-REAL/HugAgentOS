@@ -1,91 +1,76 @@
 """Publish approved agent profiles and sub-agents."""
 from __future__ import annotations
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
-from core.db.engine import SessionLocal
+
 import logging
-from core.evolution.cycle import activation_policy
-from core.evolution.cycle import activation_types
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from core.db.engine import SessionLocal
+from core.evolution.cycle import activation_policy, activation_types
 
 logger = logging.getLogger(__name__)
+
+
+def _load_candidate_for_release(
+    db: Any, candidate_id: str, approver: str, expected_kind: str, kind_label: str
+) -> Any:
+    from core.db.models.evolution import EvolutionCandidate
+
+    candidate = db.get(EvolutionCandidate, candidate_id)
+    if candidate is None:
+        raise activation_types.ActivationError("candidate_not_found", f"候选不存在: {candidate_id}")
+    if candidate.target_kind != expected_kind:
+        raise activation_types.ActivationError(
+            "unsupported_kind", f"该入口只处理{kind_label}候选，收到 {candidate.target_kind}"
+        )
+    if approver == (candidate.proposer or ""):
+        raise activation_types.ActivationError("self_approval_forbidden", "生成者不能激活自己提出的候选")
+    if activation_policy.is_frozen(db):
+        raise activation_types.ActivationError("layer_frozen", "进化已被全局冻结")
+    return candidate
+
+
+def _enabled_base_tools() -> List[str]:
+    from core.capabilities.catalog.api import get_enabled_ids
+
+    return [str(t) for t in get_enabled_ids("tools")] + [str(t) for t in get_enabled_ids("mcp")]
+
 
 def materialise_profile_candidate(
     candidate_id: str, *, approver: str, tenant_id: str = "default"
 ) -> Dict[str, Any]:
-    """Publish an approved agent profile.
-
-    Profiles do not ride the shadow → canary ladder that skills do, and the
-    reason is not leniency. A profile *is* the assembly, so a canary would mean
-    two different assemblies running concurrently under one profile id, with
-    every downstream measurement of either one confounded by the other. Instead
-    a profile is scoped: it governs one task type, and its blast radius is that
-    task type's traffic, recorded on the release row like any other change.
-
-    Rolling back is switching ``is_active`` off, which restores the built-in
-    assembly on the next run — no restart, because profiles are read per run.
-    """
-    from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
-
-    from core.db.models.evolution import EvolutionAgentProfile
-    from core.evolution.profiles.agent_profile import AgentProfile, validate_profile
+    """Publish an approved agent profile and record its release row."""
+    from core.db.models.evolution import EvolutionAgentProfile, EvolutionRelease
     from core.evolution.constants import ACTIVE as _ACTIVE, TARGET_KIND
     from core.evolution.cycle.release import new_release_id
+    from core.evolution.profiles.agent_profile import AgentProfile, validate_profile
 
     if not approver:
         raise activation_types.ActivationError("approver_required", "激活必须署名")
 
     with SessionLocal() as db:
-        candidate = db.get(EvolutionCandidate, candidate_id)
-        if candidate is None:
-            raise activation_types.ActivationError("candidate_not_found", f"候选不存在: {candidate_id}")
-        if candidate.target_kind != TARGET_KIND:
-            raise activation_types.ActivationError(
-                "unsupported_kind", f"该入口只处理编排候选，收到 {candidate.target_kind}"
-            )
-        if approver == (candidate.proposer or ""):
-            raise activation_types.ActivationError("self_approval_forbidden", "生成者不能激活自己提出的候选")
-        if activation_policy.is_frozen(db):
-            raise activation_types.ActivationError("layer_frozen", "进化已被全局冻结")
-
-        payload: Dict[str, Any] = {}
-        for change in candidate.ir.get("changes") or []:
-            if isinstance(change.get("profile"), dict):
-                payload = change["profile"]
-                break
+        candidate = _load_candidate_for_release(db, candidate_id, approver, TARGET_KIND, "编排")
+        payload = next(
+            (c["profile"] for c in (candidate.ir.get("changes") or []) if isinstance(c.get("profile"), dict)),
+            {},
+        )
         if not payload:
             raise activation_types.ActivationError("no_profile_payload", "候选未携带 profile 定义")
 
         profile = AgentProfile.from_dict(payload)
         profile.scope = {**(profile.scope or {}), "tenant_id": tenant_id or "default"}
 
-        # Re-validated at activation against the *current* tool grant, not the
-        # one that existed when the candidate was written. A grant narrowed in
-        # the meantime must not be widened again by approving an older proposal.
-        from core.capabilities.catalog.api import get_enabled_ids
-
-        base_tools = [str(t) for t in get_enabled_ids("tools")] + [
-            str(t) for t in get_enabled_ids("mcp")
-        ]
-        ok, problems = validate_profile(profile, base_tools=base_tools)
+        ok, problems = validate_profile(profile, base_tools=_enabled_base_tools())
         if not ok:
             raise activation_types.ActivationError("profile_invalid", f"编排定义未通过校验: {problems}")
 
         previous = db.get(EvolutionAgentProfile, profile.profile_id)
         previous_payload = dict(previous.payload) if previous is not None else None
 
-        # One active profile per (task type, scope). Two would make the
-        # resolution order the thing that decides behaviour, which is not a
-        # decision anyone reviewed.
-        for row in (
-            db.query(EvolutionAgentProfile)
-            .filter(EvolutionAgentProfile.is_active.is_(True))
-            .all()
-        ):
+        for row in db.query(EvolutionAgentProfile).filter(EvolutionAgentProfile.is_active.is_(True)).all():
             if row.profile_id == profile.profile_id:
                 continue
-            same_types = set(row.task_types or []) == set(profile.task_types)
-            same_scope = dict(row.scope or {}) == dict(profile.scope)
-            if same_types and same_scope:
+            if set(row.task_types or []) == set(profile.task_types) and dict(row.scope or {}) == dict(profile.scope):
                 row.is_active = False
 
         row = previous or EvolutionAgentProfile(profile_id=profile.profile_id)
@@ -112,26 +97,18 @@ def materialise_profile_candidate(
             approved_by=approver,
         )
         db.add(release)
-
         candidate.status = _ACTIVE
         candidate.approved_by = approver
         candidate.approved_at = datetime.now(timezone.utc)
         db.commit()
 
-        # 血缘：哪些技能被装配进了这个 profile。
         try:
-            from core.evolution.evidence import lineage
             from core.evolution.constants import REL_ASSEMBLED_INTO
+            from core.evolution.evidence import lineage
 
             lineage.record_links(
                 [
-                    (
-                        "skill",
-                        str(skill_id),
-                        REL_ASSEMBLED_INTO,
-                        "agent_profile",
-                        f"{profile.profile_id}@{profile.version}",
-                    )
+                    ("skill", str(skill_id), REL_ASSEMBLED_INTO, "agent_profile", f"{profile.profile_id}@{profile.version}")
                     for skill_id in profile.skill_ids
                 ],
                 candidate_id=candidate_id,
@@ -160,100 +137,65 @@ def materialise_profile_candidate(
 def materialise_subagent_candidate(
     candidate_id: str, *, approver: str, owner_user_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Create an approved sub-agent, and nothing else.
-
-    Deliberately does **not** install the route that sends work to it. The route
-    is a sentence in the parent's prompt, and a sentence in the parent's prompt
-    changes every request the parent handles — so it goes through prompt review
-    as its own candidate. Creating the agent here and routing to it there means
-    approving the agent cannot silently also approve a behaviour change.
-
-    The agent is created disabled for the same reason: an agent nobody routes to
-    does nothing, and one that is enabled before its route is reviewed is a
-    capability sitting in the product that no reviewer has seen used.
-    """
-    from core.db.models.evolution import EvolutionCandidate, EvolutionRelease
-
+    """Create an approved sub-agent (disabled until its route is reviewed separately)."""
     from core.db.models import UserAgent
-    from core.evolution.cycle.release import new_release_id
+    from core.db.models.evolution import EvolutionRelease
     from core.evolution.constants import SHADOW
+    from core.evolution.cycle.release import new_release_id
 
     if not approver:
         raise activation_types.ActivationError("approver_required", "激活必须署名")
 
     with SessionLocal() as db:
-        candidate = db.get(EvolutionCandidate, candidate_id)
-        if candidate is None:
-            raise activation_types.ActivationError("candidate_not_found", f"候选不存在: {candidate_id}")
-        if candidate.target_kind != "subagent":
-            raise activation_types.ActivationError(
-                "unsupported_kind", f"该入口只处理子智能体候选，收到 {candidate.target_kind}"
-            )
-        if approver == (candidate.proposer or ""):
-            raise activation_types.ActivationError("self_approval_forbidden", "生成者不能激活自己提出的候选")
-        if activation_policy.is_frozen(db):
-            raise activation_types.ActivationError("layer_frozen", "进化已被全局冻结")
-
-        spec: Dict[str, Any] = {}
-        for change in candidate.ir.get("changes") or []:
-            if change.get("agent_id"):
-                spec = change
-                break
+        candidate = _load_candidate_for_release(db, candidate_id, approver, "subagent", "子智能体")
+        spec = next((c for c in (candidate.ir.get("changes") or []) if c.get("agent_id")), {})
         if not spec:
             raise activation_types.ActivationError("no_subagent_payload", "候选未携带子智能体定义")
 
-        # The subset check runs again at activation against the current grant.
-        from core.capabilities.catalog.api import get_enabled_ids
-
-        base_tools = {str(t) for t in get_enabled_ids("tools")} | {
-            str(t) for t in get_enabled_ids("mcp")
-        }
         requested = {str(t) for t in (spec.get("tools_allowlist") or [])}
-        widened = sorted(requested - base_tools)
+        widened = sorted(requested - set(_enabled_base_tools()))
         if widened:
-            raise activation_types.ActivationError(
-                "tool_escalation", f"子智能体工具集超出主体授权: {widened}"
-            )
+            raise activation_types.ActivationError("tool_escalation", f"子智能体工具集超出主体授权: {widened}")
         if spec.get("may_delegate"):
             raise activation_types.ActivationError("subagent_nesting", "子智能体不得再派生子智能体")
 
         agent_id = str(spec.get("agent_id"))
-        existing = db.get(UserAgent, agent_id)
-        if existing is not None:
+        if db.get(UserAgent, agent_id) is not None:
             raise activation_types.ActivationError("agent_exists", f"子智能体已存在: {agent_id}")
 
-        agent = UserAgent(
-            agent_id=agent_id,
-            owner_type="user" if owner_user_id else "admin",
-            user_id=owner_user_id,
-            name=str(spec.get("name") or agent_id)[:255],
-            description=str(spec.get("responsibility") or "")[:2000],
-            system_prompt=str(spec.get("responsibility") or ""),
-            skill_ids=[str(s) for s in (spec.get("required_skills") or [])],
-            mcp_server_ids=sorted(requested),
-            kb_ids=[],
-            plugin_ids=[],
-            max_iters=12,
-            timeout=int(spec.get("timeout") or 180),
-            # Disabled until its route is approved — see the docstring.
-            is_enabled=False,
-            extra_config={
-                "origin": "evolution",
-                "candidate_id": candidate_id,
-                "route_hint": str(spec.get("route_hint") or ""),
-                "task_types": [str(t) for t in (spec.get("task_types") or [])],
-                "tools_allowlist": sorted(requested),
-                "may_delegate": False,
-            },
+        sorted_tools = sorted(requested)
+        route_hint = str(spec.get("route_hint") or "")
+        responsibility = str(spec.get("responsibility") or "")
+        db.add(
+            UserAgent(
+                agent_id=agent_id,
+                owner_type="user" if owner_user_id else "admin",
+                user_id=owner_user_id,
+                name=str(spec.get("name") or agent_id)[:255],
+                description=responsibility[:2000],
+                system_prompt=responsibility,
+                skill_ids=[str(s) for s in (spec.get("required_skills") or [])],
+                mcp_server_ids=sorted_tools,
+                kb_ids=[],
+                plugin_ids=[],
+                max_iters=12,
+                timeout=int(spec.get("timeout") or 180),
+                is_enabled=False,
+                extra_config={
+                    "origin": "evolution",
+                    "candidate_id": candidate_id,
+                    "route_hint": route_hint,
+                    "task_types": [str(t) for t in (spec.get("task_types") or [])],
+                    "tools_allowlist": sorted_tools,
+                    "may_delegate": False,
+                },
+            )
         )
-        db.add(agent)
-
         release = EvolutionRelease(
             release_id=new_release_id(),
             candidate_id=candidate_id,
             target_kind="subagent",
             target_asset_id=agent_id,
-            # Reaches nobody until the route exists, which is what shadow means.
             stage=SHADOW,
             traffic_percent=0,
             scope_filter={"owner_user_id": owner_user_id} if owner_user_id else {},
@@ -262,22 +204,17 @@ def materialise_subagent_candidate(
             approved_by=approver,
         )
         db.add(release)
-
         candidate.approved_by = approver
         candidate.approved_at = datetime.now(timezone.utc)
         db.commit()
 
-        logger.info(
-            "[activation] subagent %s created (disabled, route pending) tools=%s",
-            agent_id,
-            sorted(requested),
-        )
+        logger.info("[activation] subagent %s created (disabled, route pending) tools=%s", agent_id, sorted_tools)
         return {
             "agent_id": agent_id,
             "release_id": release.release_id,
             "stage": SHADOW,
             "is_enabled": False,
-            "tools_allowlist": sorted(requested),
-            "route_hint": str(spec.get("route_hint") or ""),
+            "tools_allowlist": sorted_tools,
+            "route_hint": route_hint,
             "next_step": "路由句需作为提示词候选单独审批后，子智能体才会被启用",
         }

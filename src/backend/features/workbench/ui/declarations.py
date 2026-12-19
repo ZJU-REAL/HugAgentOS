@@ -5,24 +5,12 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from .primitives import (
-    _actions,
-    _child_spec,
-    _clamp_int,
-    _clamp_num,
-    _Dropper,
-    _i18n_text,
-    _iter_entries,
-    _mapping,
-    _pointer,
-    _safe_relpath,
-    _string_list,
-    _text,
+    _actions, _child_spec, _clamp_int, _clamp_num, _Dropper, _i18n_text, _iter_entries, _mapping, _pointer,
+    _safe_relpath, _string_list, _text,
 )
 from features.workbench.constants import BRIDGE_METHODS, MAX_MODULE_GRANTS, MODULE_SURFACES, UI_ID_RE, UI_PROVIDER_RE, UI_TOOL_RE, VIEW_KINDS
 
-
 def _tool_meta(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
-    """Display metadata for a tool: name, icon, step text, citation type."""
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         tool = _text(raw.get("tool"), max_len=128)
@@ -56,9 +44,7 @@ def _tool_meta(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         out.append(item)
     return out
 
-
 def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
-    """Which view renders a tool's result, and how its fields map into it."""
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         tools = raw.get("tool")
@@ -71,11 +57,7 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         if view not in VIEW_KINDS:
             dropper.drop("tool_views", label, f"未知 view 类型：{view or '(空)'}")
             continue
-        item: Dict[str, Any] = {
-            "tools": tool_list,
-            "view": view,
-            "map": _mapping(raw.get("map")),
-        }
+        item: Dict[str, Any] = {"tools": tool_list, "view": view, "map": _mapping(raw.get("map"))}
         unwrap = _string_list(raw.get("unwrap"), limit=8)
         if unwrap:
             item["unwrap"] = unwrap
@@ -96,9 +78,7 @@ def _tool_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         out.append(item)
     return out
 
-
 def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
-    """Right-side canvas tabs (the industry-chain graph is one of these)."""
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         view_id = _text(raw.get("id"), max_len=64)
@@ -151,9 +131,7 @@ def _canvas_views(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         out.append(item)
     return out
 
-
 def _shortcuts(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
-    """Homepage quick-entry chips contributed by the plugin."""
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         sid = _text(raw.get("id"), max_len=64)
@@ -178,21 +156,7 @@ def _shortcuts(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         )
     return out
 
-
 def _data_sources(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
-    """L1 proxied upstream calls.
-
-    Two shapes, mutually exclusive:
-
-    - ``url`` (+ optional ``auth``): the proxy performs the HTTP call itself.
-    - ``provider``: an in-process handler published by a host-shipped
-      ``extensions.mcp_servers.*`` module in its ``DATA_PROVIDERS`` dict — for upstreams
-      that need envelope-stripping / normalization no declarative call can do.
-
-    ``url`` / ``auth`` / ``provider`` are stored but **never** shipped to the
-    browser — see ``public_contributions``. The frontend only ever names a
-    source by id.
-    """
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         sid = _text(raw.get("id"), max_len=64)
@@ -205,13 +169,7 @@ def _data_sources(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
             if not UI_PROVIDER_RE.match(provider):
                 dropper.drop("data_sources", sid, "provider 引用非法")
                 continue
-            out.append(
-                {
-                    "id": sid,
-                    "provider": provider,
-                    "params_schema": _params_schema(raw.get("params_schema")),
-                }
-            )
+            out.append({"id": sid, "provider": provider, "params_schema": _params_schema(raw.get("params_schema"))})
             continue
         if not url:
             dropper.drop("data_sources", sid, "缺少 url 或 provider")
@@ -235,9 +193,7 @@ def _data_sources(entries: Any, dropper: _Dropper) -> List[Dict[str, Any]]:
         out.append(item)
     return out
 
-
 def _params_schema(value: Any) -> Dict[str, Any]:
-    """Per-parameter validation rules, enforced server-side on every proxy call."""
     if not isinstance(value, dict):
         return {}
     out: Dict[str, Any] = {}
@@ -256,15 +212,7 @@ def _params_schema(value: Any) -> Dict[str, Any]:
         out[key[:64]] = spec
     return out
 
-
-def _modules(
-    entries: Any, dropper: _Dropper, *, allow_workspace: bool = False
-) -> List[Dict[str, Any]]:
-    """L2 modules: frontend assets shipped **inside the plugin package**.
-
-    ``entry`` is a package-relative path under the plugin's own ``web/``
-    directory — plugin UI code never lands in the host frontend tree.
-    """
+def _modules(entries: Any, dropper: _Dropper, *, allow_workspace: bool = False) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for raw in _iter_entries(entries):
         mid = _text(raw.get("id"), max_len=64)
@@ -284,7 +232,6 @@ def _modules(
             dropper.drop("modules", mid, f"未知 surface：{surface}")
             continue
         from features.workbench.protocol import HOST_CAPABILITIES
-
         grants = [
             g
             for g in _string_list(raw.get("grants"), limit=MAX_MODULE_GRANTS)
@@ -306,12 +253,9 @@ def _modules(
         resource = raw.get("resource")
         if resource is not None:
             import re
-
             root = _safe_relpath(resource.get("entry")) if isinstance(resource, dict) else ""
             callable_name = resource.get("callable", "") if isinstance(resource, dict) else ""
-            if not root or not re.fullmatch(
-                r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*", callable_name
-            ):
+            if not root or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*", callable_name):
                 dropper.drop("modules", mid, "resource runtime 非法")
                 continue
             item["resource"] = {"entry": root, "callable": callable_name}
@@ -336,10 +280,7 @@ def _modules(
         if isinstance(height, dict):
             mode = _text(height.get("mode"), max_len=16)
             if mode in ("ratio", "fixed", "auto"):
-                item["height"] = {
-                    "mode": mode,
-                    "value": _clamp_num(height.get("value"), 0.6, 0.1, 4000),
-                }
+                item["height"] = {"mode": mode, "value": _clamp_num(height.get("value"), 0.6, 0.1, 4000)}
         fallback = _child_spec(raw.get("fallback"), depth=1)
         if fallback.get("view"):
             item["fallback"] = fallback

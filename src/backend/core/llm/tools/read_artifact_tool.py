@@ -1,63 +1,55 @@
-"""read_artifact tool — on-demand reading of uploaded artifacts (xlsx/pptx/text).
+"""read_artifact tool — on-demand paginated reading of uploaded artifacts (xlsx/pptx/text)."""
 
-Self-contained: all heavy deps (content parsers, hooks) are imported lazily
-inside the functions.
-"""
-from core.llm.factory.tools.definitions import function_tool
+from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Optional
+from typing import Any, Callable, Optional
 
-from agentscope.message import TextBlock
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 
-logger = logging.getLogger(__name__)
+from core.llm.factory.tools.definitions import function_tool
+from core.llm.tools._tool_helpers import resp_json
 
+logger = logging.getLogger(__name__)
 
 _READ_ARTIFACT_DEFAULT_LIMIT = 4000
 _READ_ARTIFACT_MAX_LIMIT = 20000
 
 
 def _is_xlsx_meta(meta: dict) -> bool:
-    mime = (meta.get("mime_type") or "").lower()
-    name = (meta.get("filename") or "").lower()
-    return "spreadsheetml.sheet" in mime or name.endswith(".xlsx")
+    return "spreadsheetml.sheet" in (meta.get("mime_type") or "").lower() or (meta.get("filename") or "").lower().endswith(".xlsx")
 
 
 def _is_pptx_meta(meta: dict) -> bool:
-    mime = (meta.get("mime_type") or "").lower()
-    name = (meta.get("filename") or "").lower()
-    return "presentationml.presentation" in mime or name.endswith(".pptx")
+    return "presentationml.presentation" in (meta.get("mime_type") or "").lower() or (meta.get("filename") or "").lower().endswith(".pptx")
+
+
+def _probe_artifact(
+    file_id: str, filename: str, user_id: Optional[str], label: str, parser: Callable[[bytes], Any], empty: Any,
+) -> tuple[Any, bytes | None]:
+    from core.files.artifact_bytes import download_artifact_bytes as _download_artifact_bytes
+
+    file_bytes = _download_artifact_bytes(file_id, filename, label, user_id=user_id)
+    if file_bytes is None:
+        return empty, None
+    try:
+        return parser(file_bytes), file_bytes
+    except RuntimeError as e:
+        logger.warning("read_artifact: %s failed for %s: %s", label, file_id, e)
+        return empty, file_bytes
 
 
 def _probe_xlsx_sheet_names(file_id: str, filename: str, user_id: Optional[str] = None) -> tuple[list[str], bytes | None]:
-    """Cheaply list sheet names and return the bytes for reuse. Returns
-    ``([], None)`` on download failure, ``(names, bytes)`` on success."""
     from core.files.content.spreadsheet_parser import parse_xlsx_sheet_names
-    from core.files.artifact_bytes import download_artifact_bytes as _download_artifact_bytes
 
-    file_bytes = _download_artifact_bytes(file_id, filename, "read_artifact xlsx", user_id=user_id)
-    if file_bytes is None:
-        return [], None
-    try:
-        return parse_xlsx_sheet_names(file_bytes), file_bytes
-    except RuntimeError as e:
-        logger.warning("read_artifact: list sheets failed for %s: %s", file_id, e)
-        return [], file_bytes
+    return _probe_artifact(file_id, filename, user_id, "read_artifact xlsx", parse_xlsx_sheet_names, [])
 
 
 async def _resolve_xlsx_text(
-    file_id: str,
-    sheet_name: Optional[str],
-    user_id: Optional[str],
-    file_bytes: bytes | None,
+    file_id: str, sheet_name: Optional[str], user_id: Optional[str], file_bytes: bytes | None,
 ) -> str:
-    """Resolve xlsx text. ``file_bytes`` is the bytes already downloaded by
-    the probe — passed through to fetch_parsed_text on the default path so
-    we don't re-download from storage. Raises RuntimeError on bad sheet_name
-    or missing bytes when sheet_name is set."""
     from core.files.artifacts.reader import fetch_parsed_text
     from core.files.content.spreadsheet_parser import parse_xlsx_single_sheet
 
@@ -65,37 +57,18 @@ async def _resolve_xlsx_text(
         if file_bytes is None:
             raise RuntimeError("无法下载文件字节，无法按 sheet 读取")
         return await asyncio.to_thread(parse_xlsx_single_sheet, file_bytes, sheet_name)
-    return await asyncio.to_thread(
-        fetch_parsed_text, file_id, user_id=user_id, prefetched_bytes=file_bytes
-    )
+    return await asyncio.to_thread(fetch_parsed_text, file_id, user_id=user_id, prefetched_bytes=file_bytes)
 
 
 def _probe_pptx_slide_count(file_id: str, filename: str, user_id: Optional[str] = None) -> tuple[int, bytes | None]:
-    """Cheaply count slides and return the bytes for reuse. Returns
-    ``(0, None)`` on download failure, ``(count, bytes)`` on success."""
     from core.files.content.presentation_parser import parse_pptx_slide_count
-    from core.files.artifact_bytes import download_artifact_bytes as _download_artifact_bytes
 
-    file_bytes = _download_artifact_bytes(file_id, filename, "read_artifact pptx", user_id=user_id)
-    if file_bytes is None:
-        return 0, None
-    try:
-        return parse_pptx_slide_count(file_bytes), file_bytes
-    except RuntimeError as e:
-        logger.warning("read_artifact: count slides failed for %s: %s", file_id, e)
-        return 0, file_bytes
+    return _probe_artifact(file_id, filename, user_id, "read_artifact pptx", parse_pptx_slide_count, 0)
 
 
 async def _resolve_pptx_text(
-    file_id: str,
-    slide_index: Optional[int],
-    user_id: Optional[str],
-    file_bytes: bytes | None,
+    file_id: str, slide_index: Optional[int], user_id: Optional[str], file_bytes: bytes | None,
 ) -> str:
-    """Resolve pptx text via in-process python-pptx. ``file_bytes`` is the
-    bytes the probe already downloaded — passed through to fetch_parsed_text
-    on the default path so we don't re-download. Raises RuntimeError on
-    bad slide_index or missing bytes."""
     from core.files.artifacts.reader import fetch_parsed_text
     from core.files.content.presentation_parser import parse_pptx_slide
 
@@ -103,20 +76,11 @@ async def _resolve_pptx_text(
         if file_bytes is None:
             raise RuntimeError("无法下载文件字节，无法按 slide_index 读取")
         return await asyncio.to_thread(parse_pptx_slide, file_bytes, slide_index)
-    return await asyncio.to_thread(
-        fetch_parsed_text, file_id, user_id=user_id, prefetched_bytes=file_bytes
-    )
+    return await asyncio.to_thread(fetch_parsed_text, file_id, user_id=user_id, prefetched_bytes=file_bytes)
 
 
 def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> None:
-    """Register the read_artifact tool for on-demand reading of uploaded files.
-
-    The tool returns paginated parsed text for an artifact, reading from
-    Artifact.parsed_text cache when available (otherwise parses + caches).
-    Used to implement cross-turn file access: hooks inject only file summaries
-    for historical files, and the agent calls this tool when it needs full
-    content.
-    """
+    """Register the read_artifact tool for on-demand reading of uploaded files."""
 
     async def read_artifact(
         file_id: str,
@@ -156,48 +120,20 @@ def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> N
             ``budget_remaining`` 为 0 时下次调用会被拒绝；如果还需要更多内容，
             请缩小范围，或使用当前已启用的专用文件处理能力。
         """
-        import json as _json
-
         from core.files.artifacts.reader import fetch_parsed_text, load_artifact_meta
         from core.llm.constants import MAX_FILE_CONTENT_CHARS
         from core.llm.runtime.turn_state import get_artifact_read_state
 
         fid = (file_id or "").strip()
         if not fid:
-            return ToolChunk(content=[TextBlock(
-                type="text",
-                text=_json.dumps({"error": "file_id 不能为空"}, ensure_ascii=False),
-            )])
-
+            return resp_json({"error": "file_id 不能为空"})
         if sheet_name is not None and slide_index is not None:
-            return ToolChunk(content=[TextBlock(
-                type="text",
-                text=_json.dumps(
-                    {"error": "sheet_name 与 slide_index 互斥（分别用于 xlsx / pptx）"},
-                    ensure_ascii=False,
-                ),
-            )])
+            return resp_json({"error": "sheet_name 与 slide_index 互斥（分别用于 xlsx / pptx）"})
 
-        # Every storage/DB/parse step below runs in a worker thread. This tool is
-        # ``async``, so calling them inline blocks the single event loop that also drives
-        # every open SSE stream — and a parse-cache miss here means the same blocking POST
-        # to the external file-parser service that costs tens of seconds on a large PDF.
-        # Blocking it mid-answer stalls streaming for every chat on the instance.
         meta = await asyncio.to_thread(load_artifact_meta, fid, user_id=user_id)
         if meta is None:
-            return ToolChunk(content=[TextBlock(
-                type="text",
-                text=_json.dumps(
-                    {"error": f"文件 {fid} 不存在、已删除，或无权访问"},
-                    ensure_ascii=False,
-                ),
-            )])
+            return resp_json({"error": f"文件 {fid} 不存在、已删除，或无权访问"})
 
-        # File-type-aware text resolution. The probe runs BEFORE parsing
-        # so that error responses (bad sheet_name / out-of-range slide_index)
-        # can still surface sheet_names / slide_count to help the model
-        # self-correct on the next call. Bytes downloaded by the probe are
-        # threaded through to the resolver to avoid a second storage hit.
         extras: dict = {}
         try:
             if _is_xlsx_meta(meta):
@@ -220,24 +156,16 @@ def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> N
                 text = await _resolve_pptx_text(fid, slide_index, user_id, file_bytes)
             else:
                 if sheet_name is not None or slide_index is not None:
-                    raise RuntimeError(
-                        "sheet_name / slide_index 仅对 xlsx / pptx 文件有效"
-                    )
+                    raise RuntimeError("sheet_name / slide_index 仅对 xlsx / pptx 文件有效")
                 text = await asyncio.to_thread(fetch_parsed_text, fid, user_id=user_id)
         except RuntimeError as e:
-            err = {"error": str(e), "file_id": fid, "filename": meta.get("filename")}
-            err.update(extras)
-            return ToolChunk(content=[TextBlock(
-                type="text", text=_json.dumps(err, ensure_ascii=False),
-            )])
+            return resp_json({"error": str(e), "file_id": fid, "filename": meta.get("filename"), **extras})
 
         if not text:
-            error = meta.get("parse_error") or "文件暂无可读文本内容"
-            err = {"error": error, "filename": meta.get("filename"), "file_id": fid}
-            err.update(extras)
-            return ToolChunk(content=[TextBlock(
-                type="text", text=_json.dumps(err, ensure_ascii=False),
-            )])
+            return resp_json({
+                "error": meta.get("parse_error") or "文件暂无可读文本内容",
+                "filename": meta.get("filename"), "file_id": fid, **extras,
+            })
 
         total = len(text)
         try:
@@ -250,77 +178,32 @@ def register_read_artifact(toolkit: Toolkit, user_id: Optional[str] = None) -> N
             lim = _READ_ARTIFACT_DEFAULT_LIMIT
         lim = max(1, min(lim, _READ_ARTIFACT_MAX_LIMIT))
 
-        # ── Per-turn cumulative budget guard ──────────────────────────────
-        # Bound cumulative tool output so repeated pagination cannot explode
-        # a single turn's context.
         state = get_artifact_read_state()
         already_read = state.get(fid, 0)
         budget_remaining = max(0, MAX_FILE_CONTENT_CHARS - already_read)
-
         if budget_remaining <= 0:
-            mime = (meta.get("mime_type") or "").lower()
-            filename = (meta.get("filename") or "").lower()
-            is_xlsx = "spreadsheetml.sheet" in mime or filename.endswith(".xlsx")
-            hint = (
-                f"该文件本轮已累计读取 {already_read} 字符，达到 "
-                f"{MAX_FILE_CONTENT_CHARS} 字符的单文件读取上限。"
+            hint = f"该文件本轮已累计读取 {already_read} 字符，达到 {MAX_FILE_CONTENT_CHARS} 字符的单文件读取上限。"
+            hint += (
+                " 如需处理整张表，请使用当前已启用的专用表格处理能力；不要继续用 read_artifact 翻完整张表。"
+                if _is_xlsx_meta(meta)
+                else " 如需更多内容，请缩小范围（精准 offset/limit）后再试。"
             )
-            if is_xlsx:
-                hint += (
-                    " 如需处理整张表，请使用当前已启用的专用表格处理能力；"
-                    "不要继续用 read_artifact 翻完整张表。"
-                )
-            else:
-                hint += " 如需更多内容，请缩小范围（精准 offset/limit）后再试。"
-            return ToolChunk(content=[TextBlock(
-                type="text",
-                text=_json.dumps(
-                    {
-                        "error": hint,
-                        "file_id": fid,
-                        "filename": meta.get("filename"),
-                        "total_chars": total,
-                        "read_chars_so_far": already_read,
-                        "budget_remaining": 0,
-                    },
-                    ensure_ascii=False,
-                ),
-            )])
+            return resp_json({
+                "error": hint, "file_id": fid, "filename": meta.get("filename"),
+                "total_chars": total, "read_chars_so_far": already_read, "budget_remaining": 0,
+            })
 
-        # Clamp this call's slice to whatever budget is left.
-        effective_lim = min(lim, budget_remaining)
-
-        if off >= total:
-            content_slice = ""
-            next_offset = total
-        else:
-            content_slice = text[off: off + effective_lim]
-            next_offset = off + len(content_slice)
-
-        # Update tracker AFTER computing the slice.
+        content_slice = "" if off >= total else text[off : off + min(lim, budget_remaining)]
+        next_offset = total if off >= total else off + len(content_slice)
         state[fid] = already_read + len(content_slice)
-        budget_remaining_after = max(
-            0, MAX_FILE_CONTENT_CHARS - state[fid]
-        )
-
-        result = {
-            "file_id": fid,
-            "filename": meta.get("filename"),
-            "mime_type": meta.get("mime_type"),
-            "total_chars": total,
-            "offset": off,
-            "returned_chars": len(content_slice),
-            "has_more": next_offset < total,
-            "next_offset": next_offset if next_offset < total else None,
-            "content": content_slice,
-            "read_chars_so_far": state[fid],
-            "budget_remaining": budget_remaining_after,
-        }
-        result.update(extras)
-        return ToolChunk(content=[TextBlock(
-            type="text",
-            text=_json.dumps(result, ensure_ascii=False),
-        )])
+        return resp_json({
+            "file_id": fid, "filename": meta.get("filename"), "mime_type": meta.get("mime_type"),
+            "total_chars": total, "offset": off, "returned_chars": len(content_slice),
+            "has_more": next_offset < total, "next_offset": next_offset if next_offset < total else None,
+            "content": content_slice, "read_chars_so_far": state[fid],
+            "budget_remaining": max(0, MAX_FILE_CONTENT_CHARS - state[fid]),
+            **extras,
+        })
 
     toolkit.append(function_tool(read_artifact))
     logger.info("[factory] Registered read_artifact tool (user=%s)", user_id)

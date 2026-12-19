@@ -7,47 +7,82 @@ from collections.abc import Mapping
 from typing import Any, Dict, List
 from agentscope.message import Msg
 
-from core.llm.context.adapter import AgentScopeContextAdapter
+from core.llm.constants import (
+    CONTEXT_META_KEY,
+    CONTEXT_SEQUENCE_STRIDE,
+    SESSION_CONTEXT_META_KEY,
+    VISIBILITY_MODEL,
+)
+from core.llm.context import message_defaults
 
 
+def _provenance(
+    explicit: Mapping[str, Any], role: str, block_type: str, *, created_seq: int, index: int
+) -> Dict[str, Any]:
+    """Where one history block came from, as the context adapter reads it back.
 
-
-def dict_to_msg(d: Dict[str, Any], *, created_seq: int = 0) -> Any:
-    """Convert a dict message (OpenAI format) to an AgentScope Msg.
-
-    ``content`` may be either a ``str`` or a ``list[ContentBlock]`` —
-    AgentScope's :class:`Msg` accepts both. The "tool" role (used by the
-    structured tool-call replay path to mark a tool_result carrier) maps
-    to ``role="user"`` since AgentScope Msg only supports user/assistant/system.
+    Only identity, position and policy travel here; the content hash and token
+    estimate are left to the per-request assembly, which derives them from the
+    block itself.
     """
-    role = d.get("role", "user")
+    return {
+        "item_id": str(explicit.get("item_id") or f"session:{created_seq}:block:{index}"),
+        **message_defaults.resolve_provenance(
+            explicit,
+            message_defaults.defaults(role, block_type),
+            block_type,
+            default_seq=created_seq * CONTEXT_SEQUENCE_STRIDE + index,
+        ),
+        "pair_id": explicit.get("pair_id") or None,
+        "message_group": f"session:{created_seq}",
+    }
+
+
+def dict_to_msg(d: Mapping[str, Any], *, created_seq: int = 0) -> Msg:
+    """Render one persisted history row as the AgentScope message the model sees.
+
+    ``content`` may be a ``str`` or a ``list[ContentBlock]``. Each block carries
+    its provenance entry in ``metadata`` so budgeting and compaction later know
+    what it is and where it sits; the message is built once, straight from the
+    row.
+    """
+    raw_role = d.get("role", "user")
+    role = message_defaults.message_role(raw_role)
+    name = str(d.get("name", raw_role) or role)
     content = d.get("content", "")
-    name = d.get("name", role)
-
-    # Map roles: "human" -> "user", "ai"/"assistant" -> "assistant".
-    # ⚠️ AgentScope 2.0: tool_call / tool_result blocks may **only** be attached
-    # to assistant messages (user allows only text/data, system only text). The
-    # 1.x practice of putting tool_result on "tool"→"user" is rejected by Msg
-    # validation in 2.0, so "tool" now maps to "assistant".
-    # (The dict layer still keeps the "tool" marker so compaction can tell a
-    # result carrier from a step boundary — see core/llm/runtime/model_steps.py.)
-    role_map = {"human": "user", "ai": "assistant", "tool": "assistant"}
-    role = role_map.get(role, role)
-
-    # Ensure valid role
-    if role not in ("user", "assistant", "system"):
-        role = "user"
-
-    # AgentScope construction is centralized in AgentScopeContextAdapter so
-    # provenance metadata survives history replay and final request assembly.
-    prepared = dict(d)
-    prepared.update(role=role, name=name, content=content)
-    return AgentScopeContextAdapter().message_from_session_dict(
-        prepared,
-        created_seq=created_seq,
+    blocks = (
+        content
+        if isinstance(content, list)
+        else ([{"type": "text", "text": content}] if content else [])
     )
+    explicit = d.get(SESSION_CONTEXT_META_KEY)
+    if not isinstance(explicit, Mapping):
+        explicit = {}
 
-
+    kept: List[Any] = []
+    entries: List[Dict[str, Any]] = []
+    render_role = ""
+    for index, block in enumerate(blocks):
+        block_type = str(
+            (block.get("type") if isinstance(block, Mapping) else getattr(block, "type", ""))
+            or ""
+        )
+        entry = _provenance(explicit, role, block_type, created_seq=created_seq, index=index)
+        if entry["visibility"] != VISIBILITY_MODEL:
+            continue
+        # One row renders as one message, in the role of its first visible
+        # block; a row never mixes render roles.
+        if entries and entry["render_role"] != render_role:
+            break
+        render_role = entry["render_role"]
+        kept.append(block)
+        entries.append(entry)
+    return Msg(
+        name=name,
+        role=render_role or role,
+        content=kept,
+        metadata={CONTEXT_META_KEY: entries},
+    )
 
 
 def session_to_msgs(session_messages: List[Dict[str, Any]]) -> List[Any]:

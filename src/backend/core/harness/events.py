@@ -15,8 +15,14 @@ from typing import Any
 from core.harness.observation_writer import observation_writer
 
 
+# Immutable leaves are shared as-is: copying them buys no isolation.
+_IMMUTABLE_LEAVES = (str, int, float, bytes, type(None))
+
+
 def freeze_value(value: Any) -> Any:
     """Recursively detach and freeze a value before exposing it to consumers."""
+    if isinstance(value, _IMMUTABLE_LEAVES):
+        return value
     if isinstance(value, Mapping):
         return MappingProxyType(
             {str(key): freeze_value(item) for key, item in value.items()}
@@ -30,6 +36,8 @@ def freeze_value(value: Any) -> Any:
 
 def thaw_value(value: Any) -> Any:
     """Return a detached JSON-friendly copy for persistence."""
+    if isinstance(value, _IMMUTABLE_LEAVES):
+        return value
     if isinstance(value, Mapping):
         return {str(key): thaw_value(item) for key, item in value.items()}
     if isinstance(value, (tuple, list)):
@@ -41,6 +49,9 @@ def thaw_value(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class Event:
+    """One recorded fact. ``create`` freezes the payload once, so sinks, stores
+    and observers all share the same read-only instance."""
+
     run_id: str
     event_type: str
     phase: str
@@ -70,17 +81,6 @@ EventHandler = Callable[[Event], Awaitable[None] | None]
 EventStore = Callable[[Event], Event]
 
 
-def _detach(event: Event) -> Event:
-    return Event(
-        run_id=event.run_id,
-        event_type=event.event_type,
-        phase=event.phase,
-        payload=freeze_value(event.payload),
-        created_at=event.created_at,
-        event_seq=event.event_seq,
-    )
-
-
 def store_events(store: EventStore, events: Sequence[Event]) -> tuple[Event, ...]:
     """Write a batch through ``store.store_many`` when the store supports it."""
     store_many = getattr(store, "store_many", None)
@@ -93,7 +93,7 @@ MEMORY_EVENT_LIMIT = 256
 
 
 class EventSink:
-    """Append first, then notify observers with immutable detached events.
+    """Append first, then notify observers with immutable events.
 
     Event handlers have no decision channel and never receive an execution
     object. Exceptions are isolated, so an observer cannot alter control flow.
@@ -118,18 +118,17 @@ class EventSink:
 
     async def append(self, event: Event) -> Event:
         """Store, then notify: observers see the durable sequence number."""
-        detached = _detach(event)
-        recorded = detached
+        recorded = event
         if self._store is not None:
             try:
                 recorded = await asyncio.wait_for(
-                    asyncio.to_thread(self._store, detached),
+                    asyncio.to_thread(self._store, event),
                     timeout=self._store_timeout_ms / 1_000,
                 )
             except Exception:  # noqa: BLE001
                 # Observability must not become an execution mutation/failure
                 # channel. Durable stores log their own failures.
-                recorded = detached
+                recorded = event
         self._memory.append(recorded)
         await self._notify(recorded)
         return recorded
@@ -140,21 +139,19 @@ class EventSink:
         The durable write is queued for the background observation writer, so
         the returned and observed event carries no ``event_seq``.
         """
-        detached = _detach(event)
         if self._store is not None:
-            observation_writer().submit(self._store, store_events, detached.run_id, (detached,))
-        self._memory.append(detached)
-        await self._notify(detached)
-        return detached
+            observation_writer().submit(self._store, store_events, event.run_id, (event,))
+        self._memory.append(event)
+        await self._notify(event)
+        return event
 
     async def _notify(self, recorded: Event) -> None:
         for handler in tuple(self._handlers):
-            consumer_copy = _detach(recorded)
             try:
 
                 async def notify(
                     callback: EventHandler = handler,
-                    observed: Event = consumer_copy,
+                    observed: Event = recorded,
                 ) -> None:
                     result: Any
                     if inspect.iscoroutinefunction(callback):

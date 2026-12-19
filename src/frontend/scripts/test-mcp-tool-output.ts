@@ -7,15 +7,8 @@
 import { unwrapMcpResult } from '../src/utils/mcpResult';
 import { extractArtifactOutputs } from '../src/utils/fileParser';
 
-let failed = 0;
-function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) {
-    console.log(`  ok   ${name}`);
-  } else {
-    failed += 1;
-    console.error(`  FAIL ${name}`, extra ?? '');
-  }
-}
+import { createCheckRunner } from './lib/ts-test-helpers';
+const { check, finish } = createCheckRunner('all MCP tool output checks passed');
 
 const search = { result: { status: 'complete', results: [{ title: 'Doc', url: 'https://example.org' }] } };
 
@@ -68,8 +61,4 @@ const artifacts = extractArtifactOutputs({
 });
 check('artifacts are found inside an MCP envelope', artifacts.length === 1 && artifacts[0].file_id === 'f1', artifacts);
 
-if (failed) {
-  console.error(`\n${failed} check(s) failed`);
-  process.exit(1);
-}
-console.log('\nall MCP tool output checks passed');
+finish();

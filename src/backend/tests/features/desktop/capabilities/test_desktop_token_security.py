@@ -4,7 +4,6 @@ from __future__ import annotations
 from features.desktop.bridge import client as bridge_client
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.api import desktop_capability
-from features.desktop.api import desktop_capability_state
 
 import asyncio
 import base64
@@ -14,11 +13,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from api.deps import require_config
-from features.desktop.api import desktop_capability as routes
 from core.auth import session
 from core.config.settings import settings
 from features.desktop.capability import service as cap
-from features.desktop.capability import credentials as credentials
 from features.desktop.capability import security as security
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

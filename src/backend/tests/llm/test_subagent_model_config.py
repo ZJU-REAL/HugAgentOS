@@ -1,17 +1,15 @@
 """Subagent model selection through the configuration API and real executor."""
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
 from api.deps import require_system_settings
 from api.routes.v1 import models as routes
-from core.db.engine import get_db
 from core.models.repository import create_provider
 from core.models import config as model_config
 from core.models.config import ModelConfigService
-from tests.db_support import share_session
+from tests.http_support import make_api_app
 
 
 @pytest.fixture
@@ -19,11 +17,7 @@ def model_api(db_session, monkeypatch):
     service = ModelConfigService()
     monkeypatch.setattr(ModelConfigService, "_instance", service)
     monkeypatch.setattr(model_config, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[require_system_settings] = lambda: None
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
+    app = make_api_app(routes.router, db_session=db_session, overrides={require_system_settings: lambda: None}, monkeypatch=monkeypatch)
     with TestClient(app) as client:
         yield client, service, db_session
 
@@ -36,7 +30,7 @@ def add_provider(db, name="child", provider_type="chat"):
         base_url="https://example.invalid/v1",
         api_key="test-key",
         model_name=name,
-        extra_config={"context_length": 32768, "api_protocol": "chat_completions"},
+        extra_config={"context_length": 32768, "api_protocol": "chat_completions", "thinking_off": "chat_template_kwargs"},
     )
 
 
@@ -135,7 +129,7 @@ with SessionLocal() as db:
             db, display_name=name, provider_type="chat",
             base_url=f"http://127.0.0.1:{server.server_port}/v1",
             api_key="test-only", model_name=name,
-            extra_config={"context_length": 32768, "api_protocol": "chat_completions"},
+            extra_config={"context_length": 32768, "api_protocol": "chat_completions", "thinking_off": "chat_template_kwargs"},
         ).provider_id
     main_id = add("system-default")
     selected_id = add("user-selected")
@@ -197,22 +191,22 @@ async def run():
 try:
     asyncio.run(run())
     if scenario in ("inherit_builtin", "shared_builtin", "system_default"):
-        from core.llm.subagents.tool import _run_subagent_in_thread
+        from core.llm.subagents.execution import run_subagent
         events = []
-        ok, output, _, _ = _run_subagent_in_thread(
+        ok, output, _, _ = asyncio.run(run_subagent(
             "builtin.worker", "worker", "Reply done", "", "",
             parent_runtime={"model_provider_id": None if scenario == "system_default" else selected_id, "chat_mode": "fast"},
             emit=events.append,
-        )
+        ))
         assert ok, output
         assert output == "done"
         expected = "shared-child" if scenario == "shared_builtin" else "system-default" if scenario == "system_default" else "user-selected"
         assert requests[-1]["model"] == expected
         assert requests[-1]["chat_template_kwargs"]["enable_thinking"] is False
         if scenario == "system_default":
-            ok, output, _, _ = _run_subagent_in_thread(
+            ok, output, _, _ = asyncio.run(run_subagent(
                 "builtin.worker", "worker", "Reply done", "", "",
-                parent_runtime={"chat_mode": "fast"}, emit=events.append)
+                parent_runtime={"chat_mode": "fast"}, emit=events.append))
             assert ok, output
             asyncio.run(run())
 finally:

@@ -5,10 +5,7 @@
   --jx-pv-line:var(--color-border);
   --jx-pv-surface:var(--color-bg-container);
   --jx-pv-surface-soft:var(--color-fill-hover);
-  --jx-pv-accent:var(--color-text);
-  --jx-pv-accent-soft:var(--color-fill);
   --jx-pv-danger:var(--color-error-text);
-  --jx-pv-danger-soft:var(--color-fill-hover);
   /* 图表分类色：一个蓝，其余用深浅不同的灰和浅蓝拉开 */
   --jx-pv-c1:var(--color-primary);
   --jx-pv-c2:var(--color-text);

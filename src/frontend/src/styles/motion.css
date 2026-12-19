@@ -1,131 +1,55 @@
-/* ══════════════════════════════════════════
-   全局动画原语（motion primitives）
-   命名规范：keyframes 用 jx-kf-<name>，工具类用 jx-anim-<name>。
-   仅允许 opacity / transform。新增 keyframes 前先看这里有没有同语义原语。
-   TS 侧镜像常量见 utils/motionTokens.ts / motionVariants.ts。
-
-   防「历史回放重播」的三种标准姿势（不要发明第四种）：
-   ① motion 组件：<AnimatePresence initial={false}> / initial={false}；
-   ② 消息类按挂载时间戳门控（FRESH_ENTER_WINDOW_MS，见 motionTokens.ts）；
-   ③ CSS 入场动画靠稳定 key 不重挂即不重播。
-
-   入场类统一用 fill-mode: backwards（不用 both/forwards——forwards 会把
-   终帧 transform 钉在元素上，压住后续 :hover 的 transform）。
-   ══════════════════════════════════════════ */
-
-/* 1. fade-in-up：消息 / 卡片 / 确认条入场。
-   位移量可用 --fadeInUp-distance 覆盖（默认 10px）。 */
 @keyframes jx-kf-fadeInUp {
-  from { opacity: 0; transform: translateY(var(--fadeInUp-distance, 10px)); }
-  to   { opacity: 1; transform: translateY(0); }
+  from{opacity: 0; transform: translateY(var(--fadeInUp-distance, 10px));}
+  to{opacity: 1; transform: translateY(0);}
 }
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
 @media (prefers-reduced-motion: reduce) {
-  @keyframes jx-kf-fadeInUp { from, to { opacity: 1; transform: translateY(0) } }
-}
-
-.jx-anim-fadeInUp {
-  animation: jx-kf-fadeInUp var(--motion-duration-slow) var(--motion-ease-brand-out) backwards;
-}
-
-/* 2. fade-in：纯透明度入场（不适合位移的大面积区域 / iframe 容器） */
-@keyframes jx-kf-fadeIn { from { opacity: 0; } to { opacity: 1; } }
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-kf-fadeIn { from, to { opacity: 1 } }
-}
-
-.jx-anim-fadeIn {
-  animation: jx-kf-fadeIn var(--motion-duration-normal) var(--motion-ease-standard) backwards;
-}
-
-/* 3. CSS stagger：静态列表入场编排（动态增删走 motion variants）。
-   用法：父容器加 .jx-anim-stagger，子项 style={staggerStyle(i)}（motionTokens helper）。
-   步长可用容器级 --stagger-step 覆盖（默认 --motion-stagger-step）。 */
-.jx-anim-stagger > * {
-  animation: jx-kf-fadeInUp var(--motion-duration-normal) var(--motion-ease-brand-out) backwards;
-  animation-delay: calc(var(--stagger-i, 0) * var(--stagger-step, var(--motion-stagger-step)));
-}
-
-/* 4. flash：跳转定位 / 保存成功的一次性高亮。
-   颜色 --flash-color（默认主色淡底）、时长 --flash-dur 可覆盖。
-   表格行场景用 .jx-anim-flash-row 挂 rowClassName（antd td 自带底色，须写在 > td 上）。 */
-@keyframes jx-kf-flash {
-  0%   { background-color: var(--flash-color, var(--color-primary-bg)); }
-  100% { background-color: transparent; }
-}
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-kf-flash { from, to { background-color: transparent } }
-}
-
-.jx-anim-flash { animation: jx-kf-flash var(--flash-dur, 1.2s) var(--motion-ease-standard) 1; }
-.jx-anim-flash-row > td { animation: jx-kf-flash var(--flash-dur, 1.2s) var(--motion-ease-standard) 1; }
-
-/* 5. status-in：状态图标 / 徽标切换落定（key 变化重挂触发） */
-@keyframes jx-kf-statusIn {
-  from { opacity: 0; transform: scale(.7); }
-  to   { opacity: 1; transform: scale(1); }
-}
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-kf-statusIn { from, to { opacity: 1; transform: scale(1) } }
-}
-
-.jx-anim-statusIn {
-  animation: jx-kf-statusIn var(--motion-duration-fast) var(--motion-ease-brand-out) backwards;
-}
-
-/* 6. ripple：运行中 / 告警的扩散涟漪（compositor-only，替代 box-shadow 扩散动画）。
-   挂宿主元素；颜色 --ripple-color、扩散倍数 --ripple-scale、周期 --ripple-dur 可覆盖。 */
-@keyframes jx-kf-ripple {
-  from { transform: scale(1); opacity: .45; }
-  to   { transform: scale(var(--ripple-scale, 1.9)); opacity: 0; }
-}
-/* motion-stop: 减弱动效下定格在终态（同名关键帧后定义者胜，用到它的规则一起生效） */
-@media (prefers-reduced-motion: reduce) {
-  @keyframes jx-kf-ripple { from, to { transform: scale(var(--ripple-scale, 1.9)); opacity: 0 } }
-}
-
-.jx-anim-ripple { position: relative; }
-/* motion-stop: 涟漪强调，纯装饰 */
-.jx-anim-ripple::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  border: 2px solid var(--ripple-color, var(--color-primary));
-  animation: jx-kf-ripple var(--ripple-dur, 1.6s) ease-out infinite;
-  pointer-events: none;
-}
-
-/* ══════════ 无障碍：reduced motion ══════════
- * 边界：**我们只降级自己的动效**，第三方组件的动效交给它自己的开关。
- *
- * 1) 过渡（transition）全局归零。过渡是一次性的，归零不会让任何东西看起来卡住。
- *    不能改成正数：CSS 初始 transition-property 是 all，会让 Ant Design 弹层定位用的
- *    left/top 也产生过渡；rc-trigger 在同一帧同步测量时会读到 -1000vw 的动画起点，
- *    导致下拉框永久停在屏幕外。
- *
- * 2) 动画（animation）**不做全局压制**。历史上这里是一条
- *    `*{animation-iteration-count:1 !important}`，它会把一切循环动画冻住——包括第三方
- *    组件的加载转圈。转圈停下就不再表示「在跑」，只剩一枚静止残圈，比动起来更像卡死；
- *    而 antd 里只有 Spin 输出 aria-busy，按钮 / 下拉 / 上传的转圈都没有任何可判定的语义，
- *    我们又不该去枚举别人家的类名来挽救（人家改版就悄悄失效）。
- *    现在改为：**每条装饰性关键帧在自己的定义处就地给出一份「定格在终态」的同名覆盖版**
- *    （同名 @keyframes 后定义者胜，用到它的规则自动一起降级，不需要任何选择器，
- *    也就不可能误伤第三方）。工作指示器的关键帧不给覆盖版，于是原样继续动。
- *    构建门禁 scripts/check-loading-motion.mjs 强制每条关键帧二选一，漏了就挂构建。
- *
- * 3) antd 自己的动效由它自己的 motion token 关闭（见 appTheme.ts）：该开关只归零过渡
- *    时长，不碰 Spin / 按钮 loading 的转圈——正是我们要的语义。
- */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0s !important;
-    transition-delay: 0s !important;
-    scroll-behavior: auto !important;
+  @keyframes jx-kf-fadeInUp {
+    from, to{opacity: 1; transform: translateY(0)}
   }
+}
+.jx-anim-fadeInUp{animation: jx-kf-fadeInUp var(--motion-duration-slow) var(--motion-ease-brand-out) backwards;}
+@keyframes jx-kf-fadeIn {
+  from{opacity: 0;}
+  to{opacity: 1;}
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes jx-kf-fadeIn {
+    from, to{opacity: 1}
+  }
+}
+.jx-anim-fadeIn{animation: jx-kf-fadeIn var(--motion-duration-normal) var(--motion-ease-standard) backwards;}
+.jx-anim-stagger > *{animation: jx-kf-fadeInUp var(--motion-duration-normal) var(--motion-ease-brand-out) backwards; animation-delay: calc(var(--stagger-i, 0) * var(--stagger-step, var(--motion-stagger-step)));}
+@keyframes jx-kf-flash {
+  0%{background-color: var(--flash-color, var(--color-primary-bg));}
+  100%{background-color: transparent;}
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes jx-kf-flash {
+    from, to{background-color: transparent}
+  }
+}
+.jx-anim-flash, .jx-anim-flash-row > td{animation: jx-kf-flash var(--flash-dur, 1.2s) var(--motion-ease-standard) 1;}
+@keyframes jx-kf-statusIn {
+  from{opacity: 0; transform: scale(.7);}
+  to{opacity: 1; transform: scale(1);}
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes jx-kf-statusIn {
+    from, to{opacity: 1; transform: scale(1)}
+  }
+}
+.jx-anim-statusIn{animation: jx-kf-statusIn var(--motion-duration-fast) var(--motion-ease-brand-out) backwards;}
+@keyframes jx-kf-ripple {
+  from{transform: scale(1); opacity: .45;}
+  to{transform: scale(var(--ripple-scale, 1.9)); opacity: 0;}
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes jx-kf-ripple {
+    from, to{transform: scale(var(--ripple-scale, 1.9)); opacity: 0}
+  }
+}
+.jx-anim-ripple{position: relative;}
+.jx-anim-ripple::after{content: ''; position: absolute; inset: 0; border-radius: inherit; border: 2px solid var(--ripple-color, var(--color-primary)); animation: jx-kf-ripple var(--ripple-dur, 1.6s) ease-out infinite; pointer-events: none;}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after{transition-duration: 0s !important; transition-delay: 0s !important; scroll-behavior: auto !important;}
 }

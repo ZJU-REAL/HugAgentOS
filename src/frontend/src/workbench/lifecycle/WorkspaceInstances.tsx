@@ -1,5 +1,4 @@
 import {DiagnosticFailure} from '../DiagnosticFailure';
-import {workspaceFailureCode} from '../workspaceFailureCode';
 import {Component,useEffect,useMemo,type ReactNode} from 'react';
 import {t} from '../../i18n';
 import {HostNotice} from '../ui';
@@ -100,4 +99,10 @@ function RetainedInstance<T>({entry,pool,schemaVersion,render,register}:{
   {entry.error===undefined && entry.value===undefined && <HostNotice tone="loading" placement="page">{t('正在加载插件模块…')}</HostNotice>}
   {entry.value!==undefined && entry.error===undefined && render(entry,extension,actions)}
  </section>;
+}
+
+function workspaceFailureCode(value:unknown):'bridge_timeout'|'page_failed'|undefined {
+ if(value==='bridge_timeout')return 'bridge_timeout';
+ if(value==='page_failed'||value==='host_incompatible'||value==='invalid_message')return 'page_failed';
+ return undefined;
 }

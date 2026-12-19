@@ -5,18 +5,18 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from api.deps import require_system_settings
 from api.routes.v1 import prompt_management
 from core.agent_runtime import prepare_main
+from core.llm.factory.turn_inputs import TurnInputs
 from core.db.engine import get_db
 from core.llm import prompt_rendering, prompt_versions, tools
 from core.llm.factory.prompts import system as phase
 from core.llm.factory.prompts.scheduled_task import _prompt_text, is_scheduled_task_turn
 from core.llm.factory.request import AgentRequest
 from tests.prompts.test_prompt_version_freshness import prompt_db  # noqa: F401
+from tests.http_support import make_api_client
 
 KIND = "automation_task"
 
@@ -121,7 +121,7 @@ async def test_main_agent_entry_marks_the_scheduled_turn(monkeypatch, context, e
         context={"user_id": "u1", "chat_id": "c1", **context},
         memory_enabled=False, memory_workspace_id="default", mentioned_ids=[],
     )
-    await prepare_main._assemble(turn, [], False)
+    await prepare_main._assemble(turn, [], False, TurnInputs())
     assert captured["scheduled_task_turn"] is expected
 
 
@@ -133,11 +133,7 @@ def console(prompt_db):  # noqa: F811
         with sessions() as session:
             yield session
 
-    app = FastAPI()
-    app.include_router(prompt_management.router)
-    app.dependency_overrides[get_db] = db
-    app.dependency_overrides[require_system_settings] = lambda: None
-    return TestClient(app)
+    return make_api_client(prompt_management.router, overrides={get_db: db, require_system_settings: lambda: None})
 
 
 def test_prompt_is_managed_from_the_console_and_takes_effect(console):

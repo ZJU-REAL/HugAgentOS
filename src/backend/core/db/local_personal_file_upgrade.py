@@ -3,6 +3,7 @@ from pathlib import PurePosixPath
 
 import sqlalchemy as sa
 
+from core.db._sqlite_ddl import column_names, ensure_columns, table_names
 from core.db.constants import PERSONAL_FILE_INDEX_NAMES
 
 JOURNAL = 'personal_filename_repairs'
@@ -35,32 +36,44 @@ def _replacement(filename, artifact_id, scope, occupied):
         attempt += 1
 
 
+def _indexes_in_place(bind):
+    """Once both unique indexes exist SQLite refuses every duplicate, whichever release writes."""
+    with bind.connect() as connection:
+        inspector = sa.inspect(connection)
+        if not inspector.has_table('artifacts'):
+            return False
+        return set(PERSONAL_FILE_INDEX_NAMES) <= {
+            row['name'] for row in inspector.get_indexes('artifacts')}
+
+
 def reconcile_local_personal_filenames(bind):
     """Rename duplicate metadata atomically; never move bytes or change artifact IDs.
 
     The oldest row keeps its name. A durable journal records every change; the
     desktop installer's pre-upgrade database backup restores original names if
     startup rolls back. SQLite's write lock spans repairs and index creation.
+    A database that already has both indexes cannot hold duplicates, so it is
+    left alone without a scan or a write lock.
     """
     report = {'renamed': 0}
-    if bind.dialect.name != 'sqlite':
+    if bind.dialect.name != 'sqlite' or _indexes_in_place(bind):
         return report
     with bind.begin() as connection:
-        # Explicit BEGIN also makes SQLite DDL transactional with pysqlite.
         connection.exec_driver_sql('BEGIN IMMEDIATE')
-        inspector = sa.inspect(connection)
-        tables = set(inspector.get_table_names())
+        tables = table_names(connection)
         if 'artifacts' not in tables:
             return report
-        columns = {item['name'] for item in inspector.get_columns('artifacts')}
-        if not {'artifact_id', 'user_id', 'filename', 'title'}.issubset(columns):
+        if not {'artifact_id', 'user_id', 'filename', 'title'}.issubset(column_names(connection, 'artifacts')):
             raise RuntimeError('Legacy artifacts schema lacks file identity columns')
-        for name, kind in [('user_folder_id', 'VARCHAR(64)'), ('deleted_at', 'DATETIME')]:
-            if name not in columns:
-                connection.exec_driver_sql(f'ALTER TABLE artifacts ADD COLUMN {name} {kind}')
+        ensure_columns(
+            connection,
+            [('artifacts', 'user_folder_id', 'VARCHAR(64)'), ('artifacts', 'deleted_at', 'DATETIME')],
+            tables=tables,
+        )
         metadata = sa.MetaData()
         artifacts = sa.Table('artifacts', metadata, autoload_with=connection)
-        query = sa.select(artifacts).where(
+        wanted = ['artifact_id', 'user_id', 'user_folder_id', 'filename', 'title']
+        query = sa.select(*(artifacts.c[name] for name in wanted)).where(
             artifacts.c.deleted_at.is_(None), artifacts.c.user_id.is_not(None),
             artifacts.c.filename.is_not(None))
         ordering = ([artifacts.c.created_at] if 'created_at' in artifacts.c else [])
@@ -68,13 +81,12 @@ def reconcile_local_personal_filenames(bind):
         occupied = {(r['user_id'], r['user_folder_id'], r['filename']) for r in rows}
         if 'user_folders' in tables:
             folders = sa.Table('user_folders', metadata, autoload_with=connection)
-            query = sa.select(folders)
+            fq = sa.select(folders.c.user_id, folders.c.parent_folder_id, folders.c.name)
             if 'deleted_at' in folders.c:
-                query = query.where(folders.c.deleted_at.is_(None))
+                fq = fq.where(folders.c.deleted_at.is_(None))
             occupied.update((r['user_id'], r['parent_folder_id'], r['name'])
-                            for r in connection.execute(query).mappings())
-        seen = set()
-        journal = None
+                            for r in connection.execute(fq).mappings())
+        seen, journal = set(), None
         for row in rows:
             scope = (row['user_id'], row['user_folder_id'])
             key = (*scope, row['filename'])
@@ -82,12 +94,14 @@ def reconcile_local_personal_filenames(bind):
                 seen.add(key)
                 continue
             if journal is None:
-                journal = sa.Table(JOURNAL, metadata,
+                journal = sa.Table(
+                    JOURNAL, metadata,
                     sa.Column('artifact_id', sa.String(64), primary_key=True),
                     sa.Column('old_filename', sa.String(500), nullable=False),
                     sa.Column('old_title', sa.String(500)),
                     sa.Column('new_filename', sa.String(500), nullable=False),
-                    sa.Column('new_title', sa.String(500)))
+                    sa.Column('new_title', sa.String(500)),
+                )
                 journal.create(connection, checkfirst=True)
             name = _replacement(row['filename'], row['artifact_id'], scope, occupied)
             title = name if row['title'] == row['filename'] else row['title']

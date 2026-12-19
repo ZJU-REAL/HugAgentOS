@@ -1,4 +1,4 @@
-"""Run-time HTTP MCP discovery: failure memory, short listing cache and deferred sessions."""
+"""Run-time MCP discovery: failure memory, revision-bound listing cache, deferred and chat sessions."""
 import asyncio
 import time
 from contextlib import asynccontextmanager
@@ -16,9 +16,10 @@ from tests.llm.test_mcp_parallel_execution import probe_server
 
 @pytest.fixture(autouse=True)
 def _fresh_policy(monkeypatch):
+    # One revision for the whole test unless it moves one on purpose.
+    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: "rev-1")
     discovery.reset()
     monkeypatch.delenv("MCP_DISCOVERY_COOLDOWN_SECONDS", raising=False)
-    monkeypatch.delenv("MCP_LISTING_CACHE_TTL_SECONDS", raising=False)
     monkeypatch.delenv("MCP_ASSEMBLY_DISCOVERY_TIMEOUT_SECONDS", raising=False)
     yield
     discovery.reset()
@@ -300,34 +301,20 @@ async def test_cached_listing_is_per_user():
 
 
 @pytest.mark.asyncio
-async def test_listing_expires_and_ttl_zero_disables_it(monkeypatch):
-    monkeypatch.setenv("MCP_LISTING_CACHE_TTL_SECONDS", "0.2")
+async def test_listing_outlives_a_human_reply_gap_until_the_revision_moves(monkeypatch):
+    """No TTL: a listing is true until configuration moves anywhere (capability revision)."""
+    revision = {"value": "rev-1"}
+    monkeypatch.setattr("core.db.capability_revision.current_revision", lambda: revision["value"])
     async with probe_server(_library()) as (url, _):
         await (await discover_for_run("library", _cfg(url), user="alice")).close()
-        cached = await discover_for_run("library", _cfg(url), user="alice")
-        assert not cached.session.ready
-        await asyncio.sleep(0.25)
+        cached, sent = await _sent(lambda: discover_for_run("library", _cfg(url), user="alice"))
+        await cached.close()
+        assert sent == [] and not cached.session.ready
+
+        revision["value"] = "rev-2"  # another worker changed some MCP configuration
         fresh, sent = await _sent(lambda: discover_for_run("library", _cfg(url), user="alice"))
         await fresh.close()
-        assert "tools/list" in sent
-
-        monkeypatch.setenv("MCP_LISTING_CACHE_TTL_SECONDS", "0")
-        discovery.reset()
-        await (await discover_for_run("library", _cfg(url), user="alice")).close()
-        again = await discover_for_run("library", _cfg(url), user="alice")
-        assert again.session.ready
-        await again.close()
-
-
-@pytest.mark.asyncio
-async def test_first_party_servers_keep_listings_longer(monkeypatch):
-    monkeypatch.setenv("MCP_LISTING_CACHE_TTL_SECONDS", "0")
-    monkeypatch.setattr(discovery, "audience_for", lambda url: "library")
-    async with probe_server(_library()) as (url, _):
-        await (await discover_for_run("library", _cfg(url), user="alice")).close()
-        cached = await discover_for_run("library", _cfg(url), user="alice")
-        assert not cached.session.ready
-        assert next(iter(discovery._listings.values())).expires - time.monotonic() > 50
+        assert "tools/list" in sent and fresh.session.ready
 
 
 async def _stale_run(server, url):
@@ -339,7 +326,7 @@ async def _stale_run(server, url):
 
 
 @pytest.mark.asyncio
-async def test_changed_listing_keeps_the_server_usable_and_is_dropped():
+async def test_changed_listing_keeps_the_server_usable_and_is_replaced():
     server = _library()
     async with probe_server(server) as (url, _):
         stale, tools = await _stale_run(server, url)
@@ -352,14 +339,14 @@ async def test_changed_listing_keeps_the_server_usable_and_is_dropped():
         try:
             assert _texts(await tools["borrow"](title="Emma")) == ["borrowed Emma"]
             assert _texts(await tools["lookup"](title="Dune")) == ["found Dune"]
-            assert stale.session.connect_error is None
+            assert stale.session.connect_error is None and stale.session.surface_changed
         finally:
             await stale.close()
-        assert discovery._failures == {} and discovery._listings == {}
-        # The next run lists the server afresh and sees the change.
-        fresh = await discover_for_run("library", _cfg(url), user="alice")
+        assert discovery._failures == {}
+        # The connection replaced the listing: the next run sees the change without listing again.
+        fresh, sent = await _sent(lambda: discover_for_run("library", _cfg(url), user="alice"))
         try:
-            assert fresh.session.ready and "renew" in {t.name for t in fresh.tools}
+            assert sent == [] and "renew" in {t.name for t in fresh.tools}
             assert {t.name: t for t in fresh.tools}["lookup"].description == "Find a book (catalogue v2)."
         finally:
             await fresh.close()
@@ -506,13 +493,12 @@ async def test_configuration_changes_forget_listings_and_failures(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_expired_entries_are_dropped_on_access(monkeypatch):
-    monkeypatch.setenv("MCP_LISTING_CACHE_TTL_SECONDS", "0.1")
+async def test_listing_of_another_revision_is_dropped_on_access():
     async with probe_server(_library()) as (url, _):
         await (await discover_for_run("library", _cfg(url), user="alice")).close()
-        assert len(discovery._listings) == 1
-        await asyncio.sleep(0.15)
-        assert discovery._cached("another-key") is None
+        (key,) = discovery._listings
+        assert discovery._cached(key, "rev-1") is not None
+        assert discovery._cached(key, "rev-2") is None
         assert discovery._listings == {}
 
 
@@ -520,7 +506,7 @@ def test_state_is_safe_across_event_loop_threads():
     """Sub-agent threads run their own loops against the same module state."""
     import threading
 
-    listing = SimpleNamespace(descriptors=[], context=[], instructions="")
+    listing = SimpleNamespace(descriptors=[], context=[], instructions="", signature="s")
     errors = []
 
     def churn(worker):
@@ -528,8 +514,8 @@ def test_state_is_safe_across_event_loop_threads():
             for i in range(2000):
                 fuse = f"{worker}-{i % 50}"
                 discovery._failed(f"server-{i % 7}", fuse)
-                discovery._remember(f"{fuse}-listing", fuse, _cfg("http://remote.example/mcp"), listing)
-                discovery._cached(f"{fuse}-listing")
+                discovery._remember(f"{fuse}-listing", fuse, "rev-1", listing)
+                discovery._cached(f"{fuse}-listing", "rev-1")
                 discovery.record_success(f"server-{i % 5}")
         except Exception as exc:  # noqa: BLE001 - the assertion reports it
             errors.append(exc)

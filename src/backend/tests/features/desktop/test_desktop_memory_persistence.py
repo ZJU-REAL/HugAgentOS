@@ -64,9 +64,14 @@ from core.models.config import ModelConfigService
 memory_settings = SimpleNamespace(
     enabled=True, graph_enabled=False,
     model_name="isolated-model", model_url=url, api_key="isolated-test-key",
-    embed_model="isolated-embedding", embed_url=url, embed_api_key="isolated-test-key",
-    embed_dims=8, milvus_url=str(root / "memories.db"), milvus_token="",
+    vector_provider="milvus", milvus_url=str(root / "memories.db"), milvus_token="",
 )
+# No embedding row is assigned, so the endpoint comes from the environment and its
+# width is probed from the fake server (8) rather than configured.
+import os
+os.environ.update(MEM0_EMBED_URL=url, MEM0_EMBED_MODEL="isolated-embedding",
+                  MEM0_EMBED_API_KEY="isolated-test-key")
+os.environ.pop("MEM0_EMBED_DIMS", None)
 backend.settings = SimpleNamespace(memory=memory_settings)
 with patch.object(ModelConfigService, "get_instance",
                   return_value=SimpleNamespace(resolve=lambda role: None)):

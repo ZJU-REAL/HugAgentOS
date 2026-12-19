@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = resolve('node_modules/.tmp/project-bootstrap-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: { contents: `
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+
+const { output } = await buildFixture({
+  name: 'project-bootstrap-browser', splitting: true, loader: { '.css': 'empty' },
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { useProjectListBootstrap } from './src/hooks/useProjectListBootstrap';
@@ -27,17 +26,14 @@ function Workspace() {
   return <aside><LocalChatEnvironment/>{projectGroups.map(p => <div key={p.projectId} data-project={p.projectId}>{p.name}</div>)}</aside>;
 }
 createRoot(document.getElementById('root')).render(<Workspace/>);
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  outdir: output, entryNames: 'fixture', splitting: true, bundle: true, format: 'esm', jsx: 'automatic',
-  define: { 'import.meta.env': '{}' }, loader: { '.css': 'empty' },
+`,
 });
-const browser = await chromium.launch({ headless: true,
-  ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
 const response = items => ({ code: 0, data: { items, pagination: { total_items: items.length } } });
 const project = (id, kind) => ({ project_id: id, name: id, kind });
 const cloud = response([project('Cloud project', 'personal')]);
 const local = response([project('Local project', 'local')]);
 
+await withBrowser(async (browser) => {
 async function setup(mode = 'dual', delayFirstCloud = false) {
   const page = await browser.newPage();
   const errors = [];
@@ -96,7 +92,6 @@ async function setup(mode = 'dual', delayFirstCloud = false) {
   return { page, errors, identity, calls: () => ({ localCalls, cloudCalls }), account: value => { account = value; }, release: () => releaseCloud?.() };
 }
 
-try {
   const normal = await setup();
   await normal.page.getByText('Cloud project', { exact: true }).waitFor();
   assert.equal(await normal.page.getByText('Local project', { exact: true }).count(), 0);
@@ -174,4 +169,4 @@ try {
     await fixture.page.close();
   }
   console.log('Project bootstrap browser: delayed identity/503 recovery, no panel navigation, routing registration, local chat environment after late local plane, repeated SSE, stale success/error/loading, logout, account switch and single modes passed');
-} finally { await browser.close(); }
+});

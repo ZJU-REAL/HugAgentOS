@@ -60,10 +60,8 @@ def publish_local_skill(
         skills.bump_view_generation()
     return comp
 
-
 def remove_local_skill(skill_id: str) -> bool:
     from features.desktop.capabilities.runtime import references
-
     if references("skill", LOCAL_PROFILE, skill_id):
         # Source deletion revokes use; history still needs its exact bytes.
         return registry.mark_removed(registry.install_id("skill", LOCAL_PROFILE, skill_id))
@@ -73,7 +71,6 @@ def remove_local_skill(skill_id: str) -> bool:
     registry.clear_preference(KIND_SKILL, skill_id)
     skills.bump_view_generation()
     return removed_files or removed_row
-
 
 def prune_local(live_skill_owners: Dict[str, Optional[str]]) -> int:
     """Drop local-profile entries whose database row no longer exists."""

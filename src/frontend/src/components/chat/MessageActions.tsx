@@ -1,5 +1,5 @@
 import { isSideChat } from '../../utils/sideChat';
-import { Button, Dropdown, Input } from 'antd';
+import { Button, Dropdown, Input, message } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, Ellipsis, GitFork, Pencil, RotateCw, Share, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { IconButton } from '../ui';
@@ -13,7 +13,6 @@ import { t } from '../../i18n';
 import { RichTextField } from './RichTextField';
 import { messageClipboard } from './messageClipboard';
 import { copyHtmlToClipboard } from '../../utils/clipboard';
-import { message } from 'antd';
 import { useChatFork } from '../../hooks/useChatFork';
 import { formatTurnSeconds } from '../../utils/elapsed';
 import { formatDateKey, formatMessageTime, formatTime } from '../../utils/date';

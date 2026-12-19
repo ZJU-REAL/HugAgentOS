@@ -13,8 +13,6 @@ import pytest
 from features.desktop.capabilities import registry, skills
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.bridge import client as bridge
-from features.desktop.bridge import skills as cloud_skills
-from features.desktop.bridge import bundles as bundles
 
 
 from tests.features.desktop.capabilities.runtime_recovery_support import durable_index, _shell_id, _state_v2

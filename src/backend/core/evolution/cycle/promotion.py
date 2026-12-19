@@ -1,19 +1,20 @@
 """Promote recurring sequences, procedures and skill combinations into proposals."""
 from __future__ import annotations
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+
 import logging
-from core.evolution.cycle import patterns
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
 from core.evolution import constants as evolution_constants
 from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE, SKILL_MIN_SUCCESS_RATE
-from core.evolution.cycle import promotion_types
+from core.evolution.cycle import patterns, promotion_types
 
 MIN_TOOL_SEQUENCE_LEN = 3
 INTENT_COHESION_RATIO = 0.6
 PROCEDURAL_MIN_OCCURRENCES = 3
 PROCEDURAL_MIN_SUCCESS_RATE = 0.6
 
-
 logger = logging.getLogger(__name__)
+
 
 def dominant_shared_intent(
     pattern: patterns.Pattern,
@@ -21,15 +22,7 @@ def dominant_shared_intent(
     *,
     support_floor: int,
 ):
-    """The one intent behind a sequence's supporting episodes, or ``None``.
-
-    ``None`` is a refusal, and deliberately covers the honest-uncertainty cases
-    too: no views supplied, request text too short to cluster, no clustering
-    method available. "We cannot tell whether these conversations had anything
-    in common" and "they had nothing in common" both mean no SOP claim can be
-    made — treating the first as a pass is how single-tool coincidences used to
-    become skills.
-    """
+    """Return the dominant shared intent cluster behind a pattern's supporting episodes, or None."""
     if not episodes:
         return None
     wanted = {str(e) for e in pattern.episode_ids}
@@ -44,13 +37,11 @@ def dominant_shared_intent(
     if method == METHOD_NONE or not clusters:
         return None
     top = clusters[0]
-    if len(top.episode_ids) < support_floor:
-        return None
-    if len(top.episode_ids) / len(supporting) < INTENT_COHESION_RATIO:
-        return None
-    # 复现必须跨会话：occasions 按 chat_id 去重，同一会话里反复跑同一套
-    # 流程只算一次场合，不构成"这件事总在发生"。
-    if top.occasions < support_floor:
+    if (
+        len(top.episode_ids) < support_floor
+        or len(top.episode_ids) / len(supporting) < INTENT_COHESION_RATIO
+        or top.occasions < support_floor
+    ):
         return None
     return top
 
@@ -64,74 +55,28 @@ def promote_tool_sequence_to_skill(
     workflow_credit: float = 0.0,
     existing_skill_signatures: Optional[Dict[str, str]] = None,
 ) -> Optional[promotion_types.PromotionProposal]:
-    """Compile a recurring successful tool sequence into a skill proposal.
-
-    A recurring sequence alone is *not* evidence of a reusable capability.
-    Generic tools recur across unrelated conversations by construction, and the
-    limiting case — a whole conversation whose "sequence" is one call to
-    ``view_text_file`` — says only that the task was trivial. What justifies an
-    SOP is commonality of *purpose*: the same kind of request, on separate
-    occasions, repeatedly completed by the same non-trivial procedure. So the
-    gates hold together, and each excludes a specific way of being wrong:
-
-    * the sequence is **non-trivial** (≥ :data:`MIN_TOOL_SEQUENCE_LEN` steps) —
-      wrapping one generic tool adds an asset and no knowledge;
-    * the supporting episodes **share an intent** — a dominant cluster over
-      their request text (via :mod:`core.evolution.assessment.similarity`) covers
-      ≥ :data:`INTENT_COHESION_RATIO` of them; without that the recurrence is a
-      coincidence of tooling, and no commonality means no promotion;
-    * the recurrence spans **separate conversations** — one chat re-running the
-      same procedure is one occasion, not evidence it keeps coming back;
-    * the recurrences **succeed** at ≥ :data:`SKILL_MIN_SUCCESS_RATE`.
-
-    ``episodes`` are the flattened views the pattern was discovered from; the
-    intent gate reads their request text. A caller that cannot supply them gets
-    a refusal, not the benefit of the doubt.
-
-    Named for what it reads. This was called ``promote_memory_to_skill`` and
-    carried ``from_layer="memory"``, but no memory content ever enters the
-    result — ``pattern.memory_refs`` are hashes of whatever happened to be
-    retrieved during the supporting episodes. The name promised a memory→skill
-    chain the code did not have; :func:`promote_procedural_memory_to_skill` is
-    that chain.
-
-    Refuses when orchestration is the better explanation: a stable tool ordering
-    can equally mean "the workflow is fixed" rather than "there is a reusable
-    skill here". Promoting in that case creates a skill with no independent
-    content, which then has to be maintained forever.
-    """
+    """Compile a recurring successful tool sequence with shared intent into a skill proposal."""
     if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
         return None
     support_floor = evolution_constants.MIN_SUPPORT if min_support is None else int(min_support)
     if len(pattern.tool_sequence) < MIN_TOOL_SEQUENCE_LEN:
-        logger.info(
-            "[promotion] skipping %s: %d-step sequence is below the SOP floor",
-            pattern.signature,
-            len(pattern.tool_sequence),
-        )
+        logger.info("[promotion] skipping %s: %d-step sequence is below the SOP floor", pattern.signature, len(pattern.tool_sequence))
         return None
-    if pattern.support < support_floor:
-        return None
-    if pattern.success_rate < SKILL_MIN_SUCCESS_RATE:
+    if pattern.support < support_floor or pattern.success_rate < SKILL_MIN_SUCCESS_RATE:
         return None
     if workflow_credit > skill_credit:
-        logger.info(
-            "[promotion] skipping skill promotion for %s: workflow credit higher",
-            pattern.signature,
-        )
+        logger.info("[promotion] skipping skill promotion for %s: workflow credit higher", pattern.signature)
         return None
 
     intent = dominant_shared_intent(pattern, episodes, support_floor=support_floor)
     if intent is None:
         logger.info(
-            "[promotion] skipping %s: supporting episodes share no intent — a "
-            "recurring sequence without a recurring request is not an SOP",
+            "[promotion] skipping %s: supporting episodes share no intent — a recurring sequence without a recurring request is not an SOP",
             pattern.signature,
         )
         return None
-    covered = [e for e in pattern.episode_ids if e in set(intent.episode_ids)]
-
-    existing = (existing_skill_signatures or {}).get(pattern.signature)
+    intent_ids = set(intent.episode_ids)
+    covered = [e for e in pattern.episode_ids if e in intent_ids]
     return promotion_types.PromotionProposal(
         from_layer="episode",
         to_layer="skill",
@@ -143,10 +88,6 @@ def promote_tool_sequence_to_skill(
             f"（{len(covered)} 个 Episode，成功率 {pattern.success_rate:.0%}）——"
             "同类意图 + 稳定做法，具备沉淀为 SOP 的共性"
         ),
-        # Co-retrieved memories are *context*, not sources. They are carried so
-        # a reviewer can see what was in view, and deliberately not demoted —
-        # nothing of theirs went into this skill, so down-weighting them would
-        # remove knowledge the skill does not carry.
         source_refs=[],
         payload={
             "tool_sequence": pattern.tool_sequence,
@@ -155,8 +96,7 @@ def promote_tool_sequence_to_skill(
             "occasions": intent.occasions,
             "co_retrieved_memory_refs": list(pattern.memory_refs),
         },
-        # An equivalent skill already exists → patch it instead of adding a twin.
-        patch_target=existing,
+        patch_target=(existing_skill_signatures or {}).get(pattern.signature),
     )
 
 
@@ -169,42 +109,21 @@ def promote_procedural_memory_to_skill(
     plan_variety: int,
     existing_skill_id: Optional[str] = None,
 ) -> Optional[promotion_types.PromotionProposal]:
-    """Compile *how work is done here* into a skill proposal.
-
-    This is the chain the design described and the code never had. Four
-    conditions must hold together, and each excludes a specific way of being
-    wrong:
-
-    * the memories are **procedural** — a fact frozen into a document stops
-      being current, and a preference is already covered by one profile line;
-    * the intent recurs across **separate occasions** — one conversation
-      mentioning something three times is one occasion;
-    * the recurrences **succeed** — distilling a failing approach makes it the
-      house style;
-    * the plans **varied** — the same request handled identically every time is
-      already effectively a skill, and writing one down adds an asset to
-      maintain while changing nothing.
-
-    The proposal carries the memories' **content**, which is what makes this a
-    compilation rather than a rename, and their refs, which is what lets the
-    source memories be demoted when the skill goes live and restored when it is
-    rolled back.
-    """
+    """Compile recurring procedural memories into a skill proposal."""
     procedural = [
-        m
-        for m in memories
+        m for m in memories
         if str(m.get("memory_type") or "") == "procedural" and str(m.get("content") or "").strip()
     ]
-    if not procedural:
-        return None
-    if occurrences < PROCEDURAL_MIN_OCCURRENCES:
-        return None
-    if success_rate < PROCEDURAL_MIN_SUCCESS_RATE:
-        return None
-    if plan_variety < 2:
+    if (
+        not procedural
+        or occurrences < PROCEDURAL_MIN_OCCURRENCES
+        or success_rate < PROCEDURAL_MIN_SUCCESS_RATE
+        or plan_variety < 2
+    ):
         return None
 
     representative = str(intent_cluster.get("representative") or "")
+    refs = [str(m.get("ref") or "") for m in procedural if m.get("ref")]
     return promotion_types.PromotionProposal(
         from_layer="memory",
         to_layer="skill",
@@ -215,41 +134,28 @@ def promote_procedural_memory_to_skill(
             f"{success_rate:.0%}，却用了 {plan_variety} 种不同做法；"
             f"其中 {len(procedural)} 条做法/口径已被反复检索，应编译为一次性装配的技能"
         ),
-        source_refs=[str(m.get("ref") or "") for m in procedural if m.get("ref")],
+        source_refs=refs,
         payload={
             "procedures": [
-                {
-                    "rule": str(m.get("content") or ""),
-                    "why": str(m.get("why") or ""),
-                    "applies_to": str(m.get("applies_to") or ""),
-                }
+                {"rule": str(m.get("content") or ""), "why": str(m.get("why") or ""), "applies_to": str(m.get("applies_to") or "")}
                 for m in procedural
             ],
             "episode_ids": [str(e) for e in (intent_cluster.get("episode_ids") or [])][:20],
             "intent": representative,
-            "memory_refs": [str(m.get("ref") or "") for m in procedural if m.get("ref")],
+            "memory_refs": refs,
         },
         patch_target=existing_skill_id,
     )
 
 
-def find_overlaps(
-    signatures: Dict[str, List[str]], *, min_shared: int = 2
-) -> List[Tuple[str, str, int]]:
-    """Assets whose **declared** step sequences overlap enough to be merge candidates.
-
-    ``signatures`` must be each asset's own declared tools — the tools its
-    document names. Feeding it the tools observed in episodes where the asset
-    was merely loaded produces a merge proposal for every pair of skills that
-    happened to be enabled together, which is guaranteed rather than
-    informative: co-enabled skills share the episode's whole tool set by
-    construction.
-    """
+def find_overlaps(signatures: Dict[str, List[str]], *, min_shared: int = 2) -> List[Tuple[str, str, int]]:
+    """Return pairs of assets sharing at least ``min_shared`` declared tools."""
     overlaps: List[Tuple[str, str, int]] = []
     asset_ids = sorted(signatures)
     for i, a in enumerate(asset_ids):
+        set_a = set(signatures[a])
         for b in asset_ids[i + 1 :]:
-            shared = len(set(signatures[a]) & set(signatures[b]))
+            shared = len(set_a & set(signatures[b]))
             if shared >= min_shared:
                 overlaps.append((a, b, shared))
     return overlaps

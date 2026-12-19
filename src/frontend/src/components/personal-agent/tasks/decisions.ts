@@ -1,5 +1,4 @@
-import type { PersonalAttention, PersonalTask } from '../api';
-import { personalApi } from '../api';
+import { type PersonalAttention, type PersonalTask, personalApi } from '../api';
 import { CHANNELS } from '../../../constants/channels';
 import { t } from '../../../i18n';
 import { attentionTasks, needsResultCheck, taskTitle } from './taskState';

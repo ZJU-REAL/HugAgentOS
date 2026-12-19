@@ -1,8 +1,14 @@
 
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { chromium } from 'playwright';
-const bundle = await build({ stdin: { contents: `
+import { withFixturePage } from './lib/browser-harness.mjs';
+
+const pendingUploads = [];
+await withFixturePage({
+  name: 'composer-drafts-browser', origin: 'http://drafts.test', splitting: true, timeout: 10000, logPageErrors: true,
+  loader: { '.css': 'css', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
+  apiJson: { code: 20000, data: [] },
+  initScript: () => window.addEventListener('unhandledrejection', e => console.error('REJECTION', e.reason?.stack || e.reason)),
+  contents: `
 import React, { useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { InputArea } from './src/components/chat/InputArea';
@@ -62,34 +68,13 @@ function Fixture() {
       handleFileSelect={files.handleFileSelect} removeFile={files.removeFile} />
   </main>;
 }
-createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' }, bundle:true,splitting:true, write: false, format: 'esm', jsx: 'automatic',
-outdir:'fixture',entryNames:'fixture', define: { 'import.meta.env': '{}' },
-loader: { '.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl' } });
-const scripts = new Map(bundle.outputFiles.filter(f => f.path.endsWith('.js')).map(f => ['/' + f.path.split('/').pop(), f.text]));
-const css = bundle.outputFiles.find(f => f.path.endsWith('.css'))?.text || '';
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-try {
- const page = await browser.newPage();
- const errors = [];
- const pendingUploads = [];
- page.on('pageerror', e => { errors.push(e.message); console.error(e.stack); });
-
- page.setDefaultTimeout(10000);
- await page.addInitScript(() => window.addEventListener('unhandledrejection', e => console.error('REJECTION', e.reason?.stack || e.reason)));
-
- await page.route('**/*', route => {
-   const script = scripts.get(new URL(route.request().url()).pathname);
-   if (script) return route.fulfill({contentType:'text/javascript',body:script});
-   if (route.request().url().endsWith('/v1/file/upload')) { pendingUploads.push(route); return; }
-   if (route.request().url().endsWith('/v1/chats') && route.request().method()==='POST') {
-     return route.fulfill({json:{code:20000,data:{id:'task-new',title:'新建定时任务',metadata:{automation_task_id:'new'}}}});
-   }
-   return route.fulfill({json:{code:20000,data:[]}});
- });
- await page.goto('http://drafts.test');
- await page.setContent('<style>' + css + '</style><div id="root"></div>');
- await page.addScriptTag({url:'/fixture.js', type:'module'});
+createRoot(document.getElementById('root')).render(<Fixture />);`,
+  onRoute: (url, route) => {
+    if (url.pathname.endsWith('/v1/file/upload')) { pendingUploads.push(route); return; }
+    if (url.pathname.endsWith('/v1/chats') && route.request().method() === 'POST') return route.fulfill({ json: { code: 20000, data: { id: 'task-new', title: '新建定时任务', metadata: { automation_task_id: 'new' } } } });
+    return false;
+  },
+}, async ({ page, errors }) => {
  const editor = page.locator('.jx-composerEditor');
  await editor.waitFor();
  await editor.pressSequentially('A 的未发送草稿');
@@ -176,4 +161,4 @@ try {
  assert.deepEqual(errors,[]);
  console.log('PASS: conversation/home/project/task drafts, rich structure, IME and in-flight project uploads');
 
-} finally { await browser.close(); }
+});

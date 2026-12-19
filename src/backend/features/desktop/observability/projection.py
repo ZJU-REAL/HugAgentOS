@@ -15,29 +15,17 @@ from features.desktop.constants import FIELDS, MAX_BATCH_BYTES
 
 KINDS = {"session", "message", "run", "tool", "skill", "agent", "usage", "model"}
 MAX_EVENT_BYTES = 512 * 1024
-SECRET_KEY = re.compile(
-    r"password|passwd|token|api.?key|authorization|cookie|secret|credential|access.?key", re.I
-)
+SECRET_KEY = re.compile(r"password|passwd|token|api.?key|authorization|cookie|secret|credential|access.?key", re.I)
 SECRET_TEXT = re.compile(
     r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+|\b(?:sk-[A-Za-z0-9_-]{8,}|dcap[12]\.[A-Za-z0-9._-]+)"
 )
 ASSIGNMENT = re.compile(
     r"""(?i)((?:password|api[_-]?key|access[_-]?key|secret|token|authorization)\s*[:=]\s*["']?)[^\s,"'}]+"""
 )
-EXTRA_FIELDS = {
-    "run_id",
-    "deleted",
-    "truncated",
-    "execution_location",
-    "capability_origin",
-    "call_id",
-    "usage_known",
-}
-
+EXTRA_FIELDS = {"run_id", "deleted", "truncated", "execution_location", "capability_origin", "call_id", "usage_known"}
 
 def key(*parts):
     return hashlib.sha256("\0".join(str(p) for p in parts).encode()).hexdigest()
-
 
 def scrub(value, depth=0, truncated=None):
     truncated = truncated if truncated is not None else []
@@ -96,10 +84,7 @@ def scrub(value, depth=0, truncated=None):
         return None
     if value is None or isinstance(value, (bool, int, float)):
         return value
-    return scrub(
-        value.isoformat() if hasattr(value, "isoformat") else str(value), depth + 1, truncated
-    )
-
+    return scrub(value.isoformat() if hasattr(value, "isoformat") else str(value), depth + 1, truncated)
 
 def public_payload(kind, payload):
     fields = set(FIELDS[kind].split()) | EXTRA_FIELDS
@@ -109,9 +94,7 @@ def public_payload(kind, payload):
     if size > MAX_EVENT_BYTES - 4096:
         # Serialize each field once and track the total by per-field deltas.
         encoded = {k: json.dumps(v, ensure_ascii=False) for k, v in result.items()}
-        shrinkable = [
-            k for k in result if k not in {"chat_id", "run_id", "message_id", "call_id", "truncated"}
-        ]
+        shrinkable = [k for k in result if k not in {"chat_id", "run_id", "message_id", "call_id", "truncated"}]
         while size > MAX_EVENT_BYTES - 4096 and shrinkable:
             largest = max(shrinkable, key=lambda k: len(encoded[k]))
             # A field is cut at most once: cutting it again would not shrink
@@ -126,14 +109,12 @@ def public_payload(kind, payload):
         result["truncated"] = True
     return result
 
-
 def insert_for(db, model):
     if db.bind.dialect.name == "sqlite":
         from sqlalchemy.dialects.sqlite import insert
     else:
         from sqlalchemy.dialects.postgresql import insert
     return insert(model)
-
 
 def ingest(db, user_id, device_id, batch, *, observation="desktop"):
     if not user_id or not device_id or len(device_id) > 128:
@@ -169,9 +150,7 @@ def ingest(db, user_id, device_id, batch, *, observation="desktop"):
                     "cache_write_tokens",
                 )
             }
-            payload["usage_known"] = any(
-                payload.get(k) for k in ("prompt_tokens", "completion_tokens")
-            )
+            payload["usage_known"] = any(payload.get(k) for k in ("prompt_tokens", "completion_tokens"))
         values = dict(
             id=key(user_id, device_id, observation, kind, oid),
             user_id=user_id,
@@ -211,10 +190,7 @@ def ingest(db, user_id, device_id, batch, *, observation="desktop"):
             )
         )
     db.commit()
-    return {
-        "acknowledged": [{"kind": k, "object_id": o, "revision": r} for k, o, r, _ in normalized]
-    }
-
+    return {"acknowledged": [{"kind": k, "object_id": o, "revision": r} for k, o, r, _ in normalized]}
 
 def record_query(*, kind=None, user_id=None, device_id=None, chat_id=None, run_id=None):
     q = (
@@ -238,13 +214,8 @@ def record_query(*, kind=None, user_id=None, device_id=None, chat_id=None, run_i
             )
     return q
 
-
-def list_records(
-    db, *, kind=None, user_id=None, device_id=None, chat_id=None, run_id=None, page=1, page_size=50
-):
-    q = record_query(
-        kind=kind, user_id=user_id, device_id=device_id, chat_id=chat_id, run_id=run_id
-    )
+def list_records(db, *, kind=None, user_id=None, device_id=None, chat_id=None, run_id=None, page=1, page_size=50):
+    q = record_query(kind=kind, user_id=user_id, device_id=device_id, chat_id=chat_id, run_id=run_id)
     total = db.scalar(select(func.count()).select_from(q.subquery()))
     ordering = (
         (DesktopRecord.payload["chat_seq"].as_integer(), DesktopRecord.id)
@@ -253,7 +224,6 @@ def list_records(
     )
     rows = db.scalars(apply_page(q.order_by(*ordering), page=page, page_size=page_size)).all()
     return serialize_records(db, rows), total
-
 
 def serialize_records(db, rows):
     output = []
@@ -272,9 +242,7 @@ def serialize_records(db, rows):
     )
     for row in rows:
         item = {c.name: getattr(row, c.name) for c in DesktopRecord.__table__.columns}
-        local = counterparts.get(
-            key(row.user_id, row.device_id, "desktop", row.kind, row.object_id)
-        )
+        local = counterparts.get(key(row.user_id, row.device_id, "desktop", row.kind, row.object_id))
         if row.observation == "gateway" and local:
             payload = {**local.payload, **{k: v for k, v in row.payload.items() if v is not None}}
             if not row.payload.get("usage_known") and local.payload.get("usage") is not None:

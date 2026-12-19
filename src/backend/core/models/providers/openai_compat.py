@@ -17,7 +17,6 @@ from agentscope.message import (
     HintBlock,
     Msg,
     TextBlock,
-    ThinkingBlock,
     ToolCallBlock,
     ToolResultBlock,
 )
@@ -26,8 +25,10 @@ from agentscope.tool._types import ToolChoice
 from core.models.admission import check_request_admission
 from core.models.providers._image_tokens import ImageTokenCountingMixin
 from core.models.providers.stream_retry import _stream_with_bounded_retry
+from core.models.reasoning_fields import chat_reasoning_echo
 from core.models.reasoning_replay import ReasoningReplayMixin
 from core.models.tool_call_identity import ToolCallIdentityMixin
+from core.models.tool_schemas import wire_tool_chars, wire_tools
 from core.models.tool_result_media import NoDiskToolMediaMixin
 
 logger = logging.getLogger(__name__)
@@ -98,72 +99,12 @@ def _dump_wire_payload(kwargs: dict) -> None:
         logger.debug("[wire] payload dump failed", exc_info=True)
 
 
-def _collapse_nullable(node: Any) -> Any:
-    """Rewrite ``anyOf: [T, {"type": "null"}]`` in place as plain ``T``.
+def _build_chat_template_kwargs(*, reasoning_effort: str | int | None) -> dict:
+    """Build chat_template_kwargs with thinking on (Qwen/minimax switch, via extra_body).
 
-    Pydantic renders every ``Optional[str] = None`` parameter that way, which
-    costs roughly 45 characters per optional field while saying nothing the
-    sibling ``default: null`` doesn't already say. Across a 64-tool surface
-    that is real prefill on every request and every ReAct round.
+    Turning thinking off is not a template matter for every endpoint; it goes through the
+    control probed per model (:mod:`core.models.thinking_off`).
     """
-    if isinstance(node, dict):
-        variants = node.get("anyOf")
-        if isinstance(variants, list) and len(variants) == 2 and {"type": "null"} in variants:
-            other = next((v for v in variants if v != {"type": "null"}), None)
-            if isinstance(other, dict):
-                node.pop("anyOf")
-                for key, value in other.items():
-                    node.setdefault(key, value)
-        for value in list(node.values()):
-            _collapse_nullable(value)
-    elif isinstance(node, list):
-        for value in node:
-            _collapse_nullable(value)
-    return node
-
-
-def _slim_tool_schemas(tools: list[dict]) -> list[dict]:
-    """Strip prefill-only waste from tool schemas without changing their meaning.
-
-    Two transforms, both purely syntactic:
-      * nullable unions collapsed (see :func:`_collapse_nullable`);
-      * descriptions run through ``inspect.cleandoc``, which drops the uniform
-        indentation every Python docstring inherits from its ``def`` body while
-        preserving relative indentation inside examples.
-
-    Measured on this deployment's 64-tool surface: 28,049 → 26,888 prompt
-    tokens (-4.1%), paid back on every round of every run. The model sees the
-    same names, types, constraints and prose.
-
-    Both OpenAI tool shapes are accepted: chat completions nests the schema under
-    ``function``, Responses puts the same keys on the tool itself.
-    """
-    import copy
-    import inspect
-
-    slimmed = _collapse_nullable(copy.deepcopy(tools))
-    for tool in slimmed:
-        fn = tool.get("function")
-        if not isinstance(fn, dict):
-            fn = tool
-        if isinstance(fn.get("description"), str):
-            fn["description"] = inspect.cleandoc(fn["description"])
-        props = (fn.get("parameters") or {}).get("properties")
-        if isinstance(props, dict):
-            for prop in props.values():
-                if isinstance(prop, dict) and isinstance(prop.get("description"), str):
-                    prop["description"] = inspect.cleandoc(prop["description"])
-    return slimmed
-
-
-def _build_chat_template_kwargs(
-    *,
-    disable_thinking: bool,
-    reasoning_effort: str | int | None,
-) -> dict:
-    """Build chat_template_kwargs (Qwen/minimax thinking-chain switch, via extra_body)."""
-    if disable_thinking:
-        return {"enable_thinking": False}
     if reasoning_effort is None:
         return {"enable_thinking": True}
     if reasoning_effort == "medium":
@@ -216,7 +157,12 @@ class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, Ope
     A step that did no thinking sends no field at all, matching deepseek-harness
     (``reasoning.length > 0 ? { reasoning_content } : {}``). Endpoints that never emit
     reasoning on this channel, OpenAI included, therefore see a byte-identical request.
+
+    The field is the one the endpoint itself uses, probed at configuration time into
+    ``extra_config.reasoning_field`` (see :mod:`core.models.reasoning_fields`).
     """
+
+    reasoning_field: str = ""
 
     async def format(self, msgs: list[Msg]) -> list[dict[str, Any]]:
         self.assert_list_of_msgs(msgs)
@@ -226,20 +172,61 @@ class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, Ope
         for msg in msgs:
             for step in _reasoning_steps(msg):
                 rows = await super().format([msg.model_copy(update={"content": step})])
-                reasoning = "\n".join(
-                    block.thinking
-                    for block in step
-                    if isinstance(block, ThinkingBlock) and block.thinking
-                )
-                if reasoning:
+                echo = chat_reasoning_echo(step, self.reasoning_field)
+                if echo:
                     for row in rows:
                         if row.get("role") == "assistant":
-                            row["reasoning_content"] = reasoning
+                            row.update(echo)
                 messages.extend(rows)
         return messages
 
 
-class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, OpenAIChatModel):
+class OpenAICompatClientMixin:
+    """Share request admission, usage accounting, and bounded stream retries."""
+
+    async def _issue_with_accounting(
+        self,
+        issue,
+        kwargs: dict[str, Any],
+        model_name: str,
+        parse_completion,
+        *,
+        log_elapsed: bool = False,
+    ) -> ChatResponse | AsyncGenerator[ChatResponse, None]:
+        start_datetime = datetime.now()
+        usage_started = _monotonic()
+        _dump_wire_payload(kwargs)
+        try:
+            request_time = _perf_counter()
+            check_request_admission()
+            response = await issue(**kwargs)
+            if log_elapsed:
+                logger.info("[wire] response headers in %.0fms", (_perf_counter() - request_time) * 1000)
+        except Exception as exc:
+            from core.models.usage import record_provider_failure
+
+            logger.warning("Model request failed: exception_chain=%s", _safe_exception_chain(exc))
+            await record_provider_failure(
+                self, model_name, exc, started=usage_started, provider=self.provider_id
+            )
+            raise
+
+        if self.stream:
+            return _stream_with_bounded_retry(
+                self,
+                reissue=lambda: issue(**kwargs),
+                parse=self._parse_stream_response,
+                model_name=model_name,
+                start_datetime=start_datetime,
+                response=response,
+                request_started=usage_started,
+            )
+        return parse_completion(start_datetime, response)
+
+
+class OpenAICompatChatModel(
+    OpenAICompatClientMixin, ToolCallIdentityMixin, ImageTokenCountingMixin, OpenAIChatModel
+):
     """OpenAIChatModel subclass: injects a custom http_client + extra_body; optional Azure OpenAI client.
 
     Pinned to agentscope==2.0.0: the ``_call_api`` body is copied from the parent class (2.0.0);
@@ -266,6 +253,8 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
         provider_id: str = "openai_compatible",
         extra_body: dict | None = None,
         azure: dict | None = None,
+        reasoning_field: str = "",
+        thinking_off_prompt: bool = False,
     ) -> None:
         super().__init__(
             credential=credential,
@@ -280,40 +269,34 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
                 replay_provider=provider_id,
                 replay_model=model,
                 replay_protocol="openai_chat",
+                reasoning_field=reasoning_field,
             ),
+            # Upstream builds ``self.client`` unconditionally; hand it the shared
+            # transport so that client *is* the one requests go through.
+            client_kwargs={"http_client": http_client},
         )
         self._http_client = http_client
         self.provider_id = provider_id
         self._extra_body = extra_body or {}
         self._azure = azure  # when {"api_version": ...} is non-empty, use AsyncAzureOpenAI
+        # Thinking is off and this endpoint only honours the "/no_think" prompt switch.
+        self._thinking_off_prompt = thinking_off_prompt
 
     def _build_client(self):
         import openai
 
-        # Built once per model instance: the SDK client is a thin wrapper over
-        # the shared httpx client, but it is re-created on every ReAct round
-        # otherwise, which re-parses the base_url and re-builds the auth headers
-        # for each of the 15-20 rounds a tool-heavy run makes.
+        if not self._azure:
+            return self.client
+        # Built once per model instance, over the same shared httpx client.
         cached = getattr(self, "_openai_client", None)
-        if cached is not None:
-            return cached
-
-        if self._azure:
-            client = openai.AsyncAzureOpenAI(
+        if cached is None:
+            cached = self._openai_client = openai.AsyncAzureOpenAI(
                 api_key=self.credential.api_key.get_secret_value(),
                 azure_endpoint=self.credential.base_url,
                 api_version=self._azure.get("api_version", ""),
                 http_client=self._http_client,
             )
-        else:
-            client = openai.AsyncClient(
-                api_key=self.credential.api_key.get_secret_value(),
-                organization=self.credential.organization,
-                base_url=self.credential.base_url,
-                http_client=self._http_client,
-            )
-        self._openai_client = client
-        return client
+        return cached
 
     async def _call_api(  # type: ignore[override]
         self,
@@ -327,6 +310,10 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
         client = self._build_client()
 
         formatted_messages = await self.formatter.format(messages)
+        if self._thinking_off_prompt:
+            from core.models.thinking_off import with_prompt_switch
+
+            formatted_messages = with_prompt_switch(formatted_messages)
 
         kwargs: dict[str, Any] = {
             "model": model_name,
@@ -349,9 +336,9 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
 
         kwargs.update(generate_kwargs)
 
-        fmt_tools, fmt_tool_choice = self._format_tools(tools, tool_choice)
+        fmt_tools, fmt_tool_choice = wire_tools(self, tools, tool_choice)
         if fmt_tools:
-            kwargs["tools"] = _slim_tool_schemas(fmt_tools)
+            kwargs["tools"] = fmt_tools
             if not self.parameters.parallel_tool_calls:
                 kwargs["parallel_tool_calls"] = False
         if fmt_tool_choice is not None:
@@ -359,52 +346,28 @@ class OpenAICompatChatModel(ToolCallIdentityMixin, ImageTokenCountingMixin, Open
         if self.stream:
             kwargs["stream_options"] = {"include_usage": True}
 
-        start_datetime = datetime.now()
-        try:
-            # Prefill size is the dominant TTFT term against a gateway without
-            # prefix caching, and it is invisible from the outside — this line
-            # is what lets a slow first token be attributed to the payload
-            # (system prompt + tool schemas) rather than to the network.
-            _t_req = _perf_counter()
-            _usage_started = _monotonic()
-            _dump_wire_payload(kwargs)
-            if logger.isEnabledFor(logging.INFO):
-                import json as _json
-
-                logger.info(
-                    "[wire] OUT model=%s msgs=%d msg_chars=%d tools=%d tool_chars=%d",
-                    model_name,
-                    len(kwargs.get("messages") or []),
-                    len(_json.dumps(kwargs.get("messages") or [], ensure_ascii=False)),
-                    len(kwargs.get("tools") or []),
-                    len(_json.dumps(kwargs.get("tools") or [], ensure_ascii=False)),
-                )
-            check_request_admission()
-            response = await client.chat.completions.create(**kwargs)
-            logger.info("[wire] response headers in %.0fms", (_perf_counter() - _t_req) * 1000)
-        except Exception as exc:
-            from core.models.usage import record_provider_failure
-
-            logger.warning("Model request failed: exception_chain=%s", _safe_exception_chain(exc))
-            await record_provider_failure(
-                self,
+        sent_tools = kwargs.get("tools") or []
+        if logger.isEnabledFor(logging.INFO):
+            logger.info(
+                "[wire] OUT model=%s msgs=%d tools=%d tool_chars=%d",
                 model_name,
-                exc,
-                started=_usage_started,
-                provider=self.provider_id,
+                len(kwargs.get("messages") or []),
+                len(sent_tools),
+                wire_tool_chars(self, tools, tool_choice, sent_tools) if sent_tools else 0,
             )
-            raise
+            if logger.isEnabledFor(logging.DEBUG):
+                import json
 
+                logger.debug(
+                    "[wire] OUT msg_chars=%d",
+                    len(json.dumps(kwargs.get("messages") or [], ensure_ascii=False)),
+                )
         audio_cfg = kwargs.get("audio")
         audio_fmt = audio_cfg.get("format", "wav") if isinstance(audio_cfg, dict) else "wav"
-        if self.stream:
-            return _stream_with_bounded_retry(
-                self,
-                reissue=lambda: client.chat.completions.create(**kwargs),
-                parse=lambda started, raw: self._parse_stream_response(started, raw),
-                model_name=model_name,
-                start_datetime=start_datetime,
-                response=response,
-                request_started=_usage_started,
-            )
-        return self._parse_completion_response(start_datetime, response, audio_fmt)
+        return await self._issue_with_accounting(
+            client.chat.completions.create,
+            kwargs,
+            model_name,
+            lambda started, raw: self._parse_completion_response(started, raw, audio_fmt),
+            log_elapsed=True,
+        )

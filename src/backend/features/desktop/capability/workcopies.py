@@ -19,10 +19,8 @@ from core.capabilities.constants import SKILL_MD_NAME
 
 _lock = threading.RLock()
 
-
 def record_id(prefix, user, kind, key):
     return prefix + hashlib.sha256((str(user) + "\0" + kind + "\0" + key).encode()).hexdigest()
-
 
 def get_model(db, kind, key):
     models = {
@@ -34,7 +32,6 @@ def get_model(db, kind, key):
         raise HTTPException(400, detail="unsupported capability kind")
     model, pk = models[kind]
     return db.query(model).filter(pk == key).with_for_update().first()
-
 
 def _files(row, kind):
     if row is None:
@@ -50,12 +47,10 @@ def _files(row, kind):
         data["ui_contributions"] = row.ui_contributions
         data["import_report"] = row.import_report or {}
         from features.desktop.capability.entities import _plugin_files
-
         return _plugin_files(data)
     # Existing cloud credentials are never exported to a device.
     config = {key: getattr(row, key) for key in ("display_name", "description", "transport", "url")}
     return {"connector.json": json.dumps(config, ensure_ascii=False, sort_keys=True, indent=2)}
-
 
 def _stored(db, user, kind, key):
     record = db.get(ContentBlock, record_id("cap-cloud-copy:", user, kind, key))
@@ -66,14 +61,12 @@ def _stored(db, user, kind, key):
         raise HTTPException(409, detail="saved revision cannot be decrypted")
     return json.loads(text)
 
-
 def snapshot_in_session(db, user, kind, key):
     row = get_model(db, kind, key)
     if row is not None and row.owner_user_id not in (None, str(user)):
         raise HTTPException(404, detail="capability not available")
     if row is not None and row.owner_user_id is None:
         from features.desktop.capability import service as capabilities
-
         if kind == "skill":
             allowed = {
                 item["skill_id"]
@@ -88,7 +81,6 @@ def snapshot_in_session(db, user, kind, key):
             }
         else:
             from features.desktop.capability import configs
-
             allowed = set(configs._user_capability_configs(user, use_cache=False)[0])
         if key not in allowed:
             raise HTTPException(404, detail="capability not available")
@@ -121,16 +113,12 @@ def snapshot_in_session(db, user, kind, key):
         "applied": stored.get("applied", True) if stored else True,
     }, row
 
-
 def snapshot(user, kind, key):
     with SessionLocal() as db:
         return snapshot_in_session(db, str(user), kind, key)[0]
 
-
 def _activate(db, user, kind, key, files, row):
-    """Apply supported declarations; unsupported runtimes remain saved revisions."""
     from api.routes.v1.me_capabilities import _require_flag
-
     flags = {
         "skill": ("can_add_skill", "自助添加技能"),
         "plugin": ("can_import_plugin", "导入插件"),
@@ -139,12 +127,10 @@ def _activate(db, user, kind, key, files, row):
     _require_flag(str(user), db, *flags[kind])
     if kind == "skill":
         from core.capabilities.skills.registry import load_skill_metadata_from_str
-
         content = files.get(SKILL_MD_NAME, "")
         metadata = load_skill_metadata_from_str(content, key)
         from api.routes.v1.me_capabilities import extract_mcp_server_ids, resolve_mcp_bindings
         from core.ontology.build_validator import ensure_ontology_build_valid
-
         mcp_ids = extract_mcp_server_ids(content)
         resolve_mcp_bindings(db, mcp_ids, owner_user_id=str(user), strict=True)
         ensure_ontology_build_valid(
@@ -160,7 +146,6 @@ def _activate(db, user, kind, key, files, row):
         from core.capabilities.skills.binary_files import is_binary_value
         from core.capabilities.skills.deps.detector import detect_dependencies
         from core.capabilities.skills.store import write as skill_store
-
         extra_files = {name: value for name, value in files.items() if name != SKILL_MD_NAME}
         fields = {
             "skill_content": content,
@@ -196,24 +181,18 @@ def _activate(db, user, kind, key, files, row):
             if field in definition:
                 value = definition[field]
                 limit = getattr(row.__table__.columns[field].type, "length", None)
-                if value is not None and (
-                    not isinstance(value, str) or (limit and len(value) > limit)
-                ):
+                if value is not None and (not isinstance(value, str) or (limit and len(value) > limit)):
                     raise ValueError("invalid plugin metadata")
                 setattr(row, field, definition[field])
         return row, True
     spec = json.loads(files["connector.json"])
     if not isinstance(spec, dict):
         raise ValueError("connector definition must be an object")
-    if spec.get("transport", "stdio") not in ("sse", "streamable_http") or spec.get(
-        "credentialRef"
-    ):
+    if spec.get("transport", "stdio") not in ("sse", "streamable_http") or spec.get("credentialRef"):
         return row, False
     import asyncio
-
     from core.config.settings import settings
     from core.capabilities.mcp.management import encrypt_mcp_headers, validate_remote_mcp_url
-
     asyncio.run(
         validate_remote_mcp_url(
             spec.get("url", ""),
@@ -236,7 +215,6 @@ def _activate(db, user, kind, key, files, row):
         row.headers = encrypt_mcp_headers(spec["headers"])
     row.tools_json = []
     return row, True
-
 
 def commit(user, kind, key, body):
     user = str(user)
@@ -262,9 +240,7 @@ def commit(user, kind, key, body):
             receipt = db.get(ContentBlock, receipt_key)
             if receipt:
                 if receipt.payload["request_hash"] != request_hash:
-                    raise HTTPException(
-                        409, detail="request identity reused with different content"
-                    )
+                    raise HTTPException(409, detail="request identity reused with different content")
                 return json.loads(decrypt_secret(receipt.payload["encrypted"]))
             before, row = snapshot_in_session(db, user, kind, key)
             if not before["can_edit"]:
@@ -280,11 +256,7 @@ def commit(user, kind, key, body):
             previous_copy = _stored(db, user, kind, key)
             row, applied = _activate(db, user, kind, key, files, row)
             db.flush()
-            data = {
-                "files": files,
-                "model_revision": revision(_files(row, kind)),
-                "applied": applied,
-            }
+            data = {"files": files, "model_revision": revision(_files(row, kind)), "applied": applied}
             if kind == "plugin":
                 previous_active = (previous_copy or {}).get("active")
                 if previous_active is None and previous_copy and previous_copy.get("applied"):
@@ -337,14 +309,12 @@ def commit(user, kind, key, body):
             raise HTTPException(422, detail="invalid capability files") from exc
     from core.capabilities.skills.store import write as skill_store
     from core.capabilities.mcp.management import refresh_mcp_caches
-
     if applied:
         try:
             (refresh_mcp_caches if kind == "mcp" else skill_store.changed)()
         except Exception:
             logging.getLogger(__name__).warning("capability saved; cache refresh pending")
     return result
-
 
 def active_plugin_files(db, user, row):
     """Only validated active uploads join the normal plugin download protocol."""
@@ -359,8 +329,4 @@ def active_plugin_files(db, user, row):
     if active is None:
         return None
     current = _files(row, "plugin")
-    return (
-        active["files"]
-        if active["model_revision"] == revision(current)
-        else {**active["files"], **current}
-    )
+    return (active["files"] if active["model_revision"] == revision(current) else {**active["files"], **current})

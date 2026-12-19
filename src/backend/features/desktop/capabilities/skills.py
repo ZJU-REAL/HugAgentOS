@@ -16,23 +16,13 @@ def view_generation() -> int:
     """Bumped whenever store contents change; view consumers refresh on a new value."""
     return skills_state.view_generation
 
-
 def bump_view_generation() -> int:
     with skills_state.resolution_lock:
         skills_state.view_generation += 1
         return skills_state.view_generation
 
-
 def _revive_explicit(candidates: List[Candidate], explicit: AbstractSet[str]) -> List[Candidate]:
-    """Make a ready but switched-off skill usable when the user selected it.
-
-    Matches the web catalog: the enabled switch governs default assembly only.
-    Only names with no usable source are revived, so an explicit selection
-    never changes which source wins a name; candidates are revived only when
-    their files are on this device.
-    """
     from dataclasses import replace
-
     # A name with a usable but unchosen source (a conflict) is left as it is.
     usable_names = {c.runtime_name for c in candidates if c.usable and c.path is not None}
     return [
@@ -43,26 +33,13 @@ def _revive_explicit(candidates: List[Candidate], explicit: AbstractSet[str]) ->
         for c in candidates
     ]
 
-
 def resolve_for_user(
     user_id: Optional[str],
     *,
     requested: Optional[Set[str]] = None,
     explicit: Optional[AbstractSet[str]] = None,
 ) -> Resolution:
-    """Which candidate wins each runtime name, recomputed only when it can differ.
-
-    The answer is a pure function of the installations, the store contents, the
-    user's name preferences and the bound cloud account — every one of which
-    moves ``registry.generation()``, ``view_generation()`` or the account
-    profile. Agent assembly asks for this several times per message and the
-    eligibility fixpoint walks every candidate's package each time, so without
-    this the same answer was recomputed from disk two or three times a turn.
-
-    ``explicit`` names the skills selected for this turn. Only those the
-    default answer leaves unchosen are considered; when none remain (the usual
-    case) the cached default is returned and no extra fixpoint runs.
-    """
+    """Which candidate wins each runtime name, recomputed only when it can differ."""
     default = _resolve(user_id, requested, frozenset())
     if not explicit:
         return default
@@ -70,7 +47,6 @@ def resolve_for_user(
     if not unchosen:
         return default
     return _resolve(user_id, requested, unchosen, default=default)
-
 
 def _resolve(
     user_id: Optional[str],
@@ -98,7 +74,6 @@ def _resolve(
             if not explicit:
                 skills_state.last_resolution[key] = hit[1]
             return hit[1]
-
     preferences = registry.preferences(KIND_SKILL, user_id=user_id)
     candidates = skill_candidates.fill_hashes(skill_candidates.candidates(user_id))
     revived_ids = frozenset()
@@ -122,17 +97,14 @@ def _resolve(
         skills_state.resolution_cache[key] = (signal, res)
     return res
 
-
 def filter_available_names(names, *, user_id=None):
     """Implicit defaults omit unusable names; explicit bindings still fail in preflight."""
     chosen = resolve_for_user(user_id).chosen
     return [name for name in dict.fromkeys(names) if name in chosen]
 
-
 def last_resolution(user_id: Optional[str]) -> Optional[Resolution]:
     with skills_state.resolution_lock:
         return skills_state.last_resolution.get(user_id or "")
-
 
 def info_candidate(info: Any) -> Candidate:
     """Map a backend ``SkillFileInfo`` onto a resolver candidate."""
@@ -181,13 +153,8 @@ def info_candidate(info: Any) -> Candidate:
         account_level=False,
     )
 
-
 def merge_skill_infos(groups: Dict[str, List[Any]], *, backend_hash) -> Dict[str, Any]:
-    """Composite-backend merge hook: one winner per id, conflicts load nothing.
-
-    ``backend_hash(info) -> str`` computes a content hash for a backend entry; it
-    is only called for ids with more than one candidate.
-    """
+    """Composite-backend merge hook: one winner per id, conflicts load nothing."""
     cands: List[Candidate] = []
     lookup: Dict[str, Any] = {}
     for skill_id, infos in groups.items():

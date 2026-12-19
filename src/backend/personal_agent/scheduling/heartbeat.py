@@ -149,6 +149,29 @@ def _store(agent, config):
     from personal_agent.scheduling.schedules import store
     store(agent, config)
 
+def _load_locked_hb(db, uid):
+    from personal_agent.identity.config import locked_agent
+    agent = locked_agent(db, uid)
+    config = dict(agent.config or {})
+    return agent, config, settings(config)
+
+def _mutate_agent_hb(agent_id, mutate, *, skip_locked=False, default=None):
+    with SessionLocal() as db:
+        q = select(PersonalAgent).where(PersonalAgent.id == agent_id)
+        agent = db.scalar(q.with_for_update(skip_locked=True) if skip_locked else q.with_for_update())
+        if agent is None:
+            if skip_locked:
+                db.commit()
+            return default
+        config = dict(agent.config or {})
+        hb = settings(config)
+        changed, result = mutate(agent, config, hb)
+        if changed:
+            _store(agent, {**config, "heartbeat": hb})
+        if changed or skip_locked:
+            db.commit()
+        return result
+
 def _dt(epoch):
     return datetime.fromtimestamp(epoch, utc_zone.utc)
 
@@ -460,10 +483,7 @@ def _decide(hb, timezone, now, active, agent_id, wrote=None):
     return window, next_check, False
 
 def _mark_listed(db, uid):
-    from personal_agent.identity.config import locked_agent
-    agent = locked_agent(db, uid)
-    config = dict(agent.config or {})
-    hb = settings(config)
+    agent, config, hb = _load_locked_hb(db, uid)
     hb["proactive"] = {**(hb.get("proactive") or {}), "listed": True}
     _store(agent, {**config, "heartbeat": hb})
     db.commit()
@@ -535,13 +555,8 @@ def _look(db, uid, now, hold=None):
     return look
 
 def _mark_ran(db, uid, day, window, now):
-    """The key of this window exists already: the window ran before the times or the timezone were
-    changed (a change can open the same day's window again). It counts as done. Whatever is stored,
-    next_run moves on: a key that exists is never tried again in the next sweep."""
-    from personal_agent.identity.config import locked_agent
-    agent = locked_agent(db, uid)
-    config = dict(agent.config or {})
-    hb = settings(config)
+    """Mark an already-existing window key as done and advance next_run."""
+    agent, config, hb = _load_locked_hb(db, uid)
     state = dict(hb.get("proactive") or {})
     if state.get("day") != day: state = _new_day(state, day)
     if window == "idle": state["idle"] = state.get("idle", 0) + 1
@@ -759,14 +774,10 @@ def settle_proactive(hb, outcome, now):
     return state
 
 def record(agent_id, outcome, now=None):
-    """Store how a check ended. outcome is how its own turn ended (TURN_OUTCOMES; this closes the admitted
-    check), or what its task added later (reported, nothing or task_failed)."""
+    """Store how a check ended (TURN_OUTCOMES or task outcome)."""
     now = now or time.time()
-    with SessionLocal() as db:
-        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update())
-        if agent is None: return
-        config = dict(agent.config or {})
-        hb = settings(config)
+
+    def _apply(_agent, _config, hb):
         stats = dict(hb.get("stats") or {})
         stats[outcome] = stats.get(outcome, 0) + 1
         state = dict(hb.get("proactive") or {})
@@ -774,18 +785,16 @@ def record(agent_id, outcome, now=None):
             window = state["pending"].get("window")
             state = settle_proactive(hb, outcome, now)
             if window == "audit" and outcome not in ("stale", "failed"): stats["audit_runs"] = stats.get("audit_runs", 0) + 1
-            # The next cycle decides what follows: the same window again, or the time of the next one.
             if state.get("seeded"): hb["next_run"] = now
         if outcome in ("alert", "reported"):
-            # A summary went out: the next admission looks whether the owner answered it (_note_response).
             state["reported_at"], state["judged"] = now, False
         elif outcome != "delegated":
-            # The check ended without a summary: an audit has nothing to compare (remember_told).
             state.pop("audit_at", None)
         if state: hb["proactive"] = state
         hb["stats"], hb["last"] = stats, {"at": now, "outcome": outcome, "reason": None}
-        _store(agent, {**config, "heartbeat": hb})
-        db.commit()
+        return True, None
+
+    _mutate_agent_hb(agent_id, _apply)
 
 # ---------------------------------------------------------------- what the user was told
 
@@ -909,41 +918,30 @@ def without_told_news(text, told):
     return "\n\n".join(blocks).strip(), list(dict.fromkeys(dropped))
 
 def remember_told(agent_id, refs, now=None, text=None):
-    """Store the matters of a summary that was sent: a new ref is added with times 1; a known one gets the
-    new time and times + 1. Entries older than TOLD_KEEP_SEC go; the latest TOLD_MAX stay. The summary
-    after a weekly audit also counts the refs that neither the week's leads nor the told matters knew.
-    text is the summary as sent: the leads it names by 「title」 are told too, and so are the web
-    addresses it gives when its check looked for news."""
+    """Store the matters of a summary that was sent (tags, named titles, news URLs, and audit misses)."""
     now = now or time.time()
-    refs = list(dict.fromkeys(ref for ref in refs or [] if isinstance(ref, str) and ref))
-    if not refs and not text: return
-    with SessionLocal() as db:
-        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update())
-        if agent is None: return
-        config = dict(agent.config or {})
-        hb = settings(config)
-        # Entries stored before same_page() keep their time and count under the one spelling.
+    raw_refs = list(dict.fromkeys(ref for ref in refs or [] if isinstance(ref, str) and ref))
+    if not raw_refs and not text: return
+
+    def _apply(_agent, _config, hb):
         told = {news_ref(item["ref"]): {**item, "ref": news_ref(item["ref"])} for item in _told(hb, now)}
         state = dict(hb.get("proactive") or {})
         names = state.get("lead_names") or {}
-        # Web addresses are news only where the check looks for news (state["links"], set at its admission):
-        # elsewhere a link is a link to one of the user's own chats or to a document.
         links = linked_refs(text) if state.get("links") else []
-        refs = [news_ref(ref) for ref in resolve_refs(refs, state.get("leads") or {}) + named_refs(text, names)] + links
-        refs = list(dict.fromkeys(refs))
+        merged = list(dict.fromkeys([news_ref(r) for r in resolve_refs(raw_refs, state.get("leads") or {}) + named_refs(text, names)] + links))
         audit = state.pop("audit_at", None)
-        if not refs and audit is None: return
+        if not merged and audit is None: return False, None
         if audit and now - audit < AUDIT_OPEN_SEC:
             known = set(told) | set(state.get("leads") or {})
-            # News comes from the internet, not from the platform's leads: it is never a miss of the rules.
-            missed = [ref for ref in refs if ref not in known and not ref.startswith("news:")]
+            missed = [ref for ref in merged if ref not in known and not ref.startswith("news:")]
             hb["stats"] = {**(hb.get("stats") or {}), "audit_new": (hb.get("stats") or {}).get("audit_new", 0) + len(missed)}
-        for ref in refs:
+        for ref in merged:
             told[ref] = _entry(told.get(ref), ref, now, (told.get(ref) or {}).get("times", 0) + 1, names.get(ref))
         hb["told"] = _kept(told)
         if state: hb["proactive"] = state
-        _store(agent, {**config, "heartbeat": hb})
-        db.commit()
+        return True, None
+
+    _mutate_agent_hb(agent_id, _apply)
 
 def _kept(told):
     """The entries to store, oldest first: the latest TOLD_MAX matters and the latest NEWS_MAX news."""
@@ -966,29 +964,22 @@ def told_list(config, now=None):
             for item in sorted(_told(settings(config), now), key=lambda item: item["at"], reverse=True)]
 
 def dismiss_told(agent_id, refs, now=None):
-    """The user does not want to hear of these matters again: each is stored as told MAX_TIMES times, so
-    that neither the leads nor the told block raise it until its entry goes (TOLD_KEEP_SEC from now).
-    A ref is taken as remember_told takes a tag: exact, or an id that one told matter or lead carries.
-    A whole kind of matter is not dismissed here: that is an edit of the list. Returns the refs dismissed."""
+    """Dismiss matters by storing each as told MAX_TIMES times; returns the refs dismissed."""
     now = now or time.time()
     if isinstance(refs, str): refs = [refs]
-    refs = [ref.strip().strip("()（）") for ref in refs or [] if isinstance(ref, str) and ref.strip()]
-    if not refs: return []
-    with SessionLocal() as db:
-        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update())
-        if agent is None: return []
-        config = dict(agent.config or {})
-        hb = settings(config)
+    raw_refs = [ref.strip().strip("()（）") for ref in refs or [] if isinstance(ref, str) and ref.strip()]
+    if not raw_refs: return []
+
+    def _apply(_agent, _config, hb):
         told = {item["ref"]: dict(item) for item in _told(hb, now)}
         state = hb.get("proactive") or {}
-        refs = resolve_refs(refs, {**(state.get("leads") or {}), **told})
-        for ref in refs:
+        resolved = resolve_refs(raw_refs, {**(state.get("leads") or {}), **told})
+        for ref in resolved:
             told[ref] = _entry(told.get(ref), ref, now, MAX_TIMES, (state.get("lead_names") or {}).get(ref))
-        if refs:
-            hb["told"] = _kept(told)
-            _store(agent, {**config, "heartbeat": hb})
-        db.commit()
-        return refs
+        if resolved: hb["told"] = _kept(told)
+        return bool(resolved), resolved
+
+    return _mutate_agent_hb(agent_id, _apply, default=[])
 
 def told_block(db, agent, now=None):
     """The matters already told, for the check's turn and for the turn that reports its task."""
@@ -1012,29 +1003,21 @@ def told_block(db, agent, now=None):
 _introduced = set()
 
 def first_summary_note(agent_id):
-    """The sentence that explains the first summary an agent sends, or None. It is returned once per agent.
-
-    The turn that settles a summary calls this inside its own transaction. So it never waits for the
-    agent's row (a locked row means no note this time; the next summary gets it), and it ends with a
-    commit, never a rollback."""
+    """One-time introductory sentence appended to an agent's first proactive summary."""
     if agent_id in _introduced: return None
-    # Without a news item the user is not asked what they follow.
     news = "资讯" in checklist_items(read_checklist(agent_id))
-    with SessionLocal() as db:
-        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update(skip_locked=True))
+
+    def _apply(_agent, _config, hb):
+        state = dict(hb.get("proactive") or {})
         note = None
-        if agent is not None:
-            config = dict(agent.config or {})
-            hb = settings(config)
-            state = dict(hb.get("proactive") or {})
-            if not state.get("introduced"):
-                hb["proactive"] = {**state, "introduced": True}
-                _store(agent, {**config, "heartbeat": hb})
-                note = FIRST_NOTE + (FIRST_NOTE_NEWS if news else "")
-            if len(_introduced) > 10000: _introduced.clear()
-            _introduced.add(agent_id)
-        db.commit()
-    return note
+        if not state.get("introduced"):
+            hb["proactive"] = {**state, "introduced": True}
+            note = FIRST_NOTE + (FIRST_NOTE_NEWS if news else "")
+        if len(_introduced) > 10000: _introduced.clear()
+        _introduced.add(agent_id)
+        return note is not None, note
+
+    return _mutate_agent_hb(agent_id, _apply, skip_locked=True)
 
 # ---------------------------------------------------------------- the check's turn
 

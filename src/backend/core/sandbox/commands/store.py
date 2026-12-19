@@ -68,7 +68,12 @@ def locked(task_id):
         if result.rowcount != 1:
             raise LookupError("Command task does not exist")
         row = db.get(CommandTask, task_id)
+        was_pending = row.notice_status == "pending"
         yield db, row
+        # Every mutation goes through here, so this is where a notice turns pending.
+        if not was_pending and row.notice_status == "pending":
+            from core.infra import change_signal
+            change_signal.announce_on_commit(db, change_signal.command_notice_key(row.user_id, row.chat_id))
         db.commit()
 
 def _append(row, stream, text):

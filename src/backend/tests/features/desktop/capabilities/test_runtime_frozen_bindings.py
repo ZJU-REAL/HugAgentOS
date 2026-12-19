@@ -1,44 +1,41 @@
-from features.desktop.bridge import client as bridge_client
-from features.desktop.bridge import client_state as bridge_client_state
-from features.desktop.bridge import identity as bridge_identity
-from features.desktop.capabilities import skill_account
-from features.desktop.capabilities import skill_candidates
-from features.desktop.capabilities import skill_publication
-from tests.sandbox.runner_client import run_runner
-
 """Regressions for desktop identity, explicit bindings and immutable runs."""
+
+from __future__ import annotations
 
 import base64
 import json
+import time
 
 import pytest
-from features.desktop.capabilities import registry, skills
-from features.desktop.bridge import client as bridge
-from features.desktop.bridge import skills as cloud_skills
-from features.desktop.bridge import bundles as bundles
+
 from core.capabilities.manifest_protocol import build_skill_manifest
-
-
-from tests.features.desktop.capabilities.runtime_recovery_support import _ordered_skill_manifest, state, _zip, _intent, durable_index
-from tests.db_support import share_factory
+from core.db.models import ContentBlock
+from core.evolution.cycle.runtime_binding import _skill_refs
+from core.harness.capability_errors import CapabilityError, CloudUnavailable
+from core.llm.tools.skill_tool import register_sandboxed_view_text_file
+from core.sandbox.runner import server
+from features.desktop.bridge import client as bridge_client, client_state as bridge_client_state, identity as bridge_identity, skills as cloud_skills
+from features.desktop.capabilities import agents, plugins, registry, runtime, skill_account, store
+from features.desktop.capabilities.agents import AgentDefinition
 from features.desktop.constants import BRIDGE_BLOCK_ID
+from tests.db_support import share_factory
+from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
+from tests.features.desktop.capabilities.runtime_recovery_support import (
+    _intent,
+    _ordered_skill_manifest,
+    _zip,
+    durable_index,
+    state,
+)
+from tests.sandbox.runner_client import run_runner
 
 
 def test_prepared_run_keeps_old_bytes_after_update_and_rebuild(
-    durable_index, caps_root, monkeypatch
+    durable_index, caps_root, isolated_local_skills
 ):
-    from features.desktop.capabilities import runtime
-    from core.capabilities.manifest_protocol import skill_content_hash
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-    first = skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
-    )
+    publish_local_skill("example", body="v1", owner=None)
     run = runtime.prepare("run-a", "user-a", skill_ids=["example"])
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v2"}, content_hash=skill_content_hash("v2", {})
-    )
+    publish_local_skill("example", body="v2", owner=None)
     replay = runtime.prepare("run-a", "user-a", skill_ids=["example"])
     assert (run.view_dir / "example" / "SKILL.md").read_text() == "v1"
     assert replay.bindings == run.bindings
@@ -47,17 +44,9 @@ def test_prepared_run_keeps_old_bytes_after_update_and_rebuild(
 
 
 def test_prepared_run_rejects_account_plane_and_integrity_changes(
-    durable_index, caps_root, monkeypatch
+    durable_index, caps_root, isolated_local_skills
 ):
-    from features.desktop.capabilities import runtime
-    from core.harness.capability_errors import CapabilityError
-    from core.capabilities.manifest_protocol import skill_content_hash
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-    original = skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
-    )
+    original = publish_local_skill("example", body="v1", owner=None)
     run = runtime.prepare("run-a", "user-a", skill_ids=["example"])
     with pytest.raises(CapabilityError):
         runtime.prepare("run-a", "user-b", skill_ids=["example"])
@@ -72,12 +61,8 @@ def test_prepared_run_rejects_account_plane_and_integrity_changes(
 
 
 def test_plugin_required_disabled_agent_blocks_optional_missing_skill_does_not(index_db, caps_root):
-    from features.desktop.capabilities import agents, plugins
-
-    agent = agents.publish_local_agent(
-        {"agent_id": "writer", "name": "Writer", "is_enabled": False}
-    )
-    comp = plugins.publish_local_plugin(
+    agents.publish_local_agent({"agent_id": "writer", "name": "Writer", "is_enabled": False})
+    plugins.publish_local_plugin(
         {
             "slug": "pack",
             "components": {"agents": ["writer"], "skills": [{"id": "optional", "required": False}]},
@@ -92,11 +77,9 @@ def test_plugin_required_disabled_agent_blocks_optional_missing_skill_does_not(i
     assert plugins.readiness(inst, cloud_server_ids=[])["ready"]
 
 
-def test_mcp_contract_and_source_are_pinned_across_replay(durable_index, caps_root, monkeypatch):
-    from features.desktop.capabilities import runtime
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
+def test_mcp_contract_and_source_are_pinned_across_replay(
+    durable_index, caps_root, isolated_local_skills
+):
     run = runtime.prepare("run-mcp", "u", skill_ids=[])
     v1 = {
         "search": {
@@ -127,14 +110,9 @@ def test_mcp_contract_and_source_are_pinned_across_replay(durable_index, caps_ro
 
 
 def test_agent_definition_is_pinned_on_replay(durable_index, caps_root, monkeypatch):
-    from features.desktop.capabilities import runtime
-    from features.desktop.capabilities.agents import AgentDefinition
-
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
+    monkeypatch.setattr(skill_account, "current_account_profile", lambda: None)
     old = AgentDefinition(agent_id="writer", name="Writer", system_prompt="v1", skill_ids=["first"])
-    newer = AgentDefinition(
-        agent_id="writer", name="Writer", system_prompt="v2", skill_ids=["second"]
-    )
+    newer = AgentDefinition(agent_id="writer", name="Writer", system_prompt="v2", skill_ids=["second"])
     runtime.pin_agent_definition("run-a", "u", old)
     replay = runtime.pin_agent_definition("run-a", "u", newer)
     assert replay.system_prompt == "v1" and replay.skill_ids == ["first"]
@@ -142,23 +120,13 @@ def test_agent_definition_is_pinned_on_replay(durable_index, caps_root, monkeypa
 
 @pytest.mark.asyncio
 async def test_runner_executes_frozen_view_after_background_update(
-    durable_index, caps_root, tmp_path, monkeypatch
+    durable_index, caps_root, tmp_path, monkeypatch, isolated_local_skills
 ):
-    from features.desktop.capabilities import runtime
-    from core.capabilities.manifest_protocol import skill_content_hash
-    from core.sandbox.runner import server
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
     monkeypatch.setenv("DEPLOY_PROFILE", "local")
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
-    )
+    publish_local_skill("example", body="v1", owner=None)
     run = runtime.prepare("run-exec", "u", skill_ids=["example"])
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v2"}, content_hash=skill_content_hash("v2", {})
-    )
+    publish_local_skill("example", body="v2", owner=None)
     response = await run_runner(
         server.ProcessRequest(
             script_content=f"cat {run.view_dir}/example/SKILL.md",
@@ -174,26 +142,16 @@ async def test_runner_executes_frozen_view_after_background_update(
 
 @pytest.mark.asyncio
 async def test_skill_reader_uses_frozen_loader_and_cannot_read_other_profile(
-    durable_index, caps_root, monkeypatch
+    durable_index, caps_root, isolated_local_skills
 ):
-    from features.desktop.capabilities import runtime
-    from core.capabilities.manifest_protocol import skill_content_hash
-    from core.llm.tools.skill_tool import register_sandboxed_view_text_file
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-    body = "---\nname: example\ndescription: sample\n---\nv1"
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": body}, content_hash=skill_content_hash(body, {})
-    )
+    body = skill_md("example", "v1", description="sample")
+    publish_local_skill("example", body=body, owner=None)
     run = runtime.prepare("run-reader", "u", skill_ids=["example"])
     loader = runtime.frozen_loader(run)
 
     class Toolkit:
         def append(self, tool):
-            fn = tool._func
-            _ = {"func_description": tool.description, "permission": getattr(tool, "dispatch_spec", None)}
-            self.read = fn
+            self.read = tool._func
 
     toolkit = Toolkit()
     loaded = set()
@@ -209,27 +167,18 @@ async def test_skill_reader_uses_frozen_loader_and_cannot_read_other_profile(
 
 
 def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root, monkeypatch):
-    import time
-    from core.db.models import ContentBlock
-    from core.harness.capability_errors import CloudUnavailable
-
-    monkeypatch.setattr(bridge_client, 'refresh_manifest_async', lambda **_: None)
-    monkeypatch.setattr(bridge_identity, 'rebuild_identity_views', lambda: None)
+    monkeypatch.setattr(bridge_client, "refresh_manifest_async", lambda **_: None)
+    monkeypatch.setattr(bridge_identity, "rebuild_identity_views", lambda: None)
     share_factory(monkeypatch, durable_index)
-    monkeypatch.setattr('features.desktop.bridge.model_credentials.scrub_legacy_rows', lambda: None)
+    monkeypatch.setattr("features.desktop.bridge.model_credentials.scrub_legacy_rows", lambda: None)
     with durable_index() as db:
         db.add(ContentBlock(id=BRIDGE_BLOCK_ID, payload={"token": "old-secret"}))
         db.commit()
 
     def token(epoch, nonce):
         claims = {
-            "u": "a",
-            "c": "stable-a",
-            "a": epoch,
-            "h": "session-" + str(epoch),
-            "d": "device-a",
-            "n": nonce,
-            "e": int(time.time()) + 600,
+            "u": "a", "c": "stable-a", "a": epoch, "h": f"session-{epoch}",
+            "d": "device-a", "n": nonce, "e": int(time.time()) + 600,
         }
         body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
         return "dcap2." + body + ".test-signature"
@@ -255,8 +204,8 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
 def test_stale_mcp_error_does_not_replace_current_account_status(index_db, caps_root, monkeypatch):
     a, b = state("a"), state("b")
     current = [a]
-    monkeypatch.setattr(bridge_identity, 'get_state', lambda: current[0])
-    monkeypatch.setattr(bridge_client, 'refresh_manifest_async', lambda **_: None)
+    monkeypatch.setattr(bridge_identity, "get_state", lambda: current[0])
+    monkeypatch.setattr(bridge_client, "refresh_manifest_async", lambda **_: None)
 
     def fetch(*_, **__):
         current[0] = b
@@ -269,8 +218,6 @@ def test_stale_mcp_error_does_not_replace_current_account_status(index_db, caps_
 
 
 def test_cloud_removal_revokes_access_but_retains_history_bytes(index_db, caps_root, monkeypatch):
-    from features.desktop.capabilities import store
-
     st, inst = _intent(monkeypatch)
     monkeypatch.setattr(cloud_skills, "_download", lambda *_: _zip({"SKILL.md": "v1"}))
     cloud_skills.prepare_one(st, inst.install_id)
@@ -278,27 +225,17 @@ def test_cloud_removal_revokes_access_but_retains_history_bytes(index_db, caps_r
     cloud_skills._reconcile_intent(_ordered_skill_manifest(st, build_skill_manifest([])), st)
     assert registry.get(inst.install_id).state == "removed"
     assert (
-        store.get(
-            "skill", inst.profile_id, inst.key, saved.resolved_revision
-        ).entry_file.read_text()
+        store.get("skill", inst.profile_id, inst.key, saved.resolved_revision).entry_file.read_text()
         == "v1"
     )
 
 
-def test_audit_references_the_frozen_run_after_live_update(durable_index, caps_root, monkeypatch):
-    from features.desktop.capabilities import runtime
-    from core.capabilities.manifest_protocol import skill_content_hash
-    from core.evolution.cycle.runtime_binding import _skill_refs
-
-    monkeypatch.setattr(skill_candidates, 'builtin_candidates', lambda: [])
-    monkeypatch.setattr(skill_account, 'current_account_profile', lambda: None)
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v1"}, content_hash=skill_content_hash("v1", {})
-    )
+def test_audit_references_the_frozen_run_after_live_update(
+    durable_index, caps_root, isolated_local_skills
+):
+    publish_local_skill("example", body="v1", owner=None)
     frozen = runtime.prepare("run-audit", "u", skill_ids=["example"])
-    skill_publication.publish_local_skill(
-        "example", files={"SKILL.md": "v2"}, content_hash=skill_content_hash("v2", {})
-    )
+    publish_local_skill("example", body="v2", owner=None)
     ref = _skill_refs(["example"], "run-audit")[0]
     assert ref.detail["binding"]["revision"] == frozen.bindings["example"]["revision"]
     assert ref.version == frozen.bindings["example"]["revision"]

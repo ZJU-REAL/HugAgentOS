@@ -1,16 +1,12 @@
 import { chatDraftKey, useComposerStore, readComposer } from '../src/stores/composerStore';
 /* eslint-disable react-refresh/only-export-components -- SSR fixture captures the actual hook action without exporting a production component. */
 import assert from 'node:assert/strict';
-import { webcrypto } from 'node:crypto';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { message } from 'antd';
 
-const memory = new Map<string, string>();
-const storage = { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => { memory.set(key, value); }, removeItem: (key: string) => { memory.delete(key); } };
-if (!globalThis.crypto) Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
-Object.assign(globalThis, { localStorage: storage, window: { location: { pathname: '/', origin: 'http://localhost' }, localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} } });
-Object.assign(globalThis, { document: { documentElement: {}, addEventListener() {}, removeEventListener() {} } });
+import { installDomGlobals } from './lib/ts-test-helpers';
+installDomGlobals();
 for (const name of ['info', 'success', 'warning', 'error'] as const) message[name] = (() => () => {}) as typeof message[typeof name];
 const { useChatStore } = await import('../src/stores/chatStore');
 const { setHybridDual, isLocalChat } = await import('../src/api');

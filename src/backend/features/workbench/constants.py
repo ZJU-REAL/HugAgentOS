@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 
-
 # ── Vocabularies ────────────────────────────────────────────────────────────
 
 # Used by api/plugin_ui.py, api/workbench_workspace.py.
@@ -91,11 +90,7 @@ PLUGIN_REVISION_PREFIX = "workbench_plugin_revision:"
 
 # Key prefixes swept when external access is revoked (persisted).
 # Used by revocation.py, revocation_sweep.py.
-EXTERNAL_PREFIXES = (
-    "workbench_external_ticket:",
-    "workbench_external_challenge:",
-    "workbench_external_intent:",
-)
+EXTERNAL_PREFIXES = ("workbench_external_ticket:", "workbench_external_challenge:", "workbench_external_intent:",)
 
 # Plugin UI view kinds, group A (document-shaped); read through VIEW_KINDS.
 # Grouped exactly like src/frontend/src/plugin-ui/views/: A = document-shaped,
@@ -135,12 +130,10 @@ BRIDGE_METHODS = (
     "resource.command",
 )
 
-
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 
 # Maximum grants per plugin UI module. Used by ui/declarations.py.
 MAX_MODULE_GRANTS = 32
-
 
 # ── Patterns ────────────────────────────────────────────────────────────────
 

@@ -1,12 +1,4 @@
-"""Agent kind on the desktop store: ``R/agents/<profile>/<agent_id>/<revision>/``.
-
-A stored agent is ``agent.json`` (every field but the instructions) plus
-``instructions.md``. :class:`AgentDefinition` exposes the same attribute
-surface the agent factory reads from a ``UserAgent`` row, so a cloud-defined
-agent runs on this device without a database row of its own. Device-created
-agents keep their database row as the runtime truth; the store holds a
-projection so the directory contract holds for every agent the user can see.
-"""
+"""Agent kind on the desktop store: ``R/agents/<profile>/<agent_id>/<revision>/``."""
 
 from __future__ import annotations
 from core.db.constants import DEFAULT_AGENT_MAX_ITERS
@@ -29,7 +21,6 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _last: Dict[str, Resolution] = {}
-
 
 @dataclass
 class AgentDefinition:
@@ -112,23 +103,16 @@ class AgentDefinition:
 
     def content_hash(self) -> str:
         from core.capabilities.manifest_protocol import entity_content_hash
-
         return entity_content_hash(self.to_files())
-
 
 # ── store IO ────────────────────────────────────────────────────────────
 
-
 def load_definition(comp: store.StoredComponent, *, origin: str) -> AgentDefinition:
-    return AgentDefinition.from_dir(
-        comp.path, origin=origin, profile=comp.profile, revision=comp.revision
-    )
-
+    return AgentDefinition.from_dir(comp.path, origin=origin, profile=comp.profile, revision=comp.revision)
 
 def account_definitions(profile: Optional[str] = None) -> List[AgentDefinition]:
     """Ready + enabled agents of the bridged account, loaded from the store."""
     from features.desktop.capabilities.skill_account import current_account_profile
-
     profile = profile or current_account_profile()
     if not profile:
         return []
@@ -146,7 +130,6 @@ def account_definitions(profile: Optional[str] = None) -> List[AgentDefinition]:
         except (OSError, ValueError) as exc:
             logger.warning("[caps-agents] unreadable definition %s: %s", comp.path, exc)
     return out
-
 
 def publish_local_agent(serialized: Dict[str, Any]) -> store.StoredComponent:
     """Project a device database agent into the store (one revision per content)."""
@@ -173,19 +156,15 @@ def publish_local_agent(serialized: Dict[str, Any]) -> store.StoredComponent:
     # Keep historical revisions until a reference-aware collector is available.
     return comp
 
-
 def remove_local_agent(agent_id: str) -> bool:
     from features.desktop.capabilities.runtime import references
-
     if references("agent", LOCAL_PROFILE, agent_id):
         # Source deletion revokes use; history still needs its exact bytes.
         return registry.mark_removed(registry.install_id("agent", LOCAL_PROFILE, agent_id))
     removed = store.remove_key(KIND_AGENT, LOCAL_PROFILE, agent_id) > 0
     return registry.delete(registry.install_id(KIND_AGENT, LOCAL_PROFILE, agent_id)) or removed
 
-
 # ── resolution by display name (what the user @-mentions) ───────────────
-
 
 def _candidate(defn: AgentDefinition, *, account_level: bool, install_id: str) -> Candidate:
     return Candidate(
@@ -204,7 +183,6 @@ def _candidate(defn: AgentDefinition, *, account_level: bool, install_id: str) -
         version=str(defn.version or ""),
     )
 
-
 def resolve_visible(user_id: str, local_rows: Iterable[Dict[str, Any]]) -> Resolution:
     """Local database agents + the account's stored agents, one per display name."""
     cands: List[Candidate] = []
@@ -218,7 +196,6 @@ def resolve_visible(user_id: str, local_rows: Iterable[Dict[str, Any]]) -> Resol
             )
         )
     from features.desktop.capabilities.skill_account import account_authorized_for
-
     for defn in account_definitions() if account_authorized_for(user_id) else []:
         cands.append(
             _candidate(
@@ -232,11 +209,9 @@ def resolve_visible(user_id: str, local_rows: Iterable[Dict[str, Any]]) -> Resol
         _last[user_id] = res
     return res
 
-
 def last_resolution(user_id: str) -> Optional[Resolution]:
     with _lock:
         return _last.get(user_id)
-
 
 def merge_visible(user_id: str, local_rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The list a device user sees: resolver winners only, cloud ones serialized like rows."""
@@ -252,7 +227,6 @@ def merge_visible(user_id: str, local_rows: List[Dict[str, Any]]) -> List[Dict[s
     for name in res.conflicts:
         logger.warning("[caps-agents] agent name conflict, nothing visible for '%s'", name)
     return out
-
 
 def account_definition(agent_id: str) -> Optional[AgentDefinition]:
     for defn in account_definitions():

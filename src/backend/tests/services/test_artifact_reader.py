@@ -3,16 +3,18 @@
 Covers caching hit/miss, ownership check, parse error path. DB is mocked
 via an in-memory SQLite fixture from conftest.db_session pattern.
 """
-from core.files.content import file_parser
-
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+
+from core.files import storage as storage_mod
+from core.files.artifacts import reader as ar
+from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
+from core.files.content import file_parser
+from core.infra.exceptions import StorageError
 from tests.db_support import share_factory
 
-
-# ── helpers ──────────────────────────────────────────────────────────────────
 
 def _make_artifact_row(**overrides):
     """Build a SimpleNamespace mimicking the Artifact ORM row."""
@@ -64,132 +66,63 @@ class _FakeSession:
         return False
 
 
-# ── fetch_parsed_text ────────────────────────────────────────────────────────
-
-def test_fetch_parsed_text_cache_hit(monkeypatch):
-    from core.files.artifacts import reader as ar
-
-    row = _make_artifact_row(parsed_text="cached content")
+def _bind_row(monkeypatch, row) -> _FakeSession:
     sess = _FakeSession(row)
-
-    import core.db.engine as engine_mod
     share_factory(monkeypatch, lambda: sess)
+    return sess
 
-    result = ar.fetch_parsed_text("ua_test123")
-    assert result == "cached content"
-    assert not sess.committed  # no DB write on hit
+
+@pytest.mark.parametrize(
+    ("row_overrides", "file_id", "user_id", "expected", "check_uncommitted"),
+    [
+        pytest.param({"parsed_text": "cached content"}, "ua_test123", None, "cached content", True, id="cache_hit"),
+        pytest.param({"user_id": "owner_a", "parsed_text": "secret"}, "ua_test123", "attacker_b", "", False, id="permission_denied"),
+        pytest.param({"user_id": "owner_a", "parsed_text": "ok content"}, "ua_test123", "owner_a", "ok content", False, id="permission_ok"),
+        pytest.param({"parsed_text": "content", "deleted_at": datetime.utcnow()}, "ua_test123", None, "", False, id="deleted_artifact"),
+        pytest.param(None, "ua_nonexistent", None, "", False, id="missing_artifact"),
+    ],
+)
+def test_fetch_parsed_text_lookup_cases(monkeypatch, row_overrides, file_id, user_id, expected, check_uncommitted):
+    row = None if row_overrides is None else _make_artifact_row(**row_overrides)
+    sess = _bind_row(monkeypatch, row)
+    kwargs = {} if user_id is None else {"user_id": user_id}
+    assert ar.fetch_parsed_text(file_id, **kwargs) == expected
+    if check_uncommitted:
+        assert not sess.committed  # no DB write on hit
 
 
 def test_fetch_parsed_text_miss_triggers_parse_and_cache(monkeypatch):
-    from core.files.artifacts import reader as ar
-
     row = _make_artifact_row(parsed_text=None, filename="a.txt")
-    sess = _FakeSession(row)
+    sess = _bind_row(monkeypatch, row)
+    monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"raw bytes"))
+    monkeypatch.setattr(file_parser, "parse_file", lambda b, name: "parsed text content")
 
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-
-    # Mock storage + parser
-    fake_storage = SimpleNamespace(
-        download_bytes=lambda key: b"raw bytes"
-    )
-    import core.files.storage as storage_mod
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: fake_storage)
-    import core.files.content.file_parser as fp_mod
-    monkeypatch.setattr(file_parser, 'parse_file', lambda b, name: "parsed text content")
-
-    result = ar.fetch_parsed_text("ua_test123")
-    assert result == "parsed text content"
+    assert ar.fetch_parsed_text("ua_test123") == "parsed text content"
     assert row.parsed_text == "parsed text content"
     assert row.summary
     assert row.parsed_at is not None
     assert sess.committed
 
 
-def test_fetch_parsed_text_permission_denied(monkeypatch):
-    from core.files.artifacts import reader as ar
-
-    row = _make_artifact_row(user_id="owner_a", parsed_text="secret")
-    sess = _FakeSession(row)
-
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-
-    result = ar.fetch_parsed_text("ua_test123", user_id="attacker_b")
-    assert result == ""
-
-
-def test_fetch_parsed_text_permission_ok(monkeypatch):
-    from core.files.artifacts import reader as ar
-
-    row = _make_artifact_row(user_id="owner_a", parsed_text="ok content")
-    sess = _FakeSession(row)
-
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-
-    result = ar.fetch_parsed_text("ua_test123", user_id="owner_a")
-    assert result == "ok content"
-
-
-def test_fetch_parsed_text_deleted_artifact(monkeypatch):
-    from core.files.artifacts import reader as ar
-
-    row = _make_artifact_row(parsed_text="content", deleted_at=datetime.utcnow())
-    sess = _FakeSession(row)
-
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-
-    result = ar.fetch_parsed_text("ua_test123")
-    assert result == ""
-
-
-def test_fetch_parsed_text_missing_artifact(monkeypatch):
-    from core.files.artifacts import reader as ar
-
-    sess = _FakeSession(None)
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-
-    result = ar.fetch_parsed_text("ua_nonexistent")
-    assert result == ""
-
-
 def test_fetch_parsed_text_parse_error_records(monkeypatch):
-    from core.files.artifacts import reader as ar
-    from core.infra.exceptions import StorageError
-
     row = _make_artifact_row(parsed_text=None)
-    sess = _FakeSession(row)
-
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
+    _bind_row(monkeypatch, row)
 
     def _raise(_key):
         raise StorageError("download", "disk err")
 
-    fake_storage = SimpleNamespace(download_bytes=_raise)
-    import core.files.storage as storage_mod
-    monkeypatch.setattr(storage_mod, "get_storage", lambda: fake_storage)
-
-    result = ar.fetch_parsed_text("ua_test123")
-    assert result == ""
+    monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=_raise))
+    assert ar.fetch_parsed_text("ua_test123") == ""
     assert row.parse_error is not None
     assert "StorageError" in row.parse_error
 
 
 def test_fetch_parsed_text_empty_file_id():
-    from core.files.artifacts import reader as ar
     assert ar.fetch_parsed_text("") == ""
     assert ar.fetch_parsed_text(None) == ""  # type: ignore[arg-type]
 
 
-# ── load_artifact_meta ───────────────────────────────────────────────────────
-
 def test_load_artifact_meta_returns_shape(monkeypatch):
-    from core.files.artifacts import reader as ar
-
     row = _make_artifact_row(
         filename="data.xlsx",
         mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -197,9 +130,7 @@ def test_load_artifact_meta_returns_shape(monkeypatch):
         summary="Sheet 1: Employees",
         parsed_text="long parsed content",
     )
-    sess = _FakeSession(row)
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
+    _bind_row(monkeypatch, row)
 
     meta = ar.load_artifact_meta("ua_test123")
     assert meta is not None
@@ -211,43 +142,37 @@ def test_load_artifact_meta_returns_shape(monkeypatch):
     assert meta["source"] == "user_upload"
 
 
-def test_load_artifact_meta_permission_denied(monkeypatch):
-    from core.files.artifacts import reader as ar
-    row = _make_artifact_row(user_id="owner_a")
-    sess = _FakeSession(row)
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-    assert ar.load_artifact_meta("ua_test123", user_id="attacker_b") is None
+@pytest.mark.parametrize(
+    ("row_overrides", "kwargs"),
+    [
+        pytest.param({"user_id": "owner_a"}, {"user_id": "attacker_b"}, id="permission_denied"),
+        pytest.param({"deleted_at": datetime.utcnow()}, {}, id="deleted"),
+    ],
+)
+def test_load_artifact_meta_unavailable(monkeypatch, row_overrides, kwargs):
+    _bind_row(monkeypatch, _make_artifact_row(**row_overrides))
+    assert ar.load_artifact_meta("ua_test123", **kwargs) is None
 
 
-def test_load_artifact_meta_deleted(monkeypatch):
-    from core.files.artifacts import reader as ar
-    row = _make_artifact_row(deleted_at=datetime.utcnow())
-    sess = _FakeSession(row)
-    import core.db.engine as engine_mod
-    share_factory(monkeypatch, lambda: sess)
-    assert ar.load_artifact_meta("ua_test123") is None
-
-
-# ── infer_source ─────────────────────────────────────────────────────────────
-
-def test_infer_source_extra_data_wins():
-    from core.files.artifacts.reader import infer_source
-    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
-    assert infer_source(_make_artifact_row(
-        artifact_id="ai_x", extra_data={"source": "user_upload"}
-    )) == SOURCE_USER_UPLOAD
-    assert infer_source(_make_artifact_row(
-        artifact_id="ua_x", extra_data={"source": "ai_generated"}
-    )) == SOURCE_AI_GENERATED
-
-
-def test_infer_source_falls_back_to_id_prefix():
-    from core.files.artifacts.reader import infer_source
-    from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
-    assert infer_source(_make_artifact_row(
-        artifact_id="ua_abc", extra_data={}
-    )) == SOURCE_USER_UPLOAD
-    assert infer_source(_make_artifact_row(
-        artifact_id="chart_xyz", extra_data={}
-    )) == SOURCE_AI_GENERATED
+@pytest.mark.parametrize(
+    "pairs",
+    [
+        pytest.param(
+            [
+                ({"artifact_id": "ai_x", "extra_data": {"source": "user_upload"}}, SOURCE_USER_UPLOAD),
+                ({"artifact_id": "ua_x", "extra_data": {"source": "ai_generated"}}, SOURCE_AI_GENERATED),
+            ],
+            id="extra_data_wins",
+        ),
+        pytest.param(
+            [
+                ({"artifact_id": "ua_abc", "extra_data": {}}, SOURCE_USER_UPLOAD),
+                ({"artifact_id": "chart_xyz", "extra_data": {}}, SOURCE_AI_GENERATED),
+            ],
+            id="falls_back_to_id_prefix",
+        ),
+    ],
+)
+def test_infer_source(pairs):
+    for overrides, expected in pairs:
+        assert ar.infer_source(_make_artifact_row(**overrides)) == expected

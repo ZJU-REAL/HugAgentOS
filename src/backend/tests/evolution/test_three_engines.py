@@ -10,9 +10,7 @@ from core.evolution.cycle import extra_findings as extra_findings_module
 from core.evolution.cycle import memory_findings as memory_findings_module
 from core.evolution.cycle import usage_evidence as usage_evidence_module
 
-import pytest
 
-from core.evolution.cycle import cycle_extras as X
 from core.evolution.generators import memory_scan as MS
 from core.evolution.constants import FINDING_CONTRADICTION, FINDING_DUPLICATE, METHOD_LEXICAL
 from core.evolution.assessment import similarity as S

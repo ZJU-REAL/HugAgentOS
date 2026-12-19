@@ -12,11 +12,11 @@ const PLATFORM = {
 const CHINESE = [
   {
     selector: "Literal[value=/[\\u3400-\\u9fff\\uff00-\\uffef\\u3000-\\u303f]/]",
-    message: "User-visible Chinese text belongs in src/main/strings/ (the wording in test/parity/strings.baseline.json).",
+    message: "User-visible Chinese text belongs in src/main/strings/.",
   },
   {
     selector: "TemplateElement[value.raw=/[\\u3400-\\u9fff\\uff00-\\uffef\\u3000-\\u303f]/]",
-    message: "User-visible Chinese text belongs in src/main/strings/ (the wording in test/parity/strings.baseline.json).",
+    message: "User-visible Chinese text belongs in src/main/strings/.",
   },
 ];
 const ELECTRON = {

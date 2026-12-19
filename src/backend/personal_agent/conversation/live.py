@@ -36,7 +36,7 @@ from personal_agent.constants import DEVICE_ONLINE_WINDOW_S
 logger = get_logger(__name__)
 
 # The feed keeps only recent signals: a page that was away longer reloads everything on reconnect.
-MAXLEN = 200
+_MAXLEN = 200
 TTL_SECONDS = 24 * 3600
 # Signals within this window are sent as one, so a burst of commits costs one read on the page.
 COALESCE_SECONDS = 0.15
@@ -62,7 +62,7 @@ class RedisFeed(store.RedisRunEventStream):
 
     async def append(self, run_id: str, event: Dict[str, Any]) -> None:
         async with get_redis().pipeline(transaction=False) as pipe:
-            pipe.xadd(self._key(run_id), {"data": json.dumps(event, ensure_ascii=False)}, maxlen=MAXLEN, approximate=True)
+            pipe.xadd(self._key(run_id), {"data": json.dumps(event, ensure_ascii=False)}, maxlen=_MAXLEN, approximate=True)
             pipe.expire(self._key(run_id), TTL_SECONDS)
             await pipe.execute()
 

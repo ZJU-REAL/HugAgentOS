@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import {build} from 'esbuild';
-import {mkdtemp,writeFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {spawn} from 'node:child_process';
-import {createServer} from 'node:net';
-import {chromium} from 'playwright';
-const root=resolve('../..'),scratch=await mkdtemp(resolve(root,'.scratch/workbench-final-review/headers-'));
-await build({stdin:{contents:`
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { buildFixture, withPage } from './lib/browser-harness.mjs';
+import { workbenchTestPython } from './workbench-test-python.mjs';
+
+const root = resolve('../..'), scratch = await mkdtemp(resolve(root, '.scratch/workbench-final-review/headers-'));
+await buildFixture({ output: scratch, stdinLoader: 'ts', contents: `
 import {workbenchRequest,workbenchFetch,setHostedWorkbenchOrigin} from './src/workbench/sourceRequest';
 window.probe=async(kind,name,value,revision,target='cloud',authorized=true)=>{
  let headers={...(name?{[name]:value}:{}),Authorization:authorized?'Bearer header-user':'invalid',
@@ -27,7 +28,7 @@ window.exactProbe=async()=>{
  headers:[['Authorization','Bearer header-user'],['X-HugAgentOS-Target','local'],['X-Workbench-Origin','forged']]});}
  catch(error){return error.status;}
 };
-`,resolveDir:process.cwd(),loader:'ts'},outfile:resolve(scratch,'fixture.js'),bundle:true,format:'esm',define:{'import.meta.env':'{}'}});
+` });
 await writeFile(resolve(scratch,'backend.py'),`
 import sys
 from pathlib import Path
@@ -75,17 +76,15 @@ const port=listener.address().port;await new Promise(done=>listener.close(done))
 const origin='http://127.0.0.1:'+port;
 const env={PATH:process.env.PATH,HOME:process.env.HOME,LANG:'C.UTF-8',
  DATABASE_URL:'sqlite:///'+resolve(scratch,'isolated.sqlite'),AUTH_MODE:'mock',APP_EDITION:'ee',KNOWLEDGE_BASE:'none'};
-const python=process.env.WB_TEST_PYTHON||(process.env.WB_TEST_PYTHON || resolve(root, '.venv/bin/python'));
-const server=spawn(python,[resolve(scratch,'backend.py'),root,scratch,String(port)],{cwd:root,env,stdio:['ignore','pipe','pipe']});
-let log='';server.stdout.on('data',data=>log+=data);server.stderr.on('data',data=>log+=data);
-let browser;
-try{
- for(let n=0;n<80;n++){
-  if(await fetch(origin).then(response=>response.ok).catch(()=>false))break;
-  if(server.exitCode!==null)throw Error(log);
-  await new Promise(done=>setTimeout(done,100));
- }
- browser=await chromium.launch({headless:true});const page=await browser.newPage();await page.goto(origin);
+const server = spawn(process.env.WB_TEST_PYTHON || workbenchTestPython(root), [resolve(scratch, 'backend.py'), root, scratch, String(port)], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = ''; server.stdout.on('data', d => { log += d; }); server.stderr.on('data', d => { log += d; });
+try {
+  for (let n = 0; n < 80; n++) {
+    if (await fetch(origin).then(r => r.ok).catch(() => false)) break;
+    if (server.exitCode !== null) throw Error(log);
+    await new Promise(done => setTimeout(done, 100));
+  }
+  await withPage(async ({ page }) => { await page.goto(origin);
  let revision=0;
  for(const kind of ['record','headers','tuples'])for(const name of ['Content-Type','content-type','CONTENT-TYPE']){
   const result=await page.evaluate(({kind,name,revision})=>window.probe(kind,name,'application/json',revision),{kind,name,revision});
@@ -107,7 +106,8 @@ try{
  assert.equal(traces.at(-1).target,'cloud');assert.equal(traces.at(-1).origin,'a'.repeat(32));
  assert.ok(traces.slice(0,9).every(trace=>trace.target==='cloud'&&trace.authorization==='Bearer header-user'));
  console.log('Browser → real strict Workbench HTTP passed: 9 HeadersInit/casing JSON writes, default, CAS, 403/415, body and exact cloud/local headers.');
-}finally{
- await browser?.close();server.kill('SIGTERM');
- await new Promise(done=>{if(server.exitCode!==null)return done();server.once('exit',done);});
+  });
+} finally {
+  server.kill('SIGTERM');
+  await new Promise(done => { if (server.exitCode !== null) return done(); server.once('exit', done); });
 }

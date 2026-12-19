@@ -11,7 +11,7 @@ function errno(error: unknown): string | undefined {
 }
 
 /** Signal a whole process group; a group that is already gone is not an error. */
-export function signalGroup(pid: number, signal: NodeJS.Signals, leaderExited = false): void {
+function signalGroup(pid: number, signal: NodeJS.Signals, leaderExited = false): void {
   try {
     process.kill(-pid, signal);
   } catch (error) {

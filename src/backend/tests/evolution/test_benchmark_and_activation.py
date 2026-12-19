@@ -7,10 +7,6 @@ blocked by an over-broad conflict veto.
 from core.evolution.cycle import ordering as ordering_module
 from core.evolution.cycle import promotion_types as promotion_types_module
 
-import pytest
-
-from core.evolution.cycle import promotion as P
-
 
 # ── Context-scoped ordering constraints ──────────────────────────────────────
 

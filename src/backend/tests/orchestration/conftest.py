@@ -1,0 +1,368 @@
+"""Shared fakes, clocks, fixtures, and workflow helpers for orchestration tests."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from typing import Any
+
+import core.agent_runtime.targets as targets_module
+import core.jobs.callback as jobs_callback
+import fakeredis.aioredis
+import pytest
+from core.agent_runtime.integrations import memory_identity as memory_identity_module
+from core.agent_runtime.integrations import memory_session as memory_session_module
+from core.agent_runtime.integrations.memory_session import SessionMemory
+from core.capabilities.catalog import resolver as catalog_resolver
+from core.config.settings import AppSettings
+from core.db.models import ChatRun, ChatSession
+from core.llm import factory as factory_module
+from core.llm.citations import allocator as allocator_module
+from core.llm.runtime import streaming as streaming_module
+from core.runs import tasks as run_tasks
+from core.runs.journal import RunJournal
+from tests.db_support import file_engine, session_factory, share_factory
+
+
+class UtcClock:
+    """Controllable UTC datetime clock for journal / lease / steer queue tests."""
+
+    def __init__(self, start: datetime | None = None) -> None:
+        self.value = start or datetime(2026, 8, 24, 0, 0, tzinfo=timezone.utc)
+
+    @property
+    def now(self) -> datetime:
+        return self.value
+
+    @now.setter
+    def now(self, val: datetime) -> None:
+        self.value = val
+
+    def __call__(self) -> datetime:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += timedelta(seconds=seconds)
+
+
+class _FakeStreamPipeline:
+    def __init__(self, redis: "FakeStreamRedis") -> None:
+        self._redis = redis
+        self._queued: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def watch(self, *_keys):
+        return True
+
+    async def xrevrange(self, key, max="+", min="-", count=1):
+        return await self._redis.xrevrange(key, max=max, min=min, count=count)
+
+    def multi(self):
+        self._queued.clear()
+
+    def hgetall(self, key):
+        self._queued.append(("hgetall", key))
+        return self
+
+    def hset(self, key, mapping=None, **_kw):
+        self._queued.append(("hset", key, dict(mapping or {})))
+        return self
+
+    def xrange(self, key, min="-", max="+", count=None):
+        self._queued.append(("xrange", key, min, max, count))
+        return self
+
+    def xadd(self, key, fields, maxlen=None, approximate=None):
+        self._queued.append(("xadd", key, dict(fields), maxlen, approximate))
+        return self
+
+    def expire(self, key, ttl):
+        self._queued.append(("expire", key, ttl))
+        return self
+
+    async def execute(self):
+        results = []
+        for op in self._queued:
+            kind = op[0]
+            if kind == "hgetall":
+                results.append(dict(self._redis.hashes.get(op[1], {})))
+            elif kind == "hset":
+                self._redis.hashes.setdefault(op[1], {}).update(op[2])
+                results.append(len(op[2]))
+            elif kind == "xrange":
+                entries = list(self._redis.streams.get(op[1], []))
+                results.append(entries[: op[4]] if op[4] is not None else entries)
+            elif kind == "xadd":
+                results.append(await self._redis.xadd(op[1], op[2], maxlen=op[3], approximate=op[4]))
+            elif kind == "expire":
+                results.append(await self._redis.expire(op[1], op[2]))
+        self._queued.clear()
+        return results
+
+
+class FakeStreamRedis:
+    """In-memory Redis stream fake supporting xrevrange / xrange / xadd / expire / pipeline."""
+
+    def __init__(self) -> None:
+        self.streams: dict[str, list[tuple[str, dict]]] = {}
+        self.hashes: dict[str, dict[str, Any]] = {}
+        self._seq = 0
+
+    def seed(self, key: str, last_write_ms: int) -> None:
+        self.streams[key] = [(f"{last_write_ms}-0", {"data": "{}"})]
+
+    def pipeline(self, transaction: bool = True) -> _FakeStreamPipeline:
+        del transaction
+        return _FakeStreamPipeline(self)
+
+    async def xrevrange(self, key, max="+", min="-", count=1):
+        entries = self.streams.get(key, [])
+        return list(reversed(entries))[:count]
+
+    async def xrange(self, key, min="-", max="+", count=None):
+        entries = list(self.streams.get(key, []))
+        return entries[:count] if count is not None else entries
+
+    async def xadd(self, key, fields, maxlen=None, approximate=None):
+        self._seq += 1
+        entry_id = f"9999999999999-{self._seq}"
+        self.streams.setdefault(key, []).append((entry_id, dict(fields)))
+        return entry_id
+
+    async def expire(self, key, ttl):
+        return True
+
+    async def delete(self, *keys):
+        for key in keys:
+            self.streams.pop(key, None)
+            self.hashes.pop(key, None)
+        return len(keys)
+
+
+async def async_noop(*_args, **_kwargs):
+    return None
+
+
+class _DummySession:
+    def __enter__(self):
+        return SimpleNamespace()
+
+    def __exit__(self, *_args):
+        return False
+
+
+def make_fake_streaming_agent(stream_fn):
+    """Build a FakeStreamingAgent class delegating ``stream`` to ``stream_fn``."""
+
+    class FakeStreamingAgent:
+        def __init__(self, agent, _clients):
+            self.agent = agent
+
+        async def stream(self, messages, context):
+            async for item in stream_fn(self, messages, context):
+                yield item
+
+        async def aget_usage(self):
+            return {}
+
+        def get_context_usage(self, _usage):
+            return None
+
+        async def shutdown(self):
+            return None
+
+    return FakeStreamingAgent
+
+
+async def no_session_memory(*_args, **_kwargs) -> SessionMemory:
+    return SessionMemory(
+        chat_id="", scope_user_id="", workspace_id="default", memory_enabled=False
+    )
+
+
+def patch_streaming_workflow(
+    monkeypatch,
+    *,
+    stream_fn=None,
+    create_agent=None,
+    patch_db_session: bool = True,
+    patch_prepare_main: bool = False,
+) -> None:
+    """Stub the common dependencies of ``runner.astream_chat_workflow``."""
+    from core.auth import users as user_service
+    from core.capabilities.agents import builtin as builtin_subagents
+    from core.capabilities.agents import edition as user_agent_service
+    from core.chat.compaction import service as compaction_service
+    from core.db import engine as db_engine
+
+    if create_agent is None:
+        async def create_agent(**_kwargs):
+            return (
+                SimpleNamespace(
+                    model=SimpleNamespace(model="test-model", context_size=32_768),
+                    state=SimpleNamespace(ontology_runtime={}),
+                ),
+                [],
+            )
+
+    async def _no_identity(_user_id):
+        return ""
+
+    async def _no_compaction(_chat_id, messages, **_kwargs):
+        return messages, None
+
+    if patch_db_session:
+        monkeypatch.setattr(db_engine, "SessionLocal", lambda: _DummySession())
+    monkeypatch.setattr(
+        user_agent_service,
+        "UserAgentService",
+        lambda _db: SimpleNamespace(list_for_user=lambda _user_id: []),
+    )
+    monkeypatch.setattr(
+        user_service,
+        "UserService",
+        lambda _db: SimpleNamespace(get_disabled_builtin_subagent_ids=lambda _user_id: set()),
+    )
+    monkeypatch.setattr(builtin_subagents, "merge_builtin_subagents", lambda *_a, **_kw: [])
+    monkeypatch.setattr(compaction_service, "maybe_run_pre_turn_compaction", _no_compaction)
+    monkeypatch.setattr(factory_module, "create_agent_executor", create_agent)
+    monkeypatch.setattr(memory_session_module, "open_session_memory", no_session_memory)
+    monkeypatch.setattr(memory_identity_module, "build_user_identity_block", _no_identity)
+    monkeypatch.setattr(allocator_module, "anchor_start_for_chat", lambda _chat_id: 0)
+    monkeypatch.setattr(catalog_resolver, "enabled_skill_ids_from_context", lambda _ctx: [])
+    monkeypatch.setattr(catalog_resolver, "enabled_mcp_ids_from_context", lambda _ctx: [])
+    monkeypatch.setattr(catalog_resolver, "enabled_kb_ids_from_context", lambda _ctx: [])
+    monkeypatch.setattr(targets_module, "_resolve_mode_spec", lambda _ctx: None)
+    if stream_fn is not None:
+        agent_cls = make_fake_streaming_agent(stream_fn)
+        if patch_prepare_main:
+            monkeypatch.setattr(
+                "core.agent_runtime.prepare_main.streaming",
+                SimpleNamespace(StreamingAgent=agent_cls),
+            )
+        else:
+            monkeypatch.setattr(streaming_module, "StreamingAgent", agent_cls)
+
+
+async def start_test_run(
+    admission_module,
+    *,
+    message: str = "hello",
+    chat_id: str = "chat-1",
+    user_id: str = "user-1",
+    session_messages: list[dict[str, Any]] | None = None,
+    effective_user_message: str | None = None,
+    raw_user_message: str | None = None,
+    context: dict[str, Any] | None = None,
+    request_payload: Any = None,
+    model_name: str = "test-model",
+    **extra,
+):
+    """Invoke ``admission.start_run`` with standard single-chat test defaults."""
+    kwargs: dict[str, Any] = dict(
+        chat_id=chat_id,
+        user_id=user_id,
+        session_messages=(
+            [{"role": "user", "content": message}]
+            if session_messages is None
+            else session_messages
+        ),
+        effective_user_message=message if effective_user_message is None else effective_user_message,
+        raw_user_message=message if raw_user_message is None else raw_user_message,
+        context={"user_id": user_id} if context is None else context,
+        model_name=model_name,
+        **extra,
+    )
+    if request_payload is not False:
+        kwargs["request_payload"] = (
+            {"message": message} if request_payload is None else request_payload
+        )
+    return await admission_module.start_run(**kwargs)
+
+
+@pytest.fixture()
+def chat_run_env(tmp_path, monkeypatch):
+    """Isolated SQLite DB + FakeRedis + seeded ``chat-1`` session for chat run tests."""
+    engine = file_engine(tmp_path / "chat-run.sqlite")
+    sessions = session_factory(engine)
+    share_factory(monkeypatch, sessions)
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr("core.runs.events.store.get_redis", lambda **_: redis)
+    run_tasks.process_state().active_runs.clear()
+    with sessions() as db:
+        db.add(ChatSession(chat_id="chat-1", user_id="user-1", title="test"))
+        db.commit()
+    sessions.redis = redis
+    yield sessions
+    run_tasks.process_state().active_runs.clear()
+    engine.dispose()
+
+
+def accept_chat_run(
+    sessions,
+    run_id: str,
+    *,
+    message_id: str | None = None,
+    chat_id: str = "chat-1",
+    user_id: str = "user-1",
+    kind: str = "chat",
+    request_payload: dict | None = None,
+    recovery_snapshot: dict | None = ...,
+    worker_args: dict | None = None,
+):
+    if recovery_snapshot is ...:
+        recovery_snapshot = {"kind": kind, "worker_args": {} if worker_args is None else worker_args}
+    return RunJournal(sessions).accept(
+        run_id=run_id,
+        message_id=message_id or f"msg-{run_id}",
+        chat_id=chat_id,
+        user_id=user_id,
+        request_payload={"kind": kind} if request_payload is None else request_payload,
+        recovery_snapshot=recovery_snapshot,
+    )
+
+
+def expire_run_lease(sessions, run_id: str, *, delta_seconds: float = -1.0, now: datetime | None = None) -> None:
+    base = now or datetime.now(timezone.utc)
+    with sessions() as db:
+        db.query(ChatRun).filter(ChatRun.run_id == run_id).update(
+            {"lease_expires_at": base + timedelta(seconds=delta_seconds)}
+        )
+        db.commit()
+
+
+def stub_post_run_side_effects(monkeypatch) -> None:
+    import core.chat.runtime.compaction as compaction
+    import core.chat.runtime.followups as followups
+
+    monkeypatch.setattr(followups, "_spawn_followup_task", lambda **_kwargs: None)
+    monkeypatch.setattr(compaction, "_spawn_compaction_task", lambda **_kwargs: None)
+    monkeypatch.setattr("core.files.artifacts.service.persist_artifacts", lambda *_args, **_kwargs: None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_callback_cache():
+    """Each test starts with no remembered callback base."""
+    jobs_callback._probed.clear()
+    yield
+    jobs_callback._probed.clear()
+
+
+@pytest.fixture
+def callback_env(monkeypatch):
+    """Apply env changes, then re-read settings the way a fresh process would."""
+
+    def apply(**env):
+        for name, value in env.items():
+            if value is None:
+                monkeypatch.delenv(name, raising=False)
+            else:
+                monkeypatch.setenv(name, value)
+        monkeypatch.setattr(jobs_callback, "settings", AppSettings())
+
+    return apply

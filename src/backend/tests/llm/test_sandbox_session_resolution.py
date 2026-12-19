@@ -1,7 +1,8 @@
+import asyncio
 from types import SimpleNamespace
 import pytest
 
-from core.llm.subagents.tool import _run_subagent_in_thread
+from core.llm.subagents.execution import run_subagent
 from core.llm.tools._common import resolve_sandbox_session
 from tests.db_support import share_factory
 
@@ -74,8 +75,7 @@ def test_custom_subagent_reuses_parent_session(monkeypatch, local_project):
         fake_create_agent_executor,
     )
     monkeypatch.setattr('core.llm.mcp.manager.close_clients', no_op)
-    monkeypatch.setattr("core.infra.redis.close_redis", no_op)
-    ok, text, _pinned, _messages = _run_subagent_in_thread(
+    ok, text, _pinned, _messages = asyncio.run(run_subagent(
         "custom-1",
         "Custom",
         "do work",
@@ -89,7 +89,7 @@ def test_custom_subagent_reuses_parent_session(monkeypatch, local_project):
             "capability_scope": "child-scope",
             "project_ctx": project_ctx,
         },
-    )
+    ))
 
     assert ok is True
     assert text == "done"

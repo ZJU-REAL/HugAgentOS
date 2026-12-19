@@ -2,7 +2,7 @@
 import type { ProvisionMode } from '../contracts/index.ts';
 import { PROVISION_MODES } from '../constants.ts';
 
-export type ProvisionModeWire = 'local' | 'cloud' | 'dual';
+type ProvisionModeWire = 'local' | 'cloud' | 'dual';
 
 const WIRE: Record<ProvisionMode, ProvisionModeWire> = { local_only: 'local', cloud_only: 'cloud', dual: 'dual' };
 

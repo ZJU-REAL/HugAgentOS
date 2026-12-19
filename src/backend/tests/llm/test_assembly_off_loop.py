@@ -14,6 +14,7 @@ from core.harness.registry import run_capabilities
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
+from core.llm.factory.turn_inputs import TurnInputs
 
 LOG = logging.getLogger(__name__)
 
@@ -100,6 +101,7 @@ def test_desktop_default_skills_resolve_off_the_loop(monkeypatch):
     async def run():
         await phase.sticky_capabilities(
             request,
+            TurnInputs(),
             _elapsed=lambda: "",
             _eval_scope=None,
             _log=LOG,
@@ -143,6 +145,7 @@ def test_ambient_defaults_for_explicit_selections_resolve_off_the_loop(monkeypat
     async def run():
         await phase.sticky_capabilities(
             request,
+            TurnInputs(),
             _elapsed=lambda: "",
             _eval_scope=None,
             _log=LOG,

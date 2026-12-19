@@ -5,7 +5,6 @@ from features.desktop.capabilities import skill_candidates
 from features.desktop.capabilities import skill_publication
 import pytest
 from features.desktop.capabilities import plugins, skills
-from core.capabilities.plugins import runtime as plugin_loader
 from core.capabilities.manifest_protocol import skill_content_hash
 
 

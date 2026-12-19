@@ -1,6 +1,5 @@
 """Workbench owns plugin upgrade staging and candidate retention."""
 
-
 class WorkbenchPackagePolicy:
     def lock_configuration(self, db):
         from features.workbench.coordination import configuration

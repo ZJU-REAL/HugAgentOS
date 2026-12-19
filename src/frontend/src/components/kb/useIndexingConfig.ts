@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import type { IndexingConfig } from '../../api';
-import { parseSeparators } from '../../utils/separators';
 import type { IndexingConfigValues } from './IndexingConfigFields';
 
 /** 分块设置的表单值，以及提交给后端的写法。 */
@@ -27,4 +26,11 @@ export function useIndexingConfig() {
     separators, setSeparators, childSeparators, setChildSeparators,
   };
   return { fields, config, chunkMethod };
+}
+
+function parseSeparators(raw: string): string[] {
+  return raw
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
 }

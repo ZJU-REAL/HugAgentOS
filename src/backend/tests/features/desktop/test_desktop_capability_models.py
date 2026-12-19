@@ -11,19 +11,13 @@ from __future__ import annotations
 from tests.features.desktop.index_fixtures import _capability_index
 
 import asyncio
-import time
 
-import pytest
 from core.models.repository import assign_role, create_provider
-from core.db.models import AdminMcpServer
 from features.desktop.capability import service as cap
 from features.desktop.capability import configs as configs
-from features.desktop.capability import credentials as credentials
 from features.desktop.capability import models as models
 from features.desktop.capability import security as security
-from features.desktop.bridge import client as bridge
 from core.models import config as model_config
-from core.capabilities.manifest_protocol import build_manifest, canonical_hash
 from sqlalchemy.orm import sessionmaker
 
 # ── 模型能力清单 / 网关授权 ───────────────────────────────────────

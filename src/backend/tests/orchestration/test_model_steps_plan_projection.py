@@ -23,7 +23,7 @@ import core.llm.citations.anchor as citation_anchor
 import core.llm.factory as factory
 import core.llm.runtime.streaming as streaming
 import core.runs.events.writer as writer
-import core.chat.service as services_ChatService_module
+import core.chat.runtime.inflight_draft as inflight_draft
 import pytest
 from agentscope.message import Msg, ToolResultBlock
 from core.agent_runtime.integrations.memory_session import SessionMemory
@@ -151,14 +151,14 @@ async def test_plan_bar_and_canonical_results_survive_workflow_and_persistence(
     monkeypatch.setattr("core.agent_runtime.prepare_main.streaming", SimpleNamespace(StreamingAgent=FakeStreamingAgent))
 
     if not persist_result:
-        original_refresh = services_ChatService_module.ChatService.refresh_streaming_message
+        original_write = inflight_draft.write_row
 
-        def fail_result(self, **kwargs):
-            if any(s["kind"] == "tool_result" for s in kwargs.get("model_steps", [])):
+        def fail_result(run_id, owner, write):
+            if any(s["kind"] == "tool_result" for s in write.model_steps or []):
                 raise RuntimeError("injected result persistence failure")
-            return original_refresh(self, **kwargs)
+            return original_write(run_id, owner, write)
 
-        monkeypatch.setattr(services_ChatService_module.ChatService, "refresh_streaming_message", fail_result)
+        monkeypatch.setattr(inflight_draft, "write_row", fail_result)
     saved_plans = []
     monkeypatch.setattr(
         plan_progress, 'save_plan_progress', lambda chat, plan: saved_plans.append(plan)

@@ -189,7 +189,10 @@ the database has no value.
 | `INTERNET_SEARCH_COUNTRY` / `INTERNET_SEARCH_AUTO_PARAMETERS` | (empty) | Tavily country ranking preference (general only; omitted when unset) / automatic parameters | CE |
 | `INDUSTRY_URL` / `INDUSTRY_AUTH_TOKEN` | (sample values) | Industry-chain information API | EE (industry tool) |
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | (empty) | Company-profile API | EE (industry tool) |
-| `BACKEND_INTERNAL_URL` | `http://backend:3001` | Internal address for MCP servers (e.g. site and browser tools) to call back into the backend | CE |
+| `BACKEND_INTERNAL_URL` | `http://backend:3001` | Internal address for MCP servers (e.g. site and browser tools) to call back into the backend; also the first probed candidate for background-job callbacks | CE |
+| `FRONTEND_INTERNAL_API_URL` | `http://frontend/api` | Frontend nginx `/api` proxy on the compose network; second probed candidate for background-job callbacks | CE |
+| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:3000/api` | Backend address through the Docker host gateway for sandboxes outside the compose network; third probed candidate for background-job callbacks | CE |
+| `JOB_CALLBACK_URL` | (empty) | Manual override of the background-job callback base; no probing when set | CE |
 | `BACKEND_INTERNAL_TOKEN` | (**required for internal service calls**) | MCP → backend callback token | CE |
 
 ## Sandbox
@@ -253,7 +256,7 @@ the database has no value.
 | `MEM0_GRAPH_ENABLED` | `false` | L3 graph memory (requires Neo4j) | CE |
 | `MEM0_EMBED_URL` / `MEM0_EMBED_API_KEY` | (must set) | Embedding service (OpenAI-compatible) | CE |
 | `MEM0_EMBED_MODEL` | `qwen3_embedding_8b` | Embedding model name | CE |
-| `MEM0_EMBED_DIMS` | `.env.example` 1024; compose default 4096 | Vector dimensions (must match the model) | CE |
+| `MEM0_EMBED_DIMS` | empty | Optional target width; sent only when the endpoint supports `dimensions`, otherwise the probed native width is used. Applies only when no embedding model is configured in the admin console | CE |
 | `MEMORY_MODEL_URL` / `MEMORY_API_KEY` / `MEMORY_MODEL_NAME` | fall back to the primary model | Dedicated extraction LLM (uses the primary model when unset) | CE |
 | `MILVUS_URL` / `MILVUS_TOKEN` | `http://milvus:19530` / (empty) | Vector DB | CE |
 | `NEO4J_URL` | `bolt://neo4j:7687` | Neo4j address | CE |

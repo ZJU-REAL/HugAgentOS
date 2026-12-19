@@ -19,7 +19,6 @@ export const MCP_MARKET_DICT: Record<string, string> = {
   '正在与服务方建立安全连接，请稍候…': 'Establishing a secure connection with the provider…',
   '认证方式': 'Authentication Method',
   '市场分类': 'Marketplace Category',
-  '鉴权方式': 'Authentication Type',
   '信息检索': 'Information Retrieval',
   '内容创作': 'Content Creation',
   '办公协作': 'Office Collaboration',

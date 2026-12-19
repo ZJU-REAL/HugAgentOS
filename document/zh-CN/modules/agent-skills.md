@@ -227,12 +227,14 @@
      扫描前一日活跃会话（Redis 日锁防多实例重复）→ 写 distillation_runs
   → features/distillation/llm/skill.py
      轨迹预检 → LLM 严格 JSON 蒸馏（模型角色 skill_distiller，回退 main_agent）
-     → decision = new_skill / patch → 写 admin_skill_drafts（含成本记录）
+     → decision = new_skill / patch → 写 admin_skill_drafts（含用量记录）
   → 管理员在 /config 审核草稿（features/distillation/api/admin_skill_drafts.py）
      approve → 转正为 AdminSkill；reject / delete；可手动触发 trigger-daily-scan
 ```
 
-阈值、关键词、预算等全部可由 `DISTILL_*` 环境变量覆盖（`features/distillation/config.py`）。蒸馏管线（`skill_distiller.py`、调度器）属**商业版 EE**，社区版派生树剔除；技能草稿审核台随之仅在商业版可见。
+阈值、关键词、预算等全部可由 `DISTILL_*` 环境变量覆盖（`features/distillation/config.py`）。
+
+预算与上限一律按 Token 计：每日上限 `DISTILL_DAILY_MAX_TOKENS`（默认 5,000,000），单个人物蒸馏作业上限 `DISTILL_PERSONA_JOB_MAX_TOKENS`（默认 1,000,000）。花费只在蒸馏模型于「模型管理」里配置了单价时才计算，按该单价自己的币种记录（`model_pricing`，每千 Token 单价）；没配单价的模型只记 Token，界面也只显示用量。不再按模型名猜价格。蒸馏管线（`skill_distiller.py`、调度器）属**商业版 EE**，社区版派生树剔除；技能草稿审核台随之仅在商业版可见。
 
 ## 用户自助技能（能力中心）
 

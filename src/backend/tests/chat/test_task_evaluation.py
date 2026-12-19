@@ -5,15 +5,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.chat import evaluation
-from core.db.engine import Base, get_db
+from core.db.engine import get_db
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
 from core.evolution.evidence.outcomes import build_outcome
 from core.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from core.chat.constants import (
     ADOPT,
     EVALUATION_DEFAULT_ADOPT,
@@ -23,14 +21,12 @@ from core.chat.constants import (
     REJECT,
     REVISE,
 )
+from tests.db_support import memory_engine
 
 
 @pytest.fixture()
 def db():
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add_all([UserShadow(user_id="u1", username="u1"), UserShadow(user_id="u2", username="u2")])
     session.commit()

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 from agentscope.message import Msg, TextBlock, ToolCallBlock, ToolResultState, UserMsg
-from agentscope.middleware import MiddlewareBase
 from agentscope.tool._response import ToolResponse
 from core.harness.hooks import Decision, HookBus, HookContractError, HookSpec, HookStage
 from core.harness.observation_writer import flush_observations

@@ -1,21 +1,20 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { assertPinnedUv, pinnedUvVersion } from "./desktop-dependencies.mjs";
 import { fetchPublishedRuntime, publishedRuntimeNames } from "./published-runtime.mjs";
+import { tempDir } from "./test-helpers.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const target = "windows-x86_64";
 const fingerprint = "a".repeat(64);
 
 function fixture(t) {
-  const root = mkdtempSync(join(tmpdir(), "published-runtime-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = tempDir(t, "published-runtime-");
   const release = join(root, "release");
   const generated = join(root, "generated");
   mkdirSync(release);

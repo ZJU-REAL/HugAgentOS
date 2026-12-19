@@ -1,7 +1,6 @@
 """GET /v1/me exposes the effective permission fields, including to API-key callers."""
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -10,10 +9,10 @@ from api.routes.v1.users import router as users_router
 from core.auth.api_keys import ApiKeyService
 from core.auth.capabilities import account_capability_payload
 from core.auth.constants import BOOL_CAPABILITY_DEFAULTS, PAGE_ADMIN_FLAGS
-from core.db.engine import get_db
 from core.db.models import LocalUser, UserShadow
 from tests.db_support import share_session
 from tests.db_support import memory_engine
+from tests.http_support import make_api_client
 
 
 @pytest.fixture
@@ -36,10 +35,7 @@ def db():
 
 
 def _client(db) -> TestClient:
-    app = FastAPI()
-    app.include_router(users_router)
-    app.dependency_overrides[get_db] = lambda: db
-    return TestClient(app)
+    return make_api_client(users_router, db_session=db)
 
 
 def test_payload_has_every_permission_field(db):

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { getEventListeners } from 'node:events';
 import http from 'node:http';
-import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
@@ -16,6 +15,7 @@ import { atomicWriteJson } from '../../../src/main/util/fs.ts';
 import { activePath } from '../../../src/main/payload/layout.ts';
 import { bundleResources, releasesRoot, runtimeReleaseDir, sourceReleaseDir } from '../../../src/main/payload/index.ts';
 import { killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
+import { freePort } from '../_helpers.ts';
 import { tempDir } from '../payload/fixtures.ts';
 
 const unix = process.platform !== 'win32';
@@ -157,14 +157,6 @@ test('health probe accepts only the local backend service', async (t) => {
   await assert.rejects(probeHealth(base), /^Error: HTTP 503 Service Unavailable$/);
   await assert.rejects(probeHealth('http://127.0.0.1:1'), /无法连接/);
 });
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** An installed release whose "python" is a shell script that runs a tiny node backend.
  *  Returns the runtime directory. */

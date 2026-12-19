@@ -1,10 +1,10 @@
+import { applicationOrigin, validOrigin } from './sourceIdentity';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useAuthStore } from '../stores/authStore';
 import { connectionLimited, useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ExternalApplication } from './externalApi';
-import {setHostedWorkbenchOrigin} from './sourceRequest';
-import {sourceDirectory, projectedSource, type SourceDirectory} from './sourceCatalog';
+import {workbenchFetch, setHostedWorkbenchOrigin} from './sourceRequest';
 import {workbenchRequest} from './sourceRequest';
 import {identityKey,reconcileWorkbenchSessions,subscribeDirectoryInvalidation} from './invalidation';
 import {onLocalPlaneReady} from '../stores/localReadyHub';
@@ -199,4 +199,27 @@ export function useApplicationDirectory() {
   return state.contextId===context().id ? state : {
     userId,identity:identityKey(),revision:'',contextId:context().id,items:[],policy:emptyPolicy,loading:true,error:'',sourceErrors:[],
   };
+}
+
+export interface SourceDirectory { items: CatalogItem[]; policy: LayoutPolicy; origin: WorkbenchOrigin; revision: string }
+async function sourceDirectory(source: WorkbenchSource, signal: AbortSignal, previous?: SourceDirectory): Promise<SourceDirectory> {
+  const response = await workbenchFetch('/v1/workbench/catalog', { signal, cache: 'no-cache', headers: previous ? { 'If-None-Match': '"' + previous.revision + '"' } : {} }, source);
+  if (response.status === 304 && previous) return previous;
+  if (!response.ok) throw Object.assign(new Error('origin_unavailable'), { status: response.status });
+  const value = (await response.json() as { data: SourceDirectory }).data;
+  const webPrimary = !useDeploymentModeStore.getState().isDesktop;
+  if (!Array.isArray(value?.items) || !value.policy || typeof value.revision !== 'string' || !validOrigin(value.origin) || (!webPrimary && value.origin.kind !== source))
+    throw new Error(source + ':origin_mismatch');
+  const executionSource = value.origin.kind;
+  for (const item of value.items) {
+    if (item.declaration.target.kind !== 'plugin') continue;
+    const keyOrigin = applicationOrigin(item.applicationKey);
+    if (!keyOrigin || keyOrigin.kind !== executionSource || keyOrigin.id !== value.origin.id || item.origin?.id !== keyOrigin.id || item.origin.kind !== executionSource || item.binding?.origin?.id !== keyOrigin.id || item.binding.executionScope !== executionSource)
+      throw new Error(source + ':installation_binding_invalid');
+  }
+  if (webPrimary && !signal.aborted) setHostedWorkbenchOrigin(value.origin);
+  return value;
+}
+function projectedSource(item: CatalogItem, online: boolean): CatalogItem {
+  return item.declaration.availability?.requiresOnline && !online ? { ...item, availability: { available: false, reason: 'online_required' } } : item;
 }

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const { chromium } = playwright.default || playwright;
-const output = resolve('node_modules/.tmp/agent-api-browser');
-await mkdir(output, { recursive: true });
-await build({ stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'agent-api-browser',
+  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
+  contents: `
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConfigProvider, theme } from 'antd';
@@ -35,12 +34,12 @@ function Fixture() {
  </nav>{open && <div className="jx-lib is-detail"><section className="jx-libDetail"><AgentApi key={agent.agent_id} agent={agent} onBack={() => setOpen(false)} /></section></div>}{panel && <MemoryRouter><div style={{ height: 700 }}><AgentPanel /></div></MemoryRouter>}</ConfigProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
-bundle: true, format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
-loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
+`,
+});
 let page;
-const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
-try {
+await withBrowser(async (browser) => {
+  try {
+
   page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -186,10 +185,12 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log('PASS: key failure/retry/create/toggle/revoke, examples, call retry/filter/page/detail, secret cleanup, agent isolation, disabled state, permission, 375px and dark screenshots');
-} catch (error) {
+
+  } catch (error) {
   if (page) {
     console.error(await page.locator('body').innerText());
     await page.screenshot({ path: resolve(output, 'failure.png'), fullPage: true });
   }
   throw error;
-} finally { await browser.close(); }
+}
+});

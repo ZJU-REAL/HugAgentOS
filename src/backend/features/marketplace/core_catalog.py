@@ -1,5 +1,6 @@
 """Marketplace contribution to core capability selection and chat modes."""
 
+
 class MarketplaceCatalogProvider:
     def plugin_metadata(self, db, slug):
         from features.marketplace.plugin_market import resolve_market_meta
@@ -8,9 +9,8 @@ class MarketplaceCatalogProvider:
     def suspended_mcp_ids(self, db, ids):
         from features.marketplace.models import McpMarketInstallation
         return {
-            row[0] for row in db.query(McpMarketInstallation.server_id).filter(
-                McpMarketInstallation.server_id.in_(ids),
-                McpMarketInstallation.status == "suspended",
+            r[0] for r in db.query(McpMarketInstallation.server_id).filter(
+                McpMarketInstallation.server_id.in_(ids), McpMarketInstallation.status == "suspended",
             ).all()
         }
 
@@ -36,17 +36,15 @@ class MarketplaceCatalogProvider:
 
     def market_package(self, db, slug):
         from features.marketplace.models import PluginMarketPackage
-        if not slug:
-            return None
-        return db.query(PluginMarketPackage).filter(PluginMarketPackage.slug == slug).first()
+        return db.query(PluginMarketPackage).filter(PluginMarketPackage.slug == slug).first() if slug else None
 
     def publish_package(self, db, slug, fields, *, created_by, now):
         from features.marketplace.models import PluginMarketPackage
         from sqlalchemy.orm.attributes import flag_modified
         existing = self.market_package(db, slug)
         if existing is not None:
-            for key, value in fields.items():
-                setattr(existing, key, value)
+            for k, v in fields.items():
+                setattr(existing, k, v)
             flag_modified(existing, "required_secrets")
             action = "updated"
         else:
@@ -67,33 +65,28 @@ class MarketplaceCatalogProvider:
         from features.marketplace.models import PluginMarketSkillExclusion
         if db is None:
             return set()
-        return {row[0] for row in db.query(PluginMarketSkillExclusion.skill_name).filter(PluginMarketSkillExclusion.slug == slug).all()}
+        return {r[0] for r in db.query(PluginMarketSkillExclusion.skill_name).filter(PluginMarketSkillExclusion.slug == slug).all()}
 
     def exclude_skill(self, db, slug, skill_name, *, created_by):
         from features.marketplace.models import PluginMarketSkillExclusion
-        existing = db.query(PluginMarketSkillExclusion).filter(
-            PluginMarketSkillExclusion.slug == slug,
-            PluginMarketSkillExclusion.skill_name == skill_name,
-        ).first()
-        if existing is not None:
+        if db.query(PluginMarketSkillExclusion).filter(
+            PluginMarketSkillExclusion.slug == slug, PluginMarketSkillExclusion.skill_name == skill_name,
+        ).first() is not None:
             return False
         db.add(PluginMarketSkillExclusion(slug=slug, skill_name=skill_name, created_by=created_by))
         db.commit()
         return True
 
     def mcp_version(self, db, slug):
-        from features.marketplace.models import McpMarketItem, McpMarketVersion
         from core.infra.exceptions import ResourceNotFoundError
+        from features.marketplace import mcp_versions
+        from features.marketplace.models import McpMarketItem
         item = db.query(McpMarketItem).filter(
-            McpMarketItem.slug == slug, McpMarketItem.deleted_at.is_(None),
-            McpMarketItem.status == "active",
+            McpMarketItem.slug == slug, McpMarketItem.deleted_at.is_(None), McpMarketItem.status == "active",
         ).first()
         if not item:
             raise ResourceNotFoundError("mcp_market_item", slug)
-        version = db.query(McpMarketVersion).filter(McpMarketVersion.version_id == item.latest_version_id).first()
-        if not version:
-            raise ResourceNotFoundError("mcp_market_version", item.latest_version_id)
-        return item, version
+        return item, mcp_versions.version_for_item(db, item)
 
     def normalize_auth_config(self, config, schema):
         from features.marketplace import mcp_validation
@@ -114,8 +107,6 @@ class MarketplaceCatalogProvider:
     def mcp_oauth_install_policy(self, db, slug, runtime_url):
         from features.marketplace import mcp_oauth_clients, mcp_validation
         item, version = self.mcp_version(db, slug)
-        # Same provenance rule as token installs: an unchanged admin-published
-        # endpoint may sit on the deployment's own network.
         return {
             "admin_client": mcp_oauth_clients.admin_client(db, slug),
             "allow_private_network": (

@@ -2,14 +2,10 @@
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import('playwright');
+import { withPage } from './lib/browser-harness.mjs';
 const output = resolve('node_modules/.tmp/project-bootstrap-browser');
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE });
-try {
- const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
- const errors = [];
- page.on('pageerror', e => errors.push(e.message));
+await withPage({ viewport: { width: 1440, height: 900 } }, async ({ page, errors }) => {
  let ready = false, localRequests = 0, failedLocalRequests = 0;
  await page.addInitScript(() => {
    localStorage.setItem('jx_lang', 'zh-CN');
@@ -56,4 +52,4 @@ try {
  await page.screenshot({ path: resolve(output, 'production-sidebar.png'), fullPage: true });
  assert.deepEqual(errors, []);
  console.log('Production bundle E2E: authentication, initial local 503, identity frame on the events socket, capability gate, actual sidebar project rendering without panel navigation passed');
-} finally { await browser.close(); }
+});

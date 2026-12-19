@@ -8,27 +8,40 @@ from typing import Any, AsyncIterator, Dict, Optional, Tuple
 import logging
 logger = logging.getLogger(__name__)
 
-async def map_event(
-    self, ev: Any, *, result_step: Optional[Dict[str, Any]] = None
-) -> AsyncIterator[Tuple[str, Any]]:
-    """Map a single reply_stream event into 0..N SSE events."""
-    nm = type(ev).__name__
+_DELTA_EVENTS = frozenset({"TextBlockDeltaEvent", "ThinkingBlockDeltaEvent", "ToolCallDeltaEvent"})
 
+
+def is_delta_event(ev: Any) -> bool:
+    """A streaming delta: mapped synchronously, one per raw token."""
+    return type(ev).__name__ in _DELTA_EVENTS
+
+
+def map_delta(self, ev: Any) -> Optional[Tuple[str, Any]]:
+    """Map one delta event (see :func:`is_delta_event`); None when it shows nothing."""
+    nm = type(ev).__name__
+    delta = getattr(ev, "delta", "") or ""
+    if not delta:
+        return None
     if nm == "TextBlockDeltaEvent":
         # Answer text goes out as-is; reasoning only ever arrives on the
         # separate thinking channel below.
-        delta = getattr(ev, "delta", "") or ""
-        if delta:
-            yield ("text_delta", delta)
-        return
-
+        return ("text_delta", delta)
     if nm == "ThinkingBlockDeltaEvent":
         # Thinking off: the model may still reason; the user asked not to see it.
-        if self._enable_thinking:
-            d = getattr(ev, "delta", "") or ""
-            if d:
-                yield ("thinking_delta", d)
-        return
+        return ("thinking_delta", delta) if self._enable_thinking else None
+    tid = getattr(ev, "tool_call_id", "") or ""
+    self._tool_args_buf.setdefault(tid, []).append(delta)
+    return (
+        "tool_call_delta",
+        {"name": self._tool_name_buf.get(tid, "unknown"), "id": tid, "delta": delta},
+    )
+
+
+async def map_event(
+    self, ev: Any, *, result_step: Optional[Dict[str, Any]] = None
+) -> AsyncIterator[Tuple[str, Any]]:
+    """Map a single non-delta reply_stream event into 0..N SSE events (deltas: :func:`map_delta`)."""
+    nm = type(ev).__name__
 
     if nm == "ToolCallStartEvent":
         tid = getattr(ev, "tool_call_id", "") or ""
@@ -42,18 +55,6 @@ async def map_event(
             "started_at": datetime.now(timezone.utc),
         }
         yield ("tool_call_start", {"name": name, "id": tid})
-        return
-
-    if nm == "ToolCallDeltaEvent":
-        tid = getattr(ev, "tool_call_id", "") or ""
-        delta = getattr(ev, "delta", "") or ""
-        if not delta:
-            return
-        self._tool_args_buf.setdefault(tid, []).append(delta)
-        yield (
-            "tool_call_delta",
-            {"name": self._tool_name_buf.get(tid, "unknown"), "id": tid, "delta": delta},
-        )
         return
 
     if nm == "ToolCallEndEvent":

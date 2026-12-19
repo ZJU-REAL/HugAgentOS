@@ -1,6 +1,6 @@
 import type { ChatItem, ReferencableChat } from '../types';
 import type { EditionChatDetailFields } from '../editionModelTypes';
-import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest } from './core';
+import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest, apiDelete, apiGet, apiPatch, apiPost, apiPut } from './core';
 
 export async function listSessions(
   page: number = 1, pageSize: number = 50, options: { background?: boolean } = {},
@@ -48,10 +48,7 @@ export async function searchSessions(
   page = 1,
   pageSize = 20,
 ): Promise<{ items: SearchResultItem[]; total: number }> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/chats/search?q=${encodeURIComponent(query)}&scope=all&page=${page}&page_size=${pageSize}`,
-  );
-  const data = unwrapData<{ items: JsonObject[]; total: number }>(wrapped);
+  const data = await apiGet<{ items: JsonObject[]; total: number }>(`/v1/chats/search?q=${encodeURIComponent(query)}&scope=all&page=${page}&page_size=${pageSize}`);
   return {
     items: (data.items || []).map((raw) => ({
       ...toChatItem(raw),
@@ -75,8 +72,7 @@ export async function listReferencableChats(params: {
   if (params.projectId) qs.set('project_id', params.projectId);
   if (params.excludeChatId) qs.set('exclude_chat_id', params.excludeChatId);
   qs.set('limit', String(params.limit ?? 20));
-  const wrapped = await apiRequest<unknown>(`/v1/chats/referencable?${qs.toString()}`);
-  const data = unwrapData<{ items: ReferencableChat[] }>(wrapped);
+  const data = await apiGet<{ items: ReferencableChat[] }>(`/v1/chats/referencable?${qs.toString()}`);
   return Array.isArray(data.items) ? data.items : [];
 }
 
@@ -98,24 +94,14 @@ export async function getSession(chatId: string): Promise<ChatItem> {
 export async function createSession(data: CreateSessionRequest): Promise<ChatItem> {
   const projectId = (data as { project_id?: string }).project_id;
   const local = isLocalProject(projectId);
-  const wrapped = await apiRequest<unknown>(
-    '/v1/chats',
-    { method: 'POST', body: JSON.stringify(data) },
-    local ? 'local' : undefined,
-  );
-  const payload = unwrapData<JsonObject>(wrapped);
+  const payload = await apiPost<JsonObject>('/v1/chats', data, local ? 'local' : undefined);
   const item = toChatItem(payload);
   if (local) registerLocalChat(item.id);
   return item;
 }
 
 export async function updateSession(chatId: string, data: UpdateSessionRequest): Promise<ChatItem> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/chats/${chatId}`,
-    { method: 'PATCH', body: JSON.stringify(data) },
-    isLocalChat(chatId) ? 'local' : undefined,
-  );
-  const payload = unwrapData<JsonObject>(wrapped);
+  const payload = await apiPatch<JsonObject>(`/v1/chats/${chatId}`, data, isLocalChat(chatId) ? 'local' : undefined);
   return {
     id: chatId,
     title: String(payload.title ?? '新对话'),
@@ -130,24 +116,16 @@ export async function updateSession(chatId: string, data: UpdateSessionRequest):
 /** 侧边栏手动拖拽顺序（chat_id 序列，空数组＝按默认「置顶 + 最近更新」排）。
  *  存在账号维度（users_shadow.metadata），换设备/换浏览器仍跟随账号。 */
 export async function getSidebarChatOrder(): Promise<string[]> {
-  const wrapped = await apiRequest<unknown>('/v1/chats/sidebar-order');
-  const data = unwrapData<{ order?: unknown }>(wrapped);
+  const data = await apiGet<{ order?: unknown }>('/v1/chats/sidebar-order');
   return Array.isArray(data.order) ? data.order.map(String) : [];
 }
 
 export async function saveSidebarChatOrder(order: string[]): Promise<void> {
-  await apiRequest('/v1/chats/sidebar-order', {
-    method: 'PUT',
-    body: JSON.stringify({ order }),
-  });
+  await apiPut('/v1/chats/sidebar-order', { order });
 }
 
 export async function deleteSession(chatId: string): Promise<void> {
-  await apiRequest(
-    `/v1/chats/${chatId}`,
-    { method: 'DELETE' },
-    isLocalChat(chatId) ? 'local' : undefined,
-  );
+  await apiDelete(`/v1/chats/${chatId}`, isLocalChat(chatId) ? 'local' : undefined);
 }
 
 export type ChatDetail = {
@@ -165,12 +143,7 @@ export type ChatDetail = {
 
 /** Fetch chat detail, extended by the active edition's response contract. */
 export async function getChatDetail(chatId: string): Promise<ChatDetail> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/chats/${encodeURIComponent(chatId)}`,
-    undefined,
-    isLocalChat(chatId) ? 'local' : undefined,
-  );
-  return unwrapData<ChatDetail>(wrapped);
+  return apiGet<ChatDetail>(`/v1/chats/${encodeURIComponent(chatId)}`, isLocalChat(chatId) ? 'local' : undefined);
 }
 
 interface ToolCallResultPayload {
@@ -194,13 +167,8 @@ export async function getToolCallResult(
   messageId: string,
   toolId: string,
 ): Promise<ToolCallResultPayload> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`
-    + `/tool-calls/${encodeURIComponent(toolId)}`,
-    undefined,
-    isLocalChat(chatId) ? 'local' : undefined,
-  );
-  return unwrapData<ToolCallResultPayload>(wrapped);
+  return apiGet<ToolCallResultPayload>(`/v1/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`
+    + `/tool-calls/${encodeURIComponent(toolId)}`, isLocalChat(chatId) ? 'local' : undefined);
 }
 
 interface ChatContextState {
@@ -211,12 +179,7 @@ interface ChatContextState {
 
 /** Lightweight projection used to observe background compaction completion. */
 export async function getChatContextState(chatId: string): Promise<ChatContextState> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/chats/${encodeURIComponent(chatId)}/context-usage`,
-    undefined,
-    isLocalChat(chatId) ? 'local' : undefined,
-  );
-  return unwrapData<ChatContextState>(wrapped);
+  return apiGet<ChatContextState>(`/v1/chats/${encodeURIComponent(chatId)}/context-usage`, isLocalChat(chatId) ? 'local' : undefined);
 }
 
 /** Build "?key=value&..." string while skipping nullish values. */
@@ -332,8 +295,7 @@ export async function getActiveChatRun(
   chatId: string,
   userId?: string,
 ): Promise<ActiveChatRun | null> {
-  const res = await apiRequest<unknown>(`/v1/chats/${chatId}/active-run${buildQuery({ user_id: userId })}`);
-  const data = unwrapData<unknown>(res);
+  const data = await apiGet<unknown>(`/v1/chats/${chatId}/active-run${buildQuery({ user_id: userId })}`);
   if (!data || typeof data !== 'object') return null;
   return data as ActiveChatRun;
 }
@@ -419,25 +381,18 @@ export interface ChatShareRecord {
 }
 
 export async function listChatShares(): Promise<ChatShareRecord[]> {
-  const wrapped = await apiRequest<unknown>('/v1/chat-shares');
-  const data = unwrapData<{ items?: ChatShareRecord[] }>(wrapped);
+  const data = await apiGet<{ items?: ChatShareRecord[] }>('/v1/chat-shares');
   return Array.isArray(data?.items) ? data.items : [];
 }
 
 export async function revokeChatShare(shareId: string): Promise<void> {
-  await apiRequest(`/v1/chat-shares/${encodeURIComponent(shareId)}/revoke`, {
-    method: 'POST',
-  });
+  await apiPost(`/v1/chat-shares/${encodeURIComponent(shareId)}/revoke`);
 }
 
 export async function restoreChatShare(shareId: string): Promise<void> {
-  await apiRequest(`/v1/chat-shares/${encodeURIComponent(shareId)}/restore`, {
-    method: 'POST',
-  });
+  await apiPost(`/v1/chat-shares/${encodeURIComponent(shareId)}/restore`);
 }
 
 export async function deleteChatShare(shareId: string): Promise<void> {
-  await apiRequest(`/v1/chat-shares/${encodeURIComponent(shareId)}`, {
-    method: 'DELETE',
-  });
+  await apiDelete(`/v1/chat-shares/${encodeURIComponent(shareId)}`);
 }

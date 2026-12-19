@@ -18,11 +18,9 @@ import asyncio
 import time
 
 import pytest
-from core.models.repository import assign_role, create_provider
 from core.db.models import AdminMcpServer
 from features.desktop.capability import service as cap
 from features.desktop.capability import configs as configs
-from features.desktop.capability import credentials as credentials
 from features.desktop.capability import mcp as mcp_cap
 from features.desktop.capability import security as security
 from features.desktop.bridge import client as bridge

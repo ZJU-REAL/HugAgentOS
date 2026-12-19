@@ -6,48 +6,28 @@ logger = logging.getLogger(__name__)
 from features.knowledge.constants import ASSET_ROW_PREFIX, ROW_TYPE_IMAGE
 
 def asset_index_text(asset, *, title: str = "") -> str:
-    """The text an asset is retrieved by: 视觉桥概述 + 图注/OCR 转写 + 文档标题。
-
-    Audio/video reuse this unchanged — ``text_content`` becomes the ASR transcript.
-    """
-    parts = [
-        (asset.caption or "").strip(),
-        (asset.text_content or "").strip(),
-        (title or "").strip(),
-    ]
+    """The text an asset is retrieved by: 视觉桥概述 + 图注/OCR 转写 + 文档标题。"""
+    parts = [(asset.caption or "").strip(), (asset.text_content or "").strip(), (title or "").strip()]
     return "\n".join(p for p in parts if p)
 
-
-def index_assets(
-    assets: Sequence, *, user_id: str, kb_id: str, document_id: str, title: str
-) -> int:
-    """Write one ``row_type="image"`` row per asset into the existing collection.
-
-    ``parent_chunk_id`` points at the chunk that contains the asset, so a hit here
-    resolves to that chunk's full text through the existing parent-fetch path. Assets
-    with no owning chunk (a standalone upload whose placeholder was lost) point at
-    themselves and fall back to the caption as their content.
-    """
+def index_assets(assets: Sequence, *, user_id: str, kb_id: str, document_id: str, title: str) -> int:
+    """Write one ``row_type="image"`` row per asset into the existing collection."""
     if not assets:
         return 0
-
     from features.knowledge.constants import TAGS_FIELD_MAX_BYTES
     from features.knowledge.constants import TITLE_FIELD_MAX_BYTES
     from core.models.embedding import embed_batch
     from features.knowledge.vector_fields import truncate_utf8
     from features.knowledge.vector_indexing import upsert_rows
-
     indexable = [(a, asset_index_text(a, title=title)) for a in assets]
     indexable = [(a, t) for a, t in indexable if t.strip()]
     if not indexable:
         return 0
-
     try:
         vectors = embed_batch([t for _, t in indexable])
     except Exception as exc:
         logger.error("资产向量化失败，文档 %s 的图片不可检索: %s", document_id, exc)
         return 0
-
     rows = []
     for (asset, text), vector in zip(indexable, vectors):
         rows.append(
@@ -66,20 +46,14 @@ def index_assets(
                 "sparse_text": text,
             }
         )
-
     BATCH = 100
     for i in range(0, len(rows), BATCH):
         upsert_rows(rows[i : i + BATCH])
     logger.info("文档 %s 写入 %d 条资产检索行", document_id, len(rows))
     return len(rows)
 
-
 def mark_vector_state(db, assets: Sequence, space: str, state: str) -> None:
-    """Record that these assets are indexed into a vector space.
-
-    ``space`` is ``"text"`` for the caption/OCR rows written by :func:`index_assets`.
-    路径 B 落地时用 ``"visual"``，与文本行互不覆盖。
-    """
+    """Record that these assets are indexed into a vector space."""
     for row in assets:
         current = dict(row.vector_state or {})
         current[space] = state

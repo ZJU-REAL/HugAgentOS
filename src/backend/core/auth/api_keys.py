@@ -1,9 +1,4 @@
-"""Personal, agent and project API credential lifecycle.
-
-Only the hash is used for authentication. Encrypted key material supports the
-authenticated reveal action; list responses contain only a prefix. Resource scope
-is immutable and cannot be promoted to a personal credential.
-"""
+"""Personal, agent and project API credential lifecycle."""
 
 from __future__ import annotations
 
@@ -13,14 +8,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
-from sqlalchemy.orm import Session
-
 from core.db.models import LocalUser, UserApiKey, UserShadow
 from core.infra.time import utc_now as _now
+from sqlalchemy.orm import Session
 
 API_KEY_PREFIX = "sk-jx-"
-
-# last_used_at write throttle: consecutive calls of the same key within this window are not persisted repeatedly, avoiding a write on every chat request.
 _LAST_USED_THROTTLE_S = 60.0
 
 
@@ -28,43 +20,37 @@ def _hash_key(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _as_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+
 class ApiKeyService:
-    """Service for personal API-Key CRUD + verification."""
+    """Service for personal/scoped API-Key CRUD."""
 
     def __init__(self, db: Session):
         self.db = db
 
-    # ── CRUD ────────────────────────────────────────────────────────────────
+    def _active_query(
+        self, user_id: str, agent_id: Optional[str] = None, project_id: Optional[str] = None,
+        *, key_id: Optional[str] = None, lock: bool = False,
+    ):
+        q = self.db.query(UserApiKey).filter(
+            UserApiKey.user_id == user_id, UserApiKey.agent_id == agent_id,
+            UserApiKey.project_id == project_id, UserApiKey.revoked_at.is_(None),
+        )
+        if key_id is not None:
+            q = q.filter(UserApiKey.id == key_id)
+        return q.populate_existing().with_for_update() if lock else q
 
     def list_keys(
-        self, user_id: str, agent_id: Optional[str] = None, *, project_id: Optional[str] = None
+        self, user_id: str, agent_id: Optional[str] = None, *, project_id: Optional[str] = None,
     ) -> List[UserApiKey]:
-        """Return all of a user's non-revoked keys (newest first by creation time)."""
-        return (
-            self.db.query(UserApiKey)
-            .filter(
-                UserApiKey.user_id == user_id,
-                UserApiKey.agent_id == agent_id,
-                UserApiKey.project_id == project_id,
-                UserApiKey.revoked_at.is_(None),
-            )
-            .order_by(UserApiKey.created_at.desc())
-            .all()
-        )
+        return self._active_query(user_id, agent_id, project_id).order_by(UserApiKey.created_at.desc()).all()
 
     def create_key(
-        self,
-        user_id: str,
-        name: str,
-        expires_in_days: Optional[int] = None,
-        *,
-        agent_id: Optional[str] = None,
-        project_id: Optional[str] = None,
+        self, user_id: str, name: str, expires_in_days: Optional[int] = None, *,
+        agent_id: Optional[str] = None, project_id: Optional[str] = None,
     ) -> Tuple[UserApiKey, str]:
-        """Generate a new key. Returns (ORM row, plaintext); the plaintext is visible only this once.
-
-        ``expires_in_days=None`` means never expires; otherwise it expires N days from the current time.
-        """
         if agent_id is not None and project_id is not None:
             raise ValueError("API credentials cannot have two resource scopes")
         if project_id is not None:
@@ -75,28 +61,17 @@ class ApiKeyService:
             from core.auth.agent_api import require_agent_manager
 
             require_agent_manager(self.db, user_id, agent_id)
-        raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
-        prefix = raw[:14]  # sk-jx- + first 8 random chars, for listing display
-        expires_at: Optional[datetime] = None
-        if expires_in_days is not None and expires_in_days > 0:
-            expires_at = _now() + timedelta(days=expires_in_days)
 
         from core.infra.crypto import encrypt_secret
 
+        raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
+        now = _now()
         row = UserApiKey(
-            id=f"ak_{uuid.uuid4().hex[:20]}",
-            user_id=user_id,
-            agent_id=agent_id,
-            project_id=project_id,
-            name=(name or "API Key").strip()[:128],
-            key_prefix=prefix,
-            key_hash=_hash_key(raw),
-            key_enc=encrypt_secret(
-                raw
-            ),  # reversible ciphertext, decrypted on demand for "copy again"
-            enabled=True,
-            expires_at=expires_at,
-            created_at=_now(),
+            id=f"ak_{uuid.uuid4().hex[:20]}", user_id=user_id, agent_id=agent_id, project_id=project_id,
+            name=(name or "API Key").strip()[:128], key_prefix=raw[:14], key_hash=_hash_key(raw),
+            key_enc=encrypt_secret(raw), enabled=True,
+            expires_at=now + timedelta(days=expires_in_days) if expires_in_days and expires_in_days > 0 else None,
+            created_at=now,
         )
         self.db.add(row)
         self.db.commit()
@@ -104,48 +79,14 @@ class ApiKeyService:
         return row, raw
 
     def get_key(
-        self,
-        user_id: str,
-        key_id: str,
-        agent_id: Optional[str] = None,
-        *,
-        project_id: Optional[str] = None,
+        self, user_id: str, key_id: str, agent_id: Optional[str] = None, *, project_id: Optional[str] = None,
     ) -> Optional[UserApiKey]:
-        """Get a single non-revoked key of a user (nonexistent / not theirs / already revoked → None)."""
-        return (
-            self.db.query(UserApiKey)
-            .filter(
-                UserApiKey.id == key_id,
-                UserApiKey.user_id == user_id,
-                UserApiKey.agent_id == agent_id,
-                UserApiKey.project_id == project_id,
-                UserApiKey.revoked_at.is_(None),
-            )
-            .first()
-        )
+        return self._active_query(user_id, agent_id, project_id, key_id=key_id).first()
 
     def set_enabled(
-        self,
-        user_id: str,
-        key_id: str,
-        enabled: bool,
-        agent_id: Optional[str] = None,
-        *,
-        project_id: Optional[str] = None,
+        self, user_id: str, key_id: str, enabled: bool, agent_id: Optional[str] = None, *, project_id: Optional[str] = None,
     ) -> Optional[UserApiKey]:
-        row = (
-            self.db.query(UserApiKey)
-            .filter(
-                UserApiKey.id == key_id,
-                UserApiKey.user_id == user_id,
-                UserApiKey.agent_id == agent_id,
-                UserApiKey.project_id == project_id,
-                UserApiKey.revoked_at.is_(None),
-            )
-            .populate_existing()
-            .with_for_update()
-            .first()
-        )
+        row = self._active_query(user_id, agent_id, project_id, key_id=key_id, lock=True).first()
         if not row:
             return None
         row.enabled = enabled
@@ -158,31 +99,12 @@ class ApiKeyService:
         return row
 
     def revoke_key(
-        self,
-        user_id: str,
-        key_id: str,
-        agent_id: Optional[str] = None,
-        *,
-        project_id: Optional[str] = None,
+        self, user_id: str, key_id: str, agent_id: Optional[str] = None, *, project_id: Optional[str] = None,
     ) -> bool:
-        """Soft delete: mark revoked_at. Once revoked, the key is immediately invalid and no longer appears in listings."""
-        row = (
-            self.db.query(UserApiKey)
-            .filter(
-                UserApiKey.id == key_id,
-                UserApiKey.user_id == user_id,
-                UserApiKey.agent_id == agent_id,
-                UserApiKey.project_id == project_id,
-                UserApiKey.revoked_at.is_(None),
-            )
-            .populate_existing()
-            .with_for_update()
-            .first()
-        )
+        row = self._active_query(user_id, agent_id, project_id, key_id=key_id, lock=True).first()
         if not row:
             return False
-        row.revoked_at = _now()
-        row.enabled = False
+        row.revoked_at, row.enabled = _now(), False
         from core.auth.api_key_runs import cancel_key_runs
 
         cancel_key_runs(self.db, key_id, user_id, row.revoked_at)
@@ -191,12 +113,10 @@ class ApiKeyService:
 
 
 def is_api_key_token(token: Optional[str]) -> bool:
-    """Whether the token is in API-Key form (for fast routing at the auth layer)."""
     return bool(token) and token.startswith(API_KEY_PREFIX)
 
 
 def api_key_token_from_header(authorization: Optional[str]) -> Optional[str]:
-    """Normalize HTTP Bearer whitespace identically at every auth boundary."""
     parts = (authorization or "").split(None, 1)
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return None
@@ -205,75 +125,50 @@ def api_key_token_from_header(authorization: Optional[str]) -> Optional[str]:
 
 
 def resolve_api_key_identity(db: Session, raw: str) -> Optional[Tuple[UserShadow, UserApiKey]]:
-    """Return the owner and immutable credential scope after current validation.
-
-    Checks revocation, expiry, account status, API capability and agent management
-    authorization. Throttle-updates last_used_at without retaining plaintext.
-    """
+    """Validate an API key and return (owner, key), throttle-updating last_used_at."""
     if not is_api_key_token(raw):
         return None
-
-    row = (
-        db.query(UserApiKey)
-        .filter(
-            UserApiKey.key_hash == _hash_key(raw),
-            UserApiKey.revoked_at.is_(None),
-        )
-        .first()
-    )
+    row = db.query(UserApiKey).filter(UserApiKey.key_hash == _hash_key(raw), UserApiKey.revoked_at.is_(None)).first()
     if not row or not row.enabled:
         return None
-
-    # Expiry check (expires_at None means never expires)
-    if row.expires_at is not None:
-        exp = row.expires_at
-        if exp.tzinfo is None:
-            exp = exp.replace(tzinfo=timezone.utc)
-        if exp < _now():
-            return None
-
+    if (exp := _as_utc(row.expires_at)) is not None and exp < _now():
+        return None
     user = db.query(UserShadow).filter(UserShadow.user_id == row.user_id).first()
     if not user:
         return None
 
-    # Admins can invalidate all of a user's keys instantly at any time by turning off can_use_api_key (personal explicit → team default → off by default)
     from core.auth.capabilities import resolve_user_capabilities
 
     if not resolve_user_capabilities(db, str(row.user_id))["can_use_api_key"]:
         return None
-
     account = db.query(LocalUser).filter(LocalUser.user_id == row.user_id).first()
     if account is not None and account.status != "active":
         return None
+    if row.agent_id is not None and row.project_id is not None:
+        return None
+
+    from fastapi import HTTPException
+
     if row.agent_id is not None:
         from core.auth.agent_api import require_agent_manager
-        from fastapi import HTTPException
 
         try:
             require_agent_manager(db, str(row.user_id), str(row.agent_id))
         except HTTPException:
             return None
-
     if row.project_id is not None:
         from core.projects.api import require_project_key_access
-        from fastapi import HTTPException
 
-        if row.agent_id is not None:
-            return None
         try:
             require_project_key_access(db, str(row.user_id), str(row.project_id))
         except HTTPException:
             return None
 
-    # Throttled write of last_used_at
-    last = row.last_used_at
-    if last is not None and last.tzinfo is None:
-        last = last.replace(tzinfo=timezone.utc)
+    last = _as_utc(row.last_used_at)
     if last is None or (_now() - last).total_seconds() > _LAST_USED_THROTTLE_S:
         try:
             row.last_used_at = _now()
             db.commit()
         except Exception:
             db.rollback()
-
     return user, row

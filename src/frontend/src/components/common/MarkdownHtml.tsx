@@ -1,6 +1,6 @@
-import type { CSSProperties } from 'react';
+import { type CSSProperties, useMemo } from 'react';
 
-import { useMarkdownHtml } from './useMarkdownHtml';
+import { mdToHtml } from '../../utils/markdown';
 
 interface MarkdownHtmlProps {
   markdown: string | null | undefined;
@@ -12,4 +12,8 @@ interface MarkdownHtmlProps {
 export function MarkdownHtml({ markdown, className, style }: MarkdownHtmlProps) {
   const html = useMarkdownHtml(markdown);
   return <div className={className} style={style} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+function useMarkdownHtml(markdown: string | null | undefined): string {
+  return useMemo(() => (markdown ? mdToHtml(markdown) : ''), [markdown]);
 }

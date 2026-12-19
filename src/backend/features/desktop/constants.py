@@ -3,24 +3,13 @@
 from __future__ import annotations
 
 from extensions.mcp_servers.constants import (
-    HDR_ALLOWED_DATASET_IDS,
-    HDR_CHANNEL,
-    HDR_CHAT,
-    HDR_CONV,
-    HDR_RERANKER_ENABLED,
+    HDR_ALLOWED_DATASET_IDS, HDR_CHANNEL, HDR_CHAT, HDR_CONV, HDR_RERANKER_ENABLED,
 )
-
 
 # ── Vocabularies ────────────────────────────────────────────────────────────
 
 # MCP runtime headers a desktop gateway tool call may forward. Used by api/capability_tools.py.
-RUNTIME_CONTEXT_HEADERS = {
-    HDR_CHAT,
-    HDR_CHANNEL,
-    HDR_CONV,
-    HDR_ALLOWED_DATASET_IDS,
-    HDR_RERANKER_ENABLED,
-}
+RUNTIME_CONTEXT_HEADERS = {HDR_CHAT, HDR_CHANNEL, HDR_CONV, HDR_ALLOWED_DATASET_IDS, HDR_RERANKER_ENABLED}
 
 # Env var holding the desktop bridge shared secret. Used by auth/bridge.py, capability/service.py.
 BRIDGE_SECRET_ENV = "HUGAGENT_DESKTOP_BRIDGE_SECRET"
@@ -99,7 +88,6 @@ FIELDS = {
     "usage": "chat_id attempt_id run_id kind operation_name provider model effect_id prompt_tokens completion_tokens cache_read_tokens cache_write_tokens latency_ms status retry_of attempt_seq created_at",
     "model": "chat_id run_id message_id attempt_id provider model status duration_ms usage error created_at",
 }
-
 
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 

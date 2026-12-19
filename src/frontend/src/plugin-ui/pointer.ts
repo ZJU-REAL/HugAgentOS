@@ -217,3 +217,15 @@ export function resolveParams(
   }
   return out;
 }
+
+/** Per-item drill-down buttons, shared by every list-shaped view.
+ *
+ * "Click an item → run its declared action" renders identically in list,
+ * ranking, gallery and status-list; keeping the button block here stops the
+ * four copies from drifting.
+ */
+
+/** Ellipsis-clip display text; one truncation rule for every snippet/summary. */
+export function clip(text: string, max = 90): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}

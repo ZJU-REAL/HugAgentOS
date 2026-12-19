@@ -20,15 +20,8 @@ import {
   unwrap,
 } from '../src/plugin-ui/pointer';
 
-let failed = 0;
-function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) {
-    console.log(`  ok   ${name}`);
-  } else {
-    failed += 1;
-    console.error(`  FAIL ${name}`, extra ?? '');
-  }
-}
+import { createCheckRunner } from './lib/ts-test-helpers';
+const { check, finish } = createCheckRunner('所有插件 UI 映射测试通过', '项失败');
 
 // ── ① 基本取值 ────────────────────────────────────────────────
 {
@@ -203,8 +196,4 @@ function check(name: string, cond: boolean, extra?: unknown) {
   check('总页数指针', readNumber(providerShaped, rmap.total_pages) === 13);
 }
 
-if (failed > 0) {
-  console.error(`\n插件 UI 字段映射自测失败 ${failed} 项`);
-  process.exit(1);
-}
-console.log('\n插件 UI 字段映射自测全部通过');
+finish();

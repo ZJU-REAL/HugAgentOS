@@ -6,19 +6,9 @@ from core.db.models import JSONType
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 
-
 class DeviceCapabilityInstallation(Base):
-    """One (profile, kind, key) on this device: intent, resolved revision and state.
-
-    ``state``: pending = account intent known, nothing downloaded yet; preparing =
-    download/verification in flight; ready = revision verified, files published;
-    failed = last preparation failed (``last_error``); removed = tombstone.
-    Ready is only announced after every required component is active and the
-    runtime view link exists.
-    """
-
+    """One (profile, kind, key) on this device: intent, resolved revision and state."""
     __tablename__ = "device_capability_installations"
-
     install_id = Column(String(255), primary_key=True)  # f"{kind}:{profile}:{key}"
     profile_id = Column(String(64), nullable=False)
     kind = Column(String(16), nullable=False)
@@ -42,7 +32,6 @@ class DeviceCapabilityInstallation(Base):
     payload = Column(JSONType, default=dict)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
-
     __table_args__ = (
         Index("idx_dev_cap_inst_profile_kind", "profile_id", "kind"),
         Index("idx_dev_cap_inst_kind_key", "kind", "key"),
@@ -51,9 +40,7 @@ class DeviceCapabilityInstallation(Base):
 
 class DeviceCapabilityNamePreference(Base):
     """The user's explicit answer to "which same-named candidate wins". Device-only."""
-
     __tablename__ = "device_capability_name_preferences"
-
     preference_id = Column(String(200), primary_key=True)  # f"{kind}:{runtime_name}"
     kind = Column(String(16), nullable=False)
     runtime_name = Column(String(160), nullable=False)
@@ -63,9 +50,7 @@ class DeviceCapabilityNamePreference(Base):
 
 class DeviceCapabilityTransaction(Base):
     """Install transaction log: explains what is committed and what is not after a crash."""
-
     __tablename__ = "device_capability_transactions"
-
     tx_id = Column(String(64), primary_key=True)
     install_id = Column(String(255), nullable=False)
     phase = Column(String(16), nullable=False)  # staged | published | committed | failed
@@ -74,19 +59,15 @@ class DeviceCapabilityTransaction(Base):
     error = Column(Text, nullable=True)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
-
     __table_args__ = (Index("idx_dev_cap_tx_install", "install_id"),)
 
 class DeviceCapabilityComponent(Base):
     """Ownership edge: a plugin installation → the component installations it requires."""
-
     __tablename__ = "device_capability_components"
-
     edge_id = Column(String(512), primary_key=True)  # f"{owner}->{component}"
     owner_install_id = Column(String(255), nullable=False)
     component_install_id = Column(String(255), nullable=False)
     required = Column(Boolean, nullable=False, default=True)
-
     __table_args__ = (
         Index("idx_dev_cap_comp_owner", "owner_install_id"),
         Index("idx_dev_cap_comp_component", "component_install_id"),
@@ -110,9 +91,7 @@ class DesktopOutbox(Base):
     deleted = Column(Boolean, nullable=False, default=False)
     digest = Column(String(64), nullable=False, default="")
     updated_at = Column(String(40), nullable=False, default=utc_now_iso)
-    __table_args__ = (
-        Index("idx_desktop_outbox_pending", "cloud_base", "subject", "device_id", "pending"),
-    )
+    __table_args__ = (Index("idx_desktop_outbox_pending", "cloud_base", "subject", "device_id", "pending"),)
 
 class DesktopRecord(Base):
     __tablename__ = "desktop_observability_records"

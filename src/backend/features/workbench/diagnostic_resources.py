@@ -5,7 +5,6 @@ import time
 from sqlalchemy import MetaData, Table, func, inspect, select
 from sqlalchemy.exc import NoSuchTableError
 
-
 def registered(db, user_id):
     try:
         columns = {c["name"] for c in inspect(db.get_bind()).get_columns("plugin_resources")}
@@ -34,7 +33,6 @@ def registered(db, user_id):
         )
     )
     return {"available": True, "states": states, "validLeases": valid}
-
 
 def snapshot(db, user_id):
     return {

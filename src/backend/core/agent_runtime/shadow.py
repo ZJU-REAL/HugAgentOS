@@ -130,29 +130,6 @@ def load_recorded_calls(db: Session, run_id: str) -> list[RecordedCall]:
     ]
 
 
-def load_run_context(db: Session, run_id: str) -> dict[str, Any]:
-    """The original run's question and runtime context, for a faithful shadow run.
-
-    ``{"question": str, "context": dict | None, "user_id": str}``; ``context`` is None when
-    the run kept no recovery snapshot.
-    """
-    from core.db.models import ChatMessage, ChatRun
-    from core.infra.exceptions import ResourceNotFoundError
-
-    run = db.get(ChatRun, run_id)
-    if run is None:
-        raise ResourceNotFoundError("chat run", run_id)
-    snapshot = run.recovery_snapshot or {}
-    args = snapshot.get("worker_args") if isinstance(snapshot, dict) else None
-    args = args if isinstance(args, dict) else {}
-    question = str(args.get("raw_user_message") or args.get("effective_user_message") or "")
-    if not question and run.user_message_id:
-        message = db.get(ChatMessage, run.user_message_id)
-        question = str(getattr(message, "content", "") or "")
-    context = args.get("context") if isinstance(args.get("context"), dict) else None
-    return {"question": question, "context": context, "user_id": run.user_id}
-
-
 # ── Tool policy ─────────────────────────────────────────────────────────────
 
 

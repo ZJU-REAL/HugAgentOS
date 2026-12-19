@@ -7,7 +7,6 @@ while polluting the statistics — the failure mode this design calls
 pseudo-evolution.
 """
 
-import pytest
 
 from core.evolution.evidence import credit as C
 from core.evolution.constants import (

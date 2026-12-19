@@ -28,8 +28,6 @@ def memories(monkeypatch, tmp_path):
     monkeypatch.setattr(service.process_state(), 'memory_instance', None)
     monkeypatch.setattr(service.process_state(), 'memory_epoch', None, raising=False)
     monkeypatch.setattr(service.process_state(), 'memory_init_failed', False)
-    monkeypatch.setattr(service, "_patch_mem0_embedding", lambda: None)
-    monkeypatch.setattr(service, "_apply_probed_embed_dims", lambda cfg: None)
     monkeypatch.setattr(service, "_reconcile_vector_collection", lambda cfg: None)
 
     def config():

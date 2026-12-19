@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from core.db.models import ContentBlock
 from core.files.content.content_blocks import (
@@ -13,6 +11,7 @@ from core.files.content.content_blocks import (
     import_docs_snapshot,
 )
 from core.infra.time import utc_now
+from tests.http_support import make_api_client
 
 
 @pytest.fixture
@@ -85,11 +84,7 @@ def test_export_and_import_routes(seeded):
     from api.routes.v1 import content as content_route
     from core.db.engine import get_db
 
-    app = FastAPI()
-    app.include_router(content_route.router)
-    app.dependency_overrides[get_db] = lambda: seeded
-    app.dependency_overrides[require_config] = lambda: None
-    client = TestClient(app)
+    client = make_api_client(content_route.router, db_session=seeded, overrides={require_config: lambda: None})
 
     exported = client.get("/v1/content/docs/export")
     assert exported.status_code == 200, exported.text

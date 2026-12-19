@@ -1,14 +1,9 @@
-"""Cookie isolation for external browser targets, independent of URL ports.
-
-The current session cookie uses path '/'. Host-only cookies match the hostname;
-Domain cookies also match subdomains. A new window never changes these rules.
-"""
+"""Cookie isolation for external browser targets, independent of URL ports."""
 
 import ipaddress
 from urllib.parse import urlsplit
 
 from features.workbench import external
-
 
 def validate_cookie_scope(request, target, config, cookie_domain):
     def normalize(host):
@@ -17,7 +12,6 @@ def validate_cookie_scope(request, target, config, cookie_domain):
             return ipaddress.ip_address(value).compressed
         except ValueError:
             return value
-
     domain = normalize(cookie_domain.lstrip(".")) if cookie_domain else None
     hosts = {normalize(request.url.hostname)}
     source = request.headers.get("origin")

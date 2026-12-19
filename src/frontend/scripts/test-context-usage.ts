@@ -13,6 +13,7 @@ import {
   isCompactionCheckpointForRun,
   parseContextCompactionState,
   parseContextUsageSnapshot,
+  resolveContextWindow,
 } from '../src/utils/contextUsage';
 
 {
@@ -206,4 +207,14 @@ for (const count of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity]) {
     checkpoint_id: 'invalid', covered_message_count: 1, replacement_tokens: count,
   }), null);
 }
+// The window comes only from the backend: a matching snapshot, then the model
+// config. Nothing is inferred from the model name and there is no default.
+assert.equal(resolveContextWindow({ configuredWindow: 0, snapshotWindow: 0 }), null);
+assert.equal(resolveContextWindow({}), null);
+assert.equal(resolveContextWindow({ configuredWindow: 32000 }), 32000);
+assert.equal(resolveContextWindow({ configuredWindow: 32000, snapshotWindow: 64000, snapshotMatchesModel: true }), 64000);
+assert.equal(resolveContextWindow({ configuredWindow: 32000, snapshotWindow: 64000, snapshotMatchesModel: false }), 32000);
+assert.equal(resolveContextWindow({ configuredWindow: 0, snapshotWindow: 64000, snapshotMatchesModel: false }), null,
+  'a snapshot from another model never stands in for the current window');
+assert.equal(resolveContextWindow({ configuredWindow: 0, snapshotWindow: 64000, snapshotMatchesModel: true }), 64000);
 console.log('context usage tests passed');

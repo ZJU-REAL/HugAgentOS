@@ -95,19 +95,11 @@ def _auth(job_id: str, token: Optional[str]):
 # ── 结构化输出 ─────────────────────────────────────────────────────────
 
 
+from core.infra.json_output import json_candidates as _shared_json_candidates
+
+
 def _json_candidates(text: str):
-    if not text:
-        return
-    yield text.strip()
-    m = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.DOTALL)
-    if m:
-        yield m.group(1).strip()
-    s, e = text.find("{"), text.rfind("}")
-    if s != -1 and e != -1 and e > s:
-        yield text[s : e + 1]
-    s, e = text.find("["), text.rfind("]")
-    if s != -1 and e != -1 and e > s:
-        yield text[s : e + 1]
+    return _shared_json_candidates(text, include_array=True)
 
 
 def _parse_schema(text: str, schema: Dict[str, Any]) -> Optional[Any]:

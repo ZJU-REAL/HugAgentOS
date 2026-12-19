@@ -15,12 +15,7 @@ from features.desktop.capabilities import skill_hashes
 from features.desktop.capabilities import skill_paths
 
 def builtin_candidates() -> List[Candidate]:
-    """安装包自带的技能。
-
-    混合模式下它们不进能力中心、也不会被启用（目录层在 ``get_runtime_catalog`` 里就清空
-    了），但**候选必须留着**：云端技能会声明对自带技能的依赖，自带的那份还是云端副本在
-    本平台跑不了时的兜底，候选一空这两条链路就断了。
-    """
+    """安装包自带的技能。"""
     root = skill_paths.builtin_dir()
     out: List[Candidate] = []
     if not root.is_dir():
@@ -45,12 +40,10 @@ def builtin_candidates() -> List[Candidate]:
         )
     return out
 
-
 def installation_candidate(inst: registry_types.Installation, *, account_level: bool) -> Candidate:
     path = None
     if inst.ready:
         from core.harness.capability_errors import CapabilityError
-
         try:
             comp = store.get(KIND_SKILL, inst.profile_id, inst.key, inst.resolved_revision or "")
         except (CapabilityError, OSError):
@@ -75,7 +68,6 @@ def installation_candidate(inst: registry_types.Installation, *, account_level: 
         version=inst.version,
     )
 
-
 def installation_candidates(rows):
     rows = list(rows)
     if os.name == "nt" and len(rows) >= 8:
@@ -87,7 +79,6 @@ def installation_candidates(rows):
             return [future.result() for future in futures]
     return [installation_candidate(row, account_level=True) for row in rows]
 
-
 def local_candidates(user_id: Optional[str], *, shared_only: bool = False) -> List[Candidate]:
     rows = []
     for inst in registry.list_installations(kind=KIND_SKILL, profile_id=LOCAL_PROFILE):
@@ -97,15 +88,11 @@ def local_candidates(user_id: Optional[str], *, shared_only: bool = False) -> Li
         rows.append(inst)
     return installation_candidates(rows)
 
-
 def account_candidates(profile: Optional[str] = None) -> List[Candidate]:
     profile = profile or skill_account.current_account_profile()
     if not profile:
         return []
-    return installation_candidates(
-        registry.list_installations(kind=KIND_SKILL, profile_id=profile)
-    )
-
+    return installation_candidates(registry.list_installations(kind=KIND_SKILL, profile_id=profile))
 
 def candidates(user_id: Optional[str]) -> List[Candidate]:
     return (
@@ -113,7 +100,6 @@ def candidates(user_id: Optional[str]) -> List[Candidate]:
         + local_candidates(user_id)
         + (account_candidates() if skill_account.account_authorized_for(user_id) else [])
     )
-
 
 def fill_hashes(cands: List[Candidate]) -> List[Candidate]:
     """Hash only the members of multi-candidate names (identical-content detection)."""
@@ -130,7 +116,6 @@ def fill_hashes(cands: List[Candidate]) -> List[Candidate]:
                 c = Candidate(**{**c.__dict__, "content_hash": skill_hashes.skill_dir_hash(c.path)})
             out.append(c)
     return out
-
 
 def builtin_signature() -> Tuple:
     """Shipped built-ins live on disk, outside every write signal — list them."""

@@ -277,33 +277,95 @@ def test_replayed_thinking_carries_the_provider_that_produced_it():
     assert block["signature"] == "sig"
 
 
-def test_a_call_that_never_returned_is_closed_explicitly_on_replay():
+def test_a_call_that_never_returned_is_closed_explicitly_in_the_stored_shape():
     steps = [_assistant(ToolCallBlock(type="tool_call", id="c1", name="s", input="{}"))]
+
+    stored = M.canonical_steps(steps)
+
+    assert [s["kind"] for s in stored] == ["assistant", "tool_result"]
+    result = stored[1]["blocks"][0]
+    assert result["id"] == "c1" and result["state"] == "interrupted"
+    assert "interrupted" in result["output"]
+    assert len(steps) == 1  # pure: the run's own ledger is not touched
+
+
+def test_replay_expands_the_stored_record_as_is():
+    """A record in the stored shape is what the model is shown, copied once."""
+    steps = M.canonical_steps(
+        [
+            _assistant(
+                ThinkingBlock(type="thinking", thinking="A"),
+                ToolCallBlock(type="tool_call", id="c1", name="s", input="{}"),
+            ),
+            _result("c1", "rA"),
+            _assistant(TextBlock(type="text", text="done")),
+        ]
+    )
+    before = json.dumps(steps, sort_keys=True)
 
     rows = M.replay_rows(steps)
 
-    assert [r["role"] for r in rows] == ["assistant", "tool"]
-    result = rows[1]["content"][0]
-    assert result["id"] == "c1" and result["state"] == "interrupted"
-    assert "interrupted" in result["output"]
+    assert [r["role"] for r in rows] == ["assistant", "tool", "assistant"]
+    assert rows[1]["content"] == steps[1]["blocks"]
+    assert rows[1]["content"][0] is not steps[1]["blocks"][0]
+    assert json.dumps(steps, sort_keys=True) == before  # stored record never mutated
 
 
-def test_close_dangling_calls_balances_the_record_at_rest():
-    steps = [
-        _assistant(
-            ToolCallBlock(type="tool_call", id="c1", name="s", input="{}"),
-            ToolCallBlock(type="tool_call", id="c2", name="s", input="{}"),
-        ),
-        _result("c1"),
-    ]
+@pytest.mark.parametrize(
+    "record",
+    [
+        # A run that died mid-tool, written before its ledger was closed.
+        [_assistant(ToolCallBlock(type="tool_call", id="c1", name="s", input="{}"))],
+        # A result recorded after the next model response.
+        [
+            _assistant(ToolCallBlock(type="tool_call", id="p", name="s", input="{}")),
+            _assistant(TextBlock(type="text", text="answer")),
+            _result("p", "late"),
+        ],
+    ],
+    ids=["dangling", "late"],
+)
+def test_replay_never_emits_a_call_without_its_result(record):
+    """A record a writer stored out of shape replays as its stored shape would."""
+    before = json.dumps(record, sort_keys=True)
 
-    M.close_dangling_calls(steps)
+    rows = M.replay_rows(record)
+
+    assert M.stored_record(record) != record
+    assert rows == M.replay_rows(M.stored_record(record))
+    assert [r["role"] for r in rows][:2] == ["assistant", "tool"]
+    assert json.dumps(record, sort_keys=True) == before
+
+
+def test_replay_does_not_rebuild_a_record_in_the_stored_shape(monkeypatch):
+    """Cost property: a stored-shape record is checked once, never rebuilt."""
+    calls = []
+    original = M.canonical_steps
+    monkeypatch.setattr(M, "canonical_steps", lambda steps: calls.append(1) or original(steps))
+    steps = original(
+        [_assistant(ToolCallBlock(type="tool_call", id="c1", name="s", input="{}")), _result("c1")]
+    )
+    M.replay_rows(steps)
+    M.assistant_row_replay(content="x", model_steps=steps)
+    assert calls == []
+
+
+def test_canonical_steps_balances_the_record_at_rest():
+    steps = M.canonical_steps(
+        [
+            _assistant(
+                ToolCallBlock(type="tool_call", id="c1", name="s", input="{}"),
+                ToolCallBlock(type="tool_call", id="c2", name="s", input="{}"),
+            ),
+            _result("c1"),
+        ]
+    )
 
     assert [s["kind"] for s in steps] == ["assistant", "tool_result", "tool_result"]
     assert steps[-1]["blocks"][0]["id"] == "c2"
     assert steps[-1]["blocks"][0]["state"] == "interrupted"
     # Idempotent: nothing left dangling.
-    assert M.close_dangling_calls(list(steps)) == steps
+    assert M.canonical_steps(steps) == steps
 
 
 def test_cancelled_turn_is_marked_at_the_end_of_the_last_answer():
@@ -384,7 +446,7 @@ def test_missing_middle_plan_result_is_closed_before_the_next_assistant():
         _result("search", "real search result"),
         _assistant(TextBlock(type="text", text="answer")),
     ]
-    rows = M.replay_rows(steps)
+    rows = M.replay_rows(M.canonical_steps(steps))
     assert [r["role"] for r in rows] == [
         "assistant",
         "tool",
@@ -395,7 +457,7 @@ def test_missing_middle_plan_result_is_closed_before_the_next_assistant():
     assert rows[1]["content"][0]["id"] == "plan"
     assert "not recorded" in rows[1]["content"][0]["output"]
     assert rows[3]["content"][0]["output"] == "real search result"
-    assert len(steps) == 4  # Read-time repair must not rewrite stored history.
+    assert len(steps) == 4
 
 
 def test_late_real_result_is_moved_to_its_call_without_duplication():
@@ -404,13 +466,13 @@ def test_late_real_result_is_moved_to_its_call_without_duplication():
         _assistant(TextBlock(type="text", text="answer")),
         _result("plan", "actual recorded result"),
     ]
-    rows = M.replay_rows(steps)
+    rows = M.replay_rows(M.canonical_steps(steps))
     assert [r["role"] for r in rows] == ["assistant", "tool", "assistant"]
     assert rows[1]["content"][0]["output"] == "actual recorded result"
     assert len(steps) == 3
-    M.close_dangling_calls(steps)
+    steps = M.canonical_steps(steps)
     assert [s["kind"] for s in steps] == ["assistant", "tool_result", "assistant"]
-    assert M.close_dangling_calls(list(steps)) == steps
+    assert M.canonical_steps(steps) == steps
 
 
 def test_parallel_group_with_one_missing_result_is_closed_before_answer():
@@ -422,25 +484,21 @@ def test_parallel_group_with_one_missing_result_is_closed_before_answer():
         _result("b", "success"),
         _assistant(TextBlock(type="text", text="answer")),
     ]
-    rows = M.replay_rows(steps)
+    rows = M.replay_rows(M.canonical_steps(steps))
     assert [r["role"] for r in rows] == ["assistant", "tool", "assistant"]
     assert [b["id"] for b in rows[1]["content"]] == ["b", "a"]
     assert rows[1]["content"][0]["output"] == "success"
 
 
-def test_old_synthetic_interruption_is_replayed_as_unknown_not_failed_execution():
-    steps = [
-        _assistant(ToolCallBlock(type="tool_call", id="plan", name="update_plan", input="{}")),
-        _assistant(TextBlock(type="text", text="answer")),
-        _result(
-            "plan",
-            "[tool call was interrupted before it returned a result]",
-            state="interrupted",
-        ),
-    ]
-    rows = M.replay_rows(steps)
-    assert "execution outcome is unknown" in rows[1]["content"][0]["output"]
-    assert (
-        steps[-1]["blocks"][0]["output"]
-        == "[tool call was interrupted before it returned a result]"
+def test_canonical_shape_is_a_fixed_point():
+    steps = M.canonical_steps(
+        [
+            _assistant(
+                ToolCallBlock(type="tool_call", id="a", name="s", input="{}"),
+                ToolCallBlock(type="tool_call", id="b", name="s", input="{}"),
+            ),
+            _assistant(TextBlock(type="text", text="answer")),
+            _result("a", "late"),
+        ]
     )
+    assert M.canonical_steps(steps) == steps

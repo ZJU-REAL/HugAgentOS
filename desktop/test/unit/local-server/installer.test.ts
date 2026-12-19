@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import * as tar from 'tar';
@@ -12,6 +11,7 @@ import { ManagerState, type ManagerConfig } from '../../../src/main/local-server
 import { shutdown, stopServer } from '../../../src/main/local-server/supervisor.ts';
 import { bundleResources, resolvedActive } from '../../../src/main/payload/index.ts';
 import { killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
+import { freePort } from '../_helpers.ts';
 import { makeZip, tempDir } from '../payload/fixtures.ts';
 
 const TARGET = 'darwin-aarch64' as const;
@@ -46,14 +46,6 @@ async function writePayload(resources: string, version: string, fingerprint: str
     ...layout, archive: 'runtime-core.tar.gz', archive_sha256: createHash('sha256').update(readFileSync(archive)).digest('hex'),
     archive_size: 1, unpacked_size: 1,
   }));
-}
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 function config(base: string, resources: string, port: number): ManagerConfig {

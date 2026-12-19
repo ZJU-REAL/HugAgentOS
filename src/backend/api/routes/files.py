@@ -8,40 +8,33 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from core.files.artifacts.lookup import find_artifact_item
+from api.routes.file_archive import router as archive_router
 from core.auth.backend import UserContext, require_auth
-from core.files.content.office import find_libreoffice_binary
-from core.files.content.office_preview_cache import cached_office_pdf
 from core.config.local_mode import local_mode_enabled
-from core.files.storage.local import LocalStorageBackend
 from core.db.engine import get_db
 from core.db.repository import AuditLogRepository
-from core.infra.exceptions import StorageError
-from core.infra.proc import no_window_kwargs
+from core.files.artifacts.lookup import find_artifact_item
+from core.files.content.office import find_libreoffice_binary
+from core.files.content.office_preview_cache import cached_office_pdf
 from core.files.edition import can_access_artifact_metadata
 from core.files.storage import get_storage
+from core.files.storage.local import LocalStorageBackend
+from core.infra.exceptions import StorageError
+from core.infra.proc import no_window_kwargs
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy.orm import Session
-logger = logging.getLogger(__name__)
-
-from api.routes.file_archive import router as archive_router
 from features.desktop.api.local_file_actions import router as local_actions_router
+from sqlalchemy.orm import Session
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/files", tags=["files"])
 router.include_router(archive_router)
 router.include_router(local_actions_router)
-# Documents rendered to PDF by LibreOffice for browser preview: legacy binary
-# Word/PowerPoint, OOXML, OpenDocument text/presentation and RTF.
+
 OFFICE_PREVIEW_EXTENSIONS = {".doc", ".docx", ".rtf", ".odt", ".ppt", ".pptx", ".odp"}
 OFFICE_PREVIEW_MIME_MARKERS = (
-    "wordprocessingml",
-    "msword",
-    "presentationml",
-    "powerpoint",
-    "opendocument.text",
-    "opendocument.presentation",
-    "application/rtf",
+    "wordprocessingml", "msword", "presentationml", "powerpoint",
+    "opendocument.text", "opendocument.presentation", "application/rtf",
 )
 
 
@@ -52,73 +45,23 @@ def _load_artifact_item(file_id: str, db: Session) -> dict[str, Any]:
     return item
 
 
-@router.get("/{file_id}/local-path", summary="获取本机文件及所在文件夹")
-def local_file_location(
-    file_id: str,
-    user: UserContext = Depends(require_auth()),
-    db: Session = Depends(get_db),
-):
-    # Never return a cloud server filesystem path, even if that server uses local storage.
-    if not local_mode_enabled():
-        raise HTTPException(status_code=404, detail="本机文件操作不可用")
-    item = _load_artifact_item(file_id, db)
-    if (item.get("metadata") or {}).get("deleted"):
-        raise HTTPException(status_code=404, detail="文件已移动或删除")
-    _authorize_access(
-        item=item, file_id=file_id, user=user, db=db, denied_action="file.open.denied"
-    )
-    if (item.get("metadata") or {}).get("source") == "local_project_reference":
-        path = Path(item["path"])
-        return {"path": str(path), "folder_path": str(path.parent)}
-    storage = get_storage()
-    if not isinstance(storage, LocalStorageBackend):
-        raise HTTPException(status_code=409, detail="文件不在本机存储中")
-    try:
-        key = item.get("storage_key")
-        if not key and item.get("path"):
-            key = str(Path(item["path"]).resolve().relative_to(storage.base_path.resolve()))
-        if not key:
-            raise FileNotFoundError
-        path = storage.resolve_file_path(str(key))
-    except (ValueError, OSError):
-        raise HTTPException(status_code=404, detail="文件已移动或删除") from None
-    return {"path": str(path), "folder_path": str(path.parent)}
-
-
 def _record_audit(
-    *,
-    user: Optional[UserContext],
-    db: Session,
-    action: str,
-    file_id: str,
-    item: dict[str, Any],
-    status: str,
-    details: Optional[dict[str, Any]] = None,
+    *, user: Optional[UserContext], db: Session, action: str, file_id: str,
+    item: dict[str, Any], status: str, details: Optional[dict[str, Any]] = None,
 ) -> None:
     if not user:
         return
     try:
-        AuditLogRepository(db).create(
-            {
-                "user_id": user.user_id,
-                "action": action,
-                "resource_type": "artifact",
-                "resource_id": file_id,
-                "status": status,
-                "details": details or {},
-            }
-        )
+        AuditLogRepository(db).create({
+            "user_id": user.user_id, "action": action, "resource_type": "artifact",
+            "resource_id": file_id, "status": status, "details": details or {},
+        })
     except Exception as exc:
         logger.warning("Failed to create audit log for %s: %s", action, exc)
 
 
 def _authorize_access(
-    *,
-    item: dict[str, Any],
-    file_id: str,
-    user: Optional[UserContext],
-    db: Session,
-    denied_action: str,
+    *, item: dict[str, Any], file_id: str, user: Optional[UserContext], db: Session, denied_action: str,
 ) -> None:
     metadata = item.get("metadata") or {}
     if not user:
@@ -128,16 +71,44 @@ def _authorize_access(
     if can_access_artifact_metadata(db, str(user.user_id), metadata):
         return
 
-    _record_audit(
-        user=user,
-        db=db,
-        action=denied_action,
-        file_id=file_id,
-        item=item,
-        status="failed",
-        details={"reason": "access_denied"},
-    )
+    try:
+        AuditLogRepository(db).log_denial(
+            user_id=user.user_id,
+            action=denied_action,
+            reason="access_denied",
+            resource_type="artifact",
+            resource_id=file_id,
+        )
+    except Exception as exc:
+        logger.warning("Failed to create audit log for %s: %s", denied_action, exc)
     raise HTTPException(status_code=403, detail="Access denied: you don't own this file")
+
+
+@router.get("/{file_id}/local-path", summary="获取本机文件及所在文件夹")
+def local_file_location(file_id: str, user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
+    if not local_mode_enabled():
+        raise HTTPException(status_code=404, detail="本机文件操作不可用")
+    item = _load_artifact_item(file_id, db)
+    meta = item.get("metadata") or {}
+    if meta.get("deleted"):
+        raise HTTPException(status_code=404, detail="文件已移动或删除")
+    _authorize_access(item=item, file_id=file_id, user=user, db=db, denied_action="file.open.denied")
+    if meta.get("source") == "local_project_reference":
+        path = Path(item["path"])
+        return {"path": str(path), "folder_path": str(path.parent)}
+    storage = get_storage()
+    if not isinstance(storage, LocalStorageBackend):
+        raise HTTPException(status_code=409, detail="文件不在本机存储中")
+    try:
+        key = item.get("storage_key") or (
+            str(Path(item["path"]).resolve().relative_to(storage.base_path.resolve())) if item.get("path") else None
+        )
+        if not key:
+            raise FileNotFoundError
+        path = storage.resolve_file_path(str(key))
+    except (ValueError, OSError):
+        raise HTTPException(status_code=404, detail="文件已移动或删除") from None
+    return {"path": str(path), "folder_path": str(path.parent)}
 
 
 def _cleanup_path(path: str) -> None:
@@ -151,123 +122,72 @@ def _cleanup_path(path: str) -> None:
         logger.warning("Failed to clean up temp path %s: %s", path, exc)
 
 
-def _prepare_local_file(
-    *,
-    item: dict[str, Any],
-    file_id: str,
-    background_tasks: BackgroundTasks,
-) -> str:
-    """Ensure the artifact is available as a local file path."""
-    storage_key = item.get("storage_key")
-    local_path = item.get("path")
-
-    # Local storage first: whenever the item carries a local path that actually exists,
-    # serve it directly instead of detouring through the storage backend. Two benefits:
-    #   1) saves one download→temp copy;
-    #   2) naturally immune to STORAGE_TYPE switching between oss↔local, or legacy data
-    #      whose storage_key lacks an extension (old local artifacts' storage_key once
-    #      fell back to the extensionless ``artifacts/<id>`` → LocalStorageBackend could
-    #      not find the file → HTTP 500) — if the local file is there, use it first.
-    if local_path:
-        p = Path(str(local_path))
-        if p.exists() and p.is_file():
-            return str(local_path)
-
+def _prepare_local_file(*, item: dict[str, Any], file_id: str, background_tasks: BackgroundTasks) -> str:
+    storage_key, local_path = item.get("storage_key"), item.get("path")
+    if local_path and Path(str(local_path)).is_file():
+        return str(local_path)
     if not storage_key:
         if not local_path:
             raise HTTPException(status_code=500, detail="File path not available")
         return str(local_path)
-
-    storage = get_storage()
     temp_dir = tempfile.mkdtemp(prefix=f"artifact_{file_id}_")
-    filename = Path(str(item.get("name", file_id))).name or file_id
-    temp_path = Path(temp_dir) / filename
+    temp_path = Path(temp_dir) / (Path(str(item.get("name", file_id))).name or file_id)
     try:
-        storage.download(storage_key, str(temp_path))
+        get_storage().download(storage_key, str(temp_path))
     except StorageError as exc:
         _cleanup_path(temp_dir)
         logger.error("Failed to download file from storage: %s", exc)
-        raise HTTPException(status_code=500, detail=f"Failed to download file: {str(exc)}")
-
+        raise HTTPException(status_code=500, detail=f"Failed to download file: {exc}")
     background_tasks.add_task(_cleanup_path, temp_dir)
     return str(temp_path)
 
 
 def _is_office_previewable(item: dict[str, Any]) -> bool:
     ext = Path(str(item.get("name", ""))).suffix.lower()
-    mime_type = str(item.get("mime_type", "")).lower()
-    return ext in OFFICE_PREVIEW_EXTENSIONS or any(
-        marker in mime_type for marker in OFFICE_PREVIEW_MIME_MARKERS
-    )
+    mime = str(item.get("mime_type", "")).lower()
+    return ext in OFFICE_PREVIEW_EXTENSIONS or any(m in mime for m in OFFICE_PREVIEW_MIME_MARKERS)
 
 
 def _convert_office_to_pdf(source_path: str, file_id: str) -> tuple[str, str]:
-    """Render an Office document (DOC/DOCX/RTF/ODT/PPT/PPTX/ODP) to PDF via headless LibreOffice."""
     libreoffice = find_libreoffice_binary()
     if not libreoffice:
         raise RuntimeError(
             "LibreOffice 未安装，无法预览 Office 文档。请重新运行一键安装器并选择安装，"
             "或安装 libreoffice-impress/libreoffice-writer 后重启服务。"
         )
-
     temp_dir = tempfile.mkdtemp(prefix=f"office_preview_{file_id}_")
     source = Path(source_path)
-    staged_name = source.name or file_id
-    staged_source = Path(temp_dir) / staged_name
-    shutil.copy2(source, staged_source)
-
-    profile_dir = Path(temp_dir) / "lo-profile"
-    command = [
-        libreoffice,
-        f"-env:UserInstallation={profile_dir.resolve().as_uri()}",
-        "--headless",
-        "--convert-to",
-        "pdf",
-        "--outdir",
-        temp_dir,
-        str(staged_source),
+    staged = Path(temp_dir) / (source.name or file_id)
+    shutil.copy2(source, staged)
+    cmd = [
+        libreoffice, f"-env:UserInstallation={(Path(temp_dir) / 'lo-profile').resolve().as_uri()}",
+        "--headless", "--convert-to", "pdf", "--outdir", temp_dir, str(staged),
     ]
     try:
-        result = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            **no_window_kwargs(),
-        )
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **no_window_kwargs())
     except FileNotFoundError as exc:
         _cleanup_path(temp_dir)
-        raise RuntimeError(
-            "LibreOffice 命令不可用，无法预览 Office 文档。请重新运行一键安装器后重启服务。"
-        ) from exc
+        raise RuntimeError("LibreOffice 命令不可用，无法预览 Office 文档。请重新运行一键安装器后重启服务。") from exc
     except subprocess.TimeoutExpired as exc:
         _cleanup_path(temp_dir)
         raise RuntimeError("Office 文档预览转换超时") from exc
 
-    pdf_path = staged_source.with_suffix(".pdf")
+    pdf_path = staged.with_suffix(".pdf")
     if not pdf_path.exists():
-        generated = sorted(Path(temp_dir).glob("*.pdf"))
-        if generated:
+        if generated := sorted(Path(temp_dir).glob("*.pdf")):
             pdf_path = generated[0]
-
     if result.returncode != 0 or not pdf_path.exists():
         stderr = (result.stderr or result.stdout or "").strip()
         _cleanup_path(temp_dir)
         raise RuntimeError(f"Office 文档预览转换失败: {(stderr or 'unknown error')[:300]}")
-
     return str(pdf_path), temp_dir
 
 
 def _build_direct_download_response(
-    *,
-    item: dict[str, Any],
-    file_id: str,
-    inline: bool,
-    background_tasks: BackgroundTasks,
+    *, item: dict[str, Any], file_id: str, inline: bool, background_tasks: BackgroundTasks,
 ) -> FileResponse:
-    local_path = _prepare_local_file(item=item, file_id=file_id, background_tasks=background_tasks)
     return FileResponse(
-        path=local_path,
+        path=_prepare_local_file(item=item, file_id=file_id, background_tasks=background_tasks),
         media_type=str(item.get("mime_type", "application/octet-stream")),
         filename=str(item.get("name", file_id)),
         content_disposition_type="inline" if inline else "attachment",
@@ -280,110 +200,32 @@ def download_file(
     file_id: str,
     background_tasks: BackgroundTasks,
     mode: str = Query("direct", description="Download mode: direct or presigned"),
-    inline: bool = Query(
-        False, description="If true, serve for inline display (Content-Disposition: inline)"
-    ),
+    inline: bool = Query(False, description="If true, serve for inline display (Content-Disposition: inline)"),
     user: Optional[UserContext] = Depends(require_auth(required=False)),
     db: Session = Depends(get_db),
 ):
-    """
-    下载生成的文件
-
-    下载由 Agent 生成的附件文件（如报告、图表等）。
-
-    **参数**:
-    - **file_id**: 文件ID（在聊天响应的 artifacts 列表中获取）
-    - **mode**: 下载模式
-      - `direct`: 直接返回文件内容（默认）
-      - `presigned`: 返回 S3 签名 URL（15分钟有效期，未实现时返回直接下载URL）
-
-    **返回**:
-    - mode=direct: 文件内容（直接下载）
-    - mode=presigned: JSON 格式的签名 URL
-
-    **示例**:
-    ```bash
-    # 直接下载
-    curl -O http://localhost:8000/files/report-20240213-123456
-
-    # 获取签名 URL
-    curl http://localhost:8000/files/report-20240213-123456?mode=presigned
-    ```
-
-    """
+    """下载由 Agent 生成的附件文件（支持 direct 直接下载或 presigned 签名 URL）。"""
     item = _load_artifact_item(file_id, db)
-    _authorize_access(
-        item=item,
-        file_id=file_id,
-        user=user,
-        db=db,
-        denied_action="file.download.denied",
+    _authorize_access(item=item, file_id=file_id, user=user, db=db, denied_action="file.download.denied")
+    filename = str(item.get("name", file_id))
+    _record_audit(
+        user=user, db=db, action="file.download", file_id=file_id, item=item, status="success",
+        details={"mode": mode, "filename": filename, "size": item.get("size", 0)},
     )
+    if mode != "presigned":
+        return _build_direct_download_response(item=item, file_id=file_id, inline=inline, background_tasks=background_tasks)
 
     storage_key = item.get("storage_key")
-    use_storage = bool(storage_key)
-
-    _record_audit(
-        user=user,
-        db=db,
-        action="file.download",
-        file_id=file_id,
-        item=item,
-        status="success",
-        details={
-            "mode": mode,
-            "filename": item.get("name", file_id),
-            "size": item.get("size", 0),
-        },
-    )
-
-    # Return according to mode
-    if mode == "presigned":
-        if use_storage:
-            try:
-                storage = get_storage()
-                presigned_url = storage.generate_presigned_url(storage_key, expires_in=900)
-
-                storage_type = os.getenv("STORAGE_TYPE", "local").lower()
-
-                response_data = {
-                    "url": presigned_url,
-                    "expires_in": 900,  # 15 minutes
-                    "filename": str(item.get("name", file_id)),
-                }
-
-                if storage_type == "local":
-                    response_data["note"] = "Local storage - file:// URL provided for development"
-
-                return JSONResponse(response_data)
-
-            except StorageError as exc:
-                logger.error("Failed to generate presigned URL: %s", exc)
-                return JSONResponse(
-                    {
-                        "url": f"/files/{file_id}",
-                        "expires_in": 900,
-                        "filename": str(item.get("name", file_id)),
-                        "note": "Failed to generate presigned URL, using direct download URL",
-                    }
-                )
-        else:
-            # Local artifact, return direct download URL
-            return JSONResponse(
-                {
-                    "url": f"/files/{file_id}",
-                    "expires_in": 900,
-                    "filename": str(item.get("name", file_id)),
-                    "note": "Local artifact, using direct download URL",
-                }
-            )
-    else:
-        return _build_direct_download_response(
-            item=item,
-            file_id=file_id,
-            inline=inline,
-            background_tasks=background_tasks,
-        )
+    if not storage_key:
+        return JSONResponse({"url": f"/files/{file_id}", "expires_in": 900, "filename": filename, "note": "Local artifact, using direct download URL"})
+    try:
+        data: dict[str, Any] = {"url": get_storage().generate_presigned_url(storage_key, expires_in=900), "expires_in": 900, "filename": filename}
+        if os.getenv("STORAGE_TYPE", "local").lower() == "local":
+            data["note"] = "Local storage - file:// URL provided for development"
+        return JSONResponse(data)
+    except StorageError as exc:
+        logger.error("Failed to generate presigned URL: %s", exc)
+        return JSONResponse({"url": f"/files/{file_id}", "expires_in": 900, "filename": filename, "note": "Failed to generate presigned URL, using direct download URL"})
 
 
 @router.get("/{file_id}/preview", summary="预览 Office 文件")
@@ -394,67 +236,31 @@ def preview_file(
     user: Optional[UserContext] = Depends(require_auth(required=False)),
     db: Session = Depends(get_db),
 ):
-    """将 Office 文件（DOC/DOCX/RTF/ODT/PPT/PPTX/ODP）经 LibreOffice 转为可在浏览器内联预览的 PDF。
-
-    需通过文件访问鉴权；目前 format 仅支持 pdf。
-    """
+    """将 Office 文件经 LibreOffice 转为可在浏览器内联预览的 PDF。"""
     if format != "pdf":
         raise HTTPException(status_code=400, detail="Unsupported preview format")
-
     item = _load_artifact_item(file_id, db)
-    _authorize_access(
-        item=item,
-        file_id=file_id,
-        user=user,
-        db=db,
-        denied_action="file.preview.denied",
-    )
+    _authorize_access(item=item, file_id=file_id, user=user, db=db, denied_action="file.preview.denied")
     if not _is_office_previewable(item):
-        raise HTTPException(
-            status_code=400,
-            detail="Only Word (DOC/DOCX/RTF/ODT) and PowerPoint (PPT/PPTX/ODP) files support preview",
-        )
-
-    source_path = _prepare_local_file(
-        item=item,
-        file_id=file_id,
-        background_tasks=background_tasks,
-    )
+        raise HTTPException(status_code=400, detail="Only Word (DOC/DOCX/RTF/ODT) and PowerPoint (PPT/PPTX/ODP) files support preview")
+    source_path = _prepare_local_file(item=item, file_id=file_id, background_tasks=background_tasks)
     response = render_office_file(
-        source_path,
-        file_id,
-        background_tasks,
-        filename=str(item.get("name", file_id)),
-        mime_type=str(item.get("mime_type", "")),
+        source_path, file_id, background_tasks,
+        filename=str(item.get("name", file_id)), mime_type=str(item.get("mime_type", "")),
     )
     _record_audit(
-        user=user,
-        db=db,
-        action="file.preview",
-        file_id=file_id,
-        item=item,
-        status="success",
-        details={
-            "format": format,
-            "filename": item.get("name", file_id),
-            "size": item.get("size", 0),
-        },
+        user=user, db=db, action="file.preview", file_id=file_id, item=item, status="success",
+        details={"format": format, "filename": item.get("name", file_id), "size": item.get("size", 0)},
     )
-
     return response
 
 
 def render_office_file(
-    source_path: str,
-    file_id: str,
-    background_tasks: BackgroundTasks,
-    *,
-    filename: Optional[str] = None,
-    mime_type: str = "",
+    source_path: str, file_id: str, background_tasks: BackgroundTasks, *,
+    filename: Optional[str] = None, mime_type: str = "",
 ) -> FileResponse:
     """Render a file after the caller has resolved and authorized its original path."""
-    source = Path(source_path)
-    name = filename or source.name
+    name = filename or Path(source_path).name
     if not _is_office_previewable({"name": name, "mime_type": mime_type}):
         raise HTTPException(status_code=400, detail="仅支持 Office 文件预览")
     try:
@@ -464,9 +270,6 @@ def render_office_file(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     background_tasks.add_task(_cleanup_path, temp_dir)
     return FileResponse(
-        path=pdf_path,
-        media_type="application/pdf",
-        filename=f"{Path(name).stem}.pdf",
-        content_disposition_type="inline",
-        headers={"Cache-Control": "no-store"},
+        path=pdf_path, media_type="application/pdf", filename=f"{Path(name).stem}.pdf",
+        content_disposition_type="inline", headers={"Cache-Control": "no-store"},
     )

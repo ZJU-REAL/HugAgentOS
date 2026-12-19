@@ -7,7 +7,6 @@ from core.db.models import InstalledPlugin, UserShadow
 from core.capabilities.plugins.resources.installation import Installation
 from core.capabilities.plugins.packaging.runtime_assets import materialize
 
-
 def selections(db, actor):
     source = origin.current(db)
     from features.desktop.capabilities import device_catalog
@@ -57,8 +56,7 @@ def selections(db, actor):
             continue  # No immutable package identity: not an installation configuration target.
         try:
             package = materialize(db, revision)
-            selected = Installation(row.install_id, revision, row.slug,
-                                    row.ui_contributions or {}, package)
+            selected = Installation(row.install_id, revision, row.slug, row.ui_contributions or {}, package)
             checked = validate_contributions(selected.ui.get("contributes"), {"source": "plugin"})
         except (OSError, ValueError):
             continue
@@ -71,7 +69,6 @@ def selections(db, actor):
                             "packageRevision": selected.revision, "origin": source},
             }, selected
 
-
 def resolve_admin(db, actor, key, revision):
     for item, selected in selections(db, actor):
         if item["applicationKey"] == key:
@@ -79,8 +76,6 @@ def resolve_admin(db, actor, key, revision):
                 fail(409, "revision_conflict")
             return item, selected
     fail(404, "app_not_found")
-
-
 
 def _enabled(db, row, actor):
     from features.workbench.installation_binding import exact

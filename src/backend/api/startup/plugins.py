@@ -123,12 +123,32 @@ async def _startup_backfill_tool_schemas():
         logger.info("[startup] tool schemas captured for %d MCP server(s)", count)
 
 async def _startup_backfill_api_protocol():
-    """Record which OpenAI wire protocol each pre-existing model endpoint speaks."""
-    from core.models.api_protocol_backfill import backfill_missing_api_protocol
+    """Record each pre-existing endpoint's wire protocol, then its thinking facts."""
+    from core.models.api_protocol_backfill import (
+        backfill_missing_api_protocol,
+        backfill_missing_reasoning_field,
+        backfill_missing_thinking_off,
+    )
 
     count = await backfill_missing_api_protocol()
     if count:
         logger.info("[startup] api_protocol recorded for %d model provider(s)", count)
+    # Needs the protocol recorded above: only chat-completions endpoints are probed.
+    count = await backfill_missing_reasoning_field()
+    if count:
+        logger.info("[startup] reasoning_field recorded for %d model provider(s)", count)
+    # Also needs the protocol: the control is observed on the endpoint's own wire.
+    count = await backfill_missing_thinking_off()
+    if count:
+        logger.info("[startup] thinking_off recorded for %d model provider(s)", count)
+
+async def _startup_backfill_embedding_facts():
+    """Record native width and ``dimensions`` support for pre-existing embedding models."""
+    from core.models.embedding_facts import backfill_missing_embedding_facts
+
+    count = await backfill_missing_embedding_facts()
+    if count:
+        logger.info("[startup] embedding facts recorded for %d model provider(s)", count)
 
 def _seed_default_plugins():
     """Install edition-specific default plugins once per persistent database.

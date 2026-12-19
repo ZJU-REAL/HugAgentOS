@@ -1,6 +1,7 @@
 """Vendor request and stream-read timeout contracts without paid API calls."""
 
 import asyncio
+import httpx
 import pytest
 from core.models.providers.registry import get_spec
 from core.models.providers.vendor_models import build_native_model, build_litellm_model
@@ -69,5 +70,21 @@ def test_litellm_timeout_is_not_raised_to_600_seconds():
         provider_extra={},
         context_size=8192,
         stream=True,
+        http_client=httpx.AsyncClient(),
     )
     assert model._timeout == 7
+
+
+@pytest.mark.asyncio
+async def test_litellm_model_builds_its_unused_openai_client_over_the_shared_transport(monkeypatch):
+    from core.models import chat_models
+
+    monkeypatch.setattr("core.models.context_window.resolve_model_context_window", lambda model: 8192)
+    first = chat_models.make_chat_model(model="a", temperature=0.2, max_tokens=30, timeout=7,
+                                        base_url="", api_key="", provider="bedrock", stream=True)
+    second = chat_models.make_chat_model(model="b", temperature=0.2, max_tokens=30, timeout=7,
+                                         base_url="", api_key="", provider="bedrock", stream=True)
+    shared = chat_models._make_http_client(600)  # make_chat_model always builds with 600 s
+    # Same loop and timeout: one pooled transport, no connection pool per model instance.
+    assert first.client._client is shared
+    assert second.client._client is shared

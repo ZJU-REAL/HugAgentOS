@@ -4,7 +4,6 @@ Only the model-worker execution/transport boundary is controlled. This is not a
 full model or sandbox end-to-end test.
 """
 
-import asyncio
 import hashlib
 import inspect
 import json
@@ -15,10 +14,8 @@ import api.transports.run_sse as run_sse
 import core.chat.runtime.admission as admission
 import core.runs.runtime as runtime
 import pytest
-from core.auth import session
 from core.chat.schemas import ChatRequest
-from core.config.settings import settings
-from core.db.engine import Base, SessionLocal, engine
+from core.db.engine import SessionLocal
 from core.db.models import (
     ChatMessage,
     ChatRun,
@@ -26,23 +23,14 @@ from core.db.models import (
     ModelProvider,
     ModelRoleAssignment,
     Project,
-    UserShadow,
 )
 from core.models.config import ModelConfigService
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import object_session
+from tests.http_support import session_boundary
 
 
 @pytest.fixture()
 def boundary(monkeypatch):
-    from api.app import app
-
-    assert settings.auth.mode == "session"
-    assert session._use_memory_store()
-    Base.metadata.create_all(engine)
-    session.process_state().MEMORY_SESSIONS.clear()
-    with SessionLocal() as db:
-        db.add(UserShadow(user_id="retirement-user", username="Reader", extra_data={}))
+    def _seed(db):
         db.add(
             ModelProvider(
                 provider_id="retirement-model",
@@ -56,8 +44,7 @@ def boundary(monkeypatch):
             )
         )
         db.add(ModelRoleAssignment(role_key="main_agent", provider_id="retirement-model"))
-        db.commit()
-    ModelConfigService.get_instance().invalidate_cache()
+
     captured = []
 
     async def model_worker(**kwargs):
@@ -66,14 +53,15 @@ def boundary(monkeypatch):
         assert "batch_chat" not in context
         run = kwargs["accepted_run"]
         assert "batch_chat" not in (run.request_payload or {})
-        db = object_session(run)
-        assert db is not None
-        message = db.get(ChatMessage, run.message_id)
-        assert message is not None
-        message.content = "Controlled model response"
-        run.status = "completed"
-        run.completed_at = datetime.now(timezone.utc)
-        db.commit()
+        with SessionLocal() as db:
+            db_run = db.get(ChatRun, run.run_id)
+            assert db_run is not None
+            message = db.get(ChatMessage, run.message_id)
+            assert message is not None
+            message.content = "Controlled model response"
+            db_run.status = "completed"
+            db_run.completed_at = datetime.now(timezone.utc)
+            db.commit()
         captured.append(kwargs)
         return SimpleNamespace(run_id=run.run_id, message_id=run.message_id)
 
@@ -90,16 +78,12 @@ def boundary(monkeypatch):
     monkeypatch.setattr(admission, "start_run", model_worker)
     monkeypatch.setattr(runtime, "wait_run", wait)
     monkeypatch.setattr(run_sse, "follow_run_as_sse", follow)
-    client = TestClient(app)
-    token = asyncio.run(
-        session.create_session({"user_id": "retirement-user", "username": "Reader"})
-    )
-    client.cookies.set(settings.session.cookie_name, token)
-    yield client, captured
-    client.close()
-    session.process_state().MEMORY_SESSIONS.clear()
-    ModelConfigService.get_instance().invalidate_cache()
-    Base.metadata.drop_all(engine)
+    with session_boundary({"retirement-user": {"username": "Reader"}}, seed=_seed) as (clients, _):
+        ModelConfigService.get_instance().invalidate_cache()
+        try:
+            yield clients["retirement-user"], captured
+        finally:
+            ModelConfigService.get_instance().invalidate_cache()
 
 
 @pytest.mark.parametrize("kind", ["json", "stream", "project-init"])
@@ -148,45 +132,27 @@ def test_ordinary_public_chat_and_project_init_survive_retirement(boundary, kind
 
 
 def test_scoped_runtime_wrappers_do_not_reintroduce_retired_fields():
-    from core.llm.api_runtime.agent import apply_api_scope
-    from features.evaluation.runtime.runtime import apply_evaluation_scope
     from core.auth.agent_api import _FORBIDDEN_INPUTS
     from core.chat.operations.session_context import _ensure_chat_session
+    from core.llm.api_runtime.agent import apply_api_scope
+    from features.evaluation.runtime.runtime import apply_evaluation_scope
 
     assert "batch_chat" not in ChatRequest.model_fields
     assert "batch_chat" not in inspect.signature(_ensure_chat_session).parameters
     assert "batch_chat" not in _FORBIDDEN_INPUTS
     sandbox = "api_" + hashlib.sha256(b"key:api-chat").hexdigest()[:40]
-    api = apply_api_scope(
-        {
-            "user_id": "owner",
-            "chat_id": "api-chat",
-            "agent_id": "agent",
-            "agent_api_scope": {
-                "version": 1,
-                "owner_user_id": "owner",
-                "api_key_id": "key",
-                "agent_id": "agent",
-                "chat_id": "api-chat",
-                "sandbox_user_id": "api_key",
-                "sandbox_session_id": sandbox,
-            },
-            "project_id": "private",
-            "plan_chat": True,
-            "workflow_chat": True,
-            "site_chat": True,
-        }
-    )
-    evaluation = apply_evaluation_scope(
-        {
-            "user_id": "owner",
-            "chat_id": "eval_" + "a" * 32,
-            "project_id": "private",
-            "plan_chat": True,
-            "workflow_chat": True,
-            "site_chat": True,
-        }
-    )
+    common = {"user_id": "owner", "project_id": "private", "plan_chat": True, "workflow_chat": True, "site_chat": True}
+    api = apply_api_scope({
+        **common,
+        "chat_id": "api-chat",
+        "agent_id": "agent",
+        "agent_api_scope": {
+            "version": 1, "owner_user_id": "owner", "api_key_id": "key",
+            "agent_id": "agent", "chat_id": "api-chat",
+            "sandbox_user_id": "api_key", "sandbox_session_id": sandbox,
+        },
+    })
+    evaluation = apply_evaluation_scope({**common, "chat_id": "eval_" + "a" * 32})
     for value in (api, evaluation):
         assert "batch_chat" not in value
         assert value["project_id"] is None

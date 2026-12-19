@@ -11,7 +11,6 @@ fails a test, in production it stalled a chat turn.
 
 from __future__ import annotations
 
-import asyncio
 
 import fakeredis.aioredis
 import pytest

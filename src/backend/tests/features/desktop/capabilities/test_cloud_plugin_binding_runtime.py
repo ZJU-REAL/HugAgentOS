@@ -10,7 +10,6 @@ from features.desktop.capabilities import plugins, registry, runtime, skills, st
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.capabilities.paths import revision_for_hash
 from core.harness.capability_errors import IntegrityFailed
-from features.desktop.bridge import client as bridge
 from core.capabilities.manifest_protocol import entity_content_hash, skill_content_hash
 from tests.features.desktop.capabilities.test_runtime_recovery import state, durable_index
 from tests.db_support import share_factory

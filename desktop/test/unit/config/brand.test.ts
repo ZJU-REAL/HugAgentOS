@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_UPDATER_PUBLIC_KEY } from '../../../src/main/config/brand.ts';
 import { envFlag, parseU16Or, resolveBrand } from '../../../src/main/config/index.ts';
+import { testBrand } from '../_helpers.ts';
 
 test('port parser accepts valid values and rejects invalid ones', () => {
   assert.equal(parseU16Or('32201', 1), 32201);
@@ -31,30 +32,10 @@ test('defaults', () => {
   for (const key of Object.keys(process.env)) if (key.startsWith('JX_')) delete process.env[key];
   try {
     const brand = resolveBrand({ appVersion: '1.0.5' });
-    assert.deepEqual(brand, {
-      name: 'HugAgentOS',
-      productName: 'HugAgentOS',
-      tagline: 'HugAgentOS AI 智能助手',
+    assert.deepEqual(brand, testBrand({
       defaultServerBase: 'http://localhost:3000',
-      desktopUpdateBase: '',
-      loginLogoUrl: null,
-      websiteUrl: '',
-      localServerPort: 32101,
-      localScriptRunnerPort: 8900,
-      localMcpPortOffset: 0,
-      themeStorageKey: 'hugagent_theme_mode',
-      hybridOnly: false,
-      appVersion: '1.0.5',
-      appIdentifier: 'com.hugagent.desktop',
       updaterPublicKey: DEFAULT_UPDATER_PUBLIC_KEY,
-      protocolScheme: 'hugagent',
-      dataDirName: '.hugagent',
-      credentialPrefix: 'HugAgentOS',
-      keychainService: 'HugAgentOS Desktop',
-      secretService: 'HugAgentOS',
-      packageName: 'hugagent',
-      defaultProvisionMode: 'local_only',
-    });
+    }));
   } finally {
     process.env = saved;
   }

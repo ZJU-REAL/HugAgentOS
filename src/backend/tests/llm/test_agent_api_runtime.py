@@ -5,6 +5,7 @@ import pytest
 
 from core.llm.api_runtime.agent import apply_api_scope, parse_api_scope
 from tests.db_support import share_factory
+from tests.db_support import file_engine
 
 
 def scope(**updates):
@@ -170,11 +171,7 @@ def artifact_db(tmp_path, monkeypatch):
     from core.db.engine import Base
     from core.db.models import Artifact, ChatSession, UserShadow, UserFolder
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'runtime.db'}")
-    Base.metadata.create_all(
-        engine,
-        tables=[model.__table__ for model in (Artifact, ChatSession, UserShadow, UserFolder)],
-    )
+    engine = file_engine(tmp_path / 'runtime.db', tables=[model.__table__ for model in (Artifact, ChatSession, UserShadow, UserFolder)])
     factory = sessionmaker(bind=engine)
     share_factory(monkeypatch, factory)
     with factory() as db:

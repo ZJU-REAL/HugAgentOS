@@ -14,7 +14,6 @@
   **不伪造**步骤状态（停在 2/5 的计划收尾后仍是 2/5）。
 """
 
-import core.db.engine as db_engine
 import pytest
 from core.db.models import ChatSession, Job
 from sqlalchemy.orm import sessionmaker

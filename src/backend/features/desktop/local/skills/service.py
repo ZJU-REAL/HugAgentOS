@@ -8,7 +8,6 @@ from core.capabilities.reference import local_ref
 from features.desktop.models import DeviceCapabilityInstallation
 from core.capabilities.plugins.management.package import snapshot, serialized
 
-
 def _owned(user_id, install_id, db=None):
     if not user_id:
         raise PermissionError("authentication required")
@@ -20,7 +19,6 @@ def _owned(user_id, install_id, db=None):
         raise ValueError("plugin component must be managed through its plugin")
     return inst
 
-
 def _result(inst):
     from features.desktop.capabilities.readiness import file_readiness
     from features.desktop.capabilities.management_context import management_context
@@ -30,17 +28,14 @@ def _result(inst):
             "source": "local", "enabled": inst.enabled, "path": str(comp.path) if comp else None,
             "readiness": file_readiness(inst, management_context(inst.payload.get("owner_user_id")))}
 
-
 def get(user_id, install_id):
     return _result(_owned(user_id, install_id))
-
 
 def list_skills(user_id):
     if not user_id:
         raise PermissionError("authentication required")
     return [_result(x) for x in registry.list_installations(kind="skill", profile_id=LOCAL_PROFILE)
             if x.payload.get("owner_user_id") == user_id and not x.source_plugin]
-
 
 def _prepare(user_id, root, key=None):
     from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
@@ -63,7 +58,6 @@ def _prepare(user_id, root, key=None):
     comp = store.write_from_files("skill", LOCAL_PROFILE, key, revision, files)
     return key, meta, digest, comp, original
 
-
 def _invalidate():
     from core.capabilities.catalog.runtime import invalidate_runtime_catalog_cache
     from core.capabilities.catalog.resolver import invalidate_capability_cache
@@ -74,7 +68,6 @@ def _invalidate():
     invalidate_runtime_catalog_cache()
     from core.capabilities.skills.loader_factory import get_skill_loader
     get_skill_loader(reset=True)
-
 
 @serialized
 def install(user_id, source_path):
@@ -98,7 +91,6 @@ def install(user_id, source_path):
     _invalidate()
     return get(user_id, iid)
 
-
 @serialized
 def update(user_id, install_id, source_path, expected_revision):
     inst = _owned(user_id, install_id)
@@ -121,7 +113,6 @@ def update(user_id, install_id, source_path, expected_revision):
     _invalidate()
     return get(user_id, install_id)
 
-
 @serialized
 def uninstall(user_id, install_id, expected_revision):
     with registry._session() as db:
@@ -137,7 +128,6 @@ def uninstall(user_id, install_id, expected_revision):
             raise ValueError("revision_conflict")
     _invalidate()
     return {"ok": True, "install_id": install_id, "source": "local", "action": "uninstalled"}
-
 
 @serialized
 def set_presentation(user_id, install_id, values, expected_revision=None):

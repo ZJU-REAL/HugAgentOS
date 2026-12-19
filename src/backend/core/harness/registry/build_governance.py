@@ -1,51 +1,15 @@
 """Governance policy applied before capability definitions are persisted."""
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Callable
+from core.harness.registry._slot import BundleSlot
 
-
-@dataclass
-class BuildGovernance:
-    ensure: Callable | None = None
-    validate: Callable | None = None
-    tag_options: Callable | None = None
-    import_policy: Callable | None = None
-
-
-@lru_cache(maxsize=1)
-def build_governance() -> BuildGovernance:
-    return BuildGovernance()
+_slot = BundleSlot("ensure", "validate", "tag_options", "import_policy")
+build_governance = _slot.accessor()
 
 
 def register_build_governance(*, ensure, validate, tag_options, import_policy):
-    services = build_governance()
-    services.ensure, services.validate = ensure, validate
-    services.tag_options, services.import_policy = tag_options, import_policy
+    _slot.set_fields(ensure=ensure, validate=validate, tag_options=tag_options, import_policy=import_policy)
 
 
-def ensure_ontology_build_valid(*args, **kwargs):
-    ensure = build_governance().ensure
-    if ensure is None:
-        raise RuntimeError("Capability build governance is not registered")
-    return ensure(*args, **kwargs)
-
-
-def validate_build(db, **kwargs):
-    validate = build_governance().validate
-    if validate is None:
-        raise RuntimeError("Capability build validator is not registered")
-    return validate(db, **kwargs)
-
-
-def list_asset_tag_options(db, asset_type):
-    options = build_governance().tag_options
-    if options is None:
-        raise RuntimeError("Capability tag governance is not registered")
-    return options(db, asset_type)
-
-
-def resolve_plugin_import_ontology_validation(*args, **kwargs):
-    policy = build_governance().import_policy
-    if policy is None:
-        raise RuntimeError("Capability import governance is not registered")
-    return policy(*args, **kwargs)
+ensure_ontology_build_valid = _slot.call_field("ensure", "Capability build governance is not registered")
+validate_build = _slot.call_field("validate", "Capability build validator is not registered")
+list_asset_tag_options = _slot.call_field("tag_options", "Capability tag governance is not registered")
+resolve_plugin_import_ontology_validation = _slot.call_field("import_policy", "Capability import governance is not registered")

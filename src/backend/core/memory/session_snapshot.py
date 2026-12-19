@@ -72,16 +72,13 @@ def load_session_memory_snapshot(
     if not chat_id:
         return None
     try:
-        from core.db.engine import SessionLocal
-        from core.db.models import ChatSession
+        from core.db.repository.chat import read_chat_extra_data
 
-        with SessionLocal() as db:
-            row = db.query(ChatSession.extra_data).filter(ChatSession.chat_id == chat_id).first()
+        data = read_chat_extra_data(chat_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[memory] frozen snapshot load failed chat=%s: %s", chat_id, exc)
         return None
 
-    data = (row[0] if row else None) or {}
     snapshot = SessionMemorySnapshot.from_payload(data.get(_SNAPSHOT_KEY))
     if snapshot is None:
         return None

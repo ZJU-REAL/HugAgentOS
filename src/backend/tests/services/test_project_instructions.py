@@ -16,7 +16,7 @@ from core.projects.edition import build_project_ctx
 from core.projects.edition import ProjectService
 from fastapi import HTTPException
 from tests.services.project_instructions_support import env, local, update
-from tests.db_support import share_session
+from tests.http_support import make_api_app
 
 
 def test_local_file_and_editor_and_next_turn_share_one_source(env):
@@ -271,10 +271,7 @@ def test_instructions_http_api_reads_writes_and_rejects_stale_or_unauthorized(en
 
     db, _ = env
     p, path = local(env)
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db
-    share_session(monkeypatch, db)
+    app = make_api_app(router, db_session=db, monkeypatch=monkeypatch)
     actor = ["alice"]
     app.dependency_overrides[get_current_user] = lambda: UserContext(
         user_id=actor[0], user_center_id="test", username=actor[0]

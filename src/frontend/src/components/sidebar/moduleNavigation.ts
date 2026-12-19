@@ -1,6 +1,5 @@
 import type { PanelKey } from '../../types';
-import type { LayoutNavigation, ModuleKey } from '../../utils/pageConfigDefaults';
-import { normalizeLayoutNavigation } from '../../utils/pageConfigDefaults';
+import { type LayoutNavigation, type ModuleKey, normalizeLayoutNavigation } from '../../utils/pageConfigDefaults';
 import { LAYOUT_ITEMS, type LayoutItemMeta, type ModuleCapability } from './items';
 
 export interface ModuleEntry { id: ModuleKey; meta: LayoutItemMeta }

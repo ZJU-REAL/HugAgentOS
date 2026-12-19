@@ -1,5 +1,4 @@
 """A desktop gateway reissues native MCP proofs with its authenticated identity."""
-from types import SimpleNamespace
 import pytest
 from core.llm.mcp import invocation as mcp_invocation, client as mcp_pool
 from features.desktop.capability import mcp as gateway

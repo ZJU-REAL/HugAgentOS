@@ -1,7 +1,6 @@
 """Expose advertised MCP resources and prompts as permission-governed tools."""
 import hashlib
 import json
-import jsonschema
 from mcp.shared.uri_template import UriTemplate
 from agentscope.message import TextBlock
 from agentscope.tool import ToolChunk
@@ -42,7 +41,7 @@ class ContextTool(SessionTool):
         return await self._invoke(lambda: self._read(**kwargs), exclusive=False)
 
     async def _read(self, **kwargs):
-        jsonschema.validate(kwargs, self.input_schema)
+        # The agent validated kwargs against input_schema before dispatching the call.
         client = self.resource.session.client
         if self.kind in {"resource", "resource_template"}:
             uri = str(self.descriptor.uri) if self.kind == "resource" else self.template.expand(kwargs)

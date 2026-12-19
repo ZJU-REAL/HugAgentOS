@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from mcp import types
 
 from extensions.mcp_servers.retrieve_dataset_content_mcp import server as srv
 from extensions.mcp_servers.retrieve_dataset_content_mcp import wiki_impl
@@ -24,7 +23,6 @@ BASE_TOOLS = {"retrieve_dataset_content", "list_datasets", "retrieve_local_kb"}
 async def _list_tool_names() -> set[str]:
     """The public override is also used by the SDK tools/list handler."""
     return {tool.name for tool in await srv.mcp.list_tools()}
-
 
 
 @pytest.fixture

@@ -106,10 +106,15 @@ async def mcp_connections(
                     await ensure_native_servers({key: cfg})
                 from core.llm.mcp.callbacks import Interactions
                 interactions = Interactions(request, key, _tool_approval_available)
+                # A chat's turns share its sessions across turns. An isolated run (sub-agent,
+                # plan step, review pass) is a unit of work under its own capability scope:
+                # it owns its sessions, so parallel children never share a stateful server
+                # with each other or with the parent, and nothing it opened outlives it.
                 scope = ((request.current_user_id, request.chat_id, request.capability_scope)
                          if request.current_user_id and request.chat_id and not request.isolated else None)
                 resource = await discover_for_run(key, cfg, user=request.current_user_id,
-                                                  interactions=interactions, scope=scope)
+                                                  interactions=interactions, scope=scope,
+                                                  revision=revision)
                 resource.client_session_lease = cfg.get("client_session_lease")
                 resource.display_name = cfg.get("display_name") or key
                 resource.tool_permissions = cfg.get("tool_permissions") or {}
@@ -130,6 +135,9 @@ async def mcp_connections(
                 return None
 
         skipped = {}
+        from core.db.capability_revision import current_revision
+        # One read for every server of this assembly.
+        revision = await asyncio.to_thread(current_revision)
         results = await asyncio.gather(*(load(k, c) for k, c in enabled_servers.items()))
         mcp_resources = [resource for resource in results if resource is not None]
         failed = [key for key, resource in zip(enabled_servers, results)

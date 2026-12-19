@@ -1,63 +1,50 @@
 """Record tool intents and decide whether a call may run."""
 from __future__ import annotations
+
 import uuid
 from datetime import timedelta
 from typing import Any, Mapping, Optional
+
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
+from core.infra.time import as_utc
 from core.runs.constants import LIVE_STATUSES, RECOVERY_POLICIES
 from core.runs.journal import RunLeaseLost, RunNotFound
+from core.runs.tool_effects import arguments, errors, types
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
-from core.runs.tool_effects import arguments
-from core.runs.tool_effects import errors
-from core.runs.tool_effects import types
-from core.infra.time import as_utc
+
 
 def intent_from_row(row: ToolEffectLedger) -> types.ToolIntent:
     return types.ToolIntent(
-        effect_id=row.effect_id,
-        result_id=row.result_id,
-        run_id=row.run_id,
-        operation_seq=int(row.operation_seq),
-        tool_name=row.tool_name,
-        tool_call_id=row.tool_call_id or "",
-        args_hash=row.args_hash,
-        redacted_args=dict(row.redacted_args or {}),
-        idempotency_key=row.idempotency_key or "",
-        recovery_policy=row.recovery_policy,
-        created_at=as_utc(row.created_at),
+        effect_id=row.effect_id, result_id=row.result_id, run_id=row.run_id,
+        operation_seq=int(row.operation_seq), tool_name=row.tool_name,
+        tool_call_id=row.tool_call_id or "", args_hash=row.args_hash,
+        redacted_args=dict(row.redacted_args or {}), idempotency_key=row.idempotency_key or "",
+        recovery_policy=row.recovery_policy, created_at=as_utc(row.created_at),
     )
 
 
 def terminal_row(db: Session, effect_id: str) -> Optional[ToolEffectLedger]:
-    return (
-        db.query(ToolEffectLedger)
-        .filter(ToolEffectLedger.terminal_effect_id == effect_id)
-        .one_or_none()
-    )
+    return db.query(ToolEffectLedger).filter(ToolEffectLedger.terminal_effect_id == effect_id).one_or_none()
 
 
-def decision_from_terminal(
-    intent: types.ToolIntent, terminal: ToolEffectLedger
-) -> types.IntentDecision:
+def decision_from_terminal(intent: types.ToolIntent, terminal: ToolEffectLedger) -> types.IntentDecision:
     if terminal.event_type == "unknown_outcome":
         return types.IntentDecision("unknown", intent, result_state="unknown")
     return types.IntentDecision(
-        "known",
-        intent,
-        terminal.result_payload,
+        "known", intent, terminal.result_payload,
         "success" if terminal.event_type == "result" else "error",
     )
 
 
-def validate_identity(
-    row: ToolEffectLedger, *, tool_name: str, args_hash: str
-) -> None:
+def validate_identity(row: ToolEffectLedger, *, tool_name: str, args_hash: str) -> None:
     if row.tool_name != tool_name or row.args_hash != args_hash:
-        raise errors.ToolIdempotencyConflict(
-            "idempotency_key already belongs to different tool arguments"
-        )
+        raise errors.ToolIdempotencyConflict("idempotency_key already belongs to different tool arguments")
+
+
+def _has_idempotency_key(db: Session, key: str) -> bool:
+    return db.query(ToolEffectLedger.event_id).filter(ToolEffectLedger.idempotency_key == key).first() is not None
 
 
 def existing_decision(
@@ -72,34 +59,23 @@ def existing_decision(
     lease_seconds: int,
 ) -> types.IntentDecision:
     with self._sessions() as db:
-        intent_row = (
-            db.query(ToolEffectLedger)
-            .filter(ToolEffectLedger.idempotency_key == key)
-            .one()
-        )
-        self._validate_identity(
-            intent_row, tool_name=tool_name, args_hash=args_hash
-        )
+        intent_row = db.query(ToolEffectLedger).filter(ToolEffectLedger.idempotency_key == key).one()
+        self._validate_identity(intent_row, tool_name=tool_name, args_hash=args_hash)
         intent = self._intent_from_row(intent_row)
-        caller_run = db.get(ChatRun, caller_run_id)
-        original_run = db.get(ChatRun, intent.run_id)
+        caller_run, original_run = db.get(ChatRun, caller_run_id), db.get(ChatRun, intent.run_id)
         if caller_run is None or original_run is None:
             raise errors.ToolIntentCommitError(f"run does not exist: {caller_run_id}")
         if original_run.user_id != caller_run.user_id:
-            raise errors.ToolIdempotencyConflict(
-                "idempotency_key belongs to a different principal"
-            )
+            raise errors.ToolIdempotencyConflict("idempotency_key belongs to a different principal")
+
         terminal = self._terminal_row(db, intent.effect_id)
         if terminal is not None and caller_run_id == intent.run_id:
             return self._decision_from_terminal(intent, terminal)
-        now = as_utc(self._clock())
-        caller_expiry = as_utc(caller_run.lease_expires_at)
+        now, caller_expiry = as_utc(self._clock()), as_utc(caller_run.lease_expires_at)
         if (
             caller_run.status not in LIVE_STATUSES
             or caller_run.lease_owner != run_owner
-            or caller_expiry is None
-            or now is None
-            or caller_expiry <= now
+            or caller_expiry is None or now is None or caller_expiry <= now
         ):
             raise errors.ToolIntentCommitError(f"run lease is not owned: {caller_run_id}")
         if terminal is not None:
@@ -110,12 +86,10 @@ def existing_decision(
         lease = (
             db.query(ToolEffectLease)
             .filter(ToolEffectLease.effect_id == intent.effect_id)
-            .with_for_update()
-            .one()
+            .with_for_update().one()
         )
         run = self._runs._locked_owned_run(db, caller_run_id, run_owner)
-        terminal = self._terminal_row(db, intent.effect_id)
-        if terminal is not None:
+        if (terminal := self._terminal_row(db, intent.effect_id)) is not None:
             return self._decision_from_terminal(intent, terminal)
         lease_expiry = as_utc(lease.lease_expires_at)
         if (
@@ -124,6 +98,9 @@ def existing_decision(
             and lease_expiry > now
         ):
             if lease.claim_owner == claim_owner:
+                lease.lease_expires_at = self._clock() + timedelta(seconds=max(1, lease_seconds))
+                lease.updated_at = self._clock()
+                db.commit()
                 return types.IntentDecision(
                     "reconcile"
                     if intent.recovery_policy == "reconcile"
@@ -132,28 +109,24 @@ def existing_decision(
                 )
             return types.IntentDecision("wait", intent)
 
-        previous_owner = lease.run_owner
-        previous_claim = lease.claim_owner
-        previous_expiry = lease.lease_expires_at
+        action = "reconcile" if intent.recovery_policy == "reconcile" else "execute"
+
+        clock_now = self._clock()
         affected = (
             db.query(ToolEffectLease)
             .filter(
                 ToolEffectLease.effect_id == intent.effect_id,
-                ToolEffectLease.run_owner == previous_owner,
-                ToolEffectLease.claim_owner == previous_claim,
-                ToolEffectLease.lease_expires_at == previous_expiry,
-                or_(
-                    ToolEffectLease.lease_expires_at.is_(None),
-                    ToolEffectLease.lease_expires_at <= self._clock(),
-                ),
+                ToolEffectLease.run_owner == lease.run_owner,
+                ToolEffectLease.claim_owner == lease.claim_owner,
+                ToolEffectLease.lease_expires_at == lease.lease_expires_at,
+                or_(ToolEffectLease.lease_expires_at.is_(None), ToolEffectLease.lease_expires_at <= clock_now),
             )
             .update(
                 {
                     ToolEffectLease.run_owner: run_owner,
                     ToolEffectLease.claim_owner: claim_owner,
-                    ToolEffectLease.lease_expires_at: self._clock()
-                    + timedelta(seconds=max(1, lease_seconds)),
-                    ToolEffectLease.updated_at: self._clock(),
+                    ToolEffectLease.lease_expires_at: clock_now + timedelta(seconds=max(1, lease_seconds)),
+                    ToolEffectLease.updated_at: clock_now,
                 },
                 synchronize_session=False,
             )
@@ -164,32 +137,19 @@ def existing_decision(
         db.expire_all()
         lease = db.get(ToolEffectLease, intent.effect_id)
         self._append_event(
-            db,
-            run,
-            intent_row,
-            owner=run_owner,
-            event_type="recovery_claim",
+            db, run, intent_row, owner=run_owner, event_type="recovery_claim",
             operation_type="tool_effect_recovery_claimed",
-            phase=f"tool_intent_{intent.recovery_policy}",
-            safety=intent.recovery_policy,
+            phase=f"tool_intent_{intent.recovery_policy}", safety=intent.recovery_policy,
         )
         if intent.recovery_policy == "never_replay":
             self._mark_unknown_locked(
-                db,
-                run,
-                intent_row,
-                lease,
-                owner=run_owner,
-                claim_owner=claim_owner,
+                db, run, intent_row, lease, owner=run_owner, claim_owner=claim_owner,
                 reason="non-replayable tool intent has no committed result",
             )
             db.commit()
             return types.IntentDecision("unknown", intent)
         db.commit()
-        return types.IntentDecision(
-            "reconcile" if intent.recovery_policy == "reconcile" else "execute",
-            intent,
-        )
+        return types.IntentDecision(action, intent)
 
 
 def begin_intent(
@@ -206,137 +166,103 @@ def begin_intent(
     lease_seconds: int = 300,
     _conflict_retries: int = 4,
 ) -> types.IntentDecision:
+    """Commit the intent and claim it for ``claim_owner`` in one transaction.
+
+    An ``execute`` or ``reconcile`` decision always means the claim already
+    holds a lease for ``lease_seconds`` from now, checked under the owned-run
+    lock with no terminal row, so the caller can invoke the tool directly.
+    """
     if recovery_policy not in RECOVERY_POLICIES:
         raise ValueError(f"invalid recovery policy: {recovery_policy}")
     _canonical, args_hash, redacted = arguments.canonical_tool_args(args)
-    with self._sessions() as db:
-        caller_run = db.get(ChatRun, run_id)
-        if caller_run is None:
-            raise errors.ToolIntentCommitError(f"run does not exist: {run_id}")
-        principal_scope = caller_run.user_id
-    key, _explicit = arguments.resolved_idempotency_key(
-        run_id=run_id,
-        principal_scope=str(principal_scope),
-        tool_name=tool_name,
-        tool_call_id=tool_call_id,
-        explicit_key=idempotency_key
-        or str(args.get("idempotency_key") or args.get("request_id") or "").strip(),
+    explicit_key = (
+        idempotency_key
+        or str(args.get("idempotency_key") or args.get("request_id") or "").strip()
     )
-    try:
-        with self._sessions() as db:
-            found = (
-                db.query(ToolEffectLedger.event_id)
-                .filter(ToolEffectLedger.idempotency_key == key)
-                .first()
-            )
-        if found is not None:
-            return self._existing_decision(
-                key=key,
-                caller_run_id=run_id,
-                run_owner=owner,
-                claim_owner=claim_owner,
-                tool_name=tool_name,
-                args_hash=args_hash,
-                lease_seconds=lease_seconds,
-            )
 
+    def existing(key: str) -> types.IntentDecision:
+        return self._existing_decision(
+            key=key,
+            caller_run_id=run_id,
+            run_owner=owner,
+            claim_owner=claim_owner,
+            tool_name=tool_name,
+            args_hash=args_hash,
+            lease_seconds=lease_seconds,
+        )
+
+    key: Optional[str] = None
+
+    def admit() -> Optional[types.IntentDecision]:
+        """The new intent's decision, or None when its key is already recorded."""
+        nonlocal key
         with self._sessions() as db:
-            run = self._runs._locked_owned_run(db, run_id, owner)
-            found = (
-                db.query(ToolEffectLedger.event_id)
-                .filter(ToolEffectLedger.idempotency_key == key)
-                .first()
+            # A column read keeps the run row out of the identity map, so the
+            # locking read below sees the lease as it is committed now.
+            principal = (
+                db.query(ChatRun.user_id).filter(ChatRun.run_id == run_id).one_or_none()
             )
-            if found is not None:
-                db.rollback()
-                return self._existing_decision(
-                    key=key,
-                    caller_run_id=run_id,
-                    run_owner=owner,
-                    claim_owner=claim_owner,
-                    tool_name=tool_name,
-                    args_hash=args_hash,
-                    lease_seconds=lease_seconds,
-                )
+            if principal is None:
+                raise errors.ToolIntentCommitError(f"run does not exist: {run_id}")
+            key, _explicit = arguments.resolved_idempotency_key(
+                run_id=run_id,
+                principal_scope=str(principal[0]),
+                tool_name=tool_name,
+                tool_call_id=tool_call_id,
+                explicit_key=explicit_key,
+            )
+            # A known key is answered from its own rows (a terminal replay does
+            # not need this run's lease), so look before locking, and again
+            # under the lock for a concurrent first use of the same key.
+            if _has_idempotency_key(db, key):
+                return None
+            run = self._runs._locked_owned_run(db, run_id, owner)
+            if _has_idempotency_key(db, key):
+                return None
             effect_id = f"eff_{uuid.uuid4().hex}"
             result_id = f"toolres_{uuid.uuid4().hex}"
             receipt = self._runs._append_locked(
-                db,
-                run,
-                owner=owner,
-                operation_type="tool_intent_committed",
-                phase=f"tool_intent_{recovery_policy}",
-                safety=recovery_policy,
+                db, run, owner=owner, operation_type="tool_intent_committed",
+                phase=f"tool_intent_{recovery_policy}", safety=recovery_policy,
                 payload={
-                    "effect_id": effect_id,
-                    "result_id": result_id,
-                    "tool_name": tool_name,
-                    "tool_call_id": tool_call_id,
-                    "args_hash": args_hash,
+                    "effect_id": effect_id, "result_id": result_id,
+                    "tool_name": tool_name, "tool_call_id": tool_call_id, "args_hash": args_hash,
                 },
             )
             row = ToolEffectLedger(
-                effect_id=effect_id,
-                result_id=result_id,
-                run_id=run_id,
-                operation_seq=receipt.operation_seq,
-                event_type="intent",
-                tool_name=tool_name,
-                tool_call_id=tool_call_id,
-                args_hash=args_hash,
-                redacted_args=dict(redacted),
-                idempotency_key=key,
-                recovery_policy=recovery_policy,
+                effect_id=effect_id, result_id=result_id, run_id=run_id,
+                operation_seq=receipt.operation_seq, event_type="intent",
+                tool_name=tool_name, tool_call_id=tool_call_id, args_hash=args_hash,
+                redacted_args=dict(redacted), idempotency_key=key, recovery_policy=recovery_policy,
             )
+            clock_now = self._clock()
             db.add(row)
-            db.add(
-                ToolEffectLease(
-                    effect_id=effect_id,
-                    run_id=run_id,
-                    run_owner=owner,
-                    claim_owner=claim_owner,
-                    lease_expires_at=self._clock()
-                    + timedelta(seconds=max(1, lease_seconds)),
-                    updated_at=self._clock(),
-                )
-            )
-            run.updated_at = self._clock()
+            db.add(ToolEffectLease(
+                effect_id=effect_id, run_id=run_id, run_owner=owner, claim_owner=claim_owner,
+                lease_expires_at=clock_now + timedelta(seconds=max(1, lease_seconds)), updated_at=clock_now,
+            ))
+            run.updated_at = clock_now
             db.commit()
             return types.IntentDecision("execute", self._intent_from_row(row))
-    except errors.ToolEffectError:
-        raise
-    except (IntegrityError, OperationalError) as exc:
-        with self._sessions() as db:
-            found = (
-                db.query(ToolEffectLedger.event_id)
-                .filter(ToolEffectLedger.idempotency_key == key)
-                .first()
-            )
-        if found is not None:
-            return self._existing_decision(
-                key=key,
-                caller_run_id=run_id,
-                run_owner=owner,
-                claim_owner=claim_owner,
-                tool_name=tool_name,
-                args_hash=args_hash,
-                lease_seconds=lease_seconds,
-            )
-        if _conflict_retries > 0:
-            return self.begin_intent(
-                run_id=run_id,
-                owner=owner,
-                claim_owner=claim_owner,
-                tool_call_id=tool_call_id,
-                tool_name=tool_name,
-                args=args,
-                recovery_policy=recovery_policy,
-                idempotency_key=idempotency_key,
-                lease_seconds=lease_seconds,
-                _conflict_retries=_conflict_retries - 1,
-            )
-        raise errors.ToolIntentCommitError(str(exc)) from exc
-    except (RunNotFound, RunLeaseLost) as exc:
-        raise errors.ToolIntentCommitError(str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001
-        raise errors.ToolIntentCommitError(str(exc)) from exc
+
+    retries = _conflict_retries
+    while True:
+        try:
+            decision = admit()
+            return decision if decision is not None else existing(key)
+        except errors.ToolEffectError:
+            raise
+        except (IntegrityError, OperationalError) as exc:
+            if key is not None:
+                with self._sessions() as db:
+                    recorded = _has_idempotency_key(db, key)
+                if recorded:
+                    return existing(key)
+            if retries > 0:
+                retries -= 1
+                continue
+            raise errors.ToolIntentCommitError(str(exc)) from exc
+        except (RunNotFound, RunLeaseLost) as exc:
+            raise errors.ToolIntentCommitError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise errors.ToolIntentCommitError(str(exc)) from exc

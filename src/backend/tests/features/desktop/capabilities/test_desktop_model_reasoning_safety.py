@@ -1,10 +1,8 @@
 from features.desktop.api import desktop_capability
 """Model synchronization must distinguish reasoning labels from credentials."""
 from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 import pytest
-from features.desktop.api import desktop_capability as routes
 from core.models.repository import assign_role, create_provider
 from features.desktop.capability import service as cap
 from features.desktop.capability import credentials as credentials

@@ -6,6 +6,7 @@ import unittest
 from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.ir import ContextAssembler
 from core.llm.context.rendering import next_request_sequence, render_session_input
+from core.llm.runtime.message_compat import dict_to_msg
 from core.sandbox.commands.context import completion_context
 from core.llm.constants import SESSION_CONTEXT_META_KEY
 
@@ -13,7 +14,7 @@ from core.llm.constants import SESSION_CONTEXT_META_KEY
 class SessionInputIdentityTests(unittest.TestCase):
     def setUp(self):
         self.adapter = AgentScopeContextAdapter()
-        self.history = [self.adapter.message_from_session_dict(
+        self.history = [dict_to_msg(
             {"role": "user", "content": "Generate the requested document"}, created_seq=0
         )]
 
@@ -64,7 +65,7 @@ class SessionInputIdentityTests(unittest.TestCase):
         row = completion_context({
             "task_id": "cmd_original", "status": "completed", "exit_code": 0
         })
-        replayed = self.adapter.message_from_session_dict(row, created_seq=1)
+        replayed = dict_to_msg(row, created_seq=1)
         items = self.assemble([*self.history, replayed])
         self.assertEqual([i.item_id for i in items], ["session:0:block:0", "session:1:block:0"])
         self.assertIn("task_id=cmd_original", replayed.get_text_content())

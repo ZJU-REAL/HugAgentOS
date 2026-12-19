@@ -96,13 +96,14 @@ async def complete_turn(turn, chunk):
     if _intent_route is not None:
         # 下一轮智能路由从这里读「当前模式」；刷新历史后前端也据此知道本轮走了哪个模式。
         _persist_extra["intent_route"] = _intent_route
+    stored_steps = snapshots._model_steps_payload(turn)
     snapshot = {
         "assistant_content": turn.full_response,
         "message_id": turn.current_message_id,
         "model_name": turn.model_name,
         "thinking": snapshots._thinking_payload(turn),
         "tool_calls": turn.tool_calls_log if turn.tool_calls_log else None,
-        "model_steps": snapshots._model_steps_payload(turn),
+        "model_steps": stored_steps,
         "usage": usage_payload,
         "extra_data": _persist_extra,
         "artifacts": _ws_pinned,
@@ -143,7 +144,7 @@ async def complete_turn(turn, chunk):
             model=turn.model_name,
             thinking=snapshots._thinking_payload(turn),
             tool_calls=turn.tool_calls_log if turn.tool_calls_log else None,
-            model_steps=snapshots._model_steps_payload(turn),
+            model_steps=stored_steps,
             usage=usage_payload,
             message_id=turn.current_message_id,
             chat_seq=turn.current_chat_seq,

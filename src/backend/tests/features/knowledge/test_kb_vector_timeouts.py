@@ -1,7 +1,6 @@
 from __future__ import annotations
-from core.models import embedding_state
+from core.models import embedding_facts
 from features.knowledge import kb_vector
-from features.knowledge import kb_vector_state
 from features.knowledge import vector_client
 from core.models import embedding as vector_embedding
 
@@ -9,9 +8,7 @@ import sys
 from types import ModuleType
 
 
-def test_embed_text_uses_retrieval_timeout_and_caches_dimension(monkeypatch):
-    from features.knowledge import kb_vector
-
+def _capture_embedding_post(monkeypatch, spec):
     captured: dict = {}
 
     class _Response:
@@ -27,18 +24,32 @@ def test_embed_text_uses_retrieval_timeout_and_caches_dimension(monkeypatch):
         return _Response()
 
     monkeypatch.setattr(
-        vector_embedding,
-        'resolve_embed_config',
-        lambda: ("http://embedding.test/v1", "embed-model", "secret"),
+        embedding_facts,
+        "active_embedding",
+        lambda: embedding_facts.ActiveEmbedding("http://embedding.test/v1", "embed-model", "secret", spec),
     )
     monkeypatch.setattr(vector_embedding.http_session(), "post", _post)
-    embedding_state.process_state().DETECTED_DIM_CACHE.clear()
+    return captured
+
+
+def test_embed_text_uses_retrieval_timeout_and_omits_unsupported_dimensions(monkeypatch):
+    captured = _capture_embedding_post(monkeypatch, embedding_facts.EmbeddingSpec(dim=3))
 
     vector = vector_embedding.embed_text("query", timeout=4.5)
 
     assert vector == [0.1, 0.2, 0.3]
     assert captured["timeout"] == 4.5
-    assert embedding_state.process_state().DETECTED_DIM_CACHE[("http://embedding.test/v1", "embed-model")] == 3
+    assert captured["url"] == "http://embedding.test/v1/embeddings"
+    assert "dimensions" not in captured["json"]
+
+
+def test_embed_text_sends_dimensions_only_when_settled_as_supported(monkeypatch):
+    spec = embedding_facts.EmbeddingSpec(dim=3, request_dimensions=3)
+    captured = _capture_embedding_post(monkeypatch, spec)
+
+    vector_embedding.embed_text("query")
+
+    assert captured["json"]["dimensions"] == 3
 
 
 def test_hybrid_search_forwards_timeout_to_milvus(monkeypatch):

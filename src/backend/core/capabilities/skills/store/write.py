@@ -115,7 +115,7 @@ def rewritten(db: Session, skill_ids: Iterable[str]) -> None:
     ids = {str(skill_id) for skill_id in skill_ids if skill_id}
     if not ids:
         return
-    capability_revision.bump_in(db)
+    capability_revision.mark_on_commit(db)
     hooks.queue(db, ids)
 
 

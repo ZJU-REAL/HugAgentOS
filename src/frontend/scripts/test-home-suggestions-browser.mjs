@@ -1,15 +1,27 @@
 // Personal homepage questions: real welcome page and admin editor against a mocked API.
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { access, mkdir, readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { buildFixture, openFixturePage, withBrowser } from './lib/browser-harness.mjs';
 
-const output = resolve('node_modules/.tmp/home-suggestions');
-await mkdir(output, { recursive: true });
 const hasAdmin = await access('src/components/admin/PageConfigEditor.tsx').then(() => true, () => false);
-await build({
-  stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'home-suggestions',
+  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
+  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
+  extra: { alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') } },
+  plugins: [{ name: 'vite-parity', setup(builder) {
+    builder.onLoad({ filter: /src\/i18n\/index\.ts$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8');
+      const contents = source.replace("(await import('./en')).EN_DICT", 'EN_DICT');
+      assert.notEqual(contents, source);
+      return { loader: 'ts', contents: `import { EN_DICT } from './en';\n${contents}` };
+    });
+    builder.onResolve({ filter: /^\/(icons|home)\// }, ({ path }) => ({ path, external: true }));
+    builder.onResolve({ filter: /\?url$/ }, ({ path }) => ({ path, namespace: 'url' }));
+    builder.onLoad({ filter: /.*/, namespace: 'url' }, () => ({ contents: 'export default ""' }));
+  } }],
+  contents: `
 import './src/styles/index.ts';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -55,76 +67,48 @@ function Fixture() {
   </AppThemeProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
-  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
-  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' },
-  alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') },
-  plugins: [{ name: 'vite-parity', setup(builder) {
-    // esbuild deadlocks on import cycles through the top-level await that loads the English dictionary.
-    builder.onLoad({ filter: /src\/i18n\/index\.ts$/ }, async ({ path }) => {
-      const source = await readFile(path, 'utf8');
-      const contents = source.replace("(await import('./en')).EN_DICT", 'EN_DICT');
-      assert.notEqual(contents, source);
-      return { loader: 'ts', contents: `import { EN_DICT } from './en';\n${contents}` };
-    });
-    builder.onResolve({ filter: /^\/(icons|home)\// }, ({ path }) => ({ path, external: true }));
-    builder.onResolve({ filter: /\?url$/ }, ({ path }) => ({ path, namespace: 'url' }));
-    builder.onLoad({ filter: /.*/, namespace: 'url' }, () => ({ contents: 'export default ""' }));
-  } }],
+`,
 });
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_EXECUTABLE || undefined });
-const json = (route, data, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ code: status === 200 ? 0 : 1, message: status === 200 ? 'ok' : '服务暂不可用', data }) });
+const json = (route, data, status = 200) => route.fulfill({ status, json: { code: status === 200 ? 0 : 1, message: status === 200 ? 'ok' : '服务暂不可用', data } });
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-
-async function open({ search = '', lang = 'zh-CN', colorScheme = 'light', viewport = { width: 1280, height: 900 } } = {}) {
-  const context = await browser.newContext({ viewport, colorScheme });
-  const page = await context.newPage();
-  page.setDefaultTimeout(8000);
-  const server = {
-    delay: 0, status: 200, ai: true, calls: [], saved: null, errors: [],
-    questions: ['专属一', '专属二', '专属三', '专属四', '换一批'],
-  };
-  const data = (questions) => ({ ai_enabled: server.ai, questions: server.ai ? questions : [], generated_at: null });
-  page.on('pageerror', (error) => server.errors.push(error.message));
-  await page.addInitScript((value) => localStorage.setItem('jx_lang', value), lang);
-  await page.route('http://suggest.test/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname;
-    if (path === '/fixture.js' || path === '/fixture.css') return route.fulfill({ contentType: path.endsWith('js') ? 'text/javascript' : 'text/css', body: await readFile(resolve(output, path.slice(1))) });
-    if (path.startsWith('/api/v1/home-suggestions')) {
-      server.calls.push({ method: request.method(), path, body: request.postDataJSON(), target: request.headers()['x-hugagent-target'] });
-      const { questions, delay, status } = server;
-      await sleep(delay);
-      return (status === 200 ? json(route, data(questions)) : json(route, null, status)).catch(() => {});
-    }
-    if (path === '/api/v1/content/docs') return json(route, { page_config: server.saved ?? { homepage: { show_suggestions: true, suggested_questions: ['旧配置'] } } });
-    if (path === '/api/v1/content/page_config') { server.saved = request.postDataJSON().payload; return json(route, {}); }
-    if (path.startsWith('/api/')) return json(route, {});
-    if (path !== '/') return route.fulfill({ status: 404 });
-    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
-  });
-  const start = () => page.goto(`http://suggest.test/${search}`, { waitUntil: 'domcontentloaded' });
-  const shown = () => page.locator('.jx-homeSuggestion:visible').allTextContents();
-  const expectShown = async (expected, label) => {
-    const until = Date.now() + 5000;
-    let actual;
-    do { actual = await shown(); if (JSON.stringify(actual) === JSON.stringify(expected)) return; await sleep(30); } while (Date.now() < until);
-    assert.deepEqual(actual, expected, [label, ...server.errors].filter(Boolean).join(' · ') || undefined);
-  };
-  const shoot = async (name) => {
-    if (!process.env.SCREENSHOT_DIR) return;
-    await sleep(500);
-    await page.screenshot({ path: resolve(process.env.SCREENSHOT_DIR, `${name}.png`) });
-  };
-  const close = async () => { assert.deepEqual(server.errors, []); await context.close(); };
-  return { page, server, start, shown, expectShown, shoot, close, context };
-}
-
 const configured = ['配置一', '配置二', '配置三', '配置四'];
 const personal = ['专属一', '专属二', '专属三', '专属四'];
-try {
+
+await withBrowser(async (browser) => {
+  async function open({ search = '', lang = 'zh-CN', colorScheme = 'light', viewport = { width: 1280, height: 900 } } = {}) {
+    const server = { delay: 0, status: 200, ai: true, calls: [], saved: null, errors: [], questions: ['专属一', '专属二', '专属三', '专属四', '换一批'] };
+    const data = (questions) => ({ ai_enabled: server.ai, questions: server.ai ? questions : [], generated_at: null });
+    const { page, context, errors, close: closeCtx } = await openFixturePage(browser, {
+      origin: 'http://suggest.test', output, contextOptions: { viewport, colorScheme }, timeout: 8000, goto: false,
+      doctype: true, head: '<meta name="viewport" content="width=device-width">', svgBody: null, fallbackApi: false,
+      beforeGoto: async ({ page }) => { await page.addInitScript((v) => localStorage.setItem('jx_lang', v), lang); },
+      onRoute: async (url, route) => {
+        const request = route.request(), path = url.pathname;
+        if (path.startsWith('/api/v1/home-suggestions')) {
+          server.calls.push({ method: request.method(), path, body: request.postDataJSON(), target: request.headers()['x-hugagent-target'] });
+          const { questions, delay, status } = server; await sleep(delay);
+          return (status === 200 ? json(route, data(questions)) : json(route, null, status)).catch(() => {});
+        }
+        if (path === '/api/v1/content/docs') return json(route, { page_config: server.saved ?? { homepage: { show_suggestions: true, suggested_questions: ['旧配置'] } } });
+        if (path === '/api/v1/content/page_config') { server.saved = request.postDataJSON().payload; return json(route, {}); }
+        if (path.startsWith('/api/')) return json(route, {});
+        if (path !== '/') return route.fulfill({ status: 404 });
+        return false;
+      },
+    });
+    server.errors = errors;
+    const start = () => page.goto(`http://suggest.test/${search}`, { waitUntil: 'domcontentloaded' });
+    const shown = () => page.locator('.jx-homeSuggestion:visible').allTextContents();
+    const expectShown = async (expected, label) => {
+      const until = Date.now() + 5000; let actual;
+      do { actual = await shown(); if (JSON.stringify(actual) === JSON.stringify(expected)) return; await sleep(30); } while (Date.now() < until);
+      assert.deepEqual(actual, expected, [label, ...server.errors].filter(Boolean).join(' · ') || undefined);
+    };
+    const shoot = async (name) => { if (!process.env.SCREENSHOT_DIR) return; await sleep(500); await page.screenshot({ path: resolve(process.env.SCREENSHOT_DIR, `${name}.png`) }); };
+    const close = async () => { assert.deepEqual(server.errors, []); await closeCtx(); };
+    return { page, server, start, shown, expectShown, shoot, close, context };
+  }
   { // personal list, paging, cloud routing, nothing persisted; switching accounts
     const t = await open();
     await t.start();
@@ -266,4 +250,4 @@ try {
     await t.close();
   }
   console.log('PASS: personal homepage questions, fallback, failure, slow answer, account switch' + (hasAdmin ? ' plus the admin switch.' : '.'));
-} finally { await browser.close(); }
+});

@@ -1,11 +1,9 @@
 """Workbench management → discovery → launch, using real persistence and policy."""
 
 import pytest
-from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
 from core.db.models import UserShadow
-from fastapi.testclient import TestClient
-from tests.db_support import share_factory, share_session
+from tests.db_support import share_factory
 
 BASE = "/v1/workbench"
 ADMIN = BASE + "/admin/external-applications"
@@ -21,21 +19,18 @@ APP = {
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from api.app import app
+    from tests.http_support import app_client, make_user
 
     monkeypatch.setenv("CONFIG_TOKEN", "wb-test-config")
     db_session.add(UserShadow(user_id="wb-user", username="Reader", extra_data={}))
     db_session.commit()
-
-    def database():
-        yield db_session
-
-    app.dependency_overrides[get_db] = database
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="wb-user", user_center_id="wb-user", username="Reader", email="reader@example.org"
-    )
-    yield TestClient(app)
-    app.dependency_overrides.clear()
+    with app_client(
+        app,
+        db_session=db_session,
+        user=make_user("wb-user", "Reader", email="reader@example.org"),
+        monkeypatch=monkeypatch,
+    ) as c:
+        yield c
 
 
 def create(client, declaration=None):

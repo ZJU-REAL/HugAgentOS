@@ -58,7 +58,7 @@ export function loadToken(
 }
 
 /** Save or clear (`token === null`) the token. */
-export function saveToken(
+function saveToken(
   configDir: string, serverBase: string, token: string | null, store: CredentialStore, prefix: string,
 ): void {
   const key = accountKey(configDir, serverBase, prefix);

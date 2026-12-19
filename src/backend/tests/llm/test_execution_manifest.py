@@ -7,7 +7,12 @@ import subprocess
 import sys
 
 import pytest
-from core.harness.execution_manifest import PromptManifestBuilder, stable_hash, stable_tool_schema_order
+from core.harness.execution_manifest import (
+    CanonicalDocument,
+    PromptManifestBuilder,
+    stable_hash,
+    stable_tool_schema_order,
+)
 
 
 def _tool_schema(*, enum_order=("fast", "safe")):
@@ -254,7 +259,7 @@ def test_final_context_manifest_is_immutable_sanitized_and_part_of_aggregate_has
         "excluded": [],
     }
 
-    request = base.with_context_manifest(context_manifest)
+    request = base.with_context_manifest(CanonicalDocument.of_json_data(context_manifest))
     encoded = json.dumps(request.to_dict(), ensure_ascii=False)
 
     assert request.base_context_hash == base.context_hash
@@ -264,7 +269,7 @@ def test_final_context_manifest_is_immutable_sanitized_and_part_of_aggregate_has
     assert request.to_dict()["context_manifest"] == context_manifest
     assert "plaintext user request" not in encoded
     with pytest.raises(TypeError):
-        request.context_manifest["included"][0]["origin"] = "tampered"
+        request.context_document.view["included"][0]["origin"] = "tampered"
 
 
 def test_aggregate_hash_is_stable_across_fresh_python_processes():

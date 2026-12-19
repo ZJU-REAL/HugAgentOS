@@ -10,20 +10,15 @@ from core.infra.time import utc_now
 from integrations.lark import parsing as lark_parsing
 from integrations.lark import process as lark_process
 from integrations.lark import state as lark_state
+from integrations.cli_connection.repository import update_connection_in_session
 from integrations.lark.repository import LarkConnectionRepository
 from integrations.lark.constants import AUTH_FAIL_MARKERS, CLEAR_LOGIN
 
 logger = logging.getLogger(__name__)
 
 def update_connection(user_id: str, data: Dict[str, Any]) -> None:
-    """Update the connection record with an independent DB session (for the background login task — must not borrow the request-scoped session)."""
-    from core.db.engine import SessionLocal
-
-    try:
-        with SessionLocal() as db:
-            LarkConnectionRepository(db).update(user_id, data)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[lark] update_connection user=%s failed: %s", user_id, exc)
+    """Update the connection record with an independent DB session (for background tasks)."""
+    update_connection_in_session(LarkConnectionRepository, user_id, data, log_tag="lark")
 
 
 async def build_connected_update(user_id: str) -> Dict[str, Any]:

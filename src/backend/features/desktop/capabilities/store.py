@@ -1,9 +1,4 @@
-"""The partitioned, immutable file store: ``<root>/<kind>s/<profile>/<key>/<revision>/``.
-
-Writes go to a staging directory and are published with one ``os.replace`` so a
-half-written revision is never visible. A revision is never modified in place —
-new content means a new revision directory; the view is re-pointed afterwards.
-"""
+"""The partitioned, immutable file store: ``<root>/<kind>s/<profile>/<key>/<revision>/``."""
 
 from __future__ import annotations
 
@@ -22,7 +17,6 @@ from features.desktop.capabilities.paths import component_dir, assert_managed_pa
 
 _ENTRY_FILE = {KIND_SKILL: SKILL_MD_NAME, KIND_PLUGIN: "plugin.json", KIND_AGENT: "agent.json"}
 
-
 @dataclass(frozen=True)
 class StoredComponent:
     kind: str
@@ -35,11 +29,9 @@ class StoredComponent:
     def entry_file(self) -> Path:
         return self.path / _ENTRY_FILE[self.kind]
 
-
 def _validate_entry(kind: str, path: Path) -> None:
     if not (path / _ENTRY_FILE[kind]).is_file():
         raise IntegrityFailed(f"{kind} package has no {_ENTRY_FILE[kind]}")
-
 
 def _publish(kind: str, profile: str, key: str, revision: str, staging: Path) -> StoredComponent:
     _validate_entry(kind, staging)
@@ -56,14 +48,10 @@ def _publish(kind: str, profile: str, key: str, revision: str, staging: Path) ->
         os.replace(staging, final)
     return StoredComponent(kind, profile, key, revision, final)
 
-
 def _staging_dir(kind: str) -> Path:
     return staging_root(kind) / uuid.uuid4().hex
 
-
-def write_from_zip(
-    kind: str, profile: str, key: str, revision: str, data: bytes
-) -> StoredComponent:
+def write_from_zip(kind: str, profile: str, key: str, revision: str, data: bytes) -> StoredComponent:
     staging = _staging_dir(kind)
     try:
         archive.extract_zip(data, staging)
@@ -71,7 +59,6 @@ def write_from_zip(
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-
 
 def write_from_files(
     kind: str, profile: str, key: str, revision: str, files: Dict[str, bytes | str]
@@ -84,19 +71,15 @@ def write_from_files(
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
-
 def get(kind: str, profile: str, key: str, revision: str) -> Optional[StoredComponent]:
     path = component_dir(kind, profile, key, revision)
     if not path.is_dir() or not (path / _ENTRY_FILE[kind]).is_file():
         return None
     return StoredComponent(kind, profile, key, revision, path)
 
-
 def iter_components(kind: str, profile: Optional[str] = None) -> Iterator[StoredComponent]:
     root = kind_root(kind)
-    profiles = (
-        [profile_dir(kind, profile)] if profile else sorted(p for p in root.iterdir() if p.is_dir())
-    )
+    profiles = ([profile_dir(kind, profile)] if profile else sorted(p for p in root.iterdir() if p.is_dir()))
     for pdir in profiles:
         assert_managed_path(pdir)
         if not pdir.is_dir():
@@ -108,10 +91,8 @@ def iter_components(kind: str, profile: Optional[str] = None) -> Iterator[Stored
                 if (rdir / _ENTRY_FILE[kind]).is_file():
                     yield StoredComponent(kind, pdir.name, kdir.name, rdir.name, rdir)
 
-
 def revisions(kind: str, profile: str, key: str) -> List[StoredComponent]:
     return [c for c in iter_components(kind, profile) if c.key == key]
-
 
 def remove_revision(kind: str, profile: str, key: str, revision: str) -> bool:
     path = component_dir(kind, profile, key, revision)
@@ -123,13 +104,11 @@ def remove_revision(kind: str, profile: str, key: str, revision: str) -> bool:
         parent.rmdir()
     return True
 
-
 def remove_key(kind: str, profile: str, key: str) -> int:
     removed = 0
     for comp in revisions(kind, profile, key):
         removed += int(remove_revision(kind, profile, key, comp.revision))
     return removed
-
 
 def inventory(component: StoredComponent) -> List[str]:
     try:

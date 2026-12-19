@@ -2,8 +2,9 @@
 
 事故形态特别隐蔽：
 
-- provider 是**进程级单例**，但调用方不止一个事件循环——子智能体跑在独立线程的独立
-  循环里（``core/llm/subagents/tool.py`` 的 ``asyncio.new_event_loop()``）。
+- provider 是**进程级单例**，但调用方不止一个事件循环——事故时子智能体跑在独立线程的
+  独立循环里；如今子智能体跑在父对话的循环上，但工作线程里 ``asyncio.run`` 起的临时
+  循环、脚本和测试仍会从别的循环碰到它。
 - ``asyncio.Lock`` 在**首次 await 时**绑定当时的 running loop。谁先碰 provider，锁就绑给谁。
 - 之后另一个循环再用就抛 ``is bound to a different event loop``。而沙箱保活
   ``touch_session`` 的调用方把异常 except 掉了 → **保活静默失效** → 沙箱空闲 600s 被

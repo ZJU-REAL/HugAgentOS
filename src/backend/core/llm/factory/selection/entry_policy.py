@@ -7,9 +7,10 @@ from typing import List
 from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 from core.llm.factory.request import AgentRequest
 from core.db.threads import run_db
+from core.llm.factory.turn_inputs import TurnInputs
 
 
-async def entry_policy(request: AgentRequest):
+async def entry_policy(request: AgentRequest, inputs: TurnInputs):
     """Normalize execution scopes and initialize per-construction capability state."""
     from core.llm.api_runtime.project import bind_project_api_runtime
 
@@ -120,10 +121,13 @@ async def entry_policy(request: AgentRequest):
     import logging
     import time
 
-    from core.sandbox.permissions.approval import resolve_approval_mode
+    from core.sandbox.permissions.approval import normalize_approval_mode
 
-    request.approval_mode = await run_db(resolve_approval_mode,
-        request.approval_mode, user_id=request.current_user_id
+    # An explicit preset needs no read; the saved one is read once per turn.
+    request.approval_mode = (
+        normalize_approval_mode(request.approval_mode)
+        if request.approval_mode is not None
+        else await run_db(inputs.stored_approval_mode, request.current_user_id)
     )
 
     _log = logging.getLogger(__name__)

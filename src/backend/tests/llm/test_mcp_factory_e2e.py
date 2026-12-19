@@ -75,6 +75,10 @@ async def run():
                 assert len(resources) == 1
             finally:
                 await close_clients(resources)
+            # The run is done with its sessions; the chat keeps them for its next turn ...
+            assert all(r.closed for r in resources)
+            from core.llm.mcp.chat_sessions import close_chat
+            await close_chat()  # ... until shutdown closes them.
             assert all(r.session is None or r.session._owner.done() for r in resources)
     finally:
         server.should_exit = True

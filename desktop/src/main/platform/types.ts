@@ -66,7 +66,7 @@ export interface PlatformAttach {
   sharedDir: string;
 }
 
-export interface CredentialStoreInputs {
+interface CredentialStoreInputs {
   configDir: string;
   /** Brand.keychainService: the macOS Keychain service of the session entries. */
   keychainService: string;

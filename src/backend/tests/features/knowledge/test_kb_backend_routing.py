@@ -3,12 +3,11 @@ from features.knowledge import kb_vector
 from core.models import embedding as vector_embedding
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
 
-from features.knowledge import edition as external_provider, kb_vector
+from features.knowledge import kb_vector
 from core.config.store.system_config import SystemConfigService
 from extensions.mcp_servers.retrieve_dataset_content_mcp import impl, server, wiki_impl
 from tests.db_support import share_factory

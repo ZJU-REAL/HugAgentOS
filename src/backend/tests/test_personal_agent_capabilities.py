@@ -4,6 +4,7 @@ from tests.test_personal_agent import sessions, personal_agent_on
 from personal_agent.context import AgentContext
 from personal_agent.identity.capabilities import task_mcp_ids, task_plugins, task_skills
 from tests.personal_agent_capability_files import manifest, skill, workspace
+from core.llm.factory.turn_inputs import TurnInputs
 
 # Built-in and the agent's own skills are part of every task, whatever the owner selected or was granted.
 BASE = ["own-notes", "pa-computer-macos"]
@@ -119,13 +120,13 @@ async def test_explicit_profile_does_not_restore_history_or_skill_dependencies(m
         enabled_kb_ids=[], derived_main=False, chat_id="old-task", current_user_id="owner",
         disable_tools=False, turbo_mode=False, user_agent=None, profile="personal_agent")
     log = logging.getLogger(__name__)
-    await sticky_capabilities(request, _elapsed=lambda: "", _eval_scope=None, _log=log,
+    await sticky_capabilities(request, TurnInputs(), _elapsed=lambda: "", _eval_scope=None, _log=log,
         _mode_manual_invoke=False, _note_unavailable=lambda _: None,
         required=RequiredCapabilities(), sticky=StickyCapabilities())
     monkeypatch.setattr('core.llm.factory.selection.capabilities.filter_skill_ids_for_user', lambda ids, uid: ids)
     monkeypatch.setattr("core.llm.factory.selection.capabilities._mcp_ids_bound_to_skills",
                         lambda ids: ["browser_runtime", "web_fetch", "other"])
-    await progressive_bindings(request, _eval_scope=None, _log=log)
+    await progressive_bindings(request, TurnInputs(), _eval_scope=None, _log=log)
     assert request.enabled_mcp_ids == ["web_fetch"]
 
 

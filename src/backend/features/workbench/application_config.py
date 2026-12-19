@@ -1,8 +1,4 @@
-"""Explicit administrator values for one origin/install/application/revision.
-
-No global field registration or global configuration lookup is allowed here.
-An upgrade needs explicit administrator confirmation; reinstall has a new key.
-"""
+"""Explicit administrator values for one origin/install/application/revision."""
 
 import json
 import re
@@ -20,7 +16,6 @@ from core.capabilities.plugins.resources.crypto import encrypt_secret, decrypt_s
 PREFIX = "workbench_app_config:"
 GROUP = "workbench_app_config"
 
-
 def declaration(selected):
     try:
         manifest = json.loads((selected.package / "plugin.json").read_text())
@@ -31,9 +26,7 @@ def declaration(selected):
         fail(404, "configuration_not_declared")
     fields = value["fields"]
     keys = [f["key"] for f in fields]
-    if len(set(keys)) != len(keys) or any(
-        not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", key) for key in keys
-    ):
+    if len(set(keys)) != len(keys) or any(not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", key) for key in keys):
         fail(409, "configuration_declaration_invalid")
     for field in fields:
         field["label"] = field["label"][:255]
@@ -41,7 +34,6 @@ def declaration(selected):
     value["group"] = value["group"][:128]
     value["hint"] = value["hint"][:1024]
     return value
-
 
 def scope(db, key, selected):
     return {
@@ -51,14 +43,11 @@ def scope(db, key, selected):
         "origin": origin.current(db),
     }
 
-
 def scope_id(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-
 def row_key(identifier, field):
     return "wb_app:" + sha256((identifier + "\0" + field).encode()).hexdigest()
-
 
 def read(db, key, selected):
     declared = declaration(selected)
@@ -76,12 +65,7 @@ def read(db, key, selected):
         return declared, values
     for field in declared["fields"]:
         row = db.get(SystemConfig, row_key(identifier, field["key"]))
-        if (
-            row is None
-            or row.group_key != GROUP
-            or not row.updated_by
-            or row.updated_by == "system_bootstrap"
-        ):
+        if (row is None or row.group_key != GROUP or not row.updated_by or row.updated_by == "system_bootstrap"):
             continue
         if row.is_secret:
             field["secret"] = True  # Durable confidentiality cannot be downgraded by metadata.
@@ -89,7 +73,6 @@ def read(db, key, selected):
         if value and value.strip():
             values[field["key"]] = value
     return declared, values
-
 
 def view(db, item, selected, with_values=False):
     declared, values = read(db, item["applicationKey"], selected)
@@ -110,10 +93,8 @@ def view(db, item, selected, with_values=False):
         "configured": any(flags) if declared["mode"] == "any" else all(flags),
     }
 
-
 def write(db, actor, key, revision, values, clear_keys):
     from features.workbench.application_config_bindings import resolve_admin
-
     configuration(db)
     db.expire_all()
     item, selected = resolve_admin(db, actor, key, revision)
@@ -125,10 +106,7 @@ def write(db, actor, key, revision, values, clear_keys):
         fail(422, "configuration_field_unknown")
     if set(values) & set(clear_keys) or len(clear_keys) != len(set(clear_keys)):
         fail(422, "configuration_fields_conflict")
-    if (
-        any(len(value.encode()) > 4096 for value in values.values())
-        or len(json.dumps(values).encode()) > 64 * 1024
-    ):
+    if (any(len(value.encode()) > 4096 for value in values.values()) or len(json.dumps(values).encode()) > 64 * 1024):
         fail(413, "configuration_too_large")
     binding = scope(db, key, selected)
     identifier = scope_id(binding)
@@ -165,17 +143,11 @@ def write(db, actor, key, revision, values, clear_keys):
         marker.updated_by = actor[:64]
         marker.updated_at = now
     else:
-        db.add(
-            ContentBlock(
-                id=PREFIX + identifier, payload=payload, updated_by=actor[:64], updated_at=now
-            )
-        )
+        db.add(ContentBlock(id=PREFIX + identifier, payload=payload, updated_by=actor[:64], updated_at=now))
     db.commit()
     from core.config.store.system_config import SystemConfigService
-
     SystemConfigService.get_instance().invalidate_cache()
     return view(db, item, selected, with_values=True)
-
 
 def data_values(db, key, selected):
     # A source with no config declaration gets an empty explicit scope, never globals.
@@ -184,18 +156,15 @@ def data_values(db, key, selected):
         return values
     except Exception as error:
         from fastapi import HTTPException
-
         if isinstance(error, HTTPException) and error.status_code == 404:
             return {}
         raise
-
 
 def trusted_origins(db, key, selected):
     try:
         declared, values = read(db, key, selected)
     except Exception as error:
         from fastapi import HTTPException
-
         if isinstance(error, HTTPException) and error.status_code == 404:
             return set()
         raise

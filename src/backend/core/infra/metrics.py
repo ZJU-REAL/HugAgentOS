@@ -17,9 +17,9 @@ try:
         "Distillation skips by reason",
         ["reason"],
     )
-    distillation_cost_usd_total = _Counter(
-        "distillation_cost_usd_total",
-        "Cumulative distillation cost in USD",
+    distillation_tokens_total = _Counter(
+        "distillation_tokens_total",
+        "Cumulative tokens used by distillation LLM calls",
     )
 except ImportError:
     class _NoopCounter:
@@ -31,4 +31,4 @@ except ImportError:
 
     distillation_runs_total = _NoopCounter()
     distillation_skip_reason_total = _NoopCounter()
-    distillation_cost_usd_total = _NoopCounter()
+    distillation_tokens_total = _NoopCounter()

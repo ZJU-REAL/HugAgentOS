@@ -19,7 +19,7 @@ export const BUSY_RETRY_MIN_MS = 5 * 60_000;
 const BUSY_RETRY_JITTER_MS = 10 * 60_000;
 export const BUSY_RETRIES = 6;
 
-export interface ServiceOptions {
+interface ServiceOptions {
   fetch?: FetchFn;
   /** Test hook; the brand's updater public key otherwise. */
   publicKey?: string;

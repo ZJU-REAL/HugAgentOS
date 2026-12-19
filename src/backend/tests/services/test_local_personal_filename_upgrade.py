@@ -15,6 +15,7 @@ def legacy_database(tmp_path):
         sa.Column('user_id', sa.String), sa.Column('user_folder_id', sa.String),
         sa.Column('team_id', sa.String), sa.Column('filename', sa.String),
         sa.Column('title', sa.String), sa.Column('storage_key', sa.String),
+        sa.Column('parsed_text', sa.Text),
         sa.Column('created_at', sa.DateTime), sa.Column('deleted_at', sa.DateTime))
     folders = sa.Table('user_folders', metadata,
         sa.Column('folder_id', sa.String, primary_key=True),
@@ -118,10 +119,59 @@ def test_real_local_startup_repairs_before_schema_reconciliation(tmp_path, monke
                      mime_type='text/html',size_bytes=1) for key in ['a','b']])
     monkeypatch.setattr(db_engine, 'engine', engine)
     monkeypatch.setattr(db_engine, 'settings', SimpleNamespace(
-        edition=SimpleNamespace(edition='ce'), deploy=SimpleNamespace(is_local=True)))
+        edition=SimpleNamespace(edition='ce'), deploy=SimpleNamespace(is_local=True),
+        storage=SimpleNamespace(root=tmp_path)))
     monkeypatch.setattr(db_engine, '_merge_duplicate_identities', lambda:None)
     db_engine.init_db()
+    seen = []
+    sa.event.listen(engine, 'before_cursor_execute',
+                    lambda *args: seen.append(' '.join(args[2].split())))
     db_engine.init_db()
+    # The second start finds everything repaired: no write lock, no scan, no cursor rewrite.
+    assert 'BEGIN IMMEDIATE' not in seen
+    assert not [sql for sql in seen if 'parsed_text' in sql or sql.startswith('UPDATE chat_sessions')]
+    assert not [sql for sql in seen if 'FROM chat_runs ORDER BY' in sql]
     with engine.connect() as conn:
         assert conn.execute(sa.select(table.c.filename).order_by(table.c.artifact_id)).scalars().all() == ['file.html','file__b.html']
+    engine.dispose()
+
+
+def _statements(engine):
+    seen = []
+    sa.event.listen(engine, 'before_cursor_execute',
+                    lambda *args: seen.append(' '.join(args[2].split())))
+    return seen
+
+
+def test_legacy_database_without_duplicates_only_gains_the_indexes(tmp_path):
+    engine, table, _ = legacy_database(tmp_path)
+    with engine.begin() as conn:
+        conn.execute(table.insert(), [dict(artifact_id=key, user_id='u', filename=key + '.txt',
+                                           title=key, parsed_text='large body ' * 100)
+                                      for key in ('a', 'b')])
+    seen = _statements(engine)
+
+    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
+
+    assert 'BEGIN IMMEDIATE' in seen
+    scans = [sql for sql in seen if 'FROM artifacts' in sql]
+    assert scans and not [sql for sql in scans if 'parsed_text' in sql]
+    with engine.connect() as conn:
+        names = {i['name'] for i in sa.inspect(conn).get_indexes('artifacts')}
+        assert {'uq_personal_file_root_name', 'uq_personal_file_folder_name'} <= names
+        assert not sa.inspect(conn).has_table('personal_filename_repairs')
+    engine.dispose()
+
+
+def test_upgraded_database_is_not_scanned_or_locked(tmp_path):
+    engine, table, _ = legacy_database(tmp_path)
+    with engine.begin() as conn:
+        conn.execute(table.insert(), [dict(artifact_id='a', user_id='u', filename='a.txt', title='a')])
+    reconcile_local_personal_filenames(engine)
+    seen = _statements(engine)
+
+    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
+
+    assert 'BEGIN IMMEDIATE' not in seen
+    assert not [sql for sql in seen if 'FROM artifacts' in sql or 'FROM user_folders' in sql]
     engine.dispose()

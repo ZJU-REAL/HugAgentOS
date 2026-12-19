@@ -5,7 +5,8 @@ import pytest
 from core.db.models import UserShadow
 from personal_agent.computer.devices import pair
 from personal_agent.sessions.session_queue import submit, poll, acknowledge, consent, view
-from tests.db_support import memory_engine, session_factory, share_factory
+from tests.db_support import memory_engine, session_factory
+from tests.personal_agent_db_support import patch_pa_db
 from personal_agent.constants import SANDBOX_PYTHON
 
 
@@ -116,9 +117,7 @@ async def test_task_grants_are_bound_to_run_owner_and_running_lease(db, monkeypa
     monkeypatch.setattr(session_auth, "get_ephemeral_state", lambda: store)
     from core.db import engine as db_engine
 
-    share_factory(monkeypatch, session_factory(db.bind))
-    monkeypatch.setattr(tools, "SessionLocal", session_factory(db.bind))
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", session_factory(db.bind))
+    patch_pa_db(monkeypatch, session_factory(db.bind), tools)
     task = AgentContext(db, "owner").tasks.submit("Read sessions", "grant")["id"]
     row = db.get(PersonalWorkItem, task)
     row.status = "running"

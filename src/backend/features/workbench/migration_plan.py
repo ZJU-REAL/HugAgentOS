@@ -13,24 +13,14 @@ from fastapi import HTTPException
 
 FIXED = {"chat", "settings", "docs", "plan_mode"}
 
-
 def configured_auth(auth, target):
-    """Only explicit, usable canonical configurations satisfy the cutover gate.
-
-    This verifies the stored configuration, not a third party's real login.
-    Real target/IdP compatibility remains a separate deployment acceptance.
-    """
-    if (
-        not isinstance(auth, dict)
-        or type(auth.get("revision")) is not int
-        or auth["revision"] <= 0
-    ):
+    """Only explicit, usable canonical configurations satisfy the cutover gate."""
+    if (not isinstance(auth, dict) or type(auth.get("revision")) is not int or auth["revision"] <= 0):
         return False
     mode = auth.get("mode")
     if mode == "independent":
         return set(auth) <= {"revision", "mode"}
     from features.workbench.external_auth import destination
-
     try:
         if mode == "shared_identity":
             provider = auth.get("identityProvider")
@@ -47,9 +37,7 @@ def configured_auth(auth, target):
                 return False
             if not isinstance(auth["audience"], str) or not 1 <= len(auth["audience"]) <= 200:
                 return False
-            if not isinstance(auth["secretHash"], str) or not re.fullmatch(
-                r"[0-9a-f]{64}", auth["secretHash"]
-            ):
+            if not isinstance(auth["secretHash"], str) or not re.fullmatch(r"[0-9a-f]{64}", auth["secretHash"]):
                 return False
             if type(auth["ttlSeconds"]) is not int or not 1 <= auth["ttlSeconds"] <= 60:
                 return False
@@ -62,7 +50,6 @@ def configured_auth(auth, target):
         return False
     return False
 
-
 def plan(source):
     blocks = source["blocks"]
     raw = blocks.get("app_config", {})
@@ -73,17 +60,13 @@ def plan(source):
     if not isinstance(apps, list):
         quarantine.append({"path": "app_config.apps", "code": "invalid_list"})
         apps = []
-    counts = Counter(
-        a.get("id") for a in apps if isinstance(a, dict) and isinstance(a.get("id"), str)
-    )
+    counts = Counter(a.get("id") for a in apps if isinstance(a, dict) and isinstance(a.get("id"), str))
     converted, mapping, auth_gaps = {}, {}, []
     for index, app in enumerate(apps):
         path = f"app_config.apps[{index}]"
         identifier = app.get("id") if isinstance(app, dict) else None
         code = None
-        if not isinstance(identifier, str) or not re.fullmatch(
-            r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", identifier
-        ):
+        if not isinstance(identifier, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", identifier):
             code = "invalid_id"
         elif counts[identifier] != 1:
             code = "duplicate_id"
@@ -125,9 +108,7 @@ def plan(source):
         }
         auth = blocks.get("workbench_external_auth:" + key)
         if not configured_auth(auth, declaration["target"]["url"]):
-            auth_gaps.append(
-                {"application": digest(key)[:16], "code": "auth_configuration_required"}
-            )
+            auth_gaps.append({"application": digest(key)[:16], "code": "auth_configuration_required"})
     mapping.update({key: "builtin:" + key for key in BUILTINS})
     mapping.update({"builtin:" + key: "builtin:" + key for key in BUILTINS})
     for key, item in blocks.items():
@@ -145,11 +126,8 @@ def plan(source):
             if isinstance(value, str) and value in mapping and mapping[value] not in result:
                 result.append(mapping[value])
             else:
-                quarantine.append(
-                    {"path": f"{path}[{index}]", "code": "unknown_or_duplicate_reference"}
-                )
+                quarantine.append({"path": f"{path}[{index}]", "code": "unknown_or_duplicate_reference"})
         return result
-
     page = deepcopy(blocks.get("page_config", DEFAULT_PAGE_CONFIG))
     if not isinstance(page, dict):
         raise ValueError("invalid_page_config")
@@ -182,29 +160,18 @@ def plan(source):
         if not isinstance(prefs, dict) or not ({"pinned_apps", "app_order"} & set(prefs)):
             continue
         location = "preferences:" + digest(user_id)[:16]
-        pinned = (
-            None
-            if prefs.get("pinned_apps") is None
-            else refs(prefs["pinned_apps"], location + ".pinned_apps")
-        )
+        pinned = (None if prefs.get("pinned_apps") is None else refs(prefs["pinned_apps"], location + ".pinned_apps"))
         order = refs(prefs.get("app_order", []), location + ".app_order")
         key = preferences.identity(user_id, "web")
         # Already-saved modern preferences always win.
         if key not in blocks:
-            navigation[key] = {
-                "revision": 1,
-                "pinned": pinned,
-                "order": order,
-                "environment": "web",
-            }
+            navigation[key] = {"revision": 1, "pinned": pinned, "order": order, "environment": "web"}
         value = deepcopy(metadata)
         value["preferences"].pop("pinned_apps", None)
         value["preferences"].pop("app_order", None)
         changed_users[user_id] = value
     if isinstance(nav, dict):
-        page["navigation"] = {
-            k: v for k, v in nav.items() if k not in {"sidebar_items", "menu_items"}
-        }
+        page["navigation"] = {k: v for k, v in nav.items() if k not in {"sidebar_items", "menu_items"}}
     plugin_versions = Counter(
         str(p["ui"].get("version", "none")) if isinstance(p.get("ui"), dict) else "none"
         for p in source["plugins"].values()

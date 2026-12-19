@@ -188,11 +188,6 @@ async def console_actor(request: Request) -> str:
     return await _resolve_session_user_id(request) or "config_token"
 
 
-def _is_super_admin(db: Session, user_id: str) -> bool:
-    shadow = db.query(UserShadow).filter(UserShadow.user_id == user_id).first()
-    return bool(shadow and (shadow.extra_data or {}).get("role") == "super_admin")
-
-
 def _user_has_meta_flag(db: Session, user_id: str, flag: str) -> bool:
     """Whether the session user holds a page-level console capability flag (personal → role → team default → system default).
 

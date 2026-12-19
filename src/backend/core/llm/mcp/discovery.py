@@ -1,28 +1,7 @@
-"""Discovery policy for a run's HTTP MCP servers: failure memory and a short listing cache.
-
-Every agent assembly (each turn, sub-agent and plan step) binds its servers anew.
-Without memory, a server that accepts connections but never answers costs every
-assembly a full discovery timeout, and a healthy one costs a handshake plus four
-listings it usually never uses.
-
-- A failed discovery opens a breaker for that server (per user when the server
-  carries user credentials). Until its cooldown ends, assemblies skip the server at
-  once and say so; after it one assembly tries again, and another failure doubles
-  the cooldown. Any working connection to the server closes the breaker, whoever
-  opened it (an assembly, a deferred call, an admin probe, a plugin activation).
-- A successful discovery is kept for a short TTL under the server's configuration
-  fingerprint and the user. A run that hits it gets the same tools from a deferred
-  session, which connects on the first call. If the live tool list changed, the
-  cached listing is dropped and each tool checks its own definition (RemoteTool).
-- Changing any MCP configuration (``refresh_mcp_caches``) forgets both.
-
-State is per process and shared by every event loop in it (sub-agent threads run
-their own), so all access holds one lock and never awaits under it. Admin probes and
-mid-run plugin activation call ``lifetime.discover`` directly: they always reach the
-live server and are never skipped.
-"""
+"""MCP discovery policy, including capability revision caching and chat session reuse."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -32,29 +11,23 @@ from dataclasses import dataclass
 from core.infra.hashing import stable_json_hash
 from core.llm.constants import MCP_INVOCATION_HEADER, MCP_MANIFEST_SOURCES
 from core.llm.mcp import lifetime
-from core.llm.mcp.client import is_http_cfg
-from core.llm.mcp.invocation import audience_for
+from core.llm.mcp.client import credential, is_http_cfg
 from core.llm.mcp.lifetime import MCPResource, bind_tools
-from core.llm.mcp.session import Session, tool_signature
+from core.llm.mcp.session import Session
 
 logger = logging.getLogger(__name__)
 
-_FIRST_PARTY_LISTING_TTL = 60.0  # built-in servers change their tools only on deploy
-_DEFAULT_LISTING_TTL = 30.0
 _DEFAULT_COOLDOWN = 30.0
 _MAX_COOLDOWN = 300.0
 _MAX_ENTRIES = 1024
-# Per-call values that never change what a server lists or whether it is reachable.
 _VOLATILE_HEADERS = frozenset({"x-chat-id", "x-conversation-id", MCP_INVOCATION_HEADER.lower()})
 
 
 class ServerSkipped(RuntimeError):
-    """Discovery was not attempted: the server failed recently and is cooling down."""
+    """Discovery skipped while the server is in failure cooldown."""
 
     def __init__(self, retry_in):
-        # retry_in: seconds until the next attempt, None while another run is retrying.
-        self.retry = (f"将在 {max(1, round(retry_in))} 秒后重试" if retry_in is not None
-                      else "其他会话正在重试")
+        self.retry = f"将在 {max(1, round(retry_in))} 秒后重试" if retry_in is not None else "其他会话正在重试"
         super().__init__("近期连接失败，暂时跳过，" + self.retry)
 
 
@@ -66,23 +39,8 @@ def _seconds(env, default):
     return value if value >= 0 else default
 
 
-def _credential(cfg):
-    """Which OAuth credential the server is reached with, never the secret itself."""
-    provider = cfg.get("oauth_provider")
-    if provider is None:
-        return None
-    storage = getattr(getattr(provider, "context", None), "storage", None)
-    tokens = (getattr(storage, "bundle", None) or {}).get("tokens")
-    if not isinstance(tokens, dict) or not tokens.get("access_token"):
-        # No recognizable token: this provider is its own identity, so nothing is shared.
-        return f"provider:{id(provider)}"
-    return {"storage": type(storage).__name__, "user": getattr(storage, "user_id", None),
-            "token": stable_json_hash(tokens["access_token"])}
-
-
 def _headers(cfg, exclude):
-    return {str(k).lower(): str(v) for k, v in (cfg.get("headers") or {}).items()
-            if str(k).lower() not in exclude}
+    return {str(k).lower(): str(v) for k, v in (cfg.get("headers") or {}).items() if str(k).lower() not in exclude}
 
 
 def _personal(cfg) -> bool:
@@ -90,22 +48,20 @@ def _personal(cfg) -> bool:
 
 
 def _fingerprint(name, cfg, *, exclude, user) -> str:
+    # A process server is what it runs; a remote one where it is and what reaches it.
     return stable_json_hash({"name": name, "transport": cfg.get("transport"), "url": cfg.get("url"),
-                             "headers": _headers(cfg, exclude), "credential": _credential(cfg),
+                             "command": cfg.get("command"), "args": cfg.get("args"),
+                             "env": cfg.get("env"), "cwd": cfg.get("cwd"),
+                             "headers": _headers(cfg, exclude), "credential": credential(cfg),
                              "user": user or ""})
 
 
 def breaker_key(name, cfg, user) -> str:
-    """A server's reachability: its configuration and credentials, not the run's context
-    headers. A user-credentialed server fails for that user alone."""
     runtime = {str(h).lower() for h in cfg.get("runtime_header_names") or ()}
-    return _fingerprint(name, cfg, exclude=_VOLATILE_HEADERS | runtime,
-                        user=user if _personal(cfg) else None)
+    return _fingerprint(name, cfg, exclude=_VOLATILE_HEADERS | runtime, user=user if _personal(cfg) else None)
 
 
 def listing_key(name, cfg, user) -> str:
-    """What a server lists: every header that reaches it except per-call ones, its
-    credential, and always the user, so no listing crosses users."""
     return _fingerprint(name, cfg, exclude=_VOLATILE_HEADERS, user=user)
 
 
@@ -120,22 +76,21 @@ class _Failure:
 @dataclass(frozen=True)
 class _Listing:
     fuse: str
-    signature: str  # tool_signature(descriptors), computed once per listing
+    signature: str
     descriptors: tuple
     context: tuple
     instructions: str
-    expires: float
+    revision: str | None  # capability revision it was listed under
 
 
 _lock = threading.Lock()
+_UNREAD = object()
 _failures: dict[str, _Failure] = {}
 _listings: dict[str, _Listing] = {}
 
 
 def _prune(now):
-    """Drop expired listings and long-settled failures (caller holds the lock)."""
-    for key in [k for k, listing in _listings.items() if listing.expires <= now]:
-        del _listings[key]
+    """Drop long-settled failures and bound both maps (caller holds the lock)."""
     # A failure past its cooldown still carries the streak for the next attempt;
     # one idle for a full maximum cooldown beyond that is forgotten.
     for key in [k for k, f in _failures.items() if not f.retrying and f.until + _MAX_COOLDOWN <= now]:
@@ -146,13 +101,10 @@ def _prune(now):
 
 
 def _admit(fuse):
-    """Raise ServerSkipped while the server cools down; admit one retry after it."""
     with _lock:
-        failure = _failures.get(fuse)
-        if failure is None:
+        if (failure := _failures.get(fuse)) is None:
             return
-        remaining = failure.until - time.monotonic()
-        if remaining > 0:
+        if (remaining := failure.until - time.monotonic()) > 0:
             raise ServerSkipped(remaining)
         if failure.retrying:
             raise ServerSkipped(None)
@@ -161,132 +113,159 @@ def _admit(fuse):
 
 def _failed(name, fuse):
     with _lock:
-        previous = _failures.get(fuse)
-        streak = previous.streak + 1 if previous else 1
-        cooldown = min(_seconds("MCP_DISCOVERY_COOLDOWN_SECONDS", _DEFAULT_COOLDOWN) * 2 ** (streak - 1),
-                       _MAX_COOLDOWN)
-        _failures.pop(fuse, None)  # re-insert at the end, so the size cap drops the oldest first
+        prev = _failures.get(fuse)
+        streak = prev.streak + 1 if prev else 1
+        cooldown = min(_seconds("MCP_DISCOVERY_COOLDOWN_SECONDS", _DEFAULT_COOLDOWN) * 2 ** (streak - 1), _MAX_COOLDOWN)
+        _failures.pop(fuse, None)
         _failures[fuse] = _Failure(name, time.monotonic() + cooldown, streak)
-        for key in [k for k, listing in _listings.items() if listing.fuse == fuse]:
+        for key in [k for k, l in _listings.items() if l.fuse == fuse]:
             del _listings[key]
         _prune(time.monotonic())
 
 
 def _retry_abandoned(fuse):
     with _lock:
-        failure = _failures.get(fuse)
-        if failure is not None:
+        if (failure := _failures.get(fuse)) is not None:
             failure.retrying = False
 
 
 def record_success(name):
-    """A working connection to ``name`` ends its cooldown for every user."""
     with _lock:
-        for key in [k for k, failure in _failures.items() if failure.name == name]:
+        for key in [k for k, f in _failures.items() if f.name == name]:
             del _failures[key]
 
 
-def _forget_listing(key):
+def _cached(key, revision):
     with _lock:
-        _listings.pop(key, None)
+        listing = _listings.get(key)
+        if listing is not None and listing.revision != revision:
+            del _listings[key]
+            return None
+        return listing
 
 
-def _cached(key):
+def _forget(key, listing):
     with _lock:
-        _prune(time.monotonic())
-        return _listings.get(key)
+        if _listings.get(key) is listing:
+            del _listings[key]
 
 
-def _ttl(cfg):
-    if audience_for(cfg["url"]):
-        return _FIRST_PARTY_LISTING_TTL
-    return _seconds("MCP_LISTING_CACHE_TTL_SECONDS", _DEFAULT_LISTING_TTL)
+def _watch(session, key):
+    """Drop the listing cached under ``key`` once ``session`` hears that it changed."""
+    with _lock:
+        listing = _listings.get(key)
+    session.on_lists_changed = lambda: _forget(key, listing)
 
 
-def _remember(key, fuse, cfg, session):
-    ttl = _ttl(cfg)
-    if ttl <= 0:
-        return
+def _remember(key, fuse, revision, session):
     # Copies, in and out: tool wrappers keep descriptor schemas, and runs must not share them.
-    listing = _Listing(fuse, tool_signature(session.descriptors),
+    listing = _Listing(fuse, session.signature,
                        tuple(d.model_copy(deep=True) for d in session.descriptors),
                        tuple((kind, item.model_copy(deep=True)) for kind, item in session.context),
-                       session.instructions, time.monotonic() + ttl)
+                       session.instructions, revision)
     with _lock:
-        _listings.pop(key, None)  # re-insert at the end, so the size cap drops the oldest first
+        _listings.pop(key, None)
         _listings[key] = listing
         _prune(time.monotonic())
+    _watch(session, key)
 
 
-def _deferred(name, cfg, listing, interactions, key, fuse):
+def _deferred(name, cfg, listing, interactions, *, key, fuse, revision, scope):
     session = Session.deferred(
         name, cfg,
         descriptors=[d.model_copy(deep=True) for d in listing.descriptors],
         context=[(kind, item.model_copy(deep=True)) for kind, item in listing.context],
         instructions=listing.instructions, signature=listing.signature)
+    resource = MCPResource(name, session=session, interactions=interactions)
 
     def unreachable(_exc):
         _failed(name, fuse)
 
-    # Rediscovery happened on connect; the next assembly lists the server afresh.
+    def connected(live):
+        # A changed live listing replaces the cached one; the chat keeps the connection.
+        if live.surface_changed:
+            try:
+                _remember(key, fuse, revision, live)
+            except Exception:  # noqa: BLE001 - a listing that cannot be cached is still usable
+                logger.warning("MCP listing for %s not cached", name, exc_info=True)
+        else:
+            _watch(live, key)
+        if scope and not resource.closed:
+            from core.llm.mcp.chat_sessions import adopt
+            resource._lease = adopt(scope, name, cfg, live)
+
     session.on_connect_failure = unreachable
-    session.on_surface_changed = lambda: _forget_listing(key)
-    resource = MCPResource(name, session=session, interactions=interactions)
+    session.on_connected = connected
     resource.tools = bind_tools(resource, cfg)
     return resource
 
 
 def _governed(cfg) -> bool:
-    # Connection-owned client tools must fail loudly, manifests need no connection,
-    # and chat-scoped STDIO sessions are already pooled.
-    return (is_http_cfg(cfg) and not cfg.get("client_session_lease")
-            and cfg.get("schema_source") not in MCP_MANIFEST_SOURCES)
+    # Connection-owned client tools must fail loudly and manifests need no connection.
+    return not cfg.get("client_session_lease") and cfg.get("schema_source") not in MCP_MANIFEST_SOURCES
 
 
 def _assembly_cfg(cfg):
-    """Assembly may wait less than probes and activations; unset keeps the 30 s default."""
     seconds = _seconds("MCP_ASSEMBLY_DISCOVERY_TIMEOUT_SECONDS", 0)
-    if seconds > 0 and cfg.get("discovery_timeout") is None:
-        return {**cfg, "discovery_timeout": seconds}
-    return cfg
+    return {**cfg, "discovery_timeout": seconds} if seconds > 0 and cfg.get("discovery_timeout") is None else cfg
 
 
-async def discover_for_run(name, cfg, *, user=None, interactions=None, scope=None):
+async def discover_for_run(name, cfg, *, user=None, interactions=None, scope=None, revision=_UNREAD):
     """Bind one server for a run, skipping it while it cools down after a failure.
 
-    Raises ``ServerSkipped`` without touching the network while the breaker is open;
-    any other exception is a discovery failure, which opens the breaker.
+    ``scope`` (trusted user, chat, capability scope) lets the run share the chat's
+    session. ``revision`` is the capability revision, read once by a caller binding
+    several servers (read here when omitted). Raises ``ServerSkipped`` without
+    touching the network while the breaker is open; any other exception is a
+    discovery failure, which opens the breaker.
     """
     if not _governed(cfg):
-        return await lifetime.discover(name, cfg, interactions=interactions, scope=scope)
+        # A client-lease STDIO server stays in the chat's process pool (state and caps);
+        # a client-lease HTTP session stays run-owned, as do manifests.
+        return await lifetime.discover(name, cfg, interactions=interactions,
+                                       scope=None if is_http_cfg(cfg) else scope)
     cfg = _assembly_cfg(cfg)
     fuse = breaker_key(name, cfg, user)
     _admit(fuse)
     key = listing_key(name, cfg, user)
-    listing = _cached(key)
+    if revision is _UNREAD:
+        from core.db.capability_revision import current_revision
+        revision = await asyncio.to_thread(current_revision)
+    listing = _cached(key, revision)
     if listing is not None:
         _retry_abandoned(fuse)
-        return _deferred(name, cfg, listing, interactions, key, fuse)
+    if scope:
+        # Without a current listing the chat's session is not trusted either: it is
+        # retired, and the server is listed afresh below.
+        resource = await lifetime.reuse(name, cfg, scope=scope, interactions=interactions,
+                                        signature=listing.signature if listing is not None else None)
+        if resource is not None:
+            return resource
+        if listing is not None:
+            # The chat's session may have found the listing out of date and dropped it.
+            listing = _cached(key, revision)
+    if listing is not None and (not scope or is_http_cfg(cfg)):
+        return _deferred(name, cfg, listing, interactions, key=key, fuse=fuse, revision=revision, scope=scope)
     try:
         resource = await lifetime.discover(name, cfg, interactions=interactions, scope=scope)
     except BaseException as exc:
-        if isinstance(exc, Exception):
+        from core.llm.mcp.chat_sessions import CapacityReached
+        if isinstance(exc, Exception) and not isinstance(exc, CapacityReached):
             _failed(name, fuse)
         else:
-            # Cancellation says nothing about the server: let the next run retry.
+            # Cancellation or a full process pool says nothing about the server.
             _retry_abandoned(fuse)
         raise
     record_success(name)
     if resource.session is not None:
         try:
-            _remember(key, fuse, cfg, resource.session)
+            _remember(key, fuse, revision, resource.session)
         except Exception:  # noqa: BLE001 - a listing that cannot be cached is still usable
             logger.warning("MCP listing for %s not cached", name, exc_info=True)
     return resource
 
 
 def reset():
-    """Forget every failure and listing: MCP configuration changed (refresh_mcp_caches)."""
     with _lock:
         _failures.clear()
         _listings.clear()

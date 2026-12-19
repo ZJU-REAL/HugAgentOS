@@ -8,7 +8,6 @@
 // HG_E2E_UNPACK_ONLY=1 stops after unpack + validation + runtime smoke test (no server start).
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
-import net, { type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,6 +17,7 @@ import { tailFile } from '../../../src/main/local-server/logging.ts';
 import type { PayloadTarget } from '../../../src/main/contracts/index.ts';
 import { bundleResources, installPayloads, isWindowsTarget, resolvedActive, runtimeReleaseDir } from '../../../src/main/payload/index.ts';
 import { findStaleServerProc, findStaleServerPs, killStalePosix, spawnPosixGroup } from '../../../src/main/process/index.ts';
+import { freePort } from '../_helpers.ts';
 
 const enabled = process.env.HG_E2E_LOCAL === '1';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,14 +29,6 @@ function resourceDir(): string | null {
     path.resolve(here, '../../../generated'),
   ].filter((value): value is string => Boolean(value));
   return candidates.find((dir) => existsSync(path.join(dir, 'runtime-manifest.json')) && existsSync(path.join(dir, 'server-ce.zip'))) ?? null;
-}
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
 }
 
 test('packaged payload installs into a temporary root and passes the health check', { skip: !enabled, timeout: 30 * 60_000 }, async (t) => {

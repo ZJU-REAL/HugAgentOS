@@ -22,33 +22,11 @@ import { createHttpClient } from '../../../src/main/net/index.ts';
 import { emptyBridgeSync } from '../../../src/main/session/index.ts';
 import type { ProxyTuning } from '../../../src/main/proxy/context.ts';
 import { startProxyWith } from '../../../src/main/proxy/index.ts';
+import { testBrand } from '../_helpers.ts';
 
 export const SHARED_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../shared');
 
-export const BRAND: Brand = {
-  name: 'HugAgentOS',
-  productName: 'HugAgentOS',
-  tagline: 'HugAgentOS AI 智能助手',
-  defaultServerBase: '',
-  desktopUpdateBase: '',
-  loginLogoUrl: null,
-  websiteUrl: '',
-  localServerPort: 32101,
-  localScriptRunnerPort: 8900,
-  localMcpPortOffset: 0,
-  themeStorageKey: 'hugagent_theme_mode',
-  hybridOnly: false,
-  appVersion: '1.0.5',
-  appIdentifier: 'com.hugagent.desktop',
-  updaterPublicKey: '',
-  protocolScheme: 'hugagent',
-  dataDirName: '.hugagent',
-  credentialPrefix: 'HugAgentOS',
-  keychainService: 'HugAgentOS Desktop',
-  secretService: 'HugAgentOS',
-  packageName: 'hugagent',
-  defaultProvisionMode: 'local_only',
-};
+export const BRAND: Brand = testBrand();
 
 export class FakeSession implements SessionState {
   value = 0;

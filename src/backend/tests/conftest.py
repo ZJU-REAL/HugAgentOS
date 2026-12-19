@@ -24,6 +24,13 @@ import core.capabilities.skills.store.hooks as _skill_store_hooks  # noqa: E402
 # Background skill publication is off unless a test turns it on (tests/skills/test_skill_store.py).
 _skill_store_hooks.RUNNING = False
 
+import core.infra.change_signal as _change_signal  # noqa: E402
+
+# The cross-process change-signal bridge is off unless a test turns it on (tests/orchestration/
+# test_change_signal.py): the test settings name a REDIS_URL nothing listens on, and a
+# started bridge would retry it on its daemon threads for the rest of the run.
+_change_signal.redis_configured = lambda: False
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
@@ -164,3 +171,16 @@ def product_tool_contributions():
     load_models(INSTALLED_FEATURES)
     from integrations import register_credentials
     register_credentials()
+
+
+@pytest.fixture(autouse=True)
+def _no_first_use_thinking_off_probe(monkeypatch):
+    """Model endpoints in tests are fakes that count requests; a first-use probe of how to
+    turn thinking off would land among them. Tests that exercise the first-use settle
+    restore the real ``_settle`` themselves (tests/llm/test_thinking_off.py)."""
+    from core.models import thinking_off
+
+    async def _unsettled(endpoint, key):
+        return None
+
+    monkeypatch.setattr(thinking_off, "_settle", _unsettled)

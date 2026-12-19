@@ -22,6 +22,7 @@ register_model_credentials()
 from integrations import register_credentials
 register_credentials()
 
+from api import lifecycle as _lifecycle
 from api.lifecycle import lifespan
 from api.openapi import _build_custom_openapi, _docs_title
 from api.health import router as health_router
@@ -209,3 +210,14 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+_LIFECYCLE_COMPAT_EXPORTS = frozenset(
+    {"EXECUTION_PLANE", "SERVICE", "_startup_steps", "_startup_upgrade_sites_plugin"}
+)
+
+
+def __getattr__(name: str):
+    if name in _LIFECYCLE_COMPAT_EXPORTS:
+        return getattr(_lifecycle, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

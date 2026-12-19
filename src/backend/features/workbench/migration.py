@@ -2,7 +2,6 @@
 
 from features.workbench.coordination import configuration
 
-
 from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
@@ -13,13 +12,11 @@ from core.db.models import ContentBlock, UserShadow
 from core.infra.time import utc_now
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX, RECEIPT
 
-
 def inventory(db, snapshot_path):
     source = state(db)
     snapshot = {"schemaVersion": 1, "exportedAt": utc_now().isoformat(), "source": source}
     checksum = write_snapshot(snapshot_path, snapshot)
     return {**plan(source)["report"], "digest": checksum}
-
 
 def put(db, key, payload):
     row = db.get(ContentBlock, key)
@@ -30,13 +27,11 @@ def put(db, key, payload):
     else:
         db.add(ContentBlock(id=key, payload=deepcopy(payload), updated_by="workbench_migration"))
 
-
 def verified(path, expected):
     value = read_snapshot(path)
     if digest(value) != expected or value.get("schemaVersion") != 1:
         raise ValueError("snapshot_digest_mismatch")
     return value
-
 
 def apply(db, snapshot_path, expected_digest, *, writes_frozen=False):
     if not writes_frozen:
@@ -75,9 +70,7 @@ def apply(db, snapshot_path, expected_digest, *, writes_frozen=False):
         put(db, "workbench_migration_quarantine", conversion["report"])
         db.flush()
         after = {"schemaVersion": 1, "source": state(db)}
-        after_path = Path(snapshot_path).with_name(
-            Path(snapshot_path).name + "." + uuid4().hex + ".after"
-        )
+        after_path = Path(snapshot_path).with_name(Path(snapshot_path).name + "." + uuid4().hex + ".after")
         after_hash = write_snapshot(after_path, after)
         receipt = {
             "schemaVersion": 1,
@@ -101,7 +94,6 @@ def apply(db, snapshot_path, expected_digest, *, writes_frozen=False):
         # Also releases a lock acquired by the idempotent read path.
         db.rollback()
 
-
 def delta_between(before, after):
     return {
         key: deepcopy(after.get(key))
@@ -109,13 +101,8 @@ def delta_between(before, after):
         if before.get(key) != after.get(key)
     }
 
-
 def legacy_delta(old, after, current):
-    """Replay only modifications to already-mapped ordinary legacy records.
-
-    New identities, modern state, policies, auth changes and plugin changes cannot
-    safely downgrade. Keep the newer version when any such delta exists.
-    """
+    """Replay only modifications to already-mapped ordinary legacy records."""
     delta = delta_between(after["blocks"], current["blocks"])
     blockers = []
     replay = deepcopy(old["blocks"].get("app_config", {"apps": []}))
@@ -156,7 +143,6 @@ def legacy_delta(old, after, current):
     if any(after[k] != current[k] for k in ("users", "plugins", "permissions")):
         blockers.append("identity_or_plugin_delta")
     return delta, blockers, replay
-
 
 def rollback(db, snapshot_path, expected_digest, delta_path, *, writes_frozen=False):
     if not writes_frozen:
@@ -205,9 +191,7 @@ def rollback(db, snapshot_path, expected_digest, delta_path, *, writes_frozen=Fa
         for user_id, metadata in old["users"].items():
             if metadata != after["users"].get(user_id):
                 db.get(UserShadow, user_id).extra_data = deepcopy(metadata)
-        receipt.update(
-            status="rolled_back", revision=receipt["revision"] + 1, deltaDigest=digest(exported)
-        )
+        receipt.update(status="rolled_back", revision=receipt["revision"] + 1, deltaDigest=digest(exported))
         put(db, RECEIPT, receipt)
         db.commit()
         db.expire_all()
@@ -217,7 +201,6 @@ def rollback(db, snapshot_path, expected_digest, delta_path, *, writes_frozen=Fa
         raise
     finally:
         db.rollback()
-
 
 def clone_origin(db, snapshot_path, expected_digest, *, writes_frozen=False):
     """Rotate copied service identity without granting or remapping old plugin keys."""

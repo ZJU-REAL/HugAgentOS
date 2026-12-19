@@ -1,11 +1,45 @@
 """Context items and their provenance metadata."""
 from __future__ import annotations
 from dataclasses import dataclass, field, replace
-from typing import Any, Mapping, Optional
-from core.infra.immutable import FrozenDict, freeze_json, thaw_json
-from core.harness.execution_manifest import stable_hash
-from core.llm.context.content import estimate_context_tokens, normalize_context_content
+from functools import cached_property, lru_cache
+from collections.abc import Mapping
+from typing import Any, Hashable, Optional
+from core.infra.immutable import FrozenDict, freeze_json
+from core.harness.execution_manifest import CanonicalDocument, stable_hash
+from core.llm.context.content import (
+    PassMemo,
+    content_key,
+    estimate_normalized_tokens,
+    normalize_context_content,
+)
 from core.llm.constants import POLICY_DROP, POLICY_HEAD_TAIL, VISIBILITY_MODEL
+
+
+@dataclass(frozen=True)
+class ContentFacts:
+    """Everything the IR derives from one piece of content, derived once."""
+
+    content: Any
+    content_hash: str
+    token_estimate: int
+
+    @classmethod
+    def of(cls, content: Any) -> "ContentFacts":
+        normalized = normalize_context_content(content)
+        return cls(
+            content=freeze_json(normalized),
+            content_hash=stable_hash(normalized),
+            token_estimate=estimate_normalized_tokens(normalized),
+        )
+
+    @property
+    def is_data(self) -> bool:
+        return isinstance(self.content, Mapping) and str(self.content.get("type") or "") == "data"
+
+
+@lru_cache
+def _name_hash(name: str) -> str:
+    return stable_hash(name)
 
 @dataclass(frozen=True)
 class ContextItem:
@@ -37,8 +71,14 @@ class ContextItem:
         object.__setattr__(self, "metadata", freeze_json(self.metadata or {}))
 
     @classmethod
-    def create(
+    def create(cls, *, content: Any, **fields: Any) -> "ContextItem":
+        """Build an item from raw content; ``fields`` are those of ``from_facts``."""
+        return cls.from_facts(ContentFacts.of(content), **fields)
+
+    @classmethod
+    def from_facts(
         cls,
+        facts: ContentFacts,
         *,
         item_id: str,
         kind: str,
@@ -48,7 +88,6 @@ class ContextItem:
         priority: int,
         token_budget: int,
         truncation_policy: str,
-        content: Any,
         cache_class: str,
         created_seq: int,
         render_role: str = "user",
@@ -61,20 +100,14 @@ class ContextItem:
         render_name: str = "",
         metadata: Optional[Mapping[str, Any]] = None,
     ) -> "ContextItem":
-        normalized_content = normalize_context_content(content)
-        if (
-            isinstance(normalized_content, Mapping)
-            and str(normalized_content.get("type") or "") == "data"
-        ):
+        if facts.is_data:
             truncation_policy = POLICY_DROP
-        computed_hash = stable_hash(normalized_content)
+        computed_hash = facts.content_hash
         supplied_hash = str(content_hash or "")
-        external_reference = normalized_content is None and bool(supplied_hash)
+        external_reference = facts.content is None and bool(supplied_hash)
         digest = supplied_hash if external_reference else computed_hash
         estimate = (
-            max(0, int(token_estimate or 0))
-            if external_reference
-            else estimate_context_tokens(normalized_content)
+            max(0, int(token_estimate or 0)) if external_reference else facts.token_estimate
         )
         reference = (
             str(content_ref)
@@ -101,22 +134,22 @@ class ContextItem:
             pair_id=str(pair_id or ""),
             message_group=str(message_group or f"item:{item_id}"),
             unit_id=str(unit_id or f"item:{item_id}"),
-            content=normalized_content,
+            content=facts.content,
             metadata=metadata or {},
         )
 
     def with_content(self, content: Any) -> "ContextItem":
-        normalized_content = normalize_context_content(content)
-        digest = stable_hash(normalized_content)
+        facts = ContentFacts.of(content)
         return replace(
             self,
-            content=freeze_json(normalized_content),
-            content_hash=digest,
-            content_ref=f"sha256:{digest}",
-            token_estimate=estimate_context_tokens(normalized_content),
+            content=facts.content,
+            content_hash=facts.content_hash,
+            content_ref=f"sha256:{facts.content_hash}",
+            token_estimate=facts.token_estimate,
         )
 
-    def to_manifest(self) -> dict[str, Any]:
+    @cached_property
+    def _manifest_entry(self) -> dict[str, Any]:
         return {
             "item_id": self.item_id,
             "kind": self.kind,
@@ -132,11 +165,49 @@ class ContextItem:
             "created_seq": self.created_seq,
             "token_estimate": self.token_estimate,
             "render_role": self.render_role,
-            "render_name_hash": stable_hash(self.render_name),
+            "render_name_hash": _name_hash(self.render_name),
             "pair_id": self.pair_id or None,
             "message_group": self.message_group,
             "unit_id": self.unit_id,
         }
+
+    def to_manifest(self) -> dict[str, Any]:
+        """This item's manifest entry; built once per (immutable) item."""
+        return dict(self._manifest_entry)
+
+
+class ContextItemCache:
+    """Reuse the item built from equal inputs on the previous request.
+
+    ``ContextItem.create`` is a pure function of its arguments, so it is
+    memoized by their value: content facts by the content alone (a block that
+    moved keeps its digest) and whole items by every argument (an unchanged
+    block yields the very same immutable item, manifest entry included).
+    Object identity is never trusted — a replaced or mutated block is a miss.
+    """
+
+    __slots__ = ("_facts", "_items")
+
+    def __init__(self) -> None:
+        self._facts: PassMemo[ContentFacts] = PassMemo()
+        self._items: PassMemo[ContextItem] = PassMemo()
+
+    def create(self, *, content: Any, **fields: Any) -> ContextItem:
+        key = content_key(content)
+        facts = self._facts.get(key, lambda: ContentFacts.of(content))
+        item_key: Optional[Hashable] = None
+        if key is not None and not fields.get("metadata"):
+            fields.pop("metadata", None)
+            try:
+                item_key = (key, tuple(fields.items()))
+                hash(item_key)
+            except TypeError:
+                item_key = None
+        return self._items.get(item_key, lambda: ContextItem.from_facts(facts, **fields))
+
+    def end_pass(self) -> None:
+        self._facts.end_pass()
+        self._items.end_pass()
 
 
 def make_text_context_item(
@@ -193,23 +264,27 @@ def session_context_metadata(item: ContextItem) -> dict[str, Any]:
 class ContextAssembly:
     included: tuple[ContextItem, ...]
     excluded: tuple[ContextItem, ...]
-    _manifest: Mapping[str, Any] = field(repr=False)
-    manifest_hash: str
+    document: CanonicalDocument = field(repr=False)
     used_tokens: int
     total_budget: int
     over_budget: bool = False
     cut_units: int = 0
     pruned_items: int = 0
+    budget_details: Mapping[str, int] = field(default_factory=FrozenDict)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "included", tuple(self.included))
         object.__setattr__(self, "excluded", tuple(self.excluded))
-        object.__setattr__(self, "_manifest", freeze_json(self._manifest))
+        object.__setattr__(self, "budget_details", freeze_json(self.budget_details or {}))
+
+    @property
+    def manifest_hash(self) -> str:
+        return self.document.digest
 
     @property
     def manifest(self) -> dict[str, Any]:
         """Return a detached JSON-serializable copy of the audit manifest."""
-        manifest = thaw_json(self._manifest)
-        if not isinstance(manifest, dict):  # pragma: no cover - frozen in __post_init__
-            raise TypeError("context manifest must thaw to a dictionary")
+        manifest = self.document.load()
+        if not isinstance(manifest, dict):  # pragma: no cover - sealed from a dict
+            raise TypeError("context manifest must decode to a dictionary")
         return manifest

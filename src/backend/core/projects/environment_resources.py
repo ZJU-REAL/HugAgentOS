@@ -53,7 +53,11 @@ def environment_resources(db, user_id):
                 },
             }
     metadata = get_skill_loader().load_all_metadata()
-    skill_rows = {r.skill_id: r for r in db.query(AdminSkill).all()}
+    # Only the grant columns: skill rows also carry their content.
+    skill_rows = {
+        r.skill_id: r
+        for r in db.query(AdminSkill.skill_id, AdminSkill.owner_user_id, AdminSkill.is_enabled)
+    }
     for sid, meta in metadata.items():
         row = skill_rows.get(sid)
         if row and (
@@ -74,7 +78,13 @@ def environment_resources(db, user_id):
         graph["skill_ids"].setdefault(item["id"], {**item, "dependencies": {}})
 
     for row in (
-        db.query(AdminMcpServer)
+        db.query(
+            AdminMcpServer.server_id,
+            AdminMcpServer.owner_user_id,
+            AdminMcpServer.is_enabled,
+            AdminMcpServer.display_name,
+            AdminMcpServer.description,
+        )
         .filter(
             or_(AdminMcpServer.owner_user_id == user_id, AdminMcpServer.owner_user_id.is_(None))
         )
@@ -97,7 +107,12 @@ def environment_resources(db, user_id):
         p["install_id"] for p in list_installed(db, user_id, include_global=True) if p["callable"]
     }
     for row in (
-        db.query(InstalledPlugin)
+        db.query(
+            InstalledPlugin.install_id,
+            InstalledPlugin.name,
+            InstalledPlugin.description,
+            InstalledPlugin.component_ids,
+        )
         .filter(
             or_(InstalledPlugin.owner_user_id == user_id, InstalledPlugin.owner_user_id.is_(None))
         )

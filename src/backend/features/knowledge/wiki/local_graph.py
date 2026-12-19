@@ -8,9 +8,7 @@ from features.knowledge.wiki.slug import readable_from_slug
 from sqlalchemy.orm import Session
 from features.knowledge.wiki import local_projection
 
-def resolve_link_titles(
-    db: Session, kb_id: str, slugs: Sequence[str], *, resolve: bool
-) -> List[Dict[str, str]]:
+def resolve_link_titles(db: Session, kb_id: str, slugs: Sequence[str], *, resolve: bool) -> List[Dict[str, str]]:
     if not slugs:
         return []
     titles: Dict[str, KBWikiPage] = {}
@@ -29,7 +27,6 @@ def resolve_link_titles(
         )
     return resolved
 
-
 def wiki_graph(
     kb_id: str,
     mode: str = "overview",
@@ -38,15 +35,10 @@ def wiki_graph(
     limit: int = 60,
     types: str = "",
 ) -> Dict[str, Any]:
-    """概念图谱。
-
-    ``overview`` 取全局连接度最高的节点，``ego`` 以 center 为中心展开 depth 层。
-    大库有数千节点上万条边，前端必须靠这两种模式分批取，不能一次拉全量。
-    """
+    """概念图谱。"""
     limit = max(1, min(int(limit or 60), MAX_GRAPH_NODES))
     depth = max(1, min(int(depth or 1), 3))
     wanted = local_projection.split_types(types)
-
     with SessionLocal() as db:
         # 图谱只用到这四列；页面正文对邻接表毫无用处，却是最大的一列
         query = db.query(
@@ -62,17 +54,13 @@ def wiki_graph(
         if wanted:
             query = query.filter(KBWikiPage.page_type.in_(wanted))
         rows = query.all()
-
     by_slug = {row.slug: row for row in rows}
-    adjacency: Dict[str, List[str]] = {
-        row.slug: [s for s in (row.out_links or []) if s in by_slug] for row in rows
-    }
+    adjacency: Dict[str, List[str]] = {row.slug: [s for s in (row.out_links or []) if s in by_slug] for row in rows}
     # 边是无向展开用的，两个方向都要能走
     undirected: Dict[str, set] = {slug: set(links) for slug, links in adjacency.items()}
     for slug, links in adjacency.items():
         for target in links:
             undirected.setdefault(target, set()).add(slug)
-
     if mode == "ego":
         selected = ego_nodes(undirected, center, depth, limit)
         if not selected:
@@ -91,7 +79,6 @@ def wiki_graph(
     else:
         ranked = sorted(rows, key=lambda r: len(undirected.get(r.slug, ())), reverse=True)
         selected = {r.slug for r in ranked[:limit]}
-
     nodes = [
         {
             "slug": slug,
@@ -113,7 +100,6 @@ def wiki_graph(
                 continue
             seen_edges.add(key)
             edges.append({"source": slug, "target": target})
-
     return {
         "nodes": nodes,
         "edges": edges,
@@ -126,7 +112,6 @@ def wiki_graph(
             "returned": len(nodes),
         },
     }
-
 
 def ego_nodes(adjacency: Dict[str, set], center: str, depth: int, limit: int) -> set:
     """从 center 出发做 BFS，取 depth 层内的节点。"""

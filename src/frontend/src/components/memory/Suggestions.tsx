@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, message } from 'antd';
-import { approveMyEvolutionCandidate, getMyEvolutionCandidates } from '../../api';
-import type { MyEvolutionCandidate } from '../../api';
+import { approveMyEvolutionCandidate, getMyEvolutionCandidates, type MyEvolutionCandidate } from '../../api';
 import { t } from '../../i18n';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { useChatStore } from '../../stores/chatStore';

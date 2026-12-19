@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button } from 'antd';
-import { ChevronUp, LoaderCircle, PanelRight, Search, Settings } from 'lucide-react';
+import { Button, Dropdown, message } from 'antd';
+import { ChevronUp, LoaderCircle, PanelRight, Search, Settings, ListTodo, Check, ChevronDown, Shield, CalendarClock, Laptop, Mail } from 'lucide-react';
 import { uploadFile } from '../../api';
 import { SkeletonLines } from '../common/LoadState';
 import { Blank, BrandLogo, FrameTop, IconButton } from '../ui';
@@ -8,9 +8,11 @@ import { PersonalSide, SideTabs, type SideTab } from './PersonalSide';
 import { PersonalSettings, type SettingsTab } from './settings/PersonalSettings';
 import { DecisionCard } from './tasks/DecisionCard';
 import { decisionsOf } from './tasks/decisions';
-import { openTaskCanvas } from './tasks/openTaskCanvas';
-import { PersonalApprovalPill } from './tasks/PersonalApprovalPill';
-import { FirstUse } from './conversation/FirstUse';
+import { useCanvasStore } from '../../stores/canvasStore';
+import { registerCanvasRenderer } from '../canvas/customCanvasRegistry';
+import { type PersonalTask, type ApprovalMode, personalApi, errorText, type ChannelType, type PersonalDevice, type PersonalMessage, type PersonalMonitor } from './api';
+import { TaskCanvas } from './tasks/TaskCanvas';
+import { taskTitle } from './tasks/taskState';
 import { PersonalComposer, type ComposerFile } from './conversation/PersonalComposer';
 import { PersonalMessageRow } from './conversation/PersonalMessageRow';
 import { PersonalSearch } from './conversation/PersonalSearch';
@@ -23,7 +25,6 @@ import { useDeviceSessions } from './computer/useDeviceSessions';
 import { CHANNELS } from '../../constants/channels';
 import { useAgentNameStore } from './shared/agentName';
 import { t } from '../../i18n';
-import { personalApi, errorText, type ChannelType, type PersonalDevice, type PersonalMessage, type PersonalMonitor } from './api';
 import './personal-agent.css';
 import { DEFAULT_AGENT_NAME } from '../../constants/personalAgent';
 
@@ -233,4 +234,57 @@ function ConversationPanel({ chatId, onSelectChat, drafts, saveDraft, view, chan
       onOpenTask={openTaskCanvas} onNewSchedule={startSchedule} onRefresh={refresh} onError={fail} />}
     <PersonalSearch open={searchOpen} mainChatId={agent?.chat_id} onClose={() => setSearchOpen(false)} onOpenTask={openTaskCanvas} onSelectChat={onSelectChat} />
   </section>;
+}
+
+const OFFERED: ChannelType[] = ['lark', 'dingtalk', 'wecom'];
+
+interface FirstUseProps { emailConnected?: boolean; canLink: boolean; onEmail: () => void; onChannel: (type: ChannelType) => void; onComputer: () => void; onSchedule: () => void }
+
+/** Before the first message: what is worth connecting, until it is connected. */
+function FirstUse({ emailConnected, canLink, onEmail, onChannel, onComputer, onSchedule }: FirstUseProps) {
+  const [bound, setBound] = useState<ChannelType[]>();
+  useEffect(() => { personalApi.channels().then(bots => setBound(bots.map(bot => bot.channel_type))).catch(() => setBound([])); }, []);
+  if (!bound) return null;
+  const item = (key: string, icon: ReactNode, label: string, action: string, onClick: () => void) =>
+    <div key={key}>{icon}<span>{label}</span><Button size="small" aria-label={action + label} onClick={onClick}>{action}</Button></div>;
+  return <div className="pa-first">
+    {!emailConnected && item('email', <Mail />, t('邮箱'), t('绑定'), onEmail)}
+    {CHANNELS.filter(meta => OFFERED.includes(meta.type) && !bound.includes(meta.type)).map(meta => item(meta.type, <BrandLogo name={meta.logo} />, t(meta.label), t('绑定'), () => onChannel(meta.type)))}
+    {canLink && item('computer', <Laptop />, t('这台电脑'), t('连接'), onComputer)}
+    {item('schedule', <CalendarClock />, t('定时任务'), t('新建'), onSchedule)}
+  </div>;
+}
+
+const MODES: { key: ApprovalMode; label: string; detail: string }[] = [
+  { key: 'ask', label: '逐项确认', detail: '每一步都问' },
+  { key: 'auto', label: '只问重要的', detail: '发邮件、删除会话仍会问' },
+  { key: 'full', label: '全部允许', detail: '什么都不问' },
+];
+
+/** How much the agent asks before it acts; sits in the composer. */
+function PersonalApprovalPill({ mode = 'ask', onChange }: { mode?: ApprovalMode; onChange: () => Promise<void> }) {
+  const [saving, setSaving] = useState<ApprovalMode>();
+  const current = MODES.find(item => item.key === mode) || MODES[0];
+  async function apply(next: ApprovalMode) {
+    if (next === mode || saving) return;
+    setSaving(next);
+    try { await personalApi.settings({ approval_mode: next }); await onChange(); }
+    catch (exc) { message.error(errorText(exc)); }
+    finally { setSaving(undefined); }
+  }
+  return <Dropdown trigger={['click']} placement="topRight" menu={{ items: MODES.map(item => ({
+    key: item.key, onClick: () => void apply(item.key),
+    label: <span className="pa-mode"><span>{t(item.label)}</span><small>{t(item.detail)}</small>
+      {saving === item.key ? <LoaderCircle className="pa-spin" /> : mode === item.key && !saving && <Check />}</span>,
+  })) }}>
+    <Button type="text" size="small" className="pa-mode-button" aria-busy={!!saving} aria-label={t('操作权限：{label}，点击切换', { label: t(current.label) })}>
+      <Shield /><span>{t(current.label)}</span><ChevronDown />
+    </Button>
+  </Dropdown>;
+}
+
+function openTaskCanvas(task: PersonalTask) {
+  const renderer = 'personal-task:' + task.id;
+  registerCanvasRenderer(renderer, { component: () => <TaskCanvas opened={task} />, icon: () => <ListTodo /> });
+  useCanvasStore.getState().openCustom({ renderer, title: taskTitle(task).slice(0, 60) });
 }

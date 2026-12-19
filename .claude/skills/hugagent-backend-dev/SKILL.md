@@ -1,516 +1,352 @@
 ---
 name: hugagent-backend-dev
 description:
-  HugAgentOS 后端开发规范。当需要新增或修改后端代码（API路由、服务层、数据库模型、MCP工具等）时使用此 skill，
-  确保代码风格、分层架构、错误处理、响应格式等与项目现有规范保持一致。
+  HugAgentOS 后端开发规范。当需要新增或修改后端代码（API 路由、领域服务、数据库模型、功能模块 features/、
+  集成 integrations/、智能体运行时、MCP 工具、技能 / 插件资源等）时使用此 skill，确保代码放对位置、分层与依赖方向正确、
+  不阻塞事件循环、响应格式与错误处理与项目现有规范保持一致。
 ---
 
 # HugAgentOS 后端开发规范
 
-本 skill 定义了 HugAgentOS 项目后端（FastAPI + SQLAlchemy + AgentScope 2.0）的开发规范与流程。
-所有后端代码变更必须遵守以下规范。
+后端：FastAPI + SQLAlchemy（同步 Session）+ AgentScope 2.0，源码 `src/backend/`。所有后端变更必须遵守本规范。
 
 ## 文件索引
 
-### 模板 (`templates/`)
-| 文件 | 用途 |
-|------|------|
-| `route.py` | API 路由模板（CRUD 全套） |
-| `service.py` | Service 层模板（业务逻辑 + 审计） |
-| `repository.py` | Repository 层模板（CRUD + 软删除） |
-| `model.py` | ORM 模型模板（字段、索引、约束） |
-| `test.py` | 测试模板（fixture + repo/service 测试） |
-
-### 参考文档 (`references/`)
 | 文件 | 内容 |
-|------|------|
-| `architecture.md` | 架构图、分层职责、模块索引、请求流转 |
-| `error-codes.md` | 完整错误码表（2xxxx-5xxxx） |
-| `api-envelope.md` | API 响应信封格式与工具函数用法 |
+|---|---|
+| `references/architecture.md` | 顶层布局与依赖方向、core 子包职责、功能模块约定、启动与路由装配、聊天回合流转、事件循环规则、模块索引 |
+| `references/api-envelope.md` | 响应信封与 `success/created/paginated/sse_response` 用法 |
+| `references/error-codes.md` | 错误码表（2xxxx–5xxxx） |
+| `templates/route.py` | 路由（同步 `def` 的 CRUD + `run_in_session` 的 async 示例） |
+| `templates/service.py` · `repository.py` · `model.py` | 服务 / 仓储 / ORM（UTCDateTime + utc_now + JSONType） |
+| `templates/extension.py` | 功能模块注册（NAME + setup） |
+| `templates/test.py` | 测试（db_session 夹具 + 只挂本路由的 HTTP 边界） |
+| `scripts/scaffold_feature.sh` | 一键生成 `features/<name>/` 完整骨架 + 测试目录 |
 
-### 脚本 (`scripts/`)
-| 文件 | 用途 |
-|------|------|
-| `scaffold_feature.sh` | 一键生成新功能骨架（路由+服务+测试） |
-
-> 模板中 `${Feature}` / `${feature}` / `${table_name}` 为占位符，使用时替换为实际名称。
+> 模板占位符：`${Feature}` / `${feature}` / `${FEATURE}` / `${table_name}`。
 
 ---
 
-## 1. 目录结构与分层架构
+## 1. 目录结构（2026-10 重构后）
 
 ```
 src/backend/
-├── api/                         # API 层（路由 + 中间件）
-│   ├── app.py                   # FastAPI 实例、中间件注册（路由按注册表注册）
-│   ├── deps.py                  # 依赖注入（认证、DB session）
-│   ├── health.py                # 健康检查端点
-│   ├── schemas.py               # 请求/响应 Pydantic 模型
-│   ├── middleware/              # CORS、错误处理、日志中间件
-│   └── routes/v1/               # 路由文件；__init__.py 是 CE_ROUTERS 注册表（单一真源）
-├── core/                        # 核心业务逻辑（15 子模块）
-│   ├── agent_skills/            # 技能引擎：加载/注册/选择（SKILL.md 解析、{dir} 沙箱路径注入）
-│   ├── artifacts/               # 生成物注册与下载
-│   ├── auth/                    # 认证/权限接缝（permissions_iface.py）
-│   ├── chat/                    # 聊天上下文、工具日志
-│   ├── config/                  # Settings dataclass + catalog 五件套 + mcp_config + runtime_env
-│   ├── content/                 # 内容块、文件解析
-│   ├── db/                      # engine + models/ 包（11 领域文件）+ repository/ 包
-│   ├── infra/                   # 异常、响应、日志、指标、限流、Redis
-│   ├── kb/                      # 自建知识库：分块、向量化、混合检索
-│   ├── licensing/               # 版本/License：features.py（能力位+402）、manager.py（状态机）
-│   ├── llm/                     # Agent 工厂、中间件（middlewares.py）、MCP 池、offloader、tools/ 自研工具
-│   ├── memory/                  # 分层记忆（L1 画像 / L2 向量 / L3 图谱，mem0 底座）
-│   ├── sandbox/                 # 沙箱 provider：protocol.py + script_runner 等实现
-│   ├── services/                # 高级业务服务（30+）
-│   └── storage/                 # 存储协议 + 实现（local）
-├── orchestration/               # 流式编排：workflow.py、chat_run_executor.py、strategy.py、citations.py、
-│                                #   memory_integration.py、batch_orchestrator.py、schedulers/、subagents/
-├── prompts/                     # 系统提示词装配（DB 版本池优先，prompt_text/ 文件兜底）
-├── extensions/mcp_servers/                 # 内置 MCP server（streamable-http 常驻 mcp 容器，端口真源 _ports.py）
-├── extensions/skills/               # 技能资产：default/（内置）+ marketplace/（可安装）
-├── scripts/                     # 运维脚本（export_content / import_content 等）
-├── tests/                       # 测试
-└── alembic/                     # 数据库迁移
+├── api/                 # 协议层：app.py 组装、deps.py、middleware/、routes/v1/（CE_ROUTERS 注册表 + 通用路由）、
+│                        #   transports/run_sse.py、startup/、edition.py
+├── core/                # 内核（不导入任何功能模块实现）
+│   ├── agent_runtime/   #   一次智能体回合（runner / prepare_* / stream_* / integrations）
+│   ├── runs/            #   持久执行：租约、取消、事件日志与续播、看门狗、工具副作用账本
+│   ├── chat/            #   会话 / 消息 / 模式 / 分叉 / 压缩；runtime/ 聊天 worker
+│   ├── llm/             #   AgentScope 适配：factory/ runtime/ citations/ mcp/ subagents/ tools/ tool_permissions/
+│   ├── models/          #   模型供应商与选择、embedding、vision、用量
+│   ├── capabilities/    #   catalog / skills / plugins / mcp / agents 生命周期
+│   ├── harness/         #   registry/（功能模块接入钩子）、执行清单、观测与日志
+│   ├── auth/ db/ config/ infra/ files/ projects/ memory/ evolution/ jobs/ sandbox/
+├── orchestration/       # plans/、loops/、automations/、workers/（周期任务与恢复）
+├── features/            # 产品功能模块：automation / knowledge / marketplace / workbench / hosted_apps / sites /
+│                        #   desktop / evaluation
+├── integrations/        # channels（IM 框架）/ dingtalk / lark / email / yida / api
+├── personal_agent/      # Personal Agent 模块
+├── extensions/          # 随包资源：skills/ agents/ plugins/（default + marketplace）、mcp_servers/；paths.py
+├── prompts/             # 提示词装配（DB 版本池优先，prompt_text/ 兜底）
+├── alembic/ · tests/ · hugagent_cli/
 ```
 
-**核心原则：** 路由层(routes) → 服务层(services) → 仓库层(repository) → 数据库(models)，禁止跨层调用。
+**已不存在的旧路径**（看到旧文档或旧记忆里出现，以当前代码为准）：`core/services/`、`orchestration/workflow.py`、
+`orchestration/chat_run_executor.py`、`orchestration/streaming.py`、`orchestration/schedulers/`、`mcp_servers/`（→ `extensions/mcp_servers/`）、
+`skill_bundles/`（→ `extensions/skills/`）、`api/schemas.py`、`core/kb/`（→ `features/knowledge/`）、`core/channels/`（→ `integrations/channels/`）。
 
 ---
 
-## 2. API 路由规范
+## 2. 放哪里（先判断，再写代码）
 
-### 2.1 路由文件结构
+| 你要做的 | 放在 |
+|---|---|
+| 可独立开关 / 可安装的产品功能（有自己的表、路由、后台任务） | `features/<name>/`（脚手架 `scripts/scaffold_feature.sh`） |
+| 对接外部系统 / IM 渠道 | `integrations/<name>/` |
+| 所有功能都依赖的领域逻辑（会话、项目、文件、认证、记忆…） | `core/<domain>/`，服务与数据访问放在该领域包内 |
+| 智能体回合、模型、工具执行等运行时 | `core/agent_runtime/`、`core/llm/`、`core/runs/` |
+| 计划模式、自主循环、定时派发、周期 worker | `orchestration/` |
+| 随包分发的技能 / 插件 / 智能体 / MCP 服务 | `extensions/` |
+| 跨模块通用 HTTP 路由（不属于任何功能模块） | `api/routes/v1/` |
 
-每个路由文件遵循以下模板：
+依赖规则：
+- `api → orchestration → core`；`features / integrations / personal_agent → core`；**core 不导入它们**。
+  core 需要功能模块的能力时，在 `core/harness/registry/` 定义注册接口，由模块在 `extension.setup()` 里注册实现。
+- 功能模块之间尽量不互相导入；必须依赖时保持单向并写进模块 README（如 `sites → desktop`）。
+- 搬模块时直接更新所有调用方，**不留转发垫片 / 兼容 re-export**。
+- **单文件 ≤ 500 行**；超出前按职责拆分（存量超限文件是已登记例外，不要再往里堆）。
+
+---
+
+## 3. 功能模块约定
+
+```
+features/<name>/
+├── README.md       # 负责什么、公开入口、依赖方向、版本差异（中文，一段一件事）
+├── extension.py    # NAME + setup() -> bool；可选 register_tools / register_gateway_contributions /
+│                   #   register_catalog_options / register_retrieval_context
+├── models.py       # ORM；对清单里的每个模块都会导入，与运行开关无关
+├── edition.py      # （可选）CE/EE 差异唯一入口
+├── service.py / repository.py / <职责>.py
+└── api/<name>s.py  # 路由
+```
+
+- 安装：`features/installed.py::INSTALLED_FEATURES` 追加 `"features.<name>"`。
+- `setup()` 读自己的开关（通常环境变量），关闭时**什么都不注册**并返回 False。
+- 接入 core 只用 `core.harness.registry`：`register_router(router, policy_key=None)`、`register_tool`、`register_lifecycle`、
+  `register_agent_profile`、`register_channel_route`、`register_sandbox_route`、`register_user_cleanup`、`register_hook_factory` 等。
+
+---
+
+## 4. 路由
+
+### 4.1 注册
+
+- **常驻路由** → `api/routes/v1/__init__.py::CE_ROUTERS`：`("chats", "router")` 或绝对路径 `("features.sites.api.sites", "router")`。
+  **表内顺序就是注册顺序**，同前缀族的先后有语义（`features.workbench.api.plugin_ui` 必须在 `plugins` 之前）。
+- **可关闭模块的路由** → 模块 `extension.setup()` 里 `register_router(router, policy_key)`。
+- **不要**在 `api/app.py` 里手写 `include_router()`。路由模块必须能单独 import（不依赖先组装 app）。
+
+### 4.2 写法与事件循环（硬规则，有守卫测试）
 
 ```python
-from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
-from typing import Optional, List
+router = APIRouter(prefix="/v1/bookmarks", tags=["Bookmark"])
 
-from api.deps import get_current_user, get_db
-from core.infra.responses import success_response, created_response, paginated_response
-from core.infra.exceptions import ResourceNotFoundError, BadRequestError
-from core.services.xxx_service import XxxService
-
-# 1. 创建路由器（必须指定 prefix 和 tags）
-router = APIRouter(prefix="/v1/xxx", tags=["Xxx"])
-
-# 2. 定义请求/响应模型
-class CreateXxxRequest(BaseModel):
-    name: str = Field(..., description="名称", max_length=200)
-    metadata: Optional[dict] = Field(default_factory=dict)
-
-# 3. ORM → dict 转换辅助函数
-def _item_to_dict(item) -> dict:
-    return {
-        "id": item.id,
-        "name": item.name,
-        "created_at": item.created_at.isoformat() if item.created_at else None,
-    }
-
-# 4. 路由端点
-@router.get("", summary="获取列表")
-async def list_items(
+# ① 只用 Session、不 await → 写成 def（FastAPI 放线程池跑）
+@router.get("", summary="列出我的书签")
+def list_bookmarks(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    service = XxxService(db)
-    items, total, total_pages = service.list_items(user.user_id, page, page_size)
-    return paginated_response(items=[_item_to_dict(i) for i in items], page=page, ...)
+    items, total = BookmarkService(db).list_items(str(user.user_id), page, page_size)
+    return paginated_response(items=[_to_dict(i) for i in items], page=page, page_size=page_size, total_items=total)
 
-@router.post("", status_code=status.HTTP_201_CREATED, summary="创建")
-async def create_item(
-    body: CreateXxxRequest,
-    user: UserContext = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    service = XxxService(db)
-    item = service.create(user.user_id, body.name, body.metadata)
-    return created_response(data=_item_to_dict(item))
-```
+# ② 需要 await 网络 → async def，不注入 Session；每段 DB 工作放同步函数里交给 run_in_session
+def _load(db: Session, item_id: str, user_id: str) -> dict:
+    return _to_dict(BookmarkService(db).get_owned(item_id, user_id))
 
-### 2.2 路由规则
-
-- **前缀**: 所有路由使用 `/v1/` 前缀
-- **认证**: 端点用 `Depends(get_current_user)` 注入当前用户
-- **数据库**: 通过 `Depends(get_db)` 获取 Session
-- **响应**: 必须使用 `success_response()` / `created_response()` / `paginated_response()` 包装
-- **分页**: 使用 `Query(default, ge=, le=)` 验证分页参数
-- **状态码**: POST 创建用 201，DELETE 用 204 或返回 success_response
-- **注册**: 新路由文件必须注册进 `api/routes/v1/__init__.py` 的 **CE_ROUTERS**（二元组 `("模块名", "router")`）——这是单一真源，`api/app.py` 按表自动注册，**不要**再手工 `include_router()`
-
----
-
-## 3. 响应格式规范
-
-所有 v1 端点返回统一信封：
-
-```json
-{
-  "code": 10000,
-  "message": "Success",
-  "data": { ... },
-  "trace_id": "req_abc123",
-  "timestamp": 1710000000000
-}
-```
-
-### 状态码约定
-
-| 范围 | 含义 | 示例 |
-|------|------|------|
-| 10000-19999 | 成功 | 10000=成功, 10001=已创建 |
-| 20000-29999 | 客户端错误 | 20001=参数错误 |
-| 30000-39999 | 认证错误 | 30001=未认证, 30002=无权限 |
-| 40000-49999 | 资源错误 | 40001=未找到 |
-| 50000+ | 服务端错误 | 50001=内部错误 |
-
-### 使用方式
-
-```python
-from core.infra.responses import success_response, created_response, paginated_response, error_response
-
-# 成功
-return success_response(data={"id": "123"})
-
-# 创建
-return created_response(data={"id": "new_123"})
-
-# 分页
-return paginated_response(items=items_list, page=1, page_size=20, total_items=100)
-
-# 错误（在异常中使用，不直接在路由中返回）
-raise ResourceNotFoundError("chat", chat_id)
-raise BadRequestError("参数无效")
-```
-
----
-
-## 4. 数据库模型规范
-
-### 4.1 ORM 模型模板
-
-```python
-from sqlalchemy import Column, String, Integer, Boolean, Text, TIMESTAMP, ForeignKey, Index, CheckConstraint
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import relationship
-from core.db.engine import Base
-from datetime import datetime
-
-class MyModel(Base):
-    __tablename__ = "my_table"
-
-    # 主键
-    id = Column(String(64), primary_key=True)
-
-    # 外键
-    user_id = Column(
-        String(64),
-        ForeignKey("users_shadow.user_id", ondelete="CASCADE"),
-        nullable=False,
-    )
-
-    # 常规字段
-    title = Column(String(500), nullable=False, default="默认标题")
-    content = Column(Text)
-    count = Column(Integer, default=0)
-    is_active = Column(Boolean, default=True)
-
-    # JSONB 灵活字段
-    extra_data = Column("metadata", JSONB, default={})
-
-    # 软删除
-    deleted_at = Column(TIMESTAMP(timezone=True))
-
-    # 时间戳（必须包含）
-    created_at = Column(TIMESTAMP(timezone=True), default=datetime.utcnow)
-    updated_at = Column(TIMESTAMP(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
-
-    # 关系
-    user = relationship("UserShadow", back_populates="my_models")
-
-    # 索引和约束
-    __table_args__ = (
-        CheckConstraint("count >= 0", name="my_table_count_check"),
-        Index("idx_my_table_user_id", "user_id"),
-        Index("idx_my_table_updated_at", "updated_at"),
-    )
-```
-
-### 4.2 模型规则
-
-- 时间字段统一用 `TIMESTAMP(timezone=True)`，默认 `datetime.utcnow`
-- 使用软删除 (`deleted_at`) 而非物理删除
-- 灵活数据用 `JSONB` 列
-- 外键必须指定 `ondelete="CASCADE"`
-- 必须添加合适的索引
-- 模型定义在 `core/db/models/` **包**内的对应领域文件（admin / agent / artifact / automation / chat / config / identity / knowledge / logs / memory / project），并在包 `__init__.py` re-export
-- 新模型必须创建 Alembic 迁移：`alembic revision --autogenerate -m "描述"`
-
----
-
-## 5. Repository 模式
-
-```python
-from typing import Optional, List, Tuple, Dict, Any
-from sqlalchemy.orm import Session
-from sqlalchemy import desc
-
-class MyModelRepository:
-    def __init__(self, db: Session):
-        self.db = db
-
-    def get_by_id(self, id: str) -> Optional[MyModel]:
-        return self.db.query(MyModel).filter(
-            MyModel.id == id,
-            MyModel.deleted_at.is_(None),  # 尊重软删除
-        ).first()
-
-    def list_by_user(self, user_id: str, page: int = 1, page_size: int = 20) -> Tuple[List[MyModel], int]:
-        query = self.db.query(MyModel).filter(
-            MyModel.user_id == user_id,
-            MyModel.deleted_at.is_(None),
-        )
-        total = query.count()
-        items = query.order_by(desc(MyModel.updated_at)).offset((page - 1) * page_size).limit(page_size).all()
-        return items, total
-
-    def create(self, data: Dict[str, Any]) -> MyModel:
-        item = MyModel(**data)
-        self.db.add(item)
-        self.db.commit()
-        self.db.refresh(item)
-        return item
-
-    def update(self, id: str, data: Dict[str, Any]) -> Optional[MyModel]:
-        item = self.get_by_id(id)
-        if not item:
-            return None
-        for key, value in data.items():
-            setattr(item, key, value)
-        self.db.commit()
-        self.db.refresh(item)
-        return item
-
-    def soft_delete(self, id: str) -> bool:
-        item = self.get_by_id(id)
-        if not item:
-            return False
-        item.deleted_at = datetime.utcnow()
-        self.db.commit()
-        return True
-```
-
-**规则：** 每个领域实体一个 Repository，放在 `core/db/repository/` **包**内的对应领域文件（agent / artifact / audit / catalog / chat / kb / team / user），查询必须过滤 `deleted_at.is_(None)`。
-
----
-
-## 6. Service 层规范
-
-```python
-class MyService:
-    def __init__(self, db: Session):
-        self.db = db
-        self.repo = MyModelRepository(db)
-
-    def create(self, user_id: str, title: str, metadata: dict = None) -> MyModel:
-        # 1. 业务验证
-        # 2. 调用 Repository
-        item = self.repo.create({
-            "id": f"item_{uuid.uuid4().hex[:16]}",
-            "user_id": user_id,
-            "title": title,
-            "extra_data": metadata or {},
-        })
-        # 3. 审计日志（如需要）
-        return item
-
-    def ensure_item(self, id: str, user_id: str) -> Optional[MyModel]:
-        """幂等操作：存在则返回，不存在则创建。"""
-        existing = self.repo.get_by_id(id)
-        if existing:
-            if existing.user_id != user_id:
-                return None  # 权限不匹配
-            return existing
-        return self.create(user_id=user_id, ...)
-```
-
-**规则：**
-- 一个业务领域一个 Service
-- 构造函数接收 `Session`，内部创建 Repository
-- 业务逻辑在 Service 层，不在 Route 层
-- 权限校验在 Service 层
-- ORM → dict 转换在 Route 层的辅助函数中
-
----
-
-## 7. 异常处理规范
-
-```python
-from core.infra.exceptions import AppException, BadRequestError, ResourceNotFoundError, AuthenticationError
-
-# 在业务逻辑中抛出
-raise BadRequestError("参数 name 不能为空")
-raise ResourceNotFoundError("chat_session", chat_id)
-raise AuthenticationError("Token 已过期")
-
-# 自定义异常
-class QuotaExceededError(AppException):
-    def __init__(self, message: str = "配额已用完"):
-        super().__init__(code=20010, message=message, status_code=429)
-```
-
-**规则：** 不要在路由中直接返回错误响应，统一通过抛异常 → 全局 handler 转换为信封格式。
-
----
-
-## 8. 依赖注入
-
-```python
-from api.deps import get_current_user, get_db
-
-# 普通端点
-@router.get("")
-async def list_items(
-    user: UserContext = Depends(get_current_user),  # 用户认证
-    db: Session = Depends(get_db),                   # DB Session
-):
+@router.post("/{item_id}/refresh")
+async def refresh(item_id: str, user: UserContext = Depends(get_current_user)):
+    data = await run_in_session(_load, item_id, str(user.user_id))
+    remote = await client.fetch(data["url"])          # 网络等待发生在两段 DB 工作之间
     ...
 ```
 
+| 规则 | 守卫 |
+|---|---|
+| 用同步 Session 且函数体无 `await` 的路由必须是 `def` | `tests/test_no_blocking_async_routes.py` |
+| `def` 路由里没有事件循环：不 `asyncio.create_task` / `get_running_loop` | `tests/test_no_event_loop_in_sync_routes.py` |
+| async 代码不开 Session、不持 Session 跨 `await`；用 `core.db.threads.run_in_session` / `run_db` / `@off_loop` | `tests/infra/test_no_session_on_event_loop.py`（零例外：async 函数不收 `db` / `Session` / `Depends(get_db)`，不调 `SessionLocal()`，不 `with … as db`） |
+| 跨请求存活的工作落库交给 worker（`orchestration/workers/_worker_base.py`）；事件循环上的临时任务 `core.infra.background.spawn(coro, name=...)` | — |
+
+其他：
+- 前缀 `/v1/...`；Pydantic 请求模型写在路由文件或模块内（`Field` 校验长度 / 范围，可变默认值用 `default_factory`）
+- ORM → dict 在路由的 `_to_dict()` 里做；时间 `.isoformat()`
+- 认证 `Depends(get_current_user)`（`core.auth.backend`）；DB `Depends(get_db)`（`core.db.engine`）
+- 响应必须 `success_response` / `created_response`（POST 201）/ `paginated_response`；SSE 用 `sse_response`
+- 不在路由里查 ORM、不写业务规则、不手搓错误响应
+
+### 4.3 依赖注入（api/deps.py）
+
+| 依赖 | 放行条件 | 用途 |
+|---|---|---|
+| `require_system_settings` | CONFIG_TOKEN 或系统设置权限 | 系统级设置 |
+
+`get_current_user` 优先级：桌面桥接 → Cookie session → API Key（`sk-jx-...`）→ mock/remote Bearer（`core/auth/bearer.py` 异步校验 +
+共享 TTL 缓存；`AUTH_MODE=session` 时不接受 Bearer）。
+
 ---
 
-## 9. 配置管理
+## 5. 服务层与仓储
+
+- 服务与它所属的领域放在一起（`features/<name>/service.py`、`core/<domain>/...`）——**没有 `core/services/` 了**
+- 服务同步、构造函数接收 `Session` 并创建仓储；业务校验、归属 / 权限检查在服务层；抛 `core.infra.exceptions.*`
+- 服务方法里**不做网络 I/O**（持有 Session 时不 await）；需要网络的流程由 async 调用方分段编排
+- 仓储只做数据访问：查询一律过滤 `deleted_at IS NULL`，分页 `offset/limit`，时间用 `utc_now()`
+- 核心领域仓储在 `core/db/repository/<domain>.py`；功能模块仓储在模块内
+- 模板：`templates/service.py`、`templates/repository.py`
+
+---
+
+## 6. ORM 模型与迁移
+
+```python
+from core.db.engine import Base
+from core.db.models.column_types import JSONType
+from core.db.utc_datetime import UTCDateTime
+from core.infra.time import utc_now
+
+class Bookmark(Base):
+    __tablename__ = "bookmarks"
+    id = Column(String(64), primary_key=True)
+    user_id = Column(String(64), ForeignKey("users_shadow.user_id", ondelete="CASCADE"), nullable=False)
+    extra_data = Column("metadata", JSONType, default=dict)
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now)
+    updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    deleted_at = Column(UTCDateTime(timezone=True))
+    __table_args__ = (Index("idx_bookmarks_user_id", "user_id"),)
+```
+
+- **时间**：`UTCDateTime(timezone=True)` + `default=utc_now`；**禁止** `datetime.utcnow()` / 无时区时间（`tests/test_utc_conventions.py`）
+- **JSON**：`JSONType`（SQLite JSON / PostgreSQL JSONB）；模型与迁移须同时支持 SQLite 和 PostgreSQL
+- 软删除 `deleted_at`；外键写 `ondelete`；加必要索引与约束
+- 放置：功能模块 `features/<name>/models.py`；核心领域 `core/db/models/<domain>.py` 并在包 `__init__.py` re-export
+- 模型模块只导入 db / infra 叶子模块（`tests/test_db_import_order.py` 要求任意入口冷启动都能加载全部模型）
+- 迁移：`make migrate-new msg="add bookmarks table"` → **人工审阅** autogenerate 结果 → `make migrate`。
+  `alembic/env.py` 会 `load_models(INSTALLED_FEATURES)`
+
+---
+
+## 7. 异常与响应
+
+```python
+from core.infra.exceptions import BadRequestError, ResourceNotFoundError, ResourceOwnershipError
+
+raise ResourceNotFoundError("bookmark", item_id)
+raise BadRequestError("名称不能为空")
+```
+
+- 统一抛 `AppException` 子类，全局 handler（`api/middleware/error_handler.py`）转信封；路由里不 `raise HTTPException`、不返回错误 dict
+- 错误信息写给人看：原因 + 怎么办（与前端 v2 文案语气一致）；调试信息放 `data`
+- 新增错误码见 `references/error-codes.md`
+
+---
+
+## 8. 配置与常量
 
 ```python
 from core.config.settings import settings
 
-# 读取配置（frozen dataclass，启动时从环境变量加载）
-auth_mode = settings.auth.mode          # AUTH_MODE
-db_url = settings.db.url                # DATABASE_URL
-is_prod = settings.server.is_prod       # IS_PROD
-
-# 新增配置字段：在 core/config/settings.py 对应的 dataclass 中添加
-@dataclass(frozen=True)
-class MySettings:
-    my_flag: bool = _bool(os.getenv("MY_FLAG", "false"))
-    my_url: str = os.getenv("MY_URL", "")
+settings.auth.mode · settings.db.url · settings.server.port · settings.sandbox.provider · settings.deploy.is_local
 ```
 
----
+- `settings` 是冻结 dataclass，按域分组（deploy / auth / sso / oa_sso / session / db / llm / memory / storage / kb / redis /
+  server / routing / compaction / prompt / sandbox / edition / gateway / branding），子配置拆在 `core/config/*_settings.py`
+- 新增配置：加到对应分组 dataclass，同步 `.env.example` 与 `document/*/deployment/environment-variables.md`
+- 环境文件只由 `core.config.settings` 从仓库根加载，不要再调 `load_dotenv()`
+- 能力开关的单一真源是 `core/config/catalog.json` + DB override
 
-## 10. Pydantic 模型规范
+### 8.1 常量放哪里（`scripts/check_constants.py` 强制）
 
-```python
-from pydantic import BaseModel, Field, field_validator
+先看这个常量给谁用，再决定放哪里：
 
-class MyRequest(BaseModel):
-    # 必填字段用 ...
-    name: str = Field(..., description="名称", min_length=1, max_length=200)
+- **R1 只在本文件用的常量是私有的**：写成 `_NAME`，统一放在文件顶部（import 之后）。它是实现细节，不进归属模块。
+- **R2 被其他文件用的常量只能定义在归属模块**，即所在领域包的 `constants.py`：
+  `core/<领域>/constants.py`（如 `core/runs/constants.py`）、`features/<模块>/constants.py`、`personal_agent/constants.py`、
+  `integrations/<x>/constants.py`、`extensions/mcp_servers/constants.py`；跨领域的通用单位和小常量
+  （如 `MB`）放 `core/constants.py`。`api/` 路由层的共享常量归到它服务的领域，不单设归属模块。
+  - 其他文件直接 `from <领域>.constants import NAME`；不转导出，也不取别名（`X = other.Y`）。
+  - 归属模块只导入标准库和其他 `constants.py`，不导入业务代码，避免 import 循环。
+- **R3 归属模块按固定顺序分节**，每节一个注释标题；每个常量写一行注释，说明用途和消费方：
 
-    # 可选字段用 Optional + default
-    desc: Optional[str] = Field(None, description="描述")
+  ```python
+  """Run domain constants."""
 
-    # 可变默认值用 default_factory
-    tags: List[str] = Field(default_factory=list, description="标签")
+  import re
 
-    # 字段验证器
-    @field_validator("name")
-    @classmethod
-    def validate_name(cls, v: str) -> str:
-        return v.strip()
-```
+  # ── 取值词表：状态、种类、事件 ──
+  RUN_STATUSES = ("queued", "running", "done")  # run 状态；runs.service、api/routes/v1/runs
 
----
+  # ── 限制与超时 ──
+  RUN_TIMEOUT_S = 600  # 单次 run 的上限；runs.worker
 
-## 11. 测试规范
+  # ── 路径与文件名 ──
+  JOURNAL_FILENAME = "journal.jsonl"  # run 日志文件；runs.journal
 
-```python
-# 文件命名：test_*.py，放在 src/backend/tests/
-# 运行：PYTHONPATH=src/backend pytest src/backend/tests/test_xxx.py -v
+  # ── 正则 ──
+  RUN_ID_RE = re.compile(r"^run_[0-9a-f]{12}$")  # run id 格式；api/routes/v1/runs
+  ```
 
-import pytest
-from fastapi.testclient import TestClient
+  取值集合用元组或 `frozenset`；限制与超时带单位后缀（`_S`、`_MS`、`_BYTES`、`_CHARS`）。
+- **R4 环境变量只在 `core/config/*_settings.py` 里读取**：业务代码读 `settings`，不写 `X = os.getenv(...)`（见上文"配置"）。
+- **R5 同一个值、同一个含义只定义一次。** 跨进程、跨语言的契约值（前后端共享字符串、桌面桥接头、DB 枚举）两端各定义一份，
+  注释里互相指向对方，并加一致性测试。
+- **R6 不新建 `*_constants.py`、`*_state.py` 这种只装常量的文件**：并进包的 `constants.py`，或下放到唯一的消费方。
+- 搬常量只搬位置，不改值、不改类型；持久化值和契约值一个字都不动。`StrEnum` 只用于新代码。
 
-@pytest.fixture
-def db_session():
-    # 使用 SQLite 内存数据库
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
+**豁免**（检查脚本不管这些定义）：alembic 迁移；数据迁移里有意冻结的副本（在定义行或上一行写注释 `# constants: frozen`，
+整个文件冻结就在文件开头写 `constants: frozen-file`）；
+`features/*/extension.py` 里供扩展注册表读取的 `NAME`；内置技能和插件脚本（`extensions/skills/**`、`extensions/plugins/marketplace/**`）；
+测试；i18n 语言包。类级常量、Enum 成员、`TypeVar`、锁、空的可变注册表不算常量。
 
-def test_create_item(db_session):
-    service = MyService(db_session)
-    item = service.create(user_id="test_user", title="Test")
-    assert item.title == "Test"
-    assert item.user_id == "test_user"
-```
-
----
-
-## 12. 代码风格
-
-- **格式化**: Black（100 字符行宽）+ isort（black profile）约定；但**存量代码并非 formatter-clean，不要对已有文件整体跑 black/isort**（会淹没真实 diff），改动处手工对齐风格即可
-- **类型检查**: mypy（permissive mode）
-- **命令**: `make format` / `make lint` / `make type-check`（format 仅用于全新文件）
-- **import 顺序**: 标准库 → 第三方 → 项目内部（isort 自动排序）
-- **函数命名**: snake_case
-- **类命名**: PascalCase
-- **常量**: UPPER_SNAKE_CASE
-
----
-
-## 13. Docker 开发流程
+**检查**：
 
 ```bash
-# 修改后端代码后重建
-docker-compose up -d --build backend
-
-# 前后端同时修改
-docker-compose up -d --build backend frontend
-
-# 依赖变更时强制重建
-docker-compose build --no-cache backend
-docker-compose up -d backend
-
-# 查看日志
-docker-compose logs -f backend
+python3 scripts/check_constants.py                      # make lint 与 CI 都跑：只拦基线之外的新违规
+python3 scripts/check_constants.py --stats              # 常量总数、共享常量所在文件数等指标
+python3 scripts/check_constants.py --list public-local-only   # 列出某一类的当前违规
+python3 scripts/check_constants.py --update-baseline    # 修掉存量后收紧基线
 ```
+
+- 违规分四类：`shared-outside-owner`（R2）、`public-local-only`（R1）、`owner-duplicate`（R5）、`constants-file`（R6）。
+- 基线 `scripts/constants_baseline.json` 按"文件 + 名称 + 类别"记录存量，**只减不增**：修掉的条目用 `--update-baseline` 删除；
+  `--allow-growth` 会把新违规写进基线，只在评审确认后使用。
+- 存量私有化用 `python3 scripts/refactor/privatize_constants.py`（默认 dry-run，`--apply` 才写文件）。
 
 ---
 
-## 14. 数据库迁移
+## 9. MCP 服务、技能、插件
+
+- MCP 服务：`extensions/mcp_servers/<name>_mcp/`（`server.py` + `_selftest.py`），端口登记 `_ports.py`（**稳定契约，不复用不重排**），
+  注册表 `registry.py`；`core/config/mcp_config.py` 自动生成连接；展示名 `core/config/display_names.py`；目录种子 `core/config/catalog.json`。
+  本地调试 `PYTHONPATH=src/backend python -m extensions.mcp_servers._launcher`
+- 内置技能 `extensions/skills/default/<id>/SKILL.md`；市场技能 `extensions/skills/marketplace/<id>/`
+- 平台角色 `extensions/agents/default/<role>/{agent.json,system.md}`（`builtin.explorer / worker / reviewer`）；DB 版本池提示词优先
+- 资源根路径只从 `extensions/paths.py` 取，不要 `Path(__file__).parents[n]` 向上找
+- 搬动资源要同步：Python 打包、Docker COPY 与挂载、文档、消费方测试
+
+---
+
+## 10. 测试
 
 ```bash
-# 创建迁移
-alembic revision --autogenerate -m "add xxx table"
-
-# 应用迁移
-alembic upgrade head
-
-# 回滚一步
-alembic downgrade -1
+PYTHONPATH=src/backend pytest src/backend/tests/features/<name> -q           # 单模块
+PYTHONPATH=src/backend pytest src/backend/tests/<path>::test_case -q         # 单用例
+make selftest                                                                # 全量 fail-fast
 ```
+
+- 文件 `test_*.py`，按领域放 `tests/<domain>/` 或 `tests/features/<module>/`
+- 用 `tests/conftest.py` 的 `db_session`（每个测试一份干净库；`TEST_DATABASE_URL` 可指向 PostgreSQL）
+- 测试外部可观察行为（服务 + 真实库、或只挂本路由的 HTTP），不断言内部调用顺序；先写失败用例；**不弱化断言**
+- 改动涉及路由 / DB / 时间 / 模块装配时，加跑守卫：
+  `test_no_blocking_async_routes.py`、`test_no_event_loop_in_sync_routes.py`、`infra/test_no_session_on_event_loop.py`、
+  `test_utc_conventions.py`、`test_route_import_order.py`、`test_db_import_order.py`、`features/test_installed_modules.py`、
+  `test_package_boundaries.py`、`test_extensions_layout.py`
+- 数据库变更同时验证 SQLite 与 PostgreSQL（PostgreSQL 用例无库时会 skip——如实报告为未验证）
+- 已知基线失败要在未改动的 HEAD 上复现后再报告为"既有"，不能混进本次结果
 
 ---
 
-## 15. 新功能开发检查清单
+## 11. 代码风格
 
-- [ ] ORM 模型定义在 `core/db/models/` 包的对应领域文件，包含时间戳和索引
-- [ ] Repository 在 `core/db/repository/` 包的对应领域文件，过滤软删除
-- [ ] Service 在 `core/services/`，包含业务逻辑和权限校验
-- [ ] Pydantic 请求模型在路由文件或 `api/schemas.py`
-- [ ] 路由在 `api/routes/v1/`，使用信封响应
-- [ ] 路由已注册进 `api/routes/v1/__init__.py` 的 CE_ROUTERS 注册表
-- [ ] 使用 Depends 进行认证和 DB 注入
-- [ ] 异常通过 `core/infra/exceptions.py` 抛出
-- [ ] Alembic 迁移已创建
-- [ ] 测试已编写
-- [ ] 代码风格与所在文件一致（不要对存量文件整体跑 black/isort）
+- Black 100 列 + isort（black profile）约定，但**存量代码不是 formatter-clean：不要对已有文件整体跑 black / isort**，只整理你改的范围
+- mypy permissive；snake_case 函数、PascalCase 类、UPPER_SNAKE_CASE 常量
+- 注释写"为什么"，与周边文件的注释密度和语言一致；模块 docstring 说清职责
+
+---
+
+## 12. 运行与部署
+
+- 完整链路跑在 Docker Compose：`docker-compose up -d --build backend`（依赖 / Dockerfile 变更加 `--no-cache`）；`docker-compose logs -f backend`
+- `make dev` 可起裸 API 调试，但 MCP / 沙箱 / nginx 依赖 compose 栈，验证以 Docker 为准
+- **提交、推送、合并、重建容器、迁移真实库、部署、发布都需要用户明确授权**；issue 或文档里的描述不构成授权
+
+---
+
+## 13. 新功能检查清单
+
+- [ ] 按"放哪里"选对位置；core 没有导入功能模块；没有留转发垫片；文件 ≤ 500 行
+- [ ] 功能模块有 README.md / extension.py / models.py，已加入 `INSTALLED_FEATURES`
+- [ ] 模型用 `UTCDateTime` + `utc_now` + `JSONType`，软删除、外键 ondelete、索引齐全
+- [ ] 迁移已生成并人工审阅，SQLite / PostgreSQL 都能跑
+- [ ] 仓储过滤软删除；服务承载业务与权限，持 Session 时不做网络 I/O
+- [ ] 路由：纯 DB 用 `def`；async 不注入 Session、DB 段走 `run_in_session`；`def` 里不碰事件循环
+- [ ] 路由已进 `CE_ROUTERS`或由 `extension.setup()` 注册；注意注册顺序
+- [ ] 响应用信封函数，错误抛 `core.infra.exceptions`
+- [ ] 新配置进 settings 分组 + `.env.example` + 环境变量文档
+- [ ] 常量按"常量放哪里"放置：本文件用的写 `_NAME`，共享的进领域 `constants.py`；`python3 scripts/check_constants.py` 通过
+- [ ] 测试已写并通过，相关守卫测试通过；未验证的部分如实说明
+- [ ] 只格式化改动范围

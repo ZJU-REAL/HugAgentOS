@@ -13,11 +13,9 @@ from starlette.concurrency import run_in_threadpool
 WAIT_SECONDS = 25
 CHECK_SECONDS = 2
 
-
 def current_snapshot(user_id):
     with SessionLocal() as db:
         return snapshot(db, user_id)
-
 
 async def directory_events(
     request: Request,
@@ -43,7 +41,6 @@ async def directory_events(
             response.headers["Cache-Control"] = "private, no-store"
             return None
         await asyncio.sleep(CHECK_SECONDS)
-
 
 def routes(route_class):
     router = APIRouter(route_class=route_class)

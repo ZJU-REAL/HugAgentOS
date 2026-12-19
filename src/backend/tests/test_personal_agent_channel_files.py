@@ -9,12 +9,12 @@ from personal_agent.channels import channel_bridge
 from personal_agent.context import AgentContext
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 from tests.db_support import session_factory
+from tests.personal_agent_db_support import patch_pa_db
 
 
 @pytest.fixture
 def channel(sessions, monkeypatch):
-    monkeypatch.setattr(channel_bridge, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, channel_bridge)
     # Retries are due at once here; test_failed_send_backs_off covers the delay.
     monkeypatch.setattr(channel_bridge, "RETRY_BASE_SEC", 0)
     conn = SimpleNamespace(channel_id="bot", channel_type="lark", owner_user_id="owner", agent_id=None)
@@ -249,8 +249,7 @@ async def test_simultaneous_sqlite_claims_only_send_one_copy(sessions, channel, 
         finally: source.close()
     engine = create_engine("sqlite:///" + str(path))
     factory = session_factory(engine)
-    monkeypatch.setattr(channel_bridge, "SessionLocal", factory)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
+    patch_pa_db(monkeypatch, factory, channel_bridge)
     barrier, guard = threading.Barrier(2), threading.Lock()
     reads = 0
 

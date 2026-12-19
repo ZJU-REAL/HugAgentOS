@@ -1,10 +1,4 @@
-"""Read-only dependency closure for capability preparation and runtime preflight.
-
-Supported declarations: components.{skills,agents,mcp,plugins}, dependencies as
-[{kind,id,required,version_constraint,platforms}], and agent's explicit ID lists.
-Runtime package maps support pip; npm/apt without a verified runtime resolver are
-reported as unverified rather than installed or assumed available.
-"""
+"""Read-only dependency closure for capability preparation and runtime preflight."""
 
 from __future__ import annotations
 from features.desktop.capabilities import skill_account
@@ -33,18 +27,14 @@ from core.capabilities.constants import BUILTIN_PROFILE, INVENTORY_NAME, LOCAL_P
 
 logger = logging.getLogger(__name__)
 
-
 class DependencyMissing(CapabilityError):
     code = "dependency_missing"
     recovery_action = "inspect_dependencies"
 
-
 from features.desktop.capabilities.dependency_declarations import _entries, _identifier
-
 
 def _parse_skill_definition(text):
     import yaml
-
     if not text.startswith("---"):
         return {}
     pieces = text.split("---", 2)
@@ -55,9 +45,7 @@ def _parse_skill_definition(text):
         raise ValueError("skill frontmatter must be an object")
     return metadata
 
-
 _cached_skill_definition = lru_cache(maxsize=256)(_parse_skill_definition)
-
 
 def skill_definition(path: Path):
     # Read on every inspection so out-of-band edits are observed. Only parsing
@@ -66,14 +54,12 @@ def skill_definition(path: Path):
     parse = _cached_skill_definition if len(text) <= 262144 else _parse_skill_definition
     return copy.deepcopy(parse(text))
 
-
 def component_hash(comp, *, fresh: bool = False):
     """A component's content digest. ``fresh`` reads every byte; see ``dir_digest``."""
     if comp.kind == "skill":
         return skill_hashes.skill_dir_hash(comp.path, fresh=fresh)
     from core.capabilities.skills.binary_files import encode_upload
     from core.capabilities.manifest_protocol import entity_content_hash
-
     from core.capabilities.archive import iter_files
 
     def read_all():
@@ -84,9 +70,7 @@ def component_hash(comp, *, fresh: bool = False):
                 if rel != INVENTORY_NAME
             }
         )
-
     return skill_hashes.dir_digest(comp.path, read_all, fresh=fresh)
-
 
 @dataclass
 class Context:
@@ -107,7 +91,6 @@ class Context:
     # Only the selected root is exempt; its dependencies must still be enabled.
     explicit_install_ids: frozenset = frozenset()
 
-
 class Inspector:
     def __init__(self, context, on_visit=None):
         self.context = context
@@ -118,12 +101,7 @@ class Inspector:
         self._on_visit = on_visit
 
     def issue(self, reason, chain, required=True, **details):
-        item = {
-            "code": "dependency_missing",
-            "reason": reason,
-            "dependency_chain": list(chain),
-            **details,
-        }
+        item = {"code": "dependency_missing", "reason": reason, "dependency_chain": list(chain), **details}
         (self.errors if required else self.warnings).append(item)
 
     def platform_ok(self, definition, chain, required):
@@ -131,12 +109,7 @@ class Inspector:
         if isinstance(extension_constraints, dict):
             definition = {**extension_constraints, **definition}
         if definition.get("execution_plane") not in (None, "local"):
-            self.issue(
-                "execution_plane_incompatible",
-                chain,
-                required,
-                recovery_action="switch_execution_plane",
-            )
+            self.issue("execution_plane_incompatible", chain, required, recovery_action="switch_execution_plane",)
         for constraint in ("architecture", "python_version", "node_version"):
             if definition.get(constraint):
                 self.issue("runtime_constraint_unverified", chain, required, constraint=constraint)
@@ -147,9 +120,7 @@ class Inspector:
         aliases = {"win32": "windows", "macos": "darwin", "mac": "darwin"}
         if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
             self.issue("platform_declaration_invalid", chain, required)
-        elif self.context.platform_name not in [
-            aliases.get(name.lower(), name.lower()) for name in names
-        ]:
+        elif self.context.platform_name not in [aliases.get(name.lower(), name.lower()) for name in names]:
             self.issue(
                 "platform_incompatible",
                 chain,
@@ -176,17 +147,13 @@ class Inspector:
                     version_constraint=constraint,
                 )
         except Exception:
-            self.issue(
-                "version_constraint_unsupported", chain, required, version_constraint=constraint
-            )
+            self.issue("version_constraint_unsupported", chain, required, version_constraint=constraint)
 
     def external(self, entry, chain, required):
         kind, key = entry.get("kind"), _identifier(entry)
         self.platform_ok(entry, chain, required)
         if kind in ("mcp", "kb", "model"):
-            available = getattr(
-                self.context, "available_" + {"mcp": "mcp", "kb": "kb", "model": "models"}[kind]
-            )
+            available = getattr(self.context, "available_" + {"mcp": "mcp", "kb": "kb", "model": "models"}[kind])
             if available is None:
                 self.issue("authorization_unverified", chain, required)
             elif key not in available:
@@ -267,10 +234,7 @@ class Inspector:
             # 同一插件本机与账号各装一份时，绑定解析器采纳的是账号级那份，本机
             # 那份是被遮蔽的副本。这里必须看同一份，否则会去检查一个根本不会被
             # 使用的副本的依赖，把整轮对话拦下。
-            inst = next(
-                (row for row in matches if row.profile_id == profile),
-                next(iter(matches), None),
-            )
+            inst = next((row for row in matches if row.profile_id == profile), next(iter(matches), None),)
             if inst:
                 iid, profile, key = inst.install_id, inst.profile_id, inst.key
         frozen = self.context.frozen_nodes.get(iid) or {}
@@ -279,12 +243,7 @@ class Inspector:
         return iid, inst, comp
 
     def effective_version(self, kind, key, label, inst):
-        """The version a requirement is checked against.
-
-        A frozen node wins, then the caller's skill binding (the run may have
-        chosen a source the installation row does not describe), then whatever
-        the installation itself reports.
-        """
+        """The version a requirement is checked against."""
         pinned = self.context.frozen_nodes.get(label) or {}
         if "version" in pinned:
             return pinned["version"]
@@ -334,11 +293,7 @@ class Inspector:
         if comp.profile not in (LOCAL_PROFILE, BUILTIN_PROFILE, skill_account.current_account_profile()):
             self.issue("not_authorized_or_missing", path, required)
             return
-        if (
-            inst
-            and inst.payload.get("owner_user_id")
-            and self.context.user_id != inst.payload["owner_user_id"]
-        ):
+        if (inst and inst.payload.get("owner_user_id") and self.context.user_id != inst.payload["owner_user_id"]):
             self.issue("not_authorized_or_missing", path, required)
             return
         self.platform_ok(entry, path, required)
@@ -360,11 +315,7 @@ class Inspector:
         pinned_hash = (self.context.pinned_hashes or {}).get(label)
         digest = ""
         if self.context.collect_hashes:
-            digest = (
-                pinned_hash[1]
-                if pinned_hash and pinned_hash[0] == comp.revision
-                else component_hash(comp)
-            )
+            digest = (pinned_hash[1] if pinned_hash and pinned_hash[0] == comp.revision else component_hash(comp))
         self.nodes[label] = {
             "install_id": label,
             "kind": kind,
@@ -384,32 +335,21 @@ class Inspector:
         self.platform_ok(definition, path, required)
         children = _entries(definition, kind)
         if kind == "plugin" and not children:
-            self.issue(
-                "legacy_components_unknown",
-                path,
-                required,
-                recovery_action="confirm_plugin_components",
-            )
+            self.issue("legacy_components_unknown", path, required, recovery_action="confirm_plugin_components",)
         for child in children:
             self.visit(child, comp.profile, path, required)
 
     def visit_roots(self, roots):
-        """Independent root paths, with deterministic merging of all constraints.
-
-        Only use with read-only callbacks and a detached installation snapshot.
-        Do not skip shared nodes: two paths may impose different requirements.
-        """
+        """Independent root paths, with deterministic merging of all constraints."""
         roots = list(roots)
         if os.name != "nt" or len(roots) < 8 or self.context.installations is None:
             for entry, profile in roots:
                 self.visit(entry, profile)
             return
-
         def inspect_root(root):
             probe = Inspector(self.context, on_visit=self._on_visit)
             probe.visit(*root)
             return probe
-
         with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cap-deps") as pool:
             pending = [pool.submit(copy_context().run, inspect_root, root) for root in roots]
             for future in pending:
@@ -431,7 +371,6 @@ class Inspector:
             "warnings": self.warnings,
             "nodes": list(self.nodes.values()),
         }
-
 
 def check_installation(
     inst,
@@ -458,7 +397,6 @@ def check_installation(
     inspector.visit({"kind": inst.kind, "id": inst.key}, inst.profile_id)
     return inspector.report()
 
-
 def require_report(report):
     if not report["ready"]:
         # The user-facing text is fixed because dependency metadata can carry
@@ -482,12 +420,10 @@ def require_report(report):
             },
         )
 
-
 def allowed_model_ids(user_id):
     """Reuse the live model gateway's role/user-switch authorization policy."""
     from core.db.models import ModelProvider
     from features.desktop.capability.models import _model_provider_allowed
-
     with registry._session() as db:
         return {
             str(row.provider_id)

@@ -9,6 +9,7 @@ from core.harness.registry import registry
 from personal_agent import access
 from personal_agent import extension
 from personal_agent.context import AgentContext
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions  # noqa: F401  (shared fixture)
 from personal_agent.constants import MODULE_NAME
 
@@ -67,8 +68,7 @@ def test_revoked_user_stops_background_work(sessions, empty_registry, monkeypatc
     from personal_agent.worker import executor as module
 
     registry.mark_enabled(MODULE_NAME)
-    monkeypatch.setattr(module, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, module)
     with sessions() as db:
         grant(db, "owner")
         service = AgentContext(db, "owner")

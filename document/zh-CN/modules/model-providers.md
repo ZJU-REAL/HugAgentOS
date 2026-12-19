@@ -51,6 +51,12 @@ OpenAI 兼容上游有两套接口：较老的 `POST /chat/completions` 和较�
 
 人工在模型配置表单的「接口协议」里选定后，该选择永远优先，探测不再覆盖。Azure OpenAI 按部署寻址 Responses，与通用客户端的 URL 结构不同，始终使用 Chat Completions。
 
+走 Chat Completions 的端点，保存时还会探测思考放在哪个字段上（`reasoning_content` 或 `reasoning`），写入 `extra_config.reasoning_field`：用默认的思考开关发一句话，读到第一帧思考就断开。调用过工具的那一轮要把模型自己的思考回传给它，字段名必须用它自己的；模型加载时带上这个值，对话中不再判断。先出现正文说明该开关下不思考，记为空串；请求失败不写，升级前已存在的模型由启动时补齐。未探测到字段时回传沿用 `reasoning_content`。
+
+保存对话模型时还会确定「怎么关掉它的思考」，写入 `extra_config.thinking_off`（`core/models/thinking_off.py`）。各端点认的开关不同，所以靠观察而不是按模型名猜：先在端点自己那条线上发一句不带任何开关的短请求（`max_tokens` 32），回复里没有思考（没有 `reasoning_content` / `reasoning` 正文、没有非空的 `<think>` 块、没有计入的思考 token）就记 `not_thinking`；否则按顺序逐个试候选开关，第一个让回复不再思考的就记下：`chat_template_kwargs`（`{"enable_thinking": false}`，也是以前对所有端点都发的那个）、`enable_thinking`（请求顶层的 `false`）、`reasoning_effort_none` / `reasoning_effort_minimal`（`reasoning_effort`，Responses 线上是 `reasoning.effort`）、`no_think_prompt`（在最新一条用户消息前加 `/no_think`）。400/422 表示端点拒收这个候选；都不管用记 `unavailable`。鉴权、网络、5xx 失败什么都不写。只探 OpenAI 线路的端点（Azure 的传输层会剥掉附加字段）。修改端点、模型名、供应商或接口协议会清掉这个值，下次保存重新探。
+
+升级前已存在的对话模型由启动时在协议和思考字段之后补齐。首次使用时仍未探明的模型当场探一次（辅助调用最多等自己的超时；构造模型从不等待，在后台探）并写回该行；在此之前请求照旧发（Chat Completions 发 `chat_template_kwargs`；Responses 线上的辅助调用什么都不发）。凡是调用方要关思考的地方都读这个值：「快速」/「极速」模式以及在其中运行的循环与计划、标题摘要、追问、上下文压缩摘要、知识库简介和其他单轮辅助调用。关思考仍是调用方的意图，只是它落到线上的方式取自这个值。记忆抽取同样读它所用模型的事实：思考正文按记录的 `reasoning_field` 读取，3000 token 的思考余量只在事实表明该模型会思考（或尚未探测）时才加。
+
 ### 上下文窗口自动探测
 
 `context_length` 决定请求装配预算与自动压缩阈值，填错会让模型在真实窗口的一半就开始压缩，因此运行期**没有默认兜底**——留空的模型无法投入使用。为免去人工查手册，保存供应商时若该字段为空，系统会向上游探测真实窗口；模型配置表单里也有「自动探测」按钮可随时触发（接口：`POST /v1/models/providers/detect-context`）。
@@ -69,6 +75,15 @@ OpenAI 兼容上游有两套接口：较老的 `POST /chat/completions` 和较�
 - **只认明确指向"上下文长度"的信号。** 上游若只回报 `max_tokens` 上限（多数厂商的输出上限远小于上下文窗口），该数字只会写进探测说明供人参考，**不会**被采纳为窗口——采纳它就会重演"在半个窗口处开始压缩"。
 - **不做超长 prompt 探测。** 那种做法在自建 vLLM 上最准，但网关型供应商可能真的接受并推理六位数 token 的请求，产生实际费用。
 - 人工填写的值**永远优先**，自动探测只写入空字段；自动填入的值会记 `context_length_source` 标记，在配置界面提示"尚未人工确认"，保存一次即视为确认。
+
+### 向量模型的维度
+
+向量模型有两件事必须是记录下来的事实，而不是猜测：模型原生输出多少维，以及端点是否接受 OpenAI 的 `dimensions` 参数（matryoshka 截断；qwen3 系列会直接拒绝，有的端点收下但忽略）。保存或测试向量模型时，后端发两次很小的 `/embeddings` 请求：第一次不带参数，量出原生维度；第二次带上 `dimensions`（配置了目标维度就用它，否则用原生维度的一半），只有返回长度恰好等于所请求的维度才算支持。结论写进 `extra_config`（`embedding_native_dim`、`embedding_accepts_dimensions`、`embedding_probed_for`），读取与写入都集中在 `core/models/embedding_facts.py`。
+
+- 表单里的「维度」（`extra_config.dimensions`）是可选的目标维度。只有端点支持时才随请求发送，向量与集合都按它建；不支持时不发送，向量保持原生维度，并在日志里给出警告。留空即用原生维度。
+- 结论绑定「端点 + 模型名 + 目标维度」，三者任一变化即视为过期并重新探测；只改名称等其他字段不会重复探测。探不出结论（上游不可达、鉴权失败、5xx）时什么都不写。
+- 升级前已有的向量模型由启动时的幂等补齐探测一次；补齐时上游不可达的，在首次使用时探测一次并写库，此后运行期只读记录，没有任何默认维度兜底。仍探不出时，知识库与记忆直接报错"输出维度尚未探明"，不会按猜测的维度建集合。
+- 记录的维度与已存在的知识库集合不一致时，操作直接中止并保留原集合，需按显式重建流程重新索引；pgvector 记忆表同样拒绝静默改表。
 
 ## 视觉桥：让纯文本模型能读图
 
@@ -119,7 +134,7 @@ DeepSeek、GLM、Qwen 文本版这类主力模型看不见图片。视觉桥的�
 运行时模型实例统一由 `make_chat_model()` 构造，按供应商规格（`get_spec(provider)`）分派：`native` 引擎走原生供应商实现，`litellm` 引擎走 LiteLLM，其余（含 azure_openai 与各 OpenAI 兼容预设）走 `OpenAICompatChatModel`，需要时改用 Responses 协议。返回值统一为 AgentScope 2.0 `ChatModelBase`。
 
 1. **请求与流式读超时**：`make_chat_model()` 固定使用 600 秒，避免旧的供应商/智能体配置恢复更短的流式超时。它限制一次请求/一次流读取的等待，不是多轮任务总时长；重试与故障切换仍可能增加总等待时间。
-2. **思考链开关**：Qwen / MiniMax 等 OpenAI 兼容端点的思考开关走 `extra_body.chat_template_kwargs`（`enable_thinking` / `thinking` / `reasoning_effort`），每次调用注入。
+2. **思考链开关**：开着思考时，Qwen / MiniMax 等 OpenAI 兼容端点每次调用注入 `extra_body.chat_template_kwargs`（`enable_thinking` / `thinking` / `reasoning_effort`）。关思考（`disable_thinking`）时只发给这个模型探明的那个开关（`extra_config.thinking_off`，见上文）；端点只认提示词开关时，在最新一条用户消息前加 `/no_think`。
 3. **上下文窗口**：未显式传入 `context_size` 时按模型名从管理台模型配置解析真实窗口；未配置会直接报错，要求补全配置。
 
 重试策略：模型层 `max_retries=0`，由 agent 层 `ModelConfig(max_retries=3)` 独占重试，避免两层重试倍乘。
@@ -131,7 +146,7 @@ DeepSeek、GLM、Qwen 文本版这类主力模型看不见图片。视觉桥的�
 ```
 chat_mode → hooks._resolve_chat_mode(agent.state)
           → hooks._get_main_model(mode)        # 事件循环隔离的实例缓存，随数据库配置版本失效
-   turbo/fast → disable_thinking=True（turbo 另在 agent 装配层裁剪为仅检索工具，见提示词/对话文档）
+   turbo/fast → disable_thinking=True，按该模型探明的关思考开关发出（turbo 另在 agent 装配层裁剪为仅检索工具，见提示词/对话文档）
    medium → 思考开（supports_reasoning_effort 时带 effort=medium）
    high/max → reasoning_effort=high/max（端点须声明支持）
 ```

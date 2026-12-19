@@ -1,24 +1,11 @@
 import assert from 'node:assert/strict';
 import '../src/api';
 
-const listeners: { onmessage: ((message: { data: string }) => void) | null }[] = [];
-class FakeSocket {
-  onmessage = null;
-  constructor(url: URL) {
-    assert.equal(url.href, 'ws://127.0.0.1:9/__desktop/events/socket');
-    listeners.push(this);
-  }
-  close() {}
-}
-Object.assign(globalThis, {
-  window: { __HG_DESKTOP__: { provision_mode: 'dual', server_base: 'https://cloud.example' } },
-  WebSocket: FakeSocket,
-  location: { href: 'http://127.0.0.1:9/' },
-});
+import { installDesktopSocket } from './lib/ts-test-helpers';
+const { frame } = installDesktopSocket({ provision_mode: 'dual', server_base: 'https://cloud.example' });
 const { useDeploymentModeStore } = await import('../src/stores/deploymentModeStore');
 const service = { phase: 'error', progress: 0, message: 'service failed', ready: false };
 const bridge = { identity_ready: false, capabilities_ready: false, models_ready: false };
-const frame = (value: unknown) => listeners.at(-1)!.onmessage!({ data: JSON.stringify(value) });
 frame({ ...service, bridge });
 assert.deepEqual(useDeploymentModeStore.getState().localService, service,
   'flattened setup status must reach the retry UI');

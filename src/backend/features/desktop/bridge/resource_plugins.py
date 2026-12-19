@@ -3,19 +3,15 @@
 import json
 from fastapi import HTTPException
 
-
 def package_root(installed):
     revision = (installed.get("import_report") or {}).get("package_revision")
     if revision:
         from core.db.engine import SessionLocal
         from core.capabilities.plugins.packaging.runtime_assets import materialize
-
         with SessionLocal() as db:
             return materialize(db, revision)
     from core.capabilities.plugins.packaging.sources import resolve_plugin_dir
-
     return resolve_plugin_dir(installed["slug"])
-
 
 def package_files(installed):
     ui = installed.get("ui_contributions") or {}
@@ -26,7 +22,6 @@ def package_files(installed):
     if root is None:
         raise ValueError("plugin_package_missing")
     from extensions.mcp_servers._ports import PORTS
-
     declarations = json.loads((root / "mcp.json").read_text())["mcpServers"]
     native = {}
     for record in (installed.get("import_report") or {}).get("imported", []):
@@ -40,10 +35,7 @@ def package_files(installed):
     files = {}
     # Workers and Canvas assets are part of the same content-hashed revision.
     # Connector credentials and independent skill bundles are not exported here.
-    for directory in {
-        "web",
-        *(module["resource"]["entry"] for module in modules if module.get("resource")),
-    }:
+    for directory in {"web", *(module["resource"]["entry"] for module in modules if module.get("resource")),}:
         source = (root / directory).resolve()
         if not source.is_relative_to(root.resolve()) or not source.is_dir():
             raise ValueError("plugin_package_missing")
@@ -51,15 +43,11 @@ def package_files(installed):
             if path.is_symlink():
                 raise ValueError("package_symlink_not_allowed")
             if path.is_file() and "__pycache__" not in path.parts:
-                files["package/" + path.relative_to(root).as_posix()] = path.read_text(
-                    encoding="utf-8"
-                )
+                files["package/" + path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8")
     return files, native
-
 
 def local_config(server, user_id, profile):
     from core.config.settings import settings
-
     if not settings.deploy.is_local:
         return None
     from features.desktop.capabilities import device_catalog, store
@@ -68,23 +56,14 @@ def local_config(server, user_id, profile):
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
     from core.config.mcp_config import mcp_http_url as _mcp_http_url
     from extensions.mcp_servers._ports import PORTS
-
     for inst in device_catalog.installations("plugin", user_id=user_id):
-        if inst.profile_id != profile or server["server_id"] not in inst.payload.get(
-            "components", {}
-        ).get("mcp", []):
+        if inst.profile_id != profile or server["server_id"] not in inst.payload.get("components", {}).get("mcp", []):
             continue
-        comp = (
-            store.get("plugin", profile, inst.key, inst.resolved_revision)
-            if inst.resolved_revision
-            else None
-        )
+        comp = (store.get("plugin", profile, inst.key, inst.resolved_revision) if inst.resolved_revision else None)
         if comp is None:
             raise HTTPException(409, "plugin_package_missing")
         definition = load_manifest(comp)
-        modules = (
-            (definition.get("ui_contributions") or {}).get("contributes", {}).get("modules", [])
-        )
+        modules = ((definition.get("ui_contributions") or {}).get("contributes", {}).get("modules", []))
         if not any(module.get("resource") for module in modules):
             return None
         if not inst.ready or not enabled_for(inst, user_id):
@@ -97,10 +76,7 @@ def local_config(server, user_id, profile):
         for module in modules:
             if module.get("resource"):
                 source = comp.path / "package" / module["resource"]["entry"]
-                if (
-                    not source.resolve().is_relative_to((comp.path / "package").resolve())
-                    or not source.is_dir()
-                ):
+                if (not source.resolve().is_relative_to((comp.path / "package").resolve()) or not source.is_dir()):
                     raise HTTPException(409, "plugin_package_missing")
         return {
             "transport": "streamable_http",

@@ -1,13 +1,4 @@
-"""Write-back snapshots + rollback for desktop local files (ticket #08).
-
-Before the agent overwrites a file inside a local project, we copy the current
-content into a snapshot store (``~/.hugagent/local_snapshots``). The user can then
-roll the file back to its previous version. Best-effort and non-fatal: a snapshot
-failure never blocks the write.
-
-Edition-agnostic shared ``core`` module, active only in the desktop local backend
-(the callers gate on ``local_mode_enabled()``); cloud/web never snapshots.
-"""
+"""Write-back snapshots + rollback for desktop local files (ticket #08)."""
 
 from __future__ import annotations
 from core.infra.time import utc_now
@@ -22,31 +13,21 @@ from typing import List, Optional
 _LOCK = threading.Lock()
 _MAX_PER_FILE = 10
 
-
 def _data_dir() -> Path:
     from core.config.runtime_env import local_data_dir
-
     return local_data_dir()
-
 
 def _snap_root() -> Path:
     return _data_dir() / "local_snapshots"
 
-
 def _key(real_path: str) -> str:
     return hashlib.sha256(real_path.encode("utf-8")).hexdigest()[:16]
-
 
 def _dir_for(real_path: str) -> Path:
     return _snap_root() / _key(real_path)
 
-
 def snapshot(real_path: str) -> Optional[str]:
-    """Copy the current content of ``real_path`` into the snapshot store.
-
-    Returns the snapshot file path, or ``None`` if there was nothing to back up
-    (new file) or on any error. Never raises.
-    """
+    """Copy the current content of ``real_path`` into the snapshot store."""
     try:
         real = os.path.realpath(os.path.expanduser(real_path))
         if not os.path.isfile(real):
@@ -63,7 +44,6 @@ def snapshot(real_path: str) -> Optional[str]:
     except Exception:
         return None
 
-
 def _prune(d: Path) -> None:
     backups = sorted(d.glob("*.bak"))
     for old in backups[:-_MAX_PER_FILE]:
@@ -72,14 +52,12 @@ def _prune(d: Path) -> None:
         except OSError:
             pass
 
-
 def list_snapshots(real_path: str) -> List[str]:
     real = os.path.realpath(os.path.expanduser(real_path))
     d = _dir_for(real)
     if not d.is_dir():
         return []
     return [p.stem for p in sorted(d.glob("*.bak"))]
-
 
 def rollback(real_path: str) -> bool:
     """Restore ``real_path`` to its most recent snapshot. Returns True on success."""
@@ -100,7 +78,6 @@ def rollback(real_path: str) -> bool:
     except Exception:
         return False
 
-
 def list_snapshotted_files() -> List[dict]:
     """All files that currently have snapshots: ``[{path, count}]``."""
     root = _snap_root()
@@ -119,23 +96,15 @@ def list_snapshotted_files() -> List[dict]:
                 pass
     return out
 
-
 def maybe_snapshot_local(physical_path: str) -> None:
-    """Snapshot before a write when in local mode and the target is a local file.
-
-    ``physical_path`` is the model-facing sandbox path (e.g.
-    ``/workspace/local/<slug>/x``). Resolves it to the real host file and
-    snapshots. No-op outside local mode. Never raises.
-    """
+    """Snapshot before a write when in local mode and the target is a local file."""
     try:
         from core.config.local_mode import local_mode_enabled
-
         if not local_mode_enabled():
             return
         real = os.path.realpath(physical_path)
         snapshot(real)
     except Exception:
         pass
-
 
 __all__ = ["snapshot", "list_snapshots", "rollback", "maybe_snapshot_local"]

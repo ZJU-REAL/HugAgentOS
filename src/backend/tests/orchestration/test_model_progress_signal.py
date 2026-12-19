@@ -11,7 +11,6 @@ from core.llm import constants as llm_constants
 import asyncio
 from types import SimpleNamespace
 
-import core.llm.runtime.streaming as streaming_mod
 import pytest
 from core.llm.runtime.streaming import StreamingAgent
 

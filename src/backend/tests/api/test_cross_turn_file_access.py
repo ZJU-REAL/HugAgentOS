@@ -12,18 +12,15 @@ from previous turns (both user-uploaded and AI-generated):
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 import core.chat.context as chat_context
+from core.llm.runtime.file_context import build_historical_files_context as _build_historical_files_context
 from tests.db_support import share_factory
 
-# ── helpers ────────────────────────────────────────────────────────────────
 
-
-def _make_msg(role, extra_data, created_at):
-    return SimpleNamespace(
-        role=role,
-        extra_data=extra_data or {},
-        created_at=created_at,
-    )
+def _make_msg(role, extra_data, created_at=None):
+    return SimpleNamespace(role=role, extra_data=extra_data or {}, created_at=created_at or datetime.utcnow())
 
 
 def _make_art(
@@ -37,6 +34,7 @@ def _make_art(
     parsed_text=None,
     created_at=None,
     chat_id="chat_x",
+    extra_data=None,
 ):
     return SimpleNamespace(
         artifact_id=artifact_id,
@@ -50,15 +48,13 @@ def _make_art(
         parsed_at=None,
         parse_error=None,
         deleted_at=datetime.utcnow() if deleted else None,
-        extra_data={"source": source},
+        extra_data={"source": source} if extra_data is None else extra_data,
         created_at=created_at or datetime.utcnow(),
     )
 
 
 class _MockQuery:
-    """Mock SQLAlchemy query. Assumes tests provide rows in ascending order;
-    treats order_by() as a descending sort (matches production's .desc() call
-    pattern), so .limit(N) returns the most recent N in desc order."""
+    """Mock SQLAlchemy query: order_by() reverses ascending rows so .limit(N) keeps most recent N."""
 
     def __init__(self, rows):
         self._rows = rows
@@ -80,21 +76,23 @@ class _MockQuery:
 
 
 class _MockSession:
-    """Route queries by model: ChatMessage → messages, Artifact → artifacts."""
+    """Route queries by model: ChatMessage -> messages, Artifact -> artifacts."""
 
     def __init__(self, artifacts=None, messages=None):
         self._artifacts = artifacts or []
         self._messages = messages or []
         self.committed = False
 
-    def query(self, model):
+    def query(self, model, *more):
         try:
             from core.db.models import Artifact as ArtifactModel
-            from core.db.models import ChatMessage
         except Exception:
             return _MockQuery(self._artifacts)
-        if model is ChatMessage:
-            return _MockQuery(self._messages)
+        if more:
+            # The history scan selects only the file lists of each message.
+            return _MockQuery(
+                [((m.extra_data or {}).get("attachments"), (m.extra_data or {}).get("artifacts")) for m in self._messages]
+            )
         if model is ArtifactModel:
             return _MockQuery(self._artifacts)
         return _MockQuery([])
@@ -109,11 +107,14 @@ class _MockSession:
         return False
 
 
-# ── _collect_historical_attachments ────────────────────────────────────────
+def _collect(monkeypatch, *, messages=(), artifacts=(), exclude=None):
+    share_factory(monkeypatch, lambda: _MockSession(artifacts=list(artifacts), messages=list(messages)))
+    return chat_context.collect_historical_attachments(
+        "chat_x", "user_1", set() if exclude is None else exclude
+    )
 
 
 def test_collect_historical_includes_user_uploaded(monkeypatch):
-
     t0 = datetime.utcnow()
     messages = [
         _make_msg("user", {"attachments": [{"file_id": "ua_1"}]}, t0),
@@ -129,32 +130,19 @@ def test_collect_historical_includes_user_uploaded(monkeypatch):
             source="user_upload",
         ),
     ]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+    result = _collect(monkeypatch, messages=messages, artifacts=artifacts)
     assert [r["file_id"] for r in result] == ["ua_1", "ua_2"]
-    assert result[0]["summary"] == "PDF summary A"
-    assert result[0]["source"] == "user_upload"
+    assert (result[0]["summary"], result[0]["source"]) == ("PDF summary A", "user_upload")
 
 
 def test_collect_historical_includes_ai_generated_from_assistant_messages(monkeypatch):
-    """AI-generated artifacts live in assistant messages' extra_data["artifacts"]
-    (not in user messages). Must be scanned too."""
-
+    """AI-generated artifacts live in assistant messages' extra_data['artifacts']. Must be scanned too."""
     t0 = datetime.utcnow()
     messages = [
         _make_msg("user", {"attachments": [{"file_id": "ua_1"}]}, t0),
         _make_msg(
             "assistant",
-            {
-                "artifacts": [
-                    {"file_id": "ai_rpt1", "name": "report.docx"},
-                    {"file_id": "ai_chart1", "name": "chart.png"},
-                ]
-            },
+            {"artifacts": [{"file_id": "ai_rpt1", "name": "report.docx"}, {"file_id": "ai_chart1", "name": "chart.png"}]},
             t0 + timedelta(seconds=5),
         ),
     ]
@@ -167,34 +155,18 @@ def test_collect_historical_includes_ai_generated_from_assistant_messages(monkey
             summary="Q4 financial review",
             source="ai_generated",
         ),
-        _make_art(
-            "ai_chart1", filename="sales_chart.png", mime_type="image/png", source="ai_generated"
-        ),
+        _make_art("ai_chart1", filename="sales_chart.png", mime_type="image/png", source="ai_generated"),
     ]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+    result = _collect(monkeypatch, messages=messages, artifacts=artifacts)
     ids = [r["file_id"] for r in result]
     assert "ua_1" in ids and "ai_rpt1" in ids and "ai_chart1" in ids
     sources = {r["file_id"]: r["source"] for r in result}
-    assert sources["ua_1"] == "user_upload"
-    assert sources["ai_rpt1"] == "ai_generated"
+    assert (sources["ua_1"], sources["ai_rpt1"]) == ("user_upload", "ai_generated")
 
 
 def test_collect_historical_finds_imported_artifact_from_other_chat(monkeypatch):
-    """Regression: when a user imports a file from 'My Space', the artifact's
-    `chat_id` still points to the original chat. The scan-messages approach
-    must still find it because the current chat's user message references its
-    file_id."""
-
-    t0 = datetime.utcnow()
-    messages = [
-        _make_msg("user", {"attachments": [{"file_id": "ai_imported_rpt"}]}, t0),
-    ]
-    # Artifact's chat_id belongs to a DIFFERENT chat (where it was originally generated).
+    """Imported 'My Space' artifact keeps its original chat_id; scanning current chat messages still finds it."""
+    messages = [_make_msg("user", {"attachments": [{"file_id": "ai_imported_rpt"}]})]
     artifacts = [
         _make_art(
             "ai_imported_rpt",
@@ -202,196 +174,174 @@ def test_collect_historical_finds_imported_artifact_from_other_chat(monkeypatch)
             summary="第四季度销售同比增长 15%",
             source="ai_generated",
             chat_id="some_OTHER_chat_xyz",
-        ),
+        )
     ]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+    result = _collect(monkeypatch, messages=messages, artifacts=artifacts)
     assert [r["file_id"] for r in result] == ["ai_imported_rpt"]
     assert result[0]["summary"] == "第四季度销售同比增长 15%"
 
 
 def test_collect_historical_infers_source_from_id_prefix(monkeypatch):
-
     t0 = datetime.utcnow()
     messages = [
         _make_msg("user", {"attachments": [{"file_id": "ua_abc"}]}, t0),
-        _make_msg(
-            "assistant", {"artifacts": [{"file_id": "chart_xyz"}]}, t0 + timedelta(seconds=5)
+        _make_msg("assistant", {"artifacts": [{"file_id": "chart_xyz"}]}, t0 + timedelta(seconds=5)),
+    ]
+    artifacts = [
+        _make_art("ua_abc", filename="x.pdf", extra_data={}),
+        _make_art("chart_xyz", filename="c.png", extra_data={}),
+    ]
+    by_id = {r["file_id"]: r["source"] for r in _collect(monkeypatch, messages=messages, artifacts=artifacts)}
+    assert (by_id["ua_abc"], by_id["chart_xyz"]) == ("user_upload", "ai_generated")
+
+
+@pytest.mark.parametrize(
+    ("messages_spec", "exclude", "expected_ids"),
+    [
+        pytest.param(
+            [({"attachments": [{"file_id": "ua_1"}, {"file_id": "ua_2"}]}, 0)],
+            {"ua_1"},
+            ["ua_2"],
+            id="excludes_current_turn_file_ids",
         ),
-    ]
-    art_user = _make_art("ua_abc", filename="x.pdf")
-    art_user.extra_data = {}
-    art_ai = _make_art("chart_xyz", filename="c.png")
-    art_ai.extra_data = {}
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=[art_user, art_ai], messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
-    by_id = {r["file_id"]: r["source"] for r in result}
-    assert by_id["ua_abc"] == "user_upload"
-    assert by_id["chart_xyz"] == "ai_generated"
-
-
-def test_collect_historical_excludes_current_turn_file_ids(monkeypatch):
-
-    t0 = datetime.utcnow()
-    messages = [
-        _make_msg("user", {"attachments": [{"file_id": "ua_1"}, {"file_id": "ua_2"}]}, t0),
-    ]
-    artifacts = [_make_art("ua_1"), _make_art("ua_2")]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments(
-        "chat_x", "user_1", exclude_file_ids={"ua_1"}
-    )
-    assert [r["file_id"] for r in result] == ["ua_2"]
-
-
-def test_collect_historical_dedupes_across_messages(monkeypatch):
-    """Same file_id referenced in multiple messages → returned once."""
-
-    t0 = datetime.utcnow()
-    messages = [
-        _make_msg("user", {"attachments": [{"file_id": "ua_1"}]}, t0),
-        _make_msg(
-            "user",
-            {"attachments": [{"file_id": "ua_1"}, {"file_id": "ua_2"}]},
-            t0 + timedelta(seconds=5),
+        pytest.param(
+            [
+                ({"attachments": [{"file_id": "ua_1"}]}, 0),
+                ({"attachments": [{"file_id": "ua_1"}, {"file_id": "ua_2"}]}, 5),
+            ],
+            set(),
+            ["ua_1", "ua_2"],
+            id="dedupes_across_messages",
         ),
-    ]
-    artifacts = [_make_art("ua_1"), _make_art("ua_2")]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
-    assert [r["file_id"] for r in result] == ["ua_1", "ua_2"]
-
-
-def test_collect_historical_marks_missing_artifact_as_deleted(monkeypatch):
-    """Message references a file_id but no Artifact row exists → deleted."""
-
+    ],
+)
+def test_collect_historical_filtering_and_dedup(monkeypatch, messages_spec, exclude, expected_ids):
     t0 = datetime.utcnow()
-    messages = [_make_msg("user", {"attachments": [{"file_id": "ua_missing"}]}, t0)]
+    messages = [_make_msg("user", extra, t0 + timedelta(seconds=dt)) for extra, dt in messages_spec]
+    result = _collect(monkeypatch, messages=messages, artifacts=[_make_art("ua_1"), _make_art("ua_2")], exclude=exclude)
+    assert [r["file_id"] for r in result] == expected_ids
 
-    import core.db.engine as engine_mod
 
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=[], messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+@pytest.mark.parametrize(
+    ("file_id", "artifacts", "check_no_summary"),
+    [
+        pytest.param("ua_missing", [], False, id="missing_artifact"),
+        pytest.param("ua_foreign", [_make_art("ua_foreign", user_id="other_user", summary="secret")], True, id="foreign_user_artifact"),
+    ],
+)
+def test_collect_historical_marks_unavailable_as_deleted(monkeypatch, file_id, artifacts, check_no_summary):
+    messages = [_make_msg("user", {"attachments": [{"file_id": file_id}]})]
+    result = _collect(monkeypatch, messages=messages, artifacts=artifacts)
     assert result[0]["deleted"] is True
-
-
-def test_collect_historical_hides_foreign_user_artifact(monkeypatch):
-    """An artifact owned by a different user → returned as deleted (no content)."""
-
-    t0 = datetime.utcnow()
-    messages = [_make_msg("user", {"attachments": [{"file_id": "ua_foreign"}]}, t0)]
-    artifacts = [_make_art("ua_foreign", user_id="other_user", summary="secret")]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
-    assert result[0]["deleted"] is True
-    assert "summary" not in result[0] or not result[0].get("summary")
+    if check_no_summary:
+        assert "summary" not in result[0] or not result[0].get("summary")
 
 
 def test_collect_historical_empty_inputs_returns_empty():
-
     assert chat_context.collect_historical_attachments(None, "user_1", set()) == []
     assert chat_context.collect_historical_attachments("", "user_1", set()) == []
     assert chat_context.collect_historical_attachments("c", "", set()) == []
 
 
 def test_collect_historical_no_messages_returns_empty(monkeypatch):
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=[], messages=[]))
-    assert chat_context.collect_historical_attachments("chat_x", "user_1", set()) == []
+    assert _collect(monkeypatch) == []
 
 
 def test_collect_historical_honors_soft_cap(monkeypatch):
-
     t0 = datetime.utcnow()
-    messages = [
-        _make_msg("user", {"attachments": [{"file_id": f"ua_{i:02d}"}]}, t0 + timedelta(seconds=i))
-        for i in range(50)
-    ]
-    artifacts = [
-        _make_art(f"ua_{i:02d}", summary="x" * 200, filename=f"f{i}.txt") for i in range(50)
-    ]
-
-    import core.db.engine as engine_mod
-
-    share_factory(monkeypatch, lambda: _MockSession(artifacts=artifacts, messages=messages))
-
-    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+    messages = [_make_msg("user", {"attachments": [{"file_id": f"ua_{i:02d}"}]}, t0 + timedelta(seconds=i)) for i in range(50)]
+    artifacts = [_make_art(f"ua_{i:02d}", summary="x" * 200, filename=f"f{i}.txt") for i in range(50)]
+    result = _collect(monkeypatch, messages=messages, artifacts=artifacts)
     assert 0 < len(result) < 50
-    # Most recent preserved
     assert result[-1]["file_id"] == "ua_49"
 
 
-def test_extract_message_file_ids_reads_both_keys():
+def test_referenced_file_ids_reads_both_lists():
     """Unit test for the low-level extractor: user.attachments + assistant.artifacts."""
-    from core.chat.context import _extract_message_file_ids
+    from core.chat.context import _referenced_file_ids
 
-    user_msg = _make_msg(
-        "user", {"attachments": [{"file_id": "ua_1"}, {"file_id": "ua_2"}]}, datetime.utcnow()
+    assert _referenced_file_ids([{"file_id": "ua_1"}, {"file_id": "ua_2"}], None) == ["ua_1", "ua_2"]
+    assert _referenced_file_ids(None, [{"file_id": "ai_1"}]) == ["ai_1"]
+    assert _referenced_file_ids(None, None) == []
+    assert _referenced_file_ids([{"file_id": "  "}, "junk", {"name": "x"}], []) == []
+
+
+def test_history_scan_reads_only_the_file_lists_not_whole_rows(monkeypatch):
+    """The per-turn scan must not pull message bodies or model_steps out of the database."""
+    from sqlalchemy import event
+
+    from core.db.models import Artifact, ChatMessage, ChatSession, UserFolder, UserShadow
+    from tests.db_support import memory_engine, session_factory
+
+    engine = memory_engine(
+        tables=[UserShadow.__table__, ChatSession.__table__, ChatMessage.__table__,
+                UserFolder.__table__, Artifact.__table__]
     )
-    asst_msg = _make_msg("assistant", {"artifacts": [{"file_id": "ai_1"}]}, datetime.utcnow())
-    assert _extract_message_file_ids(user_msg) == ["ua_1", "ua_2"]
-    assert _extract_message_file_ids(asst_msg) == ["ai_1"]
-    assert _extract_message_file_ids(_make_msg("user", None, datetime.utcnow())) == []
+    sessions = session_factory(engine)
+    with sessions() as db:
+        db.add(UserShadow(user_id="user_1", user_center_id="uc_1", username="u"))
+        db.add(ChatSession(chat_id="chat_x", user_id="user_1"))
+        big = [{"kind": "assistant", "blocks": [{"type": "text", "text": "x" * 1000}]}]
+        rows = [
+            ("user", {"attachments": [{"file_id": "ua_1"}]}),
+            ("assistant", {"artifacts": [{"file_id": "ai_1"}], "segments": [{"type": "text"}]}),
+            ("user", {}),
+            ("assistant", {"attachments": [{"file_id": "ua_1"}], "artifacts": None}),
+        ]
+        for seq, (role, extra) in enumerate(rows, start=1):
+            db.add(ChatMessage(message_id=f"m{seq}", chat_id="chat_x", chat_seq=seq, role=role,
+                               content="body", model_steps=big, extra_data=extra))
+        for fid in ("ua_1", "ai_1"):
+            db.add(Artifact(artifact_id=fid, user_id="user_1", chat_id="chat_x", type="document",
+                            title=fid, filename=f"{fid}.txt", size_bytes=1, mime_type="text/plain",
+                            storage_key=f"k/{fid}", summary=f"about {fid}"))
+        db.commit()
+    statements = []
+    event.listen(engine, "before_cursor_execute",
+                 lambda conn, cursor, statement, *a: statements.append(statement))
+
+    share_factory(monkeypatch, sessions)
+    result = chat_context.collect_historical_attachments("chat_x", "user_1", set())
+
+    assert [r["file_id"] for r in result] == ["ua_1", "ai_1"]
+    assert result[1]["summary"] == "about ai_1"
+    scan = next(s for s in statements if "chat_messages" in s)
+    assert "model_steps" not in scan and "content" not in scan and "thinking" not in scan
 
 
-# ── _build_historical_files_context — source labels ───────────────────────
-
-
-def test_build_historical_context_labels_source():
-    from core.llm.runtime.file_context import build_historical_files_context as _build_historical_files_context
-
-    files = [
-        {"file_id": "ua_1", "name": "user.pdf", "source": "user_upload", "summary": "S1"},
-        {"file_id": "ai_1", "name": "ai.docx", "source": "ai_generated", "summary": "S2"},
-    ]
+@pytest.mark.parametrize(
+    ("files", "expected_substrings", "any_of"),
+    [
+        pytest.param(
+            [
+                {"file_id": "ua_1", "name": "user.pdf", "source": "user_upload", "summary": "S1"},
+                {"file_id": "ai_1", "name": "ai.docx", "source": "ai_generated", "summary": "S2"},
+            ],
+            ("用户上传", "AI 生成", "user.pdf", "ai.docx"),
+            (),
+            id="labels_source",
+        ),
+        pytest.param(
+            [{"file_id": "ua_1", "name": "report.pdf", "source": "user_upload", "summary": "annual"}],
+            ("read_artifact", "ua_1"),
+            (),
+            id="includes_read_artifact_hint",
+        ),
+        pytest.param(
+            [{"file_id": "ua_1", "name": "gone.pdf", "deleted": True}],
+            (),
+            ("已删除", "无法读取"),
+            id="marks_deleted",
+        ),
+    ],
+)
+def test_build_historical_context_rendering(files, expected_substrings, any_of):
     out = _build_historical_files_context(files)
-    assert "用户上传" in out
-    assert "AI 生成" in out
-    assert "user.pdf" in out and "ai.docx" in out
-
-
-def test_build_historical_context_includes_read_artifact_hint():
-    from core.llm.runtime.file_context import build_historical_files_context as _build_historical_files_context
-
-    files = [
-        {"file_id": "ua_1", "name": "report.pdf", "source": "user_upload", "summary": "annual"}
-    ]
-    out = _build_historical_files_context(files)
-    assert "read_artifact" in out
-    assert "ua_1" in out
-
-
-def test_build_historical_context_marks_deleted():
-    from core.llm.runtime.file_context import build_historical_files_context as _build_historical_files_context
-
-    files = [{"file_id": "ua_1", "name": "gone.pdf", "deleted": True}]
-    out = _build_historical_files_context(files)
-    assert "已删除" in out or "无法读取" in out
+    for token in expected_substrings:
+        assert token in out
+    if any_of:
+        assert any(token in out for token in any_of)
 
 
 def test_build_historical_context_empty_list_returns_empty():
-    from core.llm.runtime.file_context import build_historical_files_context as _build_historical_files_context
-
     assert _build_historical_files_context([]) == ""

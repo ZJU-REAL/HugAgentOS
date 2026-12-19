@@ -21,12 +21,13 @@ def store(tmp_path):
 
 @pytest.fixture
 def local_store(tmp_path):
-    from core.db.models import UserShadow
+    from core.db.models import ContentBlock, UserShadow
     from features.desktop.models import DesktopOutbox
     from features.desktop.observability.sync import SOURCES
 
     engine = create_engine("sqlite:///" + str(tmp_path / "desktop.db"))
-    for model in {UserShadow, DesktopOutbox, *(m for m, _ in SOURCES.values())}:
+    # ContentBlock: chat deletions bump the access revision row.
+    for model in {UserShadow, DesktopOutbox, ContentBlock, *(m for m, _ in SOURCES.values())}:
         model.__table__.create(engine)
     factory = sessionmaker(bind=engine)
     return factory

@@ -1,12 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigationType } from 'react-router';
-import { ArrowLeft, ArrowRight, PanelLeft, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, Search, Cloud, Funnel, MessagesSquare } from 'lucide-react';
 import { usePageConfig } from '../../../hooks/usePageConfig';
 import { t } from '../../../i18n';
 import { useHybridDualMode } from '../../../stores/deploymentModeStore';
 import { useUIStore } from '../../../stores/uiStore';
 import { IconButton } from '../../ui';
-import { LocationFilterButton } from './LocationFilterButton';
+import { Dropdown } from 'antd';
+import { ThisComputerIcon } from '../hybrid/ThisComputerIcon';
+import { useSidebarLocationFilterStore, type SidebarLocationFilter } from '../../../stores/sidebarLocationFilterStore';
 import type { DesktopPlatform } from './platform';
 import './titlebar.css';
 
@@ -66,4 +68,22 @@ function useHistoryEdges() {
   const [seen, setSeen] = useState({ key, last: index });
   if (seen.key !== key) setSeen({ key, last: type === 'PUSH' ? index : Math.max(seen.last, index) });
   return { back: index > 0, forward: index < seen.last };
+}
+
+function LocationFilterButton() {
+  const filter = useSidebarLocationFilterStore(s => s.filter);
+  const setFilter = useSidebarLocationFilterStore(s => s.setFilter);
+  const [open, setOpen] = useState(false);
+  // The selected item gets its check mark from the shared dropdown style (antd.css).
+  const options: { key: SidebarLocationFilter; label: string; icon: ReactNode }[] = [
+    { key: 'all', label: t('全部对话'), icon: <MessagesSquare /> },
+    { key: 'local', label: t('本机对话'), icon: <ThisComputerIcon /> },
+    { key: 'cloud', label: t('云端对话'), icon: <Cloud /> },
+  ];
+  const current = options.find(option => option.key === filter)?.label ?? '';
+  return <Dropdown trigger={['click']} placement="bottomLeft" open={open} onOpenChange={setOpen} classNames={{ root: 'jx-rowMenu jx-locationFilterMenu' }}
+    menu={{ items: options, selectable: true, selectedKeys: [filter], onClick: ({ key }) => setFilter(key as SidebarLocationFilter) }}>
+    <IconButton label={filter === 'all' ? t('筛选对话') : t('筛选对话：{name}', { name: current })} icon={<Funnel />}
+      active={filter !== 'all'} className={open ? 'is-on' : ''} aria-haspopup="menu" aria-expanded={open} />
+  </Dropdown>;
 }

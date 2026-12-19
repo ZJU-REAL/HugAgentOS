@@ -17,7 +17,7 @@ function modelGatewayUrl(cloudBase: string, providerId: string): string {
   return `${trimTrailingSlashes(url.href)}/api/v1/desktop/capability/gateway/models/${encodeURIComponent(providerId)}`;
 }
 
-export interface ModelImportPayload {
+interface ModelImportPayload {
   providers: Record<string, unknown>[];
   role_assignments: unknown[];
   overwrite: true;
@@ -46,7 +46,7 @@ export function modelImportPayload(
   return { payload: { providers: rewritten, role_assignments: roleAssignments, overwrite: true }, count: rewritten.length };
 }
 
-export interface ModelTopology {
+interface ModelTopology {
   payload: ModelImportPayload;
   count: number;
   revision: string;

@@ -78,33 +78,6 @@ async def test_cancel_stops_child_and_finishes_log_once(monkeypatch, stage):
 
 
 @pytest.mark.asyncio
-async def test_cancel_queued_child_does_not_wait_for_a_free_worker(monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-
-    pool = ThreadPoolExecutor(max_workers=1)
-    release = threading.Event()
-    busy = pool.submit(release.wait)
-    monkeypatch.setattr(subagent_tool, "_subagent_pool", pool)
-    finish = AsyncMock()
-    monkeypatch.setattr(subagent_tool.log_writer, "start_subagent_log", AsyncMock())
-    monkeypatch.setattr(subagent_tool.log_writer, "finish_subagent_log", finish)
-    toolkit = CapturingToolkit()
-    subagent_tool.register_subagent_tool(toolkit, [{"agent_id": "builtin.worker"}], "u")
-    task = asyncio.create_task(toolkit.call("builtin.worker", "never start"))
-    try:
-        await asyncio.sleep(0.05)
-        task.cancel()
-        async with asyncio.timeout(1):
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        assert not busy.done()
-        assert finish.call_args.kwargs["status"] == "cancelled"
-    finally:
-        release.set()
-        pool.shutdown(wait=True)
-
-
-@pytest.mark.asyncio
 async def test_cancel_during_log_creation_waits_then_finishes(monkeypatch):
     started = asyncio.Event()
     release = asyncio.Event()

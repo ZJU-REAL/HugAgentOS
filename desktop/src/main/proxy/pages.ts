@@ -6,7 +6,7 @@ import { provisionModeWire } from '../config/provision-mode.ts';
 import type { Brand, ProvisionMode } from '../contracts/index.ts';
 import { injectAfterBody } from './chrome.ts';
 
-export interface PageTemplates {
+interface PageTemplates {
   shellCss: string;
   themeBootJs: string;
   login: string;
@@ -54,7 +54,7 @@ export function brandMark(brand: Brand): string {
 }
 
 /** Theme boot script inserted right after the first `<head>`, before any style. */
-export function withThemeBoot(html: string, templates: PageTemplates, brand: Brand): string {
+function withThemeBoot(html: string, templates: PageTemplates, brand: Brand): string {
   const boot = templates.themeBootJs.replaceAll('__THEME_STORAGE_KEY__', brand.themeStorageKey);
   const index = html.indexOf('<head>');
   if (index < 0) return `${boot}${html}`;
@@ -137,7 +137,7 @@ export function fixedInitPage(ctx: PageContext): string {
   return framed(html, ctx);
 }
 
-export interface ShellPages {
+interface ShellPages {
   login: string;
   closeConfirm: string;
   serverConfig: string;

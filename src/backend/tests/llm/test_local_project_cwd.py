@@ -10,7 +10,7 @@ import pytest
 from tests.llm.local_project_test_support import local_project, pin_tool
 from core.llm.factory.tools.definitions import ToolAssembly
 from tests.llm.command_test_support import command_tool_state
-from tests.db_support import share_session
+from tests.http_support import make_api_app
 
 
 def payload(result):
@@ -223,10 +223,7 @@ with ZipFile(p/'delivery.zip', 'w') as z:
         "cwd-preview-user"
     )
     db_session.commit()
-    app = FastAPI()
-    app.include_router(files.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
+    app = make_api_app(files.router, db_session=db_session, monkeypatch=monkeypatch)
     headers = {
         "x-desktop-bridge": "cwd-e2e-bridge",
         "x-desktop-bridge-user": base64.b64encode(

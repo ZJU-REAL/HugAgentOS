@@ -1,39 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Pure helpers for compacting history into recent user messages plus a summary."""
+"""Pure helpers for compacting history into recent messages plus a handoff summary."""
 
 from __future__ import annotations
 
 from enum import Enum
 from typing import Any, Dict, List, Tuple
 
-from core.llm.context.items import make_text_context_item
-from core.llm.context.content import image_token_reserve
-from core.llm.runtime.model_steps import explode_history_rows
 from core.llm.constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
-
-# ── Constants ────────────────────────────────────────────────────────────────
+from core.llm.context.content import image_token_reserve
+from core.llm.context.items import make_text_context_item
+from core.llm.runtime.model_steps import explode_history_rows
 
 
 class CompactionPhase(str, Enum):
-    """Where the shared compaction pipeline was triggered.
-
-    - :attr:`MID_TURN` — the main path. Checked at every ReAct step boundary
-      by ``CompactingAgent.compress_context``.
-    - :attr:`PRE_TURN` — safety net before a turn starts sampling, for history
-      that was already over the threshold when loaded.
-    - :attr:`POST_TURN` — background pre-warm after the stream closes.
-    """
-
     MID_TURN = "mid_turn"
     PRE_TURN = "pre_turn"
     POST_TURN = "post_turn"
 
 
-# Token estimation: roughly 1 token per 4 utf-8 bytes
 APPROX_BYTES_PER_TOKEN = 4
 
-
-# Shared handoff instruction. The final line preserves the conversation language.
 SUMMARIZATION_PROMPT = (
     "You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary "
     "for another LLM that will resume the task.\n\n"
@@ -46,7 +32,6 @@ SUMMARIZATION_PROMPT = (
     "Write the summary in the same language as the conversation.\n"
 )
 
-# Marker that identifies a handoff summary during replay and rolling compaction.
 SUMMARY_PREFIX = (
     "Another language model started to solve this problem and produced a summary of "
     "its thinking process. You also have access to the state of the tools that were "
@@ -56,20 +41,11 @@ SUMMARY_PREFIX = (
 )
 
 
-# ── Token estimation ─────────────────────────────────────────────────────────
-
-
 def approx_token_count(text: str) -> int:
-    """Approximate token count = ceil(utf-8 byte count / 4)."""
-    n = len(text.encode("utf-8"))
-    return (n + APPROX_BYTES_PER_TOKEN - 1) // APPROX_BYTES_PER_TOKEN
-
-
-# ── Message text extraction ──────────────────────────────────────────────────
+    return (len(text.encode("utf-8")) + APPROX_BYTES_PER_TOKEN - 1) // APPROX_BYTES_PER_TOKEN
 
 
 def _message_text(content: Any) -> str:
-    """Extract plain text from a message's content (str or block list): concatenate input/output text, ignore images."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -77,12 +53,10 @@ def _message_text(content: Any) -> str:
     if isinstance(content, list):
         pieces: List[str] = []
         for item in content:
-            if isinstance(item, str):
-                if item:
-                    pieces.append(item)
-            elif isinstance(item, dict):
-                t = item.get("text") or item.get("output") or ""
-                if t and item.get("type") in (None, "text", "input_text", "output_text"):
+            if isinstance(item, str) and item:
+                pieces.append(item)
+            elif isinstance(item, dict) and item.get("type") in (None, "text", "input_text", "output_text"):
+                if t := (item.get("text") or item.get("output") or ""):
                     pieces.append(str(t))
         return "\n".join(pieces)
     return str(content)
@@ -99,8 +73,7 @@ def _tool_output_text(output: Any) -> str:
             if image_token_reserve(item):
                 parts.append(f"[image: {item.get('name') or 'image attachment'}]")
             elif isinstance(item, dict):
-                text = item.get("text")
-                parts.append(str(text) if text is not None else str(item))
+                parts.append(str(item["text"]) if item.get("text") is not None else str(item))
             elif isinstance(item, str):
                 parts.append(item)
             else:
@@ -111,13 +84,7 @@ def _tool_output_text(output: Any) -> str:
 
 
 def render_content_for_summary(content: Any) -> str:
-    """Render one message's content into the full text a summary model reads.
-
-    Tool calls and results are kept as labelled structured text — the summary
-    sees everything the turn did — and reasoning is labelled the way Pi marks
-    ``[Assistant thinking]``: explicit summary material, never replayed as an
-    answer. The same rendering drives token estimates for history.
-    """
+    """Render one message's content into full text for summarization and token estimation."""
     if content is None:
         return ""
     if isinstance(content, str):
@@ -134,30 +101,22 @@ def render_content_for_summary(content: Any) -> str:
             continue
         btype = item.get("type")
         if btype in (None, "text", "input_text", "output_text"):
-            t = item.get("text") or item.get("output") or ""
-            if t:
+            if t := (item.get("text") or item.get("output") or ""):
                 pieces.append(str(t))
         elif image_token_reserve(item) and btype == "data":
             pieces.append(f"[image: {item.get('name') or 'image attachment'}]")
         elif btype == "thinking":
-            t = item.get("thinking") or ""
-            if t:
+            if t := (item.get("thinking") or ""):
                 pieces.append(f"[thinking]\n{t}")
         elif btype in ("tool_call", "tool_use"):
-            name = item.get("name") or "unknown_tool"
-            args = item.get("input") or ""
-            pieces.append(f"[tool_call {name}] arguments: {args}")
+            pieces.append(f"[tool_call {item.get('name') or 'unknown_tool'}] arguments: {item.get('input') or ''}")
         elif btype == "tool_result":
-            name = item.get("name") or "unknown_tool"
             out = item.get("output")
-            if out is None:
-                out = item.get("content", "")
-            pieces.append(f"[tool_result {name}]\n{_tool_output_text(out)}")
+            pieces.append(f"[tool_result {item.get('name') or 'unknown_tool'}]\n{_tool_output_text(item.get('content', '') if out is None else out)}")
     return "\n".join(pieces)
 
 
 def is_summary_message(text: str) -> bool:
-    """Anything starting with ``SUMMARY_PREFIX\n`` is a compaction summary."""
     return text.startswith(SUMMARY_PREFIX + "\n")
 
 
@@ -168,11 +127,7 @@ def _is_summary_row(row: Dict[str, Any]) -> bool:
     return row.get("role") == "user" and is_summary_message(_message_text(row.get("content")))
 
 
-# ── Region selection ─────────────────────────────────────────────────────────
-
-
 def estimate_content_tokens(content: Any) -> int:
-    """Shared history estimate: rendered text plus an independent image reserve."""
     return approx_token_count(render_content_for_summary(content)) + image_token_reserve(content)
 
 
@@ -181,41 +136,25 @@ def _row_tokens(row: Dict[str, Any]) -> int:
 
 
 def _tool_call_ids(row: Dict[str, Any]) -> Tuple[List[str], List[str]]:
-    calls: List[str] = []
-    results: List[str] = []
-    content = row.get("content")
-    if isinstance(content, list):
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") in ("tool_call", "tool_use"):
-                calls.append(str(block.get("id") or ""))
-            elif block.get("type") == "tool_result":
-                results.append(str(block.get("id") or ""))
+    calls, results = [], []
+    if isinstance(content := row.get("content"), list):
+        for b in content:
+            if isinstance(b, dict):
+                if b.get("type") in ("tool_call", "tool_use"):
+                    calls.append(str(b.get("id") or ""))
+                elif b.get("type") == "tool_result":
+                    results.append(str(b.get("id") or ""))
     return calls, results
 
 
 def split_history_for_compaction(
-    history: List[Dict[str, Any]],
-    *,
-    keep_recent_tokens: int,
+    history: List[Dict[str, Any]], *, keep_recent_tokens: int,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Return ``(older, recent)``: what gets summarized and what stays verbatim.
-
-    History is first exploded into one row per ReAct step. The recent region is
-    the longest tail that fits ``keep_recent_tokens`` and starts at a legal
-    boundary: a user message (not a previous summary) or the start of an
-    assistant step, never a tool result — and only where every tool call
-    issued before the boundary has already received its result. A step is
-    therefore either wholly summarized or wholly kept; the model never sees
-    half of one. When no tail fits, everything is summarized.
-    """
+    """Return ``(older, recent)`` split on a legal balanced ReAct step boundary."""
     rows = explode_history_rows(history)
     if not rows:
         return [], []
     budget = max(0, int(keep_recent_tokens))
-
-    # balanced_before[i]: every tool call in rows[:i] is answered in rows[:i]
     balanced_before: List[bool] = []
     pending: set[str] = set()
     for row in rows:
@@ -226,62 +165,31 @@ def split_history_for_compaction(
     balanced_before.append(not pending)
 
     tokens_from: List[int] = [0] * (len(rows) + 1)
-    for index in range(len(rows) - 1, -1, -1):
-        tokens_from[index] = tokens_from[index + 1] + _row_tokens(rows[index])
+    for idx in range(len(rows) - 1, -1, -1):
+        tokens_from[idx] = tokens_from[idx + 1] + _row_tokens(rows[idx])
 
     cut = len(rows)
-    for index in range(len(rows)):
-        row = rows[index]
+    for idx, row in enumerate(rows):
         role = str(row.get("role") or "user")
-        if role == "tool":
+        if role == "tool" or (role in ("user", "human") and _is_summary_row(row)) or not balanced_before[idx]:
             continue
-        if role in ("user", "human") and _is_summary_row(row):
-            continue
-        if not balanced_before[index]:
-            continue
-        if tokens_from[index] <= budget:
-            cut = index
+        if tokens_from[idx] <= budget:
+            cut = idx
             break
     return rows[:cut], rows[cut:]
 
 
-# ── Building the compacted history ───────────────────────────────────────────
-
-
 def format_summary_text(summary_suffix: str) -> str:
-    """Add the prefix marker to the summary body: ``SUMMARY_PREFIX + "\\n" + summary_suffix``."""
     return f"{SUMMARY_PREFIX}\n{summary_suffix}"
 
 
-def build_compacted_history(
-    summary_text: str,
-    recent: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    """Summary first, then the recent region exactly as it happened.
-
-    The summary is one user-role message carrying explicit compaction
-    provenance; the rows after it are the verbatim tail chosen by
-    :func:`split_history_for_compaction`, so the model resumes from complete
-    steps rather than from a digest of everything.
-    """
-    summary = summary_text if summary_text else "(no summary available)"
+def build_compacted_history(summary_text: str, recent: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    summary = summary_text or "(no summary available)"
     summary_item = make_text_context_item(
-        summary,
-        item_id="compaction:summary",
-        kind=KIND_COMPACTION,
-        origin="harness:compaction",
-        trust="system",
-        created_seq=0,
-        priority=850,
-        token_budget=20_000,
-        cache_class="checkpoint",
+        summary, item_id="compaction:summary", kind=KIND_COMPACTION, origin="harness:compaction",
+        trust="system", created_seq=0, priority=850, token_budget=20_000, cache_class="checkpoint",
     )
-    history: List[Dict[str, Any]] = [
-        {
-            "role": "user",
-            "content": summary,
-            SESSION_CONTEXT_META_KEY: summary_item.to_manifest(),
-        }
+    return [
+        {"role": "user", "content": summary, SESSION_CONTEXT_META_KEY: summary_item.to_manifest()},
+        *(dict(row) for row in recent),
     ]
-    history.extend(dict(row) for row in recent)
-    return history

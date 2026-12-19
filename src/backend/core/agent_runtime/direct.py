@@ -1,33 +1,33 @@
 """Coordinate the direct agent lifecycle."""
 
 from __future__ import annotations
-from core.agent_runtime.integrations import memory_session
-from core.agent_runtime.integrations import post_turn
-from core.ontology import output_review_state
-from core.ontology import runtime_pack
-from core.runs.tool_effects import errors
-from core.llm.citations import allocator
 
 import asyncio
 import logging
-import typing as _typing
+import time as _time
+import traceback
+import uuid
 from contextlib import aclosing as _aclosing
 from typing import Any, AsyncIterator, Dict, List, Optional
 
-import core.agent_runtime.budget as budget
-import core.agent_runtime.integrations.evolution as evolution
-import core.agent_runtime.integrations.memory_budget as memory_budget
 import core.agent_runtime.integrations.ontology_evidence as ontology_evidence
-import core.agent_runtime.integrations.ontology_repair as ontology_repair
 import core.agent_runtime.targets as targets
-import core.chat.message_parser as message_parser
 import core.capabilities.catalog.resolver as catalog_resolver
-
-
 from core.agent_runtime import prepare_direct, stream_direct, turn_resources
+from core.agent_runtime._turn_common import (
+    build_meta_event,
+    init_turn_memory_and_state,
+    run_ontology_review_phase,
+    teardown_turn_resources,
+)
 from core.agent_runtime.direct_state import DirectTurn
+from core.agent_runtime.integrations import post_turn
 from core.db.threads import run_db
 from core.harness.hooks import find_hook_paused
+from core.infra.task_lifecycle import settle_task
+from core.ontology import runtime_pack
+from core.runs.tool_effects import errors
+from core.llm.factory.turn_inputs import TurnInputs
 
 logger = logging.getLogger(__name__)
 
@@ -39,44 +39,32 @@ async def _astream_subagent_direct(
     user_message: str,
     context: Dict[str, Any],
 ) -> AsyncIterator[Dict[str, Any]]:
-    """Stream a direct conversation with a user-created sub-agent.
-
-    Loads the UserAgent config from DB and uses it to build the agent
-    with custom system_prompt, MCP tools, skills, KB, and model params.
-    Shares the same streaming/memory/citation infrastructure as the main route.
-    """
+    """Stream a direct conversation with a user-created sub-agent."""
     turn = DirectTurn(context=context, session_messages=session_messages)
-    from core.llm.api_runtime.agent import apply_api_scope
+    from core.harness import log_writer
     from core.harness.registry.evaluation import apply_evaluation_scope
+    from core.llm.api_runtime.agent import apply_api_scope
 
     turn.context = apply_evaluation_scope(apply_api_scope(turn.context))
-
-    import time as _time
-
     turn.wf_start = _time.monotonic()
-    turn.user_agent = await run_db(targets._load_direct_user_agent,
+    turn.user_agent = await run_db(
+        targets._load_direct_user_agent,
         agent_id,
         str(turn.context.get("user_id", "")),
         {
-            "enabled_skill_ids": catalog_resolver.enabled_skill_ids_from_context(turn.context)
-            or [],
+            "enabled_skill_ids": catalog_resolver.enabled_skill_ids_from_context(turn.context) or [],
             "enabled_mcp_ids": catalog_resolver.enabled_mcp_ids_from_context(turn.context) or [],
             "enabled_kb_ids": catalog_resolver.enabled_kb_ids_from_context(turn.context) or [],
             "sandbox_tools_enabled": bool(turn.context.get("sandbox_tools_enabled", False)),
             "code_capability_enabled": bool(turn.context.get("code_capability_enabled", False)),
         },
     )
-    from core.harness import log_writer
 
     _direct_log_started = _time.monotonic()
     turn.direct_tool_count = 0
     turn.direct_skill_count = 0
     _direct_log_finished = False
     _is_call_subagent_dispatch = turn.context.get("direct_agent_source") == "explicit_command_tool"
-    import uuid
-
-    from core.infra.task_lifecycle import cancel_and_join, settle_task
-
     turn.direct_log_id = uuid.uuid4().hex
     _direct_finish_task = None
     _direct_start_task = asyncio.create_task(
@@ -126,11 +114,17 @@ async def _astream_subagent_direct(
 
         if _direct_finish_task is None:
             _direct_finish_task = asyncio.create_task(record())
-        await asyncio.shield(_direct_finish_task)
-        _direct_log_finished = True
+        try:
+            await asyncio.shield(_direct_finish_task)
+            _direct_log_finished = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            _direct_log_finished = True
+            logger.debug("direct subagent log finish failed: %s", exc)
 
     _direct_exit_status = "cancelled"
-    _direct_exit_error = "direct agent execution interrupted"
+    _direct_exit_error: Optional[str] = None
     try:
         await asyncio.shield(_direct_start_task)
         turn.ontology_runtime = turn.context.get("ontology_runtime")
@@ -151,52 +145,14 @@ async def _astream_subagent_direct(
                 turn.context,
             )
 
-        # ── [memory] Non-blocking retrieval: background task, skipped on budget timeout ───
-        turn.memory_user_id = str(turn.context.get("user_id", ""))
-        turn.memory_workspace_id = str(turn.context.get("workspace_id", "") or "default")
-        _mem0_chat_id = turn.context.get("chat_id") or turn.context.get("conversation_id")
-        turn.memory_enabled = bool(turn.context.get("memory_enabled", False))
-        _mem0_write_enabled = bool(turn.context.get("memory_write_enabled", False))
-        # A team project's scope sets "team:<tid>" (see request_context.py); personal/default spaces leave it unset and fall back to the real user_id
-        _mem0_scope_user_id = str(
-            turn.context.get("memory_scope_user_id", "") or turn.memory_user_id
-        )
-        logger.info(
-            "[subagent] user=%s scope=%s ws=%s agent=%s enabled=%s",
-            turn.memory_user_id,
-            _mem0_scope_user_id,
-            turn.memory_workspace_id,
-            agent_id,
-            turn.memory_enabled,
-        )
-
-        turn.session_memory = await memory_session.open_session_memory(
-            chat_id=_mem0_chat_id,
-            scope_user_id=_mem0_scope_user_id,
-            workspace_id=turn.memory_workspace_id,
+        _mem0_chat_id, _mem0_scope_user_id, _mem0_write_enabled = await init_turn_memory_and_state(
+            turn,
             user_message=user_message,
-            memory_enabled=turn.memory_enabled,
-            # The retrieval budget is part of the orchestration profile: how long
-            # this task type is willing to wait for memory is an assembly decision,
-            # not a global constant. Resolved here because retrieval starts before
-            # the agent is built.
-            budget_ms=memory_budget._profile_memory_budget_ms(turn.context),
+            turn_inputs=TurnInputs(),
+            log_tag="subagent",
+            extra_log=f" agent={agent_id}",
         )
-
-        warnings: _typing.List[str] = []
-        turn.full_response = ""
-        turn.displayed_tools: set[str] = set()
-        turn.all_citations: _typing.List[_typing.Dict[str, _typing.Any]] = []
-        turn.ontology_event_cursor = 0
-        turn.ontology_trace: _typing.List[_typing.Dict[str, _typing.Any]] = []
-        # 证据锚点发号器：跨轮续号；创建后绑到 agent 上（见下方 attach_allocator），
-        # 中间件与本函数由此共享同一个计数器
-        turn.anchor_allocator = allocator.AnchorAllocator(
-            await asyncio.to_thread(
-                allocator.anchor_start_for_chat,
-                str(turn.context.get("chat_id") or "") or None,
-            )
-        )
+        warnings: List[str] = []
 
         try:
             async with _aclosing(prepare_direct.prepare_direct(turn)) as phase:
@@ -205,10 +161,7 @@ async def _astream_subagent_direct(
             async with _aclosing(stream_direct.stream_direct(turn)) as phase:
                 async for event in phase:
                     yield event
-
         except Exception as e:
-            import traceback
-
             logger.error("subagent_stream_error: %s\n%s", e, traceback.format_exc())
             warnings.append(f"Streaming error: {str(e)[:200]}")
 
@@ -220,186 +173,35 @@ async def _astream_subagent_direct(
                     raise
                 raise unknown_outcome from e
 
-            # A hook pause parks the run for a person; never finish the answer around it.
             if not turn.full_response or find_hook_paused(e) is not None:
-                # No answer was produced: the caller gets the failure itself. Tool
-                # results already streamed stay visible; the run is recorded as
-                # failed with a structured error instead of a fabricated reply that
-                # would read as a completed answer.
                 await turn_resources.close_turn(turn)
                 await _finish_direct_log("failed", error=str(e)[:200])
                 raise
 
-        pending_ontology_events = turn.ontology_runtime.get("runtime_events", [])[
-            turn.ontology_event_cursor :
-        ]
-        for ontology_event in pending_ontology_events:
-            yield dict(ontology_event)
-        turn.ontology_event_cursor += len(pending_ontology_events)
+        def _add_repair_tools(count: int) -> None:
+            turn.direct_tool_count += count
 
-        _ontology_review_owner_id = ontology_evidence._ontology_review_owner(
-            turn.ontology_runtime, turn.context
-        )
-        _ontology_review_claimed = bool(
-            turn.full_response
-            and output_review_state.claim_output_review(
-                turn.ontology_runtime, owner=_ontology_review_owner_id
-            )
-        )
-        if _ontology_review_claimed:
-            turn.review_owner = _ontology_review_owner_id
-            from core.ontology.reviewer import review_ontology_output
-
-            yield {
-                "type": "ontology_review",
-                "status": "started",
-                "level": turn.ontology_runtime.get("review_level", "checkpoint"),
-                **ontology_evidence._ontology_review_event_context(turn.ontology_runtime),
-            }
-            repair_event_queue: asyncio.Queue[_typing.Dict[str, _typing.Any]] = asyncio.Queue()
-
-            async def _remediate(payload: Dict[str, Any]) -> str:
-                primary_usage = await turn.streaming_agent.aget_usage()
-                primary_context_usage = turn.streaming_agent.get_context_usage(primary_usage)
-                try:
-                    repaired, _, cursor, tool_count = (
-                        await ontology_repair._run_ontology_repair_round(
-                            streaming_agent=turn.streaming_agent,
-                            context=turn.context,
-                            payload=payload,
-                            runtime=turn.ontology_runtime,
-                            trace=turn.ontology_trace,
-                            citations=turn.all_citations,
-                            allocator=turn.anchor_allocator,
-                            event_cursor=turn.ontology_event_cursor,
-                            subagent_log_id=turn.direct_log_id,
-                            event_sink=repair_event_queue.put,
-                        )
-                    )
-                finally:
-                    turn.streaming_agent.restore_context_usage(primary_context_usage)
-                turn.ontology_event_cursor = cursor
-                turn.direct_tool_count += tool_count
-                return repaired
-
-            turn.review_task = asyncio.create_task(
-                review_ontology_output(
-                    task=user_message,
-                    answer=turn.full_response,
-                    runtime=turn.ontology_runtime,
-                    trace=turn.ontology_trace,
-                    citations=turn.all_citations,
-                    user_id=str(turn.context.get("user_id", "")),
-                    chat_id=turn.context.get("chat_id"),
-                    model_name=str(turn.context.get("model_name", "") or "") or None,
-                    model_provider_id=str(turn.context.get("model_provider_id", "") or "") or None,
-                    remediate=_remediate,
-                )
-            )
-            try:
-                while not turn.review_task.done() or not repair_event_queue.empty():
-                    try:
-                        repair_event = await asyncio.wait_for(
-                            repair_event_queue.get(),
-                            timeout=0.1,
-                        )
-                    except asyncio.TimeoutError:
-                        continue
-                    yield repair_event
-                review = await turn.review_task
-            except (asyncio.CancelledError, GeneratorExit):
-                await cancel_and_join(turn.review_task)
-                output_review_state.release_output_review(
-                    turn.ontology_runtime, owner=_ontology_review_owner_id
-                )
-                await turn_resources.close_turn(turn)
-                raise
-            except Exception as exc:  # noqa: BLE001
-                if not turn.review_task.done():
-                    turn.review_task.cancel()
-                review = ontology_evidence._ontology_review_failure_result(turn.full_response, exc)
-            output_review_state.complete_output_review(
-                turn.ontology_runtime,
-                owner=_ontology_review_owner_id,
-                verdict=str(review.get("verdict") or "unknown"),
-                attempts=int(review.get("attempts") or 1),
-            )
-            turn.ontology_runtime.setdefault("output_review", {}).update(
-                {
-                    "revised": bool(review.get("revised")),
-                    "annotated": bool(review.get("annotated")),
-                    "repair_attempts": int(review.get("repair_attempts") or 0),
-                    "violations": review.get("violations") or [],
-                    "affected_claims": review.get("affected_claims") or [],
-                    "evidence": review.get("evidence") or [],
-                    "feedback": review.get("feedback") or [],
-                    "manual_review": review.get("manual_review") or {},
-                    "candidate_answer": (review.get("answer") if review.get("revised") else ""),
-                    "new_tools": review.get("new_tools") or [],
-                    "new_citation_count": int(review.get("new_citation_count") or 0),
-                    "latency_ms": review.get("latency_ms"),
-                }
-            )
-            yield {
-                "type": "ontology_review",
-                "status": "completed",
-                "level": turn.ontology_runtime.get("review_level", "checkpoint"),
-                "verdict": review["verdict"],
-                "revised": bool(review.get("revised")),
-                "annotated": bool(review.get("annotated")),
-                "repair_attempts": int(review.get("repair_attempts") or 0),
-                "candidate_answer": review.get("answer") if review.get("revised") else "",
-                "manual_review": review.get("manual_review") or {},
-                "violations": review.get("violations") or [],
-                "affected_claims": review.get("affected_claims") or [],
-                "evidence": review.get("evidence") or [],
-                "feedback": review.get("feedback") or [],
-                "new_tools": review.get("new_tools") or [],
-                "new_citation_count": int(review.get("new_citation_count") or 0),
-                "latency_ms": review.get("latency_ms"),
-                **ontology_evidence._ontology_review_event_context(turn.ontology_runtime),
-            }
+        async for review_event in run_ontology_review_phase(
+            turn,
+            user_message=user_message,
+            subagent_log_id=turn.direct_log_id,
+            on_repair_tools=_add_repair_tools,
+        ):
+            yield review_event
 
         _direct_usage = await turn.streaming_agent.aget_usage()
         _direct_context_usage = turn.streaming_agent.get_context_usage(_direct_usage)
         turn_resources.close_turn_in_background(turn)
-        await _finish_direct_log(
-            "success",
-            output=turn.full_response,
+        await _finish_direct_log("success", output=turn.full_response, usage=_direct_usage)
+        yield build_meta_event(
+            turn,
+            route=f"subagent:{agent_id}",
+            warnings=warnings,
             usage=_direct_usage,
+            context_usage=_direct_context_usage,
+            mem0_write_enabled=_mem0_write_enabled,
         )
-        yield {
-            "type": "meta",
-            "route": f"subagent:{agent_id}",
-            "is_markdown": message_parser.looks_markdown(turn.full_response),
-            "sources": message_parser.resolve_sources_conflict([]),
-            "artifacts": [],
-            "warnings": warnings,
-            "citations": turn.all_citations,
-            "usage": _direct_usage,
-            "context_usage": _direct_context_usage,
-            # Internal-only handoff consumed by the chat run worker.  Its whitelist
-            # intentionally keeps this prompt/tool surface out of SSE and message
-            # metadata while allowing post-turn compaction to use the exact same
-            # frozen inputs as pre-turn compaction.
-            "_compaction_budget_inputs": budget._compaction_budget_inputs(
-                turn.agent, turn.ctx_window
-            ),
-            "ontology_governance": ontology_evidence._ontology_governance_summary(
-                turn.ontology_runtime
-            ),
-            # Same contract as the main route: memory writes are scheduled below,
-            # so the frame can only announce "settling" for the client's skeleton
-            # card. Without this marker subagent turns never showed their card.
-            "evolution_pending": evolution._evolution_pending_marker(
-                turn.context, _mem0_write_enabled
-            ),
-        }
 
-        # ── Post-response pipeline: memory admission and Episode assembly ──
-        # Same contract as the main route. Without the Episode the settlement
-        # runner parks the memory report on a 45s watchdog before settling,
-        # which pushed subagent cards past the client's polling budget.
         await post_turn.finish(
             context=turn.context,
             user_message=user_message,
@@ -421,13 +223,7 @@ async def _astream_subagent_direct(
         raise
     finally:
         try:
-            if turn.review_task is not None:
-                await cancel_and_join(turn.review_task)
-            if turn.review_owner is not None:
-                output_review_state.release_output_review(turn.ontology_runtime, owner=turn.review_owner)
-            if turn.direct_stream is not None:
-                await turn.direct_stream.aclose()
-            await turn_resources.close_turn(turn)
+            await teardown_turn_resources(turn, direct_stream=turn.direct_stream)
         finally:
             if not _direct_log_finished:
                 await settle_task(

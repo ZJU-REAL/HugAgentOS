@@ -1,29 +1,36 @@
-import features.marketplace.mcp_listing as market_owner_mcp_listing
-
-import features.marketplace.mcp_versions as market_owner_mcp_versions
-from core.capabilities.constants import SECRETS_FILENAME, SKILL_MD_NAME
 """Read and activate versioned marketplace sources, never installed copies."""
 
 import json
 import tempfile
+import uuid
 from pathlib import Path
 
+from core.capabilities.constants import SECRETS_FILENAME, SKILL_MD_NAME
 from core.capabilities.skills.binary_files import encode_upload
 from core.capabilities.skills.registry import load_skill_metadata_from_str, split_frontmatter
 from core.db.models import AdminSkill
-from features.marketplace.models import McpMarketItem, McpMarketVersion
 from fastapi import HTTPException
-
+import features.marketplace.mcp_listing as market_owner_mcp_listing
+import features.marketplace.mcp_versions as market_owner_mcp_versions
+from features.marketplace.models import McpMarketItem, McpMarketVersion
 import features.marketplace.versions.store as store
 from features.marketplace.versions.archive import fail, read_zip, skill_version, strip_wrapper
+
+_CONNECTOR_FIELDS = (
+    "transport", "url", "auth_schema", "auth_config",
+    "tools_json", "tool_hash", "listing_notice", "source_server_id",
+)
+
+
+def _connector_files(slug: str, version, version_number: str) -> dict[str, bytes]:
+    config = {k: getattr(version, k) for k in _CONNECTOR_FIELDS}
+    return {"connector.json": json.dumps({"slug": slug, **config, "version": version_number}, ensure_ascii=False).encode()}
 
 
 def source_detail(db, kind, slug):
     from core.capabilities.plugins.management.details import get_plugin_detail
-
     import features.marketplace.agent_versions as agents
     import features.marketplace.skill_versions as skills
-
 
     if kind == "skill":
         return skills.get_marketplace_skill(slug, db)
@@ -40,42 +47,18 @@ def capture(db, kind, slug):
     import features.marketplace.agent_versions as agents
     import features.marketplace.export as export
 
-
     detail = source_detail(db, kind, slug)
     existing = store.active(db, kind, slug)
     if existing and existing["detail"]["version"] == detail["version"]:
         return existing
-    detail = source_detail(db, kind, slug)
     if kind in {"skill", "plugin"}:
         files = strip_wrapper(read_zip(getattr(export, "export_" + kind)(db, slug)), kind)
     elif kind == "agent":
         entry = agents._resolve_market_entry(db, slug)
-        files = {
-            "agent.json": json.dumps(
-                {"slug": slug, **entry, "version": detail["version"]}, ensure_ascii=False
-            ).encode()
-        }
+        files = {"agent.json": json.dumps({"slug": slug, **entry, "version": detail["version"]}, ensure_ascii=False).encode()}
     else:
         item = db.get(McpMarketItem, slug)
-        version = market_owner_mcp_versions.version_for_item(db, item)
-        config = {
-            k: getattr(version, k)
-            for k in (
-                "transport",
-                "url",
-                "auth_schema",
-                "auth_config",
-                "tools_json",
-                "tool_hash",
-                "listing_notice",
-                "source_server_id",
-            )
-        }
-        files = {
-            "connector.json": json.dumps(
-                {"slug": slug, **config, "version": detail["version"]}, ensure_ascii=False
-            ).encode()
-        }
+        files = _connector_files(slug, market_owner_mcp_versions.version_for_item(db, item), detail["version"])
     return {"detail": detail, "files": store.encode(files)}
 
 
@@ -106,15 +89,9 @@ def prepare(db, kind, slug, raw, number):
         if meta.id != detail["entry_name"]:
             fail("技能 ID 与当前市场资源不一致")
         from core.ontology.build_validator import ensure_ontology_build_valid
-
         ensure_ontology_build_valid(
-            db,
-            asset_type="skill",
-            name=meta.name,
-            description=meta.description,
-            instructions=content,
-            tool_names=meta.allowed_tools,
-            ontology_tags=meta.tags,
+            db, asset_type="skill", name=meta.name, description=meta.description,
+            instructions=content, tool_names=meta.allowed_tools, ontology_tags=meta.tags,
         )
         files[SKILL_MD_NAME] = content.encode()
         if "marketplace.json" in files:
@@ -126,21 +103,11 @@ def prepare(db, kind, slug, raw, number):
             manifest["version"] = number
             files["marketplace.json"] = json.dumps(manifest, ensure_ascii=False).encode()
         detail.update(
-            instructions=split_frontmatter(content)[1].strip(),
-            summary=meta.description,
-            tags=meta.tags,
-            files=[
-                {"path": n, "size": len(v)}
-                for n, v in files.items()
-                if n not in {SKILL_MD_NAME, "marketplace.json"}
-            ],
+            instructions=split_frontmatter(content)[1].strip(), summary=meta.description, tags=meta.tags,
+            files=[{"path": n, "size": len(v)} for n, v in files.items() if n not in {SKILL_MD_NAME, "marketplace.json"}],
         )
     elif kind == "plugin":
-        manifests = [
-            n
-            for n in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json")
-            if n in files
-        ]
+        manifests = [n for n in ("plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json") if n in files]
         if len(manifests) != 1:
             fail("插件只能包含一份清单")
         manifest = json.loads(files[manifests[0]])
@@ -158,7 +125,6 @@ def prepare(db, kind, slug, raw, number):
         if np.slug != slug or np.dropped:
             fail("插件 ID 不一致或包内包含无效组件")
         from core.capabilities.plugins.management.details import normalized_to_detail as _normalized_to_detail
-
         detail.update(_normalized_to_detail(np))
         detail["skills_count"] = len(np.skills)
     else:
@@ -172,31 +138,13 @@ def prepare(db, kind, slug, raw, number):
         if not isinstance(config, dict) or config.get("slug") != slug:
             fail("配置 slug 与当前市场资源不一致")
         from features.marketplace.versions.config import validate
-
         config = validate(db, kind, config, old)
         config["version"] = number
         files[name] = json.dumps(config, ensure_ascii=False).encode()
         if kind == "agent":
-            detail.update(
-                {
-                    k: config[k]
-                    for k in (
-                        "name",
-                        "description",
-                        "system_prompt",
-                        "welcome_message",
-                        "suggested_questions",
-                        "bindings",
-                    )
-                }
-            )
+            detail.update({k: config[k] for k in ("name", "description", "system_prompt", "welcome_message", "suggested_questions", "bindings")})
         else:
-            detail.update(
-                transport=config["transport"],
-                tools=config["tools_json"],
-                tool_count=len(config["tools_json"]),
-                tool_hash=config["tool_hash"],
-            )
+            detail.update(transport=config["transport"], tools=config["tools_json"], tool_count=len(config["tools_json"]), tool_hash=config["tool_hash"])
     detail["version"] = number
     return {"detail": detail, "files": store.encode(files)}
 
@@ -205,18 +153,10 @@ def activate(db, kind, slug, snapshot):
     """MCP uses its native immutable version rows; builtin skills use DB overrides."""
     if kind == "connector":
         config = json.loads(store.decode(snapshot)["connector.json"])
-        row = (
-            db.query(McpMarketVersion)
-            .filter_by(slug=slug, version=snapshot["detail"]["version"])
-            .first()
-        )
+        row = db.query(McpMarketVersion).filter_by(slug=slug, version=snapshot["detail"]["version"]).first()
         if row is None:
-            import uuid
-
             row = McpMarketVersion(
-                version_id=str(uuid.uuid4()),
-                slug=slug,
-                version=snapshot["detail"]["version"],
+                version_id=str(uuid.uuid4()), slug=slug, version=snapshot["detail"]["version"],
                 **{k: v for k, v in config.items() if k not in {"slug", "version"}},
             )
             db.add(row)
@@ -230,81 +170,32 @@ def activate(db, kind, slug, snapshot):
         content = store.decode(snapshot)
         metadata = load_skill_metadata_from_str(content[SKILL_MD_NAME].decode(), identity)
         from core.capabilities.skills.store import write as skill_store
-
-        secrets = {
-            k: v
-            for k, v in ((row.extra_files if row else None) or {}).items()
-            if Path(k).name in {SECRETS_FILENAME, "credentials.json"}
-        }
+        secrets = {k: v for k, v in ((row.extra_files if row else None) or {}).items() if Path(k).name in {SECRETS_FILENAME, "credentials.json"}}
         fields = {
-            "skill_content": content[SKILL_MD_NAME].decode(),
-            "version": detail["version"],
-            "display_name": detail["display_name"],
-            "description": metadata.description,
-            "tags": metadata.tags,
-            "allowed_tools": metadata.allowed_tools,
+            "skill_content": content[SKILL_MD_NAME].decode(), "version": detail["version"],
+            "display_name": detail["display_name"], "description": metadata.description,
+            "tags": metadata.tags, "allowed_tools": metadata.allowed_tools,
             "extra_files": {
-                **{
-                    n: encode_upload(n, v)
-                    for n, v in content.items()
-                    if n not in {SKILL_MD_NAME, "marketplace.json"}
-                },
+                **{n: encode_upload(n, v) for n, v in content.items() if n not in {SKILL_MD_NAME, "marketplace.json"}},
                 **secrets,
             },
         }
         if row is None:
             fields["is_enabled"] = True
-        # Ownership was checked above: only a public, non-plugin row is replaced.
         skill_store.put(db, identity, owner=None, fields=fields, check=False)
 
 
 def connector_snapshot(db, slug, version_id):
-
-
-    item = db.get(McpMarketItem, slug)
-    version = db.get(McpMarketVersion, version_id)
+    item, version = db.get(McpMarketItem, slug), db.get(McpMarketVersion, version_id)
     if not item or not version or version.slug != slug:
         fail("所选历史版本不存在")
     detail = market_owner_mcp_listing.item_dict(db, item, version, installed=False)
-    config = {
-        k: getattr(version, k)
-        for k in (
-            "transport",
-            "url",
-            "auth_schema",
-            "auth_config",
-            "tools_json",
-            "tool_hash",
-            "listing_notice",
-            "source_server_id",
-        )
-    }
-    return {
-        "detail": detail,
-        "files": store.encode(
-            {
-                "connector.json": json.dumps(
-                    {"slug": slug, **config, "version": detail["version"]}, ensure_ascii=False
-                ).encode()
-            }
-        ),
-    }
+    return {"detail": detail, "files": store.encode(_connector_files(slug, version, detail["version"]))}
 
 
 def lock_source(db, kind, slug):
     from features.marketplace.models import AgentMarketSubmission, MarketplaceSubmission, PluginMarketPackage
-
-    models = {
-        "skill": MarketplaceSubmission,
-        "agent": AgentMarketSubmission,
-        "plugin": PluginMarketPackage,
-        "connector": McpMarketItem,
-    }
-    model = models[kind]
+    model = {"skill": MarketplaceSubmission, "agent": AgentMarketSubmission, "plugin": PluginMarketPackage, "connector": McpMarketItem}[kind]
     db.query(model).filter_by(slug=slug).populate_existing().with_for_update().first()
-    if kind == "connector":
-        item = db.get(McpMarketItem, slug)
-        if item:
-            db.query(McpMarketVersion).filter_by(
-                version_id=item.latest_version_id
-            ).populate_existing().with_for_update().first()
+    if kind == "connector" and (item := db.get(McpMarketItem, slug)):
+        db.query(McpMarketVersion).filter_by(version_id=item.latest_version_id).populate_existing().with_for_update().first()

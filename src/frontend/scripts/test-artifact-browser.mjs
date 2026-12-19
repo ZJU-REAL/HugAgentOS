@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createServer } from 'node:http';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = resolve('node_modules/.tmp/artifact-browser');
-await mkdir(output, { recursive: true });
-await build({ stdin: { contents: `
+import { buildFixture, withHttpServer, withPage } from './lib/browser-harness.mjs';
+
+const { output } = await buildFixture({
+  name: 'artifact-browser',
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { DeliveredFiles } from './src/components/chat/DeliveredFiles';
@@ -35,26 +34,19 @@ function Fixture() {
  </main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
- bundle: true, format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{}' },
- loader: { '.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl' } });
-// Chromium downloads can bypass Playwright routing; serve that transport for real.
-const downloadRequests = [];
-const server = createServer((req, res) => {
- downloadRequests.push(req.url);
- res.writeHead(200, { 'content-type':'application/pdf',
-  'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent('云端周报.pdf') });
- res.end('%PDF-1.4\n%%EOF');
+`,
 });
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const origin = 'http://127.0.0.1:' + server.address().port;
-const browser = await chromium.launch({ headless: true });
-try {
- const page = await browser.newPage({ acceptDownloads: true, viewport: { width: 1060, height: 820 } });
- await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
- const errors = [], requests = [], native = [];
+const downloadRequests = [];
+await withHttpServer((req, res) => {
+ downloadRequests.push(req.url);
+ res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': "attachment; filename*=UTF-8''" + encodeURIComponent('云端周报.pdf') });
+ res.end('%PDF-1.4\n%%EOF');
+}, ({ origin }) => withPage({
+ viewport: { width: 1060, height: 820 }, pageOptions: { acceptDownloads: true }, logPageErrors: true,
+ initScript: () => localStorage.setItem('jx_lang', 'zh-CN'),
+}, async ({ page, errors }) => {
+ const requests = [], native = [];
  let failNextOpen = false;
- page.on('pageerror', e => { errors.push(e.message); console.error('browser error:', e.message); });
  await page.context().route(origin + '/**', async route => {
   const url = new URL(route.request().url()); requests.push(url.pathname + url.search);
   if (url.pathname === '/__desktop/open-path') {
@@ -167,4 +159,4 @@ try {
  assert.deepEqual(await colors(),{background:'rgb(33, 33, 35)',border:'rgba(255, 255, 255, 0.06)',text:'rgb(249, 250, 251)',secondary:'rgb(173, 178, 184)'});
  await page.screenshot({path:resolve(output,'delivery-dark.png'),fullPage:true,animations:'disabled'});
  console.log('browser artifact actions: native local menu, labelled cloud download, preview, retries and layout passed');
-} finally { await browser.close(); await new Promise(resolve => server.close(resolve)); }
+}));

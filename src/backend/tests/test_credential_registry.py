@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 import pytest
 
 from core.harness.registry import registry, SandboxCredentials, register_sandbox_credentials

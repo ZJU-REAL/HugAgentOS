@@ -18,21 +18,21 @@ import { BROWSER_HOST_DEFAULT_LIMITS } from '../constants.ts';
 const MAX_PENDING_LOADS = 4096;
 const MAX_BODY = 256 * 1024 * 1024;
 
-export interface RenderHost {
+interface RenderHost {
   /** Unix socket path; its directory is private to this user. */
   readonly socketPath: string;
   readonly connections: () => number;
   close(): Promise<void>;
 }
 
-export interface RenderHostOptions {
+interface RenderHostOptions {
   backend: BrowserBackend;
   limits?: Partial<BrowserHostLimits>;
   log?: (message: string) => void;
 }
 
 /** Raw bytes that follow a message, and who takes them. */
-export interface RawBody {
+interface RawBody {
   length: number;
   take(body: Buffer): void;
 }

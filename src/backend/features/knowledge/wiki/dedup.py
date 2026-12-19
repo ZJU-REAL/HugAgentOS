@@ -1,12 +1,4 @@
-"""去重：判断新抽取的条目是否与既有页面同指一物。
-
-两层结构：先用便宜的字面相似度**预筛**出每个新条目自己的候选页（避免把全库页面
-塞进提示词），再让模型在这些候选里做最终判断。
-
-判定原则是 **related ≠ same**：只合并同一事物的不同叫法（缩写、译名、全简称），
-不合并"相关的两件事"。宁可留两个页面讲同一件事——那只是冗余；错误合并会把两件
-不同事物的事实搅在一页，那是污染。
-"""
+"""去重：判断新抽取的条目是否与既有页面同指一物。"""
 
 from __future__ import annotations
 
@@ -32,28 +24,16 @@ _SURFACE_NGRAM = 2
 # 单次调用最多处理几个条目
 _MAX_ITEMS_PER_CALL = 25
 
-
 def _similarity(left: str, right: str) -> float:
-    """两个表面词的相似度。完全相同直接给 1.0。
-
-    底层复用 ``core.evolution.assessment.similarity.lexical_similarity``（字符 n-gram 的
-    Jaccard），条目名很短所以取 n=2——三元组在四字名上几乎没有重叠可言。
-    """
     if not left or not right:
         return 0.0
     if left.strip().lower() == right.strip().lower():
         return 1.0
     return lexical_similarity(left, right, _SURFACE_NGRAM)
 
-
 def _best_pair_score_cached(
     item_surfaces: Sequence[str], page_grams: Sequence[Set[str]], page_surfaces: Sequence[str]
 ) -> float:
-    """新条目与既有页的最佳表面词配对得分，页侧 n-gram 用预先算好的。
-
-    页面的 n-gram 集合只依赖页面本身，却会被每一个新条目重新构造一遍——
-    100 个新条目 × 2000 个页面就是十几万次重复的集合构造，纯 CPU 且在锁内。
-    """
     best = 0.0
     for left in item_surfaces:
         if not left:
@@ -72,23 +52,15 @@ def _best_pair_score_cached(
                 best = max(best, len(left_grams & grams) / union)
     return best
 
-
 def _page_surfaces(page: KBWikiPage) -> List[str]:
     return [page.title or "", *(page.aliases or [])]
-
 
 def select_candidates(
     item: CandidateItem,
     pages: Sequence[KBWikiPage],
     gram_cache: Optional[Dict[str, List[Set[str]]]] = None,
 ) -> List[Tuple[KBWikiPage, float]]:
-    """为一个新条目预筛候选既有页。
-
-    类型必须一致：实体只与实体比，概念只与概念比。跨类型的"同名"几乎总是两件
-    不同的事（比如某公司与以它命名的方法论）。
-
-    ``gram_cache`` 由调用方跨条目复用，避免同一批里把页面的 n-gram 重算 N 遍。
-    """
+    """为一个新条目预筛候选既有页。"""
     item_surfaces = [item.name, *item.aliases]
     scored: List[Tuple[KBWikiPage, float]] = []
     for page in pages:
@@ -107,7 +79,6 @@ def select_candidates(
             scored.append((page, score))
     scored.sort(key=lambda pair: pair[1], reverse=True)
     return scored[:_MAX_CANDIDATES_PER_ITEM]
-
 
 def _render_items(groups: Sequence[Tuple[CandidateItem, List[Tuple[KBWikiPage, float]]]]) -> str:
     lines = []
@@ -132,7 +103,6 @@ def _render_items(groups: Sequence[Tuple[CandidateItem, List[Tuple[KBWikiPage, f
         lines.append("  </item>")
     return "\n".join(lines)
 
-
 def _parse_merges(payload: Optional[Dict[str, object]]) -> Dict[str, str]:
     if not payload:
         return {}
@@ -147,7 +117,6 @@ def _parse_merges(payload: Optional[Dict[str, object]]) -> Dict[str, str]:
             merges[src] = dst
     return merges
 
-
 def resolve_duplicates(
     items: Sequence[CandidateItem],
     existing_pages: Sequence[KBWikiPage],
@@ -155,14 +124,9 @@ def resolve_duplicates(
     config: WikiConfig,
     budget: LLMBudget,
 ) -> Dict[str, str]:
-    """返回 ``{新条目 slug: 应并入的既有页 slug}``。
-
-    只有通过了「类型一致 + 预筛相似 + 模型确认 + 目标确在自己的候选里」四道关的
-    合并才会生效。任何一道不过就当作两件不同的事，各自建页。
-    """
+    """返回 ``{新条目 slug: 应并入的既有页 slug}``。"""
     if not items or not existing_pages:
         return {}
-
     groups = []
     gram_cache: Dict[str, List[Set[str]]] = {}
     for item in items:
@@ -171,7 +135,6 @@ def resolve_duplicates(
             groups.append((item, candidates))
     if not groups:
         return {}
-
     merges: Dict[str, str] = {}
     for start in range(0, len(groups), _MAX_ITEMS_PER_CALL):
         window = groups[start : start + _MAX_ITEMS_PER_CALL]
@@ -192,21 +155,14 @@ def resolve_duplicates(
                 merges[source] = target
             elif source in allowed:
                 logger.info("Wiki 去重拒绝越界合并：%s → %s（不在其候选清单内）", source, target)
-
     if merges:
         logger.info("Wiki 去重合并 %d 组：%s", len(merges), merges)
     return merges
 
-
 def apply_merges(items: Sequence[CandidateItem], merges: Dict[str, str]) -> List[CandidateItem]:
-    """把被判定为重复的条目折叠进目标 slug。
-
-    折叠时把源条目的别名与引文并进目标：合并的意义就在于两边的证据要汇总到
-    一页上，只改 slug 不搬证据等于丢数据。
-    """
+    """把被判定为重复的条目折叠进目标 slug。"""
     if not merges:
         return list(items)
-
     by_slug: Dict[str, CandidateItem] = {}
     order: List[str] = []
     for item in items:

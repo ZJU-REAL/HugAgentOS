@@ -4,7 +4,7 @@ import { useApplicationOpen } from '../../applicationOpen';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
 import { ApplicationIcon } from '../../workbench/ApplicationIcon';
-import { activityAccessibleName, useApplicationActivity } from '../../workbench/activityBadge';
+import { useActivity } from '../../workbench/activityStore';
 import { reloadDirectory } from '../../workbench/catalog';
 import { SkeletonLines } from '../common/LoadState';
 import { Blank, List, Page, Row, SearchAction, Section, Tile, TileGrid } from '../ui';
@@ -41,4 +41,14 @@ function AppTile({ entry, onOpen }: { entry: ApplicationEntry; onOpen: () => voi
   return <Tile data-application-open={entry.key} aria-label={activityAccessibleName(entry.title, count, background)} onClick={onOpen}
     icon={<ApplicationIcon icon={entry.icon} builtinIcon={entry.builtinIcon} />} count={count}
     title={entry.title} description={entry.description} meta={place || undefined} />;
+}
+
+function activityAccessibleName(title: string, count: number, background = false) {
+  return title + (count > 0 ? ' · ' + count + ' ' + t('未读') : '') +
+    (background ? ' · ' + t('后台运行中') : '');
+}
+function useApplicationActivity(applicationKey: string, legacyCount = 0) {
+  const projection = useActivity();
+  return {count: Math.max(legacyCount, projection.badges[applicationKey]?.count || 0),
+    background: projection.background.some(row => row.applicationKey === applicationKey)};
 }

@@ -1,5 +1,4 @@
 """Durable memory outbox: claims, lease renewal and release."""
-
 from __future__ import annotations
 
 import asyncio
@@ -9,16 +8,44 @@ from typing import Any, Optional
 
 from core.db.models import MemoryOutbox
 from core.db.threads import run_db
-from sqlalchemy import and_, or_
-
 from core.memory.outbox import common
+from sqlalchemy import and_, or_
 
 logger = logging.getLogger(__name__)
 
 
+def _lease_until(now: datetime) -> datetime:
+    return now + timedelta(seconds=max(1, common.settings.memory.outbox_lease_s))
+
+
+def _claimable_filter(now: datetime):
+    due = or_(MemoryOutbox.next_attempt_at.is_(None), MemoryOutbox.next_attempt_at <= now)
+    return or_(MemoryOutbox.status == "pending", and_(MemoryOutbox.status == "retry", due))
+
+
+def _release_values(now: datetime, last_error: str) -> dict[str, Any]:
+    return {
+        "status": "retry",
+        "lease_owner": None,
+        "lease_expires_at": None,
+        "next_attempt_at": now,
+        "last_error": last_error,
+        "updated_at": now,
+    }
+
+
+def _claim_values(worker_id: str, attempts: Any, now: datetime) -> dict[str, Any]:
+    return {
+        "status": "processing",
+        "attempts": attempts,
+        "lease_owner": worker_id,
+        "lease_expires_at": _lease_until(now),
+        "updated_at": now,
+    }
+
+
 def _claim_next(worker_id: str) -> Optional[str]:
     now = common._utcnow()
-    lease_until = now + timedelta(seconds=max(1, common.settings.memory.outbox_lease_s))
     with common.SessionLocal() as db:
         (
             db.query(MemoryOutbox)
@@ -27,27 +54,11 @@ def _claim_next(worker_id: str) -> Optional[str]:
                 MemoryOutbox.lease_expires_at.isnot(None),
                 MemoryOutbox.lease_expires_at <= now,
             )
-            .update(
-                {
-                    "status": "retry",
-                    "lease_owner": None,
-                    "lease_expires_at": None,
-                    "next_attempt_at": now,
-                    "last_error": "worker lease expired",
-                    "updated_at": now,
-                },
-                synchronize_session=False,
-            )
+            .update(_release_values(now, "worker lease expired"), synchronize_session=False)
         )
-        due = or_(MemoryOutbox.next_attempt_at.is_(None), MemoryOutbox.next_attempt_at <= now)
         query = (
             db.query(MemoryOutbox)
-            .filter(
-                or_(
-                    MemoryOutbox.status == "pending",
-                    and_(MemoryOutbox.status == "retry", due),
-                )
-            )
+            .filter(_claimable_filter(now))
             .order_by(MemoryOutbox.created_at.asc(), MemoryOutbox.id.asc())
         )
         if db.bind is not None and db.bind.dialect.name == "postgresql":
@@ -56,20 +67,10 @@ def _claim_next(worker_id: str) -> Optional[str]:
         if row is None:
             db.commit()
             return None
-        previous_status = row.status
         affected = (
             db.query(MemoryOutbox)
-            .filter(MemoryOutbox.id == row.id, MemoryOutbox.status == previous_status)
-            .update(
-                {
-                    "status": "processing",
-                    "attempts": int(row.attempts or 0) + 1,
-                    "lease_owner": worker_id,
-                    "lease_expires_at": lease_until,
-                    "updated_at": now,
-                },
-                synchronize_session=False,
-            )
+            .filter(MemoryOutbox.id == row.id, MemoryOutbox.status == row.status)
+            .update(_claim_values(worker_id, int(row.attempts or 0) + 1, now), synchronize_session=False)
         )
         db.commit()
         return row.id if affected else None
@@ -77,33 +78,11 @@ def _claim_next(worker_id: str) -> Optional[str]:
 
 def _claim_specific(job_id: str, worker_id: str) -> bool:
     now = common._utcnow()
-    lease_until = now + timedelta(seconds=max(1, common.settings.memory.outbox_lease_s))
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
-            .filter(
-                MemoryOutbox.id == job_id,
-                or_(
-                    MemoryOutbox.status == "pending",
-                    and_(
-                        MemoryOutbox.status == "retry",
-                        or_(
-                            MemoryOutbox.next_attempt_at.is_(None),
-                            MemoryOutbox.next_attempt_at <= now,
-                        ),
-                    ),
-                ),
-            )
-            .update(
-                {
-                    "status": "processing",
-                    "attempts": MemoryOutbox.attempts + 1,
-                    "lease_owner": worker_id,
-                    "lease_expires_at": lease_until,
-                    "updated_at": now,
-                },
-                synchronize_session=False,
-            )
+            .filter(MemoryOutbox.id == job_id, _claimable_filter(now))
+            .update(_claim_values(worker_id, MemoryOutbox.attempts + 1, now), synchronize_session=False)
         )
         db.commit()
         return bool(affected)
@@ -114,25 +93,16 @@ def get_outbox_job(job_id: str) -> Optional[dict[str, Any]]:
         row = db.get(MemoryOutbox, job_id)
         if row is None:
             return None
-        return {
-            "id": row.id,
-            "status": row.status,
-            "result": row.result_json,
-            "error": row.last_error,
-        }
+        return {"id": row.id, "status": row.status, "result": row.result_json, "error": row.last_error}
 
 
 def _renew_lease(job_id: str, worker_id: str) -> bool:
     now = common._utcnow()
-    lease_until = now + timedelta(seconds=max(1, common.settings.memory.outbox_lease_s))
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
             .filter_by(id=job_id, status="processing", lease_owner=worker_id)
-            .update(
-                {"lease_expires_at": lease_until, "updated_at": now},
-                synchronize_session=False,
-            )
+            .update({"lease_expires_at": _lease_until(now), "updated_at": now}, synchronize_session=False)
         )
         db.commit()
         return bool(affected)
@@ -140,23 +110,12 @@ def _renew_lease(job_id: str, worker_id: str) -> bool:
 
 def _release_worker_leases(worker_id: str) -> int:
     """Make clean-shutdown work immediately recoverable by another process."""
-
     now = common._utcnow()
     with common.SessionLocal() as db:
         affected = (
             db.query(MemoryOutbox)
             .filter_by(status="processing", lease_owner=worker_id)
-            .update(
-                {
-                    "status": "retry",
-                    "lease_owner": None,
-                    "lease_expires_at": None,
-                    "next_attempt_at": now,
-                    "last_error": "worker stopped before acknowledgement",
-                    "updated_at": now,
-                },
-                synchronize_session=False,
-            )
+            .update(_release_values(now, "worker stopped before acknowledgement"), synchronize_session=False)
         )
         db.commit()
         return int(affected or 0)
@@ -168,11 +127,7 @@ def _defer_claim(job_id: str, worker_id: str, retry_at: datetime) -> None:
         retry_at = retry_at.replace(tzinfo=timezone.utc)
     retry_at = max(retry_at, now + timedelta(milliseconds=100))
     with common.SessionLocal() as db:
-        row = (
-            db.query(MemoryOutbox)
-            .filter_by(id=job_id, status="processing", lease_owner=worker_id)
-            .first()
-        )
+        row = db.query(MemoryOutbox).filter_by(id=job_id, status="processing", lease_owner=worker_id).first()
         if row is None:
             return
         row.status = "retry"
@@ -196,10 +151,7 @@ def _owns_lease(job_id: str, worker_id: str) -> bool:
 
 
 async def _lease_heartbeat(
-    job_id: str,
-    worker_id: str,
-    lease_lost: asyncio.Event,
-    owner_task: asyncio.Task,
+    job_id: str, worker_id: str, lease_lost: asyncio.Event, owner_task: asyncio.Task
 ) -> None:
     interval = max(0.5, common.settings.memory.outbox_lease_s / 3)
     while True:

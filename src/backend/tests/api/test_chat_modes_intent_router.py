@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core.chat import mode_router
 from core.config.store import intent_router_options
+from tests.http_support import make_api_app, make_user
 
 
 @pytest.fixture
@@ -20,12 +20,7 @@ def client(db_session, monkeypatch):
 
     db_session.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
     db_session.commit()
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="u1", user_center_id="u1", username="u1"
-    )
+    app = make_api_app(router, db_session=db_session, user=make_user('u1'))
     state = {"enabled": True, "allowed": True}
     monkeypatch.setattr(intent_router_options, "intent_router_enabled", lambda: state["enabled"])
     monkeypatch.setattr(mode_router, "user_allowed", lambda db, uid: state["allowed"])

@@ -5,6 +5,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
+import core.jobs.callback as callback
 import core.jobs.owner as owner
 import core.jobs.process as process
 import core.jobs.state as state
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
     attempt = state.begin_attempt(jid, user_id, resume=resume)
     process_state().launches[jid] = asyncio.current_task()
+    execution = None
     try:
         execution = await asyncio.wait_for(
             process.launch(state.snapshot(jid), sandbox_launch), timeout=90
@@ -34,6 +36,15 @@ async def _launch(jid, user_id, *, resume=False, sandbox_launch=None):
         return jid
     except Exception as exc:
         row = state.snapshot(jid)
+        if execution is not None and row["status"] not in ("running", "completed", "cancelled"):
+            # The runner started but its first callback never confirmed the base:
+            # the sandbox network may have changed, so the next job probes again.
+            callback.forget_callback_base(
+                session_id=execution.request.session_id,
+                user_id=execution.request.user_id,
+                sandbox_launch=sandbox_launch,
+                base=execution.callback_base,
+            )
         phase = row["meta"]["execution"].get("phase")
         if phase == "preparing":
             state.save_execution(jid, attempt, phase="not_started")

@@ -58,57 +58,31 @@ function serialize(value: unknown): string {
 }
 
 // ── Context-window lookup ────────────────────────────────────────────────
-// Preferred source is the real per-model `context_length` from the backend
-// (ModelProvider.extra_config.context_length, surfaced via
-// `/v1/models/capabilities`). When that is missing/0 we infer the window from
-// the model name/family, and only then fall back to a conservative default.
-// Extend this table as new providers/models are onboarded.
-const CONTEXT_WINDOWS: Array<{ test: RegExp; window: number }> = [
-  { test: /claude/i, window: 200_000 },
-  { test: /gpt-4\.1|gpt-4o|gpt-4-turbo|o1|o3|o4-mini/i, window: 128_000 },
-  { test: /gpt-4-32k/i, window: 32_768 },
-  { test: /gpt-4/i, window: 8_192 },
-  { test: /gpt-3\.5/i, window: 16_385 },
-  { test: /gemini.*(1\.5|2\.0|2\.5)/i, window: 1_000_000 },
-  { test: /gemini/i, window: 1_000_000 },
-  { test: /deepseek/i, window: 64_000 },
-  { test: /(qwen|通义).*(max|plus|turbo|long)/i, window: 128_000 },
-  { test: /qwen|通义/i, window: 32_768 },
-  { test: /kimi|moonshot/i, window: 200_000 },
-  { test: /glm-4|chatglm|智谱/i, window: 128_000 },
-  { test: /doubao|豆包/i, window: 128_000 },
-  { test: /ernie|文心/i, window: 128_000 },
-  { test: /yi-/i, window: 200_000 },
-];
+// The only sources are the backend's real per-model window: the snapshot's
+// `context_window` (the endpoint actually called) and the configured
+// `context_length` (ModelProvider.extra_config.context_length, surfaced via
+// `/v1/models/capabilities`). The backend has no fallback for a missing
+// window (core/models/context_window.py raises), so neither does the UI:
+// an unknown window yields `null` and the gauge shows no percentage.
 
-/** Default context window when the model family is unknown. */
-const DEFAULT_CONTEXT_WINDOW = 128_000;
-
-interface ContextWindowModel {
-  model_name?: string;
-  display_name?: string;
-  provider?: string;
-  /** Real context window (tokens) from backend config; preferred when > 0. */
-  context_length?: number;
+interface ContextWindowInputs {
+  /** Window configured for the selected model, or the main model; 0 = not configured. */
+  configuredWindow?: number;
+  /** Window recorded by the latest context-usage snapshot; 0 = unknown. */
+  snapshotWindow?: number;
+  /** Whether that snapshot was taken on the model the chat now uses. */
+  snapshotMatchesModel?: boolean;
 }
 
-/**
- * Context-window size (in tokens) for a selectable model.
- *
- * Resolution order: the model's real `context_length` (backend config) →
- * `fallbackWindow` (e.g. the main model's window from capabilities) →
- * model-name heuristic → conservative default.
- */
-export function getContextWindow(model?: ContextWindowModel | null, fallbackWindow = 0): number {
-  if (model?.context_length && model.context_length > 0) return model.context_length;
-  if (fallbackWindow && fallbackWindow > 0) return fallbackWindow;
-  if (model) {
-    const hay = `${model.model_name || ''} ${model.display_name || ''}`.toLowerCase();
-    for (const { test, window } of CONTEXT_WINDOWS) {
-      if (test.test(hay)) return window;
-    }
-  }
-  return DEFAULT_CONTEXT_WINDOW;
+/** Real context window (tokens) for the current chat model, or `null` when unknown. */
+export function resolveContextWindow({
+  configuredWindow = 0,
+  snapshotWindow = 0,
+  snapshotMatchesModel = false,
+}: ContextWindowInputs): number | null {
+  if (snapshotMatchesModel && snapshotWindow > 0) return snapshotWindow;
+  if (configuredWindow > 0) return configuredWindow;
+  return null;
 }
 
 // ── Auto-detection wording ───────────────────────────────────────────────

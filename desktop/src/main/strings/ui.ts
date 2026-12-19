@@ -99,7 +99,7 @@ export function fmt(template: string, values: Record<string, string | number>): 
   return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
 }
 
-export type UiLang = 'zh' | 'en';
+type UiLang = 'zh' | 'en';
 export function langOf(locale: string): UiLang {
   return locale.toLowerCase().startsWith('zh') ? 'zh' : 'en';
 }

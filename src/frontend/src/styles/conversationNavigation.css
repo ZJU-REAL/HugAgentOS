@@ -1,116 +1,22 @@
-/* Keep a gutter for the navigation even when another pane narrows the chat. */
-.jx-content .jx-panel:has(.jx-chatWrap) {
-  --jx-chat-panel-inline-gutter:calc(var(--space-xl) + var(--space-xs));
-  padding-inline:var(--jx-chat-panel-inline-gutter);
-}
-
-.jx-conversationNav {
-  position: fixed;
-  z-index: 20;
-  transform: translateY(-50%);
-  width: 32px;
-  padding-block: var(--space-xs);
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-
-.jx-conversationNav::-webkit-scrollbar {
-  display: none;
-}
-
-.jx-conversationNav-button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 32px;
-  min-height: 20px;
-  padding: calc(var(--space-xs) * 1.5) var(--space-xs);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  cursor: pointer;
-}
-
-.jx-conversationNav-mark {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-border);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard),
-    background-color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.jx-conversationNav-button:hover .jx-conversationNav-mark,
-.jx-conversationNav-button:focus-visible .jx-conversationNav-mark {
-  transform: scale(1.34);
-  background: var(--color-text-tertiary);
-}
-
-.jx-conversationNav-button[aria-current="location"] .jx-conversationNav-mark {
-  transform: scale(1.34);
-  background: var(--color-text-secondary);
-}
-
-.jx-conversationNav-button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-
-.jx-conversationNav-popover .ant-popover-container {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-elevated);
-  box-shadow: var(--shadow-dropdown);
-}
-
-.jx-conversationNav-preview {
-  width: min(360px, calc(100vw - 96px));
-  padding: var(--space-xs);
-  line-height: 1.6;
-}
-
-.jx-conversationNav-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-  color: var(--color-text);
-}
-
-.jx-conversationNav-summary {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  margin-top: var(--space-xs);
-  color: var(--color-text-tertiary);
-}
-
+.jx-content .jx-panel:has(.jx-chatWrap){--jx-chat-panel-inline-gutter:calc(var(--space-xl) + var(--space-xs)); padding-inline:var(--jx-chat-panel-inline-gutter);}
+.jx-conversationNav{position: fixed; z-index: 20; transform: translateY(-50%); width: 32px; padding-block: var(--space-xs); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: none;}
+.jx-conversationNav::-webkit-scrollbar{display: none;}
+.jx-conversationNav-button{display: flex; align-items: center; justify-content: flex-start; width: 32px; min-height: 20px; padding: calc(var(--space-xs) * 1.5) var(--space-xs); border: 0; border-radius: var(--radius-xs); background: transparent; cursor: pointer;}
+.jx-conversationNav-mark{width: 6px; height: 6px; border-radius: 50%; background: var(--color-border); transition: transform var(--motion-duration-fast) var(--motion-ease-standard), background-color var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-conversationNav-button:hover .jx-conversationNav-mark, .jx-conversationNav-button:focus-visible .jx-conversationNav-mark{transform: scale(1.34); background: var(--color-text-tertiary);}
+.jx-conversationNav-button[aria-current="location"] .jx-conversationNav-mark{transform: scale(1.34); background: var(--color-text-secondary);}
+.jx-conversationNav-button:focus-visible{outline: 2px solid var(--color-primary); outline-offset: -2px;}
+.jx-conversationNav-popover .ant-popover-container{border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-bg-elevated); box-shadow: var(--shadow-dropdown);}
+.jx-conversationNav-preview{width: min(360px, calc(100vw - 96px)); padding: var(--space-xs); line-height: 1.6;}
+.jx-conversationNav-title{overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--color-text);}
+.jx-conversationNav-summary{display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin-top: var(--space-xs); color: var(--color-text-tertiary);}
 @media (pointer: coarse) {
-  .jx-conversationNav-button {
-    min-height: 44px;
-  }
+  .jx-conversationNav-button{min-height: 44px;}
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .jx-conversationNav-mark {
-    transition: none;
-  }
+  .jx-conversationNav-mark{transition: none;}
 }
-
-/* Phones: the jump rail has no room beside a full-width column, and the 44px
-   gutter above (0,3,0) outranks the mobile shell's `padding:0`, which left the
-   message column at ~70% of a 390px screen. Drop both below the mobile breakpoint. */
 @media (max-width: 960px) {
-  .jx-content .jx-panel:has(.jx-chatWrap) {
-    --jx-chat-panel-inline-gutter: 0px;
-    padding-inline: 0;
-  }
-
-  .jx-conversationNav {
-    display: none;
-  }
+  .jx-content .jx-panel:has(.jx-chatWrap){--jx-chat-panel-inline-gutter: 0px; padding-inline: 0;}
+  .jx-conversationNav{display: none;}
 }

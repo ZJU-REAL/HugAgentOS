@@ -1,8 +1,4 @@
-"""Whether each listed capability differs from what the cloud last delivered.
-
-Hints for the management page, computed from this device alone. Nothing is committed
-from here: preview and commit in ``change_sync`` read the bytes they act on.
-"""
+"""Whether each listed capability differs from what the cloud last delivered."""
 from __future__ import annotations
 
 from fastapi import HTTPException
@@ -21,9 +17,7 @@ from core.capabilities.constants import SKILL_MD_NAME
 # its updated_at moved. Every write goes through ``_save``, which bumps updated_at.
 _base_revisions: dict = {}
 
-
 def _base_stamps(keys):
-    """When each recorded baseline was last written, in as few queries as possible."""
     keys, stamps = list(keys), {}
     with registry._session() as db:
         for start in range(0, len(keys), 400):
@@ -34,9 +28,7 @@ def _base_stamps(keys):
             )
     return stamps
 
-
 def _base_revision(key, stamps=None):
-    """The recorded baseline's revision, without decrypting an unchanged blob again."""
     stamps = _base_stamps([key]) if stamps is None else stamps
     if key not in stamps:
         _base_revisions.pop(key, None)
@@ -51,10 +43,8 @@ def _base_revision(key, stamps=None):
         _base_revisions[key] = (stamp, value)
     return value
 
-
 # package directory -> (file signature, revision).
 _package_revisions: dict = {}
-
 
 def _package_revision(path):
     signature = dir_signature(path)
@@ -66,7 +56,6 @@ def _package_revision(path):
         _package_revisions.clear()
     _package_revisions[path] = (signature, value)
     return value
-
 
 def annotate(user_id, listing):
     """Local-only change hints. Network comparison happens only on explicit preview."""
@@ -93,7 +82,6 @@ def annotate(user_id, listing):
                 files = change_sync.read_package(path) if files is None else files
                 if kind == "skill" and inst:
                     from core.capabilities.manifest_protocol import skill_content_hash
-
                     digest = skill_content_hash(
                         files.get(SKILL_MD_NAME, ""),
                         {k: v for k, v in files.items() if k != SKILL_MD_NAME},
@@ -101,7 +89,6 @@ def annotate(user_id, listing):
                     item["change_state"] = "modified" if digest != inst.content_hash else "compare"
                 elif kind == "plugin" and inst:
                     from core.capabilities.manifest_protocol import entity_content_hash
-
                     item["change_state"] = (
                         "modified" if entity_content_hash(files) != inst.content_hash else "compare"
                     )

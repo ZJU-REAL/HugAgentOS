@@ -13,17 +13,12 @@ logger = logging.getLogger(__name__)
 WRITE_BATCH = 100
 _lit = vector_fields.milvus_literal
 
-
 def batched(items: list, size: int = WRITE_BATCH):
     for i in range(0, len(items), size):
         yield items[i : i + size]
 
-
 def _scoped(expr: str, kb_id: str | None) -> str:
-    """Add the space to a filter: ``kb_id`` is the partition key, so Milvus then
-    touches one partition instead of all of them."""
     return f"kb_id == {_lit(kb_id)} and {expr}" if kb_id else expr
-
 
 def _delete(filter_expr: str) -> None:
     client = vector_client.get_client()
@@ -31,7 +26,6 @@ def _delete(filter_expr: str) -> None:
     if not vector_client.existing_collection(client):
         return
     client.delete(collection_name=kb_vector_state.COLLECTION_NAME, filter=filter_expr)
-
 
 def _write_rows(rows: list[dict[str, Any]], write) -> None:
     if not rows:
@@ -41,44 +35,26 @@ def _write_rows(rows: list[dict[str, Any]], write) -> None:
     for batch in batched(rows):
         write(client, batch)
 
-
 def upsert_rows(rows: list[dict[str, Any]]) -> None:
-    """Upsert rows whose primary keys may already exist (asset rows, edits).
-
-    Each row carries the schema fields plus ``sparse_text`` (see build_sparse_text);
-    ``vector_client.adapt_rows`` turns that into whatever the collection stores.
-    """
+    """Upsert rows whose primary keys may already exist (asset rows, edits)."""
     _write_rows(rows, vector_client.upsert)
-
 
 def insert_rows(rows: list[dict[str, Any]]) -> None:
     """Insert rows with fresh primary keys (a document's first write after its old rows were cleared)."""
     _write_rows(rows, vector_client.insert)
 
-
 def delete_document_vectors(document_id: str, kb_id: str | None = None) -> None:
-    """Delete every Milvus row (chunk, question, asset) of a document, whoever wrote it.
-
-    ``document_id`` is globally unique, so no owner filter is needed. Shared spaces write
-    their rows under the system owner, so an owner-scoped delete can miss them.
-    """
+    """Delete every Milvus row (chunk, question, asset) of a document, whoever wrote it."""
     _delete(_scoped(f"document_id == {_lit(document_id)}", kb_id))
     logger.info("Deleted Milvus rows for document_id=%s", document_id)
-
 
 def delete_space_vectors(kb_id: str) -> None:
     """Delete every Milvus row of a KB space, whoever wrote it."""
     _delete(f"kb_id == {_lit(kb_id)}")
     logger.info("Deleted Milvus rows for kb_id=%s", kb_id)
 
-
 def get_children_for_parent(parent_chunk_id: str, kb_id: str | None = None) -> list[dict]:
-    """Return the child-chunk rows of a given parent chunk in Milvus (for the "view chunks" parent→child display).
-
-    Child rows have ``chunk_id`` shaped like ``{pid}_{i}`` with ``parent_chunk_id == pid``; in flat mode a parent has only one
-    representative row (``chunk_id == parent_chunk_id``), which is filtered out —— i.e. flat mode returns an empty list.
-    Returns an empty list when Milvus is unavailable / the query fails, without affecting the parent-chunk list display.
-    """
+    """Return the child-chunk rows of a given parent chunk in Milvus (for the "view chunks" parent→child display)."""
     try:
         client = vector_client.get_client()
         if not vector_client.existing_collection(client):
@@ -108,12 +84,10 @@ def get_children_for_parent(parent_chunk_id: str, kb_id: str | None = None) -> l
     children.sort(key=lambda x: x["chunk_index"])
     return children
 
-
 def delete_by_chunk(parent_chunk_id: str, kb_id: str | None = None) -> None:
     """Delete all Milvus rows (chunk + question) for a single parent chunk."""
     _delete(_scoped(f"parent_chunk_id == {_lit(parent_chunk_id)}", kb_id))
     logger.info("Deleted Milvus rows for parent_chunk_id=%s", parent_chunk_id)
-
 
 def reindex_chunk_tags(chunk_id: str, content: str, tags: list[str]) -> None:
     """Re-write a chunk row's sparse text (and so its keyword vector) after tag changes."""
@@ -140,14 +114,12 @@ def reindex_chunk_tags(chunk_id: str, content: str, tags: list[str]) -> None:
     if not rows:
         logger.warning("reindex_chunk_tags: chunk_id %s not found in Milvus", chunk_id)
         return
-
     row = rows[0]
     sparse_text = kb_vector.build_sparse_text(content, tags)
     row["content"] = vector_fields.truncate_utf8(content)
     row["tags_text"] = vector_fields.truncate_utf8(" ".join(tags), TAGS_FIELD_MAX_BYTES)
     row["sparse_text"] = sparse_text
     vector_client.upsert(client, [row])
-
 
 def reindex_chunk_content(
     chunk_id: str,
@@ -159,15 +131,7 @@ def reindex_chunk_content(
     title: str,
     chunk_index: int,
 ) -> None:
-    """Re-embed a parent chunk after a manual content edit.
-
-    The new vector is computed first, so a failing embedding model leaves the old
-    rows searchable instead of deleting them and writing nothing. Then the parent's
-    existing chunk rows (child or flat) are replaced by a single fresh chunk row.
-    Question rows are managed separately by :func:`upsert_question_rows`. Retrieval
-    returns the parent content from PostgreSQL, so this single representative row is
-    sufficient for the edited chunk to be matched and surfaced.
-    """
+    """Re-embed a parent chunk after a manual content edit."""
     dense = vector_embedding.embed_text(content)
     sparse_text = kb_vector.build_sparse_text(content, tags or [])
     row = {
@@ -191,7 +155,6 @@ def reindex_chunk_content(
         kb_id,
     ))
     vector_client.upsert(vector_client.get_client(), [row])
-
 
 def build_question_rows(
     parent_chunk_id: str,
@@ -224,7 +187,6 @@ def build_question_rows(
         for i, (q, vec) in enumerate(zip(questions, vectors))
     ]
 
-
 def upsert_question_rows(
     parent_chunk_id: str,
     questions: list[str],
@@ -234,11 +196,7 @@ def upsert_question_rows(
     title: str,
     chunk_index: int,
 ) -> None:
-    """Replace one chunk's question rows (manual edit of its questions).
-
-    Questions are embedded before the old rows are deleted, so an embedding failure
-    keeps the previous questions searchable.
-    """
+    """Replace one chunk's question rows (manual edit of its questions)."""
     vecs = vector_embedding.embed_batch(questions) if questions else []
     vector_client.get_or_create_collection()
     _delete(_scoped(f'parent_chunk_id == {_lit(parent_chunk_id)} and row_type == "question"', kb_id))

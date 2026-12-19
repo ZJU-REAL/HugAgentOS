@@ -24,16 +24,13 @@ async def gateway_model(
     user_id: str = Depends(capability_dependencies.require_capability_user),
 ):
     """把本机 Agent 的对话/向量/重排请求转发到云端内网模型。
-
     路径、模型名和上游凭据全由云端 DB 重算；客户端提供的
     Authorization / x-api-key / model 字段都不可信。
     """
     from features.desktop.capability.service import resolve_model_gateway_target
-
     target = await run_in_threadpool(resolve_model_gateway_target, user_id, provider_id)
     if target is None or model_path.strip("/") != target["path"]:
         raise HTTPException(status_code=404, detail="model not available")
-
     try:
         payload = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
@@ -42,7 +39,6 @@ async def gateway_model(
         raise HTTPException(status_code=400, detail="model request must be a JSON object")
     payload["model"] = target["model_name"]
     request.state.desktop_observation_model = target["model_name"]
-
     headers = {
         "authorization": f"Bearer {target['api_key']}",
         "content-type": "application/json",
@@ -69,7 +65,6 @@ async def gateway_model(
             type(exc).__name__,
         )
         raise HTTPException(status_code=502, detail="upstream model unreachable")
-
     logger.info(
         "[desktop-capability] model gateway user=%s provider=%s type=%s status=%s",
         user_id,

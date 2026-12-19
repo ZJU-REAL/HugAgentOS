@@ -1,8 +1,7 @@
 // Shared HTTP client: helpers and request budgets.
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import net from 'node:net';
 import { test } from 'node:test';
+import { serveHttp as serve } from '../_helpers.ts';
 import { cloudJson, cloudReachable, cloudSend, createHttpClient, formatStatus, HttpError, phrasedErrors, retryTransient } from '../../../src/main/net/index.ts';
 
 const fast = { delayMs: 0 };
@@ -33,19 +32,6 @@ test('stale caller stops retrying', async () => {
   assert.equal(result, undefined);
   assert.equal(calls, 1);
 });
-
-async function serve(handler: http.RequestListener): Promise<{ base: string; close: () => Promise<void> }> {
-  const server = http.createServer(handler);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as net.AddressInfo;
-  return {
-    base: `http://127.0.0.1:${port}`,
-    close: () => new Promise((resolve) => {
-      server.closeAllConnections();
-      server.close(() => resolve());
-    }),
-  };
-}
 
 test('client sends JSON bodies and reads responses', async () => {
   const fixture = await serve((req, res) => {

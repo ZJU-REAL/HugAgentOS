@@ -10,7 +10,6 @@
 """
 
 import pytest
-from core.db.engine import Base
 from core.db.models.chat_mode import ChatMode
 from core.infra.exceptions import BadRequestError, ResourceNotFoundError
 from core.chat.modes import ChatModeService

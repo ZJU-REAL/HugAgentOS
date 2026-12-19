@@ -1,7 +1,6 @@
 """Conversation publication installs one private, usable MCP without exposing secrets."""
 
 import asyncio
-from types import SimpleNamespace
 
 import httpx
 import pytest

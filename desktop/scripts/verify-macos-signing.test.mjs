@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { tempDir } from "./test-helpers.mjs";
 import { verifyMacosApp } from "./verify-macos-signing.mjs";
 const options = { app: "/fixture/Example.app", identifier: "com.example.desktop", teamId: "ABCDE12345" };
 const good = `Identifier=com.example.desktop
@@ -47,17 +47,13 @@ test("a broken seal or missing notarization fails verification", () => {
   }
 });
 
-test("the verifier cannot silently skip checks when invoked through a symlink", { skip: process.platform === "win32" }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "mac-signing-cli-"));
-  try {
-    const link = join(dir, "verify.mjs");
-    symlinkSync(fileURLToPath(new URL("./verify-macos-signing.mjs", import.meta.url)), link);
-    const result = spawnSync(process.execPath, [link], { encoding: "utf8" });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /native Mac builder|Specify exactly one/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("the verifier cannot silently skip checks when invoked through a symlink", { skip: process.platform === "win32" }, (t) => {
+  const dir = tempDir(t, "mac-signing-cli-");
+  const link = join(dir, "verify.mjs");
+  symlinkSync(fileURLToPath(new URL("./verify-macos-signing.mjs", import.meta.url)), link);
+  const result = spawnSync(process.execPath, [link], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /native Mac builder|Specify exactly one/);
 });
 
 const certificateSha1 = "0123456789ABCDEF0123456789ABCDEF01234567";

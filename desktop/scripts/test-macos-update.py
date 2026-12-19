@@ -1,4 +1,3 @@
-import importlib.util
 import io
 import plistlib
 from pathlib import Path
@@ -6,14 +5,10 @@ import tarfile
 import tempfile
 import unittest
 
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from _test_helpers import load_script
 
-publisher = load("publish-desktop")
-packer = load("create-macos-update")
+publisher = load_script("publish-desktop")
+packer = load_script("create-macos-update")
 
 class MacUpdateArchives(unittest.TestCase):
     def test_bundle_round_trip_preserves_mode_and_symlink(self):

@@ -2,7 +2,6 @@ from core.llm import prompt_files as prompt_files_module
 from core.db.models import UserShadow
 from core.capabilities.agents.builtin import BUILTIN_SUBAGENTS, build_builtin_runtime_profile, effective_builtin_capabilities, get_builtin_subagent, list_builtin_subagents, merge_builtin_subagents, refresh_builtin_subagents
 from core.llm.subagents.tool import build_subagent_prompt_section
-from core.llm import prompt_versions as prompt_version_service
 from core.auth.users import UserService
 
 

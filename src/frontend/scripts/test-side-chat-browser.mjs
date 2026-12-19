@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chatCustomizationPlugin } from './chat-customization-plugin.mjs';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { withBrowser } from './lib/browser-harness.mjs';
 const output = resolve('node_modules/.tmp/side-chat-browser');
 await mkdir(output, { recursive: true });
 // Rollup (Vite) keeps real ESM semantics for the i18n top-level await; an esbuild bundle of the
@@ -84,9 +84,7 @@ const sideRecord = (extra = {}) => ({ chat_id: 'side_one', parent_chat_id: 'main
   quote: { text: 'serialises access to shared state', source: { kind: 'message', ts: 0 } }, message_count: 0, running: false,
   created_at: new Date().toISOString(), updated_at: new Date().toISOString(), last_message_at: null, ...extra });
 
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-const failures = [];
-try {
+await withBrowser(async (browser) => {
   for (const reducedMotion of ['no-preference', 'reduce']) {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion });
     const errors = [];
@@ -228,10 +226,5 @@ try {
     await page.close();
     console.log(`side chat browser (${reducedMotion}) passed`);
   }
-} catch (error) {
-  failures.push(error);
-} finally {
-  await browser.close();
-}
-if (failures.length) { console.error(failures[0]); process.exit(1); }
+});
 console.log('side chat browser tests passed');

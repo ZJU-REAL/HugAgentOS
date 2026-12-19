@@ -33,10 +33,6 @@ class LLMSettings:
 class MemorySettings:
     enabled: bool = field(default_factory=lambda: _bool(_env("MEM0_ENABLED", "false")))
     graph_enabled: bool = field(default_factory=lambda: _bool(_env("MEM0_GRAPH_ENABLED", "false")))
-    embed_url: str = field(default_factory=lambda: _env("MEM0_EMBED_URL", ""))
-    embed_model: str = field(default_factory=lambda: _env("MEM0_EMBED_MODEL", "qwen3_embedding_8b"))
-    embed_api_key: str = field(default_factory=lambda: _env("MEM0_EMBED_API_KEY", "sk-placeholder"))
-    embed_dims: int = field(default_factory=lambda: _int(_env("MEM0_EMBED_DIMS", "1024"), 1024))
     model_name: str = field(
         default_factory=lambda: _env("MEMORY_MODEL_NAME", _env("BASE_MODEL_NAME", "deepseek-chat"))
     )
@@ -288,6 +284,34 @@ class ServerSettings:
     # connect MCP services hosted on the same LAN or Docker network.
     mcp_self_service_allow_private_network: bool = field(
         default_factory=lambda: _bool(_env("MCP_SELF_SERVICE_ALLOW_PRIVATE_NETWORK", "false"))
+    )
+    # Service-to-service backend address. Compose sets it to the backend service
+    # name; job sandboxes probe it first for callbacks (core/jobs/callback).
+    internal_url: str = field(
+        default_factory=lambda: (
+            _env("BACKEND_INTERNAL_URL", "").strip()
+            or f"http://backend:{_env('PORT', _env('BACKEND_PORT', '3001'))}"
+        ).rstrip("/")
+    )
+    # Frontend nginx ``/api`` proxy on the compose network (it strips ``/api``).
+    # Job sandboxes try it when the backend service name is not reachable.
+    frontend_internal_api_url: str = field(
+        default_factory=lambda: _env("FRONTEND_INTERNAL_API_URL", "http://frontend/api")
+        .strip()
+        .rstrip("/")
+    )
+    # Published frontend ``/api`` as seen from a container outside the compose
+    # network, through the Docker host gateway. Job-callback candidate after the two above.
+    host_gateway_api_url: str = field(
+        default_factory=lambda: _env(
+            "HOST_GATEWAY_API_URL", "http://host.docker.internal:3000/api"
+        )
+        .strip()
+        .rstrip("/")
+    )
+    # Manual job-callback base; when set, sandboxes use it without probing.
+    job_callback_url: str = field(
+        default_factory=lambda: _env("JOB_CALLBACK_URL", "").strip().rstrip("/")
     )
 
     @property

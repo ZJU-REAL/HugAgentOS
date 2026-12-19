@@ -7,7 +7,6 @@ from sqlalchemy import select
 from core.db.models import ChatMessage
 from integrations.channels.protocol import InboundMsg
 from personal_agent.channels import channel_bridge, im_actions, owner_binding
-from personal_agent.context import AgentContext
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
 from tests.test_personal_agent_im_actions import CONN, im, waiting_for_approval  # noqa: F401
 from tests.test_personal_agent_routing import sessions  # noqa: F401
@@ -102,8 +101,6 @@ async def test_someone_else_cannot_approve(im):
     await send(im, "同意", "p4", "alice", chat_type="p2p")
     with im.sessions() as db:
         assert db.get(PersonalWorkItem, task_id).checkpoint["approved_actions"] == ["a1"]
-
-
 
 
 async def test_someone_else_in_private_chat_is_dropped(im):

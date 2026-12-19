@@ -27,7 +27,7 @@ export interface CdpCookie {
   sameSite?: 'Strict' | 'Lax' | 'None';
 }
 
-export interface WindowBounds {
+interface WindowBounds {
   x: number;
   y: number;
   width: number;

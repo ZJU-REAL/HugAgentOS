@@ -55,13 +55,18 @@ def sanitize_value(value: Any, *, key: str = "") -> Any:
     return value
 
 
+def redact_tool_args(args: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The stored/displayed form of tool arguments: secrets masked, bulk withheld."""
+    by_field = mask_sensitive_data(dict(args or {}), field_patterns=REDACT_FIELDS)
+    return sanitize_value(by_field)
+
+
 def canonical_tool_args(args: Mapping[str, Any]) -> tuple[str, str, Mapping[str, Any]]:
     canonical = json.dumps(
         args or {}, sort_keys=True, separators=(",", ":"), default=str
     )
     args_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    by_field = mask_sensitive_data(dict(args or {}), field_patterns=REDACT_FIELDS)
-    return canonical, args_hash, sanitize_value(by_field)
+    return canonical, args_hash, redact_tool_args(args)
 
 
 def stable_idempotency_key(run_id: str, tool_name: str, invocation_id: str) -> str:

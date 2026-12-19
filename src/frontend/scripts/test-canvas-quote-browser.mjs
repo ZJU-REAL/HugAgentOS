@@ -1,13 +1,12 @@
 // Selecting text in the canvas file preview → toolbar → quote / quick prompt lands in the chat composer.
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = resolve('node_modules/.tmp/canvas-quote-browser');
-await mkdir(output, { recursive: true });
-await build({ plugins:[browserFixturePlugin], stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'canvas-quote-browser',
+  useFixturePlugin: true,
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -44,11 +43,12 @@ window.fixture = {
   clearQuote: () => readComposer(chatDraftKey('a')).setQuotedFollowUp(null),
 };
 createRoot(document.getElementById('root')).render(<RouterProvider router={router} />);
-`, resolveDir:process.cwd(),loader:'tsx'},outfile:resolve(output,'fixture.js'),bundle:true,format:'esm',jsx:'automatic',define:{'import.meta.env':'{}'},loader:{'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'}});
+`,
+});
 
 const MARKDOWN = '# 第一章 总览\n\n## 1.1 背景\n\n这是一段需要被引用的原文内容，用来验证选区工具条。\n';
-const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}) });
-try {
+await withBrowser(async (browser) => {
+
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
   page.setDefaultTimeout(10000);
   const errors = [];
@@ -129,6 +129,5 @@ try {
 
   assert.deepEqual(errors, []);
   console.log('PASS: canvas selection → toolbar → file quote + prompt in composer; copy-only outside a chat');
-} finally {
-  await browser.close();
-}
+
+});

@@ -8,7 +8,6 @@ export const WIKI_DICT: Record<string, string> = {
   '索引': 'Index',
 
   // 概念图谱（WikiGraphView）
-  '节点数量': 'Node count',
   '节点': 'Nodes',
 
   // 知识 Wiki（WikiPanel）

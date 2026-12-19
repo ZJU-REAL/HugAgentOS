@@ -26,7 +26,6 @@ export const PANELS_DICT: Record<string, string> = {
   '右侧面板': 'Right panel',
   // ── Sidebar / items ──────────────────────────────────────────────────
   '新建本地项目失败': 'Could not create local project',
-  '下载更新': 'Download update',
   '同步云端能力': 'Sync cloud capabilities',
   '新建对话': 'New Chat',
   '暂无对话记录': 'No chats yet',
@@ -51,7 +50,6 @@ export const PANELS_DICT: Record<string, string> = {
   '历史对话更多操作': 'More chat list actions',
   '全部展开': 'Expand all',
   '全部收起': 'Collapse all',
-  '排序方式': 'Sort chats by',
   '手动拖拽': 'Manual (drag)',
   '拖拽对话即可调整顺序': 'Drag a chat to reorder',
   '显示': 'Show',
@@ -185,7 +183,6 @@ export const PANELS_DICT: Record<string, string> = {
   '文件超过 {limit} 的安全预览上限，请下载后在本地打开': 'This file exceeds the {limit} safe preview limit. Download it and open it locally.',
   '电子表格内容过多，在线预览最多支持 {n} 个有效单元格，请下载后在本地打开': 'This spreadsheet contains too much data. Online preview supports up to {n} populated cells; download it and open it locally.',
   '电子表格有效范围过大，无法安全在线预览，请下载后在本地打开': 'This spreadsheet covers too large a range for safe online preview. Download it and open it locally.',
-  '开始下载': 'Download started',
   '保存成功': 'Saved',
   '保存失败': 'Save failed',
   '有未保存的修改': 'Unsaved changes',

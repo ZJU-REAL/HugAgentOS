@@ -1,15 +1,13 @@
 // Long user messages start folded with "查看更多"; short ones are left alone.
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
 
-const output = resolve('node_modules/.tmp/user-message-collapse-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: {
-    contents: `
+const { output } = await buildFixture({
+  name: 'user-message-collapse-browser',
+  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { CollapsibleUserText } from './src/components/chat/CollapsibleUserText';
@@ -44,22 +42,10 @@ createRoot(document.getElementById('root')).render(
   </div>,
 );
 `,
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-  },
-  outfile: resolve(output, 'fixture.js'),
-  bundle: true,
-  format: 'esm',
-  jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
 });
 
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.PLAYWRIGHT_CHROMIUM ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM } : {}),
-});
-try {
+await withBrowser(async (browser) => {
+
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -129,6 +115,5 @@ try {
 
   assert.deepEqual(errors, []);
   console.log('user message collapse browser test passed');
-} finally {
-  await browser.close();
-}
+
+});

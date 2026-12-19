@@ -5,10 +5,8 @@ from core.capabilities.constants import LOCAL_PROFILE
 from features.desktop.capabilities.paths import capabilities_enabled
 from core.capabilities.mcp.service import rewrite_builtin_mcp_host
 
-
 def enabled_for(inst, user_id):
     return bool(inst.enabled and inst.payload.get("user_enabled", {}).get(user_id, True))
-
 
 def configs(user_id, enabled_only=True):
     if not user_id or not capabilities_enabled():
@@ -51,7 +49,6 @@ def configs(user_id, enabled_only=True):
                     headers={"X-Current-User-Id": user_id})
             out[sid] = config
     return out
-
 
 def authorizes_manager(user_id, server_id, manager):
     cfg = configs(user_id).get(server_id)

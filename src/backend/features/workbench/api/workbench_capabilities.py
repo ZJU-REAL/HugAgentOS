@@ -1,37 +1,28 @@
 """Authenticated host broker. Opaque plugin frames never receive approval credentials."""
 
-from features.workbench.coordination import runtime
-
-
 import asyncio
 import json
+import os
+import tempfile
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
-from features.workbench import capabilities as grants
-from features.workbench import external, application_config
 from core.auth.backend import UserContext, require_auth
 from core.db.engine import get_db
 from core.db.threads import run_in_session
 from core.infra.responses import success_response
-from features.workbench.ui.contract import find_data_source
-from features.workbench.ui.data_proxy import call_data_source
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    Header,
-    HTTPException,
-    Request,
-    Response,
-    UploadFile,
-)
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
+from features.workbench import application_config, capabilities as grants, external
+from features.workbench.coordination import runtime
+from features.workbench.ui.contract import find_data_source
+from features.workbench.ui.data_proxy import call_data_source
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+_MAX_FILE_BYTES = 50 * 1024 * 1024
 
 async def trusted_host(request: Request):
     origin = request.headers.get("origin")
@@ -49,8 +40,6 @@ async def trusted_host(request: Request):
             chunks.append(chunk)
         request._body = b"".join(chunks)
         if not request._body:
-            # Query-only host requests can carry a default JSON header.
-            # Required write bodies are still enforced by the route schema.
             return
         try:
             value = json.loads(request._body)
@@ -67,33 +56,23 @@ async def trusted_host(request: Request):
             elif isinstance(item, list):
                 pending.extend((v, depth + 1) for v in item)
 
-
 def host_identity(user: UserContext = Depends(require_auth())):
     if user.api_key_id:
         external.fail(403, "host_session_required")
     return user
 
-
 class CapabilityRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
-
         async def safe(request):
             try:
                 await trusted_host(request)
                 return await handler(request)
             except RequestValidationError:
                 raise HTTPException(422, detail={"code": "invalid_request"}) from None
-
         return safe
 
-
-router = APIRouter(
-    route_class=CapabilityRoute,
-    prefix="/applications/{key}/capabilities",
-    tags=["workbench capabilities"],
-)
-
+router = APIRouter(route_class=CapabilityRoute, prefix="/applications/{key}/capabilities", tags=["workbench capabilities"])
 
 class Approval(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -102,26 +81,51 @@ class Approval(BaseModel):
     capabilities: list[str] = Field(max_length=32)
     moduleId: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
 
-
 class Operation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str = Field(min_length=1, max_length=128)
     instanceId: str | None = Field(default=None, pattern="^[A-Za-z0-9_-]{16,64}$")
     approvalId: str = Field(min_length=20, max_length=100)
 
-
 class Query(Operation):
     sourceId: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     params: dict[str, Any] = Field(default_factory=dict)
 
-
 class Check(Operation):
     capability: str = Field(min_length=1, max_length=80)
-
 
 class Selection(Operation):
     fileId: str = Field(min_length=1, max_length=128)
 
+def _no_store(response: Response, data: Any):
+    response.headers["Cache-Control"] = "no-store"
+    return success_response(data=data)
+
+def file_info(artifact):
+    return {
+        "fileId": artifact.artifact_id,
+        "name": artifact.filename,
+        "size": artifact.size_bytes,
+        "mimeType": artifact.mime_type,
+    }
+
+def _file_selection_response(
+    db: Session, user: UserContext, key: str, body: Selection, response: Response, *, capability: str | None = None
+):
+    args = (db, user.user_id, key, body.revision, body.approvalId, body.fileId)
+    artifact = (
+        grants.select_file(*args, capability, body.instanceId)
+        if capability is not None
+        else grants.select_file(*args, instance_id=body.instanceId)
+    )
+    qs = urlencode({"revision": body.revision, **({"instanceId": body.instanceId} if body.instanceId else {})})
+    return _no_store(
+        response,
+        {
+            **file_info(artifact),
+            "resourceUrl": f"/v1/workbench/applications/{quote(key, safe='')}/capabilities/files/{quote(body.fileId, safe='')}?{qs}",
+        },
+    )
 
 @router.post("/approval")
 def approve(
@@ -131,13 +135,10 @@ def approve(
     user: UserContext = Depends(host_identity),
     db: Session = Depends(get_db),
 ):
-    response.headers["Cache-Control"] = "no-store"
-    return success_response(
-        data=grants.approve(
-            db, user.user_id, key, body.revision, body.capabilities, body.moduleId, body.instanceId
-        )
+    return _no_store(
+        response,
+        grants.approve(db, user.user_id, key, body.revision, body.capabilities, body.moduleId, body.instanceId),
     )
-
 
 @router.post("/check")
 def check(
@@ -150,9 +151,7 @@ def check(
     _, _, _, effective = grants.authorized(
         db, user.user_id, key, body.revision, body.approvalId, body.capability, body.instanceId
     )
-    response.headers["Cache-Control"] = "no-store"
-    return success_response(data={"effective": sorted(effective)})
-
+    return _no_store(response, {"effective": sorted(effective)})
 
 @router.delete("/approval/{approval_id}")
 def revoke(
@@ -164,7 +163,6 @@ def revoke(
 ):
     grants.revoke(db, user.user_id, key, revision, approval_id)
     return success_response(data={"revoked": True})
-
 
 def _reserve_query(db, user_id, key, body):
     lease, selected, effective = grants.reserve(
@@ -184,50 +182,27 @@ def _reserve_query(db, user_id, key, body):
         grants.release(db, body.approvalId, lease)
         raise
 
-
 def _confirm(db, user_id, key, revision, approval_id, capability, instance_id):
     grants.authorized(db, user_id, key, revision, approval_id, capability, instance_id)
 
-
 @router.post("/data/query")
-async def query(
-    key: str,
-    body: Query,
-    response: Response,
-    user: UserContext = Depends(host_identity),
-):
+async def query(key: str, body: Query, response: Response, user: UserContext = Depends(host_identity)):
     if len(json.dumps(body.params).encode()) > 64 * 1024:
         external.fail(413, "request_too_large")
-    lease, selected, source, configuration = await run_in_session(
-        _reserve_query, user.user_id, key, body
-    )
+    lease, selected, source, configuration = await run_in_session(_reserve_query, user.user_id, key, body)
     try:
         try:
             result = await asyncio.wait_for(
-                call_data_source(source, body.params, slug=selected.slug, **configuration),
-                timeout=30,
+                call_data_source(source, body.params, slug=selected.slug, **configuration), timeout=30
             )
         except TimeoutError:
             external.fail(504, "capability_timeout")
-        await run_in_session(
-            _confirm, user.user_id, key, body.revision, body.approvalId, "data.query", body.instanceId
-        )
+        await run_in_session(_confirm, user.user_id, key, body.revision, body.approvalId, "data.query", body.instanceId)
         if len(json.dumps(result).encode()) > 256 * 1024:
             external.fail(413, "response_too_large")
-        response.headers["Cache-Control"] = "no-store"
-        return success_response(data=result)
+        return _no_store(response, result)
     finally:
         await run_in_session(grants.release, body.approvalId, lease)
-
-
-def file_info(artifact):
-    return {
-        "fileId": artifact.artifact_id,
-        "name": artifact.filename,
-        "size": artifact.size_bytes,
-        "mimeType": artifact.mime_type,
-    }
-
 
 @router.post("/files/select")
 def select(
@@ -237,33 +212,7 @@ def select(
     user: UserContext = Depends(host_identity),
     db: Session = Depends(get_db),
 ):
-    artifact = grants.select_file(
-        db,
-        user.user_id,
-        key,
-        body.revision,
-        body.approvalId,
-        body.fileId,
-        instance_id=body.instanceId,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return success_response(
-        data={
-            **file_info(artifact),
-            "resourceUrl": "/v1/workbench/applications/"
-            + quote(key, safe="")
-            + "/capabilities/files/"
-            + quote(body.fileId, safe="")
-            + "?"
-            + urlencode(
-                {
-                    "revision": body.revision,
-                    **({"instanceId": body.instanceId} if body.instanceId else {}),
-                }
-            ),
-        }
-    )
-
+    return _file_selection_response(db, user, key, body, response)
 
 @router.post("/files/resource")
 def resource(
@@ -273,34 +222,7 @@ def resource(
     user: UserContext = Depends(host_identity),
     db: Session = Depends(get_db),
 ):
-    artifact = grants.select_file(
-        db,
-        user.user_id,
-        key,
-        body.revision,
-        body.approvalId,
-        body.fileId,
-        "file.save",
-        body.instanceId,
-    )
-    response.headers["Cache-Control"] = "no-store"
-    return success_response(
-        data={
-            **file_info(artifact),
-            "resourceUrl": "/v1/workbench/applications/"
-            + quote(key, safe="")
-            + "/capabilities/files/"
-            + quote(body.fileId, safe="")
-            + "?"
-            + urlencode(
-                {
-                    "revision": body.revision,
-                    **({"instanceId": body.instanceId} if body.instanceId else {}),
-                }
-            ),
-        }
-    )
-
+    return _file_selection_response(db, user, key, body, response, capability="file.save")
 
 @router.get("/files/{file_id}")
 def download(
@@ -312,36 +234,25 @@ def download(
     user: UserContext = Depends(host_identity),
     db: Session = Depends(get_db),
 ):
-    _, value, _, effective = grants.authorized(
-        db, user.user_id, key, revision, approvalId, instance_id=instanceId
-    )
+    from core.files.storage import get_storage
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+    _, value, _, effective = grants.authorized(db, user.user_id, key, revision, approvalId, instance_id=instanceId)
     if not effective & {"file.pick", "file.save"}:
         external.fail(403, "capability_denied")
     if file_id not in value["files"]:
         external.fail(403, "file_not_selected")
     artifact = grants.readable_file(db, user.user_id, file_id)
-    if artifact.size_bytes > 50 * 1024 * 1024:
+    if artifact.size_bytes > _MAX_FILE_BYTES:
         external.fail(413, "file_too_large")
-    import os
-    import tempfile
-    from pathlib import Path
-
-    from core.files.storage import get_storage
-    from fastapi.responses import FileResponse
-    from starlette.background import BackgroundTask
-
     root = Path(os.environ.get("STORAGE_PATH", "storage")) / ".workbench-resources"
     root.mkdir(parents=True, exist_ok=True)
     handle, path = tempfile.mkstemp(dir=root)
     os.close(handle)
     try:
         get_storage().download(artifact.storage_key, path)
-        if Path(path).stat().st_size > 50 * 1024 * 1024:
+        if Path(path).stat().st_size > _MAX_FILE_BYTES:
             external.fail(413, "file_too_large")
-    except BaseException:
-        Path(path).unlink(missing_ok=True)
-        raise
-    try:
         grants.authorized(db, user.user_id, key, revision, approvalId, instance_id=instanceId)
         grants.readable_file(db, user.user_id, file_id)
     except BaseException:
@@ -354,27 +265,18 @@ def download(
         background=BackgroundTask(Path(path).unlink, missing_ok=True),
     )
 
-
 def _reserve_save(db, user_id, key, revision, approval_id, instance_id):
     lease, _, _ = grants.reserve(db, user_id, key, revision, approval_id, "file.save", instance_id)
     return lease
 
-
 def _store_saved(db, user_id, key, revision, approval_id, instance_id, content, filename, mime_type):
+    from core.files.artifacts.service import store_bytes_as_artifact
     runtime(db, user_id)
     grants.authorized(db, user_id, key, revision, approval_id, "file.save", instance_id)
-    from core.files.artifacts.service import store_bytes_as_artifact
-
     artifact = store_bytes_as_artifact(
-        db,
-        user_id=user_id,
-        content=content,
-        filename=filename,
-        mime_type=mime_type,
-        source="workbench",
+        db, user_id=user_id, content=content, filename=filename, mime_type=mime_type, source="workbench"
     )
     return file_info(artifact)
-
 
 @router.post("/files/save")
 async def save(
@@ -387,15 +289,14 @@ async def save(
 ):
     lease = await run_in_session(_reserve_save, user.user_id, key, revision, approvalId, instanceId)
     try:
-        content = await asyncio.wait_for(file.read(50 * 1024 * 1024 + 1), timeout=30)
-        if not content or len(content) > 50 * 1024 * 1024:
+        content = await asyncio.wait_for(file.read(_MAX_FILE_BYTES + 1), timeout=30)
+        if not content or len(content) > _MAX_FILE_BYTES:
             external.fail(413, "file_size_invalid")
         filename = file.filename or ""
         if not filename or len(filename) > 200 or "/" in filename or "\\" in filename:
             external.fail(422, "invalid_filename")
         info = await run_in_session(
-            _store_saved, user.user_id, key, revision, approvalId, instanceId,
-            content, filename, file.content_type,
+            _store_saved, user.user_id, key, revision, approvalId, instanceId, content, filename, file.content_type
         )
         return success_response(data=info)
     finally:

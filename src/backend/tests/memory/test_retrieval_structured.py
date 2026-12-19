@@ -16,6 +16,7 @@ from core.memory.retrieval_types import (
     content_hash,
 )
 from core.memory.constants import LAYER_FACT, LAYER_GRAPH
+from tests.db_support import memory_engine
 
 
 def _legacy_render(filtered_items, relations):
@@ -208,10 +209,7 @@ def test_relation_ref_shadow_records_the_graph_relation_id(monkeypatch):
     from core.db.engine import Base
     from core.db.models import MemoryRefShadow
 
-    engine = create_engine(
-        "sqlite:///:memory:", connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine, tables=[MemoryRefShadow.__table__])
+    engine = memory_engine(tables=[MemoryRefShadow.__table__])
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(RS, "SessionLocal", factory)
 

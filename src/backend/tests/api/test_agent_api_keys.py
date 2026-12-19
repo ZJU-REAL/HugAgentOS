@@ -9,7 +9,6 @@ import httpx
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from fastapi import FastAPI
 from sqlalchemy import (
     Boolean,
     Column,
@@ -23,13 +22,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import sessionmaker
 
-from core.auth.backend import UserContext, get_current_user
-from core.db.engine import get_db
 from core.db.models import AgentApiCallLog, ChatRun, UserApiKey
 from core.auth.agent_api import begin_agent_api_call, bind_agent_api_run, list_agent_api_calls, prepare_agent_api_request
 from tests.api.test_agent_api_scope import db, _key, _user
 from core.chat.schemas import ChatRequest
-from tests.db_support import share_bind, share_session
+from tests.db_support import share_bind
+from tests.http_support import make_api_app, make_api_client, make_user
 
 
 def _app(db, monkeypatch, *, user_id="owner", middleware=False):
@@ -39,16 +37,7 @@ def _app(db, monkeypatch, *, user_id="owner", middleware=False):
         agent_api_keys, "resolve_user_capabilities", lambda *_: {"can_use_api_key": True}
     )
     monkeypatch.setattr(api_keys, "resolve_user_capabilities", lambda *_: {"can_use_api_key": True})
-    app = FastAPI()
-    app.include_router(agent_api_keys.router)
-    app.include_router(api_keys.router)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id=user_id,
-        user_center_id=user_id,
-        username=user_id,
-    )
-    app.dependency_overrides[get_db] = lambda: db
-    share_session(monkeypatch, db)
+    app = make_api_app(agent_api_keys.router, api_keys.router, db_session=db, user=make_user(user_id), monkeypatch=monkeypatch)
     if middleware:
         from api.middleware import agent_api_scope
 
@@ -346,11 +335,7 @@ def _upload_client(db, monkeypatch, tmp_path, user):
     storage = LocalStorageBackend()
     monkeypatch.setattr(process_state(), "storage_instance", storage)
     monkeypatch.setattr(core.files.storage, "get_storage", lambda: storage)
-    app = FastAPI()
-    app.include_router(file_upload.router)
-    app.dependency_overrides[get_current_user] = lambda: user
-    app.dependency_overrides[get_db] = lambda: db
-    return TestClient(app)
+    return make_api_client(file_upload.router, db_session=db, user=user)
 
 
 def test_first_turn_upload_creates_the_keys_session_and_is_readable(db, monkeypatch, tmp_path):

@@ -13,27 +13,9 @@ import type { ComponentType } from 'react';
 import type { ViewProps } from './ViewProps';
 import type { ViewKind } from './types';
 
-import { BadgeView } from './views/document/BadgeView';
-import { KVView } from './views/document/KVView';
-import { ListView } from './views/document/ListView';
-import { MarkdownView } from './views/document/MarkdownView';
-import { MetricsView } from './views/document/MetricsView';
-import { SectionsView } from './views/document/SectionsView';
-import { TableView } from './views/document/TableView';
-
-import { ComparisonView } from './views/analytic/ComparisonView';
-import { DistributionView } from './views/analytic/DistributionView';
-import { RankingView } from './views/analytic/RankingView';
-import { ScoreView } from './views/analytic/ScoreView';
-import { TimelineView } from './views/analytic/TimelineView';
-import { TimeseriesView } from './views/analytic/TimeseriesView';
-
-import { GalleryView } from './views/container/GalleryView';
-import { LinkCardView } from './views/container/LinkCardView';
-import { StatusListView } from './views/container/StatusListView';
-import { TabsView } from './views/container/TabsView';
-import { TraceView } from './views/container/TraceView';
-import { TreeGraphView } from './views/container/TreeGraphView';
+import { BadgeView, KVView, ListView, MarkdownView, MetricsView, SectionsView, TableView } from './views/document';
+import { ComparisonView, DistributionView, RankingView, ScoreView, TimelineView, TimeseriesView } from './views/analytic';
+import { GalleryView, LinkCardView, StatusListView, TabsView, TraceView, TreeGraphView } from './views/container';
 
 export interface ViewEntry {
   component: ComponentType<ViewProps>;

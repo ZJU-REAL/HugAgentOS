@@ -3,7 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { t } from '../../i18n';
 import { useChatStore } from '../../stores/chatStore';
-import type { SideChatPanelTarget } from '../../stores/canvasStore';
+import { type SideChatPanelTarget, useCanvasStore } from '../../stores/canvasStore';
 import { findSideChat, useSideChatStore } from '../../stores/sideChatStore';
 import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
 import { useChatViewport } from '../../hooks/useChatViewport';
@@ -16,7 +16,6 @@ import { confirmDanger, IconButton } from '../ui';
 import { CanvasTabBar } from './CanvasTabBar';
 import { CanvasFrame } from './CanvasFrame';
 import { useCanvasPane } from './useCanvasPane';
-import { canvasOpenedRecently } from './canvasOpenTracker';
 import './SideChatPanel.css';
 
 const noExport = async () => { /* a side chat is exported with its parent, not on its own */ };
@@ -119,4 +118,17 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
       )}
     </motion.div>
   );
+}
+
+let openedAt = useCanvasStore.getState().isOpen ? 0 : -Infinity;
+useCanvasStore.subscribe((state, previous) => {
+  if (state.isOpen && !previous.isOpen) openedAt = Date.now();
+});
+
+/**
+ * Whether the canvas itself is opening right now. Content inside a tab then rides the panel's
+ * own open animation instead of playing a second one of its own.
+ */
+function canvasOpenedRecently(windowMs = 120): boolean {
+  return Date.now() - openedAt < windowMs;
 }

@@ -28,6 +28,4 @@ export function engineFactory(defaults: FactoryDefaults = {}): EngineFactory {
   };
 }
 
-export { LocalEngine } from './local.js';
-export { DeviceEngine, RemoteEngine } from './remote.js';
 export * from './errors.js';

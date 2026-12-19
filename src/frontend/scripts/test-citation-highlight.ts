@@ -14,15 +14,8 @@ import {
   normalizeCitedFragment,
 } from '../src/utils/highlight';
 
-let failed = 0;
-function check(name: string, cond: boolean, extra?: unknown) {
-  if (cond) {
-    console.log(`  ok   ${name}`);
-  } else {
-    failed += 1;
-    console.error(`  FAIL ${name}`, extra ?? '');
-  }
-}
+import { createCheckRunner } from './lib/ts-test-helpers';
+const { check, finish } = createCheckRunner('引用命中定位自测全部通过', '项未通过');
 
 const LEAD = '前言部分'.repeat(60); // 240 字无关正文，保证命中不在开头
 
@@ -91,8 +84,4 @@ const LEAD = '前言部分'.repeat(60); // 240 字无关正文，保证命中不
     normalizeCitedFragment('  甲   乙\n丙 …  ') === '甲 乙 丙');
 }
 
-if (failed) {
-  console.error(`\n${failed} 项未通过`);
-  process.exit(1);
-}
-console.log('\n引用命中定位自测全部通过');
+finish();

@@ -4,30 +4,20 @@ import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.db.engine import get_db
 from core.db.models import UserShadow
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from tests.db_support import share_session
 
 
 @pytest.fixture()
 def client(db_session, monkeypatch):
     from features.workbench.api.workbench import router
+    from tests.http_support import make_api_client, make_user
 
     monkeypatch.setenv("CONFIG_TOKEN", "wb19-config")
     db_session.add(UserShadow(user_id="wb19-reader", username="Reader", extra_data={}))
     db_session.commit()
-    app = FastAPI()
-    app.include_router(router)
-
-    def database():
-        yield db_session
-
-    app.dependency_overrides[get_db] = database
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="wb19-reader", user_center_id="wb19-reader", username="Reader"
+    return make_api_client(
+        router, db_session=db_session, user=make_user("wb19-reader", "Reader"), monkeypatch=monkeypatch
     )
-    return TestClient(app)
 
 
 def test_failed_launch_has_private_diagnostic_and_admin_query(client):

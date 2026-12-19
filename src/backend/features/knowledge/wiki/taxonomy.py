@@ -1,11 +1,4 @@
-"""目录规划：为一批新条目一次性分配目录路径。
-
-为什么整批一次而不是每页各自决定：并行写页时，每一页都会自创目录，在**建库
-第一批**上发散得最厉害——那时库里还没有任何既有目录可供参照。整批一次规划能
-让同类条目落到同一个目录，并强制复用已有文件夹。
-
-规划结果只应用到**尚未归档**的页面，人工整理过或此前已归位的页面不动。
-"""
+"""目录规划：为一批新条目一次性分配目录路径。"""
 
 from __future__ import annotations
 
@@ -28,7 +21,6 @@ _MAX_EXISTING_FOLDERS = 120
 # 单次规划的条目上限，超出分批
 _MAX_ITEMS_PER_CALL = 60
 
-
 def _format_existing_folders(db: Session, kb_id: str) -> str:
     rows = (
         db.query(KBWikiFolder)
@@ -41,14 +33,12 @@ def _format_existing_folders(db: Session, kb_id: str) -> str:
         return "（知识库还没有任何目录，请为这批条目新建一套连贯的目录）"
     return "\n".join(f"- {row.path or row.name}" for row in rows)
 
-
 def _format_items(items: Sequence[CandidateItem]) -> str:
     lines = []
     for item in items:
         desc = (item.description or item.details or "")[:100]
         lines.append(f'  <item slug="{item.slug}" name="{item.name}">{desc}</item>')
     return "\n".join(lines)
-
 
 def _parse_assignments(payload: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
     if not payload:
@@ -70,7 +60,6 @@ def _parse_assignments(payload: Optional[Dict[str, Any]]) -> Dict[str, List[str]
         result[slug] = cleaned
     return result
 
-
 def plan_taxonomy(
     db: Session,
     kb_id: str,
@@ -79,17 +68,11 @@ def plan_taxonomy(
     config: WikiConfig,
     budget: LLMBudget,
 ) -> Dict[str, List[str]]:
-    """为这批条目规划目录路径。返回 ``{slug: [目录标签...]}``。
-
-    规划失败的条目不出现在返回值里，调用方按「不指定目录」处理——页面挂在根下
-    总好过挂进一个臆造的目录。
-    """
+    """为这批条目规划目录路径。返回 ``{slug: [目录标签...]}``。"""
     if not items:
         return {}
-
     existing = _format_existing_folders(db, kb_id)
     assignments: Dict[str, List[str]] = {}
-
     for start in range(0, len(items), _MAX_ITEMS_PER_CALL):
         window = items[start : start + _MAX_ITEMS_PER_CALL]
         prompt = TAXONOMY_PLAN_PROMPT.format(
@@ -109,6 +92,5 @@ def plan_taxonomy(
         window_slugs = {item.slug for item in window}
         # 只采纳本窗口内的 slug，模型偶发的越界输出直接丢
         assignments.update({k: v for k, v in parsed.items() if k in window_slugs})
-
     logger.info("Wiki 目录规划：%d/%d 个条目获得路径", len(assignments), len(items))
     return assignments

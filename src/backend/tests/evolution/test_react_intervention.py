@@ -11,7 +11,6 @@ workflow".
 import asyncio
 import types
 
-import pytest
 
 import json
 

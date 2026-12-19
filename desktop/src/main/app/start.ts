@@ -7,7 +7,7 @@ import { bootstrap, prepare, type Prepared } from './bootstrap.ts';
 import type { ShellModules } from './modules.ts';
 import type { Shell } from './types.ts';
 
-export interface StartOptions {
+interface StartOptions {
   modules: ShellModules;
   /** desktop/ (dev) or the packaged app path; build/icons lives under it. */
   appRoot?: string;

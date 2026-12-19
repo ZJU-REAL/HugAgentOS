@@ -101,7 +101,7 @@ async def _run_job(world, *, mode="ask", local=True, ticket=True, confine=LAUNCH
     run_job = job_operations(user_id="user", chat_id=None, sandbox_session_id="session")
     with (
         patch("core.config.local_mode.local_mode_enabled", return_value=local),
-        patch("core.harness.registry.local_files.grants_for_gate", return_value=[]),
+        patch("core.harness.registry.local_files.security_for_gate", return_value=([], world.policy)),
         patch("core.harness.registry.local_files.policy_for_gate", return_value=world.policy),
         patch("core.sandbox.permissions.os_gate.confine", return_value=confine),
     ):

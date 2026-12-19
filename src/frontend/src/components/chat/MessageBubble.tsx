@@ -5,10 +5,15 @@ import { Checkbox } from 'antd';
 import { FileAttachmentCard } from '../file';
 import { ToolMessageContext, type ToolMessageIdentity } from '../tool/ToolMessageContext';
 import { EvolutionCard } from './EvolutionCard';
-import { TurnFailure } from './TurnFailure';
+import { Button } from 'antd';
+import { failureText } from '../../hooks/turnFailure';
+import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
+import { useCatalogStore } from '../../stores/catalogStore';
+import { useAuthStore } from '../../stores/authStore';
 import { MessageBody } from './MessageBody';
 import { MessageActions } from './MessageActions';
-import { MessageArtifacts } from './MessageArtifacts';
+import { collectMessageArtifacts } from '../../utils/messageArtifacts';
+import { DeliveredFiles, type ArtifactRef } from './DeliveredFiles';
 import { MessageInheritedCards } from './MessageInheritedCards';
 import { useMessageSelection } from './useMessageSelection';
 import { useChatStore } from '../../stores';
@@ -134,3 +139,43 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
     </ToolMessageContext.Provider>
   );
 });
+
+function MessageArtifacts({ m, currentChatId }: { m: ChatMessage; currentChatId: string }) {
+    if (!m.toolCalls || m.isStreaming) return null;
+    const artifacts = collectMessageArtifacts(m) as ArtifactRef[];
+    if (artifacts.length === 0) return null;
+    return <DeliveredFiles artifacts={artifacts} chatId={currentChatId} />;
+}
+
+interface TurnFailureProps {
+  m: ChatMessage;
+  messageIndex: number;
+  chatId: string;
+  regenerate?: (messageIndex: number) => void;
+  editAndResend?: (messageIndex: number, newContent: string) => void;
+}
+
+/** 没有回答完或没有发出去：原因写在那条消息的位置，后面跟一个能解决它的按钮。 */
+function TurnFailure({ m, messageIndex, chatId, regenerate, editAndResend }: TurnFailureProps) {
+  const streaming = useChatStreamingActions();
+  const sending = useChatStore((s) => s.sendingChatIds.has(chatId));
+  if (!m.error) return null;
+  const reason = failureText(m.error);
+
+  let action: { label: string; run: () => void } | undefined;
+  if (/登录已过期|登录过期|重新登录/.test(reason)) {
+    action = { label: t('重新登录'), run: () => useAuthStore.getState().triggerExpired() };
+  } else if (/能力中心/.test(reason)) {
+    action = { label: t('前往能力中心'), run: () => useCatalogStore.getState().setPanel('ability_center') };
+  } else if (m.role === 'assistant') {
+    if (regenerate) action = { label: t('重新回答'), run: () => regenerate(messageIndex) };
+  } else if (m.unsent) {
+    if (streaming) action = { label: t('重发'), run: () => { void streaming.send({ chatId, directMessage: m.content, retryOf: m }); } };
+  } else if (editAndResend) {
+    action = { label: t('重发'), run: () => editAndResend(messageIndex, m.content) };
+  }
+  return <div className={`jx-turnFailure${m.role === 'user' ? ' user' : ''}`} role="alert">
+    <span>{m.role === 'user' ? t('发送失败：{reason}', { reason }) : reason}</span>
+    {action && <Button size="small" disabled={sending} onClick={action.run}>{action.label}</Button>}
+  </div>;
+}

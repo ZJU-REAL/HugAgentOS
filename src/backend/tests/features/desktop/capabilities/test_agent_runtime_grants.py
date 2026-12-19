@@ -3,11 +3,10 @@ from features.desktop.bridge import identity as bridge_identity
 from features.desktop.capabilities import skill_account
 
 import pytest
-from features.desktop.capabilities import agents, registry, runtime, skills, store
+from features.desktop.capabilities import agents, registry, runtime, store
 from core.harness.capability_errors import PermissionDenied
 from core.capabilities.reference import cloud_ref, profile_id
 from features.desktop.capabilities.paths import revision_for_hash
-from features.desktop.bridge import client as bridge
 from tests.features.desktop.capabilities.test_runtime_recovery import durable_index, state
 
 

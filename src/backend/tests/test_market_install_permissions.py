@@ -114,7 +114,7 @@ def test_private_chat_mode_market_installs_follow_permission_and_visibility(db_s
 
 def test_sqlite_copy_runs_once_and_respects_later_follow(tmp_path):
     """SQLite skips alembic; the copy runs once so a later "follow" is not re-copied on restart."""
-    from core.db.data_repair import copy_market_permissions_once
+    from core.db.data_repair import run_data_repairs_once
 
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'local.db'}")
     meta = sa.MetaData()
@@ -124,11 +124,11 @@ def test_sqlite_copy_runs_once_and_respects_later_follow(tmp_path):
     meta.create_all(engine)
     with engine.begin() as conn:
         conn.execute(users.insert(), [{"user_id": "u", "metadata": {"can_add_skill": True}}])
-        assert copy_market_permissions_once(conn) is True
+        assert run_data_repairs_once(conn) is True
         assert conn.execute(sa.select(users.c.metadata)).scalar_one()["can_install_market_skill"] is True
         # The admin sets the market bit back to "follow" (key removed); a restart must not re-copy it.
         conn.execute(users.update().values(metadata={"can_add_skill": True}))
-        assert copy_market_permissions_once(conn) is False
+        assert run_data_repairs_once(conn) is False
         assert "can_install_market_skill" not in conn.execute(sa.select(users.c.metadata)).scalar_one()
 
 
@@ -176,7 +176,7 @@ def test_agent_market_install_and_submit_use_their_own_bits(db_session):
 def test_sqlite_second_copy_runs_on_a_database_that_ran_the_first(tmp_path):
     """A local database that already split skill / MCP still gets the plugin / agent copy once."""
     from datetime import datetime, timezone
-    from core.db.data_repair import copy_market_permissions_once
+    from core.db.data_repair import run_data_repairs_once
 
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'local2.db'}")
     meta = sa.MetaData()
@@ -189,12 +189,12 @@ def test_sqlite_second_copy_runs_on_a_database_that_ran_the_first(tmp_path):
                                             updated_at=datetime.now(timezone.utc), updated_by="t"))
         conn.execute(users.insert(), [{"user_id": "u", "metadata": {
             "can_add_skill": True, "can_import_plugin": True, "can_add_agent": False}}])
-        assert copy_market_permissions_once(conn) is True
+        assert run_data_repairs_once(conn) is True
         meta_row = conn.execute(sa.select(users.c.metadata)).scalar_one()
         # mktperm01 had already run, so the skill bit is left alone.
         assert "can_install_market_skill" not in meta_row
         assert meta_row["can_install_market_plugin"] is True and meta_row["can_install_market_agent"] is False
-        assert copy_market_permissions_once(conn) is False
+        assert run_data_repairs_once(conn) is False
 
 
 def test_private_chat_mode_plugin_and_agent_installs_follow_their_market_bits(db_session, monkeypatch):

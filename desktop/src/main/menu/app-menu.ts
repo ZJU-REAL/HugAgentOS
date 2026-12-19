@@ -1,5 +1,4 @@
-// Application and tray menu templates (test/parity records the items,
-// order, ids and accelerators users know). Pure: only type imports from electron, so test/parity can import it under plain Node.
+// Application and tray menu templates. Pure: only type imports from electron, so plain Node unit tests can import it.
 import type { MenuItemConstructorOptions } from 'electron';
 import type { ShellRuntime } from '../app/types.ts';
 import type { ProvisionMode } from '../contracts/index.ts';
@@ -38,7 +37,7 @@ export function hiddenTitlebarActions(flags: MenuFlags): string[] {
   ];
 }
 
-export interface AppMenuTemplateContext extends MenuFlags {
+interface AppMenuTemplateContext extends MenuFlags {
   brand: string;
 }
 
@@ -108,7 +107,7 @@ export function appMenuTemplate(ctx: AppMenuTemplateContext, click: (id: string)
 }
 
 
-export interface TrayActions {
+interface TrayActions {
   show(): void;
   newChat(): void;
   checkUpdate(): void;

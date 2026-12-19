@@ -73,9 +73,6 @@ MARKETPLACE_CATEGORIES = [
 # ── Limits and timeouts ─────────────────────────────────────────────────────
 
 # Agent description length shown in market summaries.
-# Used by agent_installation.py, agent_versions.py.
-MAX_DESC = 20
-
 # Upload cap of a market version archive (bytes).
 # Used by api/marketplace_versions.py, versions/archive.py.
 MAX_ZIP = 20 * 1024 * 1024

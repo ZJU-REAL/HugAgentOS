@@ -8,15 +8,11 @@ export const APIDOC_DICT: Record<string, string> = {
 
   // ApiDocPanel — Tabs / detail
   '无参数': 'No parameters',
-  'Path 参数': 'Path Parameters',
-  'Query 参数': 'Query Parameters',
-  'Header 参数': 'Header Parameters',
   '请求体': 'Request Body',
   '无请求体': 'No request body',
   '无响应体': 'No response body',
   '示例': 'Examples',
   '需要鉴权': 'Auth Required',
-  '请求体示例：': 'Request Body Example:',
 
   // ApiDocPanel — AuthGuide
   '响应信封': 'Response Envelope',

@@ -1,26 +1,16 @@
 from __future__ import annotations
-from features.knowledge import kb_vector_state
-from features.knowledge import vector_client
-from core.models import embedding as vector_embedding
 
 import sys
 from types import ModuleType
 
 import pytest
 
-
-def _install_fake_pymilvus(monkeypatch) -> None:
-    fake_pymilvus = ModuleType("pymilvus")
-    fake_pymilvus.DataType = object
-    monkeypatch.setitem(sys.modules, "pymilvus", fake_pymilvus)
+from core.models import embedding as vector_embedding
+from features.knowledge import kb_vector_state, vector_client
 
 
 class _ExistingCollectionClient:
-    def __init__(
-        self,
-        existing_dim: int | None = None,
-        describe_error: Exception | None = None,
-    ):
+    def __init__(self, existing_dim: int | None = None, describe_error: Exception | None = None):
         self.existing_dim = existing_dim
         self.describe_error = describe_error
         self.drop_called = False
@@ -41,64 +31,38 @@ class _ExistingCollectionClient:
         raise AssertionError("an existing collection must never be recreated implicitly")
 
 
-def test_dimension_mismatch_preserves_existing_collection(monkeypatch):
-    from features.knowledge import kb_vector
+def _wire_client(monkeypatch, *, existing_dim=None, describe_error=None, detected_dim=2048):
+    fake_pymilvus = ModuleType("pymilvus")
+    fake_pymilvus.DataType = object
+    monkeypatch.setitem(sys.modules, "pymilvus", fake_pymilvus)
+    client = _ExistingCollectionClient(existing_dim=existing_dim, describe_error=describe_error)
+    monkeypatch.setattr(vector_client, "get_client", lambda: client)
+    monkeypatch.setattr(vector_embedding, "embedding_dim", lambda: detected_dim)
+    monkeypatch.setattr(kb_vector_state, "VERIFIED_COLLECTION_DIM", None)
+    return client
 
-    _install_fake_pymilvus(monkeypatch)
-    client = _ExistingCollectionClient(existing_dim=2048)
-    monkeypatch.setattr(vector_client, 'get_client', lambda: client)
-    monkeypatch.setattr(vector_embedding, 'detect_embed_dim', lambda: 1024)
-    monkeypatch.setattr(kb_vector_state, 'VERIFIED_COLLECTION_DIM', None)
 
-    with pytest.raises(RuntimeError, match="维度不匹配"):
+@pytest.mark.parametrize(
+    "existing_dim,describe_error,detected_dim,match",
+    [
+        (2048, None, 1024, "维度不匹配"),
+        (None, ConnectionError("milvus unavailable"), 2048, "无法确认现有知识库集合的向量维度"),
+        (None, None, 2048, "dim 参数缺失"),
+    ],
+    ids=["dimension_mismatch", "probe_failure", "missing_dim_metadata"],
+)
+def test_unsafe_dimension_check_preserves_existing_collection(
+    monkeypatch, existing_dim, describe_error, detected_dim, match
+):
+    client = _wire_client(
+        monkeypatch, existing_dim=existing_dim, describe_error=describe_error, detected_dim=detected_dim
+    )
+    with pytest.raises(RuntimeError, match=match):
         vector_client.get_or_create_collection(timeout=3.0)
-
-    assert client.drop_called is False
-    assert kb_vector_state.VERIFIED_COLLECTION_DIM is None
-
-
-def test_dimension_probe_failure_preserves_existing_collection(monkeypatch):
-    from features.knowledge import kb_vector
-
-    _install_fake_pymilvus(monkeypatch)
-    client = _ExistingCollectionClient(describe_error=ConnectionError("milvus unavailable"))
-    monkeypatch.setattr(vector_client, 'get_client', lambda: client)
-    monkeypatch.setattr(vector_embedding, 'detect_embed_dim', lambda: 2048)
-    monkeypatch.setattr(kb_vector_state, 'VERIFIED_COLLECTION_DIM', None)
-
-    with pytest.raises(RuntimeError, match="无法确认现有知识库集合的向量维度"):
-        vector_client.get_or_create_collection(timeout=3.0)
-
-    assert client.drop_called is False
-    assert kb_vector_state.VERIFIED_COLLECTION_DIM is None
-
-
-def test_missing_dimension_metadata_preserves_existing_collection(monkeypatch):
-    from features.knowledge import kb_vector
-
-    _install_fake_pymilvus(monkeypatch)
-    client = _ExistingCollectionClient(existing_dim=None)
-    monkeypatch.setattr(vector_client, 'get_client', lambda: client)
-    monkeypatch.setattr(vector_embedding, 'detect_embed_dim', lambda: 2048)
-    monkeypatch.setattr(kb_vector_state, 'VERIFIED_COLLECTION_DIM', None)
-
-    with pytest.raises(RuntimeError, match="dim 参数缺失"):
-        vector_client.get_or_create_collection(timeout=3.0)
-
-    assert client.drop_called is False
-    assert kb_vector_state.VERIFIED_COLLECTION_DIM is None
+    assert client.drop_called is False and kb_vector_state.VERIFIED_COLLECTION_DIM is None
 
 
 def test_matching_dimension_marks_existing_collection_verified(monkeypatch):
-    from features.knowledge import kb_vector
-
-    _install_fake_pymilvus(monkeypatch)
-    client = _ExistingCollectionClient(existing_dim=2048)
-    monkeypatch.setattr(vector_client, 'get_client', lambda: client)
-    monkeypatch.setattr(vector_embedding, 'detect_embed_dim', lambda: 2048)
-    monkeypatch.setattr(kb_vector_state, 'VERIFIED_COLLECTION_DIM', None)
-
+    client = _wire_client(monkeypatch, existing_dim=2048, detected_dim=2048)
     vector_client.get_or_create_collection(timeout=3.0)
-
-    assert client.drop_called is False
-    assert kb_vector_state.VERIFIED_COLLECTION_DIM == 2048
+    assert client.drop_called is False and kb_vector_state.VERIFIED_COLLECTION_DIM == 2048

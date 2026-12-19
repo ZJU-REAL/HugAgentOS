@@ -1,20 +1,4 @@
-"""Provider registry — single source of truth for vendors/protocols.
-
-Each provider declares: engine + supported uses (provider_type) + base_url
-template + vendor-specific extra fields. Backend model dispatch, connectivity
-tests, field validation, and the frontend dynamic form all read from here,
-avoiding duplicate field definitions on frontend and backend.
-
-Engines:
-- ``openai``   : OpenAI-compatible protocol (including OpenAI-compatible vendor presets + Azure OpenAI), via OpenAICompatChatModel.
-- ``native``   : AgentScope 2.0 native model classes (Anthropic / Gemini / DashScope / Ollama).
-- ``litellm``  : vendors adapted through litellm (AWS Bedrock and the long tail), via LiteLLMChatModel.
-
-To add an OpenAI-compatible vendor: just add an engine="openai" preset to
-PROVIDER_SPECS (zero migration, zero new protocol). Vendor-specific
-credentials (api_version / deployment / aws_region ...) always land in the
-extra_config JSONB; adding vendors never touches the table schema.
-"""
+"""Provider registry — single source of truth for vendors and protocols."""
 
 from __future__ import annotations
 
@@ -24,7 +8,8 @@ from typing import Optional
 
 @dataclass(frozen=True)
 class ProviderField:
-    """One extra field of a provider (beyond the common base_url/api_key/model_name)."""
+    """One vendor-specific extra field stored in extra_config."""
+
     key: str
     label: str
     required: bool = False
@@ -36,28 +21,16 @@ class ProviderField:
 class ProviderSpec:
     id: str
     label: str
-    engine: str                       # "openai" | "native" | "litellm"
-    native_class: str = ""            # AgentScope class name when engine="native"
-    litellm_prefix: str = ""          # model prefix when engine="litellm", e.g. "bedrock/"
+    engine: str  # "openai" | "native" | "litellm"
+    native_class: str = ""
+    litellm_prefix: str = ""
     supports_types: tuple[str, ...] = ("chat",)
-    base_url_template: str = ""        # frontend placeholder / default base_url hint
-    # Whether base_url is definitively fixed: when True, selecting this vendor in
-    # the frontend auto-fills base_url_template into the input box.
-    # Generic vendors (bring their own endpoint), templates with <...>
-    # placeholders, or vendors without a fixed URL stay False.
+    base_url_template: str = ""
     autofill_base_url: bool = False
     api_key_required: bool = True
-    # OpenAI/Codex-style gateways expect reasoning_effort at the request root.
-    # Generic compatible vendors keep using chat_template_kwargs only.
     reasoning_effort_top_level: bool = False
-    # Whether this vendor can speak the Responses protocol at all, as opposed to whether a
-    # given endpoint happens to route it (that is per-endpoint and discovered by
-    # ``protocol_probe``, then stored in ``extra_config.api_protocol``). Only vendors whose
-    # Responses URL shape differs from ``{base_url}/responses`` set this False — Azure
-    # addresses it per deployment with an api-version query string, which the shared
-    # OpenAI-compatible client cannot build.
     responses_capable: bool = True
-    fields: tuple[ProviderField, ...] = ()  # vendor-specific extra fields (stored in extra_config)
+    fields: tuple[ProviderField, ...] = ()
 
     @property
     def extra_field_keys(self) -> tuple[str, ...]:
@@ -65,16 +38,9 @@ class ProviderSpec:
 
     @property
     def speaks_responses(self) -> bool:
-        """Whether choosing between the two OpenAI wire protocols applies at all.
-
-        Only the ``openai`` engine has two wires to choose between; native and litellm
-        vendors speak their own protocol, so probing them for ``/responses`` — or
-        recording an answer about it — would be meaningless.
-        """
         return self.engine == "openai" and self.responses_capable
 
 
-# ── Field groups (reused) ─────────────────────────────────────────────────────
 _AZURE_FIELDS = (
     ProviderField("api_version", "API 版本", required=True, placeholder="2024-06-01"),
     ProviderField("deployment", "部署名 Deployment", required=True, placeholder="gpt-4o"),
@@ -85,10 +51,7 @@ _BEDROCK_FIELDS = (
     ProviderField("aws_secret_access_key", "Secret Access Key", required=True, secret=True),
 )
 
-
-# ── Provider list ─────────────────────────────────────────────────────────────
 PROVIDER_SPECS: dict[str, ProviderSpec] = {
-    # —— OpenAI-compatible (generic + presets; engine=openai, no new protocol) ——
     "openai_compatible": ProviderSpec(
         id="openai_compatible", label="OpenAI 兼容", engine="openai",
         supports_types=("chat", "embedding", "reranker", "audio"),
@@ -102,8 +65,7 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
     "openai": ProviderSpec(
         id="openai", label="OpenAI / Codex", engine="openai",
         supports_types=("chat", "embedding", "audio"),
-        base_url_template="https://api.openai.com/v1",
-        reasoning_effort_top_level=True,
+        base_url_template="https://api.openai.com/v1", reasoning_effort_top_level=True,
     ),
     "deepseek": ProviderSpec(
         id="deepseek", label="DeepSeek", engine="openai",
@@ -134,36 +96,25 @@ PROVIDER_SPECS: dict[str, ProviderSpec] = {
     "azure_openai": ProviderSpec(
         id="azure_openai", label="Azure OpenAI", engine="openai",
         base_url_template="https://<resource>.openai.azure.com",
-        responses_capable=False,
-        fields=_AZURE_FIELDS,
+        responses_capable=False, fields=_AZURE_FIELDS,
     ),
-    # —— AgentScope native providers (non-OpenAI protocol) ——
     "anthropic": ProviderSpec(
-        id="anthropic", label="Anthropic 原生", engine="native",
-        native_class="AnthropicChatModel",
+        id="anthropic", label="Anthropic 原生", engine="native", native_class="AnthropicChatModel",
         base_url_template="https://api.anthropic.com", autofill_base_url=True,
     ),
     "gemini": ProviderSpec(
-        id="gemini", label="Google Gemini", engine="native",
-        native_class="GeminiChatModel",
+        id="gemini", label="Google Gemini", engine="native", native_class="GeminiChatModel",
     ),
     "dashscope": ProviderSpec(
-        id="dashscope", label="阿里 DashScope 原生", engine="native",
-        native_class="DashScopeChatModel",
+        id="dashscope", label="阿里 DashScope 原生", engine="native", native_class="DashScopeChatModel",
     ),
     "ollama": ProviderSpec(
-        id="ollama", label="本地 Ollama", engine="native",
-        native_class="OllamaChatModel",
-        base_url_template="http://localhost:11434", autofill_base_url=True,
-        api_key_required=False,
+        id="ollama", label="本地 Ollama", engine="native", native_class="OllamaChatModel",
+        base_url_template="http://localhost:11434", autofill_base_url=True, api_key_required=False,
     ),
-    # —— litellm-adapted providers ——
     "bedrock": ProviderSpec(
-        id="bedrock", label="AWS Bedrock", engine="litellm",
-        litellm_prefix="bedrock/",
-        base_url_template="",
-        api_key_required=False,
-        fields=_BEDROCK_FIELDS,
+        id="bedrock", label="AWS Bedrock", engine="litellm", litellm_prefix="bedrock/",
+        api_key_required=False, fields=_BEDROCK_FIELDS,
     ),
 }
 
@@ -171,24 +122,32 @@ _DEFAULT_ID = "openai_compatible"
 
 
 def get_spec(provider_id: Optional[str]) -> ProviderSpec:
-    """Return the provider spec; unknown/empty falls back to openai_compatible (backward compatible with existing data)."""
-    if not provider_id:
-        return PROVIDER_SPECS[_DEFAULT_ID]
-    return PROVIDER_SPECS.get(provider_id, PROVIDER_SPECS[_DEFAULT_ID])
+    """Return the provider spec; unknown/empty falls back to openai_compatible."""
+    return PROVIDER_SPECS.get(provider_id or _DEFAULT_ID, PROVIDER_SPECS[_DEFAULT_ID])
 
 
 def is_known(provider_id: Optional[str]) -> bool:
     return bool(provider_id) and provider_id in PROVIDER_SPECS
 
 
+def serves(provider_id: Optional[str], provider_type: str) -> bool:
+    """Whether a configured provider can serve ``provider_type`` (chat / embedding / audio ...).
+
+    Read from the provider's spec, so a request is admitted by what the configured
+    provider declares it supports, never by a list of vendor names kept elsewhere.
+    Unknown ids serve nothing (``get_spec`` would otherwise fall back to the default).
+    """
+    return is_known(provider_id) and provider_type in get_spec(provider_id).supports_types
+
+
 def split_provider_extra(spec: ProviderSpec, extra_config: dict) -> dict:
-    """Pick out this provider's vendor credential fields (spec.fields) from extra_config."""
+    """Extract this provider's vendor credential fields from extra_config."""
     keys = set(spec.extra_field_keys)
     return {k: v for k, v in (extra_config or {}).items() if k in keys}
 
 
 def validate_payload(provider_id: str, provider_type: str, extra_config: dict) -> Optional[str]:
-    """Validate a single provider config. Returns an error message string, or None if valid."""
+    """Validate a single provider config; returns an error message or None."""
     if not is_known(provider_id):
         return f"未知的 provider：{provider_id}"
     spec = get_spec(provider_id)
@@ -197,11 +156,10 @@ def validate_payload(provider_id: str, provider_type: str, extra_config: dict) -
     extra = extra_config or {}
     from core.models.reasoning_effort import validate_reasoning_config
 
-    error = validate_reasoning_config(extra)
-    if error:
+    if error := validate_reasoning_config(extra):
         return error
-    if extra.get('reasoning_effort_levels') and spec.engine != 'openai':
-        return '当前厂商引擎不支持自定义思考参数映射，请使用 OpenAI 兼容接口。'
+    if extra.get("reasoning_effort_levels") and spec.engine != "openai":
+        return "当前厂商引擎不支持自定义思考参数映射，请使用 OpenAI 兼容接口。"
     for f in spec.fields:
         if f.required and not str(extra.get(f.key, "")).strip():
             return f"{spec.label} 需要填写「{f.label}」"
@@ -209,24 +167,16 @@ def validate_payload(provider_id: str, provider_type: str, extra_config: dict) -
 
 
 def to_frontend_schema() -> list[dict]:
-    """Serves GET /v1/models/provider-schemas, driving the frontend dynamic form."""
+    """Build schema payload for GET /v1/models/provider-schemas."""
     return [
         {
-            "id": s.id,
-            "label": s.label,
-            "engine": s.engine,
+            "id": s.id, "label": s.label, "engine": s.engine,
             "supports_types": list(s.supports_types),
             "base_url_template": s.base_url_template,
             "autofill_base_url": s.autofill_base_url,
             "api_key_required": s.api_key_required,
             "fields": [
-                {
-                    "key": f.key,
-                    "label": f.label,
-                    "required": f.required,
-                    "secret": f.secret,
-                    "placeholder": f.placeholder,
-                }
+                {"key": f.key, "label": f.label, "required": f.required, "secret": f.secret, "placeholder": f.placeholder}
                 for f in s.fields
             ],
         }

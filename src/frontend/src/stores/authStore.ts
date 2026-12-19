@@ -1,4 +1,3 @@
-import {logoutViaHostPlatform} from '../desktop/shellLogout';
 import { create } from 'zustand';
 import { rememberDesktopRequest, showDesktopApproval } from './desktopLogin';
 import { message } from 'antd';
@@ -273,4 +272,17 @@ let appAuthBoot: Promise<void> | null = null;
 export function bootAppAuth(): Promise<void> {
   appAuthBoot ??= useAuthStore.getState().initAuth();
   return appAuthBoot;
+}
+
+async function logoutViaHostPlatform():Promise<boolean|null> {
+ if(typeof window==='undefined' || window.top!==window.self ||
+    window.__HG_PLATFORM__?.platform!=='electron')return null;
+ const response=await fetch('/__desktop/workbench/platform',{
+  method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Native':window.__HG_PLATFORM__.key},
+  body:JSON.stringify({op:'logout'}),signal:AbortSignal.timeout(10000),
+ });
+ if(!response.ok)throw new Error('desktop_logout_failed');
+ const value=await response.json() as {cleared?:boolean};
+ if(value.cleared!==true)throw new Error('desktop_logout_failed');
+ return true;
 }

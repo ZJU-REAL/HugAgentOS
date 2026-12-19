@@ -1,26 +1,2 @@
-/* Mobile H5 shell and the approved HugAgentOS empty-chat composition.
- * Kept in a final stylesheet so legacy broad breakpoints cannot turn the
- * application layout into a full-width stacked sidebar. */
-
-/* ── 安全区令牌 ──────────────────────────────────────────────────────
-   刘海 / 圆角 / Home 条的避让统一走这四个变量，别在业务规则里裸写 env()：
-   ① 裸写时一旦漏了 viewport-fit=cover（见 index.html）整条规则静默失效，没有任何信号；
-   ② 变量形态可以在这里集中兜底——不支持 env() 的浏览器拿到 0px 而不是整条声明作废。
-   注意 env() 只有在 index.html 声明了 viewport-fit=cover 后才会返回非 0 值。 */
-
-:root{
-  --jx-safe-t:env(safe-area-inset-top, 0px);
-  --jx-safe-r:env(safe-area-inset-right, 0px);
-  --jx-safe-b:env(safe-area-inset-bottom, 0px);
-  --jx-safe-l:env(safe-area-inset-left, 0px);
-  /* 触摸热区下限：Apple HIG 44pt / Material 48dp。视觉尺寸可以更小，
-     但可点区域不得低于它——移动断点内的控件一律对齐这个值。 */
-  --jx-touch-min:44px;
-}
-
-.jx-mobileHeader,
-.jx-mobileMenuBtn.jx-iconBtn.ant-btn,
-.jx-mobileNewChatBtn.jx-iconBtn.ant-btn,
-.jx-mobileSidebarBackdrop{
-  display:none;
-}
+:root{--jx-safe-t:env(safe-area-inset-top, 0px); --jx-safe-r:env(safe-area-inset-right, 0px); --jx-safe-b:env(safe-area-inset-bottom, 0px); --jx-safe-l:env(safe-area-inset-left, 0px); --jx-touch-min:44px;}
+.jx-mobileHeader, .jx-mobileMenuBtn.jx-iconBtn.ant-btn, .jx-mobileNewChatBtn.jx-iconBtn.ant-btn, .jx-mobileSidebarBackdrop{display:none;}

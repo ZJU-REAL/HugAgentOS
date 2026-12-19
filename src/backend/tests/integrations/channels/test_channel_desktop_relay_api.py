@@ -8,7 +8,6 @@ from integrations.channels.protocol import InboundMsg, SendResult
 from core.db.engine import get_db
 from integrations.channels.models import ChannelConnection
 from core.db.models import UserShadow
-from core.infra.exceptions import BadRequestError
 from integrations.channels.relay import ChannelRelayService
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

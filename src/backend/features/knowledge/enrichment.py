@@ -6,7 +6,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 def _strip_markdown(text: str) -> str:
-    """Remove markdown formatting from LLM output."""
     text = text.strip()
     # Remove markdown bold/italic markers
     text = re.sub(r'\*+', '', text)
@@ -16,14 +15,11 @@ def _strip_markdown(text: str) -> str:
     text = re.sub(r'^[\-\*]\s*', '', text, flags=re.MULTILINE)
     return text.strip()
 
-
 def resolve_main_endpoint():
     """main_agent 端点，带上它说的协议——KB 的两处抽取都得走对那条线。"""
     from core.models.completions.single_turn import Endpoint
-
     try:
         from core.models.config import ModelConfigService
-
         cfg = ModelConfigService.get_instance().resolve("main_agent")
         if cfg and cfg.base_url and cfg.model_name:
             return Endpoint.from_resolved(cfg)
@@ -31,7 +27,6 @@ def resolve_main_endpoint():
         pass
     base_url, api_key, model_name = resolve_main_model_config()
     return Endpoint(base_url=base_url, api_key=api_key, model_name=model_name)
-
 
 def resolve_main_model_config() -> tuple[str, str, str]:
     """Resolve main_agent model config from DB, with env fallback."""
@@ -42,21 +37,12 @@ def resolve_main_model_config() -> tuple[str, str, str]:
             return cfg.base_url.rstrip("/"), cfg.api_key, cfg.model_name
     except Exception:
         pass
-    return (
-        os.getenv("MODEL_URL", "").rstrip("/"),
-        os.getenv("API_KEY", ""),
-        os.getenv("BASE_MODEL_NAME", ""),
-    )
+    return (os.getenv("MODEL_URL", "").rstrip("/"), os.getenv("API_KEY", ""), os.getenv("BASE_MODEL_NAME", ""),)
 
-
-def call_main_model(
-    *, system: str, user: str, temperature: float, max_tokens: int, timeout: int = 30
-) -> str:
+def call_main_model(*, system: str, user: str, temperature: float, max_tokens: int, timeout: int = 30) -> str:
     """跑一次主模型补全；未配置时返回空串，调用方按「这一步没产出」处理。"""
     import requests as _requests
-
     from core.models.completions.single_turn import build_request, parse_response, turns
-
     endpoint = resolve_main_endpoint()
     if not endpoint.base_url or not endpoint.model_name:
         return ""
@@ -66,7 +52,6 @@ def call_main_model(
     resp = _requests.post(url, headers=headers, json=payload, timeout=timeout)
     resp.raise_for_status()
     return parse_response(endpoint, resp.json()).text
-
 
 def extract_keywords_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to extract keywords from a text chunk."""
@@ -94,7 +79,6 @@ def extract_keywords_llm(content: str, count: int) -> list[str]:
     except Exception as exc:
         logger.warning("LLM keyword extraction failed: %s", exc)
         return []
-
 
 def generate_questions_llm(content: str, count: int) -> list[str]:
     """Call configured LLM to generate retrieval questions for a text chunk."""

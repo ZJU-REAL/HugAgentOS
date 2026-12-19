@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Button, Checkbox } from 'antd';
 import { AskCard } from '../components/ui';
 import { t } from '../i18n';
-import { decidePluginUpgrade, readPluginUpgrade, type PluginUpgrade } from './pluginUpgradeApi';
+import { reloadDirectory } from './catalog';
+import { workbenchRequest } from './sourceRequest';
+import { invalidateWorkbenchDirectory } from './invalidation';
 
 interface PluginUpgradeCardProps { installId: string; token?: string; onChanged?: () => void | Promise<void> }
 
@@ -43,4 +45,24 @@ export function PluginUpgradeCard({ installId, token, onChanged }: PluginUpgrade
     <Button type="primary" size="small" loading={busy} disabled={!!changed && !reset} onClick={() => void decide('approve')}>{t('升级')}</Button>
     <Button size="small" disabled={busy} onClick={() => void decide('reject')}>{t('保留旧版本')}</Button>
   </>}>{error && <div className="jx-libError">{error}</div>}{changed && <Checkbox checked={reset} onChange={event => setReset(event.target.checked)}>{t('清空现有数据（{change}）', { change: changed })}</Checkbox>}</AskCard>;
+}
+
+interface PluginUpgrade {
+  installId: string; currentRevision: string; candidateRevision: string | null;
+  status: 'current' | 'pending' | 'rejected'; addedPermissions: string[];
+  stateSchemaChanges: { applicationId: string; previous: string; next: string }[]; reason?: string;
+}
+const upgradePath = (installId: string, admin = false) => '/v1/workbench/' + (admin ? 'admin/' : '') + 'plugin-upgrades/' + encodeURIComponent(installId);
+const upgradeScope = (installId: string) => (installId.startsWith('plugin:local:') ? 'local' : 'cloud');
+async function readPluginUpgrade(installId: string, token?: string, signal?: AbortSignal) {
+  return (await workbenchRequest<{ data: PluginUpgrade }>(upgradePath(installId, !!token), { signal, headers: token ? { Authorization: 'Bearer ' + token } : {} }, upgradeScope(installId))).data;
+}
+async function decidePluginUpgrade(value: PluginUpgrade, decision: 'approve' | 'reject', resetState: boolean, token?: string) {
+  const result = await workbenchRequest<unknown>(upgradePath(value.installId, !!token) + '/decision', {
+    method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {},
+    body: JSON.stringify({ expectedRevision: value.currentRevision, candidateRevision: value.candidateRevision, decision, resetState }),
+  }, upgradeScope(value.installId));
+  invalidateWorkbenchDirectory('mutation');
+  await reloadDirectory();
+  return result;
 }

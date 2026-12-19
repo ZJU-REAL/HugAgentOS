@@ -1,12 +1,10 @@
 """Thinking settings round trip through the administrator API."""
 
 import httpx
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from api.deps import require_system_settings
 from api.routes.v1.models import router
-from core.db.engine import get_db
-from tests.db_support import share_session
+from tests.http_support import make_api_app
 
 
 def test_model_settings_save_read_and_reject_invalid_default(db_session, monkeypatch):
@@ -20,11 +18,7 @@ def test_model_settings_save_read_and_reject_invalid_default(db_session, monkeyp
         "AsyncClient",
         lambda **kwargs: original(transport=httpx.MockTransport(reply), **kwargs),
     )
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[require_system_settings] = lambda: None
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
+    app = make_api_app(router, db_session=db_session, overrides={require_system_settings: lambda: None}, monkeypatch=monkeypatch)
     payload = {
         "display_name": "Vision",
         "provider_type": "chat",
@@ -47,7 +41,8 @@ def test_model_settings_save_read_and_reject_invalid_default(db_session, monkeyp
         created = client.post("/v1/models/providers", json=payload)
         assert created.status_code == 200, created.text
         rows = client.get("/v1/models/providers").json()["data"]
-        assert rows[0]["extra_config"] == payload["extra_config"]
+        # Saving probes how to turn thinking off; the mock replies without thinking.
+        assert rows[0]["extra_config"] == {**payload["extra_config"], "thinking_off": "not_thinking"}
         assert rows[0]["api_key"] != "secret"
         provider_id = rows[0]["provider_id"]
         invalid = {**payload["extra_config"], "default_reasoning_effort": "medium"}

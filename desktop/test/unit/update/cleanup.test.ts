@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { sweepStaleInstallers } from '../../../src/main/update/cleanup.ts';
+import { tempDir } from '../_helpers.ts';
 
 test('only this app’s expired updater temp entries are removed', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'sweep-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = tempDir(t, 'sweep-');
   const old = new Date(Date.now() - 2 * 3600_000);
   const make = (name: string, stale: boolean, folder = false) => {
     const path = join(dir, name);

@@ -1,15 +1,4 @@
-"""Relax NOT NULL on columns the ORM no longer writes.
-
-A model column that is removed is dropped by an Alembic revision, but CE databases evolved
-by the metadata reconciler (every desktop SQLite database, and CE servers whose chain has
-no matching drop) keep it. When that leftover column is NOT NULL without a default, every
-ORM insert into the table fails, e.g. ``admin_mcp_servers.is_stable`` after the native MCP
-runtime stopped writing it: no MCP server could be installed or synced any more.
-
-Dropping the column would break the release an installer rolls back to if that release
-still reads it. Relaxing NOT NULL is enough for inserts and keeps every release working:
-existing values stay, a release that knows the column still writes it.
-"""
+"""Relax NOT NULL on columns the ORM no longer writes."""
 
 from __future__ import annotations
 
@@ -18,6 +7,8 @@ import re
 
 from sqlalchemy import MetaData, inspect
 from sqlalchemy.engine import Connection
+
+from core.db._sqlite_ddl import patch_sqlite_table_ddl, table_names
 
 logger = logging.getLogger(__name__)
 
@@ -55,11 +46,7 @@ def _column_name(definition: str) -> str:
 
 
 def drop_not_null_sql(create_sql: str, column: str) -> str | None:
-    """``create_sql`` with NOT NULL removed from ``column``'s definition, or None.
-
-    None whenever the edit is not unambiguous: the column is not found, its definition
-    holds NOT NULL more than once (e.g. inside a CHECK) or an ON CONFLICT clause.
-    """
+    """``create_sql`` with NOT NULL removed from ``column``'s definition, or None."""
     open_at, close_at = create_sql.find("("), create_sql.rfind(")")
     if open_at < 0 or close_at <= open_at:
         return None
@@ -78,23 +65,8 @@ def drop_not_null_sql(create_sql: str, column: str) -> str | None:
 
 
 def _relax_sqlite(connection: Connection, table: str, column: str) -> bool:
-    row = connection.exec_driver_sql(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
-    ).fetchone()
-    new_sql = drop_not_null_sql(row[0], column) if row and row[0] else None
-    if new_sql is None:
+    if not patch_sqlite_table_ddl(connection, table, lambda sql: drop_not_null_sql(sql, column)):
         return False
-    # Same in-place edit as the other SQLite constraint repairs in schema_reconcile:
-    # NOT NULL is only checked on write, so the stored rows are untouched.
-    connection.exec_driver_sql("PRAGMA writable_schema=ON")
-    try:
-        connection.exec_driver_sql(
-            "UPDATE sqlite_master SET sql=? WHERE type='table' AND name=?", (new_sql, table)
-        )
-        version = connection.exec_driver_sql("PRAGMA schema_version").scalar()
-        connection.exec_driver_sql(f"PRAGMA schema_version = {int(version) + 1}")
-    finally:
-        connection.exec_driver_sql("PRAGMA writable_schema=OFF")
     still_required = any(
         item[1] == column and item[3]
         for item in connection.exec_driver_sql(f'PRAGMA table_info("{table}")')
@@ -110,8 +82,8 @@ def relax_orphan_not_null_columns(connection: Connection, metadata: MetaData) ->
     if dialect not in ("sqlite", "postgresql"):
         return []
     preparer = connection.dialect.identifier_preparer
-    present = set(inspect(connection).get_table_names())
-    relaxed = []
+    present = table_names(connection)
+    relaxed: list[str] = []
     for name, table in sorted(metadata.tables.items()):
         if name not in present:
             continue
@@ -120,14 +92,17 @@ def relax_orphan_not_null_columns(connection: Connection, metadata: MetaData) ->
         primary = set(inspector.get_pk_constraint(name).get("constrained_columns") or [])
         for item in inspector.get_columns(name):
             column = item["name"]
-            if (column in modelled or column in primary or item["nullable"]
-                    or item.get("default") is not None or item.get("computed")
-                    or item.get("identity")):
+            if (
+                column in modelled or column in primary or item["nullable"]
+                or item.get("default") is not None or item.get("computed") or item.get("identity")
+            ):
                 continue
             if dialect == "sqlite":
                 if not _relax_sqlite(connection, name, column):
-                    logger.warning("Leftover NOT NULL column %s.%s left as is: "
-                                   "its definition could not be edited safely", name, column)
+                    logger.warning(
+                        "Leftover NOT NULL column %s.%s left as is: its definition could not be edited safely",
+                        name, column,
+                    )
                     continue
             else:
                 connection.exec_driver_sql(

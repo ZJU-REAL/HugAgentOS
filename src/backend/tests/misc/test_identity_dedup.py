@@ -132,6 +132,22 @@ def test_merge_keeps_earliest_row_and_repoints_its_chats(db, tmp_path):
     assert {row["user_id"] for row in removed} == {"user_dup1", "user_dup2"}
 
 
+def test_merge_moves_the_access_revision_and_a_no_op_does_not(db, tmp_path):
+    """合并改了会话等的归属，运行中的智能体要在下一次工具调用时重新核对授权。"""
+    from core.db.access_revision import read_revision
+
+    _add_shadow(db, "user_keep", datetime(2026, 1, 1, 0, 0, 0))
+    before = read_revision(db)
+    merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+    assert read_revision(db) == before
+
+    _add_shadow_bypassing_constraint(db, "user_dup", datetime(2026, 1, 1, 0, 0, 1))
+    merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")
+    db.expire_all()
+    assert read_revision(db) != before
+
+
 def test_merge_is_a_no_op_without_duplicates(db, tmp_path):
     _add_shadow(db, "user_only", datetime(2026, 1, 1, 0, 0, 0))
     report = merge_duplicate_user_shadows(db.get_bind(), backup_dir=tmp_path / "backups")

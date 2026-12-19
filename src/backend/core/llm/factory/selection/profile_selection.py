@@ -8,19 +8,18 @@ from core.llm.factory.models import RequiredCapabilities, StickyCapabilities
 
 import asyncio
 
-from core.auth.tenancy import tenant_of
 from core.evolution.profiles.agent_profile import builtin_profile
-from core.evolution.profiles.profile_selection import load_active_profile
 from core.harness.execution_manifest import PromptManifestBuilder
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.selection import capabilities as factory_capabilities
-from core.db.threads import run_db
+from core.llm.factory.turn_inputs import TurnInputs
 
 logger = logging.getLogger(__name__)
 
 
 async def profile_selection(
     request: AgentRequest,
+    inputs: TurnInputs,
     *,
     _log,
     required: RequiredCapabilities,
@@ -34,11 +33,11 @@ async def profile_selection(
         # configuration with a statistical one, which is not a trade the person
         # agreed to. A module's dedicated agent profile is configured the same way.
         try:
+            # The turn resolved it already when it sized memory retrieval.
             profile = await asyncio.to_thread(
-                load_active_profile,
-                task_type=str(request.chat_mode or "chat"),
-                user_id=request.current_user_id or "",
-                tenant_id=await run_db(tenant_of, request.current_user_id),
+                inputs.orchestration_profile,
+                str(request.chat_mode or "chat"),
+                request.current_user_id or "",
             )
         except Exception as exc:  # noqa: BLE001
             _log.warning("[factory] profile load failed, using built-in: %s", exc)

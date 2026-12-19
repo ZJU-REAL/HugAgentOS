@@ -18,9 +18,9 @@ export interface SessionHybridHooks {
 }
 
 /** The ShellHost members the session flows use. */
-export type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
+type SessionShell = Pick<ShellHost, 'navigateMain' | 'showMain' | 'openExternal'>;
 
-export interface SessionFlowDeps {
+interface SessionFlowDeps {
   /** Source of server_base and cookie_name; login updates raw.cookie_name in place. */
   config: Pick<ConfigView, 'raw' | 'serverBaseTrimmed'>;
   /** Persists the cookie name the server delivered with a login. */

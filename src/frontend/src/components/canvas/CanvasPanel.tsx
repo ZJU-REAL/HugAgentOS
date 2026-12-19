@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { message } from 'antd';
 import { overwriteFile } from '../../api';
-import { t } from '../../i18n';
+import { t, tCtx } from '../../i18n';
 import { artifactOrigin, artifactUrl, withUrlParams } from '../../utils/artifactAccess';
 import { saveBlob } from '../../utils/download';
 import { getFilePreviewKind } from '../../utils/filePreviewKind';
@@ -14,10 +14,18 @@ import { uploadSpaceFile } from '../myspace/spaceFilesApi';
 import { CanvasFileDock } from './CanvasFileDock';
 import { CanvasFrame } from './CanvasFrame';
 import { useCanvasZoomTarget } from './canvasZoom';
-import { CanvasFind } from './find';
-import { CanvasOutline } from './outline';
-import { DocxRenderer, HtmlRenderer, ImageRenderer, MarkdownRenderer, OfficeRenderer, PdfRenderer, TextRenderer } from './renderers';
-import { useCanvasSelection } from './selection/useCanvasSelection';
+import { CanvasFind } from './find/CanvasFind';
+import { CanvasOutline } from './outline/CanvasOutline';
+import { DocxRenderer } from './renderers/DocxRenderer';
+import { PdfRenderer, OfficeRenderer } from './renderers/PdfRenderer';
+import { ImageRenderer } from './renderers/ImageRenderer';
+import { TextRenderer, MarkdownRenderer } from './renderers/TextRenderers';
+import { HtmlRenderer } from './renderers/HtmlRenderer';
+import type { CanvasArtifact } from '../../stores/canvasStore';
+import { useSelectionToolbar, type SelectionAction, type SelectionCompose, type SelectionSnapshot } from '../common/selection/useSelectionToolbar';
+import { fileQuote, quoteIntoChat, useCanvasChatId } from './selection/canvasChat';
+import { headingLevel } from './outline/domOutline';
+import { HEADING_CANDIDATES } from '../../constants/chat';
 import { FileTextPanel, type FileTextHandle, type FileTextState } from './text/FileTextPanel';
 import { UniverSpreadsheet, type UniverSpreadsheetHandle } from './sheet/UniverSpreadsheet';
 import { useCanvasGuard, useRegisterCanvasSave } from './useCanvasGuard';
@@ -187,4 +195,61 @@ export function CanvasPanel() {
     </ViewerContext>
     {selection.toolbar}
   </CanvasFrame>;
+}
+
+function useCanvasSelection(artifact: CanvasArtifact | null) {
+  const chatId = useCanvasChatId();
+  const fileId = artifact?.file_id;
+  const name = artifact?.name ?? '';
+  const { actions, compose } = useMemo<{ actions: SelectionAction[]; compose?: SelectionCompose }>(() => {
+    if (!chatId || !fileId) return { actions: [] };
+    const quote = ({ text, range, container }: SelectionSnapshot, prompt?: string) => {
+      quoteIntoChat(chatId, fileQuote({ file_id: fileId, name }, text, describeSelectionLocation(container, range)), prompt);
+    };
+    const quick = (key: string, label: string, prompt: string): SelectionAction => ({ key, label, icon: null, run: (selection) => quote(selection, prompt) });
+    return {
+      actions: [
+        quick('explain', t('解释'), t('解释这段内容')),
+        quick('translate', tCtx('selection', '翻译'), t('翻译这段内容：中文译成英文，其他语言译成中文')),
+        quick('rewrite', t('改写'), t('改写这段内容，让表达更清晰流畅')),
+      ],
+      compose: { onSubmit: (selection, request) => quote(selection, request || undefined) },
+    };
+  }, [chatId, fileId, name]);
+  return useSelectionToolbar({ actions, compose });
+}
+
+const MAX_HEADING_CHARS = 60;
+
+function precedes(node: Node, point: Node) {
+  return node === point || node.contains(point)
+    || !!(node.compareDocumentPosition(point) & Node.DOCUMENT_POSITION_FOLLOWING);
+}
+
+function headingBefore(container: HTMLElement, point: Node): string | null {
+  let nearest: Element | null = null;
+  for (const heading of container.querySelectorAll(HEADING_CANDIDATES)) {
+    if (!precedes(heading, point)) break;
+    if (headingLevel(heading) === null) continue;
+    nearest = heading;
+  }
+  const text = nearest?.textContent?.replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  return text.length > MAX_HEADING_CHARS ? `${text.slice(0, MAX_HEADING_CHARS)}…` : text;
+}
+
+/**
+ * Where in the file a selection sits, as the model and the user should read it:
+ * "第 3 页 · 2.1 系统架构". The page comes from the pdf.js page's `data-page`,
+ * the heading is the nearest one before the selection. Null when neither exists.
+ */
+function describeSelectionLocation(container: HTMLElement, range: Range): string | null {
+  const start = range.startContainer;
+  const element = start instanceof Element ? start : start.parentElement;
+  const page = element?.closest<HTMLElement>('.jx-pdfPage[data-page]')?.dataset.page;
+  const parts = [
+    page ? t('第 {n} 页', { n: page }) : null,
+    headingBefore(container, start),
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
 }

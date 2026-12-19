@@ -1,7 +1,5 @@
 """The agent answers or delegates in its own turn; explicit task controls need no model."""
-import asyncio
 import json
-import time
 import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -14,7 +12,8 @@ from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit, pending
 from personal_agent.conversation.associations import instructions
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
-from tests.db_support import memory_engine, share_factory
+from tests.db_support import memory_engine
+from tests.personal_agent_db_support import patch_pa_db
 from personal_agent.constants import SCHEDULE_KEY_PREFIX, TURN_FAILED_REPLY
 
 
@@ -27,9 +26,7 @@ def sessions(monkeypatch):
         db.add_all([UserShadow(user_id=u, user_center_id=u, username=u) for u in ("owner", "other")]); db.commit()
     from personal_agent.conversation.router import context, reply, scheduler, steering, turn as router_turn
     from personal_agent.tools import front_tools
-    for module in (context, reply, scheduler, steering, router_turn, front_tools): monkeypatch.setattr(module, "SessionLocal", factory)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
-    share_factory(monkeypatch, factory)
+    patch_pa_db(monkeypatch, factory, context, reply, scheduler, steering, router_turn, front_tools)
     from core.runs import journal as run_journal
 
     @asynccontextmanager
@@ -334,9 +331,7 @@ async def test_turns_of_one_owner_run_in_order_and_give_up_after_repeated_interr
 def test_turn_context_has_rules_tasks_and_the_conversation(sessions, monkeypatch):
     from core.db import engine as db_engine
     from personal_agent.conversation.router import context as front
-    # Workspace seeding reads the agent through the default session factory.
-    share_factory(monkeypatch, sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions)
     with sessions() as db:
         svc = AgentContext(db, "owner"); a = svc.tasks.submit("部署服务器 Alpha", "a")["id"]
         svc.tasks.complete(a, "部署完成", {})
@@ -474,9 +469,7 @@ def fresh(sessions, monkeypatch, tmp_path):
     import core.db.engine
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with sessions() as db: agent_id = AgentContext(db, "owner").identity.ensure()["id"]
-    # Seeding opens its own sessions; point them at the test database once the agent exists.
-    monkeypatch.setattr(core.db.engine, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions)
     return tmp_path / agent_id / "workspace"
 
 

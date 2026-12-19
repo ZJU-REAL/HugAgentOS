@@ -14,7 +14,7 @@ type ConfigBrand = Pick<Brand, 'defaultServerBase' | 'desktopUpdateBase' | 'loca
 
 const DEPLOYMENT_MODES: readonly DeploymentMode[] = ['local', 'remote'];
 
-export function defaultConfig(brand: ConfigBrand): AppConfig {
+function defaultConfig(brand: ConfigBrand): AppConfig {
   return {
     deployment_mode: 'remote',
     provision_mode: null,
@@ -30,7 +30,7 @@ export function defaultConfig(brand: ConfigBrand): AppConfig {
  * Missing fields take their default, unknown
  * fields are ignored, any present field of the wrong type fails the whole document (null).
  */
-export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | null {
+function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | null {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -61,12 +61,12 @@ export function parseAppConfig(text: string, brand: ConfigBrand): AppConfig | nu
   return cfg;
 }
 
-export function provisionModeOf(cfg: AppConfig): ProvisionMode {
+function provisionModeOf(cfg: AppConfig): ProvisionMode {
   return cfg.provision_mode ?? (cfg.deployment_mode === 'local' ? 'local_only' : 'cloud_only');
 }
 
 /** ConfigView accessors over one in-memory AppConfig. */
-export function createConfigView(raw: AppConfig, brand: ConfigBrand, env: NodeJS.ProcessEnv = process.env): ConfigView {
+function createConfigView(raw: AppConfig, brand: ConfigBrand, env: NodeJS.ProcessEnv = process.env): ConfigView {
   const serverBaseTrimmed = () => trimTrailingSlashes(raw.server_base);
   const usesLocalServer = () => raw.deployment_mode === 'local';
   return {

@@ -1,9 +1,4 @@
-"""Flat runtime view: ``<view_dir>/<runtime_name>`` → one stored revision each.
-
-The view is a derived artifact — it can always be rebuilt from a resolution. Only
-links are ever created or removed here; a real directory occupying a name is user
-data, is never deleted, and blocks that name until its owner moves it.
-"""
+"""Flat runtime view: ``<view_dir>/<runtime_name>`` → one stored revision each."""
 
 from __future__ import annotations
 
@@ -16,7 +11,6 @@ from typing import Dict, Iterable, List
 
 from core.infra import directory_links as junction
 from core.harness.capability_errors import ViewUnavailable
-
 
 @dataclass
 class ViewReport:
@@ -41,13 +35,7 @@ class ViewReport:
             "foreign": list(self.foreign),
         }
 
-
-def build_view(
-    view_dir: Path,
-    targets: Dict[str, Path],
-    *,
-    allowed_roots: Iterable[Path],
-) -> ViewReport:
+def build_view(view_dir: Path, targets: Dict[str, Path], *, allowed_roots: Iterable[Path]) -> ViewReport:
     """Make ``view_dir`` contain exactly one link per name in ``targets``."""
     roots = list(allowed_roots)
     report = ViewReport(view_dir=view_dir)
@@ -69,7 +57,6 @@ def build_view(
             "cannot access runtime view directory",
             details={"view_dir": str(view_dir), "os_error": str(exc)},
         ) from exc
-
     for name, entry in existing.items():
         try:
             if junction.is_directory_link(entry):
@@ -97,10 +84,7 @@ def build_view(
             return name, was_link, changed, None
         except (junction.LinkError, OSError) as exc:
             return name, False, False, str(exc)
-
-    items = [
-        (name, target) for name, target in sorted(targets.items()) if name not in report.blocked
-    ]
+    items = [(name, target) for name, target in sorted(targets.items()) if name not in report.blocked]
     if os.name == "nt" and len(items) >= 8:
         # Each name owns a distinct junction. Keep cleanup and result ordering
         # serial, and wait for all workers before a view can be published.
@@ -114,7 +98,6 @@ def build_view(
         elif changed:
             (report.relinked if was_link else report.linked).append(name)
     return report
-
 
 def link_targets(view_dir: Path) -> Dict[str, Path]:
     """Current name → target map of a view (links only)."""

@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 import core.runs.runtime as runtime
@@ -13,12 +12,12 @@ from core.chat.sidebar_status import sidebar_run_statuses
 from core.db.engine import Base
 from core.db.models import ChatMessage, ChatReadState, ChatRun, ChatSession, UserShadow
 from core.infra.exceptions import ResourceNotFoundError
+from tests.db_support import file_engine, memory_engine
 
 
 @pytest.fixture
 def db():
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     with Session(engine) as session:
         for ident in ("owner", "other"):
             session.add(UserShadow(user_id=ident, user_center_id=ident, username=ident))
@@ -133,8 +132,7 @@ def test_seed_marks_existing_chats_read_once(db):
 def test_sqlite_bootstrap_seeds_when_it_creates_the_table(tmp_path, monkeypatch):
     import core.db.engine as engine_module
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'local.db'}")
-    Base.metadata.create_all(engine)
+    engine = file_engine(tmp_path / 'local.db')
     ChatReadState.__table__.drop(engine)
     with Session(engine) as db:
         db.add(UserShadow(user_id="owner", user_center_id="owner", username="owner"))
@@ -163,8 +161,7 @@ def test_migration_creates_and_seeds_read_positions(filename):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     assert module.down_revision == ("padevice01" if "chatread01" in filename else "ce_0043")
-    engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     ChatReadState.__table__.drop(engine)
     with Session(engine) as db:
         db.add(UserShadow(user_id="owner", user_center_id="owner", username="owner"))

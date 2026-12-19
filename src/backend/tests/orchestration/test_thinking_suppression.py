@@ -43,6 +43,10 @@ async def _events(s: StreamingAgent, *events) -> list:
 
     out = []
     for ev in events:
+        if stream_events.is_delta_event(ev):
+            mapped = stream_events.map_delta(s, ev)
+            out.extend([mapped] if mapped is not None else [])
+            continue
         async for item in stream_events.map_event(s, ev):
             out.append(item)
     return out

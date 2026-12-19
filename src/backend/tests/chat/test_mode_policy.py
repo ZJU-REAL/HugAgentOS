@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from core.auth import capabilities
@@ -15,6 +14,7 @@ from core.chat import mode_policy
 from core.chat.modes import ChatModeService
 from core.config.store import intent_router_options
 from core.infra.exceptions import BadRequestError
+from tests.http_support import make_api_app, make_user
 
 
 # ── Resolution ────────────────────────────────────────────────────────────────
@@ -172,12 +172,7 @@ def client(modes_db, monkeypatch):
 
     modes_db.add(UserShadow(user_id="u1", user_center_id="u1", username="u1"))
     modes_db.commit()
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: modes_db
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="u1", user_center_id="u1", username="u1"
-    )
+    app = make_api_app(router, db_session=modes_db, user=make_user('u1'))
     monkeypatch.setattr(intent_router_options, "intent_router_enabled", lambda: False)
     return TestClient(app)
 

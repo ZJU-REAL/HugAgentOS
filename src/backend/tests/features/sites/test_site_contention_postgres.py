@@ -14,17 +14,16 @@ import pytest
 from api.health import router as health_router
 from features.sites.api import sites_serve
 from features.sites.api import internal_sites, sites
-from core.auth.backend import get_current_user
 from core.db.engine import Base, get_db
 from features.sites.models import Site
 from core.db.models import UserShadow
 from features.sites.service import SiteService
 from core.files.storage.local import LocalStorageBackend
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import share_factory
+from tests.http_support import make_api_app
 
 pytestmark = pytest.mark.postgres
 
@@ -78,13 +77,7 @@ def site_http(tmp_path, monkeypatch):
             with factory() as db:
                 yield db
 
-        app = FastAPI()
-        app.include_router(health_router)
-        app.include_router(sites.router)
-        app.include_router(sites_serve.router)
-        app.include_router(internal_sites.router)
-        app.dependency_overrides[get_db] = database
-        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(user_id="site-owner")
+        app = make_api_app(health_router, sites.router, sites_serve.router, internal_sites.router, user=lambda: SimpleNamespace(user_id='site-owner'), overrides={get_db: database})
         with TestClient(app, raise_server_exceptions=False) as client:
             yield client, factory, engine, schema, site_id
     finally:

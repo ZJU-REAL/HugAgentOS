@@ -480,6 +480,46 @@ export async function apiRequest<T>(
   return readApiResponse<T>(response, path, { method: options.method, background }, localTarget);
 }
 
+export async function apiGet<T>(path: string, target?: RequestTarget, init?: ApiRequestInit): Promise<T> {
+  return unwrapData<T>(await apiRequest<unknown>(path, init, target));
+}
+
+export async function apiSend<T = void>(
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  target?: RequestTarget,
+  init?: ApiRequestInit,
+): Promise<T> {
+  const res = await apiRequest<unknown>(
+    path,
+    { ...init, method, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) },
+    target,
+  );
+  return res === undefined ? (undefined as T) : unwrapData<T>(res);
+}
+
+export const apiPost = <T = void>(path: string, body?: unknown, target?: RequestTarget, init?: ApiRequestInit) =>
+  apiSend<T>('POST', path, body, target, init);
+export const apiPut = <T = void>(path: string, body?: unknown, target?: RequestTarget, init?: ApiRequestInit) =>
+  apiSend<T>('PUT', path, body, target, init);
+export const apiPatch = <T = void>(path: string, body?: unknown, target?: RequestTarget, init?: ApiRequestInit) =>
+  apiSend<T>('PATCH', path, body, target, init);
+export const apiDelete = <T = void>(path: string, target?: RequestTarget, init?: ApiRequestInit) =>
+  apiSend<T>('DELETE', path, undefined, target, init);
+
+export function withQuery(
+  path: string,
+  params: Record<string, string | number | boolean | null | undefined>,
+): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `${path}${path.includes('?') ? '&' : '?'}${s}` : path;
+}
+
 /**
  * `apiRequest`'s handling of a response: capability-check signal, 204, envelope errors, 401 → login.
  * Also used for a GET that index.html sent before any script loaded (see `checkSession`).

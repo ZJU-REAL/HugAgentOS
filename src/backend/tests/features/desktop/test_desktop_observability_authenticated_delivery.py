@@ -3,7 +3,6 @@ from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
 from features.desktop.api import desktop_capability
 """Signed cloud authentication and shell publication recover a durable desktop outbox."""
-from features.desktop.api import desktop_capability_state
 
 import asyncio
 import time

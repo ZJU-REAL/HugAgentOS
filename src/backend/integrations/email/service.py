@@ -29,7 +29,9 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.db.threads import AsyncRepository
+from integrations.cli_connection.service import CliConnectionService
+from integrations.cli_connection.storage import build_isolated_home_env, purge_user_cache
+from integrations.email import storage as email_storage
 
 from integrations.email.repository import EmailConnectionRepository
 from core.infra.crypto import decrypt_secret, encrypt_secret
@@ -189,20 +191,16 @@ def _render_config_from_record(record, secret: str) -> str:
 
 
 def _email_env(user_id: str) -> Dict[str, str]:
-    """Environment for the backend to run himalaya subprocesses: an isolated HOME per user (the root of credential isolation)."""
-    from integrations.email.storage import email_home_dir
-
-    home = email_home_dir(user_id)
-    try:
-        home.mkdir(parents=True, exist_ok=True)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("[email] mkdir home %s failed: %s", home, exc)
-    env = dict(os.environ)
-    env["HOME"] = str(home)
-    # himalaya uses XDG; pin it explicitly under this user's HOME to avoid reading the backend process's own config.
-    env["XDG_CONFIG_HOME"] = str(home / ".config")
-    env["XDG_DATA_HOME"] = str(home / ".local" / "share")
-    return env
+    """Environment for the backend to run himalaya subprocesses: an isolated HOME per user."""
+    home = email_storage.email_home_dir(user_id)
+    return build_isolated_home_env(
+        home,
+        extra_envs={
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+        },
+        log_tag="email",
+    )
 
 
 async def _run_himalaya(
@@ -233,11 +231,10 @@ async def _verify(user_id: str) -> Tuple[bool, str]:
     return False, tail
 
 
-class EmailService:
+class EmailService(CliConnectionService):
     """Connection state lives in the repository; every access is its own short session."""
 
-    def __init__(self):
-        self.repo = AsyncRepository(EmailConnectionRepository)
+    repo_cls = EmailConnectionRepository
 
     # ── Status ───────────────────────────────────────────────────────────
     def status_dict(self, record) -> Dict[str, Any]:
@@ -255,9 +252,6 @@ class EmailService:
             "last_verified_at": record.last_verified_at.isoformat() if record.last_verified_at else None,
             "last_error": record.last_error,
         }
-
-    async def get_status(self, user_id: str) -> Dict[str, Any]:
-        return self.status_dict(await self.repo.ensure(user_id))
 
     async def probe_status(self, user_id: str) -> Dict[str, Any]:
         """Real connectivity probe and reconciliation (credentials may have been invalidated by a password change). Unconnected records are not probed."""
@@ -368,25 +362,7 @@ class EmailService:
         _write_config(user_id, _render_config_from_record(record, secret))
 
     def _purge_config(self, user_id: str) -> None:
-        """Empty the himalaya config directory under this user's backend HOME.
-
-        Deletes the files, never the directories: ``home/.config/himalaya`` is
-        bind-mounted into this user's live sandboxes, and unlinking it orphans
-        those mounts so himalaya keeps reporting "unconfigured" in every open
-        chat even after the mailbox is re-bound (see [[purge_credential_dir]]).
-        This path is hit not only by disconnect but by **every failed mailbox
-        verification**, which made it the easiest of the three to trigger.
-        """
-        from integrations.email.storage import email_cache_dir
-        from core.sandbox.workspace.credentials import purge_credential_dir
-        from core.sandbox.workspace.identity import safe_user_id
-
-        if not safe_user_id(user_id):
-            return
-        try:
-            purge_credential_dir(email_cache_dir(user_id))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[email] purge config failed user=%s: %s", user_id, exc)
+        purge_user_cache(email_storage.email_cache_dir, user_id, log_tag="email")
 
     # ── Disconnect ───────────────────────────────────────────────────────
     async def disconnect(self, user_id: str) -> Dict[str, Any]:

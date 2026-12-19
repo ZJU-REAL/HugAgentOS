@@ -7,8 +7,8 @@ import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.chat.schemas import ChatRequest
 from core.db.engine import get_db
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from tests.http_support import make_api_app, make_user
 
 
 @pytest.fixture
@@ -16,12 +16,7 @@ def response_client(monkeypatch):
     from api.routes.v1 import agent_responses as responses
     from api.routes.v1 import chats
 
-    app = FastAPI()
-    app.include_router(responses.router)
-    app.include_router(chats.router)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="user-1", user_center_id="center-1", username="test"
-    )
+    app = make_api_app(responses.router, chats.router, user=make_user('user-1', 'test', user_center_id='center-1'))
     db = SimpleNamespace(commit=lambda: None, rollback=lambda: None, close=lambda: None)
     app.dependency_overrides[get_db] = lambda: db
 

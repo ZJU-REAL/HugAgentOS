@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import core.db.engine as engine_mod
 import httpx
 import pytest
 from api.middleware.error_handler import setup_error_handlers

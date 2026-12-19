@@ -1,34 +1,27 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
-
 from agentscope.message import ToolResultState
 from core.capabilities.manifest_protocol import CapabilityManifestError, build_manifest, canonical_hash, validate_manifest
+from core.llm.tools.cloud_manifest import manifest_tools
+
+_INVOKE_URL = "https://cloud.example/api/v1/desktop/capability/gateway/search/call"
 
 
 def _tools() -> list[dict]:
-    return [
-        {
-            "name": "search",
-            "description": "Search cloud data",
-            "inputSchema": {
-                "type": "object",
-                "properties": {"query": {"type": "string"}},
-                "required": ["query"],
-            },
-        }
-    ]
+    return [{"name": "search", "description": "Search cloud data", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
 
 
 def _config(transport: httpx.AsyncBaseTransport | None = None) -> dict:
     tools = _tools()
-    invoke_url = "https://cloud.example/api/v1/desktop/capability/gateway/search/call"
     return {
         "transport": "streamable_http",
-        "url": invoke_url,
+        "url": _INVOKE_URL,
         "schema_source": "cloud_manifest",
-        "gateway_invoke_url": invoke_url,
+        "gateway_invoke_url": _INVOKE_URL,
         "manifest_tools": tools,
         "schema_hash": canonical_hash(tools),
         "headers": {"Authorization": "Bearer capability-token", "X-Chat-Id": "chat-1"},
@@ -39,84 +32,45 @@ def _config(transport: httpx.AsyncBaseTransport | None = None) -> dict:
 
 def test_protocol_accepts_only_a_complete_current_dynamic_manifest():
     tools = _tools()
-    manifest = build_manifest(
-        [
-            {
-                "server_id": "search",
-                "component": "search",
-                "tools": tools,
-                "schema_hash": canonical_hash(tools),
-            }
-        ]
-    )
-
+    manifest = build_manifest([{"server_id": "search", "component": "search", "tools": tools, "schema_hash": canonical_hash(tools)}])
     assert validate_manifest(manifest) == manifest
-    with pytest.raises(CapabilityManifestError):
-        validate_manifest({"version": 1, "servers": []})
-    broken = {**manifest, "revision": "0" * 64}
-    with pytest.raises(CapabilityManifestError):
-        validate_manifest(broken)
+    for broken in ({"version": 1, "servers": []}, {**manifest, "revision": "0" * 64}):
+        with pytest.raises(CapabilityManifestError):
+            validate_manifest(broken)
 
 
 @pytest.mark.asyncio
 async def test_manifest_client_lists_cloud_schemas_without_network():
-    from core.llm.tools.cloud_manifest import manifest_tools
+    def _forbid(_request):  # pragma: no cover
+        raise AssertionError("schema listing must not perform network I/O")
 
-    class NetworkMustNotRun(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, _request):  # pragma: no cover
-            raise AssertionError("schema listing must not perform network I/O")
-
-    tools = manifest_tools("search", _config(NetworkMustNotRun()))
-
-    assert [tool.name for tool in tools] == ["search"]
-    assert tools[0].input_schema["required"] == ["query"]
+    tools = manifest_tools("search", _config(httpx.MockTransport(_forbid)))
+    assert [tool.name for tool in tools] == ["search"] and tools[0].input_schema["required"] == ["query"]
 
 
 def test_incomplete_manifest_config_is_rejected_not_compatibility_routed():
-    from core.llm.tools.cloud_manifest import manifest_tools
-
-    config = _config()
-    config["manifest_tools"] = ["search"]
-
+    config = {**_config(), "manifest_tools": ["search"]}
     with pytest.raises(ValueError, match="Invalid manifest tool entry"):
         manifest_tools("search", config)
 
 
 @pytest.mark.asyncio
 async def test_manifest_tool_calls_json_gateway_with_current_schema_hash():
-    from core.llm.tools.cloud_manifest import manifest_tools
-
     captured: dict = {}
 
     async def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["headers"] = dict(request.headers)
-        captured["json"] = __import__("json").loads(request.content)
+        captured.update(url=str(request.url), headers=dict(request.headers), json=json.loads(request.content))
         return httpx.Response(
             200,
             json={
                 "code": 10000,
-                "data": {
-                    "content": [{"type": "text", "text": "cloud result"}],
-                    "state": "running",
-                    "is_last": True,
-                    "metadata": {"origin": "cloud"},
-                    "id": "chunk-1",
-                },
+                "data": {"content": [{"type": "text", "text": "cloud result"}], "state": "running", "is_last": True, "metadata": {"origin": "cloud"}, "id": "chunk-1"},
             },
         )
 
     config = _config(httpx.MockTransport(handler))
-    tool = manifest_tools("search", config)[0]
-
-    result = await tool(query="hello")
-
+    result = await manifest_tools("search", config)[0](query="hello")
     assert captured["url"].endswith("/gateway/search/call")
     assert captured["headers"]["authorization"] == "Bearer capability-token"
-    assert captured["json"] == {
-        "tool_name": "search",
-        "arguments": {"query": "hello"},
-        "schema_hash": config["schema_hash"],
-    }
-    assert result.content[0].text == "cloud result"
-    assert result.state == ToolResultState.RUNNING
+    assert captured["json"] == {"tool_name": "search", "arguments": {"query": "hello"}, "schema_hash": config["schema_hash"]}
+    assert result.content[0].text == "cloud result" and result.state == ToolResultState.RUNNING

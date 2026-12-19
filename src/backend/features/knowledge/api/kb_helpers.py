@@ -10,21 +10,14 @@ logger = logging.getLogger(__name__)
 def can_read_space(db, space, user_id: str) -> bool:
     """Read permission: owner / everyone for public KBs / grantees of a scoped-visibility KB (single-source-of-truth resolution)."""
     from features.knowledge.edition import resolve_local_kb_level
-
     return resolve_local_kb_level(db, user_id, space.kb_id) != "none"
 
-
 def require_kb_write(db, space, user_id: str, required: str) -> None:
-    """Write permission check: required is 'edit' (upload/reindex) or 'admin' (rename/delete/edit chunks).
-
-    Raises AccessDeniedError when insufficient. The owner is always admin, superadmins are always admin, granted users go by their level.
-    """
+    """Write permission check: required is 'edit' (upload/reindex) or 'admin' (rename/delete/edit chunks)."""
     from features.knowledge.edition import has_kb_permission, resolve_local_kb_level
-
     level = resolve_local_kb_level(db, user_id, space.kb_id)
     if not has_kb_permission(level, required):
         raise AccessDeniedError(message="Access denied", reason=f"requires kb level >= {required}")
-
 
 def enqueue_document_indexing(
     db,
@@ -35,15 +28,9 @@ def enqueue_document_indexing(
     indexing_config: Optional[dict],
     index_modes: Optional[list],
 ) -> None:
-    """把文档排进持久化索引队列，交给常驻 worker 执行。
-
-    索引不能再跑在请求线程池里：那是 Starlette 与所有同步依赖（``get_db``）共用的
-    池子，批量上传会把它占满，导致整个后端在 handler 之前就排队。详见
-    :mod:`core.kb.index_worker`。
-    """
+    """把文档排进持久化索引队列，交给常驻 worker 执行。"""
     from features.knowledge.models import KBDocument
     from features.knowledge import index_queue
-
     doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).first()
     if doc is None:
         logger.warning("Cannot enqueue indexing: document %s not found", document_id)
@@ -57,24 +44,15 @@ def enqueue_document_indexing(
         index_modes=index_modes,
     )
 
-
 def fallback_kb_description(name: str, description: str) -> str:
     base_name = (name or "").strip()
     base_desc = " ".join((description or "").split())
     if base_desc:
-        return (
-            f"{base_name}相关资料，适合检索概念说明、政策信息、行业动态、业务规则和常见问题。"
-            f"当前范围包括：{base_desc[:120]}"
-        )[:220]
-    return (
-        f"{base_name}相关内容，适合检索概念说明、政策解读、业务规则、行业动态、"
-        f"典型案例和常见问题。"
-    )[:220]
-
+        return (f"{base_name}相关资料，适合检索概念说明、政策信息、行业动态、业务规则和常见问题。" f"当前范围包括：{base_desc[:120]}")[:220]
+    return (f"{base_name}相关内容，适合检索概念说明、政策解读、业务规则、行业动态、" f"典型案例和常见问题。")[:220]
 
 async def generate_kb_description(name: str, description: str) -> str:
-    prompt = f"""/no_think
-你是一名知识库配置助手。请根据知识库名称和现有简介，生成一段更利于智能路由判断的“知识库简介”。
+    prompt = f"""你是一名知识库配置助手。请根据知识库名称和现有简介，生成一段更利于智能路由判断的“知识库简介”。
 
 目标：
 1. 帮助系统快速判断什么问题应该路由到这个知识库
@@ -88,15 +66,12 @@ async def generate_kb_description(name: str, description: str) -> str:
 知识库名称：{name}
 现有简介：{description or "无"}
 """
-
     try:
-        model = get_summarize_model()
+        # 只要简介正文：按这个模型探明的方式关掉思考。
+        model = get_summarize_model(disable_thinking=True)
         # AgentScope 2.0: model.__call__ takes list[Msg] (not list[dict])
         from agentscope.message import Msg, TextBlock
-
-        result = await model(
-            messages=[Msg(name="user", role="user", content=[TextBlock(type="text", text=prompt)])]
-        )
+        result = await model(messages=[Msg(name="user", role="user", content=[TextBlock(type="text", text=prompt)])])
         polished = extract_text_from_chat_response(result).strip()
         polished = " ".join(polished.split())
         return polished or fallback_kb_description(name, description)

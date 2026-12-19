@@ -17,7 +17,6 @@ from core.db.engine import apply_sqlite_concurrency_pragmas
 from core.db.models import ContentBlock, UserShadow, ChatSession
 from features.desktop.models import DeviceCapabilityInstallation
 from features.desktop.models import DesktopOutbox
-from features.desktop.bridge import client as bridge
 from features.desktop.observability.sync import install_capture
 
 

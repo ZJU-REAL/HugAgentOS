@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from pathlib import PurePosixPath
 
 import core.jobs.files as files
 import core.jobs.notifications as notifications
@@ -71,7 +70,7 @@ class Sandbox:
 
 
 @pytest.fixture
-def sandbox(monkeypatch):
+def sandbox(monkeypatch, callback_env):
     engine = memory_engine()
     session = sessionmaker(bind=engine)
     monkeypatch.setattr(state, "SessionLocal", session)
@@ -80,7 +79,7 @@ def sandbox(monkeypatch):
     monkeypatch.setattr(jobs_supervisor.process_state(), 'entries', {})
     box = Sandbox()
     monkeypatch.setattr(process, "get_sandbox_provider", lambda: box)
-    monkeypatch.setenv("JOB_CALLBACK_URL", "http://test.invalid")
+    callback_env(JOB_CALLBACK_URL="http://test.invalid")
 
     async def no_wake(*args, **kwargs):
         pass

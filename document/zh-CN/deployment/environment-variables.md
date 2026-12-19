@@ -187,7 +187,10 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `INTERNET_SEARCH_COUNTRY` / `INTERNET_SEARCH_AUTO_PARAMETERS` | （空） | Tavily 国家排名偏好（仅 general，未配置则不传）/ 自动参数 | CE |
 | `INDUSTRY_URL` / `INDUSTRY_AUTH_TOKEN` | （示例值） | 产业链信息 API | EE（行业工具） |
 | `COMPANY_API_URL` / `COMPANY_AUTH_TOKEN` | （空） | 企业画像 API | EE（行业工具） |
-| `BACKEND_INTERNAL_URL` | `http://backend:3001` | 站点、浏览器等 MCP 回调后端的内部地址 | CE |
+| `BACKEND_INTERNAL_URL` | `http://backend:3001` | 站点、浏览器等 MCP 回调后端的内部地址；也是后台作业回调的首个探测候选 | CE |
+| `FRONTEND_INTERNAL_API_URL` | `http://frontend/api` | compose 网络内前端 nginx 的 `/api` 反代地址，后台作业回调的第二个探测候选 | CE |
+| `HOST_GATEWAY_API_URL` | `http://host.docker.internal:3000/api` | 不在 compose 网络里的沙箱经宿主网关访问后端的地址，后台作业回调的第三个探测候选 | CE |
+| `JOB_CALLBACK_URL` | （空） | 后台作业回调基址的手动覆盖；设置后不再探测 | CE |
 | `BACKEND_INTERNAL_TOKEN` | （内部服务调用必填） | MCP → 后端回调令牌 | CE |
 
 ## 沙箱
@@ -251,7 +254,7 @@ Config 管理台会分别保存 Dify、FastGPT、WeKnora 的 URL、API Key 与�
 | `MEM0_GRAPH_ENABLED` | `false` | L3 图记忆开关（需 Neo4j） | CE |
 | `MEM0_EMBED_URL` / `MEM0_EMBED_API_KEY` | （需填） | Embedding 服务（OpenAI 兼容） | CE |
 | `MEM0_EMBED_MODEL` | `qwen3_embedding_8b` | Embedding 模型名 | CE |
-| `MEM0_EMBED_DIMS` | `.env.example` 1024；compose 默认 4096 | 向量维度（须与模型一致） | CE |
+| `MEM0_EMBED_DIMS` | 空 | 可选目标维度；端点支持 `dimensions` 时才发送，否则用自动探测到的原生维度。仅在后台未配置向量模型时生效 | CE |
 | `MEMORY_MODEL_URL` / `MEMORY_API_KEY` / `MEMORY_MODEL_NAME` | 回退主模型配置 | 记忆抽取专用 LLM（不设则用主模型） | CE |
 | `MILVUS_URL` / `MILVUS_TOKEN` | `http://milvus:19530` /（空） | 向量库 | CE |
 | `NEO4J_URL` | `bolt://neo4j:7687` | Neo4j 地址 | CE |

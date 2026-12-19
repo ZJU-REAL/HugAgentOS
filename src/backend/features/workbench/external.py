@@ -1,9 +1,4 @@
-"""Ordinary external application definitions. ContentBlock is the single durable source.
-
-Legacy app_config entries stay in their existing source until WB-20 migration.
-New entries cannot claim legacy or builtin IDs. No external authentication secrets
-are accepted. Audit metadata and each CAS update commit together.
-"""
+"""Ordinary external application definitions. ContentBlock is the single durable source."""
 
 import ipaddress
 import re
@@ -21,19 +16,12 @@ from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 from features.workbench.constants import AUDIT_PREFIX, EXTERNAL_PREFIX
 
-
 def fail(status, code):
     raise HTTPException(status_code=status, detail={"code": code})
 
-
 def legacy_ids(db):
     from features.workbench.migration_compat import app_config
-
-    return {app["id"] for app in app_config(db)["apps"]} | {
-        "plan_mode",
-        "automation",
-    }
-
+    return {app["id"] for app in app_config(db)["apps"]} | {"plan_mode", "automation"}
 
 def validate_url(value):
     try:
@@ -70,7 +58,6 @@ def validate_url(value):
     except (ValueError, UnicodeError):
         fail(422, "invalid_external_url")
 
-
 def validate_definition(db, declaration):
     issues = validate_application(declaration)
     if issues:
@@ -84,7 +71,6 @@ def validate_definition(db, declaration):
     if declaration["id"] in legacy_ids(db):
         fail(409, "legacy_application_id")
 
-
 def items(db):
     rows = (
         db.query(ContentBlock)
@@ -97,7 +83,6 @@ def items(db):
         key=lambda item: (bool(item.get("legacy")), item.get("legacyOrder", 0)),
     )
 
-
 def record(db, key):
     if not key.startswith("external:"):
         fail(404, "app_not_found")
@@ -106,12 +91,10 @@ def record(db, key):
         fail(404, "app_not_found")
     return deepcopy(row.payload)
 
-
 def save(db, declaration, enabled, actor, trace, revision=None, key=None, embedding=None):
     configuration(db)
     validate_definition(db, declaration)
     from features.workbench.external_embed import validate_policy
-
     embedding = validate_policy(declaration["target"], embedding)
     expected_key = "external:" + declaration["id"]
     if key is not None and key != expected_key:
@@ -165,10 +148,8 @@ def save(db, declaration, enabled, actor, trace, revision=None, key=None, embedd
     db.expire_all()
     return value
 
-
 def reject_legacy_conflicts(db, payload):
     from features.workbench.migration_compat import active
-
     if active(db):
         return  # The versioned adapter validates and writes canonical records.
     configuration(db)

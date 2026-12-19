@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const evidence=resolve('../../.scratch/component-e2e');await mkdir(evidence,{recursive:true});
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-const page=await browser.newPage({viewport:{width:1440,height:1000}});
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
-try {
+import { withPage } from './lib/browser-harness.mjs';
+
+const evidence = resolve('../../.scratch/component-e2e'); await mkdir(evidence, { recursive: true });
+await withPage({ viewport: { width: 1440, height: 1000 } }, async ({ page, errors }) => { try {
  await page.goto('http://localhost:3300/mock-sso/login?auto=0&redirect=/');
  const editor=page.locator('.jx-composerEditor');await editor.waitFor({timeout:60000});
  console.log('PASS 完整应用通过测试身份登录');
@@ -30,4 +28,4 @@ try {
 } catch(error) {
  await page.screenshot({path:resolve(evidence,'full-app-failure.png'),fullPage:true});
  console.error('URL',page.url(),'UI',(await page.locator('body').innerText()).slice(-2200),'ERRORS',errors);throw error;
-} finally {await browser.close();}
+} });

@@ -9,7 +9,6 @@ import httpx
 import pytest
 from features.desktop.capabilities import registry, skills
 from core.capabilities.reference import profile_id, cloud_ref
-from features.desktop.bridge import client as bridge
 from features.desktop.bridge import skills as cloud_skills
 from features.desktop.bridge import bundles as bundles
 from features.desktop.bridge import cloud_http

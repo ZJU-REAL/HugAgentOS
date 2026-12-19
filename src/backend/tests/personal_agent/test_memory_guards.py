@@ -7,7 +7,7 @@ import pytest
 
 import personal_agent.workspace.files as _pa_files
 from core.infra.time import utc_now
-from personal_agent.memory import inject, lint, page, store, versions
+from personal_agent.memory import inject, lint, store, versions
 from personal_agent.memory.models import PersonalMemoryVersion
 from personal_agent.models import PersonalAgent
 from tests.personal_agent.test_memory_foundation import agent, good_page  # noqa: F401

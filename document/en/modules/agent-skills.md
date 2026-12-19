@@ -239,12 +239,14 @@ daily cron (default 02:30, DISTILL_CRON_EXPRESSION)
   → features/distillation/llm/skill.py
      trajectory pre-check → strict-JSON LLM distillation
      (model role 'skill_distiller', falling back to 'main_agent')
-     → decision = new_skill / patch → writes admin_skill_drafts (with cost records)
+     → decision = new_skill / patch → writes admin_skill_drafts (with usage records)
   → admins review drafts in /config (features/distillation/api/admin_skill_drafts.py)
      approve → promoted to AdminSkill; reject / delete; manual trigger-daily-scan available
 ```
 
-Thresholds, keywords and budgets are all overridable via `DISTILL_*` environment variables (`features/distillation/config.py`). The distillation pipeline (`skill_distiller.py`, the scheduler) is **Enterprise EE**; the CE tree strips it, and the draft-review console only appears in the Enterprise Edition.
+Thresholds, keywords and budgets are all overridable via `DISTILL_*` environment variables (`features/distillation/config.py`).
+
+Budgets and limits count tokens: a daily cap `DISTILL_DAILY_MAX_TOKENS` (default 5,000,000) and a per persona-distillation job cap `DISTILL_PERSONA_JOB_MAX_TOKENS` (default 1,000,000). A cost is computed only when the distiller model has a unit price in Model Management (`model_pricing`, price per 1K tokens) and is recorded in that price's own currency; a model without a price records tokens only, and the UI shows usage instead of cost. Prices are never guessed from the model name. The distillation pipeline (`skill_distiller.py`, the scheduler) is **Enterprise EE**; the CE tree strips it, and the draft-review console only appears in the Enterprise Edition.
 
 ## User self-service skills (capability center)
 

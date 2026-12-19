@@ -1,8 +1,4 @@
-"""Public HTTPS HEAD probe; DNS checked at the actual socket connection.
-
-No proxy environment, redirect following, cookies, credentials or response body.
-The socket is connected to a validated numeric address, preserving TLS SNI.
-"""
+"""Public HTTPS HEAD probe; DNS checked at the actual socket connection."""
 
 import http.client
 import ipaddress
@@ -18,10 +14,8 @@ from fastapi import HTTPException
 _slots = BoundedSemaphore(2)
 _resolver = ThreadPoolExecutor(max_workers=2, thread_name_prefix="workbench-probe-dns")
 
-
 def denied():
     raise HTTPException(422, detail={"code": "probe_target_denied"})
-
 
 def public_addresses(host, port):
     if not _slots.acquire(blocking=False):
@@ -37,14 +31,9 @@ def public_addresses(host, port):
         denied()
     for entry in entries:
         address = ipaddress.ip_address(entry[4][0])
-        if (
-            not address.is_global
-            or address.is_multicast
-            or getattr(address, "ipv4_mapped", None) is not None
-        ):
+        if (not address.is_global or address.is_multicast or getattr(address, "ipv4_mapped", None) is not None):
             denied()
     return entries
-
 
 class CheckedHTTPSConnection(http.client.HTTPSConnection):
     def connect(self):
@@ -66,16 +55,13 @@ class CheckedHTTPSConnection(http.client.HTTPSConnection):
                 last = exc
         raise OSError("probe connection failed") from last
 
-
 def probe(url):
     validate_url(url)
     parts = urlsplit(url)
     # No arbitrary ports, query strings, plaintext HTTP, or redirect traversal.
     if parts.scheme != "https" or (parts.port or 443) != 443 or parts.query or parts.fragment:
         denied()
-    connection = CheckedHTTPSConnection(
-        parts.hostname, port=443, timeout=2, context=ssl.create_default_context()
-    )
+    connection = CheckedHTTPSConnection(parts.hostname, port=443, timeout=2, context=ssl.create_default_context())
     try:
         connection.request(
             "HEAD",

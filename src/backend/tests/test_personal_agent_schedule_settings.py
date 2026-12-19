@@ -1,18 +1,14 @@
 """Schedule settings through the authenticated API and scheduling boundary."""
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from personal_agent.api.agent import router; from personal_agent.api.dependencies import service
 from personal_agent.context import AgentContext
 from personal_agent.scheduling import schedules
 from tests.test_personal_agent_routing import sessions, personal_agent_on  # noqa: F401
+from tests.http_support import make_api_client
 
 
 def client_for(db, uid):
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[service] = lambda: AgentContext(db, uid)
-    return TestClient(app)
+    return make_api_client(router, overrides={service: lambda: AgentContext(db, uid)})
 
 
 def test_owner_edits_schedule_in_place_and_new_instruction_fires(sessions):
@@ -289,7 +285,6 @@ def test_the_migration_adds_the_indexed_column_and_fills_it(filename):
             assert all(module.due_at(config) == schedules.due_at(config) for config in configs.values())
             module.downgrade()
             assert "next_due_at" not in {c["name"] for c in inspect(conn).get_columns("personal_agents")}
-
 
 
 def test_schedule_instruction_is_hidden_and_its_result_names_the_schedule(sessions):

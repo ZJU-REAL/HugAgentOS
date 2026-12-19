@@ -42,7 +42,7 @@ from typing import Any, Dict, Optional
 from core.config.settings import settings
 from core.infra.ephemeral import get_ephemeral_state
 from core.sandbox.workspace.identity import safe_user_id
-from integrations.dingtalk.parsing import make_qr_data_uri
+from integrations.cli_connection.parsing import make_qr_data_uri
 
 logger = logging.getLogger(__name__)
 
@@ -419,30 +419,19 @@ class YidaService:
         if status == "need_corp_selection":
             previous = dict(pending)
             pending["corp_selection"] = True
-            orgs = data.get("organizations") or []
-            pending["organizations"] = [
+            organizations = [
                 {
                     "corp_id": o.get("corp_id"),
                     "corp_name": o.get("corp_name"),
                     "main_org": bool(o.get("main_org")),
                 }
-                for o in orgs
+                for o in (data.get("organizations") or [])
                 if isinstance(o, dict)
             ]
+            pending["organizations"] = organizations
             if not await _save_pending(uid, pending, previous=previous):
                 return await self.get_status(uid)
-            return {
-                "status": "corp_selection",
-                "organizations": [
-                    {
-                        "corp_id": o.get("corp_id"),
-                        "corp_name": o.get("corp_name"),
-                        "main_org": bool(o.get("main_org")),
-                    }
-                    for o in orgs
-                    if isinstance(o, dict)
-                ],
-            }
+            return {"status": "corp_selection", "organizations": organizations}
         logger.info("[yida] poll 未完成 user=%s status=%s rc=%s", uid, status, rc)
         return self._pending_response(pending)
 

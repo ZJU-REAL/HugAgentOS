@@ -70,6 +70,7 @@ export const UI_SETTINGS_DICT: Record<string, string> = {
   '测试并保存': 'Test and save',
   '测试并添加': 'Test and add',
   '测试并继续': 'Test and continue',
+  '测试通过': 'Test passed',
   '添加{name}': 'Add {name}',
   '现代': 'Modern',
   '用时': 'Duration',

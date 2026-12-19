@@ -12,7 +12,6 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db import engine as db_engine
 from core.db.prompt_pool_upgrade import create_prompt_pool_tables
 from core.db.models import AdminPromptPart, ContentBlock, SystemConfig
 from core.llm import prompt_storage as pvs

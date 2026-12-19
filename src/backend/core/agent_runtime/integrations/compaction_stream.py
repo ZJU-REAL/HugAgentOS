@@ -124,8 +124,12 @@ async def stream_with_compaction(
     try:
         while True:
             try:
-                item = await asyncio.wait_for(queue.get(), timeout=10)
-            except asyncio.TimeoutError:
+                # A deadline on this task, not a task per chunk (wait_for).
+                async with asyncio.timeout(10):
+                    item = await queue.get()
+            except TimeoutError:
+                item = None
+            if item is None:
                 yield {
                     "type": (
                         "model_progress"

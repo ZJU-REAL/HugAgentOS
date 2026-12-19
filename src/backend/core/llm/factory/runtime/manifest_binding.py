@@ -72,7 +72,7 @@ async def manifest_binding(
     _compaction_system_prompt = system_prompt
     try:
         _initial_surface = await toolkit.freeze_execution_surface()
-        _compaction_tool_schemas = _initial_surface.tool_schemas
+        _compaction_tool_schemas = _initial_surface.model_tool_schemas
         if _initial_surface.skill_instructions:
             _compaction_system_prompt = system_prompt + "\n" + _initial_surface.skill_instructions
         execution_manifest = _manifest_for_surface(_initial_surface)

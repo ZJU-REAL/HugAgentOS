@@ -5,11 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from core.db.models.plugin_resource import (
-    PluginResource,
-    PluginResourceAssetTicket,
-    PluginResourceTicket,
-)
+from core.db.models.plugin_resource import PluginResource
 from features.hosted_apps.resources import admission as application
 from core.capabilities.plugins.resources import service, store
 from core.capabilities.plugins.resources.crypto import encrypt_secret

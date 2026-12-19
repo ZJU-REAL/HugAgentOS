@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withBrowser } from './lib/browser-harness.mjs';
 
 const base=process.env.GRAPHEME_E2E_URL||'http://localhost:3320';
 const evidence=resolve('../../.scratch/grapheme-reveal-e2e');
 await mkdir(evidence,{recursive:true});
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-const results=[];
-const scenarioFilter=process.argv[2];
-try {
+const results = [], scenarioFilter = process.argv[2];
+await withBrowser(async (browser) => {
  for (const theme of scenarioFilter?[]:['light','dark']) {
   const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'no-preference'});
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
@@ -114,4 +112,4 @@ try {
   await page.close();
  }
  await writeFile(resolve(evidence,'full-app-results.json'),JSON.stringify(results,null,2));
-}finally{await browser.close();}
+});

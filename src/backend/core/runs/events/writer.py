@@ -50,8 +50,8 @@ class EventOffsets:
     * Another worker decided it — a cancel that landed on a different process,
       or a recovery that re-claimed this run. That can only arrive through the
       shared journal, so the read cannot be dropped, only bounded: at most one
-      per ``_CANCEL_VISIBILITY_SEC``, the same cadence the chunk loop already
-      polls cancellation on. Re-claiming requires the lease to have *expired*,
+      per ``CANCEL_VISIBILITY_SEC``, and the same read is the chunk loop's
+      cancellation check (a held lease implies a live run). Re-claiming requires the lease to have *expired*,
       which means this worker went a full lease without renewing — it was not
       emitting during that stretch either — so the window where a fenced worker
       could still append is bounded by a quarter second and reached only by a
@@ -95,15 +95,20 @@ class EventOffsets:
             self._remaining = run_constants.OFFSET_RESERVATION
             self._proven_at = time.monotonic()
         else:
-            await self._prove_ownership()
+            await self.prove_ownership()
         offset = self._next
         self._next += 1
         self._remaining -= 1
         self.last = offset
         return offset
 
-    async def _prove_ownership(self) -> None:
-        """Raise ``RunLeaseLost`` unless this worker still owns the run."""
+    async def prove_ownership(self) -> None:
+        """Raise ``RunLeaseLost`` unless this worker still owns the run.
+
+        Shared by the emit fence and the chunk loop's cancellation check, so a
+        streaming worker reads its lease at most once per
+        ``CANCEL_VISIBILITY_SEC`` for both.
+        """
         if self._lease_lost.is_set():
             # Our own heartbeat already decided this; the journal cannot
             # disagree, so there is nothing to go and ask.

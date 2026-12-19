@@ -19,13 +19,11 @@ from features.workbench.constants import PLUGIN_LEASE_PREFIX, PLUGIN_REVISION_PR
 
 LEASE_SECONDS = 90
 
-
 def lease_id(user_id, key, revision, instance_id):
     return (
         PLUGIN_LEASE_PREFIX
         + sha256((user_id + ":" + key + ":" + revision + ":" + instance_id).encode()).hexdigest()
     )
-
 
 def current(db, user_id, key):
     item = catalog.readable(db, user_id, key)
@@ -38,12 +36,10 @@ def current(db, user_id, key):
     row = db.get(InstalledPlugin, selected.install_id)
     if row is None:
         from features.desktop.capabilities import registry
-
         row = registry.get(selected.install_id, db=db)
         if row is None or row.profile_id != "local" or row.state == "removed":
             fail(409, "origin_unavailable")
     return item, row, selected
-
 
 def create(db, user_id, key, revision, instance_id):
     runtime(db, user_id)
@@ -94,7 +90,6 @@ def create(db, user_id, key, revision, instance_id):
     db.commit()
     return {"instanceId": instance_id, "revision": revision, "expiresAt": value["expiresAt"]}
 
-
 def active_lease(db, user_id, key, revision, instance_id, row):
     """Exact identity must stay active for current and retained revision calls."""
     if not instance_id:
@@ -114,7 +109,6 @@ def active_lease(db, user_id, key, revision, instance_id, row):
         fail(410, "instance_expired")
     return lease
 
-
 def resolve_revision(db, user_id, key, revision, instance_id=None):
     item, row, selected = current(db, user_id, key)
     if selected.revision == revision:
@@ -132,24 +126,17 @@ def resolve_revision(db, user_id, key, revision, instance_id=None):
         fail(403, "permission_revoked")
     # Current app must still reference a declared application in the old package.
     app_id = item["declaration"]["id"]
-    if not any(
-        a["id"] == app_id
-        for a in (previous["ui"] or {}).get("contributes", {}).get("applications", [])
-    ):
+    if not any(a["id"] == app_id for a in (previous["ui"] or {}).get("contributes", {}).get("applications", [])):
         fail(404, "app_not_found")
     if previous.get("executionScope") == "local":
         from features.desktop.capabilities import store
-
         component = store.get("plugin", "local", row.key, revision)
         if component is None:
             fail(410, "revision_expired")
         package = component.path / "package"
     else:
         package = materialize(db, revision)
-    return Installation(
-        selected.install_id, revision, selected.slug, deepcopy(previous["ui"]), package
-    )
-
+    return Installation(selected.install_id, revision, selected.slug, deepcopy(previous["ui"]), package)
 
 def renew(db, user_id, key, revision, instance_id):
     runtime(db, user_id)
@@ -161,12 +148,7 @@ def renew(db, user_id, key, revision, instance_id):
         fail(410, "instance_expired")
     record.payload = {**record.payload, "expiresAt": time.time() + LEASE_SECONDS}
     db.commit()
-    return {
-        "instanceId": instance_id,
-        "revision": revision,
-        "expiresAt": record.payload["expiresAt"],
-    }
-
+    return {"instanceId": instance_id, "revision": revision, "expiresAt": record.payload["expiresAt"]}
 
 def close(db, user_id, key, revision, instance_id):
     runtime(db, user_id)
@@ -177,22 +159,18 @@ def close(db, user_id, key, revision, instance_id):
         # Keep expiresAt: closed instances do not force early asset collection.
         record.payload = {**record.payload, "closed": True}
     from features.workbench.capabilities import revoke_matching
-
     revoke_matching(db, user_id, {key}, revision, instance_id)
     db.commit()
     return {"closed": True}
 
-
 def collect(db):
     """Called by the existing resource janitor. Only history-managed archives are collected."""
     from core.db.models.plugin_resource import PluginResource, PluginResourcePackage
-
     configuration(db)
     leases = db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_LEASE_PREFIX, autoescape=True)).all()
     retained = {r.payload["revision"] for r in leases if r.payload["expiresAt"] > time.time()}
     retained.update(current_revision(r) for r in db.query(InstalledPlugin).all())
     from features.desktop.models import DeviceCapabilityInstallation
-
     retained.update(
         r.resolved_revision
         for r in db.query(DeviceCapabilityInstallation)
@@ -206,15 +184,11 @@ def collect(db):
         .all()
     )
     from features.workbench.constants import PLUGIN_UPGRADE_PREFIX
-
     pending = (
         db.query(ContentBlock).filter(ContentBlock.id.startswith(PLUGIN_UPGRADE_PREFIX, autoescape=True)).all()
     )
-    retained.update(
-        r.payload.get("candidateRevision") for r in pending if r.payload.get("status") == "pending"
-    )
+    retained.update(r.payload.get("candidateRevision") for r in pending if r.payload.get("status") == "pending")
     from features.workbench.plugin_candidate_storage import records
-
     retained.update(
         r.payload["revision"]
         for r in records(db)
@@ -229,10 +203,7 @@ def collect(db):
         if history.payload["revision"] in candidates:
             if history.payload.get("executionScope") == "local":
                 from features.desktop.capabilities import store
-
-                store.remove_revision(
-                    "plugin", "local", history.payload["slug"], history.payload["revision"]
-                )
+                store.remove_revision("plugin", "local", history.payload["slug"], history.payload["revision"])
             db.delete(history)
     for revision in candidates:
         package = db.get(PluginResourcePackage, revision)
@@ -243,7 +214,6 @@ def collect(db):
             db.delete(lease)
     db.commit()
     from core.capabilities.plugins.packaging.runtime_assets import forget_cache
-
     for revision in candidates:
         forget_cache(revision)
     return len(candidates)

@@ -1,50 +1,24 @@
-"""Structured memory-retrieval contract (GCE ticket 01).
-
-Before this module, ``retrieve_memories()`` returned a pre-formatted string and
-every piece of identity — ``memory_id``, layer, similarity score, rank — was
-discarded at the point of formatting.  That made it impossible to answer "which
-memories did this run actually read, and did any of them help?", which the whole
-memory-attribution chain depends on.
-
-The contract here keeps the identity all the way up to the orchestration layer;
-text assembly becomes a *projection* of the structured result (``to_text()``)
-rather than the only available output.  ``to_text()`` reproduces the historical
-formatting byte for byte so injection behaviour does not regress.
-
-Layers follow the project's memory tiering:
-``profile`` (L1, Postgres) / ``fact`` (L2, vector store) / ``graph`` (L3, graph store).
-"""
-
+"""Structured memory-retrieval contract for L1/L2/L3 attribution and text projection."""
 from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, Tuple
+
 from core.memory.constants import LAYER_FACT, LAYER_GRAPH
 
-# Header lines are part of the injection contract — the orchestration layer
-# strips the first one when merging into the frozen block, so they must not
-# drift without updating memory_integration.
 _FACT_HEADER = "## 关于该用户的已知背景信息（来自历史会话记忆）"
 _RELATION_HEADER = "\n## 用户相关实体关系"
 
 
 def content_hash(text: str) -> str:
-    """Stable short hash of a memory's content.
-
-    Used as the join key for the ref-shadow table: external stores rewrite
-    their own ids when memories are merged or updated, so content — not the
-    vendor id — is what lets us recover "which memory was this" after the fact.
-    Whitespace is normalised so a reformatted-but-identical memory keeps its
-    identity.
-    """
-    normalized = " ".join((text or "").split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:32]
+    """Stable short whitespace-normalized hash of memory content."""
+    return hashlib.sha256(" ".join((text or "").split()).encode("utf-8")).hexdigest()[:32]
 
 
 @dataclass(frozen=True)
 class RetrievedMemory:
-    """One memory item that was recalled and survived filtering."""
+    """One recalled memory item that survived filtering."""
 
     memory_id: str
     layer: str
@@ -58,12 +32,7 @@ class RetrievedMemory:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def to_event_payload(self) -> Dict[str, Any]:
-        """Compact form for trace events — never carries the raw content.
-
-        Episodes store references, not memory text: the content itself already
-        lives in the memory store and duplicating it into the evidence chain
-        would widen the privacy surface for no benefit.
-        """
+        """Compact trace payload without raw content."""
         return {
             "memory_id": self.memory_id,
             "layer": self.layer,
@@ -78,14 +47,7 @@ class RetrievedMemory:
 
 @dataclass(frozen=True)
 class RetrievedRelation:
-    """One graph-memory relation triple (L3).
-
-    ``relation_id`` is the stable id the graph store assigned at write time
-    (``grel_*``). It is what lets an Episode's L3 evidence be resolved back to
-    the exact Neo4j edge weeks later — content alone cannot do that once the
-    entities have been renamed or merged. Old traces without it degrade to the
-    content hash, so the field is optional rather than required.
-    """
+    """One L3 graph-memory relation triple."""
 
     source: str
     relationship: str
@@ -118,14 +80,7 @@ class RetrievedRelation:
 
 @dataclass(frozen=True)
 class MemoryRetrievalResult:
-    """Outcome of one retrieval attempt, including the degraded cases.
-
-    A degraded result is *not* an error: retrieval runs on a hard latency
-    budget and silently yields nothing when the budget is blown or the store is
-    unreachable.  Recording *why* it was empty is what lets attribution later
-    distinguish "memory had nothing to offer" from "memory never got a chance",
-    which are very different explanations for the same failure.
-    """
+    """Outcome of one retrieval attempt, including degraded states."""
 
     items: Tuple[RetrievedMemory, ...] = ()
     relations: Tuple[RetrievedRelation, ...] = ()
@@ -139,28 +94,16 @@ class MemoryRetrievalResult:
         return not self.items and not self.relations
 
     def to_text(self) -> str:
-        """Render the injectable block.
-
-        Reproduces the pre-ticket-01 formatting exactly, including the edge case
-        where every item has blank content and only the header survives.
-        """
+        """Render the injectable prompt block."""
         if self.is_empty:
             return ""
-
         lines = [_FACT_HEADER]
-        for item in self.items:
-            text = (item.content or "").strip()
-            if text:
-                lines.append(f"- {text}")
-
+        lines.extend(f"- {text}" for item in self.items if (text := (item.content or "").strip()))
         if self.relations:
             lines.append(_RELATION_HEADER)
-            for relation in self.relations[:5]:
-                if relation.is_complete:
-                    lines.append(
-                        f"- {relation.source} → {relation.relationship} → {relation.target}"
-                    )
-
+            lines.extend(
+                f"- {r.source} → {r.relationship} → {r.target}" for r in self.relations[:5] if r.is_complete
+            )
         return "\n".join(lines)
 
     def to_event_payload(self) -> Dict[str, Any]:
@@ -180,36 +123,23 @@ class MemoryRetrievalResult:
         return cls(degraded=True, degrade_reason=reason)
 
 
-def build_memory_item(
-    raw: Dict[str, Any],
-    *,
-    rank: int,
-    layer: str = LAYER_FACT,
-    default_workspace: str = "default",
-) -> Optional[RetrievedMemory]:
-    """Convert one raw store record into a typed item.
+def _float_or(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
-    Returns ``None`` for records the store handed back in an unexpected shape —
-    a malformed record must never take down retrieval, which sits on the user's
-    critical path.
-    """
+
+def build_memory_item(
+    raw: Dict[str, Any], *, rank: int, layer: str = LAYER_FACT, default_workspace: str = "default"
+) -> Optional[RetrievedMemory]:
+    """Convert one raw store record into a typed item, returning None on malformed inputs."""
     if not isinstance(raw, dict):
         return None
-
     text = raw.get("memory") or ""
-    meta = raw.get("metadata") or {}
-    if not isinstance(meta, dict):
-        meta = {}
-
-    try:
-        score = float(raw.get("score", 1.0))
-    except (TypeError, ValueError):
-        score = 0.0
-    try:
-        adjusted = float(raw.get("_adjusted_score", score))
-    except (TypeError, ValueError):
-        adjusted = score
-
+    meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+    score = _float_or(raw.get("score", 1.0), 0.0)
+    adjusted = _float_or(raw.get("_adjusted_score", score), score)
     return RetrievedMemory(
         memory_id=str(raw.get("id") or raw.get("memory_id") or ""),
         layer=layer,

@@ -1,21 +1,7 @@
 """Host-owned SDK client factory used by capability connectivity probes."""
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Callable, Any
+from core.harness.registry._slot import SingleSlot
 
-@dataclass
-class ClientFactory:
-    create: Callable[..., Any] | None = None
-
-@lru_cache(maxsize=1)
-def client_factory() -> ClientFactory:
-    return ClientFactory()
-
-def register_mcp_client_factory(factory: Callable[..., Any]) -> None:
-    client_factory().create = factory
-
-def discover_tools(*args, **kwargs):
-    factory = client_factory().create
-    if factory is None:
-        raise RuntimeError("MCP client factory is not registered")
-    return factory(*args, **kwargs)
+_slot = SingleSlot("create", error="MCP client factory is not registered")
+client_factory = _slot.accessor()
+register_mcp_client_factory = _slot.register
+discover_tools = _slot.call_fn()

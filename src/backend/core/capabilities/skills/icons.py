@@ -64,6 +64,18 @@ def preset_for_category(category: Optional[str]) -> str:
     return "preset:" + CATEGORY_PRESET.get((category or "").strip(), "doc")
 
 
+def _commit_change(db: Session) -> None:
+    """Commit an icon write; every worker's cached catalog follows the capability revision.
+
+    The icons share ``content_blocks`` with unrelated rows (the revisions among
+    them), so the revision's table watch cannot cover them: the write marks it.
+    """
+    from core.db import capability_revision
+
+    capability_revision.mark_on_commit(db)
+    db.commit()
+
+
 def get_skill_icons(db: Session) -> Dict[str, str]:
     """Load the full skill icon mapping ``{skill_id: icon}`` (fault-tolerant, empty dict if absent)."""
     try:
@@ -97,7 +109,7 @@ def set_skill_icon(db: Session, skill_id: str, icon: Optional[str]) -> str:
         flag_modified(row, "payload")
     else:
         db.add(ContentBlock(id=ICON_BLOCK_ID, payload=icons))
-    db.commit()
+    _commit_change(db)
     return icon
 
 
@@ -110,6 +122,6 @@ def delete_skill_icon(db: Session, skill_id: str) -> None:
             icons.pop(skill_id, None)
             row.payload = icons
             flag_modified(row, "payload")
-            db.commit()
+            _commit_change(db)
     except Exception as exc:  # noqa: BLE001
         logger.debug("delete_skill_icon failed: %s", exc)

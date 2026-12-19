@@ -13,7 +13,6 @@ import threading
 
 import httpx
 import pytest
-from features.desktop.bridge import client as bridge
 from features.desktop.bridge import bundles as desktop_cloud_bundles, skills as desktop_cloud_skills
 
 

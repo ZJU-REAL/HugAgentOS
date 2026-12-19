@@ -1,4 +1,7 @@
-import { useTaskReminderScope } from './useTaskReminderScope';
+import { configureReadSync, useTaskNotificationStore } from '../stores/taskNotificationStore';
+import { getApiUrl } from '../api';
+import { markChatRead, markPersonalRead } from '../sidebarStatusApi';
+configureReadSync({ chat: markChatRead, personal: markPersonalRead });
 import { usePersonalAgentNotifications } from '../personalAgentEdition';
 import {
   message
@@ -10,7 +13,6 @@ import { listenForFolderProjects } from '../desktop/folderMenu';
 import { t } from '../i18n';
 import { isConversationPath, panelFromPath } from '../routing/navigation';
 import { usePanel } from '../routing/usePanel';
-import { useProjectResources } from './useProjectResources';
 import { projectOverviewId } from '../stores/chatStore';
 import { useProjectListBootstrap } from './useProjectListBootstrap';
 import { useAppBootstrap } from './useAppBootstrap';
@@ -346,4 +348,22 @@ export function useAppController() {
     setDetailModal,
     refreshCatalog,
   };
+}
+
+function useTaskReminderScope() {
+  const userId = useAuthStore((s) => s.authUser?.user_id), checking = useAuthStore((s) => s.authChecking);
+  const server = useDeploymentModeStore((s) => s.serverBase), mode = useDeploymentModeStore((s) => s.provisionMode);
+  useEffect(() => {
+    useTaskNotificationStore.getState().hydrate(!checking && userId ? JSON.stringify([server || getApiUrl(), mode, userId]) : '');
+  }, [userId, checking, server, mode]);
+}
+
+function useProjectResources(projectId: string | undefined) {
+  const userId = useAuthStore((s) => s.authUser?.user_id);
+  useEffect(() => {
+    const projects = useProjectStore.getState();
+    if (!projectId || !userId) { projects.closeCurrentProject(); return; }
+    void projects.reloadProject(projectId);
+    return () => projects.closeCurrentProject();
+  }, [projectId, userId]);
 }

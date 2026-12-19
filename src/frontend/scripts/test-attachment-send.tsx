@@ -4,10 +4,8 @@ import React from 'react';
 import { message } from 'antd';
 import { renderToString } from 'react-dom/server';
 
-const memory = new Map<string, string>();
-const storage = { getItem: (key: string) => memory.get(key) ?? null, setItem: (key: string, value: string) => { memory.set(key, value); }, removeItem: (key: string) => { memory.delete(key); } };
-Object.assign(globalThis, { localStorage: storage, window: { location: { pathname: '/', origin: 'http://localhost' }, localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} } });
-Object.assign(globalThis, { document: { documentElement: {}, addEventListener() {}, removeEventListener() {} } });
+import { installDomGlobals } from './lib/ts-test-helpers';
+installDomGlobals();
 const { useStreaming } = await import('../src/hooks/useStreaming');
 const { useChatStore } = await import('../src/stores/chatStore');
 

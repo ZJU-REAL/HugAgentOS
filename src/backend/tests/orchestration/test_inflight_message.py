@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import core.agent_runtime.runner as runner
 import core.chat.runtime.admission as admission
 import core.chat.runtime.followups as followups
+import core.chat.runtime.inflight_draft as inflight_draft
 import core.db.engine as db_engine
 import core.runs.tasks as tasks
 import fakeredis.aioredis
@@ -237,21 +238,21 @@ def test_fenced_worker_cannot_refresh_the_row(env):
             .run
         )
     assert journal.claim(run.run_id, owner="worker-a", lease_seconds=60) is not None
-    from core.chat.service import ChatService
 
     def _refresh(owner: str) -> bool:
-        with sessions() as db:
-            ok = ChatService(db).refresh_streaming_message(
-                run_id=run.run_id,
-                owner=owner,
+        return inflight_draft.land(
+            run.run_id,
+            owner,
+            inflight_draft.InflightDraft(),
+            inflight_draft.InflightWrite(
                 message_id=run.message_id,
+                event_offset=1,
+                groups=frozenset({"text"}),
                 content=f"written by {owner}",
                 thinking=None,
-                tool_calls=None,
-                extra_data={IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming", 1)},
-            )
-            db.commit()
-            return ok
+                segments=None,
+            ),
+        )
 
     assert _refresh("worker-b") is False
     assert _refresh("worker-a") is True

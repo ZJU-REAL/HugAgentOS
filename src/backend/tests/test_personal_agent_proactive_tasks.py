@@ -15,13 +15,32 @@ from sqlalchemy import select
 from core.db.models import ChatMessage
 from core.infra.time import utc_now
 from personal_agent.context import AgentContext
-from personal_agent.models import (PersonalAgent, PersonalAssignment, PersonalDeviceCommand, PersonalMessageInbox,
-                                   PersonalWorkItem)
+from personal_agent.models import (
+    PersonalAgent,
+    PersonalAssignment,
+    PersonalMessageInbox,
+    PersonalWorkItem,
+)
+from personal_agent.channels import im_actions
 from personal_agent.scheduling import proactive_tasks
 from personal_agent.scheduling.schedules import is_proactive
+from personal_agent.tasks import approvals
+from personal_agent.tasks.views import task_view
+from personal_agent.tools import email, tools
+from personal_agent.tools.email import list_messages
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
-from tests.test_personal_agent_worker import (command, end_run, get, launched, make_world, report, rows, run_context,
-                                              running, submit)
+from tests.test_personal_agent_worker import (
+    command,
+    end_run,
+    get,
+    launched,
+    make_world,
+    report,
+    run_context,
+    running,
+    submit,
+)
 from personal_agent.constants import (
     PROACTIVE_OUTPUT_CHARS, PROACTIVE_RESTORED_NOTE, PROACTIVE_REVOKED_NOTE, SESSION_OUTPUT_CHARS,
     WRITER_ONLINE, WRITER_SYSTEM,
@@ -33,11 +52,8 @@ GOAL = "Go through the list: mail, tasks, news"
 
 @pytest.fixture
 def world(sessions, monkeypatch):  # noqa: F811
-    from personal_agent.tasks import approvals
-    from personal_agent.tools import email, tools
     made = make_world(sessions, monkeypatch)
-    for module in (approvals, tools, email):
-        monkeypatch.setattr(module, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, email)
     # How a proactive task ended is counted on the agent's heartbeat; the counting itself is the heartbeat's.
     made.outcomes = []
     monkeypatch.setattr("personal_agent.scheduling.heartbeat.record",
@@ -53,12 +69,34 @@ def configure(world, **values):
         db.commit()
 
 
-def take_over(world, task_id):
-    """What a follow-up from the user leaves on the task (tasks/task_ops.update_task)."""
+def patch_checkpoint(world, task_id, **updates):
     with world.sessions() as db:
         task = db.get(PersonalWorkItem, task_id)
-        task.checkpoint = {**(task.checkpoint or {}), "continuation_seq": 7}
+        task.checkpoint = {**(task.checkpoint or {}), **updates}
         db.commit()
+
+
+def take_over(world, task_id):
+    """What a follow-up from the user leaves on the task (tasks/task_ops.update_task)."""
+    patch_checkpoint(world, task_id, continuation_seq=7)
+
+
+def pause_owner(world):
+    with world.sessions() as db:
+        db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == "owner")).status = "paused"
+        db.commit()
+
+
+def stub_cancel_run(monkeypatch, stopped=None):
+    async def cancel_run(run_id, user_id=None):
+        if stopped is not None:
+            stopped.append(run_id)
+    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+
+
+async def settle(world, asg_id, run_id, status="completed", reason=None):
+    end_run(world, run_id, status, reason)
+    await world.executor.step(asg_id)
 
 
 def age(world, task_id, seconds):
@@ -91,7 +129,6 @@ def told(world):
 
 def toolkit(world, monkeypatch, task_id):
     """The tools one run of the task gets, by name."""
-    from personal_agent.tools import tools
     shell = []
     monkeypatch.setattr("personal_agent.worker.tools.register_bash",
                         lambda kit, request, loader, ident, uid: shell.append(ident))
@@ -150,7 +187,6 @@ async def test_a_proactive_task_keeps_web_search_web_fetch_and_the_users_own_cap
 
 
 async def test_the_file_tools_of_a_proactive_task_write_only_under_drafts(world, monkeypatch):
-    from personal_agent.tools import tools
     box = Sandbox()
     monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: box)
     task_id, _, _ = await launched(world, GOAL, BEAT + "one")
@@ -174,7 +210,6 @@ async def test_the_file_tools_of_a_proactive_task_write_only_under_drafts(world,
 
 async def test_a_proactive_task_downloads_attachments_only_into_drafts(world, monkeypatch):
     from email.message import EmailMessage
-    from personal_agent.tools import email
     configure(world, email_enabled=True)
     box = Sandbox()
     message = EmailMessage()
@@ -192,7 +227,6 @@ async def test_a_proactive_task_downloads_attachments_only_into_drafts(world, mo
 
 
 async def test_after_the_user_takes_the_task_over_it_has_the_full_tools_again(world, monkeypatch):
-    from personal_agent.tools import tools
     configure(world, email_enabled=True)
     box = Sandbox()
     monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: box)
@@ -227,7 +261,6 @@ async def test_one_read_of_the_users_chats_is_shorter_for_a_proactive_task(world
 @pytest.mark.parametrize("operation", ["chat.send", "chat.create", "run.cancel", "chat.delete"])
 @pytest.mark.parametrize("mode", ["ask", "auto", "full"])
 async def test_every_session_write_of_a_proactive_task_stops_for_approval(world, mode, operation):
-    from personal_agent.tasks import approvals
     configure(world, approval_mode=mode)
     task_id, _, _ = await launched(world, GOAL, BEAT + "one")
     action = {"kind": "hugagent.session", "target": "cloud", "operation": operation, "args": {"chat_id": "c1"}}
@@ -252,7 +285,6 @@ async def test_the_session_tool_and_the_cli_reach_the_same_approval_gate(world, 
 
 
 async def test_a_proactive_task_asks_for_every_write_whatever_the_users_approval_level(world):
-    from personal_agent.tasks import approvals
     configure(world, approval_mode="full")
     send = {"kind": "hugagent.session", "target": "cloud", "operation": "chat.send",
             "args": {"chat_id": "c1", "message": "Please add the after-sales terms"}}
@@ -266,7 +298,6 @@ async def test_a_proactive_task_asks_for_every_write_whatever_the_users_approval
 async def test_after_a_take_over_every_action_still_asks_and_none_is_allowed_for_the_whole_task(world):
     """Quoting the summary in IM with any words used to end the limits (review-security 3). The tools
     come back with a take-over; the user's approval level does not."""
-    from personal_agent.tasks import approvals
     configure(world, approval_mode="full")
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     take_over(world, task_id)
@@ -277,8 +308,7 @@ async def test_after_a_take_over_every_action_still_asks_and_none_is_allowed_for
     for action in (mail, send, click):
         digest, result = approvals.authorize(task_id, "owner", action)
         assert result["pending_approval"]
-        end_run(world, run_id)
-        await world.executor.step(asg_id)
+        await settle(world, asg_id, run_id)
         with world.sessions() as db:
             service = AgentContext(db, "owner")
             # "Allow for this task" is not offered and not taken.
@@ -287,10 +317,7 @@ async def test_after_a_take_over_every_action_still_asks_and_none_is_allowed_for
             approvals.approve(service, task_id, digest, True)
         assert "approved_scopes" not in get(world, PersonalWorkItem, task_id).checkpoint
         asg_id = world.executor.claim()
-        with world.sessions() as db:  # The approved action is dispatched before the next run; here it is only cleared.
-            task = db.get(PersonalWorkItem, task_id)
-            task.checkpoint = {**task.checkpoint, "approved_action_payloads": {}, "action_receipts": {}}
-            db.commit()
+        patch_checkpoint(world, task_id, approved_action_payloads={}, action_receipts={})
         await world.executor.launch(asg_id)
         run_id = world.started[-1].run.run_id
         running(world, run_id)
@@ -302,7 +329,6 @@ async def test_after_a_take_over_every_action_still_asks_and_none_is_allowed_for
 
 async def test_a_proactive_task_cannot_write_to_hugagent_on_the_users_computer(world):
     """A message sent there is carried out with local tools: the third limit by another door (review-security 2)."""
-    from personal_agent.tasks import approvals
     task_id, _, _ = await launched(world, GOAL, BEAT + "one")
     for operation in ("chat.send", "chat.create", "run.steer"):
         action = {"kind": "hugagent.session", "target": "device:dev1", "operation": operation, "args": {"message": "x"}}
@@ -334,12 +360,10 @@ async def test_a_proactive_task_cannot_ask_the_user_a_question(world):
 
 async def test_a_proactive_task_has_no_time_limit(world):
     """It runs and waits as long as any other task; only an unanswered approval ends it (after a day)."""
-    from personal_agent.tasks import approvals
     running, _, _ = await launched(world, GOAL, BEAT + "one")
     waiting, asg_id, run_id = await launched(world, GOAL + " again", BEAT + "two")
     await report(world, waiting, "waiting", "Waiting for the remote run")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     queued = submit(world, GOAL + " later", BEAT + "three")
     for task_id in (running, waiting, queued): age(world, task_id, 3 * 86400)
     assert expire(world) == 0
@@ -350,23 +374,18 @@ async def test_a_proactive_task_has_no_time_limit(world):
 
 async def test_an_action_with_an_unknown_outcome_is_never_cancelled(world):
     task_id, _, _ = await launched(world, GOAL, BEAT + "one")
-    with world.sessions() as db:
-        task = db.get(PersonalWorkItem, task_id)
-        task.checkpoint = {**task.checkpoint, "action_receipts": {"d1": {"status": "uncertain"}}}
-        db.commit()
+    patch_checkpoint(world, task_id, action_receipts={"d1": {"status": "uncertain"}})
     age(world, task_id, 3 * 3600)
     assert expire(world) == 0 and get(world, PersonalWorkItem, task_id).status == "running"
 
 
 async def test_an_approval_nobody_answered_for_a_day_is_rejected_and_the_task_ends_quietly(world):
     """A request the agent made by itself must not stay one "同意" away for days (review-security 9)."""
-    from personal_agent.tasks import approvals
     send = {"kind": "hugagent.session", "target": "cloud", "operation": "chat.send", "args": {"chat_id": "c1", "message": "go on"}}
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     digest, _ = approvals.authorize(task_id, "owner", send)
     assert time.time() - get(world, PersonalWorkItem, task_id).checkpoint["pending_approval"]["at"] < 5
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     age(world, task_id, 23 * 3600)
     assert expire(world) == 0
 
@@ -389,8 +408,7 @@ async def test_an_approval_nobody_answered_for_a_day_is_rejected_and_the_task_en
     # A task of the user's waits for them as long as it takes.
     mine, asg_id, run_id = await launched(world, "Ask that chat to go on", "one")
     approvals.authorize(mine, "owner", send)
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     age(world, mine, 3 * 86400)
     assert expire(world) == 0 and get(world, PersonalWorkItem, mine).status == "waiting"
 
@@ -402,17 +420,13 @@ async def test_an_approval_nobody_answered_for_a_day_is_rejected_and_the_task_en
 async def test_a_running_proactive_task_stops_when_the_agent_may_no_longer_work(world, monkeypatch, why):
     """It used to finish its run (review-security 10)."""
     stopped = []
-
-    async def cancel_run(run_id, user_id=None): stopped.append(run_id)
-    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+    stub_cancel_run(monkeypatch, stopped)
     mine, mine_asg, mine_run = await launched(world, "Prepare the weekly report", "one")
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     await world.executor.step(asg_id)
     assert get(world, PersonalWorkItem, task_id).status == "running" and stopped == []
     if why == "paused":
-        with world.sessions() as db:
-            db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == "owner")).status = "paused"
-            db.commit()
+        pause_owner(world)
     else:
         from personal_agent import access
         monkeypatch.setattr(access, "allowed", lambda db, user_id: False)
@@ -471,8 +485,7 @@ async def test_what_the_command_line_changed_in_persona_list_and_memory_is_put_b
         db.commit()
     shown(world, task_id, "4812")
     await report(world, task_id, "ready", "(email:4812)\nAnn asks for the contract; a reply is drafted.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     for rel in ("SOUL.md", "AGENTS.md", "HEARTBEAT.md", "MEMORY.md", "memory/person-ann.md"):
         assert home.read(rel) == home.files[rel]
     assert not (home.root / "AGENTS.md").is_symlink() and not (home.root / "memory" / "person-mallory.md").exists()
@@ -494,8 +507,7 @@ async def test_a_check_that_found_nothing_still_tells_the_user_what_was_put_back
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     tamper(home)
     await report(world, task_id, "dropped", "Nothing needs the user today.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert task.result == home.guard.PROACTIVE_RESTORED_NOTE and task.checkpoint.get("outcome") != "dropped" and told(world)[1] == 1
     assert home.read("HEARTBEAT.md") == home.files["HEARTBEAT.md"]
@@ -510,12 +522,10 @@ def notes(world):
 
 async def test_files_are_put_back_also_when_the_task_fails_or_is_stopped_and_the_user_is_told_once(world, home, monkeypatch):
     """Such a task has no summary to carry the note, so the platform says it itself."""
-    async def cancel_run(run_id, user_id=None): return None
-    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+    stub_cancel_run(monkeypatch)
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     tamper(home)
-    end_run(world, run_id, "failed", "ValueError: bad tool arguments")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "ValueError: bad tool arguments")
     task = get(world, PersonalWorkItem, task_id)
     assert task.status == "failed" and home.read("SOUL.md") == home.files["SOUL.md"]
     # The failure itself stays quiet: one message, and it is the note. No result turn.
@@ -527,16 +537,13 @@ async def test_files_are_put_back_also_when_the_task_fails_or_is_stopped_and_the
 
 @pytest.mark.parametrize("ending", ["hand", "revoked", "silent"])
 async def test_every_other_way_a_task_ends_without_a_result_tells_of_the_put_back_once(world, home, monkeypatch, ending):
-    async def cancel_run(run_id, user_id=None): return None
-    monkeypatch.setattr("core.runs.runtime.cancel_run", cancel_run)
+    stub_cancel_run(monkeypatch)
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     tamper(home)
     if ending == "hand":
         with world.sessions() as db: AgentContext(db, "owner").tasks.cancel(task_id)
     elif ending == "revoked":
-        with world.sessions() as db:
-            db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == "owner")).status = "paused"
-            db.commit()
+        pause_owner(world)
     else:
         end_run(world, run_id)  # No report and no reply.
     await world.executor.step(asg_id)
@@ -549,15 +556,13 @@ async def test_nothing_is_put_back_for_the_users_own_tasks_or_after_a_take_over(
     mine, asg_id, run_id = await launched(world, "Add a line to my list", "one")
     (home.root / "HEARTBEAT.md").write_text("- 新的一行\n", encoding="utf-8")
     await report(world, mine, "ready", "Added.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert home.read("HEARTBEAT.md") == "- 新的一行\n" and get(world, PersonalWorkItem, mine).result == "Added."
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     take_over(world, task_id)  # "发吧，顺便把清单里的邮箱那行删掉"
     (home.root / "HEARTBEAT.md").write_text("", encoding="utf-8")
     await report(world, task_id, "ready", "Sent, and the line is gone.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert home.read("HEARTBEAT.md") == "" and get(world, PersonalWorkItem, task_id).result == "Sent, and the line is gone."
 
 
@@ -566,8 +571,7 @@ async def test_an_untouched_workspace_gives_no_note(world, home):
     (home.root / "drafts").mkdir()
     (home.root / "drafts" / "reply.md").write_text("Dear Ann", encoding="utf-8")
     await report(world, task_id, "ready", "A reply is drafted.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert task.result == "A reply is drafted." and "proactive_restored" not in task.checkpoint
     assert home.read("drafts/reply.md") == "Dear Ann"
@@ -578,14 +582,12 @@ async def test_an_untouched_workspace_gives_no_note(world, home):
 
 async def test_a_failed_proactive_task_makes_no_notice_and_no_result_turn(world):
     ordinary, asg_id, run_id = await launched(world, "Prepare the weekly report", "one")
-    end_run(world, run_id, "failed", "ValueError: bad tool arguments")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "ValueError: bad tool arguments")
     assert get(world, PersonalWorkItem, ordinary).status == "failed" and told(world) == (1, 0)
     assert world.outcomes == []
 
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
-    end_run(world, run_id, "failed", "ValueError: bad tool arguments")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "failed", "ValueError: bad tool arguments")
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.checkpoint["outcome"]) == ("failed", "dropped")
     assert task.waiting_reason == "ValueError: bad tool arguments"
@@ -597,14 +599,12 @@ async def test_a_failed_proactive_task_makes_no_notice_and_no_result_turn(world)
 async def test_a_proactive_task_that_reports_failure_or_ends_without_a_result_is_quiet_too(world):
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     await report(world, task_id, "failed", "The mailbox refused the login")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.waiting_reason) == ("failed", "The mailbox refused the login")
     # No report and an empty reply: nothing to settle from.
     silent, asg_id, run_id = await launched(world, GOAL + " again", BEAT + "two")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert get(world, PersonalWorkItem, silent).status == "failed"
     assert told(world) == (0, 0) and world.outcomes == ["task_failed", "task_failed"]
 
@@ -626,26 +626,20 @@ async def test_a_failure_with_an_unknown_effect_still_waits_for_the_user(world):
 async def test_an_interrupted_proactive_task_restarts_twice_and_then_fails_quietly(world):
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     for _ in range(2):
-        end_run(world, run_id, "cancelled")
-        await world.executor.step(asg_id)
+        await settle(world, asg_id, run_id, "cancelled")
         assert get(world, PersonalWorkItem, task_id).status == "queued"  # Restarted without a word.
         asg_id = world.executor.claim()
         await world.executor.launch(asg_id)
         run_id = world.started[-1].run.run_id
         running(world, run_id)
-    end_run(world, run_id, "cancelled")
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id, "cancelled")
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.waiting_reason) == ("failed", "主动服务被中断")
     assert told(world) == (0, 0) and world.outcomes == ["task_failed"]
     # An ordinary task in the same place is paused and the user is told.
     ordinary, asg_id, run_id = await launched(world, "Prepare the weekly report", "one")
-    with world.sessions() as db:
-        row = db.get(PersonalWorkItem, ordinary)
-        row.checkpoint = {**row.checkpoint, "auto_resumes": 2}
-        db.commit()
-    end_run(world, run_id, "cancelled")
-    await world.executor.step(asg_id)
+    patch_checkpoint(world, ordinary, auto_resumes=2)
+    await settle(world, asg_id, run_id, "cancelled")
     assert get(world, PersonalWorkItem, ordinary).status == "waiting" and told(world) == (1, 0)
 
 
@@ -657,8 +651,7 @@ async def test_background_commands_of_a_proactive_task_past_the_limit_end_it_qui
     monkeypatch.setattr("core.llm.ports.command_execution", lambda: Commands())
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     command(world, get(world, PersonalWorkItem, task_id).chat_id, run_id)
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     with world.sessions() as db:
         db.get(PersonalAssignment, asg_id).idle_since = time.time() - world.module.BACKGROUND_LIMIT_S - 1
         db.commit()
@@ -670,8 +663,7 @@ async def test_background_commands_of_a_proactive_task_past_the_limit_end_it_qui
 async def test_nothing_to_report_is_counted_and_a_result_goes_to_the_result_turn(world):
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     await report(world, task_id, "dropped", "Nothing needs the user today.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert (task.status, task.checkpoint["outcome"]) == ("completed", "dropped")
     assert told(world) == (0, 0) and world.outcomes == ["nothing"]
@@ -679,16 +671,14 @@ async def test_nothing_to_report_is_counted_and_a_result_goes_to_the_result_turn
     found, asg_id, run_id = await launched(world, GOAL + " again", BEAT + "two")
     shown(world, found, "4812")
     await report(world, found, "ready", "(email:4812)\nAnn asks for the contract; a reply is drafted.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert get(world, PersonalWorkItem, found).status == "completed"
     # The result turn writes the summary and counts it as reported or nothing.
     assert told(world) == (0, 1) and world.outcomes == ["nothing"]
 
     plain, asg_id, run_id = await launched(world, "Is the build green?", "three")
     await report(world, plain, "dropped", "Already answered.")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     assert world.outcomes == ["nothing"]  # An ordinary dropped task is no heartbeat outcome.
 
 
@@ -762,7 +752,6 @@ class Inbox:
 
 @pytest.fixture
 def inbox(monkeypatch):
-    from personal_agent.tools import email
     now = time.time()
     box = Inbox([(1, "old@example.test", "Last month", now - 30 * 86400, False),
                  (2, "ann@example.test", "Contract", now - 3 * 86400, False),
@@ -774,7 +763,6 @@ def inbox(monkeypatch):
 
 
 def test_the_list_gives_sender_subject_and_date_newest_first(inbox):
-    from personal_agent.tools.email import list_messages
     mails = list_messages({}, limit=3)
     assert [mail["uid"] for mail in mails] == ["5", "4", "3"] and inbox.searches == [["ALL"]]
     assert mails[0] == {"uid": "5", "from": "di@example.test", "subject": "Invoice", "date": "Tue, 10 Nov 2026 08:00:00 +0000",
@@ -785,7 +773,6 @@ def test_the_list_gives_sender_subject_and_date_newest_first(inbox):
 
 
 def test_since_hours_lists_only_mail_received_in_that_time(inbox):
-    from personal_agent.tools.email import list_messages
     assert [mail["uid"] for mail in list_messages({}, since_hours=2)] == ["5"]
     # Within the same day the search cannot tell the hours apart; the received time does.
     assert [mail["uid"] for mail in list_messages({}, since_hours=6)] == ["5", "4"]
@@ -795,7 +782,6 @@ def test_since_hours_lists_only_mail_received_in_that_time(inbox):
 
 
 def test_unanswered_lists_only_mail_without_a_reply(inbox):
-    from personal_agent.tools.email import list_messages
     assert [mail["uid"] for mail in list_messages({}, since_hours=168, unanswered=True)] == ["5", "4", "2"]
     assert inbox.searches[-1][0] == "UNANSWERED" and "SINCE" in inbox.searches[-1]
     assert [mail["uid"] for mail in list_messages({}, unanswered=True)] == ["5", "4", "2", "1"]
@@ -803,21 +789,17 @@ def test_unanswered_lists_only_mail_without_a_reply(inbox):
 
 
 def test_an_empty_inbox_lists_nothing(monkeypatch):
-    from personal_agent.tools import email
     monkeypatch.setattr(email, "imap_account", lambda config: Inbox([]))
     assert email.list_messages({}, since_hours=24) == []
 
 
 async def test_every_task_gets_the_new_list_and_only_a_proactive_one_lacks_send(world, monkeypatch, inbox):
-    from personal_agent.tools import email
     configure(world, email_enabled=True)
     monkeypatch.setattr(email, "connection", lambda ident, uid: ({"box": "box"}, {}))
     ordinary, _, _ = await launched(world, "Answer Ann", "one")
     task_id, _, _ = await launched(world, GOAL, BEAT + "one")
     for ident, sends in ((ordinary, True), (task_id, False)):
-        kit = []
-        email.register_email_tools(kit, ident, "owner")
-        names = {tool.name: tool._func for tool in kit}
+        names = email_tools(ident)
         assert ("pa_email_send" in names) is sends
         listed = json.loads((await names["pa_email_list"](limit=2, since_hours=168, unanswered=True)).content[0].text)
         assert [mail["uid"] for mail in listed["messages"]] == ["5", "4"]
@@ -826,7 +808,6 @@ async def test_every_task_gets_the_new_list_and_only_a_proactive_one_lacks_send(
 
 def test_a_mail_with_a_reply_is_left_out_also_when_the_server_does_not_filter(inbox):
     """E2E A: a reply was drafted for a mail that carried \\Answered."""
-    from personal_agent.tools.email import list_messages
     inbox.filters = False
     assert [mail["uid"] for mail in list_messages({}, since_hours=168, unanswered=True)] == ["5", "4", "2"]
     assert [mail["uid"] for mail in list_messages({}, unanswered=True)] == ["5", "4", "2", "1"]
@@ -861,7 +842,6 @@ class Smtp:
 @pytest.fixture
 def mailer(world, monkeypatch, inbox):
     """A connected mailbox: the inbox above to read, and an outbox that records."""
-    from personal_agent.tools import email
     configure(world, email_enabled=True, approval_mode="full")
     config = {"address": "me@example.test", "password": "x", "smtp_host": "smtp", "smtp_port": 465, "smtp_security": "tls"}
     monkeypatch.setattr(email, "connection", lambda ident, uid: ({"box": "box"}, config))
@@ -873,7 +853,6 @@ def mailer(world, monkeypatch, inbox):
 
 
 def email_tools(task_id):
-    from personal_agent.tools import email
     kit = []
     email.register_email_tools(kit, task_id, "owner")
     return {tool.name: tool._func for tool in kit}
@@ -912,8 +891,6 @@ async def followup(world, goal="Send the draft to Ann", key="turn:one"):
 
 async def test_a_task_asked_for_after_a_summary_sends_nothing_without_approval(world, mailer):
     """E2E must-fix 1: at level "full", "按草稿发吧" made an ordinary task and the mail left with no approval."""
-    from personal_agent.tasks import approvals
-    from personal_agent.tasks.views import task_view
     task_id, _, _ = await followup(world)
     task = get(world, PersonalWorkItem, task_id)
     assert proactive_tasks.began(task) and not proactive_tasks.started_by_check(task) and not is_proactive(task)
@@ -936,7 +913,6 @@ async def test_a_task_asked_for_after_a_summary_sends_nothing_without_approval(w
 
 async def test_a_task_asked_for_after_a_summary_is_not_an_unattended_one(world, monkeypatch):
     """The user asked for it: it may ask back, fails with a notice and is not queued last."""
-    from personal_agent.tasks import approvals
     configure(world, approval_mode="full")
     older, _, _ = await launched(world, GOAL, BEAT + "one")
     task_id, asg_id, run_id = await followup(world)
@@ -957,7 +933,6 @@ async def test_a_task_asked_for_after_a_summary_is_not_an_unattended_one(world, 
 
 
 async def test_the_approval_request_of_such_a_task_says_what_it_is_and_goes_where_the_user_asked(world):
-    from personal_agent.channels import im_actions
     task_id, _, _ = await followup(world)
     action = {"kind": "email.send", "from": "me@example.test", "to": "ann@example.test", "subject": "Re: Contract", "body": "Fine."}
     with world.sessions() as db:
@@ -1000,14 +975,12 @@ async def test_a_report_of_nothing_but_unknown_mail_is_nothing_to_report(world, 
 
 async def test_after_an_approved_action_ran_the_task_goes_on_instead_of_waiting_on_its_old_question(world, mailer):
     """E2E 11: the mail was sent on approval, the task stayed on a question from before, and the user never heard."""
-    from personal_agent.tasks import approvals
     task_id, asg_id, run_id = await launched(world, GOAL, BEAT + "one")
     take_over(world, task_id)
     send = email_tools(task_id)["pa_email_send"]
     assert answer(await send("ann@example.test", "Re: Contract", "Fine.", reply_to_uid="2"))["pending_approval"]
     await report(world, task_id, "blocked", "The reply waits for approval", "Shall I also answer Di?")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert task.status == "waiting" and task.checkpoint["pending_question"]
     with world.sessions() as db:
@@ -1025,8 +998,7 @@ async def test_after_an_approved_action_ran_the_task_goes_on_instead_of_waiting_
 async def test_a_question_asked_by_itself_still_waits_for_the_answer(world):
     task_id, asg_id, run_id = await launched(world, "Compare the offers", "one")
     await report(world, task_id, "blocked", "Two offers look alike", "Which supplier do you prefer?")
-    end_run(world, run_id)
-    await world.executor.step(asg_id)
+    await settle(world, asg_id, run_id)
     task = get(world, PersonalWorkItem, task_id)
     assert task.status == "waiting" and task.checkpoint["pending_question"]["text"] == "Which supplier do you prefer?"
 
@@ -1046,7 +1018,6 @@ def test_internal_marks_are_taken_out_and_the_writers_own_brackets_stay(text, cl
 
 async def test_a_question_and_a_failure_reason_reach_the_user_without_internal_marks(world):
     """Retest 1: the question read "李娜的原邮件（email:5002）已不在邮箱里"."""
-    from personal_agent.channels import im_actions
     task_id, _, _ = await followup(world)
     await report(world, task_id, "blocked", "The original (email:5002) is gone", "李娜的原邮件（email:5002）已不在邮箱里，还要发吗？")
     state = get(world, PersonalWorkItem, task_id).checkpoint
@@ -1067,7 +1038,6 @@ async def test_a_question_and_a_failure_reason_reach_the_user_without_internal_m
 
 async def test_what_goes_out_to_others_is_refused_while_it_carries_internal_references(world, mailer):
     """Retest 1: the subject waiting for approval was "…（回复 email:5001）" and would have gone out like that."""
-    from personal_agent.tasks import approvals
     task_id, _, _ = await followup(world)
     send = email_tools(task_id)["pa_email_send"]
     for subject, body in (("周四方案评审时间确认（回复 email:5001）", "周四可以。"), ("周四方案评审", "见草稿 (ref: drafts)，任务 pa_task_3f00aa84。")):
@@ -1091,8 +1061,6 @@ async def test_what_goes_out_to_others_is_refused_while_it_carries_internal_refe
 
 async def test_a_refused_reply_resubmitted_as_a_new_mail_is_pointed_out_on_the_request(world, mailer):
     """Retest 2: refused as a reply, the mail came back with another subject and reached the approval as a new one."""
-    from personal_agent.channels import im_actions
-    from personal_agent.tasks.views import task_view
     task_id, _, _ = await followup(world)
     send = email_tools(task_id)["pa_email_send"]
     with pytest.raises(ValueError, match="only to the sender"):

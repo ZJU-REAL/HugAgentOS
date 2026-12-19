@@ -13,9 +13,9 @@
 import path from 'node:path';
 import type { AppPaths } from '../contracts/index.ts';
 
-export type DesktopOs = 'macos' | 'windows' | 'linux';
+type DesktopOs = 'macos' | 'windows' | 'linux';
 
-export interface PathInputs {
+interface PathInputs {
   appData: string; // electron app.getPath('appData')
   localAppData: string | null; // %LOCALAPPDATA% on Windows, null elsewhere
   cache: string; // OS cache root (Library/Caches, %LOCALAPPDATA%, ~/.cache)
@@ -57,7 +57,7 @@ function xdg(value: string | undefined, fallback: string): string {
   return value && path.posix.isAbsolute(value) ? value : fallback;
 }
 
-export function localDataRoot(input: PathInputs, os: DesktopOs): string {
+function localDataRoot(input: PathInputs, os: DesktopOs): string {
   if (input.localData) return input.localData;
   if (os === 'windows') return input.localAppData ?? input.appData;
   if (os === 'macos') return input.appData;

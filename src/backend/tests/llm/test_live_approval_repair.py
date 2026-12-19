@@ -17,7 +17,12 @@ from core.sandbox.permissions.authority import ApprovalAuthority
 async def test_running_dispatch_rechecks_account_mode(monkeypatch, initial, current, executes):
     service = _service(initial)
     service.runtime = replace(service.runtime, authority=ApprovalAuthority.ACCOUNT)
-    monkeypatch.setattr("core.sandbox.permissions.account.read_account_mode", lambda *a: current)
+    from core.sandbox.permissions.account import AccountPolicy
+
+    monkeypatch.setattr(
+        "core.sandbox.permissions.account.account_policy",
+        lambda user, chat: AccountPolicy(user, chat, current),
+    )
     gate = AsyncMock(return_value={"error": "not approved"})
     monkeypatch.setattr("core.llm.tools.confirmation.gate", gate)
 
@@ -35,7 +40,7 @@ async def test_running_dispatch_rechecks_account_mode(monkeypatch, initial, curr
 @pytest.mark.asyncio
 async def test_explicit_module_policy_is_not_replaced(monkeypatch):
     monkeypatch.setattr(
-        "core.sandbox.permissions.account.read_account_mode",
+        "core.sandbox.permissions.account.account_policy",
         lambda *a: (_ for _ in ()).throw(AssertionError("account cannot replace module")),
     )
     gate = AsyncMock(return_value={"error": "not approved"})
@@ -60,7 +65,7 @@ async def test_unavailable_policy_blocks_without_prompt(monkeypatch):
     def unavailable(*args):
         raise OSError("database offline")
 
-    monkeypatch.setattr("core.sandbox.permissions.account.read_account_mode", unavailable)
+    monkeypatch.setattr("core.sandbox.permissions.account.account_policy", unavailable)
     gate = AsyncMock()
     monkeypatch.setattr("core.llm.tools.confirmation.gate", gate)
 

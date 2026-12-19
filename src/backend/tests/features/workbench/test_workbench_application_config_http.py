@@ -1,9 +1,7 @@
 """Real session HTTP imports, admin configuration and owned HTTP upstream."""
-import asyncio
 import io
 import json
 import threading
-import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 
@@ -11,9 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from core.auth import session
-from core.config.settings import settings
-from core.db.engine import Base, SessionLocal, engine
-from core.db.models import UserShadow
 
 HOST = {"Origin": "http://testserver", "Sec-Fetch-Site": "same-origin"}
 ROOT = "/v1/workbench/admin/applications"
@@ -21,28 +16,16 @@ ROOT = "/v1/workbench/admin/applications"
 
 @pytest.fixture()
 def boundary(monkeypatch):
-    from api.app import app
     from features.workbench.ui import data_proxy
     from core.config.store.system_config import SystemConfigService
-    assert settings.auth.mode == "session" and session._use_memory_store()
-    assert not app.dependency_overrides
+    from tests.http_support import session_boundary
+
     monkeypatch.setenv("PLUGIN_RESOURCE_SECRET_KEY", "isolated-app-config-key")
     monkeypatch.setenv("EMAIL_SECRET_KEY", "isolated-api-key-encryption")
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.create_all(engine)
-    with SessionLocal() as db:
-        for name in ("owner", "other", "admin"):
-            db.add(UserShadow(user_id=name, user_center_id=name, username=name,
-                              extra_data={"can_import_plugin": True,
-                                          "can_system_config": name == "admin",
-                                          "can_use_api_key": name == "admin"}))
-        db.commit()
-    clients = {}
-    for name in ("owner", "other", "admin"):
-        client = TestClient(app)
-        token = asyncio.run(session.create_session({"user_id": name, "username": name}))
-        client.cookies.set(settings.session.cookie_name, token)
-        clients[name] = client
+    users = {
+        name: {"extra_data": {"can_import_plugin": True, "can_system_config": name == "admin", "can_use_api_key": name == "admin"}}
+        for name in ("owner", "other", "admin")
+    }
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,39 +46,35 @@ def boundary(monkeypatch):
     worker.start()
     data_proxy._client = None
     SystemConfigService._instance = None
-    yield clients, "http://127.0.0.1:" + str(server.server_port), requests
-    for client in clients.values():
-        client.close()
-    server.shutdown()
-    server.server_close()
-    worker.join()
-    session.process_state().MEMORY_SESSIONS.clear()
-    Base.metadata.drop_all(engine)
-    SystemConfigService._instance = None
-    data_proxy._client = None
+    try:
+        with session_boundary(users, check_empty_overrides=True) as (clients, _):
+            yield clients, "http://127.0.0.1:" + str(server.server_port), requests
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join()
+        SystemConfigService._instance = None
+        data_proxy._client = None
 
 
 def package(name="scoped-data", endpoint="endpoint", secret="token", url=None):
     from tests.features.workbench.workbench_plugin_support import package as base
-    original = zipfile.ZipFile(io.BytesIO(base()))
-    manifest = json.loads(original.read("plugin.json"))
-    manifest["name"] = name
-    ext = manifest["extensions"]["org.hugagent"]
-    ext["admin_config"] = {"fields": [
-        {"key": endpoint, "label": "Endpoint", "secret": False},
-        {"key": secret, "label": "Token", "secret": True},
-    ]}
-    ui = ext["ui"]["contributes"]
-    ui["modules"][0]["grants"] = ["data.query", "data_source:records"]
-    ui["data_sources"] = [{
-        "id": "records", "method": "GET", "url": url or "{config." + endpoint + "}/records",
-        "auth": {"header": "Authorization", "value": "Bearer {config." + secret + "}"},
-    }]
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w") as archive:
-        archive.writestr("plugin.json", json.dumps(manifest))
-        archive.writestr("web/index.html", "<h1>Owned data</h1>")
-    return output.getvalue()
+
+    def _configure(manifest):
+        manifest["name"] = name
+        ext = manifest["extensions"]["org.hugagent"]
+        ext["admin_config"] = {"fields": [
+            {"key": endpoint, "label": "Endpoint", "secret": False},
+            {"key": secret, "label": "Token", "secret": True},
+        ]}
+        ui = ext["ui"]["contributes"]
+        ui["modules"][0]["grants"] = ["data.query", "data_source:records"]
+        ui["data_sources"] = [{
+            "id": "records", "method": "GET", "url": url or "{config." + endpoint + "}/records",
+            "auth": {"header": "Authorization", "value": "Bearer {config." + secret + "}"},
+        }]
+
+    return base(html="<h1>Owned data</h1>", mutate_manifest=_configure)
 
 
 def install(client, payload):
@@ -235,7 +214,6 @@ def test_private_manifest_cannot_read_or_trust_global_platform_fields(boundary):
     service.invalidate_cache()
     assert service.get("firecrawl.api_key") == "platform-only-secret"
     assert "platform-only-secret" not in response.text
-
 
 
 def test_real_admin_diagnostics_uses_full_origin_key_and_owner_receipt(boundary):

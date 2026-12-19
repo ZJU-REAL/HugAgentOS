@@ -11,16 +11,15 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from api.middleware.error_handler import setup_error_handlers
 from core.auth.backend import UserContext, get_current_user
 from core.chat import share_store
-from core.db.engine import Base
 from core.db.models import Artifact, ChatMessage, ChatSession, UserShadow
 from core.infra.time import utc_now
 from tests.db_support import share_factory
+from tests.db_support import file_engine
 
 LONG = "x" * 30_000
 
@@ -38,10 +37,7 @@ def env(tmp_path, monkeypatch):
     from api.routes.v1.chat_share_files import router as files_router
     from api.routes.v1.chat_shares import router as shares_router
 
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'share.db'}", connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = file_engine(tmp_path / 'share.db')
     sessions = sessionmaker(bind=engine)
     with sessions() as db:
         db.add_all([UserShadow(user_id="owner", username="Owner"),

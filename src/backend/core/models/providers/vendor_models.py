@@ -1,14 +1,4 @@
-"""ChatModel implementations + constructors for non-OpenAI-compat vendors.
-
-- Native vendors (Anthropic / Gemini / DashScope / Ollama): thin subclasses that attach the
-  the corresponding formatter; the underlying client is constructed by the
-  native AgentScope class inside _call_api. A request/stream-read deadline enforces the
-  configured timeout even when a vendor SDK has no timeout injection point.
-- litellm vendors (Bedrock, etc.): subclass OpenAIChatModel and only override _call_api to call
-  litellm.acompletion instead, reusing OpenAIChatModel's OpenAI-format parser (litellm output is
-  already OpenAI format). litellm is a lazy import; when not installed, only the litellm engine
-  path raises a clear error without affecting other functionality.
-"""
+"""ChatModel implementations + constructors for non-OpenAI-compat vendors."""
 
 from __future__ import annotations
 
@@ -17,39 +7,25 @@ import logging
 from datetime import datetime
 from typing import Any, AsyncGenerator, Optional
 
+import httpx
 from agentscope.credential import (
-    AnthropicCredential,
-    DashScopeCredential,
-    GeminiCredential,
-    OllamaCredential,
-    OpenAICredential,
+    AnthropicCredential, DashScopeCredential, GeminiCredential, OllamaCredential, OpenAICredential,
 )
 from agentscope.formatter import (
-    AnthropicChatFormatter,
-    DashScopeChatFormatter,
-    GeminiChatFormatter,
-    OllamaChatFormatter,
-    OpenAIChatFormatter,
+    AnthropicChatFormatter, DashScopeChatFormatter, GeminiChatFormatter, OllamaChatFormatter, OpenAIChatFormatter,
 )
 from agentscope.message import Msg
 from agentscope.model import (
-    AnthropicChatModel,
-    ChatResponse,
-    DashScopeChatModel,
-    GeminiChatModel,
-    OllamaChatModel,
-    OpenAIChatModel,
+    AnthropicChatModel, ChatResponse, DashScopeChatModel, GeminiChatModel, OllamaChatModel, OpenAIChatModel,
 )
 from agentscope.tool._types import ToolChoice
+from core.models.providers._image_tokens import ImageTokenCountingMixin
+from core.models.providers.registry import ProviderSpec
 from core.models.reasoning_replay import ReasoningReplayMixin
 from core.models.tool_call_identity import ToolCallIdentityMixin
 from core.models.tool_result_media import NoDiskToolMediaMixin
 
-from core.models.providers._image_tokens import ImageTokenCountingMixin
-from core.models.providers.registry import ProviderSpec
-
 logger = logging.getLogger(__name__)
-
 
 _WIRE_PROTOCOLS = {
     "NativeAnthropicChatModel": "anthropic_messages",
@@ -57,13 +33,13 @@ _WIRE_PROTOCOLS = {
     "NativeDashScopeChatModel": "dashscope_generation",
     "NativeOllamaChatModel": "ollama_chat",
 }
+_BEDROCK_CRED_KEYS = (
+    ("aws_region", "aws_region_name"),
+    ("aws_access_key_id", "aws_access_key_id"),
+    ("aws_secret_access_key", "aws_secret_access_key"),
+)
 
 
-# Anthropic 的 formatter 自己就把工具结果里的媒体当原生内容处理，不走
-# ``convert_tool_result_to_string``，因此无需叠加媒体 mixin。其余几家都会走到
-# 那条会落盘到宿主机的分支，统一用 NoDiskToolMediaMixin 截断；这几条都是 chat
-# 协议，媒体按各自 formatter 的原生做法另起一条 user 消息承载（见
-# core.llm.tool_result_media）。
 class ReplayAnthropicFormatter(ReasoningReplayMixin, AnthropicChatFormatter):
     pass
 
@@ -95,7 +71,7 @@ def _with_provider(model_instance, provider_id: str, timeout: float):  # noqa: A
 
 
 class NativeRequestTimeout:
-    """Bound initial response and each subsequent stream read, in the owning task."""
+    """Bound initial response and each subsequent stream read in the owning task."""
 
     _request_timeout: float = 600.0
 
@@ -111,53 +87,39 @@ class NativeRequestTimeout:
                 while True:
                     try:
                         async with asyncio.timeout(self._request_timeout):
-                            chunk = await anext(iterator)
+                            yield await anext(iterator)
                     except StopAsyncIteration:
                         break
-                    yield chunk
             finally:
-                close = getattr(iterator, "aclose", None)
-                if close is not None:
+                if (close := getattr(iterator, "aclose", None)) is not None:
                     await close()
 
         return stream()
 
 
-# ── Native vendor thin subclasses ─────────────────────────────────────────────
-class NativeAnthropicChatModel(
-    NativeRequestTimeout,
-    ToolCallIdentityMixin,
-    ImageTokenCountingMixin,
-    AnthropicChatModel,
-):
+class NativeAnthropicChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCountingMixin, AnthropicChatModel):
     pass
 
 
-class NativeGeminiChatModel(
-    NativeRequestTimeout,
-    ToolCallIdentityMixin,
-    ImageTokenCountingMixin,
-    GeminiChatModel,
-):
+class NativeGeminiChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCountingMixin, GeminiChatModel):
     pass
 
 
-class NativeDashScopeChatModel(
-    NativeRequestTimeout,
-    ToolCallIdentityMixin,
-    ImageTokenCountingMixin,
-    DashScopeChatModel,
-):
+class NativeDashScopeChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCountingMixin, DashScopeChatModel):
     pass
 
 
-class NativeOllamaChatModel(
-    NativeRequestTimeout,
-    ToolCallIdentityMixin,
-    ImageTokenCountingMixin,
-    OllamaChatModel,
-):
+class NativeOllamaChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCountingMixin, OllamaChatModel):
     pass
+
+
+# (model_cls, cred_cls, fmt_cls, default_model, accepts_base_url, uses_host, accepts_temperature)
+_NATIVE_SPECS = {
+    "AnthropicChatModel": (NativeAnthropicChatModel, AnthropicCredential, ReplayAnthropicFormatter, "claude-3-5-sonnet-latest", True, False, False),
+    "GeminiChatModel": (NativeGeminiChatModel, GeminiCredential, ReplayGeminiFormatter, "gemini-1.5-pro", False, False, True),
+    "DashScopeChatModel": (NativeDashScopeChatModel, DashScopeCredential, ReplayDashScopeFormatter, "qwen-max", True, False, True),
+    "OllamaChatModel": (NativeOllamaChatModel, OllamaCredential, ReplayOllamaFormatter, "llama3", False, True, True),
+}
 
 
 def build_native_model(
@@ -173,95 +135,36 @@ def build_native_model(
     timeout: float = 600,
 ):
     """Construct the corresponding native vendor model per spec.native_class."""
-    # context_size is guaranteed positive by make_chat_model (real window or caller-supplied
-    # explicit value); always passed explicitly, no longer relying on the 128000 default that
-    # the AS2 native class carries.
-    ctx = {"context_size": context_size}
-
-    if spec.native_class == "AnthropicChatModel":
+    entry = _NATIVE_SPECS.get(spec.native_class)
+    if entry is None:
+        raise ValueError(f"未支持的原生厂商类：{spec.native_class}")
+    model_cls, cred_cls, fmt_cls, default_model, accepts_base_url, uses_host, accepts_temp = entry
+    if uses_host:
+        credential = cred_cls(host=base_url or "http://localhost:11434")
+    else:
         cred_kw: dict[str, Any] = {"api_key": api_key or "DUMMY"}
-        if base_url:
+        if accepts_base_url and base_url:
             cred_kw["base_url"] = base_url
-        return _with_provider(
-            NativeAnthropicChatModel(
-                credential=AnthropicCredential(**cred_kw),
-                model=model or "claude-3-5-sonnet-latest",
-                parameters=AnthropicChatModel.Parameters(max_tokens=max_tokens),
-                stream=stream,
-                formatter=ReplayAnthropicFormatter(),
-                **ctx,
-            ),
-            spec.id,
-            timeout,
-        )
-
-    if spec.native_class == "GeminiChatModel":
-        return _with_provider(
-            NativeGeminiChatModel(
-                credential=GeminiCredential(api_key=api_key or "DUMMY"),
-                model=model or "gemini-1.5-pro",
-                parameters=GeminiChatModel.Parameters(
-                    max_tokens=max_tokens, temperature=temperature
-                ),
-                stream=stream,
-                formatter=ReplayGeminiFormatter(),
-                **ctx,
-            ),
-            spec.id,
-            timeout,
-        )
-
-    if spec.native_class == "DashScopeChatModel":
-        cred_kw = {"api_key": api_key or "DUMMY"}
-        if base_url:
-            cred_kw["base_url"] = base_url
-        return _with_provider(
-            NativeDashScopeChatModel(
-                credential=DashScopeCredential(**cred_kw),
-                model=model or "qwen-max",
-                parameters=DashScopeChatModel.Parameters(
-                    max_tokens=max_tokens, temperature=temperature
-                ),
-                stream=stream,
-                formatter=ReplayDashScopeFormatter(),
-                **ctx,
-            ),
-            spec.id,
-            timeout,
-        )
-
-    if spec.native_class == "OllamaChatModel":
-        return _with_provider(
-            NativeOllamaChatModel(
-                credential=OllamaCredential(host=base_url or "http://localhost:11434"),
-                model=model or "llama3",
-                parameters=OllamaChatModel.Parameters(
-                    max_tokens=max_tokens, temperature=temperature
-                ),
-                stream=stream,
-                formatter=ReplayOllamaFormatter(),
-                **ctx,
-            ),
-            spec.id,
-            timeout,
-        )
-
-    raise ValueError(f"未支持的原生厂商类：{spec.native_class}")
+        credential = cred_cls(**cred_kw)
+    param_kw: dict[str, Any] = {"max_tokens": max_tokens}
+    if accepts_temp:
+        param_kw["temperature"] = temperature
+    return _with_provider(
+        model_cls(
+            credential=credential,
+            model=model or default_model,
+            parameters=model_cls.Parameters(**param_kw),
+            stream=stream,
+            formatter=fmt_cls(),
+            context_size=context_size,
+        ),
+        spec.id,
+        timeout,
+    )
 
 
-# ── litellm adapter ───────────────────────────────────────────────────────────
-class LiteLLMChatModel(
-    NativeRequestTimeout,
-    ToolCallIdentityMixin,
-    ImageTokenCountingMixin,
-    OpenAIChatModel,
-):
-    """Call any vendor via litellm; reuse OpenAIChatModel's OpenAI-format parser.
-
-    litellm normalizes all vendor responses into OpenAI format (including streaming chunks), so
-    they can be fed directly to the parent's ``_parse_stream_response`` /
-    ``_parse_completion_response``.
-    """
+class LiteLLMChatModel(NativeRequestTimeout, ToolCallIdentityMixin, ImageTokenCountingMixin, OpenAIChatModel):
+    """Call any vendor via litellm, reusing OpenAIChatModel's OpenAI-format parser."""
 
     def __init__(
         self,
@@ -272,23 +175,24 @@ class LiteLLMChatModel(
         parameters: "OpenAIChatModel.Parameters",
         stream: bool,
         timeout: float,
-        # required, no default (previously silently swallowed 128000; see the same comment in
-        # chat_models.OpenAICompatChatModel)
         context_size: int,
+        http_client: httpx.AsyncClient,
         provider_id: str = "litellm",
     ) -> None:
+        resolved_model = model or "litellm-model"
         super().__init__(
             credential=OpenAICredential(api_key="litellm", base_url="https://litellm.invalid"),
-            model=model or "litellm-model",
+            model=resolved_model,
             parameters=parameters,
             stream=stream,
             max_retries=0,
             context_size=context_size,
             formatter=ReplayOpenAIFormatter(
-                replay_provider=provider_id,
-                replay_model=model or "litellm-model",
-                replay_protocol="openai_chat",
+                replay_provider=provider_id, replay_model=resolved_model, replay_protocol="openai_chat",
             ),
+            # Upstream builds an OpenAI client unconditionally; litellm never uses it, so
+            # it is built over the shared transport instead of a new connection pool.
+            client_kwargs={"http_client": http_client},
         )
         self._litellm_model = litellm_model
         self.provider_id = provider_id
@@ -311,20 +215,16 @@ class LiteLLMChatModel(
                 "该 provider 需要 litellm（请在 requirements 增加 litellm 后重建镜像）"
             ) from exc
 
-        formatted_messages = await self.formatter.format(messages)
-
         kwargs: dict[str, Any] = {
             "model": self._litellm_model,
-            "messages": formatted_messages,
+            "messages": await self.formatter.format(messages),
             "stream": self.stream,
             "timeout": self._timeout,
             **self._litellm_kwargs,
         }
-        if self.parameters.max_tokens is not None:
-            kwargs["max_tokens"] = self.parameters.max_tokens
-        if self.parameters.temperature is not None:
-            kwargs["temperature"] = self.parameters.temperature
-
+        for key in ("max_tokens", "temperature"):
+            if (val := getattr(self.parameters, key)) is not None:
+                kwargs[key] = val
         fmt_tools, fmt_tool_choice = self._format_tools(tools, tool_choice)
         if fmt_tools:
             kwargs["tools"] = fmt_tools
@@ -336,7 +236,6 @@ class LiteLLMChatModel(
 
         start_datetime = datetime.now()
         response = await litellm.acompletion(**kwargs)
-
         if self.stream:
             return self._parse_stream_response(start_datetime, response)
         return self._parse_completion_response(start_datetime, response, "wav")
@@ -352,16 +251,13 @@ def build_litellm_model(
     provider_extra: dict,
     context_size: int,
     stream: bool,
+    http_client: httpx.AsyncClient,
 ) -> LiteLLMChatModel:
-    litellm_kwargs: dict[str, Any] = {}
-    if spec.id == "bedrock":
-        if provider_extra.get("aws_region"):
-            litellm_kwargs["aws_region_name"] = provider_extra["aws_region"]
-        if provider_extra.get("aws_access_key_id"):
-            litellm_kwargs["aws_access_key_id"] = provider_extra["aws_access_key_id"]
-        if provider_extra.get("aws_secret_access_key"):
-            litellm_kwargs["aws_secret_access_key"] = provider_extra["aws_secret_access_key"]
-
+    litellm_kwargs: dict[str, Any] = (
+        {dst: provider_extra[src] for src, dst in _BEDROCK_CRED_KEYS if provider_extra.get(src)}
+        if spec.id == "bedrock"
+        else {}
+    )
     return LiteLLMChatModel(
         litellm_model=f"{spec.litellm_prefix}{model}",
         litellm_kwargs=litellm_kwargs,
@@ -370,5 +266,6 @@ def build_litellm_model(
         stream=stream,
         timeout=float(timeout),
         context_size=context_size,
+        http_client=http_client,
         provider_id=spec.id,
     )

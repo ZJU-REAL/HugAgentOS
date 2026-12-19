@@ -4,8 +4,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
 from core.llm.tools.sandbox_tool import register_bash
+from tests.db_support import file_engine
 
 
 class Toolkit:
@@ -30,9 +30,7 @@ async def test_bash_yields_and_write_stdin_waits_on_same_owned_process(monkeypat
     from core.sandbox.commands import store
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
-    engine = create_engine("sqlite:///" + str(tmp_path / "tools.sqlite"),
-                           connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
+    engine = file_engine(str(tmp_path / 'tools.sqlite'))
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(store, "SessionLocal", factory)
     with factory() as db:

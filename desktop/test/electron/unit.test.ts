@@ -2,8 +2,6 @@
 // title bar chrome.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { adaptiveWindowDimensions, mainWindowDimensions } from '../../src/main/windows/sizing.ts';
 import { sanitizeZoom, steppedZoom, ZOOM_STEPS } from '../../src/main/windows/zoom-steps.ts';
 import { isDesktopWindow, isSessionWindow } from '../../src/main/windows/labels.ts';
@@ -11,9 +9,6 @@ import { decideCloseConfirmNavigation, decideNavigation, grantsPermission, isShe
 import { provisionModeFromWire, provisionModeWire } from '../../src/main/config/provision-mode.ts';
 import { progressScript } from '../../src/main/windows/update-progress-page.ts';
 import { fmt, uiStrings } from '../../src/main/strings/ui.ts';
-
-const desktop = path.resolve(import.meta.dirname, '..', '..');
-const shared = path.join(desktop, 'shared');
 
 describe('window sizing and zoom', () => {
   it('zoom steps walk the preset ladder', () => {
@@ -136,10 +131,12 @@ describe('strings', () => {
     assert.equal(fmt(uiStrings.quickAskTitle, { brand: 'HugAgentOS' }), 'HugAgentOS · 快速问答');
     assert.equal(fmt(uiStrings.updateWindowTitle, { brand: 'HugAgentOS' }), 'HugAgentOS 更新');
     assert.equal(fmt(uiStrings.aboutMessage, { name: 'HugAgentOS', version: '1.0.5' }), 'HugAgentOS 桌面客户端\n当前版本：1.0.5');
-    // The extracted string baseline in test/parity is the reference.
-    const baseline = (JSON.parse(readFileSync(path.join(desktop, 'test', 'parity', 'strings.baseline.json'), 'utf8')) as { strings: { text: string }[] }).strings.map((s) => s.text);
-    for (const text of [uiStrings.tray.show, uiStrings.tray.askClose, uiStrings.tray.checkUpdate, uiStrings.menu.settings, uiStrings.menu.view, uiStrings.menu.website, uiStrings.serverSaved]) {
-      assert.ok(baseline.some((b) => b.includes(text)), text);
-    }
+    assert.equal(uiStrings.tray.show, '显示主窗口');
+    assert.equal(uiStrings.tray.askClose, '关闭时重新询问');
+    assert.equal(uiStrings.tray.checkUpdate, '检查更新…');
+    assert.equal(uiStrings.menu.settings, '设置…');
+    assert.equal(uiStrings.menu.view, '显示');
+    assert.equal(uiStrings.menu.website, '访问官网');
+    assert.equal(uiStrings.serverSaved, '服务器地址已保存，点击确定重启客户端生效。');
   });
 });

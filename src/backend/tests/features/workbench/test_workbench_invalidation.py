@@ -1,41 +1,44 @@
 """Authenticated HTTP directory validators and revocation, isolated SQLite/PG fixture."""
 
 import asyncio
+from datetime import datetime, timezone
+import time
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import sessionmaker
+
+from api.deps import require_config
 from core.auth import backend, session
 from core.config.settings import settings
-from core.db.engine import get_db
+from core.db import engine as db_engine
 from core.db.models import UserShadow
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
+from features.workbench import activity
+from features.workbench.api import workbench_events
+from features.workbench.api.workbench import router
+from features.workbench import revocation_sweep
 from tests.db_support import share_factory
+from tests.features.workbench.workbench_plugin_support import freeze_datetime
+from tests.http_support import make_api_client
 
 
 @pytest.fixture()
 def client(db_session, monkeypatch):
-    from api.deps import require_config
-    from features.workbench.api import workbench_events
-    from features.workbench.api.workbench import router
-
     monkeypatch.setattr(session, "_use_memory_store", lambda: True)
     monkeypatch.setattr(backend, "_auth_mode", lambda: "session")
-    monkeypatch.setattr(workbench_events, "SessionLocal", sessionmaker(bind=db_session.get_bind()))
+    factory = sessionmaker(bind=db_session.get_bind())
+    monkeypatch.setattr(workbench_events, "SessionLocal", factory)
+    monkeypatch.setattr(revocation_sweep, "SessionLocal", factory)
+    share_factory(monkeypatch, factory)
     session.process_state().MEMORY_SESSIONS.clear()
     for user in ["revision-alice", "revision-bob"]:
         db_session.add(UserShadow(user_id=user, user_center_id=user, username=user, extra_data={}))
     db_session.commit()
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    app.dependency_overrides[require_config] = lambda: None
     tokens = {
         user: asyncio.run(session.create_session({"user_id": user}))
         for user in ["revision-alice", "revision-bob"]
     }
-    share_factory(monkeypatch, sessionmaker(bind=db_session.get_bind()))
-    with TestClient(app) as http:
+    with make_api_client(router, db_session=db_session, overrides={require_config: lambda: None}) as http:
         http.cookies.set(settings.session.cookie_name, tokens["revision-alice"])
         yield http, tokens
     session.process_state().MEMORY_SESSIONS.clear()
@@ -48,13 +51,10 @@ def test_directory_validator_is_private_and_identity_bound(client):
     assert first.headers["cache-control"] == "private, no-cache"
     etag = first.headers["etag"]
     assert http.get("/v1/workbench/catalog", headers={"If-None-Match": etag}).status_code == 304
-    assert (
-        http.get("/v1/workbench/catalog", headers={"If-None-Match": "W/" + etag}).status_code == 304
-    )
+    assert http.get("/v1/workbench/catalog", headers={"If-None-Match": "W/" + etag}).status_code == 304
     http.cookies.set(settings.session.cookie_name, tokens["revision-bob"])
     bob = http.get("/v1/workbench/catalog", headers={"If-None-Match": etag})
-    assert bob.status_code == 200
-    assert bob.headers["etag"] != etag
+    assert bob.status_code == 200 and bob.headers["etag"] != etag
 
 
 def test_events_only_publish_revision_and_recheck_projection(client):
@@ -71,11 +71,7 @@ def test_events_only_publish_revision_and_recheck_projection(client):
                 "schemaVersion": "1.0.0",
                 "id": "revision_report",
                 "title": "Reports",
-                "target": {
-                    "kind": "external",
-                    "mode": "browser",
-                    "url": "https://reports.example.org",
-                },
+                "target": {"kind": "external", "mode": "browser", "url": "https://reports.example.org"},
             },
             "enabled": True,
         },
@@ -86,9 +82,7 @@ def test_events_only_publish_revision_and_recheck_projection(client):
     assert changed.json()["data"]["revision"] != first["revision"]
     assert "Reports" not in changed.text
     assert (
-        http.get(
-            "/v1/workbench/catalog", headers={"If-None-Match": '"' + first["revision"] + '"'}
-        ).status_code
+        http.get("/v1/workbench/catalog", headers={"If-None-Match": '"' + first["revision"] + '"'}).status_code
         == 200
     )
 
@@ -102,8 +96,6 @@ def test_revoked_cookie_cannot_resume_notifications(client):
 
 
 def test_notifications_timeout_and_reject_unbounded_revision(client, monkeypatch):
-    from features.workbench.api import workbench_events
-
     http, _ = client
     revision = http.get("/v1/workbench/catalog").json()["data"]["revision"]
     monkeypatch.setattr(workbench_events, "WAIT_SECONDS", 0)
@@ -113,8 +105,6 @@ def test_notifications_timeout_and_reject_unbounded_revision(client, monkeypatch
 
 
 def test_desktop_checks_return_immediately(client):
-    import time
-
     http, _ = client
     revision = http.get("/v1/workbench/catalog").json()["data"]["revision"]
     started = time.monotonic()
@@ -127,28 +117,17 @@ def test_desktop_checks_return_immediately(client):
 
 
 def test_passive_notifications_do_not_keep_an_idle_session_alive(client, monkeypatch):
-    from datetime import datetime, timedelta, timezone
-
     http, _ = client
-    now = [datetime.now(timezone.utc)]
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now[0] if tz else now[0].replace(tzinfo=None)
-
-    monkeypatch.setattr(session, "datetime", Clock)
+    clock = freeze_datetime(monkeypatch, session, datetime.now(timezone.utc))
     token = asyncio.run(session.create_session({"user_id": "revision-alice"}, ttl_seconds=60))
     http.cookies.set(settings.session.cookie_name, token)
-    now[0] += timedelta(seconds=50)
+    clock.advance(50)
     assert http.get("/v1/workbench/catalog/events").status_code == 200
-    now[0] += timedelta(seconds=20)
+    clock.advance(20)
     assert http.get("/v1/workbench/catalog").status_code == 401
 
 
 def test_directory_notifications_never_write_or_reconcile(client, db_session):
-    from sqlalchemy import event
-
     http, _ = client
     # Initialize the authenticated directory/origin before observing the idle read.
     http.get("/v1/workbench/catalog")
@@ -168,22 +147,11 @@ def test_directory_notifications_never_write_or_reconcile(client, db_session):
 
 
 def test_revocation_sweep_discovers_owners_without_live_workers(client):
-    from features.workbench import activity
-    from features.workbench.revocation_sweep import owners
-    from core.db.engine import SessionLocal
-
-    http, _ = client
-    with SessionLocal() as db:
+    with db_engine.SessionLocal() as db:
         activity.save(
             db,
             "revision-alice",
-            {
-                "instances": {},
-                "grants": {},
-                "badges": {},
-                "notifications": [],
-                "background": {},
-            },
+            {"instances": {}, "grants": {}, "badges": {}, "notifications": [], "background": {}},
         )
-    assert owners("", 1) == ["revision-alice"]
-    assert owners("revision-alice", 1) == []
+    assert revocation_sweep.owners("", 1) == ["revision-alice"]
+    assert revocation_sweep.owners("revision-alice", 1) == []

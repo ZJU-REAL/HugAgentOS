@@ -11,28 +11,14 @@ from pathlib import Path
 import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import (
-    Column,
-    DateTime,
-    Integer,
-    MetaData,
-    String,
-    Table,
-    Text,
-    create_engine,
-    inspect,
-    text,
-)
+from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, Text, create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
+
+_SAME_TIME = datetime(2026, 1, 1, 12, 0, 0)
 
 
 def _load_migration_module():
-    path = (
-        Path(__file__).resolve().parents[2]
-        / "alembic"
-        / "versions"
-        / "harness65seq_chat_sequencer.py"
-    )
+    path = Path(__file__).resolve().parents[2] / "alembic" / "versions" / "harness65seq_chat_sequencer.py"
     spec = importlib.util.spec_from_file_location("harness65seq_migration", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -73,56 +59,45 @@ def _create_legacy_schema(connection):
     return metadata
 
 
+def _seed_legacy(connection, sessions: list[dict], messages: list[tuple[str, str, str, str]]):
+    metadata = _create_legacy_schema(connection)
+    connection.execute(metadata.tables["chat_sessions"].insert(), sessions)
+    connection.execute(
+        metadata.tables["chat_messages"].insert(),
+        [
+            {"message_id": mid, "chat_id": cid, "role": role, "content": body, "created_at": _SAME_TIME}
+            for mid, cid, role, body in messages
+        ],
+    )
+
+
 def _run_migration(connection, callback):
-    context = MigrationContext.configure(connection)
-    with Operations.context(context):
+    with Operations.context(MigrationContext.configure(connection)):
         callback()
+
+
+def _assert_round_trip(connection, migration):
+    _run_migration(connection, migration.downgrade)
+    assert "chat_seq" not in {item["name"] for item in inspect(connection).get_columns("chat_messages")}
+    _run_migration(connection, migration.upgrade)
+    assert "chat_seq" in {item["name"] for item in inspect(connection).get_columns("chat_messages")}
 
 
 def test_upgrade_backfills_stable_order_and_round_trips(tmp_path):
     migration = _load_migration_module()
     sqlite_engine = create_engine(f"sqlite:///{tmp_path / 'migration.db'}")
     with sqlite_engine.begin() as connection:
-        metadata = _create_legacy_schema(connection)
-        same = datetime(2026, 1, 1, 12, 0, 0)
-        connection.execute(
-            metadata.tables["chat_sessions"].insert(),
+        _seed_legacy(
+            connection,
             [
                 {"chat_id": "c1", "user_id": "u1", "message_count": 3},
                 {"chat_id": "c2", "user_id": "u2", "message_count": 1},
             ],
-        )
-        connection.execute(
-            metadata.tables["chat_messages"].insert(),
             [
-                {
-                    "message_id": "m2",
-                    "chat_id": "c1",
-                    "role": "assistant",
-                    "content": "2",
-                    "created_at": same,
-                },
-                {
-                    "message_id": "m1",
-                    "chat_id": "c1",
-                    "role": "user",
-                    "content": "1",
-                    "created_at": same,
-                },
-                {
-                    "message_id": "m3",
-                    "chat_id": "c1",
-                    "role": "user",
-                    "content": "3",
-                    "created_at": same,
-                },
-                {
-                    "message_id": "x1",
-                    "chat_id": "c2",
-                    "role": "user",
-                    "content": "x",
-                    "created_at": same,
-                },
+                ("m2", "c1", "assistant", "2"),
+                ("m1", "c1", "user", "1"),
+                ("m3", "c1", "user", "3"),
+                ("x1", "c2", "user", "x"),
             ],
         )
         _run_migration(connection, migration.upgrade)
@@ -130,12 +105,7 @@ def test_upgrade_backfills_stable_order_and_round_trips(tmp_path):
         rows = connection.exec_driver_sql(
             "SELECT chat_id, message_id, chat_seq FROM chat_messages ORDER BY chat_id, chat_seq"
         ).all()
-        assert rows == [
-            ("c1", "m1", 1),
-            ("c1", "m2", 2),
-            ("c1", "m3", 3),
-            ("c2", "x1", 1),
-        ]
+        assert rows == [("c1", "m1", 1), ("c1", "m2", 2), ("c1", "m3", 3), ("c2", "x1", 1)]
         assert connection.exec_driver_sql(
             "SELECT chat_id, next_message_seq FROM chat_sessions ORDER BY chat_id"
         ).all() == [("c1", 4), ("c2", 2)]
@@ -147,15 +117,7 @@ def test_upgrade_backfills_stable_order_and_round_trips(tmp_path):
         assert "uq_chat_runs_writer_slot" in {
             item["name"] for item in inspector.get_unique_constraints("chat_runs")
         }
-
-        _run_migration(connection, migration.downgrade)
-        assert "chat_seq" not in {
-            item["name"] for item in inspect(connection).get_columns("chat_messages")
-        }
-        _run_migration(connection, migration.upgrade)
-        assert "chat_seq" in {
-            item["name"] for item in inspect(connection).get_columns("chat_messages")
-        }
+        _assert_round_trip(connection, migration)
 
 
 @pytest.mark.postgres
@@ -172,30 +134,10 @@ def test_postgresql_upgrade_downgrade_and_unique_constraints():
     try:
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
         connection.execute(text(f'SET LOCAL search_path TO "{schema}"'))
-        metadata = _create_legacy_schema(connection)
-        same = datetime(2026, 1, 1, 12, 0, 0)
-        connection.execute(
-            metadata.tables["chat_sessions"].insert(),
-            {"chat_id": "c1", "user_id": "u1", "message_count": 2},
-        )
-        connection.execute(
-            metadata.tables["chat_messages"].insert(),
-            [
-                {
-                    "message_id": "m2",
-                    "chat_id": "c1",
-                    "role": "assistant",
-                    "content": "2",
-                    "created_at": same,
-                },
-                {
-                    "message_id": "m1",
-                    "chat_id": "c1",
-                    "role": "user",
-                    "content": "1",
-                    "created_at": same,
-                },
-            ],
+        _seed_legacy(
+            connection,
+            [{"chat_id": "c1", "user_id": "u1", "message_count": 2}],
+            [("m2", "c1", "assistant", "2"), ("m1", "c1", "user", "1")],
         )
         _run_migration(connection, migration.upgrade)
 
@@ -211,7 +153,7 @@ def test_postgresql_upgrade_downgrade_and_unique_constraints():
                     "(message_id, chat_id, role, content, created_at, chat_seq) "
                     "VALUES ('m3', 'c1', 'user', 'duplicate', :created_at, 1)"
                 ),
-                {"created_at": same},
+                {"created_at": _SAME_TIME},
             )
         duplicate_message.rollback()
 
@@ -233,14 +175,7 @@ def test_postgresql_upgrade_downgrade_and_unique_constraints():
             )
         duplicate_writer.rollback()
 
-        _run_migration(connection, migration.downgrade)
-        assert "chat_seq" not in {
-            item["name"] for item in inspect(connection).get_columns("chat_messages")
-        }
-        _run_migration(connection, migration.upgrade)
-        assert "chat_seq" in {
-            item["name"] for item in inspect(connection).get_columns("chat_messages")
-        }
+        _assert_round_trip(connection, migration)
     finally:
         transaction.rollback()
         connection.close()

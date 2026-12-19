@@ -22,7 +22,6 @@ from core.evolution.constants import (
     T_ORCHESTRATION,
 )
 
-import pytest
 
 from core.evolution.evidence import credit as C
 from core.evolution.profiles.console_view import candidate_to_dict

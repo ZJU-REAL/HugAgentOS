@@ -1,19 +1,4 @@
-"""Pooled, patient HTTP for the local plane's synchronous calls to the cloud.
-
-Every manifest poll, bundle download and work-copy sync used to go out through a
-one-off ``httpx.get``: a fresh connection pool per call, so each call paid DNS,
-TCP and a full TLS handshake, with five seconds for all of it. Sign-in fires
-several of these at once, and on a laptop behind a VPN or TUN proxy a cold
-handshake regularly runs past five seconds. The raw ``_ssl.c:999: The handshake
-operation timed out`` then sat in the sync status, and the UI showed it the
-moment a page opened, long after the background attempt had failed.
-
-One shared client keeps connections warm between calls, the connect budget is
-configurable, and a connect timeout gets exactly one more try: nothing has been
-sent at that point, so repeating is safe for any method. Transport failures
-surface as ``CloudUnavailable`` with a message written for the person; the raw
-exception goes to the log.
-"""
+"""Pooled, patient HTTP for the local plane's synchronous calls to the cloud."""
 
 from __future__ import annotations
 
@@ -38,7 +23,6 @@ _LIMITS = httpx.Limits(max_connections=32, max_keepalive_connections=8, keepaliv
 _lock = threading.Lock()
 _client: Optional[httpx.Client] = None
 
-
 def connect_timeout_s() -> float:
     """TCP connect plus TLS handshake budget; bad or non-positive values fall back."""
     raw = os.getenv(CONNECT_TIMEOUT_ENV, "").strip()
@@ -48,14 +32,12 @@ def connect_timeout_s() -> float:
         value = DEFAULT_CONNECT_TIMEOUT_S
     return value if value > 0 else DEFAULT_CONNECT_TIMEOUT_S
 
-
 def _shared() -> httpx.Client:
     global _client
     with _lock:
         if _client is None or _client.is_closed:
             _client = httpx.Client(limits=_LIMITS)
         return _client
-
 
 def request(
     method: str,
@@ -77,10 +59,8 @@ def request(
         logger.warning("[cloud-http] %s %s failed: %r", method, url, exc)
         raise CloudUnavailable(_transport_message(exc)) from exc
 
-
 def get(url: str, *, headers: Optional[Dict[str, str]] = None, timeout: float = 10.0) -> httpx.Response:
     return request("GET", url, headers=headers, timeout=timeout)
-
 
 def _transport_message(exc: httpx.TransportError) -> str:
     if isinstance(exc, httpx.TimeoutException):
@@ -88,7 +68,6 @@ def _transport_message(exc: httpx.TransportError) -> str:
     if isinstance(exc, httpx.ConnectError):
         return "无法连接云端，请检查网络或代理设置后重试"
     return "与云端的连接中断，请稍后重试"
-
 
 def describe(exc: BaseException) -> str:
     """The sync error a person sees: no URLs, no ``_ssl.c`` internals."""

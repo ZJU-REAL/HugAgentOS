@@ -6,7 +6,6 @@ from datetime import datetime
 from core.capabilities.plugins.resources.installation import Installation, resolve
 from fastapi import HTTPException
 
-
 @dataclass(frozen=True)
 class DeviceRecord:
     install_id: str
@@ -15,12 +14,10 @@ class DeviceRecord:
     ui_contributions: dict
     represented_install_id: str | None = None
 
-
 def device_records(db, user_id):
     from features.desktop.capabilities import device_catalog, plugins, store
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
     from core.harness.registry.run_capabilities import has_run_capabilities
-
     if not has_run_capabilities():
         return []
     result = []
@@ -35,7 +32,6 @@ def device_records(db, user_id):
         except (OSError, ValueError):
             continue
         from core.db.models import InstalledPlugin
-
         represented = inst.payload.get("db_install_id")
         row = db.get(InstalledPlugin, represented) if represented else None
         stamp = row.created_at if row is not None else inst.created_at
@@ -50,13 +46,11 @@ def device_records(db, user_id):
         )
     return result
 
-
 def exact(db, slug, user_id, install_id):
     from features.desktop.capabilities import device_catalog, plugins, store
     from features.desktop.capabilities.dependency import component_hash
     from features.desktop.capabilities.local_plugin_runtime import enabled_for
     from core.harness.registry.run_capabilities import has_run_capabilities
-
     # Legacy resolver also accepts aliases. Workbench has no alias authority.
     if has_run_capabilities():
         candidates = [

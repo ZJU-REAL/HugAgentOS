@@ -3,6 +3,7 @@
 import threading
 import time
 import uuid
+from unittest import mock
 
 import pytest
 from sqlalchemy.orm import sessionmaker
@@ -13,7 +14,8 @@ from core.infra.time import utc_now
 from core.chat.sequencer import ChatSequencer
 from core.chat.service import ChatService
 from core.runs.journal import RunJournal
-from core.chat.constants import IN_FLIGHT_KEY
+import core.chat.runtime.inflight_draft as inflight_draft
+import core.db.engine as db_engine
 
 
 def verify_finalization_serializes_refresh(sessions, user_id):
@@ -62,20 +64,22 @@ def verify_finalization_serializes_refresh(sessions, user_id):
 
     def refresh():
         try:
-            with sessions() as db:
+            with mock.patch.object(db_engine, "SessionLocal", sessions):
                 refresh_started.set()
                 outcomes.append(
-                    ChatService(db).refresh_streaming_message(
-                        run_id=run.run_id,
-                        owner="race-worker",
-                        message_id=run.message_id,
-                        content="stale streaming",
-                        thinking=None,
-                        tool_calls=None,
-                        extra_data={IN_FLIGHT_KEY: inflight.mark(run.run_id, "streaming")},
+                    inflight_draft.write_row(
+                        run.run_id,
+                        "race-worker",
+                        inflight_draft.InflightWrite(
+                            message_id=run.message_id,
+                            event_offset=1,
+                            groups=frozenset({"text", "cards", "steps"}),
+                            content="stale streaming",
+                            thinking=None,
+                            segments=None,
+                        ),
                     )
                 )
-                db.commit()
         except BaseException as exc:
             errors.append(exc)
 

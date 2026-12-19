@@ -8,13 +8,8 @@ from sqlalchemy.orm import Session
 def split_types(raw: str) -> List[str]:
     return [t.strip() for t in str(raw or "").split(",") if t.strip()]
 
-
 def slim_page(page: KBWikiPage, *, with_content: bool = False) -> Dict[str, Any]:
-    """页面 → 精简结构。
-
-    定位阶段只要标题/摘要/链接/血缘，正文按需带：一页动辄数千字，无差别塞进模型
-    上下文会把「先定位再取回」的成本优势整个吃掉。
-    """
+    """页面 → 精简结构。"""
     item: Dict[str, Any] = {
         "slug": page.slug,
         "title": page.title,
@@ -34,10 +29,8 @@ def slim_page(page: KBWikiPage, *, with_content: bool = False) -> Dict[str, Any]
         item["content"] = page.content or ""
     return item
 
-
 def base_query(db: Session, kb_id: str):
     return db.query(KBWikiPage).filter(KBWikiPage.kb_id == kb_id, KBWikiPage.deleted_at.is_(None))
-
 
 def document_titles(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[str, str]:
     ids = [d for d in dict.fromkeys(document_ids) if d]

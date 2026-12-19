@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { loadChromium, defaultExecutablePath } from './lib/browser-harness.mjs';
 import { createHttpClient } from '../../../desktop/src/main/net/index.ts';
 import {
   beginDeviceLogin, browserUrl, createDeviceLogin, createSessionFlows, createSessionState, createTokenStore,
@@ -41,7 +41,8 @@ const http = createHttpClient();
 try {
   const base = await until(() => server.output.match(/FIXTURE_URL (\S+)/)?.[1], 'fixture startup: ' + server.errors);
   await until(async () => { try { return (await fetch(base)).ok; } catch { return false; } }, 'fixture listening');
-  browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+  const chromium = await loadChromium();
+  browser = await chromium.launch({ headless: true, executablePath: defaultExecutablePath() });
   const context = await browser.newContext();
   await context.request.post(base + '/__test__/session');
   const page = await context.newPage();

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 # ── Vocabularies ────────────────────────────────────────────────────────────
 
 # Vector row type of image assets. Used by asset_indexing.py, vector_maintenance.py.
@@ -110,17 +109,7 @@ JOB_RETRACT = "retract"
 # Wiki job kind: rebuild the index (persisted). Used by wiki/jobs.py, wiki/worker.py.
 JOB_FINALIZE = "finalize"
 
-
 # ── Limits and timeouts ─────────────────────────────────────────────────────
-
-# Used by edition_ee/routes/admin_kb.py, api/kb_documents.py.
-# Shared (team / public) KB documents. Private KBs have no fixed cap: they follow the
-# configured personal_kb_upload_limit_mb (role / team / user permissions).
-MAX_FILE_SIZE = 200 * 1024 * 1024  # 200MB
-
-# Largest asset returned for preview (bytes).
-# Used by edition_ee/routes/admin_kb.py, api/kb_assets.py.
-MAX_PREVIEW_SIZE = 20 * 1024 * 1024  # 20MB
 
 # Milvus title field size (bytes).
 # Used by asset_indexing.py, processing.py, vector_client.py +1 more.

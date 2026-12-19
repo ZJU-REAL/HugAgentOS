@@ -29,15 +29,11 @@ class LarkMessages:
 
     @staticmethod
     def _aes_decrypt(encrypt_b64: str, encrypt_key: str) -> Dict[str, Any]:
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from integrations.channels.adapters._common import aes_cbc_pkcs7_decrypt
 
         key = hashlib.sha256(encrypt_key.encode("utf-8")).digest()
         data = base64.b64decode(encrypt_b64)
-        iv, ct = data[:16], data[16:]
-        decryptor = Cipher(algorithms.AES(key), modes.CBC(iv)).decryptor()
-        plain = decryptor.update(ct) + decryptor.finalize()
-        plain = plain[: -plain[-1]]  # strip PKCS7 padding
-        return json.loads(plain.decode("utf-8"))
+        return json.loads(aes_cbc_pkcs7_decrypt(key, data[:16], data[16:]).decode("utf-8"))
 
     def verify_webhook(self, conn: Any, headers: Dict[str, str], body: bytes) -> bool:
         """Feishu signature: sha256(timestamp + nonce + encrypt_key + body). Without an Encrypt Key, falls back to token verification."""

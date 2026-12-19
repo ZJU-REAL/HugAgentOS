@@ -4,7 +4,6 @@ import asyncio
 import importlib.util
 import sys
 import uuid
-from pathlib import Path
 
 import pytest
 from core.llm.tools import user_questions, confirmation as confirms

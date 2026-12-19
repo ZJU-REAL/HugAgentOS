@@ -1,6 +1,5 @@
 import type { MemoryItem, MemoryProfile, MemoryGraphRelation, OntologyAssetKind, OntologyTagOption } from '../types';
-import { newOperationId } from '../utils/operationId';
-import { apiRequest, unwrapData } from './core';
+import { apiDelete, apiGet, apiPatch } from './core';
 
 // ── Memory management API ───────────────────────────────────────
 
@@ -10,20 +9,19 @@ export async function getMemories(
   const url = projectId
     ? `/v1/memories?project_id=${encodeURIComponent(projectId)}`
     : '/v1/memories';
-  const wrapped = await apiRequest<unknown>(url);
-  return unwrapData<{ enabled: boolean; items: MemoryItem[]; count: number }>(wrapped);
+  return apiGet<{ enabled: boolean; items: MemoryItem[]; count: number }>(url);
 }
 
 export async function deleteMemory(memoryId: string, messageId?: string): Promise<void> {
   // `messageId` lets the backend drop the entry from the turn card that reported
   // it, so the transcript never keeps offering actions on a deleted memory.
   const qs = messageId ? `?message_id=${encodeURIComponent(messageId)}` : '';
-  await apiRequest(`/v1/memories/${memoryId}${qs}`, { method: 'DELETE' });
+  await apiDelete(`/v1/memories/${memoryId}${qs}`);
 }
 
 export async function deleteGraphRelation(relationId: string, messageId?: string): Promise<void> {
   const qs = messageId ? `?message_id=${encodeURIComponent(messageId)}` : '';
-  await apiRequest(`/v1/memories/graph/${relationId}${qs}`, { method: 'DELETE' });
+  await apiDelete(`/v1/memories/graph/${relationId}${qs}`);
 }
 
 export async function updateMemory(
@@ -31,14 +29,11 @@ export async function updateMemory(
   text: string,
   messageId?: string,
 ): Promise<void> {
-  await apiRequest(`/v1/memories/${memoryId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({
+  await apiPatch(`/v1/memories/${memoryId}`, {
       text,
       message_id: messageId,
       operation_id: newOperationId(),
-    }),
-  });
+    });
 }
 
 /** L1 profile entries are addressed by field key rather than by a store id. */
@@ -47,37 +42,32 @@ export async function updateProfileField(
   text: string,
   messageId?: string,
 ): Promise<void> {
-  await apiRequest('/v1/memories/profile/field', {
-    method: 'PATCH',
-    body: JSON.stringify({
+  await apiPatch('/v1/memories/profile/field', {
       key,
       text,
       message_id: messageId,
       operation_id: newOperationId(),
-    }),
-  });
+    });
 }
 
 export async function deleteProfileField(key: string, messageId?: string): Promise<void> {
   const params = new URLSearchParams({ key });
   if (messageId) params.set('message_id', messageId);
-  await apiRequest(`/v1/memories/profile/field?${params.toString()}`, { method: 'DELETE' });
+  await apiDelete(`/v1/memories/profile/field?${params.toString()}`);
 }
 
 export async function clearAllMemories(): Promise<void> {
-  await apiRequest('/v1/memories', { method: 'DELETE' });
+  await apiDelete('/v1/memories');
 }
 
 export async function getMemoryProfile(workspaceId: string = 'default'): Promise<MemoryProfile> {
-  const wrapped = await apiRequest<unknown>(`/v1/memories/profile?workspace_id=${encodeURIComponent(workspaceId)}`);
-  return unwrapData<MemoryProfile>(wrapped);
+  return apiGet<MemoryProfile>(`/v1/memories/profile?workspace_id=${encodeURIComponent(workspaceId)}`);
 }
 
 export async function getMemoryGraph(
   limit: number = 30,
 ): Promise<{ enabled: boolean; relations: MemoryGraphRelation[]; count: number }> {
-  const wrapped = await apiRequest<unknown>(`/v1/memories/graph?limit=${limit}`);
-  return unwrapData<{ enabled: boolean; relations: MemoryGraphRelation[]; count: number }>(wrapped);
+  return apiGet<{ enabled: boolean; relations: MemoryGraphRelation[]; count: number }>(`/v1/memories/graph?limit=${limit}`);
 }
 
 interface UserSettings {
@@ -91,29 +81,19 @@ interface UserSettings {
 }
 
 export async function getMemorySettings(): Promise<UserSettings> {
-  const wrapped = await apiRequest<unknown>('/v1/memories/settings');
-  return unwrapData<UserSettings>(wrapped);
+  return apiGet<UserSettings>('/v1/memories/settings');
 }
 
 export async function updateMemorySettings(memoryEnabled: boolean): Promise<void> {
-  await apiRequest('/v1/memories/settings', {
-    method: 'PATCH',
-    body: JSON.stringify({ memory_enabled: memoryEnabled }),
-  });
+  await apiPatch('/v1/memories/settings', { memory_enabled: memoryEnabled });
 }
 
 export async function updateMemoryWriteSettings(memoryWriteEnabled: boolean): Promise<void> {
-  await apiRequest('/v1/memories/settings', {
-    method: 'PATCH',
-    body: JSON.stringify({ memory_write_enabled: memoryWriteEnabled }),
-  });
+  await apiPatch('/v1/memories/settings', { memory_write_enabled: memoryWriteEnabled });
 }
 
 export async function updateRerankerSettings(rerankerEnabled: boolean): Promise<void> {
-  await apiRequest('/v1/memories/settings', {
-    method: 'PATCH',
-    body: JSON.stringify({ reranker_enabled: rerankerEnabled }),
-  });
+  await apiPatch('/v1/memories/settings', { reranker_enabled: rerankerEnabled });
 }
 
 interface OntologySettings {
@@ -141,4 +121,23 @@ export async function updateOntologySettings(_ontologyEnabled: boolean): Promise
 /** Tags from active Domain Packs that actually trigger workflows for this asset kind. */
 export async function getOntologyTagOptions(_assetKind: OntologyAssetKind): Promise<OntologyTagOption[]> {
   return [];
+}
+
+function newOperationId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    // Last resort for environments without any Web Crypto surface. The value only has to be
+    // unique per request — the backend treats it as an idempotency key, not as a secret.
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+  const hex: string[] = [];
+  for (let i = 0; i < bytes.length; i += 1) hex.push(bytes[i].toString(16).padStart(2, '0'));
+  return `${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10, 16).join('')}`;
 }

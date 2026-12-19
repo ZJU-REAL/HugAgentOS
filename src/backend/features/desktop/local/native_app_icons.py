@@ -7,7 +7,6 @@ import subprocess
 import sys
 from core.infra.proc import no_window_kwargs
 
-
 @lru_cache(maxsize=128)
 def windows_icon(path: str) -> str | None:
     if sys.platform != "win32":
@@ -41,12 +40,10 @@ def windows_icon(path: str) -> str | None:
         pass
     return None
 
-
 @lru_cache(maxsize=128)
 def desktop_icon(entry_path: str) -> str | None:
     import configparser
     import os
-
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read(entry_path, encoding="utf-8")

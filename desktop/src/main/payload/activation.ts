@@ -59,7 +59,7 @@ export function removeTree(target: string): Promise<void> {
   return rm(target, { recursive: true, force: true, maxRetries: 3 });
 }
 
-export async function isAbandoned(target: string, now = Date.now()): Promise<boolean> {
+async function isAbandoned(target: string, now = Date.now()): Promise<boolean> {
   const info = await statOrNull(target);
   if (!info) return false;
   const age = now - info.mtimeMs;

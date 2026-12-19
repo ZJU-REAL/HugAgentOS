@@ -180,6 +180,10 @@ def merge_duplicate_user_shadows(
             _expanding("DELETE FROM users_shadow WHERE user_id IN :ids"), {"ids": losers}
         )
         report["removed_user_ids"] = sorted(losers)
+        # 会话、成员、设置都换了归属：让运行中的智能体在下一次工具调用时重新核对授权。
+        from core.db import access_revision
+
+        access_revision.bump_now(connection)
         # 备份放在最后写：此时才知道所有要删的行。写失败即抛错，事务整体回滚。
         report["backup_path"] = _write_backup(backup_dir, backup)
 

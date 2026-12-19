@@ -1,5 +1,6 @@
-import { refreshTaskVerdict } from '../refreshTaskVerdict';
-import { processSseBlock } from './framing';
+import { useTaskNotificationStore } from '../../stores/taskNotificationStore';
+import { sseData } from '@hugagent/chat-sdk';
+import { handleSsePayload } from './payload';
 import {
 listChatJobs
 } from '../../api';
@@ -194,4 +195,20 @@ void refreshTaskVerdict(s.chatId,s.runId);
 if (s.thrown)
     throw s.thrown;
 return { settled: true, full: s.full, bubbleUid: s.bubbleUid, metaMessageId: s.metaMessageId, metaFollowUps: s.metaFollowUps, aborted: s.aborted, queuedRun: s.queuedRun };
+}
+
+function processSseBlock(s: ChatStreamState, block: string) {
+  const data = sseData(block);
+  if (data !== null) handleSsePayload(s, data);
+}
+
+async function refreshTaskVerdict(chatId: string, runId: string) {
+  const owner = useChatStore.getState().currentUserId, scope = useTaskNotificationStore.getState().scope;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (useChatStore.getState().currentUserId !== owner || useTaskNotificationStore.getState().scope !== scope) return;
+    try { await useChatStore.getState().refreshRemoteRunningChats(); } catch { return; }
+    const notice = useTaskNotificationStore.getState().notices['chat:' + chatId];
+    if (!runId || (notice?.id === runId && notice.status !== 'running')) return;
+    if (attempt < 2) await new Promise((r) => setTimeout(r, 500));
+  }
 }

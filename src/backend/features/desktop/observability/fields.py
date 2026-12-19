@@ -1,8 +1,4 @@
-"""Effective management fields for paired gateway and device observations.
-
-Join once on the authenticated account/device/object identity. SQL filters and
-aggregates use the same field precedence as the serialized management record.
-"""
+"""Effective management fields for paired gateway and device observations."""
 
 from features.desktop.models import DesktopRecord
 from sqlalchemy import case, func
@@ -10,7 +6,6 @@ from sqlalchemy.orm import aliased
 
 desktop_counterpart = aliased(DesktopRecord, name="desktop_counterpart")
 gateway_counterpart = aliased(DesktopRecord, name="gateway_counterpart")
-
 
 def counterpart_identity(counterpart, observation):
     return (
@@ -20,7 +15,6 @@ def counterpart_identity(counterpart, observation):
         & (counterpart.object_id == DesktopRecord.object_id)
         & (counterpart.observation == observation)
     )
-
 
 def payload_value(field, nested=None):
     own = DesktopRecord.payload[field]

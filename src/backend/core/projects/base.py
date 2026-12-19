@@ -7,7 +7,7 @@ import uuid
 from core.infra.time import utc_now
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.auth.edition import ProjectPermissionLevel, resolve_project_permission
+from core.auth.edition import ProjectAccessInfo, ProjectPermissionLevel, resolve_project_permission
 from core.db.models import Artifact, ChatSession, Project, ProjectFavorite, UserFolder, UserShadow
 from fastapi import HTTPException
 from sqlalchemy import desc, func, or_
@@ -313,7 +313,11 @@ class BaseProjectService:
         self.db.refresh(project)
         return project
 
-    def get(self, project_id: str, user_id: str) -> Optional[Dict[str, Any]]:
+    def get(
+        self, project_id: str, user_id: str, *, access: Optional[ProjectAccessInfo] = None
+    ) -> Optional[Dict[str, Any]]:
+        # The shared project operation supplies access from the route. Personal-project
+        # permissions are still checked against the current project row.
         project = self.get_raw(project_id)
         if project is None or resolve_project_permission(self.db, user_id, project) == "none":
             return None

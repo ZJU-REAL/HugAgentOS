@@ -1,118 +1,28 @@
 @import '../workspace-layout.css';
-
-/* 外框：侧栏和顶条在同一块浅灰底上，内容是一张白卡。顶条放标题、标签和右侧工具。 */
 .jx-appShell.ant-layout{background:var(--color-bg-layout);}
-.jx-frameTop{display:flex;align-items:center;flex:none;height:40px;padding:0 16px;}
-
-.jx-frameTop>.jx-chatTopbarTitle{font-size:14px;line-height:20px;}
-.jx-chatTopbar{display:flex;align-items:center;gap:8px;flex:none;height:40px;padding:0 4px 0 16px;font-size:14px;line-height:20px;color:var(--color-text);}
-.jx-chatTopbarTitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.jx-chatTopbarProject{flex:0 1 auto;max-width:40%;padding:0;border:0;background:none;font:inherit;color:var(--color-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;}
+.jx-frameTop{display:flex; align-items:center; flex:none; height:40px; padding:0 16px;}
+.jx-frameTop>.jx-chatTopbarTitle{font-size:14px; line-height:20px;}
+.jx-chatTopbar{display:flex; align-items:center; gap:8px; flex:none; height:40px; padding:0 4px 0 16px; font-size:14px; line-height:20px; color:var(--color-text);}
+.jx-chatTopbarTitle{min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.jx-chatTopbarProject{flex:0 1 auto; max-width:40%; padding:0; border:0; background:none; font:inherit; color:var(--color-text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
 .jx-chatTopbarProject:hover{color:var(--color-text);}
 .jx-chatTopbarSep{color:var(--color-text-tertiary);}
-.jx-chatTopbarTools{/* layout-ok: icon-only buttons */display:flex;align-items:center;gap:4px;flex:none;margin-left:auto;}
-/* The run monitor drops out below a 960px conversation column (RunMonitorRail.css), so its toggle only shows where the rail can. */
+.jx-chatTopbarTools{/* layout-ok: icon-only buttons */ display:flex; align-items:center; gap:4px; flex:none; margin-left:auto;}
 .jx-runMonitorToggle.jx-iconBtn.ant-btn{display:none;}
-@container conversation-pane (min-width: 960px){.jx-runMonitorToggle.jx-iconBtn.ant-btn{display:inline-flex;}}
-
-.jx-appMainLayout{
-  container:chat-workspace / inline-size;
-  position:relative;
-  flex-direction:row;
-  min-width:0;
-  overflow:hidden;
-  padding:0 8px 8px 0;
+@container conversation-pane (min-width: 960px) {
+  .jx-runMonitorToggle.jx-iconBtn.ant-btn{display:inline-flex;}
 }
-
-.jx-primaryPane{
-  container:conversation-pane / inline-size;
-  position:relative;
-  display:flex;
-  flex:1 1 0;
-  min-width:0;
-  height:100%;
-  flex-direction:column;
-  overflow:hidden;
-  transition:flex-basis var(--motion-duration-slow) var(--motion-ease-brand-out),
-    opacity var(--motion-duration-fast) var(--motion-ease-standard);
+.jx-appMainLayout{container:chat-workspace / inline-size; position:relative; flex-direction:row; min-width:0; overflow:hidden; padding:0 8px 8px 0;}
+.jx-primaryPane{container:conversation-pane / inline-size; position:relative; display:flex; flex:1 1 0; min-width:0; height:100%; flex-direction:column; overflow:hidden; transition:flex-basis var(--motion-duration-slow) var(--motion-ease-brand-out), opacity var(--motion-duration-fast) var(--motion-ease-standard);}
+.jx-primaryPane > .jx-mainRow{border:1px solid var(--color-border); border-radius:12px; background:var(--color-bg-container);}
+.jx-primaryPane.is-canvasOpen > .jx-mainRow{border-radius:12px 0 0 12px;}
+.jx-appMainLayout.is-canvasFullscreen .jx-primaryPane{width:0; flex:0 0 0; opacity:0; pointer-events:none;}
+.jx-chatWrap{position:relative; height:100%; min-height:0; display:flex; flex-direction:column; gap:12px; max-width:none; margin:0 auto; width:100%; padding-bottom:0;}
+.jx-content.jx-content--messageSurface{container:chat-content / inline-size; overflow:hidden; scrollbar-gutter:auto;}
+.jx-content--messageSurface > .jx-panel{max-width:none; height:100%; min-height:0; padding-bottom:0; overflow:hidden; scrollbar-gutter:stable both-edges;}
+.jx-chatViewportFrame{position:relative; flex:1; min-height:0; width:100cqw; align-self:center;}
+.jx-chatViewport{height:100%; overflow:auto; overscroll-behavior-y:contain; scroll-padding-bottom:var(--jx-chat-footer-h, 0px); scrollbar-gutter:stable both-edges; padding-left:calc(var(--jx-chat-panel-inline-gutter, 24px) + var(--jx-chat-wrap-left, 0px)); padding-right:calc(var(--jx-chat-panel-inline-gutter, 24px) + var(--jx-chat-wrap-right, 0px));}
+@media (max-width:960px) {
+  .jx-chatViewport, .jx-content--messageSurface > .jx-panel{scrollbar-gutter:auto;}
 }
-
-/* 内容卡。打开画布时两块共用一张卡，中间只留一条分隔线。 */
-.jx-primaryPane > .jx-mainRow{
-  border:1px solid var(--color-border);
-  border-radius:12px;
-  background:var(--color-bg-container);
-}
-.jx-primaryPane.is-canvasOpen > .jx-mainRow{
-  border-radius:12px 0 0 12px;
-}
-
-.jx-appMainLayout.is-canvasFullscreen .jx-primaryPane{
-  width:0;
-  flex:0 0 0;
-  opacity:0;
-  pointer-events:none;
-}
-
-/* ── ChatGPT/DeepSeek 风格：居中对话列，无头像，AI 无气泡 ── */
-
-.jx-chatWrap{
-  position:relative;
-  height:100%;
-  min-height:0;
-  display:flex;
-  flex-direction:column;
-  gap:12px;
-  max-width:none;
-  margin:0 auto;
-  width:100%;
-  /* Bottom spacing lives inside the floating footer, so nothing shows below it. */
-  padding-bottom:0;
-}
-
-/* The content column excludes tool results, prompts and project rails.
-   It is the sizing boundary for the full-bleed history viewport. */
-.jx-content.jx-content--messageSurface{
-  container:chat-content / inline-size;
-  overflow:hidden;
-  scrollbar-gutter:auto;
-}
-
-/* Chat owns a full-width scroll viewport; reading width belongs to the list
-   and composer, not the page panel used by other modules. */
-.jx-content--messageSurface > .jx-panel{
-  max-width:none;
-  height:100%;
-  min-height:0;
-  /* The scroller runs to the bottom edge; the footer carries this spacing. */
-  padding-bottom:0;
-  overflow:hidden;
-  scrollbar-gutter:stable both-edges;
-}
-
-/* Bleed only the history viewport to the conversation pane edges. The list
-   and composer keep their existing reading widths and surrounding spacing. */
-.jx-chatViewportFrame{
-  position:relative;
-  flex:1;
-  min-height:0;
-  width:100cqw;
-  align-self:center;
-}
-
-.jx-chatViewport{
-  height:100%;
-  overflow:auto;
-  overscroll-behavior-y:contain;
-  /* The footer floats over the viewport: scrollIntoView targets stop above it, not under it. */
-  scroll-padding-bottom:var(--jx-chat-footer-h, 0px);
-  scrollbar-gutter:stable both-edges;
-  padding-left:calc(var(--jx-chat-panel-inline-gutter, 24px) + var(--jx-chat-wrap-left, 0px));
-  padding-right:calc(var(--jx-chat-panel-inline-gutter, 24px) + var(--jx-chat-wrap-right, 0px));
-}
-@media (max-width:960px){
-  .jx-chatViewport,
-  .jx-content--messageSurface > .jx-panel{scrollbar-gutter:auto;}
-}
-
 .jx-chatList{min-height:100%; width:100%; max-width:736px; margin:0 auto; padding:4px 0 calc(6px + var(--jx-chat-footer-h, 0px));}

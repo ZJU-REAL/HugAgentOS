@@ -1,7 +1,6 @@
 """Account approval preferences and dispatch-scoped runtime resolution."""
 
 from __future__ import annotations
-import asyncio
 import logging
 from dataclasses import replace
 from typing import Any, Optional
@@ -47,15 +46,17 @@ def _preset_answers(mode: str, *, dangerous: bool) -> bool:
     return mode == APPROVAL_AUTO and not dangerous
 
 
-async def refresh_runtime(runtime):
-    """Resolve one immutable dispatch policy; a failed read is an error, never a prompt."""
+def resolve_runtime(runtime, current_mode):
+    """One immutable dispatch policy (blocking); a failed read is an error, never a prompt.
+
+    ``current_mode`` answers the account's live preset for the run's chat.
+    """
     if not runtime.account_approver or runtime.default_allow:
         return runtime
-    from core.sandbox.permissions.account import read_account_mode
     from core.sandbox.permissions.dispatch_models import PermissionEnforcementError
 
     try:
-        mode = await asyncio.to_thread(read_account_mode, runtime.user_id, runtime.chat_id)
+        mode = current_mode()
     except Exception as exc:
         raise PermissionEnforcementError("暂时无法读取执行权限，请稍后重试") from exc
     if mode is None:

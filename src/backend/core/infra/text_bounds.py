@@ -107,3 +107,26 @@ def bound_result_for_history(value: Any) -> Tuple[Any, bool]:
         tail_string_max=HISTORY_STRING_MAX // 4,
         note=_HISTORY_NOTE,
     )
+
+
+def clip_text(
+    text: Any,
+    limit: int,
+    *,
+    suffix: str = "…",
+    collapse_newlines: bool = False,
+    rstrip: bool = False,
+    reserve_suffix: bool = False,
+) -> str:
+    """Trim ``text`` to ``limit`` characters with an optional ellipsis suffix."""
+    import re
+
+    value = str(text or "").strip()
+    if collapse_newlines:
+        value = re.sub(r"\n{3,}", "\n\n", value)
+    if len(value) <= limit:
+        return value
+    head = value[: max(0, limit - len(suffix))] if reserve_suffix else value[:limit]
+    if rstrip:
+        head = head.rstrip()
+    return head + suffix

@@ -8,7 +8,6 @@ monkeypatched into a no-op.
 """
 from __future__ import annotations
 from features.marketplace import skill_installation
-from features.marketplace import skill_versions
 from features.marketplace import skill_catalog
 from features.marketplace import skill_installation
 from features.marketplace import skill_metadata
@@ -26,7 +25,6 @@ from sqlalchemy.orm import sessionmaker
 from core.capabilities.catalog.details import resolve_skill_detail
 from core.db.engine import Base
 from core.db.models import AdminSkill
-
 
 
 @pytest.fixture(autouse=True)

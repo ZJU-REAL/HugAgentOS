@@ -217,3 +217,50 @@ async def interruptible_sleep(seconds: float, is_running: Callable[[], bool]) ->
         chunk = min(remaining, 60.0)
         await asyncio.sleep(chunk)
         remaining -= chunk
+
+
+class DailyCronScheduler:
+    """Shared asyncio cron loop base for nightly/daily background schedulers."""
+
+    log_tag: str = "cron"
+
+    def __init__(self) -> None:
+        self._running = False
+        self._task: Optional[asyncio.Task] = None
+
+    def _schedule_config(self) -> Tuple[bool, str, str]:
+        raise NotImplementedError
+
+    async def _fire_once(self) -> None:
+        raise NotImplementedError
+
+    async def start(self) -> None:
+        enabled, expr, tz = self._schedule_config()
+        if self._running or not enabled:
+            logger.info("[%s] disabled", self.log_tag)
+            return
+        self._running = True
+        self._task = asyncio.create_task(self._loop())
+        logger.info("[%s] started (%s %s)", self.log_tag, expr, tz)
+
+    async def stop(self) -> None:
+        self._running = False
+        if self._task:
+            self._task.cancel()
+            self._task = None
+
+    async def _loop(self) -> None:
+        while self._running:
+            try:
+                _, expr, tz = self._schedule_config()
+                sleep_s = seconds_until_next_cron(expr, tz)
+                logger.info("[%s] next fire in %.0f s", self.log_tag, sleep_s)
+                await interruptible_sleep(sleep_s, lambda: self._running)
+                if not self._running:
+                    break
+                await self._fire_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("[%s] loop error: %s", self.log_tag, exc, exc_info=True)
+                await asyncio.sleep(60)

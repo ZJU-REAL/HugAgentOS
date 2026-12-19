@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
 
-const output = resolve('node_modules/.tmp/project-file-preview-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'project-file-preview-browser',
+  splitting: true,
+  contents: `
 import { createRoot } from 'react-dom/client';
 import ProjectWorkspaceRail from './src/components/projects/ProjectWorkspaceRail';
 import { useProjectStore } from './src/stores/projectStore';
@@ -34,19 +33,13 @@ useProjectStore.setState({
 createRoot(document.getElementById('root')).render(
   <main style={{display: 'flex', width: 420, height: 480, margin: '24px auto'}}><ProjectWorkspaceRail projectId="preview-project" /></main>
 );
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  outdir: output, entryNames: 'fixture', splitting: true, bundle: true, format: 'esm', jsx: 'automatic',
-  define: { 'import.meta.env': '{}' },
-  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
-  });
-const browser = await chromium.launch({
-  headless: true,
-  ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
-    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE } : {}),
+`,
 });
 const errors = [];
 const fileRequests = [];
-try {
+await withBrowser(async (browser) => {
+  try {
+
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
@@ -162,10 +155,10 @@ try {
   console.log(JSON.stringify({ checks: ['scrolled JSONL filename click', 'eye click', 'Enter', 'Space',
     'Markdown content', 'close/reopen scroll preservation', 'delete/cancel', 'tree keyboard navigation',
     'virtualization', 'no browser errors'], fileRequests: fileRequests.length, mountedRows: beforeRows }));
-} catch (error) {
+
+  } catch (error) {
   const page = browser.contexts()[0]?.pages()[0];
   if (page) await page.screenshot({ path: resolve(output, 'failure.png') });
   throw error;
-} finally {
-  await browser.close();
 }
+});

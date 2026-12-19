@@ -2,6 +2,7 @@
 import sys
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from agentscope.message import UserMsg
 from agentscope.model import OpenAIChatModel
@@ -41,6 +42,7 @@ async def test_litellm_stream_uses_native_parser(monkeypatch):
     model = LiteLLMChatModel(
         litellm_model="bedrock/vendor-probe", litellm_kwargs={}, model="vendor-probe",
         parameters=OpenAIChatModel.Parameters(), stream=True, timeout=5, context_size=32768,
+        http_client=httpx.AsyncClient(),
     )
     response = await model._call_api("vendor-probe", [UserMsg(name="user", content="hello")])
     chunks = [chunk async for chunk in response]

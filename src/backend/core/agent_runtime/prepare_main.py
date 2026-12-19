@@ -19,6 +19,7 @@ import core.capabilities.catalog.resolver as catalog_resolver
 import core.llm.factory as factory
 from core.agent_runtime import turn_resources
 from core.agent_runtime.main_state import MainTurn
+from core.llm.factory.turn_inputs import TurnInputs
 from core.db.threads import run_db, run_in_session
 from core.llm.factory.prompts.scheduled_task import is_scheduled_task_turn
 from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
@@ -43,8 +44,14 @@ async def _subagent_visibility(user_id: str, *, evaluation: bool):
         return [], set()
 
 
-async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: bool) -> None:
-    """Build the main agent for the mode the context resolves to right now."""
+async def _assemble(
+    turn: MainTurn, base_visible_subagents: list, plan_chat: bool, inputs: TurnInputs
+) -> None:
+    """Build the main agent for the mode the context resolves to right now.
+
+    ``inputs`` is the turn's: a rebuild for another mode reuses what the first
+    build loaded.
+    """
     enabled_skill_ids = catalog_resolver.enabled_skill_ids_from_context(turn.context)
     enabled_kb_ids = catalog_resolver.enabled_kb_ids_from_context(turn.context)
     enabled_mcp_ids = catalog_resolver.enabled_mcp_ids_from_context(turn.context)
@@ -140,6 +147,7 @@ async def _assemble(turn: MainTurn, base_visible_subagents: list, plan_chat: boo
             and not bool(turn.context.get("automation_run"))
             and not _plan_chat
         ),
+        turn_inputs=inputs,
     )
 
 
@@ -171,7 +179,8 @@ async def _inject_explicit_skill_hint(turn: MainTurn) -> None:
         )
 
 
-async def prepare_main(turn: MainTurn):
+async def prepare_main(turn: MainTurn, inputs: TurnInputs):
+    """Assemble the main agent; ``inputs`` is the turn's, shared by every assembly."""
     import time as _time
 
     _wf_start = _time.monotonic()
@@ -238,7 +247,7 @@ async def prepare_main(turn: MainTurn):
         if _route.settled:
             yield intent_routing.result_event(_route)
     _base_visible_subagents = list(turn.visible_subagents)
-    await _assemble(turn, _base_visible_subagents, _plan_chat)
+    await _assemble(turn, _base_visible_subagents, _plan_chat, inputs)
 
     logger.info("[workflow] agent created in %.0fms", (_time.monotonic() - _wf_start) * 1000)
 
@@ -337,18 +346,10 @@ async def prepare_main(turn: MainTurn):
             raise
         logger.warning("[workflow] pre-turn compaction failed: %s", _pt_exc)
 
-    # ── Session-constant blocks: user identity + the chat's frozen memory
-    # snapshot. Built on the first turn (L1 profile always, L2 facts only if
-    # retrieval beat its budget), replayed byte-for-byte on every turn after,
-    # so this head of the message list never moves the prefix-cache boundary.
-    turn.session_messages = await memory_session.inject_session_blocks(
-        turn.session_messages,
-        identity_block=(
-            ""
-            if turn.context.get("evaluation_session")
-            else await memory_identity.build_user_identity_block(turn.memory_user_id)
-        ),
-        memory_block=await memory_session.resolve_session_memory(turn.session_memory),
+    from core.agent_runtime._turn_common import init_stream_tracking, inject_turn_session_blocks
+
+    await inject_turn_session_blocks(
+        turn, skip_identity=bool(turn.context.get("evaluation_session"))
     )
 
     # The final request assembler receives the full post-compaction
@@ -366,16 +367,11 @@ async def prepare_main(turn: MainTurn):
             # 重装时原样复用；慢的 HTTP 断开转到后台，不拖首字。
             stale_clients, turn.mcp_clients = turn.mcp_clients, []
             await turn_resources.close_clients_within_grace(stale_clients)
-            await _assemble(turn, _base_visible_subagents, _plan_chat)
+            await _assemble(turn, _base_visible_subagents, _plan_chat, inputs)
             allocator.attach_allocator(turn.agent, turn.anchor_allocator)
             _actual_model, turn.ctx_window = budget._resolve_agent_model_runtime(
                 turn.agent, _stream_model_name
             )
 
     turn.streaming_agent = streaming.StreamingAgent(turn.agent, turn.mcp_clients)
-
-    turn.skill_load_ids: set = set()  # track tool_ids that are skill loads
-    # tool_id → skill_id; looked up at tool_result time to replace the SSE payload with the curated detail
-    turn.skill_id_by_tool_id: _typing.Dict[str, str] = {}
-    # tool_id → tool_args, used at the tool_result stage to recover view_text_file's file_path/ranges
-    turn.view_text_file_args: _typing.Dict[str, _typing.Dict[str, _typing.Any]] = {}
+    init_stream_tracking(turn)

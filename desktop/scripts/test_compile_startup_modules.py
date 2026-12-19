@@ -1,14 +1,11 @@
 """Shipped bytecode must load after the archive resets file times and the runtime moves."""
-import importlib.util
 import os
-from pathlib import Path
 import subprocess
 import sys
 
-SCRIPT = Path(__file__).with_name("compile-startup-modules.py")
-spec = importlib.util.spec_from_file_location("compile_startup_modules", SCRIPT)
-compiler = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(compiler)
+from _test_helpers import load_script
+
+compiler = load_script("compile-startup-modules")
 
 
 def load(module):

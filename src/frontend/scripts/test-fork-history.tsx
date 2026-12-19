@@ -2,22 +2,8 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToString } from 'react-dom/server';
 
-const memory = new Map<string, string>();
-const storage = {
-  getItem: (key: string) => memory.get(key) ?? null,
-  setItem: (key: string, value: string) => { memory.set(key, value); },
-  removeItem: (key: string) => { memory.delete(key); },
-};
-Object.assign(globalThis, {
-  localStorage: storage,
-  window: {
-    location: { pathname: '/', origin: 'http://localhost' },
-    localStorage: storage, sessionStorage: storage, setTimeout, clearTimeout,
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
-    history: { pushState() {}, replaceState() {} },
-  },
-  document: { documentElement: {}, addEventListener() {}, removeEventListener() {} },
-});
+import { installDomGlobals } from './lib/ts-test-helpers';
+installDomGlobals();
 
 const { parseHistoryMessage } = await import('../src/hooks/chatHistoryMessage');
 const { reloadChatHistory } = await import('../src/hooks/chatHistoryLoader');

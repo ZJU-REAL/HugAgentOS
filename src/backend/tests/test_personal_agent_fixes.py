@@ -1,15 +1,14 @@
 """Personal Agent usability fixes: approvals, schedules, recovery, run limits and final answers."""
 from integrations.channels import inbound_attachments
 import personal_agent.tasks.guards as _pa_guards
-import asyncio
 import time
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
 
 from personal_agent.models import PersonalWorkItem
 from personal_agent.context import AgentContext
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401  (shared fixtures)
 from personal_agent.constants import ACK_PLACEHOLDER
 
@@ -24,10 +23,7 @@ def running(db, ident, owner="worker"):
 def test_task_scope_allows_same_action_class_but_never_email(sessions, monkeypatch):
     from personal_agent.tasks import approvals
     from personal_agent.tools import tools
-    monkeypatch.setattr(approvals, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     with sessions() as db:
         service = AgentContext(db, "owner")
         row = running(db, service.tasks.submit("Use my computer", "one")["id"])
@@ -51,10 +47,7 @@ def test_task_scope_allows_same_action_class_but_never_email(sessions, monkeypat
 def test_rejected_action_returns_to_model_instead_of_cancelling(sessions, monkeypatch):
     from personal_agent.tasks import approvals
     from personal_agent.tools import tools
-    monkeypatch.setattr(approvals, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     with sessions() as db:
         service = AgentContext(db, "owner")
         row = running(db, service.tasks.submit("Create chat", "one")["id"])
@@ -115,8 +108,7 @@ def test_interrupted_task_resumes_only_without_unconfirmed_effects(sessions, mon
     # Tasks a previous version ran have no Assignment; recovery treats them as interrupted runs.
     from personal_agent.tasks import worker as module
     from personal_agent.worker import executor
-    monkeypatch.setattr(executor, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, executor)
     with sessions() as db:
         service = AgentContext(db, "owner")
         safe = running(db, service.tasks.submit("Read only", "one")["id"])
@@ -165,8 +157,7 @@ def test_cli_hides_server_commands_without_server(capsys):
 
 def test_pending_approval_blocks_other_tools_until_user_decides(sessions, monkeypatch):
     from personal_agent.tools import tools
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools)
     with sessions() as db:
         row = running(db, AgentContext(db, "owner").tasks.submit("Use computer", "one")["id"])
         row.checkpoint = {"pending_approval": {"id": "a" * 64, "action": {"kind": "computer.action"}}}
@@ -227,8 +218,7 @@ async def test_channel_message_enters_inbox_and_reply_returns_to_same_conversati
     from core.db.models import ChatMessage
     from personal_agent.channels import channel_bridge
     import integrations.channels.inbound as inbound
-    monkeypatch.setattr(channel_bridge, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, channel_bridge)
 
     async def no_files(*args): return []
     monkeypatch.setattr(inbound_attachments, 'ingest_attachments', no_files)
@@ -285,8 +275,7 @@ def test_schedule_is_not_duplicated_and_scheduled_run_cannot_schedule(sessions, 
     from types import SimpleNamespace
     from personal_agent.scheduling import schedules
     from personal_agent.tools import tools
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools)
     with sessions() as db:
         AgentContext(db, "owner").identity.ensure()
         first = schedules.create(db, "owner", "Mail", "Check my mail", cron="0 8 * * *")
@@ -315,7 +304,7 @@ async def test_approval_while_run_is_ending_requeues_instead_of_completing(sessi
     from personal_agent.tools import tools
     from tests.test_personal_agent_worker import end_run, launched, make_world
     world = make_world(sessions, monkeypatch)
-    for target in (approvals, tools): monkeypatch.setattr(target, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     action = {"kind": "computer.action", "target": "cloud", "action": {"type": "click", "x": 4, "y": 4}}
     task_id, asg_id, run_id = await launched(world, "Click the button", "one")
     # The tool asks, then the user approves while the model is still writing its reply.
@@ -341,7 +330,7 @@ async def test_a_run_waiting_on_its_approval_does_not_also_ask_in_words(sessions
     from personal_agent.tools import tools
     from tests.test_personal_agent_worker import end_run, launched, make_world, report
     world = make_world(sessions, monkeypatch)
-    for target in (approvals, tools): monkeypatch.setattr(target, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, approvals, tools)
     action = {"kind": "computer.steps", "target": "device:d1", "app": "TextEdit", "window": "1:2",
               "snapshot_id": "s00000001", "steps": [{"type": "type", "element": "s00000001:1", "text": "hi"}]}
     task_id, asg_id, run_id = await launched(world, "Type into the note", "one")
@@ -366,7 +355,7 @@ async def test_a_question_without_an_approval_still_waits(sessions, monkeypatch)
     from personal_agent.tools import tools
     from tests.test_personal_agent_worker import end_run, launched, make_world, report
     world = make_world(sessions, monkeypatch)
-    monkeypatch.setattr(tools, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, tools)
     task_id, asg_id, run_id = await launched(world, "Type into the note", "one")
     await report(world, task_id, "blocked", "Need the file name", "Which file?")
     end_run(world, run_id)

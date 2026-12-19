@@ -1,17 +1,15 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { buildFixture, withBrowser } from './lib/browser-harness.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright';
 
 const scenarios = ['slow', 'slow-icons', 'long', 'failure', 'empty', 'switch', 'stale-action', 'cache-expiry'];
 if (process.argv[2] && ![...scenarios, 'http'].includes(process.argv[2])) {
   throw new Error('Unknown file-open test scenario: ' + process.argv[2]);
 }
-const output = resolve('node_modules/.tmp/file-open-browser');
-await mkdir(output, { recursive: true });
-await build({
-  stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'file-open-browser',
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { ConfigProvider } from 'antd';
@@ -36,14 +34,12 @@ function Fixture() {
   </ConfigProvider>;
 }
 createRoot(document.getElementById('root')).render(<Fixture />);
-`, resolveDir: process.cwd(), loader: 'tsx' },
-  outfile: resolve(output, 'fixture.js'), bundle: true, format: 'esm', jsx: 'automatic',
-  define: {'import.meta.env': '{}'}, loader: {'.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl'},
+`,
 });
 const apps = Array.from({length: 60}, (_, i) => ({id: 'app-' + i, name: 'Editor ' + i, icon: null}));
-const browser = await chromium.launch({headless: true});
 const metrics = [];
-try {
+await withBrowser(async (browser) => {
+
   for (const scenario of (process.argv[2] ? [process.argv[2]] : scenarios)) {
     const page = await browser.newPage({viewport: {width: 654, height: 540}});
     await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
@@ -230,6 +226,5 @@ try {
     console.log('PASS', scenario);
   }
   console.log(JSON.stringify(metrics));
-} finally {
-  await browser.close();
-}
+
+});

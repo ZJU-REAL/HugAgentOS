@@ -16,7 +16,6 @@ from sqlalchemy.orm import sessionmaker
 
 from core.db.models import ChatSession, UserShadow
 from features.desktop.models import DesktopOutbox, DesktopRecord, DesktopSyncDevice
-from features.desktop.bridge import client as bridge
 from features.desktop.observability.sync import SOURCES, DesktopSyncWorker, install_capture, prepare_batch
 
 

@@ -11,15 +11,9 @@ from core.infra.responses import generate_trace_id
 
 logger = logging.getLogger(__name__)
 
-
 def new_client(transport=None):
     """A delivery client; the worker keeps one per account so idle uploads reuse the connection."""
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(8.0, connect=3.0),
-        transport=transport,
-        follow_redirects=False,
-    )
-
+    return httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0), transport=transport, follow_redirects=False,)
 
 async def deliver_batch(state, batch, *, transport=None, client=None):
     if client is None:

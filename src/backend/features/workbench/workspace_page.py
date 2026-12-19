@@ -1,8 +1,4 @@
-"""Embed package web assets so opaque frames do not need authenticated subrequests.
-
-Workspace builds must bundle JavaScript dependencies into their entry scripts.
-Static HTML/CSS/images stay package-local. Neither remote code nor CSS imports load.
-"""
+"""Embed package web assets so opaque frames do not need authenticated subrequests."""
 
 import base64
 import html
@@ -15,7 +11,6 @@ from core.capabilities.plugins.resources.installation import safe_path
 from features.sites.service import guess_site_mime
 
 MAX_PAGE_BYTES = 8 * 1024 * 1024
-
 
 def render(root, relative):
     root = Path(root)
@@ -30,7 +25,6 @@ def render(root, relative):
         raise HTTPException(413, detail={"code": "page_too_large"})
     return result
 
-
 class BoundedOutput(list):
     def __init__(self, limit=MAX_PAGE_BYTES):
         super().__init__()
@@ -43,7 +37,6 @@ class BoundedOutput(list):
             raise HTTPException(413, detail={"code": "page_too_large"})
         super().append(value)
 
-
 class PackagePage(HTMLParser):
     def __init__(self, root, directory):
         super().__init__(convert_charrefs=False)
@@ -52,14 +45,7 @@ class PackagePage(HTMLParser):
 
     def local(self, reference, directory=None):
         url = urlsplit(reference)
-        if (
-            url.scheme
-            or url.netloc
-            or url.query
-            or url.fragment
-            or url.path.startswith("/")
-            or "\\" in reference
-        ):
+        if (url.scheme or url.netloc or url.query or url.fragment or url.path.startswith("/") or "\\" in reference):
             raise HTTPException(409, detail={"code": "package_asset_invalid"})
         directory = directory or self.directory
         try:
@@ -90,9 +76,7 @@ class PackagePage(HTMLParser):
         cursor = 0
         for match in re.finditer(r"url\(\s*['\"]?([^'\"\)]+)['\"]?\s*\)", text, re.I):
             fragments.append(text[cursor : match.start()])
-            asset = self.data_url(
-                match[1].strip(), path.parent, fragments.limit - fragments.bytes - 10
-            )
+            asset = self.data_url(match[1].strip(), path.parent, fragments.limit - fragments.bytes - 10)
             fragments.append('url("' + asset + '")')
             cursor = match.end()
         fragments.append(text[cursor:])
@@ -105,9 +89,7 @@ class PackagePage(HTMLParser):
         if tag == "script" and attrs.get("src"):
             path = self.local(attrs.pop("src"))
             code = path.read_text(encoding="utf-8")
-            if re.search(
-                r"\bimport\s*\(|\b(?:import|export)\s+[^;]+\sfrom\s*['\"]|\bimport\s*['\"]", code
-            ):
+            if re.search(r"\bimport\s*\(|\b(?:import|export)\s+[^;]+\sfrom\s*['\"]|\bimport\s*['\"]", code):
                 raise HTTPException(409, detail={"code": "package_script_not_bundled"})
             attrs.pop("integrity", None)
             attrs.pop("crossorigin", None)

@@ -2,7 +2,6 @@
 
 from features.workbench.coordination import runtime
 
-
 import re
 from copy import deepcopy
 from hashlib import sha256
@@ -13,10 +12,8 @@ from core.db.models import ContentBlock
 from core.infra.time import utc_now
 from sqlalchemy import update
 
-
 def identity(user_id, environment):
     return "workbench_navigation:" + sha256((user_id + "\0" + environment).encode()).hexdigest()
-
 
 def read(db, user_id, environment):
     row = db.get(ContentBlock, identity(user_id, environment))
@@ -25,7 +22,6 @@ def read(db, user_id, environment):
         if row
         else {"revision": 0, "pinned": None, "order": [], "environment": environment}
     )
-
 
 def save(db, user_id, environment, body):
     # Retain temporarily unavailable references; syntactic validity is not a grant.

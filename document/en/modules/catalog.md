@@ -8,7 +8,7 @@ The capability catalog is the **single source of truth** for hard availability a
 
 ```
 core/config/catalog.json            system-level single source of truth (admin toggles + display order)
-        │  load_catalog(): TTL cache + dynamic-source sync (skill/MCP discovery, stale-item removal)
+        │  load_catalog(): source-keyed cache + dynamic-source sync (skill/MCP discovery, stale-item removal)
         ▼
 core/capabilities/catalog/api.py    public API: get_catalog / is_enabled / get_enabled_ids
         │                                       set_enabled / reorder_items
@@ -39,7 +39,7 @@ The file lives at `src/backend/core/config/catalog.json` (path overridable via t
 }
 ```
 
-`catalog_loader.py` performs **dynamic-source synchronization** at load time: new ids discovered from the skill loader (`core/capabilities/skills/`) and the MCP config service (`core/capabilities/mcp/service.py`, DB table `admin_mcp_servers`) are added automatically; names/descriptions/versions refresh from the source; stale entries whose id no longer exists in any source are removed. Display details (Capability Center intro markdown, icons) are runtime-only fields and never persisted. Results are held in a short-TTL in-memory cache; writes call `invalidate_catalog_cache()`.
+`catalog_loader.py` performs **dynamic-source synchronization** at load time: new ids discovered from the skill loader (`core/capabilities/skills/`) and the MCP config service (`core/capabilities/mcp/service.py`, DB table `admin_mcp_servers`) are added automatically; names/descriptions/versions refresh from the source; stale entries whose id no longer exists in any source are removed. Display details (Capability Center intro markdown, icons) are runtime-only fields and never persisted. Results are cached in memory without a time limit: the cache is rebuilt when catalog.json changes or the capability revision moves (any worker's capability configuration write, including the administrator choices persisted here). The repository built-in defaults depend only on code and are built once per process. Writes also call `invalidate_catalog_cache()` to drop the cache at once.
 
 ### Gating API
 

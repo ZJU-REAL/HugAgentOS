@@ -85,27 +85,16 @@ async def prepare_direct(turn: DirectTurn):
     # task 上下文不互通）
     allocator.attach_allocator(turn.agent, turn.anchor_allocator)
 
-    # ── Session-constant blocks: user identity + the chat's frozen memory
-    # snapshot (built on the first turn, replayed byte-for-byte after). ──
-    turn.session_messages = await memory_session.inject_session_blocks(
-        turn.session_messages,
-        identity_block=(
-            ""
-            if turn.context.get("agent_api_scope") or turn.context.get("evaluation_session")
-            else await memory_identity.build_user_identity_block(turn.memory_user_id)
-        ),
-        memory_block=await memory_session.resolve_session_memory(turn.session_memory),
-    )
+    from core.agent_runtime._turn_common import init_stream_tracking, inject_turn_session_blocks
 
-    # The canonical ContextAssembler owns selection and truncation.  Feed
-    # it the complete candidate set so every exclusion is visible in the
-    # request manifest rather than silently pre-trimming shared history.
+    await inject_turn_session_blocks(
+        turn,
+        skip_identity=bool(
+            turn.context.get("agent_api_scope") or turn.context.get("evaluation_session")
+        ),
+    )
     turn.streaming_agent = streaming.StreamingAgent(turn.agent, turn.mcp_clients)
-    turn.skill_load_ids: set = set()
-    # tool_id → skill_id (parsed from the tool_call's file_path; looked up at tool_result time to replace the SSE payload with the curated detail, avoiding sending the full SKILL.md text to the frontend)
-    turn.skill_id_by_tool_id: _typing.Dict[str, str] = {}
-    # tool_id → tool_args, used at the tool_result stage to recover view_text_file's file_path/ranges
-    turn.view_text_file_args: _typing.Dict[str, _typing.Dict[str, _typing.Any]] = {}
+    init_stream_tracking(turn)
 
     # Project scope travels as explicit parameters along the call chain, never
     # via ContextVar: the factory closes ProjectScope into every register_*

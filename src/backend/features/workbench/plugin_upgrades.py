@@ -14,20 +14,16 @@ from core.infra.time import as_utc, utc_now
 from core.capabilities.plugins.packaging.runtime_assets import materialize, retain, pack
 from features.workbench.constants import PLUGIN_REVISION_PREFIX, PLUGIN_UPGRADE_PREFIX
 
-
 def binding_token(row):
     stamp = as_utc(row.created_at).strftime("%Y%m%dT%H%M%S.%fZ")
     return sha256((row.install_id + ":" + stamp).encode()).hexdigest()
-
 
 def history_id(row, revision):
     # ContentBlock IDs are capped at 128 characters in PostgreSQL.
     return PLUGIN_REVISION_PREFIX + sha256((binding_token(row) + ":" + revision).encode()).hexdigest()
 
-
 def current_revision(row):
     return (row.import_report or {}).get("package_revision") or row.version or ""
-
 
 def owned(db, install_id, owner_user_id):
     row = db.get(InstalledPlugin, install_id)
@@ -35,10 +31,8 @@ def owned(db, install_id, owner_user_id):
         fail(404, "plugin_upgrade_not_found")
     return row
 
-
 def record_id(row):
     return PLUGIN_UPGRADE_PREFIX + binding_token(row)
-
 
 def permission_set(ui):
     contributes = (ui or {}).get("contributes") or {}
@@ -58,21 +52,14 @@ def permission_set(ui):
         result.add("data_source:" + source["id"] + ":" + digest)
     return result
 
-
 def schema_changes(old_ui, new_ui):
     def versions(ui):
         return {
             a["id"]: a.get("lifecycle", {}).get("stateSchemaVersion", "1")
             for a in (ui or {}).get("contributes", {}).get("applications", [])
         }
-
     old, new = versions(old_ui), versions(new_ui)
-    return [
-        {"applicationId": k, "previous": old[k], "next": v}
-        for k, v in new.items()
-        if k in old and old[k] != v
-    ]
-
+    return [{"applicationId": k, "previous": old[k], "next": v} for k, v in new.items() if k in old and old[k] != v]
 
 def verify_package(np):
     """Reject incomplete upgrades before mutating any installed component."""
@@ -83,7 +70,6 @@ def verify_package(np):
         return
     from features.workbench.constants import WORKSPACE_CAPABILITIES
     from core.capabilities.plugins.resources.installation import safe_path
-
     for app in ui.get("contributes", {}).get("applications", []):
         required = set(app.get("compatibility", {}).get("requiredCapabilities", []))
         if required - WORKSPACE_CAPABILITIES:
@@ -94,9 +80,7 @@ def verify_package(np):
                 fail(409, "package_asset_missing")
             # Verify the exact HTML and all bundled subassets before activation.
             from features.workbench.workspace_page import render
-
             render(Path(np.package_dir) / "web", module["entry"][4:])
-
 
 def public(row, pending):
     value = deepcopy(pending.payload if pending else {})
@@ -110,20 +94,16 @@ def public(row, pending):
         "reason": value.get("reason"),
     }
 
-
 def read(db, install_id, owner_user_id):
     if install_id.startswith("plugin:local:") and owner_user_id is not None:
         from features.workbench import local_plugin_upgrades
-
         return local_plugin_upgrades.read(db, owner_user_id, install_id)
     row = owned(db, install_id, owner_user_id)
     from features.workbench.plugin_candidate_storage import summary
-
     return {
         **public(row, db.get(ContentBlock, record_id(row))),
         "candidateStorage": summary(db, binding_token(row), row.owner_user_id),
     }
-
 
 def prepare(db, row, np, source, approved_revision=None):
     if row is None:
@@ -133,15 +113,12 @@ def prepare(db, row, np, source, approved_revision=None):
         return None
     verify_package(np)
     from features.workbench import plugin_candidate_storage as storage
-
     packed = pack(Path(np.package_dir)) if np.package_dir and np.ui else None
     revision = packed[0] if packed else None
     if packed:
         with zipfile.ZipFile(io.BytesIO(packed[1])) as archive:
             retained_bytes = len(packed[1]) + sum(item.file_size for item in archive.infolist())
-        storage.reserve(
-            db, binding_token(row), revision, retained_bytes, "cloud", row.slug, row.owner_user_id
-        )
+        storage.reserve(db, binding_token(row), revision, retained_bytes, "cloud", row.slug, row.owner_user_id)
         retain(db, Path(np.package_dir), prepared=packed)
     added = sorted(permission_set(np.ui) - permission_set(old_ui))
     changed = schema_changes(old_ui, np.ui)
@@ -186,7 +163,6 @@ def prepare(db, row, np, source, approved_revision=None):
         storage.change(db, binding_token(row), revision, "current")
     return None
 
-
 def remember(db, row):
     revision = current_revision(row)
     identifier = history_id(row, revision)
@@ -204,16 +180,10 @@ def remember(db, row):
             )
         )
 
-
-def decide(
-    db, install_id, owner_user_id, expected, candidate, decision, reset_state=False, secrets=None
-):
+def decide(db, install_id, owner_user_id, expected, candidate, decision, reset_state=False, secrets=None):
     if install_id.startswith("plugin:local:") and owner_user_id is not None:
         from features.workbench import local_plugin_upgrades
-
-        return local_plugin_upgrades.decide(
-            owner_user_id, install_id, expected, candidate, decision, reset_state
-        )
+        return local_plugin_upgrades.decide(owner_user_id, install_id, expected, candidate, decision, reset_state)
     configuration(db)
     db.expire_all()
     row = owned(db, install_id, owner_user_id)
@@ -231,7 +201,6 @@ def decide(
         fail(409, "revision_conflict")
     if decision == "reject":
         from features.workbench import plugin_candidate_storage as storage
-
         storage.change(db, binding_token(row), candidate, "discarded")
         pending.payload = {**value, "status": "rejected"}
         storage.collect(db, binding_token(row))
@@ -242,7 +211,6 @@ def decide(
         fail(409, "state_reset_confirmation_required")
     from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
     from core.capabilities.plugins.management.installation import apply_normalized as _apply_normalized
-
     try:
         np = normalize_plugin_dir(materialize(db, candidate))
         if np.slug != row.slug:

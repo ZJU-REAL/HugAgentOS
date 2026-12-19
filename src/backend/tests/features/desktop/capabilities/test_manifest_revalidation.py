@@ -8,13 +8,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
 from features.desktop.api import capability_dependencies, capability_manifests
 from features.desktop.capability import manifest_cache, service
 from features.desktop.capability import skills as cloud_skills
+from tests.http_support import make_api_client
 
 USER = "u-1"
 PATHS = {
@@ -37,10 +36,7 @@ def stamp(monkeypatch):
 @pytest.fixture
 def client(stamp, monkeypatch):
     monkeypatch.setattr(capability_dependencies, "public_content", lambda _uid, value, **_k: value())
-    app = FastAPI()
-    app.include_router(capability_manifests.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: USER
-    return TestClient(app)
+    return make_api_client(capability_manifests.router, overrides={capability_dependencies.require_capability_user: lambda: USER})
 
 
 def _manifest(name="a"):

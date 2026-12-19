@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Button } from 'antd';
 import { ArrowLeft, ExternalLink, RefreshCw } from 'lucide-react';
-import { ApiDocPanel } from './components/apidoc';
+import { ApiDocPanel } from './components/apidoc/ApiDocPanel';
 import { IconButton } from './components/ui';
 import { useAdminPlatformFavicon } from './hooks/useDocumentFavicon';
 import { usePageConfig, usePageConfigPolling } from './hooks/usePageConfig';

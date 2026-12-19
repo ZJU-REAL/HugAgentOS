@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
-import type net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
+import { serveHttp as serve } from '../_helpers.ts';
 import {
   bridgeUserJson,
   fetchCloudUser,
@@ -103,20 +103,6 @@ test('bridge user is namespaced by cloud host and port', () => {
   assert.throws(() => bridgeUserJson('http://10.0.0.1:8080', { user_center_id: ' ', user_id: 'id7' }), /user_center_id/);
   assert.throws(() => bridgeUserJson('not a url', { user_center_id: 'u1' }));
 });
-
-async function serve(handler: http.RequestListener) {
-  const server = http.createServer(handler);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as net.AddressInfo;
-  return {
-    base: `http://127.0.0.1:${port}`,
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
-}
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve) => {

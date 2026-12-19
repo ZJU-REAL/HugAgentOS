@@ -4,7 +4,6 @@ from features.desktop.capabilities import skills_state
 
 import core.agent_runtime.runner as runner
 import core.chat.runtime.admission as admission
-import core.db.engine as db_engine
 import core.runs.events.store as store
 import orchestration.loops.admission as loops_admission
 import pytest
@@ -32,7 +31,6 @@ def local_project(tmp_path, monkeypatch):
         db.commit()
     yield factory, tmp_path
     engine.dispose()
-
 
 
 @pytest.fixture

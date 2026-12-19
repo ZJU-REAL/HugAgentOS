@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
+from core.harness.registry._slot import SingleSlot
 
 
 @dataclass(frozen=True)
@@ -25,23 +26,7 @@ class ResourceOwner:
     revoke_session: Callable[..., Any]
 
 
-def register_resource_owner(owner: ResourceOwner) -> None:
-    registration_state().owner = owner
-
-
-def resource_owner() -> ResourceOwner:
-    if registration_state().owner is None:
-        raise RuntimeError("Host must register the application resource owner")
-    return registration_state().owner
-
-
-@dataclass
-class RegistrationState:
-    owner: ResourceOwner | None = None
-
-
-_REGISTRATIONS = RegistrationState()
-
-
-def registration_state() -> RegistrationState:
-    return _REGISTRATIONS
+_slot = SingleSlot("owner", error="Host must register the application resource owner")
+registration_state = _slot.accessor()
+register_resource_owner = _slot.register
+resource_owner = _slot.require

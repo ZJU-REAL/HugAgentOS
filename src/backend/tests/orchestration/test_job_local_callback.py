@@ -13,17 +13,14 @@ import pytest
 
 
 @pytest.mark.parametrize("port_var", ["PORT", "BACKEND_PORT"])
-def test_local_candidates_use_current_backend_port(monkeypatch, port_var):
-    monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
-    monkeypatch.delenv("PORT", raising=False)
-    monkeypatch.delenv("BACKEND_PORT", raising=False)
-    monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setenv("SANDBOX_PROVIDER", "script_runner")
-    monkeypatch.setenv(port_var, "32201")
+def test_local_candidates_use_current_backend_port(callback_env, port_var):
+    env = dict(JOB_CALLBACK_URL=None, PORT=None, BACKEND_PORT=None)
+    env.update(DEPLOY_PROFILE="local", SANDBOX_PROVIDER="script_runner", **{port_var: "32201"})
+    callback_env(**env)
     assert callback.callback_base_candidates() == ["http://127.0.0.1:32201"]
 
 
-def test_local_probe_reaches_backend_with_private_python(monkeypatch, tmp_path):
+def test_local_probe_reaches_backend_with_private_python(monkeypatch, callback_env, tmp_path):
     class HealthHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200 if self.path == "/health" else 404)
@@ -39,10 +36,12 @@ def test_local_probe_reaches_backend_with_private_python(monkeypatch, tmp_path):
     private_dir.mkdir()
     python = private_dir / "python"
     python.symlink_to(sys.executable)
-    monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
-    monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setenv("SANDBOX_PROVIDER", "script_runner")
-    monkeypatch.setenv("PORT", str(server.server_port))
+    callback_env(
+        JOB_CALLBACK_URL=None,
+        DEPLOY_PROFILE="local",
+        SANDBOX_PROVIDER="script_runner",
+        PORT=str(server.server_port),
+    )
     monkeypatch.setenv("PY_BIN", str(python))
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
 

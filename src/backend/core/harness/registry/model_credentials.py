@@ -1,43 +1,36 @@
 """Host-selected request authorization; no execution-environment imports."""
 from __future__ import annotations
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Protocol
+from core.harness.registry._slot import BundleSlot
+
+_slot = BundleSlot("resolver", "provider")
+registration_state = _slot.accessor()
 
 
-def register_request_header_resolver(resolver: Callable | None) -> None:
-    registration_state().resolver = resolver
+def register_request_header_resolver(resolver) -> None:
+    _slot.resolver = resolver
 
 
 def prepare_request_headers(api_key, base_url, captured_state=None):
-    if registration_state().resolver is not None:
-        return registration_state().resolver(api_key, base_url, captured_state)
+    if _slot.resolver is not None:
+        return _slot.resolver(api_key, base_url, captured_state)
     return {"Content-Type": "application/json", "Authorization": "Bearer " + api_key}
 
 
-class ModelCredentialProvider(Protocol):
-    """Host contract for account-bound references and request authorization."""
-    def is_reference(self, value): ...
-    def bind(self, reference, base_url): ...
-    def request_hook(self, reference, base_url): ...
-    def sync_client_kwargs(self, reference, base_url, *, timeout=600): ...
-
-
-def register_model_credential_provider(provider):
-    registration_state().provider = provider
+def register_model_credential_provider(provider) -> None:
+    _slot.provider = provider
 
 
 def require_provider():
-    if registration_state().provider is None:
+    if _slot.provider is None:
         from core.harness.capability_errors import CloudUnavailable
+
         raise CloudUnavailable("Model credential provider is not registered")
-    return registration_state().provider
+    return _slot.provider
 
 
 def is_reference(value):
-    if registration_state().provider is not None:
-        return registration_state().provider.is_reference(value)
-    # A persisted reference must never be sent as a literal bearer credential.
+    if _slot.provider is not None:
+        return _slot.provider.is_reference(value)
     return isinstance(value, str) and value.startswith("desktop-capability:")
 
 
@@ -53,16 +46,3 @@ def sync_client_kwargs(reference, base_url, *, timeout=600):
     if not is_reference(reference):
         return {}
     return require_provider().sync_client_kwargs(reference, base_url, timeout=timeout)
-
-
-@dataclass
-class RegistrationState:
-    resolver: Callable | None = None
-    provider: ModelCredentialProvider | None = None
-
-
-_REGISTRATIONS = RegistrationState()
-
-
-def registration_state() -> RegistrationState:
-    return _REGISTRATIONS

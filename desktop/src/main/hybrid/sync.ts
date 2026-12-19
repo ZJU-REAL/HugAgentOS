@@ -21,7 +21,7 @@ export interface BridgeContext {
   notifyChanged(): void;
 }
 
-export async function pushCapabilityOnce(
+async function pushCapabilityOnce(
   ctx: BridgeContext,
   capabilityToken: string,
   expiresIn: number,

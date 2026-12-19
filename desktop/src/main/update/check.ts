@@ -16,7 +16,7 @@ import { MINISIGN_MAX_BYTES, UPDATE_USER_AGENT } from '../constants.ts';
 
 const MANIFEST_TIMEOUT_MS = 30_000;
 
-export interface FindUpdateOptions {
+interface FindUpdateOptions {
   updateBase: string;
   target: PayloadTarget;
   currentVersion: string;

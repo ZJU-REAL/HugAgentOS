@@ -1,6 +1,5 @@
 """Desktop implementation of the kernel's per-run capability contracts."""
 
-
 class DesktopRunCapabilityProvider:
     def cloud_plugin_selection(self, plugin_id, user_id):
         from features.desktop.capabilities.invocation import cloud_plugin_selection
@@ -29,7 +28,6 @@ class DesktopRunCapabilityProvider:
     async def prepare(self, request, **selection):
         from features.desktop.run_capabilities.preparation import device_preparation
         return await device_preparation(request, **selection)
-
 
 class PreparedCapabilityOperations:
     def skill_loader(self):
@@ -79,7 +77,6 @@ class PreparedCapabilityOperations:
             binding = self.mcp_bindings.get(server_id)
             if binding is not None:
                 from features.desktop.capabilities import registry
-
                 relationships = latest.dependency_report.get("connector_parents", {})
                 parents = {
                     *relationships.get(server_id, []),
@@ -97,18 +94,15 @@ class PreparedCapabilityOperations:
             _, profile, key = binding["install_id"].split(":", 2)
             if profile == "local-json":
                 from features.desktop.capabilities.mcp_json import local_server_configs
-
                 return key in local_server_configs()
             if profile == LOCAL_PROFILE:
                 from core.capabilities.mcp.service import McpServerConfigService
-
                 service = McpServerConfigService.get_instance()
                 return key in {
                     **service.get_all_servers(enabled_only=True),
                     **service.get_owned_servers(self.user_id, enabled_only=True),
                 }
             from features.desktop.bridge.gateway import cloud_gateway_mcp_configs
-
             return server_id in cloud_gateway_mcp_configs([server_id])
         except (CapabilityError, OSError):
             return False

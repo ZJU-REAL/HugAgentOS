@@ -18,6 +18,7 @@ from personal_agent.context import AgentContext
 from personal_agent.models import PersonalDevice, PersonalDeviceCommand, PersonalWorkItem
 from personal_agent.tasks import approvals
 from personal_agent.tasks.execution import current_execution
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on, sessions  # noqa: F401
 
 NEW = sorted({"observe", "click", "double_click", "right_click", "move", "type", "key", "scroll",
@@ -34,10 +35,10 @@ def image(fmt="PNG", color="blue"):
 def world(sessions, monkeypatch):
     from personal_agent.delivery import delivery
     from personal_agent.computer import computer_wait
-    for target in ("personal_agent.tasks.guards", "personal_agent.computer.computer_wait",
-                   "personal_agent.tasks.approvals", "personal_agent.computer.devices"):
-        monkeypatch.setattr(target + ".SessionLocal", sessions)
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
+    patch_pa_db(
+        monkeypatch, sessions, delivery,
+        "personal_agent.computer.computer_wait", "personal_agent.tasks.approvals", "personal_agent.computer.devices",
+    )
     cache = LocalEphemeralState()
     monkeypatch.setattr("core.infra.ephemeral.get_ephemeral_state", lambda: cache)
     monkeypatch.setattr(computer_wait, "get_ephemeral_state", lambda: cache)

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { chromium } from 'playwright';
-import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withHttpFixturePage } from './lib/browser-harness.mjs';
 const evidence = resolve('../../.scratch/component-e2e');
 await mkdir(evidence, { recursive: true });
 const fixture = `
@@ -59,47 +57,41 @@ function Fixture() {
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `;
-const bundle=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,splitting:true,write:false,
- format:'esm',jsx:'automatic',outdir:'fixture',entryNames:'fixture',define:{'import.meta.env':'{}'},
- loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-const scripts=new Map(bundle.outputFiles.filter(f=>f.path.endsWith('.js')).map(f=>['/'+f.path.split('/').pop(),f.text]));
-const css=(bundle.outputFiles.find(f=>f.path.endsWith('.css'))?.text||'')+' html,body{height:auto;overflow:auto;}';
-const uploads=new Map();
-const server=createServer(async(req,res)=>{
- const url=new URL(req.url,'http://localhost');
- if(url.pathname==='/stream') {
-  res.writeHead(200,{'Content-Type':'text/event-stream'});
-  const frame=data=>'data: '+JSON.stringify(data)+'\n\n';
-  res.write(frame({type:'thinking',delta:'先检查附件格式。'}));
-  setTimeout(()=>res.write(frame({type:'thinking',delta:'然后核对数据和结论。'})),500);
-  setTimeout(()=>res.write(frame({type:'content',delta:'**结果**\n\n附件内容已核对。'})),2000);
-  setTimeout(()=>res.end('data: [DONE]\n\n'),2500);return;
- }
- if(url.pathname.endsWith('/v1/file/upload')) {
-  let body='';for await(const chunk of req)body+=chunk;
-  const filename=body.match(/filename="([^"]+)"/)?.[1]||'file';
-  const count=(uploads.get(filename)||0)+1;uploads.set(filename,count);
-  const reply=()=>{
-   res.setHeader('Content-Type','application/json');
-   if(filename.includes('retry')&&count===1){res.statusCode=503;res.end(JSON.stringify({detail:'temporary test failure'}));}
-   else res.end(JSON.stringify({code:20000,data:{file_id:'test-'+count,download_url:'/files/test-'+count}}));
-  };
-  setTimeout(reply,filename.includes('slow')?1000:200);return;
- }
- if(scripts.has(url.pathname)){res.setHeader('Content-Type','text/javascript');res.end(scripts.get(url.pathname));return;}
- if(url.pathname==='/fixture.css'){res.setHeader('Content-Type','text/css');res.end(css);return;}
- if(url.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:20000,data:[]}));return;}
- if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>');return;}
- try{const path=resolve('public','.'+url.pathname);if(!path.startsWith(resolve('public')+'/'))throw new Error('invalid path');res.setHeader('Content-Type',path.endsWith('.svg')?'image/svg+xml':path.endsWith('.png')?'image/png':path.endsWith('.gif')?'image/gif':'application/octet-stream');res.end(await readFile(path));}
- catch{res.statusCode=404;res.end();}
-});
-await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-const results=[];
-const check=(name)=>{results.push(name);console.log('PASS',name)};
-try {
- const page=await browser.newPage({viewport:{width:1100,height:1000}});
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
+const uploads = new Map(), results = [], check = (name) => { results.push(name); console.log('PASS', name); };
+await withHttpFixturePage({
+  outdir: 'fixture', write: false, splitting: true, contents: fixture, viewport: { width: 1100, height: 1000 },
+  goto: false, apiJson: { code: 20000, data: [] }, style: 'html,body{height:auto;overflow:auto;}',
+  loader: { '.css': 'css', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
+  onRequest: async (req, res, url) => {
+    if (url.pathname === '/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      const frame = data => 'data: ' + JSON.stringify(data) + '\n\n';
+      res.write(frame({ type: 'thinking', delta: '先检查附件格式。' }));
+      setTimeout(() => res.write(frame({ type: 'thinking', delta: '然后核对数据和结论。' })), 500);
+      setTimeout(() => res.write(frame({ type: 'content', delta: '**结果**\n\n附件内容已核对。' })), 2000);
+      setTimeout(() => res.end('data: [DONE]\n\n'), 2500); return;
+    }
+    if (url.pathname.endsWith('/v1/file/upload')) {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const filename = body.match(/filename="([^"]+)"/)?.[1] || 'file';
+      const count = (uploads.get(filename) || 0) + 1; uploads.set(filename, count);
+      setTimeout(() => {
+        res.setHeader('Content-Type', 'application/json');
+        if (filename.includes('retry') && count === 1) { res.statusCode = 503; res.end(JSON.stringify({ detail: 'temporary test failure' })); }
+        else res.end(JSON.stringify({ code: 20000, data: { file_id: 'test-' + count, download_url: '/files/test-' + count } }));
+      }, filename.includes('slow') ? 1000 : 200); return;
+    }
+    if (url.pathname !== '/' && !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/fixture') && !/^\/chunk-/.test(url.pathname)) {
+      try {
+        const p = resolve('public', '.' + url.pathname);
+        if (!p.startsWith(resolve('public') + '/')) throw new Error('invalid path');
+        res.setHeader('Content-Type', p.endsWith('.svg') ? 'image/svg+xml' : p.endsWith('.png') ? 'image/png' : p.endsWith('.gif') ? 'image/gif' : 'application/octet-stream');
+        res.end(await readFile(p)); return;
+      } catch {}
+    }
+    return false;
+  },
+}, async ({ page, errors, server }) => {
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.getByRole('button',{name:'开始流式回复',exact:true}).click();
  const thinking=page.locator('.jx-msg.assistant .jx-trs').first();
@@ -175,5 +167,5 @@ try {
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  check('深色、390px窄屏及减少动效');
  assert.deepEqual(errors,[]);check('浏览器无运行时异常');
-} finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
+});
 console.log(JSON.stringify({passed:results.length,evidence}));

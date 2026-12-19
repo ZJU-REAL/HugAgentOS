@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { Button, message } from 'antd';
 import { RefreshCw, Star, StarOff } from 'lucide-react';
-import { getAutomationRuns, updateSession } from '../../api';
+import { getAutomationRuns, updateSession, getSession } from '../../api';
 import { t } from '../../i18n';
 import { useCatalogStore, useChatStore } from '../../stores';
 import { useAutomationChatStore } from '../../stores/automationChatStore';
@@ -10,7 +10,9 @@ import type { ResourceItem } from '../../types';
 import { formatListTime } from '../../utils/listTime';
 import { undoToast } from '../common/undoToast';
 import { Blank, FrameTop, IconButton, List, ListSkeleton, Page, Row, SearchAction, Split } from '../ui';
-import { ConversationPreview } from './ConversationPreview';
+import { reloadChatHistory } from '../../hooks/chatHistoryLoader';
+import { useResetOnChange } from '../../hooks/useResetOnChange';
+import { ConversationView } from '../chat/ConversationView';
 
 const automationId = (item: ResourceItem) => item.source_chat_id?.startsWith('automation:') ? item.source_chat_id.slice('automation:'.length) : null;
 
@@ -72,4 +74,37 @@ export function SpaceFavorites() {
     </FrameTop>
     <ConversationPreview chatId={current.source_chat_id} onContinue={() => openFavorite(current)} />
   </>}</Split>;
+}
+
+const noExport = async () => {};
+
+/** 只看不聊：在列表旁边读一段对话。 */
+function ConversationPreview({ chatId, onContinue }: { chatId: string; onContinue: () => void }) {
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const chatListRef = useRef<HTMLDivElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  useResetOnChange([chatId, attempt], () => setState('loading'));
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const chats = useChatStore.getState();
+      if (!chats.store.chats[chatId]) {
+        const chat = await getSession(chatId);
+        if (!active) return;
+        chats.updateStore(value => ({ ...value, chats: { ...value.chats, [chatId]: chat } }));
+      }
+      if (!await reloadChatHistory(chatId)) throw new Error(chatId);
+      if (active) setState('ready');
+    })().catch(() => { if (active) setState('failed'); });
+    return () => { active = false; };
+  }, [chatId, attempt]);
+  if (state === 'loading') return <div className="jx-spacePreviewState"><ListSkeleton rows={4} /></div>;
+  if (state === 'failed') return <div className="jx-spacePreviewState"><Blank inline error title={t('对话加载失败')}
+    onRetry={() => setAttempt(value => value + 1)} /></div>;
+  return <ConversationView key={chatId} chatId={chatId} variant="compact" className="jx-spacePreview" composerOverride={<></>}
+    send={onContinue} exportChatRecord={noExport} handleFileSelect={() => {}} removeFile={() => {}}
+    inputRef={inputRef} fileInputRef={fileInputRef} chatListRef={chatListRef} messagesEndRef={messagesEndRef} />;
 }

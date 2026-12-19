@@ -27,8 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # ── config (read once at import, refreshed via singleton) ──────────────
 
-_PROMPT_TEMPLATE = """/no_think
-根据以下用户提问和助手回答，生成1-3个用户可能想继续追问的延伸问题。
+_PROMPT_TEMPLATE = """根据以下用户提问和助手回答，生成1-3个用户可能想继续追问的延伸问题。
 
 用户提问：{user_message}
 

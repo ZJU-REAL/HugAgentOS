@@ -1,22 +1,20 @@
 """Memory and intent candidates built from per-user memory scans."""
 from __future__ import annotations
+
 import hashlib
-from typing import Any, Dict, List
-from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
-from core.evolution.constants import ASSET_MEMORY, ASSET_SKILL, RISK_HIGH, RISK_MEDIUM
-from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 import logging
+from typing import Any, Dict, List
+
+from core.evolution.constants import ASSET_MEMORY, ASSET_SKILL, RISK_HIGH, RISK_MEDIUM
 from core.evolution.cycle import candidate_records
+from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
+from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 
 logger = logging.getLogger(__name__)
 
-def memory_scan_findings(views: List[Dict[str, Any]]) -> List[Any]:
-    """Scan every contributing user's store.
 
-    Per user, because the store is per user: near-duplicates and contradictions
-    only mean anything within one person's memories, and a cross-user scan would
-    both mean nothing and read what it has no business reading.
-    """
+def memory_scan_findings(views: List[Dict[str, Any]]) -> List[Any]:
+    """Scan each contributing user's memory store."""
     from core.evolution.generators.memory_scan import scan_user_memories
 
     retrieved: Dict[str, Dict[str, int]] = {}
@@ -42,14 +40,8 @@ def memory_scan_findings(views: List[Dict[str, Any]]) -> List[Any]:
 def memory_candidates(
     extras: Dict[str, Any], views: List[Dict[str, Any]], *, dry_run: bool
 ) -> List[Dict[str, Any]]:
-    """One memory candidate per user, carrying that user's operations.
-
-    Grouped per user rather than per operation because the approval question is
-    "may the system reorganise *my* memories", and answering it forty times for
-    forty entries is not review, it is attrition.
-    """
-    memory = extras.get("memory") or {}
-    ops = memory.get("ops") or []
+    """Build one memory reorganisation candidate per user."""
+    ops = (extras.get("memory") or {}).get("ops") or []
     if not ops:
         return []
 
@@ -62,54 +54,37 @@ def memory_candidates(
     by_user: Dict[str, List[Any]] = {}
     for op in ops:
         owner = owner_by_ref.get(op.memory_ref, "")
-        if not owner:
-            # An operation whose subject cannot be identified must not be
-            # proposed: applying it would need a user id, and guessing one is
-            # how a change lands on the wrong person's memories.
-            continue
-        by_user.setdefault(owner, []).append(op)
+        if owner:
+            by_user.setdefault(owner, []).append(op)
 
     created: List[Dict[str, Any]] = []
     for user_id, user_ops in by_user.items():
-        # Duplicates, contradictions and stale entries are properties of the
-        # store, found by scanning it — not a conflict with any one request.
+        reasons = "；".join(op.reason for op in user_ops[:3])
         decision = aggregate_finding(
             target=ASSET_MEMORY,
-            explanation="；".join(op.reason for op in user_ops[:3]),
+            explanation=reasons,
             confidence=confidence_from_evidence(len(user_ops), saturates_at=8),
             evidence_count=len(user_ops),
         )
         if not decision.may_produce_candidate:
             continue
 
-        asset_id = "mem-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12]
+        refs = [op.memory_ref for op in user_ops][:20]
         ir = EvolutionIR(
             target_kind="memory",
-            target_asset_id=asset_id,
+            target_asset_id="mem-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12],
             base_version="current",
             operation="merge" if any(op.operation == "merge" for op in user_ops) else "reweight",
-            hypothesis=(
-                f"记忆库有 {len(user_ops)} 处需要重组："
-                + "；".join(op.reason for op in user_ops[:3])
-            ),
-            changes=[
-                {
-                    "user_id": user_id,
-                    "operations": [op.to_dict() for op in user_ops],
-                }
-            ],
-            evidence_refs=[op.memory_ref for op in user_ops][:20],
-            # Changing what a person's agent remembers is never low risk, and
-            # the scope is that person alone.
+            hypothesis=f"记忆库有 {len(user_ops)} 处需要重组：{reasons}",
+            changes=[{"user_id": user_id, "operations": [op.to_dict() for op in user_ops]}],
+            evidence_refs=refs,
             risk_tier=RISK_MEDIUM,
             scope={"level": "user", "user_id": user_id},
             rollback=Rollback(version_id="current", triggers=["user_disable"]),
             evaluation_plan={"replay_set": "personal", "primary_metric": "task_success"},
         )
         try:
-            validate_ir(
-                ir, credit_decision=decision.to_dict(), allowed_scopes=["user", "workspace"]
-            )
+            validate_ir(ir, credit_decision=decision.to_dict(), allowed_scopes=["user", "workspace"])
         except InvariantViolation as violation:
             logger.info("[evolution-loop] memory candidate rejected: %s", violation.code)
             continue
@@ -117,19 +92,11 @@ def memory_candidates(
             created.append({"dry_run": True, "kind": "memory", "user_id": user_id})
             continue
         candidate_id = candidate_records.persist_candidate(
-            ir,
-            credit=decision.to_dict(),
-            proposer="memory_engine",
-            evidence_refs=[op.memory_ref for op in user_ops][:20],
+            ir, credit=decision.to_dict(), proposer="memory_engine", evidence_refs=refs
         )
         if candidate_id:
             created.append(
-                {
-                    "candidate_id": candidate_id,
-                    "kind": "memory",
-                    "user_id": user_id,
-                    "operations": len(user_ops),
-                }
+                {"candidate_id": candidate_id, "kind": "memory", "user_id": user_id, "operations": len(user_ops)}
             )
     return created
 
@@ -137,28 +104,12 @@ def memory_candidates(
 def intent_skill_candidates(
     extras: Dict[str, Any], views: List[Dict[str, Any]], *, dry_run: bool
 ) -> List[Dict[str, Any]]:
-    """Recurring intents, compiled through the unified skill candidate engine.
-
-    The intent finding says a capability is missing; it does not say what the
-    capability is. The engine resolves the cluster's evidence into an immutable
-    pack, derives the deterministic structure (tools, boundaries, dependencies),
-    has the model write only the document, and validates the layered contract —
-    the same chain the tool-sequence path uses, so identical evidence can no
-    longer produce structurally different skills depending on which engine
-    noticed it first.
-    """
+    """Compile recurring intents through the unified skill candidate engine."""
+    from core.evolution.constants import STATUS_CREATED, STATUS_DRY_RUN, STATUS_NOT_WRITTEN, STATUS_REJECTED
     from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
-    from core.evolution.constants import (
-        STATUS_CREATED,
-        STATUS_DRY_RUN,
-        STATUS_NOT_WRITTEN,
-        STATUS_REJECTED,
-    )
 
     findings = [
-        f
-        for f in (extras.get("intent") or {}).get("findings", [])
-        if f.get("action") == "skill_candidate"
+        f for f in (extras.get("intent") or {}).get("findings", []) if f.get("action") == "skill_candidate"
     ]
     if not findings:
         return []
@@ -173,12 +124,10 @@ def intent_skill_candidates(
         if not episodes:
             continue
 
-        # The cluster mostly *succeeded* — that is a precondition for
-        # distilling it. Declaring the turns failed to satisfy the failure
-        # attributor would contradict the very check that let this through.
+        reason = str(finding.get("reason") or "")
         decision = aggregate_finding(
             target=ASSET_SKILL,
-            explanation=str(finding.get("reason") or ""),
+            explanation=reason,
             confidence=confidence_from_evidence(len(episode_ids), saturates_at=10),
             evidence_count=len(episode_ids),
         )
@@ -189,7 +138,7 @@ def intent_skill_candidates(
         spec = SkillCandidateSpec(
             asset_id=asset_id,
             proposer="intent_engine",
-            hypothesis=str(finding.get("reason") or ""),
+            hypothesis=reason,
             views=episodes,
             intent_cluster=cluster,
             procedures=procedures_for_cluster(cluster, views),
@@ -206,47 +155,32 @@ def intent_skill_candidates(
         status = outcome.get("status")
         if status == STATUS_NOT_WRITTEN:
             created.append(
-                {
-                    "kind": "recurring_intent",
-                    "asset_id": asset_id,
-                    "written": False,
-                    "why_not": outcome.get("why_not") or {},
-                }
+                {"kind": "recurring_intent", "asset_id": asset_id, "written": False, "why_not": outcome.get("why_not") or {}}
             )
         elif status == STATUS_REJECTED:
             logger.info(
                 "[evolution-loop] intent candidate rejected: %s %s",
-                outcome.get("code"),
-                outcome.get("violations") or "",
+                outcome.get("code"), outcome.get("violations") or "",
             )
         elif status == STATUS_DRY_RUN:
             created.append({"dry_run": True, "kind": "recurring_intent", "asset_id": asset_id})
         elif status == STATUS_CREATED:
-            created.append(
-                {
-                    "candidate_id": outcome["candidate_id"],
-                    "kind": "recurring_intent",
-                    "asset_id": asset_id,
-                    "written": True,
-                    "attempts": outcome.get("attempts", 0),
-                    "evidence_pack_id": outcome.get("pack_id", ""),
-                }
-            )
+            created.append({
+                "candidate_id": outcome["candidate_id"],
+                "kind": "recurring_intent",
+                "asset_id": asset_id,
+                "written": True,
+                "attempts": outcome.get("attempts", 0),
+                "evidence_pack_id": outcome.get("pack_id", ""),
+            })
     return created
 
 
-def procedures_for_cluster(
-    cluster: Dict[str, Any], views: List[Dict[str, Any]]
-) -> List[Dict[str, str]]:
-    """The procedural memories retrieved during this intent's episodes.
-
-    These are what makes the resulting document a *compilation* of memory rather
-    than a restatement of a tool list — and their refs are what gets demoted
-    once the skill is live.
-    """
+def procedures_for_cluster(cluster: Dict[str, Any], views: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """Return procedural memories retrieved during this intent's episodes."""
     from core.evolution.generators.memory_scan import procedural_records, to_records
-    from core.memory.ref_shadow import build_ref_id
     from core.memory.constants import LAYER_FACT
+    from core.memory.ref_shadow import build_ref_id
 
     wanted = {str(ref) for ref in (cluster.get("memory_refs") or [])}
     if not wanted:
@@ -270,24 +204,14 @@ def procedures_for_cluster(
             continue
         for record in procedural_records(to_records(raw)):
             ref = build_ref_id(
-                layer=LAYER_FACT,
-                user_id=user_id,
-                workspace_id=record.workspace_id,
-                content_hash=record.content_hash,
+                layer=LAYER_FACT, user_id=user_id, workspace_id=record.workspace_id, content_hash=record.content_hash
             )
             if ref in wanted:
-                procedures.append(
-                    {
-                        "ref": ref,
-                        # Carried because a fleet-wide skill can be compiled from
-                        # several people's memories, and demotion is per-store: a
-                        # bare list of refs has no owner to apply them against, so
-                        # the reverse edge would silently do nothing for exactly
-                        # the candidates that need it most.
-                        "user_id": user_id,
-                        "rule": record.content,
-                        "why": record.why,
-                        "applies_to": record.applies_to,
-                    }
-                )
+                procedures.append({
+                    "ref": ref,
+                    "user_id": user_id,
+                    "rule": record.content,
+                    "why": record.why,
+                    "applies_to": record.applies_to,
+                })
     return procedures

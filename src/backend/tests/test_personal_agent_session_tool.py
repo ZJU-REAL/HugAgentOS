@@ -14,18 +14,13 @@ from personal_agent.sessions import session_watch
 from personal_agent.tools import tools
 from personal_agent.models import PersonalMessageInbox, PersonalSessionOperation as Operation, PersonalWorkItem
 from personal_agent.context import AgentContext
-from tests.db_support import memory_engine, session_factory, share_factory
+from tests.personal_agent_db_support import pa_memory_factory
 from personal_agent.constants import SESSION_RUN_EVENT, SESSION_TOOL_KEY_PREFIX
 
 
 @pytest.fixture
 def db(monkeypatch):
-    engine = memory_engine()
-    factory = session_factory(engine)
-    for module in (approvals, session_tool, session_watch, tools):
-        monkeypatch.setattr(module, "SessionLocal", factory)
-        monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", factory)
-    share_factory(monkeypatch, factory)
+    engine, factory = pa_memory_factory(monkeypatch, approvals, session_tool, session_watch, tools)
     with factory() as session:
         session.add(UserShadow(user_id="owner", user_center_id="owner", username="owner"))
         session.commit()

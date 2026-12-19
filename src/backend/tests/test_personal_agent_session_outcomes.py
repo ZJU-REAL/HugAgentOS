@@ -16,7 +16,7 @@ from personal_agent.context import AgentContext
 from personal_agent.models import PersonalDevice, PersonalSessionOperation as Operation, PersonalWorkItem
 from personal_agent.sessions import session_cloud, session_manager, session_queue, session_tool
 from personal_agent.tasks import approvals
-from tests.db_support import memory_engine, session_factory, share_factory
+from tests.personal_agent_db_support import pa_memory_factory
 from personal_agent.constants import RECONCILED, SESSION_RECEIPT_GRACE_S
 
 OLD_UNKNOWN = {"outcome_unknown": True, "error": "local_failure; check the result before retry"}
@@ -24,12 +24,7 @@ OLD_UNKNOWN = {"outcome_unknown": True, "error": "local_failure; check the resul
 
 @pytest.fixture
 def factory(monkeypatch):
-    engine = memory_engine()
-    make = session_factory(engine)
-    for module in (approvals, session_tool, devices):
-        monkeypatch.setattr(module, "SessionLocal", make)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", make)
-    share_factory(monkeypatch, make)
+    engine, make = pa_memory_factory(monkeypatch, approvals, session_tool, devices)
     # Every write runs without a card here; the approval gate has its own tests.
     monkeypatch.setattr(approvals, "preapproved", lambda mode, action: True)
     monkeypatch.setattr(session_manager, "POLL_SEC", 0.05)

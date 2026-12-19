@@ -14,7 +14,7 @@ import { cascadePosition, closeDecisionFromPref } from './win32.ts';
  * Linux credential store: libsecret's CLI, secrets only through stdin. Entries carry the brand's
  * `service` attribute (Brand.secretService, "HugAgentOS" for HugAgentOS) and the account key.
  */
-export function secretToolStore(service: string): CredentialStore {
+function secretToolStore(service: string): CredentialStore {
   return {
     read(key) {
       const out = spawnSync('secret-tool', ['lookup', 'service', service, 'account', key], { encoding: 'utf8' });

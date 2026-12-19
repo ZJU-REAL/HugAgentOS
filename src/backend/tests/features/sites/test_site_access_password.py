@@ -5,14 +5,12 @@ import time
 import pytest
 from features.sites.api import sites_serve
 from features.sites.rate_limit import UNLOCK_LIMIT
-from core.db.engine import get_db
 from core.db.models import UserShadow
 from features.sites import password as site_password
 from features.sites.service import SiteService
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tests.db_support import share_session
 from features.sites.constants import ACCESS_COOKIE_NAME
+from tests.http_support import make_api_app, make_api_client, make_user
 
 FILES = [("index.html", b"<h1>secret</h1>"), ("app.js", b"console.log(1)")]
 
@@ -37,10 +35,7 @@ def client(db_session, monkeypatch):
     monkeypatch.setattr('features.sites.rate_limit.redis_configured', lambda: False)
     from types import SimpleNamespace
     monkeypatch.setattr('features.sites.rate_limit.settings', SimpleNamespace(deploy=SimpleNamespace(is_local=True)))
-    app = FastAPI()
-    app.include_router(sites_serve.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
+    app = make_api_app(sites_serve.router, db_session=db_session, monkeypatch=monkeypatch)
     from features.sites import rate_limit as site_rate_limit
     site_rate_limit._rate_buckets.clear()
     site_rate_limit._unlock_buckets.clear()
@@ -211,14 +206,7 @@ def test_management_endpoints_set_and_clear_the_password(svc, owner, db_session,
     from features.sites.api import sites as sites_routes
     from core.auth.backend import UserContext, get_current_user
 
-    app = FastAPI()
-    app.include_router(sites_routes.router)
-    app.dependency_overrides[get_db] = lambda: db_session
-    share_session(monkeypatch, db_session)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id=owner.user_id, user_center_id=owner.user_id, username=owner.user_id
-    )
-    api = TestClient(app)
+    api = make_api_client(sites_routes.router, db_session=db_session, user=make_user(owner.user_id), monkeypatch=monkeypatch)
     site = _site(svc, owner)
 
     assert api.get(f"/v1/sites/{site.site_id}").json()["data"]["has_password"] is False

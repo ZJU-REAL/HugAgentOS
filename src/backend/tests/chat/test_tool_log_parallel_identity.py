@@ -81,3 +81,21 @@ def test_arguments_still_backfill_into_the_open_call():
 
     (entry,) = log
     assert entry["tool_args"] == {"cmd": "a"}
+
+
+def test_attach_subagent_step_reports_whether_it_changed_the_card():
+    from core.chat import tool_log
+
+    log: list = [{"tool_name": "call_subagent", "tool_id": "parent"}]
+    assert attach_subagent_step(log, "parent", {"sub_type": "content", "delta": "x"}) is True  # sub_steps opened
+    assert attach_subagent_step(log, "parent", {"sub_type": "content", "delta": "x"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "job_progress", "done": 1}) is False
+    assert attach_subagent_step(log, "other", {"sub_type": "thinking", "delta": "x"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": ""}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": "a", "agent_name": "n"}) is True
+    log[0]["sub_steps"][-1]["text"] = "t" * tool_log._SUBSTEP_OUTPUT_CAP
+    assert attach_subagent_step(log, "parent", {"sub_type": "thinking", "delta": "more"}) is False
+    assert attach_subagent_step(log, "parent", {"sub_type": "tool_call", "tool_id": "s1", "tool_name": "bash"}) is True
+
+    full: list = [{"tool_name": "call_subagent", "tool_id": "p", "sub_steps": [{"kind": "tool"}] * tool_log._SUBSTEP_MAX_STEPS}]
+    assert attach_subagent_step(full, "p", {"sub_type": "tool_call", "tool_id": "s9", "tool_name": "bash"}) is False

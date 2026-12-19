@@ -11,37 +11,10 @@ from core.evolution.profiles import user_settings as user_settings_module
 from core.evolution.profiles.user_settings import SETTING_KEY
 from core.evolution.constants import PRIVACY_PRIVATE, PRIVACY_TENANT
 
-import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
-from core.db.models.evolution import (
-    EvolutionCandidate,
-    EvolutionEpisode,
-    EvolutionTraceEvent,
-)
+from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode
 from core.evolution.profiles import user_settings as US
-
-
-@pytest.fixture
-def db(monkeypatch):
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            EvolutionEpisode.__table__,
-            EvolutionTraceEvent.__table__,
-            EvolutionCandidate.__table__,
-        ],
-    )
-    factory = sessionmaker(bind=engine)
-    monkeypatch.setattr(US, "SessionLocal", factory, raising=False)
-    from core.evolution.profiles import personal_review
-    monkeypatch.setattr(personal_review, "SessionLocal", factory, raising=False)
-    session = factory()
-    yield session
-    session.close()
 
 
 # ── Semantics of the setting ─────────────────────────────────────────────────

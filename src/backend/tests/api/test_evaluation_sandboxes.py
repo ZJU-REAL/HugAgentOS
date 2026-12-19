@@ -1,18 +1,13 @@
 """The evaluation control plane is not an ordinary chat capability."""
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from core.auth.backend import UserContext, get_current_user
+from tests.http_support import make_api_app, make_user
 
 
 @pytest.fixture
 def client(monkeypatch):
     from features.evaluation.api import evaluation_sandboxes as routes
-    app = FastAPI()
-    app.include_router(routes.router)
-    app.dependency_overrides[get_current_user] = lambda: UserContext(
-        user_id="eval-user", user_center_id="eval-user", username="Evaluator"
-    )
+    app = make_api_app(routes.router, user=make_user('eval-user', 'Evaluator'))
     monkeypatch.setenv("CONFIG_TOKEN", "control-secret")
     with TestClient(app) as client:
         yield client

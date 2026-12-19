@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Dropdown, Input, Modal, Segmented, message, type MenuProps } from 'antd';
 import { ClipboardList, CloudUpload, Download, History, KeyRound, MessageSquareCode, Pencil, Plus, Power, Store, TextCursorInput, Trash2, Upload } from 'lucide-react';
@@ -8,13 +8,13 @@ import {
 } from '../../api';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
-import { useAgentStore, type UserAgentItem } from '../../stores/agentStore';
+import { useAgentStore, type UserAgentItem, type AvailableResources } from '../../stores/agentStore';
 import { useAuthStore } from '../../stores/authStore';
 import type { AgentMarketSubmission, AgentMarketplaceFetchers } from '../../types';
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { saveBlob } from '../../utils/download';
 import { CapabilityChanges } from '../catalog/CapabilityChanges';
-import { CapabilityLibrary, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow } from '../catalog/library';
+import { CapabilityLibrary, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow, LibraryFacts, LibraryProse } from '../catalog/library';
 import { LibraryEmpty } from '../catalog/LibraryEmpty';
 import { ListingCard } from '../catalog/ListingCard';
 import { useDeviceCapability } from '../catalog/useDeviceCapability';
@@ -23,13 +23,13 @@ import { useListings } from '../catalog/useListings';
 import { ChannelBotsPanel } from '../settings/ChannelBotsPanel';
 import { Row, confirmDanger } from '../ui';
 import { AgentApi } from './AgentApi';
-import { AgentDetail } from './AgentDetail';
+import { formatDayLabel } from '../../utils/listTime';
+import { CapabilityComposer } from '../catalog/CapabilityComposer';
+import { DEFAULT_AGENT_MAX_ITERS, ABILITY_TAB_TITLE, AGENT_MARKETPLACE_CATEGORIES } from '../../constants/catalog';
 import { AgentEditor } from './AgentEditor';
-import { AgentHistory } from './AgentHistory';
 import { AgentIcon } from './AgentIcon';
 import { useAgentMarket } from './useAgentMarket';
 import { searchGroups } from '../catalog/library/selection';
-import { ABILITY_TAB_TITLE, AGENT_MARKETPLACE_CATEGORIES } from '../../constants/catalog';
 
 const NEW = '__new__';
 const MARKET: AgentMarketplaceFetchers = { loadList: getMarketplaceAgents, loadDetail: getMarketplaceAgentDetail, install: installMarketplaceAgent };
@@ -196,4 +196,45 @@ function AgentRename({ agent, onClose }: { agent: UserAgentItem; onClose: () => 
     <Button type="primary" size="small" loading={saving} disabled={!name.trim()} onClick={() => void save()}>{t('保存')}</Button>
     <Button type="text" size="small" onClick={onClose}>{t('取消')}</Button>
   </>} />;
+}
+
+interface AgentDetailProps { agent: UserAgentItem; resources: AvailableResources | null; source?: string; menu: MenuProps['items']; onEdit?: () => void; children?: ReactNode }
+
+function AgentDetail({ agent, resources, source, menu, onEdit, children }: AgentDetailProps) {
+  const policy = useEditionAgentPolicy();
+  const builtin = agent.owner_type === 'builtin';
+  const names = (ids: string[], options?: Array<{ id: string; name: string }>) => (ids || []).map(id => options?.find(item => item.id === id)?.name ?? id);
+  const abilities = [...names(agent.skill_ids, resources?.skills), ...names(agent.mcp_server_ids, resources?.mcp_servers), ...names(agent.plugin_ids, resources?.plugins)];
+  const dates = [agent.updated_at && t('{date} 更新', { date: formatDayLabel(agent.updated_at) }), agent.created_at && t('{date} 创建', { date: formatDayLabel(agent.created_at) })];
+  return <LibraryDetail icon={<AgentIcon agent={agent} size={24} />} title={agent.name} menu={menu} actions={onEdit && <Button size="small" onClick={onEdit}>{t('编辑')}</Button>}
+    footer={agent.is_enabled && <CapabilityComposer key={agent.agent_id} placeholder={t('问“{name}”', { name: agent.name })} use={{ agent }} />}>
+    {children}
+    <LibraryProse markdown={agent.system_prompt || agent.description} />
+    <LibraryFacts items={[
+      { label: t('开场白'), value: agent.welcome_message },
+      { label: t('可用能力'), value: builtin ? t('你启用的全部技能、连接器和插件') : abilities.join(t('、')) },
+      { label: t('知识库'), value: builtin ? t('你能查看的全部') : undefined },
+      { label: t('权限'), value: builtin ? t('和你的账号相同') : undefined },
+      { label: t('谁能用'), value: builtin ? undefined : agent.owner_type === 'user' ? t('仅自己') : policy.scopeLabel(agent) },
+      { label: t('简介'), value: agent.system_prompt ? agent.description : undefined },
+      { label: t('推理轮次'), value: t('最多 {n} 轮', { n: agent.max_iters ?? DEFAULT_AGENT_MAX_ITERS }) },
+      { label: t('完整对话'), value: agent.extra_config?.shared_context ? t('被调用时读取') : t('被调用时不读取') },
+      { label: t('来源'), value: builtin ? t('系统自带') : source },
+      { label: t('版本'), value: builtin ? undefined : [agent.version || 'V1.0', ...dates].filter(Boolean).join(t('，')) },
+    ]} />
+  </LibraryDetail>;
+}
+
+function AgentHistory({ agent, onBack }: { agent: UserAgentItem; onBack: () => void }) {
+  const items = [...(agent.change_history || [])].reverse();
+  return <LibraryDetail title={t('{name}的变更', { name: agent.name })} onBack={onBack}>
+    {!items.length && <div className="jx-libMuted">{t('暂无变更记录')}</div>}
+    {items.map((item, index) => <section key={`${item.timestamp}-${index}`} className="jx-agentChange">
+      <header><strong>{item.content}</strong><span>{[[formatDayLabel(item.timestamp), item.operator_name].filter(Boolean).join(' '), item.version].filter(Boolean).join(t('，'))}</span></header>
+      {item.details?.map((detail, row) => <div key={`${detail.field}-${row}`}>
+        {item.details.length > 1 && <small>{detail.field}</small>}
+        <del>{detail.before}</del><p>{detail.after}</p>
+      </div>)}
+    </section>)}
+  </LibraryDetail>;
 }

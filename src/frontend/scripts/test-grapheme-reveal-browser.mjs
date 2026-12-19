@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { chromium } from 'playwright';
-import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withHttpFixturePage } from './lib/browser-harness.mjs';
 
 const fixture = `
 import React from 'react';
@@ -32,36 +30,18 @@ function Fixture(){
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
 `;
-// splitting keeps dynamic imports as real ES modules. A single-file bundle
-// wraps them in esbuild's async init helpers, and the i18n top-level await
-// then deadlocks on the import cycle through the API client.
-const result=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,splitting:true,
- format:'esm',jsx:'automatic',outdir:'fixture-out',entryNames:'fixture',define:{'import.meta.env':'{}'},loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-const assets=new Map(result.outputFiles.map(f=>['/'+f.path.split('/').pop(),f.text]));
 let stream;
-const server=createServer(async(req,res)=>{
- const url=new URL(req.url,'http://localhost');
- if(url.pathname==='/api/v1/agents/responses'){
-  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache'});
-  stream=res;res.write(': connected\n\n');return;
- }
- if(url.pathname==='/emit'){
-  let body='';for await(const chunk of req)body+=chunk;
-  stream.write('data: '+body+'\n\n');res.end('ok');return;
- }
- if(assets.has(url.pathname)){res.setHeader('Content-Type',url.pathname.endsWith('.css')?'text/css':'text/javascript');res.end(assets.get(url.pathname));return;}
- if(url.pathname.startsWith('/api/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:20000,data:[]}));return;}
- res.setHeader('Content-Type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>');
-});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-const url='http://127.0.0.1:'+server.address().port;
-const evidence=resolve('../../.scratch/grapheme-reveal-e2e');
-await mkdir(evidence,{recursive:true});
-try{
- const page=await browser.newPage();
- const errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.goto(url);
+const evidence = resolve('../../.scratch/grapheme-reveal-e2e');
+await mkdir(evidence, { recursive: true });
+await withHttpFixturePage({
+  outdir: 'fixture-out', write: false, splitting: true, contents: fixture, apiJson: { code: 20000, data: [] },
+  loader: { '.css': 'css', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
+  onRequest: async (req, res, u) => {
+    if (u.pathname === '/api/v1/agents/responses') { res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' }); stream = res; res.write(': connected\n\n'); return; }
+    if (u.pathname === '/emit') { let body = ''; for await (const chunk of req) body += chunk; stream.write('data: ' + body + '\n\n'); res.end('ok'); return; }
+    return false;
+  },
+}, async ({ page, browser, errors, origin: url }) => { try {
  await page.getByRole('button',{name:'start',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.jx-msg.assistant'));
  await page.request.post(url+'/emit',{data:{type:'content',delta:'你好👨‍👩‍👧‍👦é世界'}});
@@ -293,4 +273,4 @@ try{
 
  assert.deepEqual(errors,[]);
  console.log('PASS real SSE → reducer → message bubble: graphemes and reference animation parameters');
-}finally{stream?.end();await browser.close();await new Promise(r=>server.close(r));}
+} finally { stream?.end(); } });

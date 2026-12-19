@@ -4,22 +4,17 @@ The existing active resource is seeded as durable metadata. No worker creation o
 OS-process behavior is asserted by this module.
 """
 
-import io
 import json
 import time
-import zipfile
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from core.auth.backend import UserContext, get_current_user
-from core.db.engine import Base, get_db
+from core.db.engine import Base
 from core.db.models import UserShadow
 from core.db.models.plugin_resource import PluginResource
 from core.capabilities.plugins.resources.crypto import encrypt_secret
-from tests.db_support import share_session
 from tests.db_support import memory_engine
 
 
@@ -39,17 +34,11 @@ def boundary(monkeypatch):
             )
         )
         db.commit()
-        app = FastAPI()
-        app.include_router(workbench)
-        app.include_router(plugins)
-        app.dependency_overrides[get_db] = lambda: db
-        share_session(monkeypatch, db)
-        app.dependency_overrides[get_current_user] = lambda: UserContext(
-            user_id="subpage-owner",
-            user_center_id="subpage-owner",
-            username="Subpage owner",
-        )
-        with TestClient(app) as client:
+        from tests.http_support import make_api_client, make_user
+
+        with make_api_client(
+            workbench, plugins, db_session=db, user=make_user("subpage-owner", "Subpage owner"), monkeypatch=monkeypatch
+        ) as client:
             yield client, db
     Base.metadata.drop_all(engine)
     engine.dispose()
@@ -58,36 +47,17 @@ def boundary(monkeypatch):
 def package_with_subpage():
     from tests.features.workbench.workbench_plugin_support import package
 
-    original = zipfile.ZipFile(io.BytesIO(package()))
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w") as archive:
-        for name in original.namelist():
-            content = original.read(name)
-            if name == "plugin.json":
-                manifest = json.loads(content)
-                ui = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]
-                ui["applications"][0]["permissions"] = ["background"]
-                ui["applications"][0]["views"] = [
-                    {
-                        "id": "details",
-                        "path": "details",
-                        "title": "Details",
-                        "moduleId": "details",
-                    }
-                ]
-                ui["modules"].append(
-                    {
-                        "id": "details",
-                        "surface": "workspace",
-                        "entry": "web/details.html",
-                        "title": "Details",
-                        "grants": ["background"],
-                    }
-                )
-                content = json.dumps(manifest)
-            archive.writestr(name, content)
-        archive.writestr("web/details.html", "<h1>Details</h1>")
-    return output.getvalue()
+    def _add_subpage(manifest):
+        ui = manifest["extensions"]["org.hugagent"]["ui"]["contributes"]
+        ui["applications"][0]["permissions"] = ["background"]
+        ui["applications"][0]["views"] = [
+            {"id": "details", "path": "details", "title": "Details", "moduleId": "details"}
+        ]
+        ui["modules"].append(
+            {"id": "details", "surface": "workspace", "entry": "web/details.html", "title": "Details", "grants": ["background"]}
+        )
+
+    return package(mutate_manifest=_add_subpage, assets={"web/details.html": "<h1>Details</h1>"})
 
 
 def test_subpage_background_uses_owned_server_module_and_rejects_forgery(boundary):

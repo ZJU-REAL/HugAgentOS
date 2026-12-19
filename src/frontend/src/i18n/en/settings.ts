@@ -13,27 +13,20 @@ export const SETTINGS_DICT: Record<string, string> = {
   '克隆': 'Clone',
   '激活': 'Activate',
   '新建版本': 'New Version',
-  '加载中...': 'Loading...',
   '已禁用': 'Disabled',
   '版本管理': 'Version Management',
   '编辑内容': 'Edit Content',
   '角色定义': 'Role Definition',
-  '请输入内容': 'Please enter content',
   '字符': 'characters',
   '工具说明': 'Tool instructions',
-  '已保存版本': 'Saved version',
   '未保存的编辑': 'Unsaved edits',
-  '条件片段': 'Conditional sections',
 
   '桌面端': "Desktop",
-  '完整预览': "Full preview",
 
   '选择': 'Pick',
   '已选': 'Selected',
   // ── SettingsModal ──────────────────────────────────────────────────────────
-  '界面语言': 'Display Language',
   '个人信息': 'Profile',
-  '页面设置': 'Page Settings',
   '本体校验': 'Ontology Validation',
   '强制构建时本体校验': 'Enforce Build-time Ontology Validation',
   '已启用清单': 'Enabled List',
@@ -49,7 +42,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '永久记忆': 'Persistent Memory',
   '字': 'chars',
   '智能体': 'Agents',
-  '系统工具': 'System Tools',
   '当前未启用任何项': 'No items enabled',
   '选择头像': 'Choose Avatar',
   '默认头像': 'Default Avatars',
@@ -143,7 +135,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '本项目对话历史': 'Conversations in This Project',
   '我创建的': 'Created by me',
   '共享给我的': 'Shared with me',
-  '还没有对话': 'No conversations yet',
   '未命名对话': 'Unnamed conversation',
   '只读': 'Read-only',
   '可编辑': 'Editable',
@@ -167,7 +158,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '项目名称': 'Project Name',
   '项目目标': 'Project Goal',
   '挂钩文件夹': 'Linked Folder',
-  '选择文件夹': 'Select folder',
 
   // ── ProjectsPanel ──────────────────────────────────────────────────────────
   '把对话、文件和指令打包成专属工作空间': 'Bundle conversations, files, and instructions into a dedicated workspace.',
@@ -196,7 +186,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '授权码': 'Authorization code',
 
   // ── 集成：宜搭账号连接（YidaConnect） ──────────────────────────────────────────
-  '等待扫码': 'Waiting for scan',
   '选择组织': 'Select organization',
   '宜搭低代码平台': 'Yida Low-Code Platform',
   '连接宜搭账号': 'Connect Yida account',
@@ -345,7 +334,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '次': 'req(s)',
   // GCE evolution participation (settings panel)
   '仅自己可见': 'Private to you',
-  '记忆条目': 'Memory entries',
   // GCE evolution console (settings section)
   '进化控制台': 'Evolution console',
   '记忆管理': 'Memory',
@@ -376,7 +364,6 @@ export const SETTINGS_DICT: Record<string, string> = {
   '编排': 'Orchestration',
   '事件数': 'Events',
   // the dictionaries merge into one namespace, so it must not be repeated here.
-  '进化机制': 'Evolution mechanisms',
   '进化配置': 'Evolution configuration',
   // ── 对话模式（设置页 ChatModesPanel 与 Config 台共用文案）──────────────
   '一句话说明': 'One-line description',

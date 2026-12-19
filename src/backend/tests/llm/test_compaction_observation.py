@@ -9,16 +9,10 @@ whose summary died with the turn.
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
-from agentscope.agent import ContextConfig
-from agentscope.message import DataBlock, Msg, TextBlock, ToolCallBlock, ToolResultBlock
+from agentscope.message import Msg, TextBlock, ToolCallBlock, ToolResultBlock
 from agentscope.model import ChatUsage
-from core.llm.context import compaction as C
-from core.llm.context.compacting_agent import CompactingAgent, msg_to_history_dict
-from core.models.constants import IMAGE_TOKEN_RESERVE
-from core.chat.compaction import service as S
 from tests.llm.test_compaction_mid_turn import _assistant, _make_agent, _user
 
 

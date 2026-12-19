@@ -22,11 +22,9 @@ import core.jobs.owner as jobs_owner
 import core.jobs.state as state
 import core.jobs.supervisor as supervisor
 import pytest
-from core.db.engine import Base
 from core.db.models import Job
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from tests.db_support import memory_engine
 
 
 def run_reaper():
@@ -47,10 +45,7 @@ import core.jobs.supervisor as supervisor
 
 @pytest.fixture()
 def db_session(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     Session = sessionmaker(bind=engine)
     monkeypatch.setattr("core.db.engine.SessionLocal", Session)
     monkeypatch.setattr(state, "SessionLocal", Session)
@@ -140,9 +135,10 @@ def test_another_workers_live_lease_is_not_reaped(db_session):
 # ── 回调地址探测 ────────────────────────────────────────────────────────
 
 
-def test_callback_candidates_prefer_same_network_service_name(monkeypatch):
-    monkeypatch.delenv("JOB_CALLBACK_URL", raising=False)
-    monkeypatch.setenv("PORT", "8011")
+def test_callback_candidates_prefer_same_network_service_name(callback_env):
+    callback_env(
+        JOB_CALLBACK_URL=None, BACKEND_INTERNAL_URL=None, DEPLOY_PROFILE=None, PORT="8011"
+    )
 
     candidates = callback.callback_base_candidates()
 
@@ -151,8 +147,8 @@ def test_callback_candidates_prefer_same_network_service_name(monkeypatch):
     assert any("host.docker.internal" in c for c in candidates)
 
 
-def test_explicit_env_wins_and_skips_probing(monkeypatch):
-    monkeypatch.setenv("JOB_CALLBACK_URL", "http://custom:9000/api/")
+def test_explicit_env_wins_and_skips_probing(monkeypatch, callback_env):
+    callback_env(JOB_CALLBACK_URL="http://custom:9000/api/")
 
     async def _boom(*a, **k):  # 手动指定即信任，不该再去沙箱里探
         raise AssertionError("probe must not run when JOB_CALLBACK_URL is set")

@@ -25,7 +25,7 @@ export const TB_OFFSET_PAGE = offsetCss(TITLEBAR_HEIGHT, TITLEBAR_HEIGHT);
 export const MAC_OFFSET_SPA = offsetCss(MAC_SPA_TITLEBAR_HEIGHT, 0, ':root[data-desktop-titlebar]{--hugagent-desktop-titlebar-height:0px}');
 export const MAC_OFFSET_PAGE = offsetCss(MAC_TITLEBAR_HEIGHT, MAC_TITLEBAR_HEIGHT);
 
-export interface ChromeAssets {
+interface ChromeAssets {
   menuCss: string;
   menuHtml: string;
   controlsHtml: string;

@@ -1,6 +1,5 @@
 """Distribution contracts for bundled extensions and platform agent defaults."""
 from core.llm import prompt_files as prompt_files_module
-from core.llm import prompt_rendering as prompt_rendering_module
 
 import importlib.util
 import json

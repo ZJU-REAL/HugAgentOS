@@ -7,10 +7,9 @@ from typing import Any, Optional
 import core.sandbox.sessions.registry as session_registry
 from core.config.settings import settings
 from core.sandbox.errors import SandboxError, SandboxFileTooLargeError
-from core.sandbox.processes.completion import CompletionMixin
-from core.sandbox.providers.session_locks import SessionLockMixin
 from core.sandbox.processes.dispatch import _on_service_loop
 from core.sandbox.protocol import ProcessRequest
+from core.sandbox.providers._cloud_base import CloudSandboxMixin
 from core.sandbox.providers.opensandbox.admin import _OpenSandboxAdminMixin
 from core.sandbox.providers.opensandbox.adoption import _OpenSandboxAdoptionMixin
 from core.sandbox.providers.opensandbox.connection import _OpenSandboxConnectionMixin
@@ -19,21 +18,15 @@ from core.sandbox.providers.opensandbox.execution import _OpenSandboxExecMixin
 from core.sandbox.providers.opensandbox.lifecycle import _OpenSandboxLifecycleMixin
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
 from core.sandbox.providers.opensandbox.pool import SandboxPool
-from core.sandbox.providers.opensandbox.runtime import (
-    logger,
-    write_file,
-)
+from core.sandbox.providers.opensandbox.runtime import logger, write_file
 from core.sandbox.providers.opensandbox.snapshots import _OpenSandboxSnapshotsMixin
-
-# Snapshot persistence (see internal design docs). Deferred to
-# runtime import to avoid a cross-module circular dependency at startup (models.py also
-# imports core.db.engine).
 from core.sandbox.providers.opensandbox.user_pool import _JupyterUserPool
+from core.sandbox.providers.session_locks import SessionLockMixin
 from core.sandbox.workspace.streams import stream_to_file
 
 
 class OpenSandboxProvider(
-    CompletionMixin,
+    CloudSandboxMixin,
     _OpenSandboxCreationMixin,
     _OpenSandboxSnapshotsMixin,
     _OpenSandboxLifecycleMixin,
@@ -44,79 +37,41 @@ class OpenSandboxProvider(
     SessionLockMixin,
 ):
     name = "opensandbox"
-    # Commands run inside a separate container; the container is the isolation
-    # boundary, so there is no host OS sandbox to apply.
     runs_on_host = False
-
-    # 类属性兜底：有测试绕过 __init__ 直接造实例，亲和层读不到就会 AttributeError。
-    # None 表示未锚定服务循环，装饰器退化为就地执行。
     _service_loop: Optional[asyncio.AbstractEventLoop] = None
 
     def __init__(self) -> None:
-        # All languages execute through execd.
         try:
-            from opensandbox import Sandbox
+            from opensandbox import Sandbox  # noqa: F401
         except ImportError as e:
             raise SandboxError(
-                "未安装 opensandbox SDK，请在 requirements 中加入 "
-                "'opensandbox>=0.1.15' 并重建镜像"
+                "未安装 opensandbox SDK，请在 requirements 中加入 'opensandbox>=0.1.15' 并重建镜像"
             ) from e
 
         s = settings.sandbox
-        # SDK and direct health/renew requests must use the same absolute endpoint.
         self._domain = s.opensandbox_domain.rstrip("/")
         if not self._domain.startswith(("http://", "https://")):
             self._domain = "http://" + self._domain
         self._api_key = s.opensandbox_api_key
         self._image = s.opensandbox_image
         self._ttl_s = s.idle_ttl_s
-        # Idle sessions, including those whose snapshot is still being created,
-        # are renewed every scan; the grace only covers one renewal round trip.
         self._snapshot_expiry_grace_s = 60 + s.opensandbox_request_timeout_s
         self._snapshot_expiry_enabled = s.opensandbox_snapshot_enabled
         self._snapshot_capacity = max(1, s.opensandbox_pool_max_total)
         self._ready_timeout_s = s.opensandbox_ready_timeout_s
         self._request_timeout_s = s.opensandbox_request_timeout_s
-        self._renew_min_interval_s = (
-            60  # aligned with server-side [renew_intent].min_interval_seconds
-        )
+        self._renew_min_interval_s = 60
 
-        # Cold-start speedup: skip the server's /endpoints resolution (measured at a
-        # fixed ~3.3s x2) and construct the deterministic proxy endpoint locally.
-        # Idempotent, with safe fallback on failure (see the method docstring).
         self._install_endpoint_fastpath()
-
         self._sessions: dict[str, _Session] = {}
-        # 服务事件循环：所有碰 SDK / 池 / httpx 的入口都钉在它上面执行（见
-        # ``_on_service_loop``）。warmup() 在 FastAPI 启动钩子里锚定它；这里先尽力
-        # 取一次，覆盖不走 warmup 的调用方（测试、脚本）。取不到就保持 None，
-        # 装饰器退化为直接执行，与钉循环之前的行为一致。
         try:
             self._service_loop = asyncio.get_running_loop()
         except RuntimeError:
             self._service_loop = None
-        # ⚠️ 锁必须按**事件循环**分桶。这个 provider 是进程级单例，但调用方不止一个 loop：
-        # 子智能体跑在独立线程的独立事件循环里（core/llm/subagents/tool.py 的
-        # asyncio.new_event_loop()）。asyncio.Lock 在**首次 await 时**绑定当时的 running loop，
-        # 之后被另一个 loop 用到就抛 "is bound to a different event loop"。
-        # 事故形态极隐蔽：谁先碰 provider 谁把锁绑走，另一个 loop 的沙箱保活 touch_session
-        # 从此每次都抛、又被调用方 except 掉 —— 保活静默失效，沙箱空闲 600s 被回收，
-        # 正在跑的批量作业连同 workspace 一起消失，而作业状态还停在 running。
-        # 实现见 SessionLockMixin。
         self._init_session_locks()
-        # Shared httpx client, avoids re-doing the TLS handshake on every health/renew call
         self._http_client: Optional[Any] = None
-        # Direct-execd reachability is a **process-level topology property** (not
-        # per-sandbox): once judged unreachable (non-compose deployment, container name
-        # not resolvable), subsequent sandboxes stop burning the probe budget one by one
-        # and go straight through the server proxy. When reachable, each sandbox is
-        # still probed — that probe doubles as the wait for execd boot.
         self._direct_execd_unreachable: bool = False
 
-        # Warm pool: moves the "create sandbox" cost off the synchronous path into the
-        # background. When any per-user volume is enabled, the jupyter bucket only
-        # serves the fallback path where user_id is missing; normal user-bound traffic
-        # goes through _jupyter_user_pool.
         self._pool = SandboxPool(
             jupyter_min_idle=0,
             jupyter_max_idle=s.opensandbox_pool_jupyter_max_idle,
@@ -125,35 +80,17 @@ class OpenSandboxProvider(
             liveness_fn=self._probe_pooled_sandbox_alive,
             owner_fn=self._pooled_sandbox_owner,
         )
-        # Account sessions and adopted instances share the same per-user pool.
         self._jupyter_user_pool = _JupyterUserPool(
             factory=lambda uid: self._create_jupyter_sandbox(user_id=uid),
             destroy_fn=self._destroy_sandbox,
             liveness_fn=self._probe_pooled_sandbox_alive,
             owner_fn=self._pooled_sandbox_owner,
             max_idle_per_user=max(1, s.opensandbox_pool_jupyter_max_idle),
-            # One user's concurrent creations in this process; deployment capacity
-            # is enforced by the shared admission ledger.
             max_in_flight_per_user=max(1, s.opensandbox_pool_max_total),
         )
-
-        # Snapshot persistence background workers (internal design docs §5.4/§5.5).
-        # The actual tasks are create_task'd in warmup() and cancelled + awaited in shutdown.
         self._snapshot_idle_task: Optional[asyncio.Task] = None
         self._snapshot_gc_task: Optional[asyncio.Task] = None
         self._snapshot_workers_shutdown: asyncio.Event = asyncio.Event()
-        # Do NOT auto-kick pool warmup in __init__: the FastAPI startup hook calls
-        # ``provider.warmup()``, and that path first runs ``_adopt_existing_sandboxes``
-        # (reclaiming our own still-alive sandboxes left by the previous backend
-        # generation) before filling the remaining deficit. If __init__ also
-        # fire-and-forgot a ``_pool.warmup()``, it would run before adoption, filling
-        # idle with 4 freshly created sandboxes, so the old sandboxes found by adoption
-        # could only take the overflow branch and get killed — wasting a whole round of
-        # warmup cost. If there truly is a caller that skips the FastAPI startup hook,
-        # the ``_kick_refill`` triggered by the first acquire covers it, with no
-        # behavioral degradation.
-
-    # ───── public API ─────────────────────────────────────────────────────
 
     @_on_service_loop
     async def start_process(self, req: ProcessRequest, yield_time_ms: int = 60000) -> dict:
@@ -161,55 +98,18 @@ class OpenSandboxProvider(
 
         return await process_service(self).start(req, yield_time_ms)
 
-    @_on_service_loop
-    async def write_stdin(
-        self,
-        session_id: str,
-        *,
-        sandbox_session_id: str,
-        user_id: Optional[str] = None,
-        chars: str = "",
-        yield_time_ms: int = 60000,
-    ) -> dict:
-        from core.sandbox.processes.cloud import process_service
-
-        return await process_service(self).write(
-            session_id,
-            sandbox_session_id=sandbox_session_id,
-            user_id=user_id,
-            chars=chars,
-            yield_time_ms=yield_time_ms,
-        )
+    write_stdin = _on_service_loop(CloudSandboxMixin.write_stdin)
 
     async def current_sandbox_id(self, session_id: Optional[str]) -> Optional[str]:
-        """Return the underlying container UUID for ``session_id`` if a session
-        exists. Returns None when no session has been created yet — pure query,
-        no side-effects (see ``SandboxProvider.current_sandbox_id`` contract).
-        """
-        if not session_id:
-            return None
-        return await session_registry.lookup(session_id)
+        return await session_registry.lookup(session_id) if session_id else None
 
     @_on_service_loop
     async def touch_session(self, session_id: str) -> bool:
-        """保活入口：同样钉在服务循环上。
-
-        keepalive 定时器和子智能体都会调它，而它碰的 ``_maybe_schedule_renew``
-        会在当前循环上 ``create_task`` 一个持有 SDK 对象的 renew——跑在子智能体的
-        临时循环上就会随线程退出而失效，正是保活静默失灵的来源。
-        """
         return await super().touch_session(session_id)
 
     @_on_service_loop
     async def close_session(self, session_id: Optional[str]) -> None:
-        """Explicitly destroy a persistent-session sandbox.
-
-        For run-once-then-discard callers (sub-agents: each call creates a user-bound
-        sandbox with a unique session, which must be explicitly reclaimed at the end —
-        otherwise the unique session is never reused → sandbox leak). No-op if the
-        session does not exist; a destroy failure only degrades to a log line, never
-        raises.
-        """
+        """Explicitly destroy a persistent-session sandbox without raising on failure."""
         processes = getattr(self, "_command_processes", None)
         if processes:
             await processes.close_owner(session_id)
@@ -235,20 +135,8 @@ class OpenSandboxProvider(
 
     @_on_service_loop
     async def put_file(
-        self,
-        session_id: Optional[str],
-        path: str,
-        content: bytes,
-        user_id: Optional[str] = None,
+        self, session_id: Optional[str], path: str, content: bytes, user_id: Optional[str] = None,
     ) -> None:
-        """Write bytes to the given path inside the sandbox.
-
-        ``session_id`` is required — artifact in/out semantics only make sense within a
-        persistent session (an ephemeral sandbox is destroyed when the session ends, so
-        anything written can never be read back). ``user_id`` is passed through to
-        session creation, guaranteeing that file operations that happen before any bash
-        call also create a user-bound session (with the credentials volume).
-        """
         if not session_id:
             raise SandboxError("sandbox put_file 需要 session_id（持久会话）；当前请求未绑定会话")
         async with self._session_use(session_id, user_id) as sess:
@@ -257,29 +145,24 @@ class OpenSandboxProvider(
             except Exception as e:  # noqa: BLE001
                 raise SandboxError(f"write_file {path} 失败: {e}") from e
             from core.files.spaces.transport import get_space_transport
-            # A failed write-back keeps the file in the copy for the next sync.
+
             await get_space_transport().after_use(sess.sandbox, getattr(sess, "user_id", None), path=path)
 
     @_on_service_loop
     async def get_file(
-        self,
-        session_id: Optional[str],
-        path: str,
-        user_id: Optional[str] = None,
+        self, session_id: Optional[str], path: str, user_id: Optional[str] = None,
     ) -> bytes:
-        """Read file bytes from the sandbox. ``user_id`` is passed through to session creation (see ``put_file``)."""
         if not session_id:
             raise SandboxError("sandbox get_file 需要 session_id（持久会话）；当前请求未绑定会话")
         async with self._session_use(session_id, user_id) as sess:
             from core.files.spaces.transport import get_space_transport
+
             await get_space_transport().before_use(sess.sandbox, getattr(sess, "user_id", None), path=path)
             try:
                 raw = await sess.sandbox.files.read_bytes(path)
             except Exception as e:  # noqa: BLE001
                 raise SandboxError(f"read_bytes {path} 失败: {e}") from e
-            if isinstance(raw, str):
-                return raw.encode("utf-8")
-            return bytes(raw)
+            return raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
 
     @_on_service_loop
     async def get_file_to_path(
@@ -296,6 +179,7 @@ class OpenSandboxProvider(
             raise SandboxError("sandbox get_file 需要 session_id（持久会话）；当前请求未绑定会话")
         async with self._session_use(session_id, user_id) as sess:
             from core.files.spaces.transport import get_space_transport
+
             await get_space_transport().before_use(sess.sandbox, getattr(sess, "user_id", None), path=path)
             try:
                 info_by_path = await sess.sandbox.files.get_file_info([path])
@@ -318,20 +202,11 @@ class OpenSandboxProvider(
 
     @_on_service_loop
     async def health(self) -> bool:
-        """Hit the OpenSandbox server /health directly (not via the SDK)."""
         try:
-            client = self._get_http_client()
-            resp = await client.get(f"{self._domain.rstrip('/')}/health", timeout=3)
+            resp = await self._get_http_client().get(f"{self._domain.rstrip('/')}/health", timeout=3)
             return resp.status_code == 200
         except Exception:
             return False
-
-    # ── Read-only admin interface ────────────────────────────────────────
-    # OpenSandbox is the most capable backend: dual-bucket pool + per-user idle queue
-    # + snapshot system. The instance list = the three in-process "managed" sources
-    # (_sessions + the two idle pools, backend_managed=True) ∪ server-side "stray"
-    # instances (still alive but not tracked in memory, backend_managed=False).
-    # Pool figures come from the stats of the two pools.
 
     def bind_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -344,13 +219,9 @@ class OpenSandboxProvider(
         self.bind_loop()
         try:
             await self._adopt_existing_sandboxes()
-        except Exception as exc:  # noqa: BLE001 — an adoption failure must not block warmup
-            logger.warning(
-                "[opensandbox] adopt existing sandboxes failed (continuing with fresh warmup): %s",
-                exc,
-            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[opensandbox] adopt existing sandboxes failed (continuing with fresh warmup): %s", exc)
         await self._pool.warmup()
-        # Snapshot background workers: gated by the master switch; idempotent (repeated calls do not double-start)
         if settings.sandbox.opensandbox_snapshot_enabled:
             if self._snapshot_idle_task is None or self._snapshot_idle_task.done():
                 self._snapshot_workers_shutdown.clear()
@@ -359,7 +230,6 @@ class OpenSandboxProvider(
                 self._snapshot_gc_task = asyncio.create_task(self._snapshot_gc_loop())
 
     async def stop_maintenance(self) -> None:
-        # Stop the snapshot workers first: no more new park / GC triggers
         self._snapshot_workers_shutdown.set()
         for task in (self._snapshot_idle_task, self._snapshot_gc_task):
             if task is None or task.done():
@@ -369,16 +239,14 @@ class OpenSandboxProvider(
                 await task
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
-        self._snapshot_idle_task = None
-        self._snapshot_gc_task = None
+        self._snapshot_idle_task = self._snapshot_gc_task = None
 
     async def shutdown(self) -> None:
-        """Called on process exit: gracefully shut down all persistent sessions + idle sandboxes in the pools + snapshot workers."""
+        """Gracefully detach sessions, close pools and stop snapshot workers."""
         processes = getattr(self, "_command_processes", None)
         if processes:
             await processes.close_all()
         await self.stop_maintenance()
-
         for sid, sess in list(self._sessions.items()):
             try:
                 await self._release_session(sid, sess, detach_only=True)
@@ -393,15 +261,8 @@ class OpenSandboxProvider(
             finally:
                 self._http_client = None
 
-    # ───── connection / session management ────────────────────────────────
-
     def _session_expiry_s(self) -> int:
-        """Bound hard expiry after the local snapshot backlog and renewal skew."""
         if not getattr(self, "_snapshot_expiry_enabled", False):
             return self._ttl_s
         capacity = max(self._snapshot_capacity, len(self._sessions) + 1)
-        # One scan interval per queued session is conservative relative to the
-        # bounded number of snapshots in flight. Recompute on creation and
-        # activity renewal.
-        return (self._ttl_s + capacity * self._SNAPSHOT_IDLE_LOOP_INTERVAL_S
-                + self._snapshot_expiry_grace_s)
+        return self._ttl_s + capacity * self._SNAPSHOT_IDLE_LOOP_INTERVAL_S + self._snapshot_expiry_grace_s

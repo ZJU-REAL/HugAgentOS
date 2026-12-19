@@ -53,10 +53,8 @@ class Installation:
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 
-
 def to_installation(row: DeviceCapabilityInstallation) -> Installation:
     from features.desktop.capabilities.session_availability import permits
-
     return Installation(
         install_id=row.install_id,
         profile_id=row.profile_id,

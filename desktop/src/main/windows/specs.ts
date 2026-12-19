@@ -1,12 +1,11 @@
-// Window parameters (main, dialogs, update progress), the single source the window factories
-// read and test/parity compares with its recorded baseline. Pure.
+// Window parameters (main, dialogs, update progress), the single source the window factories read. Pure.
 // Per-platform values are { macos, windows, linux }; 'adaptive' sizes come from sizing.ts.
 import { uiStrings } from '../strings/ui.ts';
 
-export type PlatformName = 'macos' | 'windows' | 'linux';
+type PlatformName = 'macos' | 'windows' | 'linux';
 type PerPlatform<T> = { macos?: T; windows?: T; linux?: T };
 
-export interface WindowSpec {
+interface WindowSpec {
   title: string;
   width: number | 'adaptive';
   height: number | 'adaptive';
@@ -61,7 +60,7 @@ export const windowSpecs = {
   },
 } as const satisfies Record<string, WindowSpec>;
 
-export function specTitle(template: string, brand: string): string {
+function specTitle(template: string, brand: string): string {
   return template.replace('{brand}', brand);
 }
 

@@ -1,21 +1,15 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withPage } from './lib/browser-harness.mjs';
 
 const kind=process.argv[2] || 'default';
 const base=process.env.CHAT_E2E_URL || 'http://localhost:3400';
 const output=resolve('../../.scratch/chat-customization-e2e');
 await mkdir(output,{recursive:true});
-const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM || '/home/aaron/.cache/ms-playwright/chromium-1234/chrome-linux64/chrome'});
-const context=await browser.newContext({viewport:{width:1440,height:1000}});
-const page=await context.newPage();
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
-const passed=[];
-const stamp=String(Date.now());
-const attachmentName='customization-'+kind+'-'+stamp+'.txt';
-async function check(name, fn){await fn();passed.push(name);console.log('PASS',kind,name);}
-try{
+const passed = [], stamp = String(Date.now()), attachmentName = 'customization-' + kind + '-' + stamp + '.txt';
+async function check(name, fn) { await fn(); passed.push(name); console.log('PASS', kind, name); }
+await withPage({ contextOptions: { viewport: { width: 1440, height: 1000 } } }, async ({ page, context, errors }) => { try {
  await page.goto(base+'/mock-sso/login?auto=0&redirect=/');
  const editor=page.locator('.jx-composerEditor');await editor.waitFor({timeout:60000});
  await check('selected UI is mounted',async()=>{
@@ -114,4 +108,4 @@ try{
  assert.deepEqual(errors,[]);
  await writeFile(resolve(output,kind+'-results.json'),JSON.stringify({kind,passed,errors},null,2));
 }catch(error){await page.screenshot({path:resolve(output,kind+'-failure.png'),fullPage:true});console.error('UI', (await page.locator('body').innerText()).slice(-2000),'ERRORS',errors);throw error;}
-finally{await browser.close();}
+});

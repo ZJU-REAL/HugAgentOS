@@ -5,7 +5,6 @@ from features.desktop.bridge import identity as bridge_identity
 from features.desktop.bridge import status as bridge_status
 from contextlib import nullcontext
 import pytest
-from features.desktop.bridge import client as bridge
 from features.desktop.bridge import skills as desktop_cloud_skills, bundles as desktop_cloud_bundles
 from features.desktop.capabilities.paths import revision_for_hash
 

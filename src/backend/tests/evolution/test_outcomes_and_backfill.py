@@ -2,6 +2,7 @@
 
 
 from core.evolution.evidence import outcomes as O
+from tests.db_support import memory_engine
 
 
 # ── No single judge decides ──────────────────────────────────────────────────
@@ -103,10 +104,7 @@ def test_backfilled_episodes_are_marked_and_barred_from_replay(monkeypatch):
     from core.evolution.evidence import trace_assembler as TA
     from core.evolution.evidence import trace_store as TS
 
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(
-        engine, tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__]
-    )
+    engine = memory_engine(tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__])
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(TA, "SessionLocal", factory)
     monkeypatch.setattr(TS, "SessionLocal", factory)

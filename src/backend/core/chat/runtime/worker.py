@@ -12,7 +12,6 @@ from typing import Any, Dict, List, Optional
 from core.harness.registry.chat_execution import stream_chat_workflow
 from core.db.threads import run_db, run_in_session
 import core.harness.hooks as hooks
-import core.llm.runtime.model_steps as model_steps
 import core.runs.clock as clock
 import core.runs.events.writer as writer
 import core.runs.ownership as ownership
@@ -39,6 +38,23 @@ def _pop_compaction_notice(db, chat_id: str) -> Optional[Dict[str, Any]]:
     if not pop_compaction_notice(chat_service, chat_id):
         return None
     return get_chat_context_state(chat_service, chat_id)["context_compaction"]
+
+
+async def _ensure_live(turn) -> None:
+    """Stop the chunk loop once the run is no longer ours to continue.
+
+    One ownership read serves both this check and the event fence, at most
+    once per ``CANCEL_VISIBILITY_SEC``: a held lease implies a live status. Only
+    when the lease is gone is the status read, to tell an external terminal
+    verdict (the cancellation path, which saves the partial answer) from a
+    takeover (fenced, which must not touch the row).
+    """
+    try:
+        await turn.offsets.prove_ownership()
+    except run_journal.RunLeaseLost:
+        if await run_db(runtime.is_run_cancelled, turn.run_id):
+            raise asyncio.CancelledError from None
+        raise
 
 
 async def _run_workflow(
@@ -154,17 +170,14 @@ async def _run_workflow(
     # 本轮已开的思考块；跨轮（工具调用边界）置 None 强制另起一块。不设边界的话，
     # 正文一旦出现，后面每一轮的思考都会并进同一块里无限膨胀。
     turn.round_block: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
-    next_cancel_poll = 0.0
 
     # In-flight persistence. The assistant row was created at admission and is
     # refreshed with this turn's display state — right away at tool boundaries,
     # and by the checkpoint task every couple of seconds while text streams —
     # so the server holds the turn at all times, not only at the end. Each
-    # refresh is one lease-guarded UPDATE off the event loop; the lock keeps a
-    # boundary flush from racing the periodic one with an older snapshot.
-    turn.flush_lock = asyncio.Lock()
-    turn.flushed_snapshot_key = None
-    turn.inflight_interval_s = 2.0
+    # refresh is one lease-guarded UPDATE off the event loop carrying only what
+    # changed (see inflight_draft); ``turn.state_lock`` keeps the periodic one
+    # from capturing a chunk half-applied, and is released while it lands.
     checkpoint_task: _typing.Optional[asyncio.Task] = None
 
     try:
@@ -251,12 +264,9 @@ async def _run_workflow(
             )
         ) as stream:
             async for chunk in stream:
-                now = time.monotonic()
-                if now >= next_cancel_poll:
-                    next_cancel_poll = now + run_constants.CANCEL_VISIBILITY_SEC
-                    if await run_db(runtime.is_run_cancelled, turn.run_id):
-                        raise asyncio.CancelledError
-                await chunks.consume_chunk(turn, chunk)
+                await _ensure_live(turn)
+                async with turn.state_lock:
+                    await chunks.consume_chunk(turn, chunk)
                 if turn.stopped:
                     return
 
@@ -324,9 +334,11 @@ async def _run_workflow(
                 )
 
     except errors.ToolOutcomeUnknown as exc:
+        await snapshots._flush_pending(turn)
         await pauses._pause_for_tool_outcome(turn, exc)
 
     except hooks.HookPaused as exc:
+        await snapshots._flush_pending(turn)
         await pauses._pause_for_hook(turn, exc)
 
     except run_journal.RunLeaseLost:
@@ -340,10 +352,12 @@ async def _run_workflow(
     except Exception as exc:
         nested_pause = hooks.find_hook_paused(exc)
         if nested_pause is not None:
+            await snapshots._flush_pending(turn)
             await pauses._pause_for_hook(turn, nested_pause)
             return
         nested_unknown = errors.find_tool_outcome_unknown(exc)
         if nested_unknown is not None:
+            await snapshots._flush_pending(turn)
             await pauses._pause_for_tool_outcome(turn, nested_unknown)
             return
         logger.error("chat_run_failed", run_id=turn.run_id, error=str(exc), exc_info=True)
@@ -358,7 +372,6 @@ async def _run_workflow(
             # Whatever the turn produced before failing stays in the row, with
             # the error beside it. Runs in the failed-terminal transaction so a
             # fenced worker can never leave a late message behind.
-            model_steps.close_dangling_calls(turn.model_steps)
             services_ChatService_module.ChatService(db).upsert_message(
                 chat_id=turn.chat_id,
                 role="assistant",

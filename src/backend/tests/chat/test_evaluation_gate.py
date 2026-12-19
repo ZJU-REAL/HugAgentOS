@@ -9,24 +9,20 @@ import pytest
 from core.auth.backend import UserContext, get_current_user
 from core.chat import evaluation, evaluation_gate as gate
 from core.config.store import evaluation_gate_options as gate_options
-from core.db.engine import Base, get_db
+from core.db.engine import get_db
 from core.db.models import ChatMessage, ChatRun, ChatSession, MessageFeedback, UserShadow
 from core.infra.time import utc_now
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 from core.llm.constants import CAUSE_MODEL_ERROR, CAUSE_TIMEOUT, CAUSE_TOOL_CALL
 from core.chat.constants import EVALUATION_GATE_PENDING_KEY, EVALUATION_GATE_STORAGE_KEY
+from tests.db_support import file_engine, memory_engine
 
 
 @pytest.fixture()
 def db():
-    engine = create_engine(
-        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     session = sessionmaker(bind=engine)()
     session.add(UserShadow(user_id="u1", username="u1"))
     session.commit()
@@ -273,8 +269,7 @@ def test_extra_data_merge_keeps_a_concurrent_writers_key(tmp_path):
     """Follow-ups and the gate patch one message right after completion; neither may drop the other."""
     from core.chat.service import ChatService
 
-    engine = create_engine(f"sqlite:///{tmp_path / 'merge.db'}")
-    Base.metadata.create_all(engine)
+    engine = file_engine(tmp_path / 'merge.db')
     Session = sessionmaker(bind=engine)
     with Session() as setup:
         setup.add(UserShadow(user_id="u1", username="u1"))

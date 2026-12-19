@@ -13,9 +13,7 @@ from core.chat.projection.codec import chat_projection_codec
 from core.files.content import branding
 
 import asyncio
-import os
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -189,10 +187,6 @@ def test_super_admin_bootstrap_writes_role(db_session):
     db_session.refresh(shadow)
     assert shadow.extra_data.get("role") == "super_admin"
     assert shadow.extra_data.get("auth_source") == "local"
-
-
-
-
 
 
 def test_ce_has_no_optional_organization_permission_layers():

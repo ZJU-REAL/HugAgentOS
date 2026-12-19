@@ -14,25 +14,11 @@ from sqlalchemy.orm.attributes import flag_modified
 
 logger = logging.getLogger(__name__)
 
-
 def refresh_builtin_ui_contributions(db: Session) -> int:
-    """Sync every builtin install's ``ui_contributions`` with its bundle manifest.
-
-    The column is written at install time, so it is NULL on rows installed
-    before the UI-contribution contract existed, and goes stale whenever a
-    bundle's ``ui`` declaration is edited without a version bump. Unlike skills
-    and MCP components, the UI declaration carries no user state (no enable
-    flags, no secrets), so refreshing it in place at startup is safe — and it
-    also covers per-user private installs, which the version-gated EE plugin
-    bootstrap never touches.
-
-    Returns the number of rows updated.
-    """
+    """Sync every builtin install's ``ui_contributions`` with its bundle manifest."""
     import json
-
     from core.capabilities.plugins.packaging.importer import ext_or_top as _ext_or_top, manifest_extensions
     from features.workbench.ui.contract import normalize_ui
-
     # One manifest read per distinct slug, not per install row.
     ui_by_slug: Dict[str, Optional[Dict[str, Any]]] = {}
 
@@ -43,14 +29,11 @@ def refresh_builtin_ui_contributions(db: Session) -> int:
             if plugin_dir is not None:
                 try:
                     manifest = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
-                    ui, _dropped = normalize_ui(
-                        _ext_or_top(manifest, manifest_extensions(manifest), "ui")
-                    )
+                    ui, _dropped = normalize_ui(_ext_or_top(manifest, manifest_extensions(manifest), "ui"))
                 except (OSError, ValueError):
                     ui = None
             ui_by_slug[slug] = ui
         return ui_by_slug[slug]
-
     updated = 0
     rows = db.query(InstalledPlugin).filter(InstalledPlugin.source == "builtin").all()
     for row in rows:
@@ -68,18 +51,8 @@ def refresh_builtin_ui_contributions(db: Session) -> int:
         logger.info("plugin_ui: refreshed ui_contributions for %d installed plugin(s)", updated)
     return updated
 
-
 def resolve_ui_contributions(db: Session, owner_user_id: str) -> List[Dict[str, Any]]:
-    """UI contributions of every plugin this user has installed **and enabled**.
-
-    The frontend renders purely from this list, so disabling or uninstalling a
-    plugin withdraws its interface on the next refresh without any host-side
-    branch knowing that plugin exists.
-
-    Credential-bearing fields (a data source's upstream url / auth header) are
-    stripped by ``public_contributions`` — the browser only learns that a source
-    id exists and what parameters it takes.
-    """
+    """UI contributions of every plugin this user has installed **and enabled**."""
     enabled_ids = [
         row["install_id"]
         for row in plugin_queries.list_installed(
@@ -103,21 +76,10 @@ def resolve_ui_contributions(db: Session, owner_user_id: str) -> List[Dict[str, 
             out.append(public)
     return out
 
-
 def resolve_installed_ui(db: Session, slug: str, owner_user_id: str) -> Optional[Dict[str, Any]]:
-    """Raw (server-side) UI contributions for one slug the user may actually use.
-
-    Used by the data proxy and the module host: both must confirm the caller
-    really has this plugin installed and enabled before acting on its
-    declaration, otherwise knowing a slug would be enough to drive the proxy.
-
-    Hot path: the module host runs this once per static asset, so it queries the
-    one slug directly instead of enumerating every installed plugin (which also
-    re-reads each bundle's plugin.json for display metadata).
-    """
+    """Raw (server-side) UI contributions for one slug the user may actually use."""
     from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
     from sqlalchemy import or_
-
     rows = (
         db.query(InstalledPlugin)
         .filter(

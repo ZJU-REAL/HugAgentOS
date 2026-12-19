@@ -10,19 +10,18 @@
  * 浏览器：PLAYWRIGHT_CHROMIUM_EXECUTABLE 指向本机已有的 Chromium（可选）。
  */
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { withFixturePage } from './lib/browser-harness.mjs';
 
-const output = resolve('node_modules/.tmp/intent-router-browser');
-await rm(output, { recursive: true, force: true });
-await mkdir(output, { recursive: true });
-await build({
-  stdin: {
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-    contents: String.raw`
+await withFixturePage({
+  name: 'intent-router-browser', origin: 'https://intent.test', cleanDir: true, splitting: true,
+  viewport: { width: 1000, height: 900 }, logPageErrors: true, apiJson: { code: 0, data: {} },
+  loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'css' },
+  extra: { external: ['/home/*', '/icons/*', '/fonts/*'] },
+  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
+  initScript: () => localStorage.setItem('jx_lang', 'zh-CN'),
+  onConsole: (msg) => { if (msg.type() === 'error') console.error('CONSOLE', msg.text()); },
+  contents: String.raw`
 import React from 'react';
 import './src/styles/index.ts';
 import { createRoot } from 'react-dom/client';
@@ -126,34 +125,7 @@ window.chatState = () => {
     fallback: useChatModeStore.getState().modeOf('gone').slug };
 };
 `,
-  },
-  // splitting：动态 import 拆成独立 chunk。不拆的话 esbuild 会把整条店铺链包成惰性 __esm 初始化，
-  // chatStore ↔ modelCapabilitiesStore ↔ chatSupport 的顶层 await 循环就互相等死（Vite 的原生 ESM 没这问题）。
-  bundle: true, splitting: true, jsx: 'automatic', format: 'esm', outdir: output, entryNames: 'fixture',
-  loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'css' },
-  external: ['/home/*', '/icons/*', '/fonts/*'],
-  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
-});
-
-const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
-try {
-  const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
-  const errors = [];
-  page.on('pageerror', (error) => { errors.push(error.message); console.error('PAGE', error.message); });
-  page.on('console', (msg) => { if (msg.type() === 'error') console.error('CONSOLE', msg.text()); });
-  await page.route('https://intent.test/**', async (route) => {
-    const url = new URL(route.request().url());
-    if (/^\/[\w-]+\.(js|css)$/.test(url.pathname)) {
-      const css = url.pathname.endsWith('.css');
-      return route.fulfill({ contentType: css ? 'text/css' : 'application/javascript', body: await readFile(resolve(output, url.pathname.slice(1))) });
-    }
-    if (route.request().resourceType() === 'document') {
-      return route.fulfill({ contentType: 'text/html', body: '<html><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
-    }
-    return route.fulfill({ contentType: 'application/json', body: '{"code":0,"data":{}}' });
-  });
-  await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
-  await page.goto('https://intent.test/');
+}, async ({ page, output, errors }) => {
   await page.waitForFunction(() => typeof window.startStream === 'function');
 
   // ── 1. 模式菜单 ──
@@ -237,6 +209,4 @@ try {
   assert.deepEqual(errors, []);
   await page.screenshot({ path: resolve(output, 'verified.png'), fullPage: true });
   console.log('Browser: intent router menu, streamed + history tool card, switch-mode rerun: OK');
-} finally {
-  await browser.close();
-}
+});

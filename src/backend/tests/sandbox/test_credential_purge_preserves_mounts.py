@@ -24,7 +24,6 @@ import pytest
 from sqlalchemy.orm import sessionmaker
 
 import core.db.models  # noqa: F401  registers all models (FKs depend on users_shadow)
-import core.sandbox.workspace.credentials as common_credentials
 from core.db.models import UserShadow
 from core.sandbox.workspace.credentials import purge_credential_dir
 from tests.db_support import memory_engine, share_factory

@@ -11,7 +11,7 @@ const CANCEL_POLL_MS = 200;
 
 export type SpawnManaged = (cmd: string, args: string[], opts: SpawnOptions) => ManagedChild;
 
-export interface DiagnosticOptions {
+interface DiagnosticOptions {
   cwd?: string;
   env?: Record<string, string>;
   timeoutMs: number;

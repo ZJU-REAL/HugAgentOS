@@ -2,7 +2,6 @@
 
 from features.workbench.coordination import configuration
 
-
 from copy import deepcopy
 from uuid import uuid4
 
@@ -14,28 +13,16 @@ from features.workbench.constants import AUDIT_PREFIX
 
 KEY = "workbench_policy"
 
-
 def read(db):
     row = db.get(ContentBlock, KEY)
-    return (
-        deepcopy(row.payload)
-        if row
-        else {"revision": 0, "defaultPinned": [], "forced": [], "hidden": []}
-    )
-
+    return (deepcopy(row.payload) if row else {"revision": 0, "defaultPinned": [], "forced": [], "hidden": []})
 
 def save(db, body, actor, trace):
     from features.workbench.catalog import definitions
-
     configuration(db)
     known = {item["applicationKey"] for item in definitions(db)}
     placement = body["defaultPinned"] + body["forced"]
-    fixed_utilities = {
-        "builtin:chat",
-        "builtin:settings",
-        "builtin:docs",
-        "builtin:plan_mode",
-    }
+    fixed_utilities = {"builtin:chat", "builtin:settings", "builtin:docs", "builtin:plan_mode"}
     if set(placement + body["hidden"]) & fixed_utilities:
         external.fail(422, "unsupported_policy_placement")
     keys = placement + body["hidden"]

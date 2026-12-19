@@ -9,34 +9,19 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import core.chat.operations.request_context as chat_request_context
-import core.auth.backend as auth_backend
 import core.chat.context as chat_context
 import core.db.engine as db_engine
 import httpx
 import pytest
-from core.auth.backend import UserContext
-from core.db.engine import Base
 from core.db.models import ChatCompactionState, ChatMessage, ChatSession, Project
-from fastapi import FastAPI
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from tests.http_support import make_api_app, make_user
+from tests.db_support import file_engine
 
 
 @pytest.fixture()
 def db_factory(tmp_path):
-    engine = create_engine(
-        f"sqlite:///{tmp_path / 'reference.db'}",
-        connect_args={"check_same_thread": False},
-    )
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            ChatSession.__table__,
-            ChatMessage.__table__,
-            ChatCompactionState.__table__,
-            Project.__table__,
-        ],
-    )
+    engine = file_engine(tmp_path / 'reference.db', tables=[ChatSession.__table__, ChatMessage.__table__, ChatCompactionState.__table__, Project.__table__])
     return sessionmaker(bind=engine)
 
 
@@ -95,11 +80,7 @@ def _seed(Session):
 def _app(Session, *, user_id="u1"):
     import api.routes.v1.chats as chats
 
-    app = FastAPI()
-    app.include_router(chats.router)
-    app.dependency_overrides[auth_backend.get_current_user] = lambda: UserContext(
-        user_id=user_id, user_center_id=user_id, username=user_id
-    )
+    app = make_api_app(chats.router, user=make_user(user_id))
 
     def _db():
         db = Session()

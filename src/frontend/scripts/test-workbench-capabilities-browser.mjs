@@ -1,17 +1,14 @@
 import assert from 'node:assert/strict';
-import {build} from 'esbuild';
-import {mkdir,writeFile,readFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
-import {spawn} from 'node:child_process';
-import {chromium} from 'playwright';
-const root=resolve('../..'),scratch=resolve(root,'.scratch/workbench-09/http-browser'),output=resolve(scratch,'host');
-await mkdir(output,{recursive:true});await mkdir(resolve(scratch,'tmp'),{recursive:true});
-const origin='http://127.0.0.1:5299';
-const python=(process.env.WB_TEST_PYTHON || resolve(root, '.venv/bin/python'));
-const env={...process.env,PYTHONPATH:'src/backend',AUTH_MODE:'session',SESSION_STORE:'memory',SESSION_COOKIE_SECURE:'false',
- DATABASE_URL:'sqlite:///'+resolve(scratch,'browser-'+Date.now()+'.db'),STORAGE_PATH:resolve(scratch,'storage'),
- TMPDIR:resolve(scratch,'tmp'),WB09_FRONTEND:output};
-await build({stdin:{contents:`
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { buildFixture, withPage } from './lib/browser-harness.mjs';
+import { startUvicornFixture } from './lib/workbench-http-harness.mjs';
+import { workbenchTestPython } from './workbench-test-python.mjs';
+
+const root = resolve('../..'), scratch = resolve(root, '.scratch/workbench-09/http-browser'), output = resolve(scratch, 'host'), origin = 'http://127.0.0.1:5299';
+await mkdir(resolve(scratch, 'tmp'), { recursive: true });
+const env = { ...process.env, PYTHONPATH: 'src/backend', AUTH_MODE: 'session', SESSION_STORE: 'memory', SESSION_COOKIE_SECURE: 'false', DATABASE_URL: 'sqlite:///' + resolve(scratch, 'browser-' + Date.now() + '.db'), STORAGE_PATH: resolve(scratch, 'storage'), TMPDIR: resolve(scratch, 'tmp'), WB09_FRONTEND: output };
+await buildFixture({ output, outfile: resolve(output, 'host.js'), loader: { '.css': 'empty' }, writeHtml: '<div id="root"></div><p id="navigation"></p><script type="module" src="/host.js"></script>', contents: `
 import {createRoot} from 'react-dom/client';
 import {WorkspaceRuntime} from './src/workbench/WorkspaceRuntime';
 import {WorkspaceApplication} from './src/workbench/WorkspaceApplication';
@@ -33,29 +30,21 @@ useEffect(()=>{document.getElementById('navigation').textContent=location.pathna
 return <><WorkspaceRuntime/>{location.pathname.startsWith('/apps')?<WorkspaceApplication/>:directory.items.filter(item=>item.declaration.target.kind==='plugin').map(item=><button key={item.applicationKey} onClick={()=>openWorkspaceApplication(item.applicationKey)}>{item.declaration.title}</button>)}</>;}
 window.fixture={draft:()=>readComposer('chat:existing').input,reload:reloadDirectory};
 createRoot(document.getElementById('root')).render(<BrowserRouter><Fixture/></BrowserRouter>);
-`,resolveDir:process.cwd(),loader:'tsx'},outfile:resolve(output,'host.js'),bundle:true,format:'esm',jsx:'automatic',
- loader:{'.css':'empty'},define:{'import.meta.env':'{}'}});
-await writeFile(resolve(output,'index.html'),'<div id="root"></div><p id="navigation"></p><script type="module" src="/host.js"></script>');
-await build({stdin:{contents:`
+` });
+await buildFixture({ output: scratch, outfile: resolve(scratch, 'plugin.js'), format: 'iife', extra: { stdin: { resolveDir: resolve(root, 'packages/workbench-sdk'), contents: `
 import {connect} from '@hugagent/workbench-sdk';
 (async()=>{const c=await connect();window.connection=c;document.querySelector('h1').textContent='Ready';
 window.run=(method,params)=>{document.querySelector('output').textContent='pending';
 return c.request(method,params).then(v=>{document.querySelector('output').textContent=JSON.stringify(v);return v;},
 e=>{document.querySelector('output').textContent=e.message;return {error:e.message};});};})();
-`,resolveDir:resolve(root,'packages/workbench-sdk')},outfile:resolve(scratch,'plugin.js'),bundle:true,format:'iife'});
-let server,log='';
-const browser=await chromium.launch({headless:true});
-const page=await browser.newPage({acceptDownloads:true});
-const errors=[];page.on('pageerror',e=>errors.push(e.message));
-async function allow(){await page.getByRole('button',{name:'允许',exact:true}).click();}
-async function run(method,params){
- await page.frames()[1].evaluate(({method,params})=>{void window.run(method,params);},{method,params});
-}
-async function result(){const output=page.frameLocator('iframe').locator('output');await output.filter({hasNotText:'pending'}).waitFor();return output.innerText();}
-try{
- server=spawn(python,['-m','uvicorn','tests.features.workbench.workbench_capabilities_http_fixture:app','--host','127.0.0.1','--port','5299'],{cwd:root,env,stdio:['ignore','pipe','pipe']});
- server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);
- for(let n=0;n<100;n++){try{if((await fetch(origin+'/ready')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(n===99)throw new Error(log);}
+` } } });
+let server, log = '';
+await withPage({ pageOptions: { acceptDownloads: true } }, async ({ page, errors }) => {
+  const allow = () => page.getByRole('button', { name: '允许', exact: true }).click();
+  const run = (method, params) => page.frames()[1].evaluate(({ method, params }) => { void window.run(method, params); }, { method, params });
+  const result = async () => { const out = page.frameLocator('iframe').locator('output'); await out.filter({ hasNotText: 'pending' }).waitFor(); return out.innerText(); };
+  try {
+    server = await startUvicornFixture({ python: workbenchTestPython(root), app: 'tests.features.workbench.workbench_capabilities_http_fixture:app', port: 5299, env, onLog: (c) => { log += c; } });
  const login=await fetch(origin+'/fixture/session',{method:'POST'}),cookie=login.headers.get('set-cookie').split(';')[0];
  const split=cookie.indexOf('=');await page.context().addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true,sameSite:'Lax'}]);
  const setup=await (await fetch(origin+'/fixture/setup',{method:'POST'})).json();
@@ -105,8 +94,5 @@ try{
  assert.deepEqual(errors,[]);
  await writeFile(resolve(scratch,'results.json'),JSON.stringify({level:'isolated real session HTTP + actual storage/upstream + Chromium',passed:true,data:true,fileBytes:true,hostConfirmation:true,draft:true,navigation:true,revoke:true},null,2));
  console.log('Real session HTTP/browser: data query, precise datasource, file picker/save bytes, trusted host confirmations, draft, navigation, cancel, native denial, disable passed');
-}finally{
- await browser.close();
- if(server?.exitCode===null){const stopped=new Promise(r=>server.once('exit',r));server.kill('SIGTERM');await stopped;}
- await writeFile(resolve(scratch,'server.log'),log);
-}
+  } finally { await server?.stop(); await writeFile(resolve(scratch, 'server.log'), log); }
+});

@@ -1,23 +1,17 @@
 """Bind Plan generation to run leases and the existing event protocol."""
 
 from __future__ import annotations
-from core.runs.tool_effects import errors as errors_module
 
 import asyncio
-import contextlib
-import time
 import typing as _typing
 from typing import Any, Dict, List, Optional
 
-from core.db.threads import run_db
-import core.runs.events.writer as writer
-import core.runs.ownership as ownership
-import core.runs.runtime as runtime
-from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
-import core.runs.journal as run_journal
-import core.runs.tool_effects.journal as tool_effect_ledger
+import core.runs.events.writer as writer  # noqa: F401 - monkeypatched by tests
+import core.runs.ownership as ownership  # noqa: F401 - monkeypatched by tests
+import core.runs.runtime as runtime  # noqa: F401 - monkeypatched by tests
 from core.infra.logging import get_logger
+from orchestration._run_lifecycle import WorkflowRunLifecycle
 
 logger = get_logger(__name__)
 
@@ -41,61 +35,31 @@ async def _run_plan_generate_workflow(
 ) -> None:
     from orchestration.plans.mode import astream_generate_plan
 
-    owner = journal_owner or ownership.new_worker_owner(run_id)
-    journal = ownership.journal()
-    if not await run_db(journal.claim, run_id, owner=owner, lease_seconds=run_constants.RUN_LEASE_SECONDS):
-        logger.info("plan_generate_claim_skipped", run_id=run_id, owner=owner)
-        return
-    try:
-        await run_db(
-            journal.append_operation,
-            run_id,
-            owner=owner,
-            operation_type="worker_started",
-            phase="pre_model",
-            safety="replayable",
-        )
-    except run_journal.RunLeaseLost:
-        logger.warning("plan_generate_fenced_before_start", run_id=run_id, owner=owner)
-        return
-    worker_task = asyncio.current_task()
-    if worker_task is None:  # pragma: no cover - asyncio always owns this coroutine
-        raise RuntimeError("plan generate worker has no asyncio task")
-    lease_lost = asyncio.Event()
-    heartbeat = asyncio.create_task(
-        ownership.lease_heartbeat(run_id, owner, worker_task, lease_lost),
-        name=f"plan_generate_lease:{run_id}",
+    lifecycle = WorkflowRunLifecycle(
+        run_id=run_id,
+        chat_id=chat_id,
+        message_id=message_id,
+        kind="plan_generate",
+        log_prefix="plan_generate",
+        error_event_type="plan_error",
+        journal_owner=journal_owner,
+        pending_only=False,
+        record_worker_started=True,
+        cancel_reason="plan generation worker cancelled",
     )
-    offsets = writer.EventOffsets(journal, run_id, owner, lease_lost=lease_lost)
-
-    _emit = offsets.emit
+    if not await lifecycle.claim():
+        return
 
     plan_id_out: _typing.Optional[str] = None
-    plan_title = ""
-    plan_desc = ""
     plan_snapshot: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
     plan_record: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
     assistant_content = ""
     gen_usage: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
 
     try:
-        await _emit(
-            {
-                "type": "run_started",
-                "run_id": run_id,
-                "message_id": message_id,
-                "chat_id": chat_id,
-                # 这几条路径不会被恢复接管，worker 起来的那一刻就是本轮起点，
-                # 不必为了拿它再读一次库——首帧前的每一次往返用户都在干等。
-                "started_at": int(time.time() * 1000),
-                "kind": "plan_generate",
-            }
-        )
+        await lifecycle.emit_started()
 
-        from core.harness.tool_call_context import CURRENT_RUN_BINDING
-
-        binding_token = CURRENT_RUN_BINDING.set((run_id, owner))
-        try:
+        with lifecycle.bind_tool_context():
             async for event in astream_generate_plan(
                 task_description=task_description,
                 user_id=user_id,
@@ -141,9 +105,7 @@ async def _run_plan_generate_workflow(
                         "completed_steps": 0,
                     }
                     gen_usage = event.get("usage") or None
-                await _emit(event)
-        finally:
-            CURRENT_RUN_BINDING.reset(binding_token)
+                await lifecycle.emit(event)
 
         def _commit_plan_preview(persist_db) -> None:  # noqa: ANN001
             if not assistant_content or not plan_id_out or plan_record is None:
@@ -182,13 +144,9 @@ async def _run_plan_generate_workflow(
                 commit=False,
             )
 
-        completed = await run_db(
-            journal.complete,
-            run_id,
-            owner=owner,
+        await lifecycle.complete(
             status="completed",
             usage=gen_usage,
-            last_event_offset=offsets.last,
             commit_effect=_commit_plan_preview,
             committed_operation={
                 "operation_type": "message_committed",
@@ -197,82 +155,9 @@ async def _run_plan_generate_workflow(
                 "payload": {"message_id": message_id, "plan_id": plan_id_out},
             },
         )
-        if completed:
-            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
-        else:
-            logger.warning("plan_generate_terminal_cas_lost", run_id=run_id, owner=owner)
-
     except asyncio.CancelledError:
-        if lease_lost.is_set():
-            logger.warning("plan_generate_worker_fenced", run_id=run_id, owner=owner)
-        else:
-            cancelled = await run_db(
-                journal.complete,
-                run_id,
-                owner=owner,
-                status="cancelled",
-                failure_reason="plan generation worker cancelled",
-                last_event_offset=offsets.last,
-            )
-            current = await run_db(runtime.get_run, run_id)
-            if cancelled or (current is not None and current.status == "cancelled"):
-                logger.info("plan_generate_run_cancelled", run_id=run_id)
-            else:
-                logger.warning(
-                    "plan_generate_cancel_cas_lost",
-                    run_id=run_id,
-                    owner=owner,
-                )
-                return
-            await _emit(
-                {
-                    "type": "plan_error",
-                    "error": "任务已被用户取消",
-                    "_cancelled": True,
-                },
-                terminal=True,
-            )
-            await _emit(
-                {"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id, "_cancelled": True},
-                terminal=True,
-            )
-
+        await lifecycle.handle_cancelled(check_already_cancelled=True)
     except Exception as exc:
-        nested_unknown = errors_module.find_tool_outcome_unknown(exc)
-        if nested_unknown is not None:
-            if await run_db(
-                journal.needs_attention,
-                run_id,
-                owner=owner,
-                reason=f"tool outcome pending policy recovery: {nested_unknown}",
-            ):
-                await _emit(
-                    {
-                        "type": "plan_error",
-                        "error": "工具调用结果无法安全确定，任务已暂停等待处理",
-                    },
-                    terminal=True,
-                )
-                await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
-            return
-        logger.error("plan_generate_run_failed", run_id=run_id, error=str(exc), exc_info=True)
-        failed = await run_db(
-            journal.complete,
-            run_id,
-            owner=owner,
-            status="failed",
-            failure_reason=str(exc)[:1000],
-            last_event_offset=offsets.last,
-        )
-        if failed:
-            await _emit(
-                {"type": "plan_error", "error": str(exc)[:200]},
-                terminal=True,
-            )
-            await _emit({"type": run_constants.TERMINAL_TYPE, "chat_id": chat_id}, terminal=True)
-
+        await lifecycle.handle_exception(exc)
     finally:
-        heartbeat.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await heartbeat
-        await writer.expire_stream(run_id)
+        await lifecycle.close()

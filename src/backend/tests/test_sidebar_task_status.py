@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import core.runs.runtime as runtime
 import pytest
 from core.db.engine import Base
-from core.db.models import ChatMessage, ChatRun, ChatSession
+from core.db.models import ChatRun, ChatSession
 from core.chat.sidebar_status import sidebar_run_statuses
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -64,12 +64,6 @@ def test_new_run_supersedes_old_failure_and_old_live_tasks_are_still_visible(db)
     rows={r["chat_id"]:r for r in sidebar_run_statuses(db,"owner")}
     assert rows["retry"]["run_id"] == "retry"
     assert rows["long"]["status"] == "running"
-
-
-
-
-
-
 
 
 def test_active_run_route_only_adds_verdicts_when_requested(db,monkeypatch):

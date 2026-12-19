@@ -8,6 +8,7 @@ from core.db.models import ChatSteerQueueItem
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalWorkItem
 from personal_agent.worker import inputs
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import sessions, personal_agent_on  # noqa: F401
 from tests.test_personal_agent_worker import launched, rows, steer, world  # noqa: F401
 
@@ -42,7 +43,7 @@ def test_delivered_input_voids_an_earlier_final_report_but_keeps_progress(sessio
 @pytest.mark.parametrize("change", ["cancel", "run", "expired"])
 def test_execution_guard_keeps_cancellation_and_ownership(sessions, monkeypatch, change):
     from personal_agent.tasks import execution, guards
-    monkeypatch.setattr(guards, "SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions)
     token = execution.current_execution.set(None)
     try:
         with sessions() as db:

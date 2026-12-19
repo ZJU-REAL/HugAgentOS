@@ -13,7 +13,6 @@ import pytest_asyncio
 from core.harness.capability_errors import CloudUnavailable
 from core.capabilities.reference import profile_id
 from core.models import chat_models
-from features.desktop.bridge import client as bridge
 from core.models.config import ModelConfigService, ResolvedModelConfig
 
 

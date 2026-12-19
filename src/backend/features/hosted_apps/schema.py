@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import keyword
 import re
 from typing import Any, Literal
@@ -18,8 +19,11 @@ def identifier(value: str) -> str:
     return value
 
 
-class ColumnDefinition(BaseModel):
+class _StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ColumnDefinition(_StrictModel):
     name: str
     type: Literal["text", "integer", "number", "boolean", "date", "json"] = "text"
     required: bool = False
@@ -35,8 +39,7 @@ class ColumnDefinition(BaseModel):
         return self
 
 
-class TableDefinition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class TableDefinition(_StrictModel):
     name: str
     columns: list[ColumnDefinition] = Field(min_length=1, max_length=40)
     public_insert: bool = False
@@ -51,15 +54,13 @@ class TableDefinition(BaseModel):
         return self
 
 
-class ApplicationDefinition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ApplicationDefinition(_StrictModel):
     title: str = Field(min_length=1, max_length=200)
     site_id: str = Field("", max_length=64)
     kind: Literal["data", "mcp"] = "data"
 
 
-class ToolDefinition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ToolDefinition(_StrictModel):
     name: str
     description: str = Field(min_length=1, max_length=1000)
     table: str
@@ -71,46 +72,31 @@ class ToolDefinition(BaseModel):
     def distinct_fields(self):
         for names in (self.fields, self.filters):
             if len(names) != len(set(names)) or any(
-                name in {"limit", "offset"} or name.startswith("model_") or keyword.iskeyword(name)
-                for name in names
+                n in {"limit", "offset"} or n.startswith("model_") or keyword.iskeyword(n) for n in names
             ):
                 raise ValueError("Duplicate or reserved MCP parameter names")
         return self
 
 
-class RecordBatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RecordBatch(_StrictModel):
     rows: list[dict[str, Any]] = Field(min_length=1, max_length=100)
     request_key: str | None = Field(None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def bounded_payload(self):
-        import json
-
-        encoded = [
-            len(json.dumps(row, ensure_ascii=False, allow_nan=False).encode()) for row in self.rows
-        ]
+        encoded = [len(json.dumps(r, ensure_ascii=False, allow_nan=False).encode()) for r in self.rows]
         if max(encoded) > 16384 or sum(encoded) > 524288:
             raise ValueError("Rows are limited to 16 KiB; batches to 512 KiB")
         return self
 
 
 ApplicationAction = Literal[
-    "list",
-    "create",
-    "table",
-    "insert",
-    "query",
-    "import_industry",
-    "publish_mcp",
-    "revoke_mcp",
-    "source",
-    "publish_project",
+    "list", "create", "table", "insert", "query",
+    "import_industry", "publish_mcp", "revoke_mcp", "source", "publish_project",
 ]
 
 
-class MCPPublish(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class MCPPublish(_StrictModel):
     tools: list[ToolDefinition] = Field(min_length=1, max_length=30)
 
 
@@ -119,13 +105,11 @@ class MCPProjectDefinition(MCPPublish):
     version: int = Field(ge=0)
 
 
-class MCPRollback(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class MCPRollback(_StrictModel):
     version: int = Field(ge=1)
 
 
-class PatchRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class PatchRecord(_StrictModel):
     version: int = Field(ge=1)
     values: dict[str, Any]
 
@@ -135,8 +119,7 @@ class InsertOperation(RecordBatch):
     valid_table = field_validator("table")(identifier)
 
 
-class QueryOperation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class QueryOperation(_StrictModel):
     table: str
     filters: dict[str, Any] = Field(default_factory=dict)
     limit: int = Field(50, ge=1, le=100)
@@ -144,8 +127,7 @@ class QueryOperation(BaseModel):
     valid_table = field_validator("table")(identifier)
 
 
-class InternalOperation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class InternalOperation(_StrictModel):
     user_id: str = Field(min_length=1, max_length=64)
     chat_id: str = ""
     action: ApplicationAction
@@ -153,15 +135,12 @@ class InternalOperation(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class IndustryImport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class IndustryImport(_StrictModel):
     keyword: str = Field(min_length=1, max_length=100)
     limit: int = Field(5, ge=1, le=50)
 
 
-ApplicationPayload = (
-    ApplicationDefinition | TableDefinition | InsertOperation | QueryOperation | MCPPublish
-)
+ApplicationPayload = ApplicationDefinition | TableDefinition | InsertOperation | QueryOperation | MCPPublish
 
 
 class InternalMCPPublish(MCPPublish):
@@ -170,6 +149,5 @@ class InternalMCPPublish(MCPPublish):
     app_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
-class RestoreCollection(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RestoreCollection(_StrictModel):
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")

@@ -26,7 +26,6 @@ import json
 
 import pytest
 
-from integrations.lark import service as ls
 
 _EXPIRED_STATUS = json.dumps(
     {

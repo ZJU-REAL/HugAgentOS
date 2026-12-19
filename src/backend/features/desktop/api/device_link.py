@@ -1,10 +1,4 @@
-"""This computer's Personal Agent link (desktop execution plane only).
-
-The desktop UI pairs the device with the cloud, then hands the credential to this
-backend, which keeps it privately and serves the device mailbox. Consent to screen
-control and to session management is set here, on this computer, and only here.
-Every route answers 404 outside the backend the desktop shell started.
-"""
+"""This computer's Personal Agent link (desktop execution plane only)."""
 
 import platform
 import time
@@ -25,7 +19,6 @@ router = APIRouter(prefix="/v1/device-link", tags=["Device Link"])
 
 PLATFORMS = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}
 
-
 def linked_account(user: UserContext = Depends(get_current_user)) -> tuple:
     if not bridge_enabled():
         raise HTTPException(404, "Not Found")
@@ -33,7 +26,6 @@ def linked_account(user: UserContext = Depends(get_current_user)) -> tuple:
     if not owner or owner[0] != user.user_center_id:
         raise HTTPException(403, "Only the signed-in desktop account can link this computer")
     return owner
-
 
 def _view(link: Optional[store.Link]):
     if link is None:
@@ -45,11 +37,9 @@ def _view(link: Optional[store.Link]):
         "sessions_enabled": link.sessions_enabled,
     }
 
-
 # The probe starts a driver process; status reads after each change reuse a recent answer.
 PROBE_TTL = 30
 _probe_cache: dict = {}
-
 
 async def _probe(fresh: bool = False) -> dict:
     cached = _probe_cache.get("probe")
@@ -59,7 +49,6 @@ async def _probe(fresh: bool = False) -> dict:
     if "error" not in probe and not probe.get("outcome_unknown"):
         _probe_cache["probe"] = (time.monotonic(), probe)
     return probe
-
 
 async def _status(owner, fresh: bool = False):
     probe = await _probe(fresh)
@@ -78,7 +67,6 @@ async def _status(owner, fresh: bool = False):
         **link_state,
     }
 
-
 @router.get("", summary="本机连接状态")
 async def status(fresh: bool = False, user: UserContext = Depends(get_current_user)):
     """``fresh`` probes the system permissions again: the page asks for it when it comes back into
@@ -93,10 +81,8 @@ async def status(fresh: bool = False, user: UserContext = Depends(get_current_us
                                       "last_contact": None, "activity": None})
     return success_response(data=await _status(linked_account(user), fresh))
 
-
 # A quiet status stream still sends a comment this often, so a closed page is noticed.
 EVENTS_KEEPALIVE = 15
-
 
 @router.get("/events", summary="本机连接状态变化（SSE）")
 async def events(user: UserContext = Depends(get_current_user)):
@@ -117,9 +103,7 @@ async def events(user: UserContext = Depends(get_current_user)):
                 continue
             seen = version
             yield "data: " + json.dumps({"type": "changed"}) + "\n\n"
-
     return sse_response(stream())
-
 
 class LinkBody(BaseModel):
     device_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
@@ -128,11 +112,9 @@ class LinkBody(BaseModel):
     control_enabled: bool = False
     sessions_enabled: bool = False
 
-
 async def _require_control(enabled: bool) -> None:
     if enabled and not (await _probe(fresh=True)).get("control"):
         raise HTTPException(409, "Screen control is not supported on this computer")
-
 
 @router.put("", summary="保存云端配对并连接这台电脑")
 async def link(body: LinkBody, owner=Depends(linked_account)):
@@ -146,11 +128,9 @@ async def link(body: LinkBody, owner=Depends(linked_account)):
     runner.wake()
     return success_response(data=await _status(owner))
 
-
 class ConsentBody(BaseModel):
     control_enabled: Optional[bool] = None
     sessions_enabled: Optional[bool] = None
-
 
 @router.patch("", summary="修改本机许可")
 async def consent(body: ConsentBody, owner=Depends(linked_account)):
@@ -166,13 +146,11 @@ async def consent(body: ConsentBody, owner=Depends(linked_account)):
     runner.wake()
     return success_response(data=await _status(owner))
 
-
 @router.delete("", summary="删除这台电脑的连接")
 async def unlink(owner=Depends(linked_account)):
     store.delete(owner[0])
     runner.wake()
     return success_response(data=await _status(owner))
-
 
 @router.post("/permissions", summary="请求系统授权（macOS 屏幕录制与辅助功能）")
 async def request_permissions(owner=Depends(linked_account)):

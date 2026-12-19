@@ -6,6 +6,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from core.chat.runtime.inflight_draft import InflightDraft
+
 if TYPE_CHECKING:
     from core.chat.tool_log import SegmentRecorder
     from core.runs.events.writer import EventOffsets
@@ -23,8 +25,9 @@ class TurnState:
     stopped: bool = False
     inflight_interval_s: float = 2.0
     emit: Callable[[dict[str, Any]], Awaitable[Any]] | None = None
-    flush_lock: asyncio.Lock | None = None
-    flushed_snapshot_key: Any = None
+    # Held while a chunk changes the turn and while a checkpoint captures it.
+    state_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    draft: InflightDraft = field(default_factory=InflightDraft)
     model_steps: list[dict[str, Any]] = field(default_factory=list)
     round_block: dict[str, Any] | None = None
     run_started_monotonic: float = 0.0

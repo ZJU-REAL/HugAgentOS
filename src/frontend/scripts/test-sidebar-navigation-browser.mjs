@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { build } from 'esbuild';
-import { chromium } from 'playwright';
-const output = resolve('node_modules/.tmp/sidebar-navigation');
+import { buildFixture, withPage } from './lib/browser-harness.mjs';
+
 const origin = 'http://127.0.0.1:5298';
-await mkdir(output, { recursive: true });
-await build({ stdin: { contents: `
+const { output } = await buildFixture({
+  name: 'sidebar-navigation', splitting: true,
+  loader: { '.css': 'css', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
+  writeHtml: '<html><head><style>#root{height:100%}</style><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0;height:100vh"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>',
+  contents: `
 import {createRoot} from 'react-dom/client';
 import {createBrowserRouter, RouterProvider} from 'react-router';
 import {bindRouter,pathForPanel} from './src/routing/navigation';
@@ -35,10 +37,8 @@ onStartRename={noop} onCommitRename={noop} onExportChat={noop} onSelectChat={noo
 <main style={{flex:1,overflow:'auto'}}>{panel==='app_center'?<AppCenter/>:panel==='settings'?<SidebarLayoutSetting/>:<h1>{panel}</h1>}</main></div></AppThemeProvider>}
 const router=createBrowserRouter([{path:'*',element:<Fixture/>}]);
 bindRouter(router);createRoot(document.getElementById('root')).render(<RouterProvider router={router}/>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outdir: output, entryNames: 'fixture', bundle: true, splitting: true,
-format: 'esm', jsx: 'automatic', define: { 'import.meta.env': '{}' },
-loader: { '.css': 'css', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
-await writeFile(resolve(output, 'index.html'), '<html><head><style>#root{height:100%}</style><link rel="stylesheet" href="/fixture.css"></head><body style="margin:0;height:100vh"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>');
+`,
+});
 const applications = Array.from({length: 100}, (_, n) => ({
   applicationKey: 'external:report_' + n, revision: 1, enabled: true,
   declaration: {schemaVersion: '1.0.0', id: 'report_' + n, title: 'Report ' + n,
@@ -57,15 +57,9 @@ const builtins = ['chat','projects','my_space','ability_center','app_center','au
   declaration: {schemaVersion: '1.0.0', id, title: id, target: {kind: 'builtin', componentId: id}},
   availability: {available: true, reason: null}, navigation: {defaultPinned: false, forced: false},
 }));
-const browser = await chromium.launch({headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM ? {executablePath: process.env.PLAYWRIGHT_CHROMIUM} : {})});
-const errors = [], requests = [];
-let total = 100;
-let savedLayout = 'modern';
-let failDirectory = false;
-try {
- const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
- page.on('pageerror', error => errors.push(error.message));
- await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
+const requests = [];
+let total = 100, savedLayout = 'modern', failDirectory = false;
+await withPage({ viewport: { width: 1440, height: 1000 }, initScript: () => localStorage.setItem('jx_lang', 'zh-CN') }, async ({ page, errors }) => { try {
  await page.context().route(origin + '/**', async route => {
   const path = new URL(route.request().url()).pathname;
   if (path.endsWith('.js') || path.endsWith('.css')) return route.fulfill({
@@ -213,7 +207,4 @@ try {
  assert.equal(requests.some(path => path.includes('/navigation-preferences')), false, 'module navigation does not read stale application pins');
  assert.deepEqual(errors, []);
  console.log('sidebar navigation: exact More menu, secondary navigation, refresh/collapse, classic/modern, 0/5/100 apps, permissions, app launch and stale policy isolation passed');
-} catch (error) {
- console.error('UI:', (await browser.contexts()[0]?.pages()[0]?.locator('body').innerText())?.slice(-2000));
- throw error;
-} finally {await browser.close();}
+} catch (error) { console.error('UI:', (await page.locator('body').innerText())?.slice(-2000)); throw error; } });

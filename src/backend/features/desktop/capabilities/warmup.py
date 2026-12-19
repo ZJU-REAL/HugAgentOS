@@ -1,8 +1,4 @@
-"""Best-effort desktop read preparation after an account manifest finishes syncing.
-
-No agent, model call or task is created here. Execution still owns the live
-permission and fresh integrity gate; these caches only avoid first-use work.
-"""
+"""Best-effort desktop read preparation after an account manifest finishes syncing."""
 
 from __future__ import annotations
 from features.desktop.capabilities import skill_account
@@ -23,14 +19,12 @@ logger = logging.getLogger(__name__)
 _warm_lock = threading.Lock()
 _warmed: set = set()
 
-
 def warmup_current_account(state):
     from features.desktop.capabilities import skills, registry, store
     from features.desktop.capabilities.dependency import component_hash, skill_definition
     from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
     from features.desktop.capabilities.paths import capabilities_enabled
     from features.desktop.bridge.identity import get_state, state_fingerprint as _state_fingerprint
-
     if os.name != "nt" or not capabilities_enabled():
         return
     started = time.perf_counter_ns()
@@ -38,7 +32,6 @@ def warmup_current_account(state):
 
     def current():
         return identity == _state_fingerprint(get_state())
-
     if not current():
         return
     user_id = skill_account.current_local_user_id()
@@ -48,7 +41,6 @@ def warmup_current_account(state):
 
     def warm_key(row):
         return (user_id, row.kind, row.profile_id, row.key, row.resolved_revision)
-
     with _warm_lock:
         done = set(_warmed)
     rows = [
@@ -74,7 +66,6 @@ def warmup_current_account(state):
                 skill_definition(component.path)
             with _warm_lock:
                 _warmed.add(warm_key(row))
-
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="cap-startup-read") as pool:
         futures = [pool.submit(copy_context().run, read, row) for row in rows]
         for future in futures:
@@ -86,7 +77,6 @@ def warmup_current_account(state):
             len(rows),
             (time.perf_counter_ns() - started) / 1e6,
         )
-
 
 def reset_for_tests() -> None:  # pragma: no cover - 仅测试用
     with _warm_lock:

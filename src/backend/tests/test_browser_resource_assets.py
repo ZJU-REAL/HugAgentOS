@@ -2,13 +2,11 @@ import time
 from types import SimpleNamespace
 import httpx
 import pytest
-from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from core.db.engine import get_db
 from core.db.models.plugin_resource import PluginResource, PluginResourceAssetTicket
 from core.capabilities.plugins.resources import store
-from tests.db_support import share_session
+from tests.http_support import make_api_app
 
 async def test_opaque_iframe_assets_use_revocable_ticket_without_session_cookie(monkeypatch, tmp_path):
     from api.routes.v1 import plugin_resources
@@ -32,10 +30,7 @@ async def test_opaque_iframe_assets_use_revocable_ticket_without_session_cookie(
     (web / "main.js").write_text('window.loaded = true;')
     monkeypatch.setattr(installation, "resolve", lambda *args: SimpleNamespace(package=tmp_path))
     monkeypatch.setattr(service, "authorized", lambda database, resource, owner: store.get(database, resource, owner))
-    app = FastAPI()
-    app.include_router(plugin_resources.router)
-    app.dependency_overrides[get_db] = lambda: db
-    share_session(monkeypatch, db)
+    app = make_api_app(plugin_resources.router, db_session=db, monkeypatch=monkeypatch)
     prefix = "/v1/plugin-resource-assets/cloud/" + ticket
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:

@@ -1,12 +1,6 @@
-"""External login configuration. Target systems own their IdP and sessions.
-
-No host cookies or reusable host tokens cross this boundary. Client credentials
-are high-entropy API secrets stored as hashes, never returned by read operations.
-ContentBlock provides portable transactions without adding a second app source.
-"""
+"""External login configuration. Target systems own their IdP and sessions."""
 
 from features.workbench.coordination import configuration
-
 
 import hashlib
 import hmac
@@ -27,25 +21,17 @@ TICKET = "workbench_external_ticket:"
 CHALLENGE = "workbench_external_challenge:"
 INTENT = "workbench_external_intent:"
 
-
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
-
 
 def row(db, key):
     return db.get(ContentBlock, CONFIG + key)
 
-
 def read(db, key):
     record = row(db, key)
     if not record:
-        return {
-            "revision": 0,
-            "mode": "independent",
-            "requiresConfiguration": key.startswith("legacy:"),
-        }
+        return {"revision": 0, "mode": "independent", "requiresConfiguration": key.startswith("legacy:")}
     return {k: deepcopy(v) for k, v in record.payload.items() if k != "secretHash"}
-
 
 def definition(db, key):
     for item in catalog.definitions(db):
@@ -53,21 +39,14 @@ def definition(db, key):
             return item
     external.fail(404, "app_not_found")
 
-
 def origin(url):
     parts = urlsplit(url)
-    return (
-        parts.scheme.lower(),
-        parts.hostname.lower(),
-        parts.port or (443 if parts.scheme == "https" else 80),
-    )
-
+    return (parts.scheme.lower(), parts.hostname.lower(), parts.port or (443 if parts.scheme == "https" else 80),)
 
 def destination(value, base):
     external.validate_url(value)
     if urlsplit(value).fragment or origin(value) != origin(base):
         external.fail(422, "invalid_auth_destination")
-
 
 def save(db, key, body, actor, trace):
     configuration(db)
@@ -145,7 +124,6 @@ def save(db, key, body, actor, trace):
     db.expire_all()
     return read(db, key)
 
-
 def launch(db, user_id, item, session_hash=None):
     key = item["applicationKey"]
     target = deepcopy(item["declaration"]["target"])
@@ -190,20 +168,14 @@ def launch(db, user_id, item, session_hash=None):
     target["url"] = urlunsplit((*parts[:4], urlencode({"intent": token})))
     return target
 
-
 def target_config(db, key, credential):
     config_row = row(db, key)
     config = config_row.payload if config_row else {}
     expected = config.get("secretHash", "")
-    if (
-        config.get("mode") != "exchange"
-        or not credential
-        or not hmac.compare_digest(digest(credential), expected)
-    ):
+    if (config.get("mode") != "exchange" or not credential or not hmac.compare_digest(digest(credential), expected)):
         db.rollback()
         external.fail(401, "invalid_target_credentials")
     return config
-
 
 def challenge(db, body, credential):
     configuration(db)
@@ -249,7 +221,6 @@ def challenge(db, body, credential):
     db.commit()
     return token
 
-
 def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
     configuration(db)
     # The authenticated target registered the browser nonce before the host
@@ -266,9 +237,7 @@ def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
     ):
         db.commit()
         external.fail(401, "invalid_login_challenge")
-    if pending["subject"] != user_id or (
-        pending.get("sessionHash") and pending["sessionHash"] != session_hash
-    ):
+    if pending["subject"] != user_id or (pending.get("sessionHash") and pending["sessionHash"] != session_hash):
         db.commit()
         external.fail(409, "launch_identity_mismatch")
     key = pending["applicationKey"]
@@ -312,7 +281,6 @@ def authorize(db, user_id, body, session_hash=None, validate_boundary=None):
     db.commit()
     parts = urlsplit(config["callback"])
     return urlunsplit((*parts[:4], urlencode({"ticket": token, "state": body["state"]})))
-
 
 def redeem(db, body, credential):
     configuration(db)

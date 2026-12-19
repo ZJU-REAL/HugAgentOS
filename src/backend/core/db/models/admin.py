@@ -241,7 +241,9 @@ class InstalledPlugin(Base):
     )
 
 
-# Writes to admin_mcp_servers / admin_skills bump the cross-worker capability revision.
+# Writes to admin_mcp_servers / admin_skills / evolution_agent_profiles move the
+# cross-worker capability revision; writes that can revoke a grant move the access revision.
 import core.db.capability_revision  # noqa: E402,F401
+import core.db.access_revision  # noqa: E402,F401
 # Writes to admin_skills publish the skill to object storage after commit.
 import core.capabilities.skills.store.hooks  # noqa: E402,F401

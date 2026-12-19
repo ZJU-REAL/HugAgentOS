@@ -8,7 +8,6 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
 from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
 
 _FLAGS = (

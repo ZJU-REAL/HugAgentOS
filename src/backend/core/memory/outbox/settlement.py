@@ -1,5 +1,4 @@
 """Durable memory outbox: transactional acknowledgement and settlement."""
-
 from __future__ import annotations
 
 import logging
@@ -7,9 +6,8 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from core.db.models import MemoryOutbox
-
-from core.memory.outbox import common
 from core.memory.constants import OUTBOX_TERMINAL_STATUSES
+from core.memory.outbox import common
 
 logger = logging.getLogger(__name__)
 
@@ -27,16 +25,12 @@ def _lock_pipeline_row(db, message_id: str) -> Optional[MemoryOutbox]:
 
 def _enqueue_settlement_if_ready(db, message_id: str, now: datetime) -> Optional[str]:
     """Insert settlement in the same transaction as the final effect ack."""
-
     if _lock_pipeline_row(db, message_id) is None:
         return None
     db.flush()
     effect_rows = (
         db.query(MemoryOutbox.status)
-        .filter(
-            MemoryOutbox.message_id == message_id,
-            MemoryOutbox.job_kind != "settlement",
-        )
+        .filter(MemoryOutbox.message_id == message_id, MemoryOutbox.job_kind != "settlement")
         .all()
     )
     if not effect_rows or any(status not in OUTBOX_TERMINAL_STATUSES for (status,) in effect_rows):
@@ -44,39 +38,40 @@ def _enqueue_settlement_if_ready(db, message_id: str, now: datetime) -> Optional
     candidate_hash = common._settlement_hash(message_id)
     existing = (
         db.query(MemoryOutbox.id)
-        .filter_by(
-            message_id=message_id,
-            layer="settlement",
-            candidate_hash=candidate_hash,
-        )
+        .filter_by(message_id=message_id, layer="settlement", candidate_hash=candidate_hash)
         .first()
     )
     if existing is not None:
         return str(existing[0])
     row_id = f"mout_settle_{candidate_hash[:24]}"
-    db.add(
-        MemoryOutbox(
-            id=row_id,
-            message_id=message_id,
-            job_kind="settlement",
-            layer="settlement",
-            candidate_hash=candidate_hash,
-            payload_json={"message_id": message_id},
-            status="pending",
-            next_attempt_at=now,
-        )
-    )
+    db.add(MemoryOutbox(
+        id=row_id,
+        message_id=message_id,
+        job_kind="settlement",
+        layer="settlement",
+        candidate_hash=candidate_hash,
+        payload_json={"message_id": message_id},
+        status="pending",
+        next_attempt_at=now,
+    ))
     return row_id
+
+
+def _load_owned_processing(db, job_id: str, worker_id: str) -> Optional[MemoryOutbox]:
+    row = db.get(MemoryOutbox, job_id)
+    if row is None or row.status != "processing" or row.lease_owner != worker_id:
+        return None
+    _lock_pipeline_row(db, str(row.message_id))
+    return row
 
 
 def _finish_success(job_id: str, worker_id: str, result: Any) -> Optional[str]:
     now = common._utcnow()
     with common.SessionLocal() as db:
-        row = db.get(MemoryOutbox, job_id)
-        if row is None or row.status != "processing" or row.lease_owner != worker_id:
+        row = _load_owned_processing(db, job_id, worker_id)
+        if row is None:
             return None
         message_id = str(row.message_id)
-        _lock_pipeline_row(db, message_id)
         affected = (
             db.query(MemoryOutbox)
             .filter_by(id=job_id, status="processing", lease_owner=worker_id)
@@ -96,27 +91,23 @@ def _finish_success(job_id: str, worker_id: str, result: Any) -> Optional[str]:
         if affected:
             if row.job_kind == "settlement":
                 from core.memory.settlement_port import memory_settlement
+
                 summary = result.get("summary") if isinstance(result, dict) else None
                 memory_settlement().write_summary(db, message_id, summary)
             _enqueue_settlement_if_ready(db, message_id, now)
         db.commit()
-    if affected:
-        return message_id
-    return None
+    return message_id if affected else None
 
 
 def _finish_failure(job_id: str, worker_id: str, error: Exception) -> Optional[str]:
     now = common._utcnow()
     with common.SessionLocal() as db:
-        row = db.get(MemoryOutbox, job_id)
-        if row is None or row.status != "processing" or row.lease_owner != worker_id:
+        row = _load_owned_processing(db, job_id, worker_id)
+        if row is None:
             return None
         message_id = str(row.message_id)
-        _lock_pipeline_row(db, message_id)
         quarantined = int(row.attempts or 0) >= common.settings.memory.outbox_max_attempts
-        delay = common.settings.memory.outbox_retry_base_s * (
-            2 ** max(0, int(row.attempts or 1) - 1)
-        )
+        delay = common.settings.memory.outbox_retry_base_s * (2 ** max(0, int(row.attempts or 1) - 1))
         row.status = "quarantined" if quarantined else "retry"
         row.next_attempt_at = None if quarantined else now + timedelta(seconds=delay)
         row.lease_owner = None
@@ -131,19 +122,12 @@ def _finish_failure(job_id: str, worker_id: str, error: Exception) -> Optional[s
 
 
 def _unsettled_terminal_message_ids(db) -> list[str]:
-    """Messages whose effects are all terminal but that lack a settlement row.
-
-    One set-based query: the settlement row itself is the completion marker, so
-    once history is repaired this returns nothing and startup does no per-message
-    work.
-    """
     from sqlalchemy import and_, exists
     from sqlalchemy.orm import aliased
 
-    settlement = aliased(MemoryOutbox)
-    effect = aliased(MemoryOutbox)
+    settlement_row, effect = aliased(MemoryOutbox), aliased(MemoryOutbox)
     has_settlement = exists().where(
-        and_(settlement.message_id == MemoryOutbox.message_id, settlement.job_kind == "settlement")
+        and_(settlement_row.message_id == MemoryOutbox.message_id, settlement_row.job_kind == "settlement")
     )
     has_open_effect = exists().where(
         and_(
@@ -163,7 +147,6 @@ def _unsettled_terminal_message_ids(db) -> list[str]:
 
 def reconcile_settlement_jobs() -> int:
     """Repair terminal historical rows that lack a settlement receipt."""
-
     with common.SessionLocal() as db:
         message_ids = _unsettled_terminal_message_ids(db)
     created = 0

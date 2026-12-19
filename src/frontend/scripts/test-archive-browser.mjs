@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { browserFixturePlugin } from './browser-fixture-plugin.mjs';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createServer } from 'node:http';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { buildFixture as buildEsbuild, withHttpServer, withPage } from './lib/browser-harness.mjs';
+
 const output = resolve('node_modules/.tmp/archive-browser');
-await mkdir(output, { recursive: true });
-async function buildFixture(apiBase) {
-await build({ plugins:[browserFixturePlugin], stdin: { contents: `
+const buildArchive = (apiBase) => buildEsbuild({
+  output, useFixturePlugin: true,
+  define: { 'import.meta.env': JSON.stringify(apiBase ? { VITE_API_BASE_URL: apiBase } : {}) },
+  contents: `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { SpaceFileRow } from './src/components/myspace/SpaceFileRow';
@@ -38,10 +37,8 @@ function Fixture() {
  <section id="preview">{modal ? <FilePreviewPane item={{...items[0],download_url:'/files/zip'}} /> : <CanvasPanel/>}</section></main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
-`, resolveDir: process.cwd(), loader: 'tsx' }, outfile: resolve(output, 'fixture.js'),
-  bundle: true, format: 'esm', jsx: 'automatic', define: { 'import.meta.env': JSON.stringify(apiBase ? {VITE_API_BASE_URL:apiBase} : {}) },
-  loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' } });
-}
+`,
+});
 const requests = [];
 let retryCount = 0;
 const listing = {
@@ -56,7 +53,7 @@ const listing = {
   ],
 };
 const html = '<html><head><link rel="stylesheet" href="/fixture.css"><style>*{box-sizing:border-box}body{margin:0;font:14px Arial;background:var(--color-bg-container);color:var(--color-text)}main{display:flex;height:100vh}#files{flex:1;padding:16px;min-width:0}#preview{width:680px;max-width:100%;height:100vh}.jx-canvas{width:100%;height:100%}.jx-canvas-dragHandle{display:none} .jx-spaceImportPreview{display:flex;flex-direction:column;height:100%}.jx-spaceImportPreview-body{display:flex;flex:1;min-height:0;overflow:auto}.jx-spaceImportPreview-frame{width:100%;min-height:380px;border:0}</style></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>';
-const server = createServer(async (req, res) => {
+await withHttpServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   requests.push(url.pathname + url.search);
   if (url.pathname === '/fixture.js' || url.pathname === '/fixture.css') {
@@ -88,16 +85,12 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, {'content-type':'image/svg+xml'}); res.end('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"/>'); return;
   }
   res.writeHead(200, {'content-type':'text/html'}); res.end(html);
-});
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const origin = 'http://127.0.0.1:' + server.address().port;
-await buildFixture(process.argv.includes('--absolute-api') ? origin + '/api' : undefined);
-const browser = await chromium.launch({ headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM });
-try {
-  const page = await browser.newPage({ acceptDownloads:true, viewport:{width:1250,height:820} });
-  await page.addInitScript(() => { if (window === window.top) localStorage.setItem('jx_lang','zh-CN'); });
-  const errors = [];
-  page.on('pageerror',error=>errors.push(error.message));
+}, async ({ origin }) => {
+await buildArchive(process.argv.includes('--absolute-api') ? origin + '/api' : undefined);
+await withPage({
+  viewport: { width: 1250, height: 820 }, pageOptions: { acceptDownloads: true },
+  initScript: () => { if (window === window.top) localStorage.setItem('jx_lang', 'zh-CN'); },
+}, async ({ page, errors }) => {
   await page.goto(origin);
   await page.locator('#files').getByText('项目资料.zip',{exact:true}).click();
   const preview = page.locator('#preview');
@@ -160,4 +153,5 @@ try {
   await page.waitForFunction(()=>{const image=document.querySelector('.jx-archive .jx-preview-image img'); return image?.complete&&image.naturalWidth>0;});
   assert.deepEqual(errors,[]);
   console.log('Archive browser: MySpace row, folders, text/image/PDF/Office previews, HTML isolation, member download, search, encryption, retry, unsupported formats, local/cloud routing and light/dark/narrow layout passed');
-} finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }
+});
+});

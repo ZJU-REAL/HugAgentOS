@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Input, Select, message } from 'antd';
 import { Download, ListTree, Pencil, RefreshCw } from 'lucide-react';
-import { getKBChunkChildren, getKBChunks, getKBDocumentDetail, updateKBChunk, type KBChunkChild } from '../../api';
+import { authFetch, getApiUrl, getKBChunkChildren, getKBChunks, getKBDocumentDetail, updateKBChunk, type KBChunkChild } from '../../api';
+import { getFilePreviewKind, type FilePreviewKind } from '../../utils/filePreviewKind';
+import { saveBlob } from '../../utils/download';
 import { useChunkChildrenExpander } from '../../hooks/useChunkChildrenExpander';
 import { useResetOnChange } from '../../hooks/useResetOnChange';
 import { t } from '../../i18n';
@@ -10,9 +12,28 @@ import { MarkdownHtml } from '../common/MarkdownHtml';
 import { Blank, FrameTop, IconButton, ListSkeleton } from '../ui';
 import { KBChunkImages } from './KBChunkImages';
 import { documentSize } from './kbModel';
-import { kbOriginalKindOf, downloadKbOriginal } from './kbOriginal';
-import { KbOriginalPreview } from './KbOriginalPreview';
+import { getPreviewLimitBytes, readLimitedBlob } from '../../utils/filePreviewSafety';
+import { StandaloneZoomContext } from '../canvas/canvasZoom';
+import { DocxRenderer } from '../canvas/renderers/DocxRenderer';
+import { PdfRenderer } from '../canvas/renderers/PdfRenderer';
+import { TextRenderer } from '../canvas/renderers/TextRenderers';
+import { previewErrorMessage } from '../canvas/renderers/previewError';
 import { KbTabs } from './KbTabs';
+
+
+const PREVIEWABLE_KINDS = ['pdf', 'docx', 'image', 'text', 'markdown', 'csv'] as const satisfies readonly FilePreviewKind[];
+type KbOriginalKind = typeof PREVIEWABLE_KINDS[number];
+const kbOriginalKindOf = (filename: string): KbOriginalKind | null => {
+  const k = getFilePreviewKind({ name: filename });
+  return (PREVIEWABLE_KINDS as readonly FilePreviewKind[]).includes(k) ? k as KbOriginalKind : null;
+};
+const kbOriginalUrl = (kbId: string, docId: string) =>
+  `${getApiUrl()}/v1/catalog/kb/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/original`;
+async function downloadKbOriginal(kbId: string, docId: string, filename: string) {
+  const res = await authFetch(kbOriginalUrl(kbId, docId));
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  saveBlob(await res.blob(), filename || docId);
+}
 
 function ChunkEditor({ kbId, chunk, onSaved, onCancel }: { kbId: string; chunk: KBChunk; onSaved: (chunk: KBChunk) => void; onCancel: () => void }) {
   const [content, setContent] = useState(chunk.content);
@@ -107,4 +128,50 @@ export function KbDocumentView({ item, doc, offset, onBack, onReindex }: KbDocum
       {body}
     </article>
   </>;
+}
+
+function AuthImage({ url, maxBytes }: { url: string; maxBytes: number }) {
+  const [loaded, setLoaded] = useState<{ url: string; src?: string; error?: string } | null>(null);
+  const current = loaded?.url === url ? loaded : null;
+
+  useEffect(() => {
+    let objectUrl: string | null = null;
+    const controller = new AbortController();
+    (async () => {
+      const resp = await authFetch(url, { signal: controller.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      objectUrl = URL.createObjectURL(await readLimitedBlob(resp, maxBytes));
+      if (controller.signal.aborted) URL.revokeObjectURL(objectUrl);
+      else setLoaded({ url, src: objectUrl });
+    })().catch((err: unknown) => {
+      if (!controller.signal.aborted) setLoaded({ url, error: previewErrorMessage(err, t('原文预览失败')) });
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [maxBytes, url]);
+
+  if (current?.error) return <div className="jx-canvas-error">{current.error}</div>;
+  if (!current?.src) return <div className="jx-canvas-loading" aria-busy="true"><div className="jx-canvas-spinner" /><span>{t('正在加载原文…')}</span></div>;
+  return <img className="jx-kbOriginalImage" src={current.src} alt="" />;
+}
+
+/**
+ * 外接知识库（WeKnora）文档的原文预览：复用画布的渲染器，按原版式展示 PDF / Word / 文本。
+ * 放在 StandaloneZoomContext 里，渲染器固定适应宽度，不会去读写画布页签的缩放。
+ */
+function KbOriginalPreview({
+  kbId, docId, name, kind,
+}: { kbId: string; docId: string; name: string; kind: KbOriginalKind }) {
+  const url = kbOriginalUrl(kbId, docId);
+  const maxBytes = getPreviewLimitBytes(kind) ?? 0;
+  return (
+    <StandaloneZoomContext.Provider value>
+      {kind === 'pdf' && <PdfRenderer url={url} maxBytes={maxBytes} />}
+      {kind === 'docx' && <DocxRenderer url={url} maxBytes={maxBytes} />}
+      {kind === 'image' && <AuthImage url={url} maxBytes={maxBytes} />}
+      {(kind === 'text' || kind === 'markdown' || kind === 'csv') && <TextRenderer url={url} name={name} maxBytes={maxBytes} />}
+    </StandaloneZoomContext.Provider>
+  );
 }

@@ -1,9 +1,4 @@
-"""Durable desktop run bindings and per-run skill views in the existing business DB.
-
-Snapshots pin full content hashes and revisions. They are retained with history;
-there is deliberately no automatic revision collector until retention policy is
-explicit. Authorization is rechecked before exposing the frozen files.
-"""
+"""Durable desktop run bindings and per-run skill views in the existing business DB."""
 
 from __future__ import annotations
 from features.desktop.capabilities import skill_account
@@ -29,19 +24,12 @@ from features.desktop.constants import CAPABILITY_RUN_PREFIX
 
 _lock = threading.RLock()
 
-
 def _key(run_id):
     return hashlib.sha256(str(run_id).encode()).hexdigest()
 
-
 def _snapshot_key(run_id, scope_id=""):
     # Preserve every existing main-run ContentBlock and view key byte-for-byte.
-    return (
-        _key(run_id)
-        if not scope_id
-        else _key(json.dumps([str(run_id), str(scope_id)], separators=(",", ":")))
-    )
-
+    return (_key(run_id) if not scope_id else _key(json.dumps([str(run_id), str(scope_id)], separators=(",", ":"))))
 
 @dataclass(frozen=True)
 class PreparedRun(PreparedCapabilityOperations):
@@ -59,13 +47,7 @@ class PreparedRun(PreparedCapabilityOperations):
 
     @property
     def view_dir(self):
-        return (
-            require_root()
-            / ".capabilities"
-            / "views"
-            / _snapshot_key(self.run_id, self.scope_id)
-            / "skills"
-        )
+        return (require_root() / ".capabilities" / "views" / _snapshot_key(self.run_id, self.scope_id) / "skills")
 
     def to_dict(self):
         return {
@@ -82,25 +64,15 @@ class PreparedRun(PreparedCapabilityOperations):
             "dependency_report": copy.deepcopy(self.dependency_report),
         }
 
-
 def get(run_id: str, scope_id: str = "") -> Optional[PreparedRun]:
     with registry._session() as db:
         row = db.get(ContentBlock, CAPABILITY_RUN_PREFIX + _snapshot_key(run_id, scope_id))
         return PreparedRun(**copy.deepcopy(row.payload)) if row else None
 
-
 def _component(binding):
     return store.get(KIND_SKILL, binding["profile"], binding["key"], binding["revision"])
 
-
 def _validate_skill_binding(name: str, binding: dict, run: PreparedRun) -> None:
-    """Re-check one frozen skill: still authorized (enabled/owner) and its bytes
-    intact (content hash). Runs on every enumeration so a mid-session disable or
-    an out-of-band edit of the frozen file is caught before a read.
-
-    摘要走内容指纹缓存，缓存键是每个文件的元数据签名：任何字节改动都会让它失效并
-    重新逐字节读一遍，所以篡改照样能抓到，而没变过的视图一次磁盘读都不用。
-    """
     if binding["profile"] != BUILTIN_PROFILE:
         inst = registry.get(binding["install_id"])
         # A skill selected explicitly for this turn was frozen with its switch
@@ -124,7 +96,6 @@ def _validate_skill_binding(name: str, binding: dict, run: PreparedRun) -> None:
     if comp is None or skill_hashes.skill_dir_hash(comp.path) != binding["content_hash"]:
         raise IntegrityFailed("prepared revision is missing or changed", runtime_name=name)
 
-
 def validate(
     run: PreparedRun,
     *,
@@ -132,12 +103,7 @@ def validate(
     execution_plane: str = "local",
     only_skill: Optional[str] = None,
 ) -> None:
-    """Verify a prepared run is still authorized and its frozen bytes intact.
-
-    带 ``only_skill`` 时只复查那一个技能绑定加上廉价的账号守卫。技能枚举按这个
-    参数逐个复查自己那一份：N 次工作量，而不是每个加载器都把全量技能重算一遍的
-    N² ——后者曾是桌面端装配最大的一块开销。整轮的视图校验在 ``rebuild`` 里做。
-    """
+    """Verify a prepared run is still authorized and its frozen bytes intact."""
     if user_id is not None and run.user_id != str(user_id):
         raise PermissionDenied("prepared run belongs to another user")
     if run.execution_plane != execution_plane:
@@ -147,7 +113,6 @@ def validate(
         )
     if run.profile is not None:
         from features.desktop.bridge.identity import state_fingerprint as _state_fingerprint, ensure_current_authorization, get_state
-
         if (
             run.profile != skill_account.current_account_profile()
             or run.authorization_fingerprint != _state_fingerprint(get_state())
@@ -177,13 +142,8 @@ def validate(
         raise PermissionDenied("capability is no longer authorized", runtime_name=only_skill)
     _validate_skill_binding(only_skill, binding, run)
 
-
 def rebuild(run: PreparedRun) -> None:
-    """把执行视图链到冻结的版本目录上。
-
-    视图是派生物，随时可以从绑定重建；这里只创建和删除链接，绝不复制字节。
-    某个组件通不过校验就把它从视图里摘掉并记进 ``unavailable``，其余照常可用。
-    """
+    """把执行视图链到冻结的版本目录上。"""
     run = get(run.run_id, scope_id=run.scope_id) or run
     fingerprint = _view_fingerprint(run)
     unavailable = dict(run.unavailable)
@@ -215,23 +175,18 @@ def rebuild(run: PreparedRun) -> None:
         while len(_view_built) > _VIEW_BUILT_MAX:
             _view_built.popitem(last=False)
 
-
 def _bind_cloud_identity(run):
     from features.desktop.bridge.identity import state_fingerprint as _state_fingerprint, ensure_current_authorization, get_state
-
     if not skill_account.account_authorized_for(run.user_id):
         raise PermissionDenied("cloud capabilities belong to another user")
     profile = skill_account.current_account_profile()
     fingerprint = _state_fingerprint(get_state())
     if not profile:
         raise PermissionDenied("cloud session is unavailable")
-    if run.profile is not None and (
-        run.profile != profile or run.authorization_fingerprint != fingerprint
-    ):
+    if run.profile is not None and (run.profile != profile or run.authorization_fingerprint != fingerprint):
         raise PermissionDenied("cloud session changed; prepare a new run")
     ensure_current_authorization()
     return replace(run, profile=profile, authorization_fingerprint=fingerprint)
-
 
 def save(run: PreparedRun) -> PreparedRun:
     """Persist the run snapshot; the business DB row is its durable record."""
@@ -244,7 +199,6 @@ def save(run: PreparedRun) -> PreparedRun:
             row.payload = run.to_dict()
     return run
 
-
 _view_build_lock = threading.Lock()
 # (run_id, scope_id) -> fingerprint of the frozen skill set last materialized.
 # The frozen store is content-addressed, so an unchanged fingerprint means the
@@ -255,7 +209,6 @@ _view_build_lock = threading.Lock()
 _VIEW_BUILT_MAX = 256
 _view_built: "OrderedDict[tuple[str, str], tuple]" = OrderedDict()
 
-
 def _view_fingerprint(run: PreparedRun) -> tuple:
     return (
         registry.generation(),
@@ -263,9 +216,7 @@ def _view_fingerprint(run: PreparedRun) -> tuple:
         tuple(sorted((name, b.get("revision")) for name, b in run.bindings.items())),
     )
 
-
 def _ensure_view(run: PreparedRun) -> None:
-    """Materialize the run's view only when its frozen skill set actually moved."""
     key = (run.run_id, run.scope_id)
     fingerprint = _view_fingerprint(run)
     with _view_build_lock:
@@ -273,18 +224,15 @@ def _ensure_view(run: PreparedRun) -> None:
     if not already or not run.view_dir.exists():
         rebuild(run)
 
-
 def frozen_loader(run: PreparedRun):
     from core.capabilities.skills.backends import CompositeBackend, FilesystemBackend
     from core.capabilities.skills.loader import MultiSourceSkillLoader
-
     _ensure_view(run)
     # 视图重建可能刚摘掉某个组件，读取方必须拿到落库后的最新 ``unavailable``。
     run = get(run.run_id, scope_id=run.scope_id) or run
     loader = MultiSourceSkillLoader(CompositeBackend([FilesystemBackend(run.view_dir, "prepared")]))
     loader.capability_run = run
     return loader
-
 
 def view_for_execution(run_id: str, user_id: str, scope_id: str = "") -> Optional[Path]:
     run = get(run_id, scope_id=scope_id)
@@ -294,9 +242,7 @@ def view_for_execution(run_id: str, user_id: str, scope_id: str = "") -> Optiona
     _ensure_view(run)
     return run.view_dir
 
-
 _TOOL_SCOPE_PREFIX = "desktop_capability_tool_scope:"
-
 
 def record_tool_scope(run: PreparedRun, tool_call_id: str, tool_name: str) -> None:
     """Persist adapter ownership before its Intent; collisions never change scope."""
@@ -317,7 +263,6 @@ def record_tool_scope(run: PreparedRun, tool_call_id: str, tool_name: str) -> No
                 raise IntegrityFailed("tool call identity belongs to a different capability scope")
         else:
             db.add(ContentBlock(id=key, payload=payload))
-
 
 def require_root_tool_scope(run_id: str, user_id: str, tool_call_id: str, tool_name: str) -> None:
     """The legacy recovery adapter can only reconstruct a proven root tool surface."""

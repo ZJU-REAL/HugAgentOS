@@ -116,11 +116,14 @@ def test_derived_executor_uses_main_factory_and_independent_prompt(monkeypatch):
     assert closed == ["client"]
 
 
-def test_child_executor_inherits_full_approval(monkeypatch):
+@pytest.mark.asyncio
+async def test_child_executor_inherits_full_approval(monkeypatch):
+    import contextvars
+
     import core.capabilities.agents.builtin as builtins
     import core.llm.factory as factory
     from agentscope.message import AssistantMsg
-    from core.llm.subagents import tool as subagent_tool
+    from core.llm.subagents.execution import run_subagent
 
     captured = []
 
@@ -136,13 +139,17 @@ def test_child_executor_inherits_full_approval(monkeypatch):
 
     monkeypatch.setattr(factory, "create_agent_executor", construct)
     monkeypatch.setattr(builtins, "build_builtin_runtime_profile", lambda *_args: SimpleNamespace())
-    out = subagent_tool._run_subagent_in_thread(
-        "builtin.worker",
-        "worker",
-        "task",
-        "",
-        "user",
-        parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+    # call_subagent starts the child as a task in an empty ContextVar context.
+    out = await asyncio.get_running_loop().create_task(
+        run_subagent(
+            "builtin.worker",
+            "worker",
+            "task",
+            "",
+            "user",
+            parent_runtime={"approval_mode": "full", "sandbox_session_id": "sandbox"},
+        ),
+        context=contextvars.Context(),
     )
     assert out[0] is True
     assert captured[0]["approval_mode"] == "full"

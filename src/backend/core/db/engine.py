@@ -224,11 +224,11 @@ def _init_schema():
     _init_schema_tables()
     if engine.dialect.name == "sqlite":
         # SQLite skips alembic, so data copies that ship as migrations run here once.
-        from core.db.data_repair import copy_market_permissions_once
+        from core.db.data_repair import run_data_repairs_once
 
         with engine.begin() as connection:
-            if copy_market_permissions_once(connection):
-                logger.info("Market install permissions split from self-add permissions")
+            if run_data_repairs_once(connection):
+                logger.info("One-time data repairs applied")
         from core.db.prompt_pool_upgrade import move_prompt_pool_to_rows
 
         with engine.begin() as connection:

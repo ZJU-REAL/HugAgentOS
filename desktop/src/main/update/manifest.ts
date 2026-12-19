@@ -14,7 +14,7 @@ export interface UpdateOffer {
 }
 
 /** `{target}` / `{arch}` query values the release server expects. */
-export function updaterTarget(target: PayloadTarget): { os: string; arch: string } {
+function updaterTarget(target: PayloadTarget): { os: string; arch: string } {
   if (target === 'unsupported') throw new Error('unsupported platform');
   const [os, arch] = target.split('-') as [string, string];
   return { os, arch };

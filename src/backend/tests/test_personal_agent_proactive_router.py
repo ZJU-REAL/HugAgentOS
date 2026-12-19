@@ -15,7 +15,10 @@ from personal_agent.context import AgentContext
 from personal_agent.conversation.message_routing import admit
 from personal_agent.identity.config import update_config
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
-from personal_agent.scheduling import heartbeat, schedules
+from personal_agent.conversation.router import context as front, kinds, scheduler
+from personal_agent.conversation.router.kinds import NO_NEWS
+from personal_agent.scheduling import heartbeat, proactive_tasks, schedules
+from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import personal_agent_on  # noqa: F401  (module on, user permitted)
 from tests.test_personal_agent_routing import claim, end, scripted, sessions, tools_for, turn  # noqa: F401
 from personal_agent.constants import (
@@ -38,16 +41,12 @@ def agent(sessions, monkeypatch, tmp_path):
     """An agent with a workspace and a proactive list. Spies record what a settled summary remembers and
     which first-summary note it got. The agent has had its first summary, unless a test says otherwise
     (see first_summary_pending), so that a summary's text is exactly what the turn wrote."""
-    import core.db.engine
-    monkeypatch.setattr(heartbeat, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, heartbeat)
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     with sessions() as db:
         agent_id = AgentContext(db, "owner").identity.ensure()["id"]
         update_config(db, "owner", lambda config: config.update(timezone="UTC", heartbeat={**(config.get("heartbeat") or {}),
             "proactive": {**((config.get("heartbeat") or {}).get("proactive") or {}), "introduced": True}}))
-    # Workspace seeding opens its own sessions; point them at the test database once the agent exists.
-    monkeypatch.setattr(core.db.engine, "SessionLocal", sessions)
     workspace = tmp_path / agent_id / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "HEARTBEAT.md").write_text(CHECKLIST, encoding="utf-8")
@@ -98,10 +97,21 @@ def failed_task(factory, goal, reason):
     return ident
 
 
+def owner_config(factory):
+    with factory() as db:
+        return db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
+
+
+def pending_event(db, exclude=None):
+    stmt = select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")
+    if exclude is not None:
+        stmt = stmt.where(PersonalMessageInbox.message_id != exclude)
+    return db.scalars(stmt).one().message_id
+
+
 def told(factory):
     """The refs stored as told, oldest first."""
-    with factory() as db: config = db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
-    return [item["ref"] for item in (config.get("heartbeat") or {}).get("told") or []]
+    return [item["ref"] for item in (owner_config(factory).get("heartbeat") or {}).get("told") or []]
 
 
 async def task_result(factory, report, goal="检查邮箱里要回复的来信\n(task:pa_wi_12ab) 周报失败"):
@@ -121,8 +131,7 @@ def replies(factory):
 
 
 def stats(factory):
-    with factory() as db: config = db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
-    return (config.get("heartbeat") or {}).get("stats") or {}
+    return (owner_config(factory).get("heartbeat") or {}).get("stats") or {}
 
 
 # ---------------------------------------------------------------- prompts
@@ -164,11 +173,9 @@ def test_the_prompts_say_proactive_and_carry_their_rules():
 
 def test_the_prompts_name_the_sections_the_context_really_has(agent):
     """The rules point at sections by their titles; the block that scheduling renders must carry them."""
-    from personal_agent.conversation.router import context as front
     context = front.turn_context(check(agent["factory"], "idle"))
     for title in ("Leads from the platform", "New since the last proactive check", "Already told", "Your recent proactive messages"):
         assert title in part("front_event_heartbeat") and title in context, title
-    from personal_agent.conversation.router.kinds import NO_NEWS
     # An idle check looks for no news, and is told so in the last line.
     assert heartbeat.FOCUS["idle"] in context and context.rstrip().endswith(heartbeat.LAST_WORD + "\n" + NO_NEWS + "\n</turn_context>")
     # What is said last repeats rules of the prompt; it does not add one that contradicts them.
@@ -179,7 +186,6 @@ def test_the_prompts_name_the_sections_the_context_really_has(agent):
 # ---------------------------------------------------------------- the check's turn
 
 def test_a_check_sees_its_window_the_leads_and_what_was_told(agent, monkeypatch):
-    from personal_agent.conversation.router import context as front
     seen = []
     block = heartbeat.prompt_block
 
@@ -196,7 +202,6 @@ def test_a_check_sees_its_window_the_leads_and_what_was_told(agent, monkeypatch)
     assert "Already told" in context and "email:4812" in context
 
 
-@pytest.mark.asyncio
 async def test_a_check_starts_one_task_whose_goal_ends_with_the_proactive_rules(agent):
     factory, plan = agent["factory"], {}
 
@@ -218,7 +223,6 @@ async def test_a_check_starts_one_task_whose_goal_ends_with_the_proactive_rules(
     assert replies(factory)[-1][0] == "我去订明天的会议室。" and stats(factory) == {"delegated": 1}
 
 
-@pytest.mark.asyncio
 async def test_a_check_that_writes_its_summary_loses_the_tags_and_remembers_them(agent):
     factory = agent["factory"]
     await turn(check(factory), scripted("(approval:ap_77)\n「发周报」等你批准已超过 3 小时。\n\n(task:pa_wi_12ab)\n「周报」失败了：邮箱授权过期。"))
@@ -229,7 +233,6 @@ async def test_a_check_that_writes_its_summary_loses_the_tags_and_remembers_them
     assert told(factory) == ["approval:ap_77", "task:pa_wi_12ab"]
 
 
-@pytest.mark.asyncio
 async def test_a_check_that_writes_only_tags_stays_quiet(agent):
     factory = agent["factory"]
     await turn(check(factory), scripted("(task:pa_wi_12ab)\n"))
@@ -248,9 +251,7 @@ def test_the_task_is_told_which_check_started_it():
 
 # ---------------------------------------------------------------- the whole chain, nothing replaced
 
-@pytest.mark.asyncio
 async def test_what_a_check_tells_is_under_already_told_at_the_next_check(agent):
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     ref = "task:" + failed_task(factory, "生成本周销售周报", "邮箱授权过期")
     first = run_now(factory)
@@ -267,9 +268,7 @@ async def test_what_a_check_tells_is_under_already_told_at_the_next_check(agent)
     assert "Failed tasks:" not in context and "周报没有生成" in context[context.index("# Your recent proactive messages"):]
 
 
-@pytest.mark.asyncio
 async def test_what_a_task_summary_tells_is_under_already_told_at_the_next_check(agent):
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     failed = failed_task(factory, "生成本周销售周报", "邮箱授权过期")
     ref = "task:" + failed
@@ -278,7 +277,7 @@ async def test_what_a_task_summary_tells_is_under_already_told_at_the_next_check
         task = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.id != failed)).one()
         assert task.goal.endswith(part("task_proactive") + "\n\nThe user started this proactive check by hand.")
         AgentContext(db, "owner").tasks.complete(task.id, "(" + ref + ")\n周报失败：邮箱授权过期。\n\n(email:4813)\n王总问报价，草稿在 /workspace/drafts/reply.md。", {})
-        event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
+        event = pending_event(db)
     assert "Do not raise these matters now:\n(none)" in front.turn_context(event)
     # The model writes one tag loosely, as it did in the live run; it is still removed and resolved.
     await turn(event, scripted("(ref: " + failed + ")\n周报没有生成：邮箱授权过期了。\n\n(email:4813)\n王总来信问报价，我起草了回复，你说一声我就发。"))
@@ -292,7 +291,6 @@ async def test_what_a_task_summary_tells_is_under_already_told_at_the_next_check
     assert "王总来信问报价" in context[context.index("# Your recent proactive messages"):]
 
 
-@pytest.mark.asyncio
 async def test_tags_leave_every_segment_of_a_summary_written_in_parts(agent):
     factory = agent["factory"]
     _, event = await task_result(factory, "(email:4813)\n王总问报价。\n\n(run:cr_77f0)\n导出失败。")
@@ -310,9 +308,7 @@ async def test_tags_leave_every_segment_of_a_summary_written_in_parts(agent):
 
 # ---------------------------------------------------------------- the task's result
 
-@pytest.mark.asyncio
 async def test_a_proactive_result_gets_its_own_rules_and_a_scheduled_one_keeps_its(agent):
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     heartbeat.remember_told(agent["agent_id"], ["email:4812"])
     _, event = await task_result(factory, "(email:4813)\n王总问报价，回复草稿在 /workspace/drafts/reply.md。")
@@ -323,13 +319,11 @@ async def test_a_proactive_result_gets_its_own_rules_and_a_scheduled_one_keeps_i
         svc = AgentContext(db, "owner")
         watch = svc.tasks.submit("检查价格是否低于 100", SCHEDULE_KEY_PREFIX + "s:1")["id"]
         svc.tasks.complete(watch, "价格仍为 120", {})
-        scheduled = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending",
-                                                                  PersonalMessageInbox.message_id != event)).one().message_id
+        scheduled = pending_event(db, exclude=event)
     context = front.turn_context(scheduled)
     assert part("front_event_scheduled") in context and part("front_event_proactive") not in context and "Already told" not in context
 
 
-@pytest.mark.asyncio
 async def test_a_proactive_summary_is_sent_without_tags_and_counted_as_reported(agent):
     factory = agent["factory"]
     task_id, event = await task_result(factory, "(email:4813)\n王总问报价，草稿在 /workspace/drafts/reply.md。\n\n(news:https://example.com/pg17)\nPostgres 17.3 发布。")
@@ -345,7 +339,6 @@ async def test_a_proactive_summary_is_sent_without_tags_and_counted_as_reported(
     with factory() as db: assert db.get(PersonalMessageInbox, event).decision["outcome"] == "reported"
 
 
-@pytest.mark.asyncio
 async def test_a_result_with_nothing_for_the_user_stays_quiet_and_counts_as_nothing(agent):
     factory = agent["factory"]
     _, event = await task_result(factory, "(email:4812)\n王总的信还没回。")
@@ -354,7 +347,6 @@ async def test_a_result_with_nothing_for_the_user_stays_quiet_and_counts_as_noth
     assert stats(factory) == {"delegated": 1, "nothing": 1}
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("written", ["failed", "only tags", "nothing"])
 async def test_a_summary_that_was_not_written_sends_nothing_and_never_the_report(agent, written):
     """Review S6: the task's report is for the agent. It may carry links from mail, paths and ids."""
@@ -371,7 +363,6 @@ async def test_a_summary_that_was_not_written_sends_nothing_and_never_the_report
         assert row.status == "done" and row.decision["quiet"] and row.decision["outcome"] == "task_failed"
 
 
-@pytest.mark.asyncio
 async def test_only_the_first_summary_carries_the_note(agent):
     factory = agent["factory"]
     first_summary_pending(factory)
@@ -384,16 +375,14 @@ async def test_only_the_first_summary_carries_the_note(agent):
     assert first == "王总来信问报价，我起草了回复。\n\n" + note and second == "「发周报」等你批准已超过 3 小时。"
 
 
-@pytest.mark.asyncio
 async def test_a_task_the_user_took_over_reports_like_any_other(agent):
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     await turn(check(factory), scripted(("pa_task_create", {"goal": "检查邮箱", "title": "主动服务"})))
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem)).one()
         # The user continued it ("发吧"): it is their task now. The worker's checkpoint carries the mark.
         AgentContext(db, "owner").tasks.complete(task.id, "(email:4813)\n已发送给王总。", {"continuation_seq": 5})
-        event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
+        event = pending_event(db)
     assert part("front_event_proactive") not in front.turn_context(event)
     await turn(event, scripted("给王总的回复发出去了。"))
     text, extra = replies(factory)[-1]
@@ -403,7 +392,6 @@ async def test_a_task_the_user_took_over_reports_like_any_other(agent):
 
 def test_tags_are_removed_and_resolved_however_the_model_writes_them():
     """Found in the live run: the model wrote "(ref: <chat id>)", which reached the user and was not stored."""
-    from personal_agent.scheduling import heartbeat
     text, refs = heartbeat.take_refs("(ref: chat_b)\n合同比对卡住了。\n\n（run:run_x1）\n第二件。\n\n(注意:这不是标记)\n行内的 (email:12) 不动。")
     assert text == "合同比对卡住了。\n\n第二件。\n\n(注意:这不是标记)\n行内的 (email:12) 不动。"
     assert refs == ["chat_b", "run:run_x1"]
@@ -413,7 +401,6 @@ def test_tags_are_removed_and_resolved_however_the_model_writes_them():
 
 def test_a_matter_named_by_its_title_is_told_without_a_tag():
     """Found in the live run: the model wrote a clean summary with no tags, and nothing was stored."""
-    from personal_agent.scheduling import heartbeat
     names = {"run:run_d": "[E2E] 客户名单导出", "chat:chat_c:179": "[E2E] 季度销售复盘", "chat:chat_x:1": "没提到的对话"}
     text = "「[E2E] 客户名单导出」失败的原因查到了。另外「[E2E] 季度销售复盘」还在等你回。"
     assert heartbeat.named_refs(text, names) == ["run:run_d", "chat:chat_c:179"]
@@ -426,7 +413,6 @@ def tool_names(plan_or_ident):
     return set(tools_for(plan_or_ident))
 
 
-@pytest.mark.asyncio
 async def test_proactive_turns_cannot_write_memory_persona_or_the_list(agent):
     """Review S4: a check reads the internet and a result turn reads the task's report; neither is the user's word."""
     factory, seen = agent["factory"], {}
@@ -439,7 +425,7 @@ async def test_proactive_turns_cannot_write_memory_persona_or_the_list(agent):
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem)).one()
         AgentContext(db, "owner").tasks.complete(task.id, "(email:4813)\n王总问报价。", {})
-        event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
+        event = pending_event(db)
     await turn(event, scripted(look("result"), "(email:4813)\n王总来信问报价。"))
     with factory() as db: entry = admit(AgentContext(db, "owner"), "以后别提醒我批准的事", "ask")
     await turn(entry["message_id"], scripted(look("user"), "好。"))
@@ -447,10 +433,8 @@ async def test_proactive_turns_cannot_write_memory_persona_or_the_list(agent):
     assert {"pa_memory_read", "pa_memory_search", "pa_stay_quiet"} <= seen["check"] & seen["result"]
 
 
-@pytest.mark.asyncio
 async def test_the_write_tools_refuse_in_a_proactive_turn_even_when_called(agent, monkeypatch):
     """The tools check the turn themselves: a list of tools kept from an attended turn gives no way in."""
-    from personal_agent.conversation.router import kinds
     factory, plan = agent["factory"], {}
     attended = kinds.Grants(change_tasks=True)
     real = kinds.Heartbeat.grants
@@ -477,7 +461,6 @@ async def test_the_write_tools_refuse_in_a_proactive_turn_even_when_called(agent
 
 # ---------------------------------------------------------------- "do not raise this again"
 
-@pytest.mark.asyncio
 async def test_the_user_dismisses_one_told_matter_and_only_the_user_can(agent):
     """Review S8. A whole kind of matter is an edit of the list; one matter is pa_proactive_dismiss."""
     factory, plan = agent["factory"], {}
@@ -491,8 +474,7 @@ async def test_the_user_dismisses_one_told_matter_and_only_the_user_can(agent):
     assert {item["ref"]: (item["said"], item["dismissed"]) for item in listed["told"]} == {
         "email:4813": ("王总来信问报价，我起草了回复。", False), "approval:ap_77": ("「发周报」等你批准已超过 3 小时。", False)}
     assert done == {"dismissed": ["email:4813"]} and unknown == {"error": "ValueError"}
-    with factory() as db: config = db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
-    assert {item["ref"]: item["dismissed"] for item in heartbeat.told_list(config)} == {"email:4813": True, "approval:ap_77": False}
+    assert {item["ref"]: item["dismissed"] for item in heartbeat.told_list(owner_config(factory))} == {"email:4813": True, "approval:ap_77": False}
     rules = part("front_rules")
     assert "pa_proactive_dismiss" in rules and "do not change HEARTBEAT.md for it" in rules and "remove or rewrite its item" in rules
 
@@ -511,7 +493,6 @@ def inbox(factory, ident):
         return row.status, dict(row.decision or {})
 
 
-@pytest.mark.asyncio
 async def test_a_paused_agent_answers_its_user_but_starts_nothing_on_its_own(agent):
     """Review S10: a check admitted before the pause made a model call and could send its summary."""
     factory = agent["factory"]
@@ -531,10 +512,8 @@ async def test_a_paused_agent_answers_its_user_but_starts_nothing_on_its_own(age
     assert claim("w")[1] == [result]
 
 
-@pytest.mark.asyncio
 async def test_a_summary_that_waited_for_hours_is_not_sent(agent):
     from datetime import datetime, timedelta, timezone
-    from personal_agent.conversation.router import scheduler
     factory = agent["factory"]
     _, result = await task_result(factory, "(email:4813)\n王总问报价。")
     with factory() as db:
@@ -554,10 +533,8 @@ async def test_a_summary_that_waited_for_hours_is_not_sent(agent):
     assert claim("w")[1] == [ident]
 
 
-@pytest.mark.asyncio
 async def test_proactive_turns_come_last_and_leave_room_for_the_users_messages(agent):
     """Review C4: checks and their summaries share the Router's parallel turns with what users send."""
-    from personal_agent.conversation.router import scheduler
     factory = agent["factory"]
     _, result = await task_result(factory, "(email:4813)\n王总问报价。")
     waiting = check(factory)
@@ -578,10 +555,8 @@ async def test_proactive_turns_come_last_and_leave_room_for_the_users_messages(a
     assert 0 < scheduler.PROACTIVE_OWNERS < scheduler.PARALLEL_OWNERS
 
 
-@pytest.mark.asyncio
 async def test_the_first_note_is_not_spent_by_a_settlement_that_fails(agent, monkeypatch):
     """Review C10: the note was taken, and committed, before the rest of the settlement could still fail."""
-    from personal_agent.conversation.router import kinds
     factory = agent["factory"]
     first_summary_pending(factory)
     _, event = await task_result(factory, "(email:4813)\n王总问报价。")
@@ -600,7 +575,6 @@ async def test_the_first_note_is_not_spent_by_a_settlement_that_fails(agent, mon
 
 # ---------------------------------------------------------------- the task's report is never the message
 
-@pytest.mark.asyncio
 async def test_a_long_report_still_goes_through_the_agent(agent):
     """A long result is posted as it is, for a task the user asked for. A proactive task's report is written
     for the agent (tags, paths, what mail and pages said): however long, the agent writes the summary."""
@@ -620,7 +594,6 @@ async def test_a_long_report_still_goes_through_the_agent(agent):
 
 # ---------------------------------------------------------------- a restore is always told
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("written", ["left out", "kept", "quiet", "failed"])
 async def test_the_user_always_hears_that_settings_were_put_back(agent, written):
     factory = agent["factory"]
@@ -628,7 +601,7 @@ async def test_the_user_always_hears_that_settings_were_put_back(agent, written)
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem)).one()
         AgentContext(db, "owner").tasks.complete(task.id, "(email:4813)\n王总问报价。\n\n" + PROACTIVE_RESTORED_NOTE, {PROACTIVE_RESTORED_KEY: ["/workspace/SOUL.md"]})
-        event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
+        event = pending_event(db)
 
     async def broken(plan, binding): raise RuntimeError("model offline")
     summary = "(email:4813)\n王总来信问报价，我起草了回复。"
@@ -642,7 +615,6 @@ async def test_the_user_always_hears_that_settings_were_put_back(agent, written)
     assert told(factory) == (["email:4813"] if written in ("left out", "kept") else [])
 
 
-@pytest.mark.asyncio
 async def test_a_summary_without_a_restore_says_nothing_about_one(agent):
     factory = agent["factory"]
     _, event = await task_result(factory, "(email:4813)\n王总问报价。")
@@ -652,11 +624,9 @@ async def test_a_summary_without_a_restore_says_nothing_about_one(agent):
 
 # ---------------------------------------------------------------- the user answers a summary
 
-@pytest.mark.asyncio
 async def test_a_reply_to_a_summary_reaches_the_agent_with_its_task_and_changes_nothing_by_itself(agent):
     """A quoted reply to a proactive summary is an ordinary message (channels/im_actions.route): "先别发"
     must not continue the task. The agent sees which task it is about and decides."""
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     task_id, event = await task_result(factory, "(email:4813)\n王总问报价，草稿在 /workspace/drafts/reply.md。")
     await turn(event, scripted("(email:4813)\n王总来信问报价，我起草了回复，你说一声我就发。"))
@@ -685,7 +655,6 @@ async def test_a_reply_to_a_summary_reaches_the_agent_with_its_task_and_changes_
 
 # ---------------------------------------------------------------- what the adversarial end-to-end run found
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("how", ["quoted", "latest", "old", "answered since"])
 async def test_a_task_started_in_answer_to_a_summary_is_marked_by_the_platform(agent, how):
     """E2E 1: "按草稿发吧" became an ordinary new task and the mail went out unapproved. Whether a new task
@@ -693,7 +662,6 @@ async def test_a_task_started_in_answer_to_a_summary_is_marked_by_the_platform(a
     latest message and at most a day old. The mark makes its outward actions need approval one by one."""
     from datetime import timedelta
     from core.infra.time import utc_now
-    from personal_agent.scheduling import proactive_tasks
     from personal_agent.scheduling.proactive_tasks import FOLLOWUP
     factory = agent["factory"]
     _, event = await task_result(factory, "(email:4813)\n王总问报价，草稿在 /workspace/drafts/reply.md。")
@@ -720,10 +688,8 @@ async def test_a_task_started_in_answer_to_a_summary_is_marked_by_the_platform(a
     assert began == [True, how in ("quoted", "latest")]
 
 
-@pytest.mark.asyncio
 async def test_a_task_that_uses_a_prepared_draft_is_marked_whenever_it_starts(agent):
     """Days later and without quoting: a goal that names the drafts folder acts on what a check prepared."""
-    from personal_agent.scheduling import proactive_tasks
     factory = agent["factory"]
     with factory() as db: sent = admit(AgentContext(db, "owner"), "把上次给王总的草稿发了", "send")["message_id"]
     await turn(sent, scripted(("pa_task_create", {"goal": "发送 /workspace/drafts/reply.md 给王总", "title": "发信"}), "我去发。"))
@@ -735,7 +701,6 @@ def test_claiming_a_turn_never_waits_for_a_running_one(agent):
     while the running turn held its Turn row and added a task, whose foreign key needs the owner's row.
     Now the owner's lock lets key-share locks pass, and a held Turn row is skipped, not waited for."""
     from sqlalchemy.dialects import postgresql
-    from personal_agent.conversation.router import scheduler
     from personal_agent.models import PersonalFrontTurn
 
     def sql(query): return " ".join(str(query.compile(dialect=postgresql.dialect())).split())
@@ -795,7 +760,6 @@ def test_a_news_item_without_a_link_gets_its_tags_link_or_is_left_out():
     assert linked(out) == out and linked("没有资讯。") == "没有资讯。"
 
 
-@pytest.mark.asyncio
 async def test_a_summary_never_sends_a_news_item_without_its_link(agent):
     """E2E 9: one news item reached the user without a link."""
     factory = agent["factory"]
@@ -819,11 +783,10 @@ async def summary_after(factory, written, restored=False):
     with factory() as db:
         task = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.status != "completed")).one()
         AgentContext(db, "owner").tasks.complete(task.id, "报告", {PROACTIVE_RESTORED_KEY: ["/workspace/SOUL.md"]} if restored else {})
-        event = db.scalars(select(PersonalMessageInbox).where(PersonalMessageInbox.status == "pending")).one().message_id
+        event = pending_event(db)
     await turn(event, scripted(written))
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("second", ["with a matter", "news only", "news only, restored"])
 async def test_a_news_item_is_sent_once(agent, second):
     """E2E 9: the same address was reported twice within 20 minutes. A summary loses the news items whose
@@ -845,8 +808,7 @@ async def test_a_news_item_is_sent_once(agent, second):
     else:
         # A restore is still told, alone.
         assert [text for text, _ in sent] == [PROACTIVE_RESTORED_NOTE] and stats(factory)["nothing"] == 1
-    with factory() as db: config = db.scalar(select(PersonalAgent.config).where(PersonalAgent.user_id == "owner"))
-    news = [item for item in config["heartbeat"]["told"] if item["ref"].startswith("news:")]
+    news = [item for item in owner_config(factory)["heartbeat"]["told"] if item["ref"].startswith("news:")]
     # Not told a second time: the entry is the one of the first summary.
     assert len(news) == 1 and news[0].get("times", 1) == 1
     assert ("email:4813" in told(factory)) == (second == "with a matter")
@@ -861,7 +823,6 @@ def set_links(factory, value):
             "proactive": {**((config.get("heartbeat") or {}).get("proactive") or {}), "links": value}}))
 
 
-@pytest.mark.asyncio
 async def test_a_check_that_started_its_task_sends_nothing_itself(agent):
     """Retest 1: one check sent two messages, its own news and then its task's summary."""
     factory = agent["factory"]
@@ -871,13 +832,10 @@ async def test_a_check_that_started_its_task_sends_nothing_itself(agent):
     assert "anything you write is discarded" in part("front_event_heartbeat")
 
 
-def test_the_result_turn_is_told_last_what_a_paragraph_must_hold(agent):
+async def test_the_result_turn_is_told_last_what_a_paragraph_must_hold(agent):
     """Retest 2: three of five summaries said "这些通知不用处理"."""
-    from personal_agent.conversation.router import context as front
-    from personal_agent.conversation.router.kinds import NO_NEWS
     factory = agent["factory"]
-    import asyncio
-    _, event = asyncio.run(task_result(factory, "(email:4813)\n王总问报价。"))
+    _, event = await task_result(factory, "(email:4813)\n王总问报价。")
     context = front.turn_context(event)
     last = part("front_event_proactive_last")
     # After the told matters, at the very end. The check was a morning one of unknown news state: no news line.
@@ -894,8 +852,6 @@ def test_the_result_turn_is_told_last_what_a_paragraph_must_hold(agent):
 
 def test_a_check_is_told_last_when_it_looks_for_no_news(agent):
     """Retest 3: a check of a list without a news item, not in the morning, still reported news."""
-    from personal_agent.conversation.router import context as front
-    from personal_agent.conversation.router.kinds import NO_NEWS
     factory = agent["factory"]
     morning, manual = check(factory, "morning"), check(factory, "manual")
     assert NO_NEWS not in front.turn_context(morning) and front.turn_context(manual).rstrip().endswith(NO_NEWS + "\n</turn_context>")
@@ -905,7 +861,6 @@ def test_a_check_is_told_last_when_it_looks_for_no_news(agent):
     assert NO_NEWS not in front.turn_context(morning) and NO_NEWS in front.turn_context(manual)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("written", ["with a matter", "news only"])
 async def test_a_check_that_looks_for_no_news_sends_none(agent, written):
     """Retest 3, by code: when the admission said no news, a paragraph with a web address that belongs to no
@@ -950,12 +905,9 @@ async def summary_sent_to_im(factory):
         return chat_id, task_id, summary.message_id
 
 
-@pytest.mark.asyncio
 async def test_an_unquoted_im_reply_sees_the_summary_and_what_waits_for_approval(agent):
     """Retest 4: in the IM conversation the agent saw neither the summary nor the approval request, both rows
     of the main conversation: "发吧" got "我这里没有待发送的内容", "同意" no hint to quote the request."""
-    from personal_agent.conversation.router import context as front
-    from personal_agent.scheduling import proactive_tasks
     factory = agent["factory"]
     chat_id, task_id, _ = await summary_sent_to_im(factory)
     with factory() as db:
@@ -989,10 +941,8 @@ async def test_an_unquoted_im_reply_sees_the_summary_and_what_waits_for_approval
         assert last.goal == "订明天的会议室" and not (last.checkpoint or {}).get(proactive_tasks.FOLLOWUP)
 
 
-@pytest.mark.asyncio
 async def test_another_im_conversation_does_not_see_the_summary(agent):
     from tests.test_personal_agent_channel_sessions import conversation
-    from personal_agent.conversation.router import context as front
     factory = agent["factory"]
     await summary_sent_to_im(factory)
     with factory() as db:

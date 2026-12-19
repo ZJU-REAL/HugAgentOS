@@ -2,28 +2,11 @@
 from core.evolution.cycle import candidate_records as candidate_records_module
 from core.evolution.cycle import loop as loop_module
 
-import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
 
-from core.db.engine import Base
 from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
 from core.evolution.profiles import personal as PE
 from core.evolution.profiles import prefs as PF
 from core.evolution.constants import ONTOLOGY_NONE, ONTOLOGY_SPECIFIC
-
-
-@pytest.fixture
-def db(monkeypatch):
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
-    Base.metadata.create_all(
-        engine, tables=[EvolutionEpisode.__table__, EvolutionTraceEvent.__table__]
-    )
-    factory = sessionmaker(bind=engine)
-    monkeypatch.setattr(PE, "SessionLocal", factory)
-    session = factory()
-    yield session
-    session.close()
 
 
 def _episode(db, episode_id, user, tools):

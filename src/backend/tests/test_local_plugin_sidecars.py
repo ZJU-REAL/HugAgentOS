@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import core.infra.local_runtime.lifecycle as local_runtime_lifecycle
 import core.infra.local_runtime.startup as startup
 import core.infra.local_runtime.startup as host
-import features.desktop.local.plugins.sidecars as sidecars
 import features.desktop.local.plugins.sidecars as native
 import pytest
 from core.config.mcp_config import mcp_http_url as _mcp_http_url

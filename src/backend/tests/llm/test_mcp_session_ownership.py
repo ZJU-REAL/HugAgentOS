@@ -112,7 +112,7 @@ def echo(text: str)->str: return text
 s.run()
 ''')
     live = SimpleNamespace(tools=[], skills_or_loaders=[])
-    stage = _ActivationStage(live, {"close_list": []}, None)
+    stage = _ActivationStage(SimpleNamespace(tool_groups=[live]), {"close_list": []}, None)
     resources = [await discover("rollback-"+str(i), {"command":sys.executable,"args":[str(script)]}) for i in range(2)]
     for resource in resources:
         stage.add_client(resource.name, resource)

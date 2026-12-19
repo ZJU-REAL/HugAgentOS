@@ -1,26 +1,35 @@
-"""Cross-worker revision for capability configuration (MCP servers and skills).
+"""Cross-worker revision for capability configuration: MCP servers, skills, profiles, prompts.
 
 Every API worker keeps its own MCP config and capability-catalog caches. Any ORM
-write touching a watched table bumps one revision row inside the same
-transaction, and readers compare it before serving cached data, so every worker
-sees a committed change on its next lookup instead of after a TTL.
+or session write touching a watched table moves one revision row in the same transaction
+(written at its commit, :mod:`core.db.revision_commit`), and readers compare it
+before serving cached data, so every worker sees a committed change on its next
+lookup instead of after a TTL.
+
+Agent profiles and the prompt pool share this revision rather than owning one
+each: they change only on rare admin or release writes, and one revision keeps
+a single once-a-second observation per process. The price is that such a write
+also refreshes the MCP listings and catalog caches once in every worker.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from typing import Optional
+from typing import Any, Callable, Generic, Hashable, Optional, TypeVar
 
-from sqlalchemy import event
-from sqlalchemy.orm import Session
-
-from core.db import config_revision
+from core.db import config_revision, revision_commit
+from core.db.revision_commit import Watch
 
 REVISION_KEY = "capability_config_revision"
-WATCHED_TABLES = frozenset({"admin_mcp_servers", "admin_skills"})
-_FLAG = "_capability_revision_bumped"
+_UPDATED_BY = "capability_config"
+_WATCHED_TABLES = (
+    "admin_mcp_servers", "admin_skills", "evolution_agent_profiles",
+    "prompt_pool_versions", "prompt_pool_active", "prompt_pool_kinds",
+)
 _CHECK_INTERVAL_S = 1.0
+
+_T = TypeVar("_T")
 
 _lock = threading.Lock()
 _observed: tuple[float, Optional[str]] = (0.0, None)
@@ -61,52 +70,44 @@ def _expire_observed() -> None:
     _observed = (0.0, _observed[1])
 
 
-def _table_name(obj) -> Optional[str]:
-    return getattr(getattr(obj, "__table__", None), "name", None)
+class RevisionMemo(Generic[_T]):
+    """Values computed once per revision token; a different token drops them all.
+
+    The token is usually :func:`current_revision`. Read it before computing, so a
+    write landing during the computation leaves an older token behind and the
+    next call recomputes. A None token (unreadable revision) is never cached.
+    Failures propagate and are never cached, nor is a value ``keep`` rejects.
+    """
+
+    def __init__(self, keep: Callable[[_T], bool] = lambda _value: True) -> None:
+        self._keep = keep
+        self._lock = threading.Lock()
+        self._revision: Any = None
+        self._values: dict[Hashable, _T] = {}
+
+    def get(self, revision: Any, key: Hashable, compute: Callable[[], _T]) -> _T:
+        if revision is None:
+            return compute()
+        with self._lock:
+            if self._revision == revision and key in self._values:
+                return self._values[key]
+        value = compute()
+        if self._keep(value):
+            with self._lock:
+                if self._revision != revision:
+                    self._revision, self._values = revision, {}
+                self._values[key] = value
+        return value
 
 
-def bump_in(session) -> None:
-    """Move the revision in ``session``'s transaction, for writes the listeners
-    below cannot see (Core statements on a watched table)."""
-    _bump_once(session)
+def mark_on_commit(session) -> None:
+    """Move the revision when ``session`` commits, for writes the watch below
+    cannot see (statements on a ``Connection``, rows of shared tables)."""
+    revision_commit.mark(session, REVISION_KEY, _UPDATED_BY)
 
 
-def _bump_once(session) -> None:
-    if session.info.get(_FLAG):
-        return
-    # Connection-level execute: no autoflush recursion, same transaction.
-    config_revision.bump_revision(session.connection(), REVISION_KEY, "capability_config")
-    session.info[_FLAG] = True
+# Agent profiles and the prompt pool ride on this revision (module docstring).
+revision_commit.watch(REVISION_KEY, _UPDATED_BY, {table: Watch() for table in _WATCHED_TABLES})
 
-
-@event.listens_for(Session, "before_flush")
-def _bump_on_flush(session, _flush_context, _instances) -> None:
-    if session.info.get(_FLAG):
-        return
-    touched = any(_table_name(o) in WATCHED_TABLES for o in session.new) or any(
-        _table_name(o) in WATCHED_TABLES for o in session.deleted
-    ) or any(_table_name(o) in WATCHED_TABLES and session.is_modified(o) for o in session.dirty)
-    if touched:
-        _bump_once(session)
-
-
-@event.listens_for(Session, "do_orm_execute")
-def _bump_on_bulk(state) -> None:
-    if not (state.is_update or state.is_delete):
-        return
-    mapper = state.bind_mapper
-    if mapper is not None and mapper.local_table.name in WATCHED_TABLES:
-        _bump_once(state.session)
-
-
-@event.listens_for(Session, "after_commit")
-def _after_commit(session) -> None:
-    # This worker's own write is visible to its next lookup immediately.
-    if session.info.get(_FLAG):
-        _expire_observed()
-
-
-@event.listens_for(Session, "after_transaction_end")
-def _reset(session, transaction) -> None:
-    if transaction.parent is None:
-        session.info.pop(_FLAG, None)
+# This worker's own write is visible to its next lookup immediately.
+revision_commit.after_commit(REVISION_KEY, _expire_observed)

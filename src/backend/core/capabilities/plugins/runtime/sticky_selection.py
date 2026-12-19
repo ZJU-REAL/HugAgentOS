@@ -4,7 +4,7 @@ from __future__ import annotations
 from core.harness.registry import execution_account as skill_account
 
 import logging
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 
 
@@ -69,6 +69,8 @@ def resolve_sticky_plugin_capabilities(
     *,
     user_id: str,
     chat_id: Optional[str],
+    load_extra_data: Optional[Callable[[], Dict[str, Any]]] = None,
+    load_installations: Optional[Callable[[], List[Any]]] = None,
 ) -> plugin_runtime_models.StickyPluginCapabilities:
     """Resolve durable plugin activations before normal capability narrowing.
 
@@ -78,8 +80,13 @@ def resolve_sticky_plugin_capabilities(
     each component's admin/global state, dependency readiness and ownership;
     uninstalling or administratively disabling a component therefore removes
     it immediately.
+
+    ``load_extra_data`` and ``load_installations`` hand in the turn's own reads
+    of the chat row and of the user's visible installations (see
+    :func:`~core.capabilities.plugins.runtime.models.load_visible_installations`);
+    without them they are read here.
     """
-    tokens = plugin_activation_history.load_activated_plugin_slugs(chat_id)
+    tokens = plugin_activation_history.load_activated_plugin_slugs(chat_id, load_extra_data)
     result = plugin_runtime_models.StickyPluginCapabilities()
     if not tokens or not user_id:
         return result
@@ -109,19 +116,12 @@ def resolve_sticky_plugin_capabilities(
     try:
         from core.capabilities.catalog.resolver import resolve_explicit_runtime_capabilities
         from core.db.engine import SessionLocal
-        from core.db.models import InstalledPlugin
-        from sqlalchemy import or_
 
         with SessionLocal() as db:
             rows = (
-                db.query(InstalledPlugin)
-                .filter(
-                    or_(
-                        InstalledPlugin.owner_user_id == user_id,
-                        InstalledPlugin.owner_user_id.is_(None),
-                    )
-                )
-                .all()
+                load_installations()
+                if load_installations is not None
+                else plugin_runtime_models.visible_installations(db, user_id)
             )
             by_id = {str(row.install_id): row for row in rows}
             by_slug: Dict[str, List[Any]] = {}

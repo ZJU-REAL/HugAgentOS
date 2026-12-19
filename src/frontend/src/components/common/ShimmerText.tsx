@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import type { CSSProperties, Ref } from 'react';
+import { useState, type CSSProperties, type Ref } from 'react';
 
 /** Matches `jxShimmerBand` / `jxShimmerGlint` in styles/chat/turn-status.css. */
 const SHIMMER_MS = 2800;

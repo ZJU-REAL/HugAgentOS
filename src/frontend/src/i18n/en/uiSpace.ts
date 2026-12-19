@@ -109,7 +109,6 @@ export const UI_SPACE_DICT: Record<string, string> = {
   '关联问题': 'Questions',
   '简介（选填）': 'Description (optional)',
   '所有人可见': 'Everyone',
-  '检索和 Wiki': 'Search and Wiki',
   '简介生成失败，请稍后重试': 'Failed to generate a description. Try again later.',
   '检索原文': 'Search originals',
   '消耗模型用量': 'Uses model credits',

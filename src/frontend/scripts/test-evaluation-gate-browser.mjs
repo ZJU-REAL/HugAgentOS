@@ -14,20 +14,16 @@
  * 浏览器：PLAYWRIGHT_CHROMIUM_EXECUTABLE 指向本机已有的 Chromium（可选）。
  */
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+import { buildFixture, openFixturePage, withBrowser } from './lib/browser-harness.mjs';
 
-const output = resolve('node_modules/.tmp/evaluation-gate-browser');
-await rm(output, { recursive: true, force: true });
-await mkdir(output, { recursive: true });
 const CHATS = ['gate', 'skip', 'revised', 'old', 'left', 'other', 'away', 'away2', 'live', 'liveOld', 'plain', 'cap'];
-await build({
-  stdin: {
-    resolveDir: process.cwd(),
-    loader: 'tsx',
-    contents: String.raw`
+const { output } = await buildFixture({
+  name: 'evaluation-gate-browser', cleanDir: true, splitting: true,
+  loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'css' },
+  extra: { external: ['/home/*', '/icons/*', '/fonts/*'] },
+  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
+  contents: String.raw`
 import React from 'react';
 import './src/styles/index.ts';
 import { createRoot } from 'react-dom/client';
@@ -89,58 +85,41 @@ window.streamAnswer = (chatId, n) => {
   };
 };
 `,
-  },
-  bundle: true, splitting: true, jsx: 'automatic', format: 'esm', outdir: output, entryNames: 'fixture',
-  loader: { '.png': 'dataurl', '.svg': 'dataurl', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.css': 'css' },
-  external: ['/home/*', '/icons/*', '/fonts/*'],
-  define: { 'import.meta.env': '{"VITE_DEFAULT_LANGUAGE":"zh-CN"}' },
 });
 
 const reply = (extra = {}) => ({ items: {}, excluded: [], not_needed: [], gating: [], gate_enabled: true, ...extra });
 
-/** A page on the fixture with scripted feedback replies per chat: each GET takes the next one (the last repeats). */
 async function openPage(browser, replies, { clock = false, startChat } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
   const state = { replies, gets: Object.fromEntries(CHATS.map((id) => [id, 0])), posts: [], failing: new Set(), errors: [] };
-  page.on('pageerror', (error) => { state.errors.push(error.message); console.error('PAGE', error.message); });
-  await page.route('https://gate.test/**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (/^\/[\w-]+\.(js|css)$/.test(url.pathname)) {
-      const css = url.pathname.endsWith('.css');
-      return route.fulfill({ contentType: css ? 'text/css' : 'application/javascript', body: await readFile(resolve(output, url.pathname.slice(1))) });
-    }
-    if (request.resourceType() === 'document') {
-      return route.fulfill({ contentType: 'text/html', body: '<html><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>' });
-    }
-    const feedback = url.pathname.match(/^\/api\/v1\/chats\/([\w-]+)\/feedback$/);
-    if (feedback && request.method() === 'GET') {
-      const id = feedback[1];
-      state.gets[id] += 1;
-      if (state.failing.has(id)) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":500,"message":"down"}' });
-      const list = state.replies[id] ?? [reply()];
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 0, data: list[Math.min(state.gets[id] - 1, list.length - 1)] }) });
-    }
-    const rate = url.pathname.match(/^\/api\/v1\/chats\/messages\/([\w-]+)\/feedback$/);
-    if (rate && request.method() === 'POST') {
-      const body = JSON.parse(request.postData() || '{}');
-      state.posts.push({ messageId: rate[1], ...body });
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 0, data: { verdict: body.rating, reasons: [], comment: body.comment ?? '' } }) });
-    }
-    return route.fulfill({ contentType: 'application/json', body: '{"code":0,"data":{}}' });
+  const { page, errors } = await openFixturePage(browser, {
+    origin: 'https://gate.test', output, viewport: { width: 1000, height: 700 }, serveChunks: true, logPageErrors: true, apiJson: { code: 0, data: {} },
+    beforeGoto: async ({ page }) => {
+      if (clock) await page.clock.install({ time: new Date('2026-11-27T00:00:00Z') });
+      await page.addInitScript((chat) => { localStorage.setItem('jx_lang', 'zh-CN'); if (chat) window.startChat = chat; }, startChat ?? null);
+    },
+    onRoute: (url, route) => {
+      const request = route.request();
+      const feedback = url.pathname.match(/^\/api\/v1\/chats\/([\w-]+)\/feedback$/);
+      if (feedback && request.method() === 'GET') {
+        const id = feedback[1]; state.gets[id] += 1;
+        if (state.failing.has(id)) return route.fulfill({ status: 500, json: { code: 500, message: 'down' } });
+        const list = state.replies[id] ?? [reply()];
+        return route.fulfill({ json: { code: 0, data: list[Math.min(state.gets[id] - 1, list.length - 1)] } });
+      }
+      const rate = url.pathname.match(/^\/api\/v1\/chats\/messages\/([\w-]+)\/feedback$/);
+      if (rate && request.method() === 'POST') {
+        const body = JSON.parse(request.postData() || '{}'); state.posts.push({ messageId: rate[1], ...body });
+        return route.fulfill({ json: { code: 0, data: { verdict: body.rating, reasons: [], comment: body.comment ?? '' } } });
+      }
+      return false;
+    },
   });
-  if (clock) await page.clock.install({ time: new Date('2026-11-27T00:00:00Z') });
-  await page.addInitScript((chat) => {
-    localStorage.setItem('jx_lang', 'zh-CN');
-    if (chat) window.startChat = chat;
-  }, startChat ?? null);
-  await page.goto('https://gate.test/');
+  state.errors = errors;
   await page.waitForFunction(() => typeof window.openChat === 'function');
   return { page, state };
 }
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
-try {
+await withBrowser(async (browser) => {
   const { page, state } = await openPage(browser, {
     gate: [reply({ gating: ['m-gate'] }), reply({ gating: ['m-gate'] }), reply()],
     skip: [reply({ not_needed: ['m-skip'] })],
@@ -305,6 +284,4 @@ try {
 
   console.log('Browser: evaluation gate (gating poll, not_needed + snapshot replace, detailed record keeps card, old server, '
     + 're-read on return, stop on switch/reset, no first-frame flash, no poll without permission, per-answer 75 s cap): OK');
-} finally {
-  await browser.close();
-}
+});

@@ -12,7 +12,7 @@ import { sessionStrings } from '../strings/session.ts';
 const CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
-export type HttpErrorKind = 'connect-timeout' | 'timeout' | 'network' | 'too-large' | 'aborted';
+type HttpErrorKind = 'connect-timeout' | 'timeout' | 'network' | 'too-large' | 'aborted';
 
 export class HttpError extends Error {
   readonly kind: HttpErrorKind;
@@ -95,7 +95,7 @@ class TimedHttpsAgent extends https.Agent {
   }
 }
 
-export interface HttpClientOptions {
+interface HttpClientOptions {
   insecureTls?: boolean;
   connectTimeoutMs?: number;
 }

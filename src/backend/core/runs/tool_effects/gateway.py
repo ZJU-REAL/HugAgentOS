@@ -135,13 +135,8 @@ class ToolEffectGateway:
                     f"unsupported tool intent action: {decision.action}"
                 )
 
-            await asyncio.to_thread(
-                self.journal.acquire_invocation_claim,
-                decision.effect_id,
-                run_owner=owner,
-                claim_owner=claim_owner,
-                lease_seconds=self.lease_seconds,
-            )
+            # ``begin_intent`` returns execute/reconcile only with this claim
+            # already holding a fresh lease, validated under the owned-run lock.
             heartbeat, claim_lost = self._start_heartbeat(
                 decision.effect_id,
                 run_owner=owner,

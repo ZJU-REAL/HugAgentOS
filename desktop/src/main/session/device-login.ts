@@ -23,7 +23,7 @@ export interface Attempt {
   epoch: number;
 }
 
-export type LoginErrorKind = 'unreachable' | 'expired' | 'failed';
+type LoginErrorKind = 'unreachable' | 'expired' | 'failed';
 
 export class LoginError extends Error {
   readonly kind: LoginErrorKind;

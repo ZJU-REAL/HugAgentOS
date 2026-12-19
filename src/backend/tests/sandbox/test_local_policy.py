@@ -8,7 +8,6 @@ Prior art for the "pure sandbox helper unit test" shape: tests/sandbox/*.
 from __future__ import annotations
 
 # Policy packages are pure and the sandbox public entrypoint is lazy.
-import os
 import tempfile
 from pathlib import Path
 import core.sandbox.permissions.evaluator as lp_evaluator

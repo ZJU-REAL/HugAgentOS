@@ -1,65 +1,26 @@
 """Host-owned file grants and recovery snapshots used by core operations."""
 from __future__ import annotations
+from core.harness.registry._slot import BundleSlot
 
-from dataclasses import dataclass
-from functools import lru_cache
-from typing import Protocol, Any
-
-
-class LocalSecurityProvider(Protocol):
-    def grants_for_gate(self) -> list[Any]: ...
-    def policy_for_gate(self, approval_mode: str) -> Any: ...
+_slot = BundleSlot("security", "snapshots")
+local_file_services = _slot.accessor()
 
 
-class LocalSnapshotProvider(Protocol):
-    def snapshot(self, real_path: str) -> str | None: ...
-    def maybe_snapshot_local(self, real_path: str) -> str | None: ...
+def register_local_file_services(security, snapshots) -> None:
+    _slot.set_fields(security=security, snapshots=snapshots)
 
 
-@dataclass
-class LocalFileServices:
-    security: LocalSecurityProvider | None = None
-    snapshots: LocalSnapshotProvider | None = None
-
-
-@lru_cache(maxsize=1)
-def local_file_services() -> LocalFileServices:
-    return LocalFileServices()
-
-
-def register_local_file_services(security: LocalSecurityProvider,
-                                 snapshots: LocalSnapshotProvider) -> None:
-    services = local_file_services()
-    services.security = security
-    services.snapshots = snapshots
-
-
-def grants_for_gate() -> list[Any]:
-    provider = local_file_services().security
-    if provider is None:
-        raise RuntimeError("Local file security provider is not registered")
-    return provider.grants_for_gate()
-
-
-def policy_for_gate(approval_mode: str) -> Any:
-    provider = local_file_services().security
-    if provider is None:
-        raise RuntimeError("Local file security provider is not registered")
-    return provider.policy_for_gate(approval_mode)
-
-
-def snapshot(real_path: str) -> str | None:
-    provider = local_file_services().snapshots
-    if provider is None:
-        raise RuntimeError("Local file snapshot provider is not registered")
-    return provider.snapshot(real_path)
+grants_for_gate = _slot.forward_method("security", "grants_for_gate", "Local file security provider is not registered")
+policy_for_gate = _slot.forward_method("security", "policy_for_gate", "Local file security provider is not registered")
+snapshot = _slot.forward_method("snapshots", "snapshot", "Local file snapshot provider is not registered")
+security_for_gate = _slot.forward_method(
+    "security", "security_for_gate", "Local file security provider is not registered"
+)
 
 
 def maybe_snapshot_local(real_path: str) -> str | None:
     from core.config.local_mode import local_mode_enabled
+
     if not local_mode_enabled():
         return None
-    provider = local_file_services().snapshots
-    if provider is None:
-        raise RuntimeError("Local file snapshot provider is not registered")
-    return provider.maybe_snapshot_local(real_path)
+    return _slot.require("snapshots", "Local file snapshot provider is not registered").maybe_snapshot_local(real_path)

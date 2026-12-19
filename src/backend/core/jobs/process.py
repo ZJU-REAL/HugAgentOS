@@ -29,6 +29,8 @@ class Execution:
     request: ProcessRequest
     result: dict
     provider: Any
+    # Base the runner reports to; a launch that never calls back invalidates it.
+    callback_base: str = ""
 
     async def poll(self, wait_ms=250):
         sid = self.result.get("session_id")
@@ -157,7 +159,7 @@ async def launch(row, sandbox_launch=None):
     if not state.save_execution(row["job_id"], attempt, phase="launching", directory=directory):
         raise RuntimeError("作业执行权已转移")
     result = await provider.start_process(req, yield_time_ms=250)
-    managed = Execution(row["job_id"], attempt, directory, req, result, provider)
+    managed = Execution(row["job_id"], attempt, directory, req, result, provider, callback)
     try:
         ref = await execution_reference(provider, result.get("session_id"), req)
         state.save_execution(row["job_id"], attempt, phase="launched", reference=ref)

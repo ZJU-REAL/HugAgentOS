@@ -19,10 +19,6 @@ from core.evolution.cycle import patterns as patterns_module
 from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE
 from core.evolution.cycle import promotion_types as promotion_types_module
 
-import pytest
-
-from core.evolution.cycle import promotion as P
-
 
 def _varied_corpus():
     """Same ordering lesson, never the same tool set twice.

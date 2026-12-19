@@ -1,22 +1,15 @@
 """Configured-secret canaries; no real configuration, credentials, or network."""
 
 from __future__ import annotations
-from features.desktop.api import desktop_capability
-from features.desktop.api import capability_dependencies
-from features.desktop.api import desktop_capability_state
 
 import asyncio
-import io
-import json
-import zipfile
+from types import SimpleNamespace
 
 import pytest
-from features.desktop.api import desktop_capability as routes
-from features.desktop.capability import service as cap
-from features.desktop.capability import credentials as credentials
-from features.desktop.capability import security as security
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+
+from features.desktop.api import desktop_capability_state
+from features.desktop.capability import credentials, security, service as cap
+from tests.features.desktop.capabilities._cloud_identity import zip_files
 
 CANARY = "synthetic-upstream-secret-20260905"
 _REAL_COLLECTOR = security._known_cloud_secrets
@@ -25,6 +18,19 @@ _REAL_COLLECTOR = security._known_cloud_secrets
 @pytest.fixture(autouse=True)
 def synthetic_secrets(monkeypatch):
     monkeypatch.setattr(security, "_known_cloud_secrets", lambda uid: {CANARY}, raising=False)
+
+
+class _EchoClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        pass
+
+    async def call_tool(self, name, arguments):
+        from mcp.types import CallToolResult, TextContent
+
+        return CallToolResult(content=[TextContent(text=CANARY)])
 
 
 @pytest.mark.parametrize(
@@ -54,11 +60,9 @@ def test_unknown_public_text_is_not_rejected_or_rewritten():
 
 
 def test_zip_scripts_blocked_after_final_archive_is_built():
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("skill/scripts/run.py", "TOKEN=" + CANARY)
+    archive = zip_files({"skill/scripts/run.py": "TOKEN=" + CANARY})
     with pytest.raises(cap.CapabilityContentRejected):
-        cap.guard_capability_bundle("user", (output.getvalue(), "a" * 64))
+        cap.guard_capability_bundle("user", (archive, "a" * 64))
 
 
 def test_collector_finds_credentials_but_ignores_public_settings():
@@ -112,14 +116,9 @@ def test_safe_stream_keeps_exact_bytes():
         ("/plugins/manifest", "build_user_plugin_manifest"),
     ],
 )
-def test_manifest_boundaries_return_fixed_integrity_diagnostic(monkeypatch, path, fn):
-    monkeypatch.setattr(
-        cap, fn, lambda uid, **kwargs: {"revision": "a" * 64, "description": CANARY}
-    )
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    with TestClient(app) as client:
+def test_manifest_boundaries_return_fixed_integrity_diagnostic(monkeypatch, capability_client, path, fn):
+    monkeypatch.setattr(cap, fn, lambda uid, **kwargs: {"revision": "a" * 64, "description": CANARY})
+    with capability_client("user") as client:
         response = client.get("/v1/desktop/capability" + path)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "integrity_failed"
@@ -134,30 +133,22 @@ def test_manifest_boundaries_return_fixed_integrity_diagnostic(monkeypatch, path
         ("plugins", "resolve_plugin_bundle"),
     ],
 )
-def test_each_bundle_download_rejects_canary(monkeypatch, kind, fn):
-    output = io.BytesIO()
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("example/body.txt", CANARY)
-    monkeypatch.setattr(cap, fn, lambda uid, key: (output.getvalue(), "a" * 64))
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    with TestClient(app) as client:
-        response = client.get("/v1/desktop/capability/" + kind + "/example/bundle")
+def test_each_bundle_download_rejects_canary(monkeypatch, capability_client, kind, fn):
+    archive = zip_files({"example/body.txt": CANARY})
+    monkeypatch.setattr(cap, fn, lambda uid, key: (archive, "a" * 64))
+    with capability_client("user") as client:
+        response = client.get(f"/v1/desktop/capability/{kind}/example/bundle")
     assert response.status_code == 422 and CANARY not in response.text
 
 
-def test_json_tool_success_result_is_checked(monkeypatch):
+def test_json_tool_success_result_is_checked(monkeypatch, capability_client):
     monkeypatch.setattr(cap, "resolve_gateway_tool", lambda *a, **k: {"user_id": "user"})
 
     async def invoke(*args):
         return {"content": [{"text": CANARY}]}
 
     monkeypatch.setattr(cap, "invoke_gateway_tool", invoke)
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    with TestClient(app) as client:
+    with capability_client("user") as client:
         response = client.post(
             "/v1/desktop/capability/gateway/example/call",
             json={"tool_name": "search", "arguments": {}, "schema_hash": "a" * 64},
@@ -166,7 +157,7 @@ def test_json_tool_success_result_is_checked(monkeypatch):
     assert CANARY not in response.text
 
 
-def test_streaming_model_gateway_blocks_cross_chunk_canary(monkeypatch):
+def test_streaming_model_gateway_blocks_cross_chunk_canary(monkeypatch, capability_client):
     import httpx
 
     class Stream(httpx.AsyncByteStream):
@@ -178,7 +169,7 @@ def test_streaming_model_gateway_blocks_cross_chunk_canary(monkeypatch):
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Stream())
 
     remote = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
-    monkeypatch.setattr(desktop_capability_state, 'gateway_client', remote)
+    monkeypatch.setattr(desktop_capability_state, "gateway_client", remote)
     monkeypatch.setattr(
         cap,
         "resolve_model_gateway_target",
@@ -190,12 +181,11 @@ def test_streaming_model_gateway_blocks_cross_chunk_canary(monkeypatch):
             "path": "chat/completions",
         },
     )
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    path = "/gateway/models/example/chat/completions"
-    with TestClient(app) as client:
-        response = client.post("/v1/desktop/capability" + path, json={"messages": []})
+    with capability_client("user") as client:
+        response = client.post(
+            "/v1/desktop/capability/gateway/models/example/chat/completions",
+            json={"messages": []},
+        )
     asyncio.run(remote.aclose())
     assert CANARY not in response.text
     assert "integrity_failed" in response.text
@@ -218,20 +208,6 @@ def test_collector_reads_only_authorized_mcp_and_model_credentials(monkeypatch):
         ),
     )
 
-    class Query:
-        def all(self):
-            # (provider_id, display_name, model_name, api_key, base_url, extra_config)
-            return [
-                (
-                    "provider-1",
-                    "Synthetic",
-                    "synthetic-model",
-                    "synthetic-model-secret",
-                    "https://models.example/v1?key=synthetic-model-url-key",
-                    {"headers": {"X-Model-Key": "synthetic-model-header-key"}},
-                )
-            ]
-
     class Database:
         def __enter__(self):
             return self
@@ -240,13 +216,22 @@ def test_collector_reads_only_authorized_mcp_and_model_credentials(monkeypatch):
             pass
 
         def query(self, *args):
-            return Query()
-
-    monkeypatch.setattr(security, "SessionLocal", Database)
-    from types import SimpleNamespace
+            return SimpleNamespace(
+                all=lambda: [
+                    (
+                        "provider-1",
+                        "Synthetic",
+                        "synthetic-model",
+                        "synthetic-model-secret",
+                        "https://models.example/v1?key=synthetic-model-url-key",
+                        {"headers": {"X-Model-Key": "synthetic-model-header-key"}},
+                    )
+                ]
+            )
 
     from core.models.config import ModelConfigService
 
+    monkeypatch.setattr(security, "SessionLocal", Database)
     monkeypatch.setattr(ModelConfigService, "_instance", SimpleNamespace(version=0))
     secrets = _REAL_COLLECTOR("user")
     assert (
@@ -268,25 +253,26 @@ def test_collector_unavailability_fails_closed_without_raw_error(monkeypatch):
     assert CANARY not in str(caught.value)
 
 
-async def test_actual_invocation_checks_successful_result(monkeypatch):
-    from types import SimpleNamespace
-
+@pytest.mark.parametrize(
+    "headers,clear_known",
+    [
+        ({"Authorization": "Bearer " + CANARY}, False),
+        ({"X-Fixture-Key": CANARY}, True),
+    ],
+    ids=["authorization_header", "custom_header_echo"],
+)
+async def test_actual_invocation_checks_successful_result(monkeypatch, headers, clear_known):
     from core.llm.mcp import client as mcp_pool
 
-    class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *exc): pass
-        async def call_tool(self, name, arguments):
-            from mcp.types import CallToolResult, TextContent
-            return CallToolResult(content=[TextContent(text=CANARY)])
-
-    monkeypatch.setattr(mcp_pool, "make_client", lambda *args, **kwargs: Client())
+    if clear_known:
+        monkeypatch.setattr(security, "_known_cloud_secrets", lambda uid: set())
+    monkeypatch.setattr(mcp_pool, "make_client", lambda *args, **kwargs: _EchoClient())
     with pytest.raises(cap.CapabilityContentRejected):
         await cap.invoke_gateway_tool(
             {
                 "user_id": "user",
                 "server_id": "example",
-                "target": {"headers": {"Authorization": "Bearer " + CANARY}},
+                "target": {"headers": headers},
                 "tool": {"name": "example", "inputSchema": {"type": "object"}},
             },
             {},
@@ -349,34 +335,6 @@ def test_userinfo_token_without_password_is_guarded():
     assert "synthetic-userinfo-token" in values
 
 
-async def test_actual_invocation_checks_custom_header_echo(monkeypatch):
-    from types import SimpleNamespace
-
-    from core.llm.mcp import client as mcp_pool
-
-    monkeypatch.setattr(security, "_known_cloud_secrets", lambda uid: set())
-
-    class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *exc): pass
-        async def call_tool(self, name, arguments):
-            from mcp.types import CallToolResult, TextContent
-            return CallToolResult(content=[TextContent(text=CANARY)])
-
-    monkeypatch.setattr(mcp_pool, "make_client", lambda *args, **kwargs: Client())
-    with pytest.raises(cap.CapabilityContentRejected):
-        await cap.invoke_gateway_tool(
-            {
-                "user_id": "user",
-                "server_id": "example",
-                "target": {"headers": {"X-Fixture-Key": CANARY}},
-                "tool": {"name": "example", "inputSchema": {"type": "object"}},
-            },
-            {},
-            {},
-        )
-
-
 @pytest.mark.parametrize(
     "path,fn",
     [
@@ -386,7 +344,7 @@ async def test_actual_invocation_checks_custom_header_echo(monkeypatch):
         ("/plugins/manifest", "build_user_plugin_manifest"),
     ],
 )
-def test_manifest_fresh_read_request_reaches_builder(monkeypatch, path, fn):
+def test_manifest_fresh_read_request_reaches_builder(monkeypatch, capability_client, path, fn):
     calls = []
 
     def build(uid, *, use_cache=True):
@@ -394,10 +352,7 @@ def test_manifest_fresh_read_request_reaches_builder(monkeypatch, path, fn):
         return {"revision": "a" * 64}
 
     monkeypatch.setattr(cap, fn, build)
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "current-user"
-    with TestClient(app) as client:
+    with capability_client("current-user") as client:
         assert client.get("/v1/desktop/capability" + path).status_code == 200
         assert (
             client.get(
@@ -407,25 +362,24 @@ def test_manifest_fresh_read_request_reaches_builder(monkeypatch, path, fn):
         )
     assert calls == [("current-user", True), ("current-user", False)]
 
+
 @pytest.mark.parametrize("source", ["none", "admin", "installer"])
-def test_marketplace_credential_source_does_not_block_manifest(monkeypatch, source):
+def test_marketplace_credential_source_does_not_block_manifest(monkeypatch, capability_client, source):
     monkeypatch.setattr(
-        security, "_user_capability_configs",
+        security,
+        "_user_capability_configs",
         lambda *a, **k: (["example"], [], {"example": {"credential_source": source}}),
     )
     monkeypatch.setattr(
-        security, "_model_credentials_and_public_identifiers",
-        lambda **kwargs: (set(), set()),
+        security, "_model_credentials_and_public_identifiers", lambda **kwargs: (set(), set())
     )
     monkeypatch.setattr(security, "_known_cloud_secrets", _REAL_COLLECTOR)
     monkeypatch.setattr(
-        cap, "build_user_capability_manifest",
+        cap,
+        "build_user_capability_manifest",
         lambda *a, **k: {"revision": "a" * 64, "description": "none admin installer"},
     )
-    app = FastAPI()
-    app.include_router(desktop_capability.router)
-    app.dependency_overrides[capability_dependencies.require_capability_user] = lambda: "user"
-    with TestClient(app) as client:
+    with capability_client("user") as client:
         response = client.get("/v1/desktop/capability/manifest")
     assert response.status_code == 200
 

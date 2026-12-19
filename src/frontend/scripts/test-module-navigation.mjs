@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { mkdir, readFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const output = resolve('node_modules/.tmp/module-navigation');
-await mkdir(output, { recursive: true });
+import { withFixturePage } from './lib/browser-harness.mjs';
 const catalog = {skills:[{id:'skill-one',name:'Writing skill',desc:'Write clear reports',enabled:true,owner:'self'}],agents:[],mcp:[{id:'connector-one',name:'Drive connector',desc:'Read team documents',enabled:true,owner:'self'}],kb:[]};
 const plugin = {install_id:'plugin-one',slug:'automation',name:'Report plugin',description:'Build and export useful reports',icon:'',enabled:true,source:'marketplace',components:[],created_at:'2026-09-30T10:00:00Z'};
 const agent = {agent_id:'agent-one',name:'Research agent',description:'Find sources and compare evidence',system_prompt:'',avatar:null,owner_type:'user',is_enabled:true,extra_config:{},created_at:'2026-09-30T10:00:00Z'};
@@ -15,8 +12,14 @@ const liveSessions=[liveSession,
  {chat_id:'setup-chat',title:'Unfinished setup',created_at:'2026-09-30T10:00:00Z',metadata:{automation_task_id:'new'}},
 ];
 const task = {task_id:'task-one',name:'Daily report',status:'active',task_type:'prompt',schedule_type:'recurring',cron_expression:'0 9 * * *',created_at:'2026-09-30T10:00:00Z'};
-// Shared SDK React imports must use the frontend's peer dependency instance.
-await build({alias:{react:resolve('node_modules/react'),'react-dom':resolve('node_modules/react-dom')},plugins:[{name:'worklet-url',setup(b){b.onResolve({filter:/\?url$/},()=>({path:'worklet',namespace:'voice'}));b.onLoad({filter:/.*/,namespace:'voice'},()=>({contents:'export default "/capture.worklet.js"',loader:'js'}));}}],stdin:{contents:`
+const origin = 'http://127.0.0.1:5199';
+await withFixturePage({
+  name: 'module-navigation', origin, splitting: true, viewport: { width: 1440, height: 1000 }, logPageErrors: true,
+  goto: false, initScript: () => localStorage.setItem('jx_lang', 'zh-CN'),
+  extra: { alias: { react: resolve('node_modules/react'), 'react-dom': resolve('node_modules/react-dom') } },
+  loader: { '.css': 'css', '.svg': 'dataurl', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
+  plugins: [{ name: 'worklet-url', setup(b) { b.onResolve({ filter: /\?url$/ }, () => ({ path: 'worklet', namespace: 'voice' })); b.onLoad({ filter: /.*/, namespace: 'voice' }, () => ({ contents: 'export default "/capture.worklet.js"', loader: 'js' })); } }],
+  contents: `
 import { createRoot } from 'react-dom/client';
 import { useEffect } from 'react';
 import { createBrowserRouter,RouterProvider,Outlet,useLocation } from 'react-router';
@@ -45,14 +48,8 @@ function Shell(){useAppBootstrap(isConversationPath());useChatSearch(); const pa
 const router=createBrowserRouter([{path:'/',element:<Shell/>,children:[{index:true,element:<p>Workspace</p>},{path:'*',element:<p>Module content</p>}]}]);bindRouter(router);
 window.__navigation={finishTaskRun:()=>useTaskNotificationStore.getState().observe([{key:'chat:task-chat',id:'run-task',messageId:'task-answer',status:'completed',startedAt:Date.parse('2026-09-30T10:00:00Z'),updatedAt:Date.parse('2026-09-30T10:01:00Z'),read:false}]),readTaskRun:()=>useTaskNotificationStore.getState().markSeen('chat:task-chat','run-task',false),selectTask:()=>useChatStore.getState().setCurrentChatId('task-chat'),unresolvedTask:()=>{useChatStore.getState().adoptChatFromUrl('unresolved-task-chat');navigateTo('/automation/task-one/conversations/unresolved-task-chat');},theme:mode=>useUIStore.getState().setThemeMode(mode),loaded:id=>!!useChatStore.getState().store.chats[id],owner:id=>useChatStore.getState().store.chats[id]?.automationTaskId,plugin:()=>readComposer().activePlugin};
 createRoot(document.getElementById('root')).render(<AppThemeProvider><RouterProvider router={router}/></AppThemeProvider>);
-`,resolveDir:process.cwd(),loader:'tsx'},outdir:output,entryNames:'fixture',splitting:true,bundle:true,jsx:'automatic',format:'esm',define:{'import.meta.env':'{}'},loader:{'.css':'css','.svg':'dataurl','.woff2':'dataurl','.woff':'dataurl','.ttf':'dataurl'}});
-const origin='http://127.0.0.1:5199';
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-try{
- const page=await browser.newPage({viewport:{width:1440,height:1000}});
- await page.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
- const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error(e.message);});
- await page.route(origin+'/**',async route=>{
+`,
+  beforeGoto: async ({ page, output }) => { await page.route(origin + '/**', async route => {
   const url=new URL(route.request().url());
   if(url.pathname.endsWith('.js')||url.pathname.endsWith('.css'))return route.fulfill({contentType:url.pathname.endsWith('.css')?'text/css':'text/javascript',body:await readFile(resolve(output,url.pathname.slice(1)))});
   if(url.pathname.startsWith('/home/')){const body=await readFile(resolve('public',decodeURIComponent(url.pathname.slice(1)))).catch(()=>null);return body?route.fulfill({contentType:'image/svg+xml',body}):route.fulfill({status:404});}
@@ -75,6 +72,9 @@ try{
   }
   return route.fulfill({contentType:'text/html',body:'<html><head><link rel="stylesheet" href="/fixture.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>'});
  });
+ },
+}, async ({ page, output, errors }) => {
+try {
  await page.goto(origin+'/');
  await page.getByText('Normal conversation',{exact:true}).waitFor({timeout:7000});
  assert.equal(await page.locator('.jx-moduleSidebar').getByText('Task execution',{exact:true}).count(),0,'普通会话列表不混入任务结果');
@@ -207,4 +207,4 @@ try{
  assert.equal(await page.evaluate(()=>window.__navigation.owner('task-chat')),undefined,'删除执行会话清理本地状态');
  assert.deepEqual(errors,[],'模块切换没有浏览器运行时错误');
  console.log('module navigation: 四类能力、任务创建与归属、搜索、定时任务未读角标、桌面与窄屏通过');
-}catch(error){console.error('UI:',await browser.contexts()[0]?.pages()[0]?.locator('body').innerText());throw error;}finally{await browser.close();}
+} catch (error) { console.error('UI:', await page.locator('body').innerText()); throw error; } });

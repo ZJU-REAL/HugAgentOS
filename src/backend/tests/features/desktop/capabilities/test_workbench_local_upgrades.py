@@ -1,6 +1,5 @@
 """Device upgrade seam using the real immutable local store on an isolated test root."""
 
-from pathlib import Path
 import zipfile
 import io
 

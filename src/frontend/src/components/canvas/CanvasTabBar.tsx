@@ -1,16 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react';
-import { Button, Dropdown } from 'antd';
-import { ChevronDown, Columns2, Maximize2, Minimize2, PanelRight, Plus, X } from 'lucide-react';
+import { useEffect, useRef, type ReactNode, useState, useLayoutEffect, type RefObject } from 'react';
+import { Button, Dropdown, Input } from 'antd';
+import { ChevronDown, Columns2, Maximize2, Minimize2, PanelRight, Plus, X, Search } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { SPRING } from '../../utils/motionTokens';
 import { t } from '../../i18n';
 import type { CanvasTab } from '../../stores/canvasStore';
 import { IconButton } from '../ui';
-import { CanvasTabMenu } from './CanvasTabMenu';
-import { tabIcon, tabLabel, tabTitle } from './canvasTabPresentation';
+import { tabKindLabel, tabIcon, tabLabel, tabTitle } from './canvasTabPresentation';
 import { useCanvasTabs } from './useCanvasTabs';
-import { useTabOverflow } from './useTabOverflow';
 import './CanvasTabBar.css';
 
 type Tabs = ReturnType<typeof useCanvasTabs>;
@@ -127,4 +125,82 @@ function PanelActions({ state, isMobile, children }: { state: Tabs; isMobile: bo
     <IconButton label={isMobile ? t('返回对话') : t('收起右侧面板')} icon={isMobile ? <X /> : <PanelRight />}
       className={isMobile ? '' : 'is-on'} onClick={state.collapse} />
   </div>;
+}
+
+interface CanvasTabMenuProps {
+  tabs: CanvasTab[];
+  onActivate: (id: string) => void;
+  onClose: (id: string) => void;
+  onCloseAll: () => void;
+  children: ReactNode;
+}
+
+/** Menu of the tabs that do not fit on the strip. Search appears once the list is long. */
+function CanvasTabMenu({ tabs, onActivate, onClose, onCloseAll, children }: CanvasTabMenuProps) {
+  const [keyword, setKeyword] = useState('');
+  const matched = tabs.filter(tab => tabTitle(tab).toLowerCase().includes(keyword.trim().toLowerCase()));
+  return <Dropdown trigger={['click']} classNames={{ root: 'jx-canvasTabMenu' }}
+    onOpenChange={open => { if (!open) setKeyword(''); }}
+    menu={{
+      onClick: ({ key }) => { if (key === 'close-all') onCloseAll(); else if (key !== 'find') onActivate(key); },
+      items: [
+        ...(tabs.length > 2 ? [{
+          key: 'find', disabled: true,
+          label: <Input variant="borderless" prefix={<Search />} placeholder={t('搜索标签')} aria-label={t('搜索标签')} value={keyword}
+            onChange={event => setKeyword(event.target.value)} onKeyDown={event => event.stopPropagation()} />,
+        }, { key: 'find-line', type: 'divider' as const }] : []),
+        ...matched.map(tab => ({
+          key: tab.id, icon: tabIcon(tab),
+          label: <span className="jx-canvasTabMenu-row">
+            <span className="jx-canvasTabMenu-name" title={tabTitle(tab)}>{tabLabel(tab)}</span>
+            <small>{tabKindLabel(tab)}</small>
+            <button type="button" className="jx-canvasTabMenu-close" aria-label={t('关闭「{name}」', { name: tabTitle(tab) })}
+              onClick={event => { event.stopPropagation(); onClose(tab.id); }}><X /></button>
+          </span>,
+        })),
+        { key: 'line', type: 'divider' as const },
+        { key: 'close-all', label: t('全部关闭') },
+      ],
+    }}>
+    {children}
+  </Dropdown>;
+}
+
+const RESERVED = 140;
+
+/**
+ * How many tabs fit in the strip, in order. The active tab always counts, so a tab opened
+ * last never hides behind the menu. `key` must change with anything that changes widths.
+ */
+function useTabOverflow(listRef: RefObject<HTMLElement | null>, activeIndex: number, key: string): ReadonlySet<number> {
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const strip = list?.parentElement;
+    if (!list || !strip) return;
+    const measure = () => {
+      list.classList.add('is-measuring');
+      const widths = Array.from(list.children, (tab) => (tab as HTMLElement).offsetWidth + 4);
+      list.classList.remove('is-measuring');
+      const actions = strip.querySelector<HTMLElement>('.jx-canvasTabs-actions')?.offsetWidth ?? 0;
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      const next = new Set<number>();
+      if (total > strip.clientWidth - actions - 44) {
+        let room = strip.clientWidth - actions - RESERVED - (widths[activeIndex] ?? 0);
+        let full = false;
+        widths.forEach((width, index) => {
+          if (index === activeIndex) return;
+          room -= width;
+          full ||= room < 0;
+          if (full) next.add(index);
+        });
+      }
+      setHidden((current) => current.size === next.size && [...next].every((index) => current.has(index)) ? current : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [listRef, activeIndex, key]);
+  return hidden;
 }

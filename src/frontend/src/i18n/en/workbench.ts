@@ -7,7 +7,6 @@ export const WORKBENCH_DICT: Record<string, string> = {
   '插件工作区': 'Plugin workspace',
   '插件应用': 'Plugin applications',
   '工作台布局策略': "Workbench layout policy",
-  '默认入口': "Default entry",
   '应用已停用': "Application disabled",
   '当前环境不支持此应用': 'Application unavailable in this environment',
   '正在加载应用目录…': "Loading application directory…",

@@ -24,6 +24,8 @@ logger = get_logger(__name__)
 # their own budget.
 _GENERAL_MAX_CONNECTIONS = 100
 _STREAM_MAX_CONNECTIONS = 200
+# Seconds an idle connection may sit before redis-py pings it ahead of the next command.
+_HEALTH_CHECK_INTERVAL_SECONDS = 30
 
 _redis_pools: WeakKeyDictionary[asyncio.AbstractEventLoop, aioredis.Redis] = (
     WeakKeyDictionary()
@@ -44,9 +46,8 @@ def redis_configured() -> bool:
     return bool(settings.redis.url.strip())
 
 
-def _create_client(max_connections: int) -> tuple[aioredis.Redis, str]:
-    """Build one client for the configured Redis."""
-    url = settings.redis.url
+def _client_options() -> dict:
+    """URL and connection options every client of the configured Redis is built with."""
     if not redis_configured():
         # Never substitute an imitation: a store-agnostic seam picks its
         # in-process backend from redis_configured() long before reaching here,
@@ -60,15 +61,28 @@ def _create_client(max_connections: int) -> tuple[aioredis.Redis, str]:
     # its nil reply, raising a spurious "Timeout reading from redis" on
     # every idle 5s window (log spam + connection churn during long runs).
     # Pin an explicit timeout that stays well above any BLOCK we issue.
-    client = aioredis.from_url(
-        url,
-        decode_responses=True,
-        max_connections=max_connections,
-        socket_timeout=settings.redis.socket_timeout,
-        socket_keepalive=True,
-        health_check_interval=30,
-    )
+    return {
+        "url": settings.redis.url,
+        "decode_responses": True,
+        "socket_timeout": settings.redis.socket_timeout,
+        "socket_keepalive": True,
+        "health_check_interval": _HEALTH_CHECK_INTERVAL_SECONDS,
+    }
+
+
+def _create_client(max_connections: int) -> tuple[aioredis.Redis, str]:
+    """Build one client for the configured Redis."""
+    client = aioredis.from_url(**_client_options(), max_connections=max_connections)
     return client, "redis"
+
+
+def create_sync_client():
+    """A synchronous client of the configured Redis, for code that runs on its own
+    thread outside every event loop (the per-loop pools of :func:`get_redis` cannot
+    serve it). The caller owns and closes it."""
+    import redis
+
+    return redis.Redis.from_url(**_client_options())
 
 
 def _get_pooled(

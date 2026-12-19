@@ -1,108 +1,85 @@
 """Drive one agent reply and yield its SSE events."""
+
 from __future__ import annotations
-from core.harness import log_writer
+
 import asyncio
+import logging
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+
 from agentscope.message import Msg
-from core.infra.logging import LogContext
-from core.llm.context.rendering import next_request_sequence, render_context_item, render_session_input
-from core.llm.context.items import ContextItem
-from core.llm.runtime.message_compat import session_to_msgs
+from core.llm.runtime import stream_events
 from core.db.threads import run_db
-import logging
-from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER, SESSION_CONTEXT_META_KEY, SUBAGENT_QUEUE_KIND
+from core.harness import log_writer
+from core.infra.logging import LogContext
 from core.llm import constants as llm_constants
+from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER, SESSION_CONTEXT_META_KEY, SUBAGENT_QUEUE_KIND
+from core.llm.context.items import ContextItem
+from core.llm.context.rendering import next_request_sequence, render_context_item, render_session_input
+from core.llm.runtime.message_compat import session_to_msgs
 from core.sandbox.constants import KIND_DESIGN_PICK
+
 logger = logging.getLogger(__name__)
 
-def effective_session_messages(
-    session_messages: List[Dict[str, Any]],
-    effective_user_message: Optional[str] = None,
-) -> Tuple[List[Dict[str, Any]], str]:
-    """The rows this request sends, and the text of its latest user message.
 
-    Commands keep their short spelling in persisted history, while this
-    request must execute the expanded instructions. Copy the current row
-    so neither stored history nor earlier user turns are rewritten.
-    Shared with the intent-routing probe so both see the same input.
-    """
+def _drain_queue(q: Optional[asyncio.Queue]) -> list:
+    out: list = []
+    if q is None:
+        return out
+    while True:
+        try:
+            out.append(q.get_nowait())
+        except asyncio.QueueEmpty:
+            return out
+
+
+def effective_session_messages(
+    session_messages: List[Dict[str, Any]], effective_user_message: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Return the effective request rows and latest user text without mutating stored history."""
     if effective_user_message is not None:
         session_messages = list(session_messages)
         if session_messages and session_messages[-1].get("role") in ("user", "human"):
-            session_messages[-1] = {
-                **session_messages[-1],
-                "content": effective_user_message,
-            }
+            session_messages[-1] = {**session_messages[-1], "content": effective_user_message}
         else:
             session_messages.append({"role": "user", "content": effective_user_message})
-
-    last_user_text = ""
-    for row in reversed(session_messages or []):
-        if row.get("role") in ("user", "human"):
-            last_user_text = str(row.get("content") or "")
-            break
+    last_user_text = next(
+        (str(row.get("content") or "") for row in reversed(session_messages or []) if row.get("role") in ("user", "human")),
+        "",
+    )
     return session_messages, last_user_text
 
 
 async def load_request_input(agent: Any, session_messages: List[Dict[str, Any]]) -> Optional[Msg]:
-    """Load history into ``agent.state.context`` and render the latest user input.
-
-    The last user message is excluded from the loaded history — reply_stream's
-    inputs carry it, avoiding duplication. The intent-routing probe calls this
-    on the same agent so its request prefix is the main request's prefix.
-    """
+    """Load history into ``agent.state.context`` and render the latest user input."""
     history = list(session_messages)
-    last_user_content = ""
-    last_user_row = None
-    if history and history[-1].get("role") in ("user", "human"):
-        last_user_row = history.pop()
-        last_user_content = last_user_row.get("content", "")
+    last_user_row = history.pop() if history and history[-1].get("role") in ("user", "human") else None
+    last_user_content = last_user_row.get("content", "") if last_user_row else ""
     if history:
         try:
             agent.state.context.extend(await run_db(session_to_msgs, history))
         except Exception as exc:  # noqa: BLE001
             logger.warning("[stream] load history failed: %s", exc)
-
     if not last_user_content:
         return None
     request_seq = next_request_sequence(agent.state.context)
     if isinstance((last_user_row or {}).get(SESSION_CONTEXT_META_KEY), dict):
         return render_session_input(last_user_row, created_seq=request_seq)
-    return render_context_item(
-        ContextItem.create(
-            item_id=f"request:user_input:{request_seq}",
-            kind=KIND_USER_INPUT,
-            origin="user:chat",
-            trust="user",
-            visibility="model",
-            priority=1_000,
-            token_budget=100_000,
-            truncation_policy=POLICY_NEVER,
-            content=last_user_content,
-            cache_class="dynamic",
-            created_seq=request_seq,
-            render_role="user",
-            render_name="user",
-            message_group=f"request:user_input:{request_seq}",
-        )
-    )
+    item_id = f"request:user_input:{request_seq}"
+    return render_context_item(ContextItem.create(
+        item_id=item_id, kind=KIND_USER_INPUT, origin="user:chat", trust="user",
+        visibility="model", priority=1_000, token_budget=100_000, truncation_policy=POLICY_NEVER,
+        content=last_user_content, cache_class="dynamic", created_seq=request_seq,
+        render_role="user", render_name="user", message_group=item_id,
+    ))
 
 
 async def stream(
-    self,
-    session_messages: List[Dict[str, Any]],
-    context: Dict[str, Any],
-    *,
-    effective_user_message: Optional[str] = None,
+    self, session_messages: List[Dict[str, Any]], context: Dict[str, Any],
+    *, effective_user_message: Optional[str] = None,
 ) -> AsyncIterator[Tuple[str, Any]]:
     agent = self.agent
-
-    session_messages, _last_user_text = effective_session_messages(
-        session_messages, effective_user_message
-    )
-
-    # ctx → agent.state (AgentRuntimeState, replaces the 1.x agent._jx_context = ModelContext)
+    session_messages, _last_user_text = effective_session_messages(session_messages, effective_user_message)
     st = agent.state
     try:
         st.apply_request_context(context, _last_user_text)
@@ -110,77 +87,31 @@ async def stream(
         logger.warning("[stream] set agent.state failed: %s", exc)
     self._enable_thinking = bool(context.get("enable_thinking", True))
 
-    # Vision bridge: transcribe uploaded images *before* handing off to the model,
-    # so the UI can say "读图中" while it happens. Reading an image is a plain
-    # network wait of several seconds; folded inside the agent turn it is
-    # indistinguishable from the model thinking, and the user just watches a
-    # generic spinner count up. FileContextMiddleware injects the result.
     async for _vision_event in self._prepare_vision_evidence(st):
         yield _vision_event
 
     _log_ctx = LogContext(user_id=st.user_id or None, chat_id=st.chat_id or None)
     _log_ctx.__enter__()
-
     user_msg = await load_request_input(agent, session_messages)
 
-    # myspace write-confirmation gate (in-house ContextVar, distinct from 2.0 native HITL)
-    from core.llm.tools import confirmation as _mc
+    from core.llm.subagents import stream as _subagent_stream
+    from core.llm.tools import confirmation as _mc, user_questions as _user_questions
 
     _confirm_chat_id = st.chat_id or None
 
-    def _drain_confirm_signals() -> list:
-        out: list = []
-        q = _mc.get_ui_queue(_confirm_chat_id)
-        if q is None:
-            return out
-        while True:
-            try:
-                out.append(q.get_nowait())
-            except asyncio.QueueEmpty:
-                break
-        return out
-
-    from core.llm.tools import user_questions as _user_questions
-
-    def _drain_user_question_signals() -> list:
-        out: list = []
-        q = _user_questions.get_ui_queue(_confirm_chat_id)
-        if q is None:
-            return out
-        while True:
-            try:
-                out.append(q.get_nowait())
-            except asyncio.QueueEmpty:
-                break
-        return out
-
     def _drain_human_interaction_events() -> list:
-        """Map every queued human-interaction signal to a stream event."""
-
         events: list = []
-        for signal in _drain_confirm_signals():
-            event_type = (
-                "design_pick"
-                if (signal or {}).get("kind") == KIND_DESIGN_PICK
-                else "file_confirm"
-            )
-            events.append((event_type, signal))
-        for signal in _drain_user_question_signals():
-            signal_event = signal.get("event")
-            if signal_event == "requested":
+        for signal in _drain_queue(_mc.get_ui_queue(_confirm_chat_id)):
+            events.append(("design_pick" if (signal or {}).get("kind") == KIND_DESIGN_PICK else "file_confirm", signal))
+        for signal in _drain_queue(_user_questions.get_ui_queue(_confirm_chat_id)):
+            if (ev_name := signal.get("event")) == "requested":
                 events.append(("user_question", signal))
-            elif signal_event == "resolved":
+            elif ev_name == "resolved":
                 events.append(("user_question_resolved", signal))
         return events
 
-    # reply_stream runs as a background task feeding the queue; the main loop drains confirm signals concurrently
     event_q: asyncio.Queue = asyncio.Queue()
     _DONE = object()
-
-    # Subagent streaming bypass: register this run's event_q so call_subagent (separate thread)
-    # can deliver the subagent's thinking/tool_call/... events back into this main queue in real time.
-    from core.llm.subagents import stream as _subagent_stream
-
     _subagent_stream.attach(st.chat_id, asyncio.get_running_loop(), event_q)
 
     async def _produce():
@@ -189,9 +120,6 @@ async def stream(
                 result_step = None
                 if type(ev).__name__ == "ToolResultEndEvent":
                     tid = getattr(ev, "tool_call_id", "") or ""
-                    # Snapshot while the producer is still at the tool
-                    # boundary, before another model step/steer/compaction
-                    # can replace the live context.
                     result_step = await self._tool_result_step(tid)
                     if result_step is None:
                         raise RuntimeError(f"Tool result {tid} is missing from model context")
@@ -206,20 +134,18 @@ async def stream(
         finally:
             await event_q.put(("done", _DONE))
 
-    prod_task = asyncio.create_task(_produce())
-    self._producer_task = prod_task
-
-    _stream_start = time.monotonic()
+    self._producer_task = asyncio.create_task(_produce())
+    _stream_start = _last_progress_ts = time.monotonic()
     _first_event_logged = False
-    _poll_interval = llm_constants.QUEUE_POLL_INTERVAL_S
-    # Last model_progress emission — throttles the liveness signal emitted
-    # when upstream events map to nothing. Only the swallowed-event branch
-    # reads/updates the clock, keeping the mapped hot path free of it.
-    _last_progress_ts = _stream_start
 
-    # Every event leaves through the coalescer, so a buffered delta is always
-    # flushed before whatever follows it and the stream keeps its order.
+    def _log_first_event(out: Tuple[str, Any]) -> bool:
+        _ttfe = (time.monotonic() - _stream_start) * 1000
+        logger.info("[stream] TTFE: %.0fms, type=%s", _ttfe, out[0])
+        return True
+
+    _poll_interval = llm_constants.QUEUE_POLL_INTERVAL_S
     deltas = self._deltas
+
     try:
         while True:
             for progress in st.pending_mcp_progress:
@@ -230,13 +156,28 @@ async def stream(
             for _human_event in _drain_human_interaction_events():
                 for out in deltas.feed(_human_event):
                     yield out
-            _timeout = _poll_interval
             _due = deltas.deadline()
+            _timeout = _poll_interval
             if _due is not None:
-                _timeout = min(_timeout, max(0.0, _due - time.monotonic()))
+                _timeout = _due - time.monotonic()
+                if _timeout <= 0:
+                    # The buffered delta is due: it goes out before whatever
+                    # is queued behind it.
+                    for out in deltas.flush_due():
+                        yield out
+                    continue
+                _timeout = min(_timeout, _poll_interval)
             try:
-                kind, payload = await asyncio.wait_for(event_q.get(), timeout=_timeout)
-            except asyncio.TimeoutError:
+                # The common case — an event already queued — costs no timer
+                # and no task; only an idle queue waits under a deadline.
+                kind, payload = event_q.get_nowait()
+            except asyncio.QueueEmpty:
+                try:
+                    async with asyncio.timeout(_timeout):
+                        kind, payload = await event_q.get()
+                except TimeoutError:
+                    kind = None
+            if kind is None:
                 _flushed = deltas.flush_due()
                 if _flushed:
                     for out in _flushed:
@@ -245,10 +186,6 @@ async def stream(
                 if _due is not None:
                     continue
                 if self._model_call_inflight:
-                    # Model call in flight with a silent wire — count as
-                    # liveness (throttled) so the inactivity watchdog waits
-                    # for the model client's own timeout/retry outcome
-                    # instead of misjudging the run as hung.
                     _now = time.monotonic()
                     if _now - _last_progress_ts >= llm_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
                         _last_progress_ts = _now
@@ -257,10 +194,6 @@ async def stream(
                 yield ("heartbeat", None)
                 continue
             if kind in {"done", "err"}:
-                # A human answer wakes the tool before AgentScope queues its
-                # terminal event. Drain once more here so an immediately
-                # finishing reply cannot strand the frontend in submitted
-                # state waiting for user_question_resolved.
                 for _human_event in _drain_human_interaction_events():
                     for out in deltas.feed(_human_event):
                         yield out
@@ -270,37 +203,29 @@ async def stream(
                     yield ("error", payload)
                 break
             if kind == SUBAGENT_QUEUE_KIND:
-                # Subagent bypass events — passed straight through, never into _map_event.
-                if not _first_event_logged:
-                    _first_event_logged = True
+                _first_event_logged = True
                 for out in deltas.feed(("subagent_event", payload)):
                     yield out
                 continue
-            # kind == "ev"
+
             payload, result_step = payload
-            steer_delivery = getattr(agent.state, "steer_delivery", None)
-            if isinstance(steer_delivery, dict):
-                # SteerMiddleware appends the user instruction immediately
-                # before this next reasoning round. Emit one acknowledgement
-                # before mapping ModelCallStart so the queued-card UI can
-                # switch from "waiting" to "applied" deterministically.
+            if isinstance(steer_delivery := getattr(agent.state, "steer_delivery", None), dict):
                 agent.state.steer_delivery = None
                 for out in deltas.feed(("steer_applied", dict(steer_delivery))):
                     yield out
             _mapped_any = False
-            async for out in self._map_event(payload, result_step=result_step):
-                if not _first_event_logged:
-                    _ttfe = (time.monotonic() - _stream_start) * 1000
-                    logger.info("[stream] TTFE: %.0fms, type=%s", _ttfe, out[0])
-                    _first_event_logged = True
-                _mapped_any = True
-                yield out
+            if stream_events.is_delta_event(payload):
+                # One raw token: mapped and merged synchronously, no generator.
+                for out in self.feed_delta(payload):
+                    _first_event_logged = _first_event_logged or _log_first_event(out)
+                    _mapped_any = True
+                    yield out
+            else:
+                async for out in self._map_event(payload, result_step=result_step):
+                    _first_event_logged = _first_event_logged or _log_first_event(out)
+                    _mapped_any = True
+                    yield out
             if not _mapped_any and deltas.deadline() is None:
-                # The model is alive (an upstream event just arrived) but
-                # nothing was forwarded — typical of long tool-call-arg /
-                # suppressed-thinking streaming. Emit a throttled liveness
-                # signal so the inactivity watchdog doesn't misjudge a
-                # healthy run as hung.
                 _now = time.monotonic()
                 if _now - _last_progress_ts >= llm_constants.MODEL_PROGRESS_MIN_INTERVAL_S:
                     _last_progress_ts = _now
@@ -311,35 +236,23 @@ async def stream(
         yield ("error", e)
     finally:
         await self.stop_producer()
-        # Deregister the subagent bypass — prevents late events from being written into a finished run's event_q.
         try:
             _subagent_stream.detach(st.chat_id)
         except Exception as fallback_error:  # noqa: BLE001
             from core.infra.failures import record_best_effort_failure
-            record_best_effort_failure('core.llm.runtime.stream_loop:stream', fallback_error)
+
+            record_best_effort_failure("core.llm.runtime.stream_loop:stream", fallback_error)
         for _tid, _rec in list(self._pending_tool_calls.items()):
             try:
                 _started_mono = _rec.get("started_monotonic")
-                _dur = int((time.monotonic() - _started_mono) * 1000) if _started_mono else None
-                log_writer.schedule_tool_call_write(
-                    {
-                        # user_id/chat_id are taken explicitly from agent.state — contextvars are
-                        # unreliable in the stream() generator frame (the agent runs in the context
-                        # snapshot of _produce's create_task, while tool results are written in the
-                        # generator's consumer frame; the two contexts don't sync), so _context_ids
-                        # cannot be relied on.
-                        "user_id": st.user_id or None,
-                        "chat_id": st.chat_id or None,
-                        "tool_name": _rec.get("tool_name", "unknown"),
-                        "tool_call_id": _tid,
-                        "tool_args": _rec.get("tool_args"),
-                        "tool_result": None,
-                        "status": "failed",
-                        "error_message": "no tool_result received (stream ended)",
-                        "duration_ms": _dur,
-                        "started_at": _rec.get("started_at"),
-                    }
-                )
+                log_writer.schedule_tool_call_write({
+                    "user_id": st.user_id or None, "chat_id": st.chat_id or None,
+                    "tool_name": _rec.get("tool_name", "unknown"), "tool_call_id": _tid,
+                    "tool_args": _rec.get("tool_args"), "tool_result": None, "status": "failed",
+                    "error_message": "no tool_result received (stream ended)",
+                    "duration_ms": int((time.monotonic() - _started_mono) * 1000) if _started_mono else None,
+                    "started_at": _rec.get("started_at"),
+                })
             except Exception:
                 logger.debug("pending tool_call flush failed", exc_info=True)
         self._pending_tool_calls.clear()
@@ -348,4 +261,5 @@ async def stream(
             _log_ctx.__exit__(None, None, None)
         except Exception as fallback_error:
             from core.infra.failures import record_best_effort_failure
-            record_best_effort_failure('core.llm.runtime.stream_loop:stream', fallback_error)
+
+            record_best_effort_failure("core.llm.runtime.stream_loop:stream", fallback_error)

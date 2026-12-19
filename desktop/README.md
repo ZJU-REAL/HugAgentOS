@@ -320,7 +320,7 @@ Developer ID 模式还验证公证票据及 Gatekeeper 状态。CI 全部检查�
 | `src/MODULES.md` | 各模块归属与工程规则（必读） |
 | `src/main/contracts/*.ts` | 模块之间冻结的接口 |
 | `src/main/update/` | 自动更新：清单（`manifest.ts`）、minisign 验签（`minisign.ts`）、预下载（`staging.ts`）、发版通知（`monitor.ts`）、交互流程（`service.ts`）、各平台安装（`install/`） |
-| `src/main/strings/` | 外壳全部用户可见文案（与 `test/parity/strings.baseline.json` 逐字一致） |
+| `src/main/strings/` | 外壳全部用户可见文案 |
 | `electron-builder.config.cjs` | 全部平台的打包配置；品牌与包型由环境变量注入 |
 | `build/` | 打包资源：`icons/`、`nsis/`（移植的向导 + 原 hooks）、`macos/`（entitlements、图标脚本） |
 | `scripts/build-desktop.mjs` | 构建入口：prepare-bundle → esbuild → native → electron-builder → 更新包签名 |

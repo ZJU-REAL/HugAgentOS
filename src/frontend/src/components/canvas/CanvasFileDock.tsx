@@ -1,19 +1,24 @@
-import { useCallback, type ReactNode, type Ref } from 'react';
+import { useCallback, type ReactNode, type Ref, useState, useEffect } from 'react';
 import { Button, Dropdown, message } from 'antd';
-import { ChevronDown, ChevronUp, Download, EllipsisVertical, Minus, MoveHorizontal, Plus, RotateCw } from 'lucide-react';
-import type { CanvasArtifact } from '../../stores/canvasStore';
-import { artifactOrigin, isArchiveMember } from '../../utils/artifactAccess';
+import { ChevronDown, ChevronUp, Download, EllipsisVertical, Minus, MoveHorizontal, Plus, RotateCw, ArrowRight } from 'lucide-react';
+import { type CanvasArtifact, useCanvasStore } from '../../stores/canvasStore';
+import { artifactOrigin, isArchiveMember, artifactUrl, localArtifactLocationUrl } from '../../utils/artifactAccess';
 import { t } from '../../i18n';
 import { FileOpenControl, type FileActionPhase } from '../file/FileOpenControl';
 import { DockButton, DockGroup, FileActionButton, ViewerDock } from '../file/viewer';
 import { useFileDownload } from '../file/viewer/useFileDownload';
 import { IconButton } from '../ui';
-import { CanvasAsk } from './CanvasAsk';
+import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
+import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
+import { useChatStore } from '../../stores/chatStore';
+import { fileQuote, useCanvasChatId } from './selection/canvasChat';
+import { useCanvasGuard } from './useCanvasGuard';
 import { CanvasZoomControl } from './CanvasZoomControl';
 import { useCanvasPages } from './canvasDocument';
 import { stepZoom, useCanvasZoomStore } from './canvasZoom';
 import { useCanvasPane } from './useCanvasPane';
-import { useFileLocation } from './useFileLocation';
+import { authFetch, unwrapData } from '../../api';
+import { listSpaceRoots } from '../myspace/spaceFilesApi';
 
 interface CanvasFileDockProps {
   artifact: CanvasArtifact;
@@ -80,4 +85,77 @@ export function CanvasFileDock({ artifact, revision, slotRef, busy, compact, onR
       </DockGroup>
     </ViewerDock>
   </div>;
+}
+
+function CanvasAsk({ artifact, page }: { artifact: CanvasArtifact; page?: number }) {
+  const [text, setText] = useState('');
+  const isFullscreen = useCanvasStore(s => s.isFullscreen);
+  const isMobile = useIsMobileViewport();
+  const chatId = useCanvasChatId();
+  const streaming = useChatStreamingActions();
+  const sending = useChatStore(s => !!chatId && s.sendingChatIds.has(chatId));
+  const guard = useCanvasGuard();
+  if (!streaming || !chatId || !(isFullscreen || isMobile)) return null;
+  const submit = () => {
+    const message = text.trim();
+    if (!message || sending) return;
+    guard(() => {
+      const locator = page ? t('第 {n} 页', { n: page }) : undefined;
+      void streaming.send({ chatId, directMessage: message, invocationOverride: { quote: fileQuote(artifact, locator ? `${artifact.name} ${locator}` : artifact.name, locator) } });
+      setText('');
+      if (isMobile) useCanvasStore.getState().closeCanvas(); else useCanvasStore.getState().setCanvasFullscreen(false);
+    }, isMobile ? 'all' : 'pane');
+  };
+  return <form className="jx-canvasAsk" onSubmit={event => { event.preventDefault(); submit(); }}>
+    <input className="jx-canvasAsk-input" value={text} onChange={event => setText(event.target.value)} aria-label={t('输入修改要求')}
+      placeholder={page && !isMobile ? t('输入本页修改要求') : t('输入修改要求')} />
+    <IconButton htmlType="submit" label={t('发送')} icon={<ArrowRight />} disabled={!text.trim() || sending} className="jx-canvasAsk-send" />
+  </form>;
+}
+
+function useFileLocation(file: CanvasArtifact, revision: number) {
+  const [resolved, setResolved] = useState<{
+    file: CanvasArtifact; revision: number; attempt: number; path: string;
+    state: 'ready' | 'unfiled' | 'error';
+  }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
+  const nativePath = useCallback((path: string) => {
+    setResolved({ file, revision, attempt, path, state: 'ready' });
+  }, [file, revision, attempt]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      if (isArchiveMember(file)) return { path: file.name };
+      if (artifactOrigin(file) === 'cloud' && file.space) {
+        const space = file.space;
+        const root = space.name ? space : (await listSpaceRoots(controller.signal)).items.find(item => item.space_id === space.id);
+        if (!root) throw new Error('Missing space');
+        const base = root.kind === 'team' ? t('团队空间') : t('我的空间');
+        return { path: [base, root.name, space.path].filter(Boolean).join('/') };
+      }
+      const local = artifactOrigin(file) === 'local';
+      const url = local ? localArtifactLocationUrl(file)
+        : artifactUrl({ ...file, url: '/files/' + encodeURIComponent(file.file_id) + '/location' });
+      const response = await authFetch(url, { signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const result = unwrapData<{ path?: string; kind?: string; root_name?: string; relative_path?: string }>(await response.json());
+      if (local) {
+        if (!result.path) throw new Error('Missing native path');
+        return { path: result.path };
+      }
+      if (result.kind === 'unfiled') return { path: file.name, unfiled: true };
+      if (!result.relative_path || !['personal', 'team'].includes(result.kind || '')) throw new Error('Invalid location');
+      return { path: [result.kind === 'team' ? t('团队空间') : t('我的空间'), result.root_name, result.relative_path].filter(Boolean).join('/') };
+    };
+    void load().then(result => {
+      if (controller.signal.aborted) return;
+      setResolved({ file, revision, attempt, path: result.path, state: result.unfiled ? 'unfiled' : 'ready' });
+    }).catch(() => {
+      if (!controller.signal.aborted) { setResolved({ file, revision, attempt, path: file.name, state: 'error' }); }
+    });
+    return () => controller.abort();
+  }, [file, revision, attempt]);
+  const current = resolved?.file === file && resolved.revision === revision && resolved.attempt === attempt ? resolved : undefined;
+  return { path: current?.path || '', state: current?.state || 'loading', retry, nativePath };
 }

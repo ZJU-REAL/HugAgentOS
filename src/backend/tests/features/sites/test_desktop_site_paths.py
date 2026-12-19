@@ -2,7 +2,6 @@
 from core.sandbox.processes.completion import CompletionMixin
 from tests.sandbox.runner_client import run_runner
 
-import ntpath
 import pytest
 
 @pytest.mark.parametrize("path,allowed", [
@@ -101,7 +100,7 @@ async def test_write_permission_and_bash_share_the_same_file(tmp_path, monkeypat
     from tests.llm.test_local_file_permission import _Toolkit, _service, _call, _payload
     monkeypatch.setattr(local_mode,"local_mode_enabled",lambda:True)
     monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path))
-    monkeypatch.setattr('features.desktop.local.grants.grants_for_gate',lambda:[Grant(str(tmp_path),"readwrite")])
+    monkeypatch.setattr('features.desktop.local.grants.grants_for_gate',lambda *args:[Grant(str(tmp_path),"readwrite")])
     monkeypatch.setattr('features.desktop.local.grants.policy_for_gate',lambda *args:Policy())
     monkeypatch.setattr('features.desktop.local.snapshots.maybe_snapshot_local',lambda path:None)
     from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider

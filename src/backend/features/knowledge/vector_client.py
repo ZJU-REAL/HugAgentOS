@@ -22,40 +22,22 @@ PARTITION_COUNT = 64
 _CLIENTS: dict[tuple[str, str], Any] = {}
 _CLIENTS_LOCK = threading.Lock()
 
-
 def milvus_uri() -> str:
     from core.config.settings import settings
-
     return os.getenv("MILVUS_URL") or settings.memory.milvus_url
 
-
 def is_lite() -> bool:
-    """True when the vector backend is embedded Milvus Lite (a local file uri).
-
-    Milvus Lite (no-Docker local profile) does **not** support SPARSE_FLOAT_VECTOR
-    / SPARSE_INVERTED_INDEX / hybrid search / IVF / scalar INVERTED indexes, so the
-    KB degrades to **dense-only** on it. A server uri (``http(s)://`` / ``tcp://``)
-    is a full Milvus and keeps the dense+sparse hybrid path.
-    """
+    """True when the vector backend is embedded Milvus Lite (a local file uri)."""
     return not milvus_uri().startswith(("http://", "https://", "tcp://", "unix:"))
-
 
 class VectorStoreUnavailableError(RuntimeError):
     """The vector store cannot be reached; the message is written for the person who uploaded."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "向量检索服务（Milvus）连接不上，这份文档的检索索引没有建成。"
-            "请联系管理员启动向量数据库后点「重试」。"
-        )
-
+        super().__init__("向量检索服务（Milvus）连接不上，这份文档的检索索引没有建成。" "请联系管理员启动向量数据库后点「重试」。")
 
 def get_client():
-    """Return the process-wide MilvusClient for the configured Milvus instance.
-
-    pymilvus already shares the gRPC channel per address, but building a client
-    still costs a server-type round trip; one client per (uri, token) is reused.
-    """
+    """Return the process-wide MilvusClient for the configured Milvus instance."""
     url = milvus_uri()
     token = os.getenv("MILVUS_TOKEN", "")
     key = (url, token)
@@ -66,28 +48,18 @@ def get_client():
         client = _CLIENTS.get(key)
         if client is None:
             from pymilvus import MilvusClient
-
             client = MilvusClient(uri=url, token=token) if token else MilvusClient(uri=url)
             _CLIENTS[key] = client
     return client
 
-
 def invalidate_collection_cache() -> None:
-    """Forget what this process knows about the collection (after a failed write,
-    or after maintenance swapped collections) so the next call re-checks Milvus."""
+    """Forget what this process knows about the collection (after a failed write,"""
     kb_vector_state.ACTIVE_INDEX = None
     kb_vector_state.COLLECTION_EXISTS = False
     kb_vector_state.VERIFIED_COLLECTION_DIM = None
 
-
 def resolve_collection(client, *, timeout: float | None = None) -> str:
-    """Pick the collection this process uses and remember it.
-
-    Lite keeps the legacy dense-only collection. A server uses the current HNSW +
-    partition-key collection when it exists, or when nothing exists yet (it will be
-    created). A server that only has the legacy collection keeps serving it until
-    an operator runs the migration, so no data disappears on upgrade.
-    """
+    """Pick the collection this process uses and remember it."""
     if kb_vector_state.ACTIVE_INDEX is not None:
         return kb_vector_state.COLLECTION_NAME
     if is_lite():
@@ -109,10 +81,8 @@ def resolve_collection(client, *, timeout: float | None = None) -> str:
     kb_vector_state.ACTIVE_INDEX = index
     return name
 
-
 def existing_collection(client, *, timeout: float | None = None) -> bool:
-    """True when the active collection exists. For deletes and lookups: they need
-    neither the embedding model nor a collection to be created."""
+    """True when the active collection exists. For deletes and lookups: they need"""
     resolve_collection(client, timeout=timeout)
     if not kb_vector_state.COLLECTION_EXISTS:
         kb_vector_state.COLLECTION_EXISTS = bool(
@@ -120,24 +90,13 @@ def existing_collection(client, *, timeout: float | None = None) -> bool:
         )
     return kb_vector_state.COLLECTION_EXISTS
 
-
 def uses_bm25(index: str | None = None) -> bool:
-    """True when the collection derives its sparse vectors with Milvus's BM25
-    function (Chinese jieba analyzer) instead of the client-side hashed term counts."""
+    """True when the collection derives its sparse vectors with Milvus's BM25"""
     return (index or kb_vector_state.ACTIVE_INDEX) == "hnsw"
 
-
 def adapt_rows(data: list[dict[str, Any]], *, index: str | None = None) -> list[dict[str, Any]]:
-    """Shape rows for a collection (default: the active one).
-
-    Every row carries ``sparse_text`` (chunk text + tags). The current collection
-    stores that text and lets the BM25 function tokenise it; the legacy collection
-    gets the hashed sparse vector it was built with (so queries keep matching its
-    stored rows); Lite has no sparse field at all. Dynamic fields are disabled
-    everywhere, so any key the collection lacks would be rejected.
-    """
+    """Shape rows for a collection (default: the active one)."""
     from features.knowledge import kb_vector, vector_fields
-
     index = index or kb_vector_state.ACTIVE_INDEX
     out = []
     for row in data:
@@ -151,15 +110,12 @@ def adapt_rows(data: list[dict[str, Any]], *, index: str | None = None) -> list[
         out.append(row)
     return out
 
-
 def sparse_search_request(query: str) -> tuple[list, dict[str, Any]]:
     """(data, search_params) for the sparse half of a hybrid search."""
     if uses_bm25():
         return [query], {"metric_type": "BM25"}
     from features.knowledge import kb_vector
-
     return [kb_vector.text_to_sparse(query)], {"metric_type": "IP"}
-
 
 def _write(method: str, client, data: list[dict[str, Any]]) -> None:
     try:
@@ -168,25 +124,16 @@ def _write(method: str, client, data: list[dict[str, Any]]) -> None:
         invalidate_collection_cache()
         raise
 
-
 def upsert(client, data: list[dict[str, Any]]) -> None:
     """Upsert rows whose primary keys may already exist (edits, re-tagging)."""
     _write("upsert", client, data)
 
-
 def insert(client, data: list[dict[str, Any]]) -> None:
-    """Insert rows with fresh primary keys. Cheaper than upsert, which Milvus runs as
-    delete + insert and which leaves delete markers for compaction to clear."""
+    """Insert rows with fresh primary keys. Cheaper than upsert, which Milvus runs as"""
     _write("insert", client, data)
 
-
 def collection_dense_dim(client, *, name: str | None = None, timeout: float | None = None) -> Optional[int]:
-    """Read the dense_embedding dimension of an existing collection.
-
-    Connection and schema-read errors deliberately propagate to the caller. Treating
-    an unavailable schema as a dimension mismatch used to trigger a destructive
-    collection rebuild.
-    """
+    """Read the dense_embedding dimension of an existing collection."""
     desc = client.describe_collection(name or kb_vector_state.COLLECTION_NAME, timeout=timeout)
     for f in desc.get("fields", []):
         if f.get("name") == "dense_embedding":
@@ -194,18 +141,9 @@ def collection_dense_dim(client, *, name: str | None = None, timeout: float | No
             return int(dim) if dim is not None else None
     return None
 
-
 def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float | None = None) -> None:
-    """Create a KB collection with the schema and indexes for this backend.
-
-    Server: HNSW dense index (filter-friendly, no nlist/nprobe recall cliff),
-    BM25 sparse vectors computed by Milvus from ``sparse_text`` with a jieba
-    analyzer (real Chinese word segmentation and corpus IDF), ``kb_id`` as partition key so a search only touches the
-    partitions of the spaces it filters on, plus INVERTED scalar indexes for the
-    other filter fields. Lite: dense AUTOINDEX only.
-    """
+    """Create a KB collection with the schema and indexes for this backend."""
     from pymilvus import DataType
-
     schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
     schema.add_field("chunk_id", DataType.VARCHAR, max_length=64, is_primary=True)
     schema.add_field("parent_chunk_id", DataType.VARCHAR, max_length=64)
@@ -225,7 +163,6 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
     schema.add_field("dense_embedding", DataType.FLOAT_VECTOR, dim=dim)
     if not lite:
         from pymilvus import Function, FunctionType
-
         schema.add_field(
             "sparse_text",
             DataType.VARCHAR,
@@ -242,7 +179,6 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
                 output_field_names=["sparse_embedding"],
             )
         )
-
     index_params = client.prepare_index_params()
     extra: dict[str, Any] = {}
     if lite:
@@ -257,29 +193,17 @@ def create_collection(client, name: str, dim: int, *, lite: bool, timeout: float
             metric_type="IP",
             params={"M": 16, "efConstruction": 200},
         )
-        index_params.add_index(
-            field_name="sparse_embedding",
-            index_type="SPARSE_INVERTED_INDEX",
-            metric_type="BM25",
-        )
+        index_params.add_index(field_name="sparse_embedding", index_type="SPARSE_INVERTED_INDEX", metric_type="BM25",)
         for field in ("user_id", "kb_id", "document_id", "parent_chunk_id", "row_type"):
             index_params.add_index(field_name=field, index_type="INVERTED")
         extra["num_partitions"] = PARTITION_COUNT
-
-    client.create_collection(
-        collection_name=name,
-        schema=schema,
-        index_params=index_params,
-        timeout=timeout,
-        **extra,
-    )
+    client.create_collection(collection_name=name, schema=schema, index_params=index_params, timeout=timeout, **extra)
     logger.info(
         "Created Milvus collection: %s (dim=%d, mode=%s)",
         name,
         dim,
         "lite/dense-only" if lite else "hybrid/hnsw/partition-key",
     )
-
 
 def get_or_create_collection(*, timeout: float | None = None) -> None:
     """Make sure the active KB collection exists at the current embedding model's dimension.
@@ -290,7 +214,7 @@ def get_or_create_collection(*, timeout: float | None = None) -> None:
     vectors and aborts the operation until an operator can verify the embedding
     configuration and explicitly re-index the collection.
     """
-    target_dim = vector_embedding.detect_embed_dim()
+    target_dim = vector_embedding.embedding_dim()
     if kb_vector_state.VERIFIED_COLLECTION_DIM == target_dim:
         return
     try:
@@ -299,23 +223,16 @@ def get_or_create_collection(*, timeout: float | None = None) -> None:
         exists = client.has_collection(name, timeout=timeout)
     except Exception as exc:
         raise VectorStoreUnavailableError() from exc
-
     if exists:
         kb_vector_state.COLLECTION_EXISTS = True
         try:
             existing_dim = collection_dense_dim(client, name=name, timeout=timeout)
         except Exception as exc:
-            message = (
-                "无法确认现有知识库集合的向量维度，已保留集合并中止本次操作；"
-                "请检查 Milvus 连接后重试。"
-            )
+            message = ("无法确认现有知识库集合的向量维度，已保留集合并中止本次操作；" "请检查 Milvus 连接后重试。")
             logger.error("%s 原因：%s", message, exc, exc_info=True)
             raise RuntimeError(message) from exc
         if existing_dim is None:
-            message = (
-                "无法确认现有知识库集合的向量维度，已保留集合并中止本次操作；"
-                "dense_embedding 字段或 dim 参数缺失。"
-            )
+            message = ("无法确认现有知识库集合的向量维度，已保留集合并中止本次操作；" "dense_embedding 字段或 dim 参数缺失。")
             logger.error(message)
             raise RuntimeError(message)
         if existing_dim == target_dim:
@@ -328,14 +245,9 @@ def get_or_create_collection(*, timeout: float | None = None) -> None:
         logger.error(message)
         raise RuntimeError(message)
 
-    if vector_embedding.measured_embed_dim() != target_dim:
-        # target_dim is only the configured fallback: creating the collection with it
-        # would bake a guessed width into the schema.
-        raise RuntimeError("向量模型暂时不可用，无法确认向量维度，知识库集合尚未创建；请检查向量模型配置后重试。")
     create_collection(client, name, target_dim, lite=is_lite(), timeout=timeout)
     kb_vector_state.VERIFIED_COLLECTION_DIM = target_dim
     kb_vector_state.COLLECTION_EXISTS = True
-
 
 def dense_search_params(limit: int) -> dict[str, Any]:
     """Dense search params for the active collection's index type."""

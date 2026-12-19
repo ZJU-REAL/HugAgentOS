@@ -1,6 +1,5 @@
 // Test package server for staging tests: Ranged / IgnoreRange / Busy behaviours.
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { serveHttp } from '../_helpers.ts';
 
 export type Serve = { kind: 'ranged' | 'ignore-range'; body: Buffer } | { kind: 'busy' };
 
@@ -13,7 +12,7 @@ export interface PackageServer {
 
 export async function serve(behaviour: Serve): Promise<PackageServer> {
   const seen: [string | null, string | null][] = [];
-  const server = createServer((req, res) => {
+  const { base, close } = await serveHttp((req, res) => {
     const range = req.headers.range ?? null;
     const mode = (req.headers['x-desktop-update-mode'] as string | undefined) ?? null;
     seen.push([range, mode]);
@@ -28,11 +27,5 @@ export async function serve(behaviour: Serve): Promise<PackageServer> {
     res.writeHead(200, { 'content-length': body.length });
     res.end(body);
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}/pkg`,
-    seen,
-    close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
-  };
+  return { url: `${base}/pkg`, seen, close };
 }

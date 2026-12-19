@@ -606,13 +606,17 @@ class Runner:
         self._next.set()
         self._next = asyncio.Event()
 
+    @staticmethod
+    async def _wait_event(event: asyncio.Event, timeout: float) -> None:
+        try:
+            await asyncio.wait_for(event.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
     async def watch(self, seen: int, timeout: float) -> int:
         """The status version once it is past ``seen``, or after ``timeout`` seconds without a change."""
         if self.version == seen:
-            try:
-                await asyncio.wait_for(self._next.wait(), timeout)
-            except asyncio.TimeoutError:
-                pass
+            await self._wait_event(self._next, timeout)
         return self.version
 
     def snapshot(self) -> dict:
@@ -633,13 +637,9 @@ class Runner:
         }
 
     async def _pause(self, seconds: float) -> None:
-        # Every pass ends here, after it set the state it found.
         self.changed()
         if seconds > 0:
-            try:
-                await asyncio.wait_for(self._wake.wait(), seconds)
-            except asyncio.TimeoutError:
-                pass
+            await self._wait_event(self._wake, seconds)
         self._wake.clear()
 
     async def _drop(self) -> None:

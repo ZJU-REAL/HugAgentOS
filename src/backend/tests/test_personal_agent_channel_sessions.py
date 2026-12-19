@@ -1,17 +1,16 @@
 """One Hugo identity, independent peer/room histories and source-routed results."""
 import pytest
-from types import SimpleNamespace
 from sqlalchemy import select
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.models import ChannelConnection
 from core.db.models import ChatMessage
-from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
+from personal_agent.models import PersonalAgent, PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.identity.config import locked_agent
 from personal_agent.conversation.message_routing import admit
 from personal_agent.conversation.conversations import channel_session, listing
 from tests.test_personal_agent_routing import sessions, personal_agent_on, turn, scripted  # noqa: F401
-from tests.db_support import share_factory
+from tests.personal_agent_db_support import patch_pa_db
 
 
 def conversation(db, peer="alice", bot="bot", kind="p2p"):
@@ -94,7 +93,7 @@ def test_http_conversation_scope_and_owner_checks(sessions, monkeypatch):
     def database():
         with sessions() as db: yield db
     app.dependency_overrides[get_db] = database
-    share_factory(monkeypatch, sessions)
+    patch_pa_db(monkeypatch, sessions)
     app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="owner", user_center_id="owner", username="owner")
     with TestClient(app) as client:
         response = client.post("/v1/personal-agent/messages", params={"chat_id": alice},
@@ -129,8 +128,7 @@ async def test_channel_delivery_uses_source_session_for_file_and_message(session
     class Storage:
         def upload_bytes(self, content, key): return key
         def delete(self, key): pass
-    monkeypatch.setattr(delivery, "SessionLocal", sessions)
-    monkeypatch.setattr("personal_agent.tasks.guards.SessionLocal", sessions)
+    patch_pa_db(monkeypatch, sessions, delivery)
     monkeypatch.setattr('core.files.storage.get_storage', lambda: Storage())
     state={"owner":"worker","run_id":"run","generation":generation}
     receipt = delivery._publish(task_id, "owner", state, "delivery-id", "artifact-id", "hash",

@@ -1,7 +1,7 @@
 """Widen audio provider types for Alembic and existing desktop SQLite databases."""
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from sqlalchemy import inspect
+
+from core.db._sqlite_ddl import alembic_ops
 
 AUDIO_TYPES = "provider_type IN ('chat', 'embedding', 'reranker', 'audio')"
 
@@ -10,15 +10,16 @@ def upgrade_audio_model_type(connection):
     inspector = inspect(connection)
     if not inspector.has_table("model_providers"):
         return
-    checks = inspector.get_check_constraints("model_providers")
-    current = next((item for item in checks if item.get("name") == "model_providers_type_check"), None)
+    current = next(
+        (item for item in inspector.get_check_constraints("model_providers")
+         if item.get("name") == "model_providers_type_check"),
+        None,
+    )
     if current and "'audio'" in current["sqltext"]:
         return
     if connection.dialect.name == "sqlite" and connection.exec_driver_sql("PRAGMA foreign_keys").scalar():
-        # SQLite batch recreation drops the parent table. Never cascade-delete child roles.
         raise RuntimeError("Audio schema upgrade requires SQLite foreign_keys=OFF before the migration transaction")
-    operations = Operations(MigrationContext.configure(connection))
-    with operations.batch_alter_table("model_providers") as batch:
+    with alembic_ops(connection).batch_alter_table("model_providers") as batch:
         if current:
             batch.drop_constraint("model_providers_type_check", type_="check")
         batch.create_check_constraint("model_providers_type_check", AUDIO_TYPES)

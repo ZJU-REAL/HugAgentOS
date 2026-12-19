@@ -10,6 +10,12 @@ class JobLedgerHook:
         self._chat_id = chat_id or ""
         self._user_id = user_id or ""
         self._last_key: tuple | None = None
+        # A ledger with nothing unsettled moves again only when one of the chat's jobs is
+        # created, started or ended, wherever that happens (this run, a sub-agent, another
+        # run or worker); each of those commits bumps this signal. Until it moves the
+        # ledger is not re-read. Jobs still in flight are re-read every boundary because
+        # their workers move their items in the background.
+        self._gate = None  # settled at the version the ledger was last found settled at
 
     def _ledger_lines(self) -> list[str]:
         from core.db.engine import SessionLocal
@@ -24,18 +30,18 @@ class JobLedgerHook:
                 .limit(3)
                 .all()
             )
-            svc = JobService(db)
+            all_stats = JobService(db).stats_many([job.job_id for job in jobs])
             lines = []
             for job in jobs:
-                stats = svc.stats(job.job_id)
-                unsettled = int(stats.get("pending", 0)) + int(stats.get("failed", 0))
+                stats = all_stats[job.job_id]
+                unsettled = stats["pending"] + stats["failed"]
                 if unsettled <= 0 and job.status in ("completed", "cancelled"):
                     continue
                 lines.append(
                     f"- 作业「{job.name or job.job_id}」（{job.job_id}，状态 {job.status}）："
-                    f"总计 {stats.get('total', 0)}，已完成 {stats.get('done', 0)}，"
-                    f"查无 {stats.get('not_found', 0)}，待办 {stats.get('pending', 0)}，"
-                    f"失败 {stats.get('failed', 0)}"
+                    f"总计 {stats['total']}，已完成 {stats['done']}，"
+                    f"查无 {stats['not_found']}，待办 {stats['pending']}，"
+                    f"失败 {stats['failed']}"
                 )
             return lines
 
@@ -44,6 +50,12 @@ class JobLedgerHook:
             return Decision()
         runtime = invocation.data["runtime"]
         if not self._chat_id:
+            return
+        if self._gate is None:
+            from core.infra import change_signal
+            self._gate = change_signal.Gate(change_signal.job_ledger_key(self._user_id, self._chat_id))
+        version = self._gate.moved()
+        if version is None:
             return
         key = (
             runtime.get("reply_id", "") or "",
@@ -55,7 +67,9 @@ class JobLedgerHook:
         # query off it.
         lines = await asyncio.to_thread(self._ledger_lines)
         if not lines:
+            self._gate.settle(version)
             return
+        self._gate.rearm()
 
         self._last_key = key
         reminder = (

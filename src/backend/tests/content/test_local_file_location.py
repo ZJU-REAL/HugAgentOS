@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 import pytest
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
@@ -11,10 +11,9 @@ from api.routes import files
 from api.routes.v1 import projects
 from core.auth.backend import UserContext, get_current_user
 from core.config import settings as settings_module
-from core.db.engine import get_db
 from core.db.models import Artifact, Project, UserShadow
-from tests.db_support import share_session
 from tests.db_support import memory_engine
+from tests.http_support import make_api_app
 
 
 @pytest.fixture
@@ -59,11 +58,7 @@ def local_files(tmp_path, monkeypatch):
         )
     )
     db.commit()
-    app = FastAPI()
-    app.include_router(files.router)
-    app.include_router(projects.router)
-    app.dependency_overrides[get_db] = lambda: db
-    share_session(monkeypatch, db)
+    app = make_api_app(files.router, projects.router, db_session=db, monkeypatch=monkeypatch)
 
     def authenticate(request: Request):
         user_id = request.headers.get("x-test-user")

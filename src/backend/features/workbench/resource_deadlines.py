@@ -9,7 +9,6 @@ from core.capabilities.plugins.resources.owners import runtime_session
 
 def invalidate(db, row):
     from features.workbench import external
-
     rid, user = row.resource_id, row.user_id
     db.commit()
     runtime(db, user)
@@ -24,11 +23,8 @@ def invalidate(db, row):
         record["revoked"] = True
     activity.save(db, user, current)  # Retain the exact charged cleanup reservation.
 
-
 def _arming(db, resource_id, require_background):
-    """Validate the lease record and resolve the runner timer; None when nothing to arm."""
     from core.capabilities.plugins.resources import store
-
     row = db.get(store.PluginResource, resource_id)
     if row is None or row.application_key is None or row.chat_id is not None:
         return None  # Ordinary chat resources retain their existing lifetime.
@@ -80,21 +76,13 @@ def _arming(db, resource_id, require_background):
         "background": bool(record),
     }
 
-
 def _invalidate(db, resource_id):
     from core.capabilities.plugins.resources import store
-
     invalidate(db, db.get(store.PluginResource, resource_id))
 
-
 async def arm(resource_id, *, require_background=False):
-    """Hand the lease deadline to the runner; revoke the lease if delivery is uncertain.
-
-    The lease is read and, on failure, invalidated on sessions of their own; the
-    runner call in between holds no connection.
-    """
+    """Hand the lease deadline to the runner; revoke the lease if delivery is uncertain."""
     from core.db.threads import run_in_session
-
     timer = await run_in_session(_arming, resource_id, require_background)
     if timer is None:
         return

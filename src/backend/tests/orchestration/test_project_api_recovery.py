@@ -5,12 +5,11 @@ from types import SimpleNamespace
 
 import core.chat.runtime.recovery as runtime_recovery
 import core.chat.runtime.recovery_snapshot as recovery_snapshot
-import core.db.engine as db_engine
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
 import pytest
 from core.db.engine import Base
-from core.db.models import ChatRun, ChatSession, TaskNumberCounter
+from core.db.models import ChatRun, ChatSession, ContentBlock, TaskNumberCounter
 from core.runs.api_recovery import validate_recovery_context
 from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
@@ -19,7 +18,7 @@ from tests.db_support import session_factory, share_factory
 @pytest.fixture
 def recovery(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'project-recovery.db'}")
-    Base.metadata.create_all(engine, tables=[ChatSession.__table__, ChatRun.__table__, TaskNumberCounter.__table__])
+    Base.metadata.create_all(engine, tables=[ChatSession.__table__, ChatRun.__table__, TaskNumberCounter.__table__, ContentBlock.__table__])
     sessions = session_factory(engine)
     share_factory(monkeypatch, sessions)
     scope = {

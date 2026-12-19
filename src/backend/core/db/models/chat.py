@@ -5,7 +5,7 @@ from core.infra.time import utc_now
 from datetime import datetime, timezone
 from core.db.engine import Base
 from core.db.edition import ChatSessionEditionFields, chat_session_edition_table_args
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, select, update
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, Column, Computed, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import deferred, relationship
 from core.db.models.column_types import JSONType
@@ -171,6 +171,16 @@ class ChatMessage(Base):
         Index("idx_chat_messages_chat_id", "chat_id"),
         UniqueConstraint("chat_id", "chat_seq", name="uq_chat_messages_chat_seq"),
         Index("idx_chat_messages_chat_seq", "chat_id", "chat_seq"),
+        # SQLite (desktop) only: chat_seq stays physically nullable there so a rollback
+        # release can still insert, and every start repairs whatever it left unsequenced
+        # (core.db.local_schema_upgrade). This index holds just those rows, so it is empty
+        # in steady state and "anything to repair?" is one lookup. PostgreSQL's chat_seq
+        # is NOT NULL (alembic harness65seq), so it has no use for it.
+        Index(
+            "ix_chat_messages_unsequenced",
+            "chat_seq",
+            sqlite_where=text("chat_seq IS NULL"),
+        ).ddl_if(dialect="sqlite"),
         Index("idx_chat_messages_chat_created", "chat_id", "created_at"),
         Index("idx_chat_messages_role", "chat_id", "role"),
         Index("idx_chat_messages_created_at", "created_at"),

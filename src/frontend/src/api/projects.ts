@@ -1,6 +1,6 @@
 import type { ProjectItem, ProjectKind, ProjectDetail, ProjectFileItem, ProjectChatSummary } from '../types';
 import type { EditionCreateProjectFields, EditionProjectUpdateFields } from '../editionModelTypes';
-import { apiRequest, getApiUrl, isHybridDual, isLocalProject, projectTargetHeaders, registerLocalProject, unwrapData, uploadErrorMessage } from './core';
+import { apiRequest, getApiUrl, isHybridDual, isLocalProject, projectTargetHeaders, registerLocalProject, unwrapData, uploadErrorMessage, apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from './core';
 
 // ── Skill Distillation (Lab personal skill distillation) ────────────────
 
@@ -12,14 +12,8 @@ interface ProjectListResponse {
 }
 
 export async function listProjects(opts: { q?: string; sort?: string; page?: number; pageSize?: number } = {}): Promise<ProjectListResponse> {
-  const params = new URLSearchParams();
-  if (opts.q) params.set('q', opts.q);
-  if (opts.sort) params.set('sort', opts.sort);
-  if (opts.page) params.set('page', String(opts.page));
-  if (opts.pageSize) params.set('page_size', String(opts.pageSize));
-  const qs = params.toString();
-  const path = `/v1/projects${qs ? `?${qs}` : ''}`;
-  if (!isHybridDual()) return unwrapData<ProjectListResponse>(await apiRequest<unknown>(path));
+  const path = withQuery('/v1/projects', { q: opts.q, sort: opts.sort, page: opts.page, page_size: opts.pageSize });
+  if (!isHybridDual()) return apiGet<ProjectListResponse>(path);
   // 双模式：云端项目 + 本机的本地文件夹项目合并为一张列表（本地项目登记路由表）。
   // 两端并行请求；本机执行面尚未就绪时只列云端项目。
   const [cloudResult, localResult] = await Promise.allSettled([
@@ -46,11 +40,7 @@ export async function createProject(body: {
   kind: ProjectKind;
   linked_folder_id?: string;
 } & EditionCreateProjectFields): Promise<ProjectDetail> {
-  const wrapped = await apiRequest<unknown>('/v1/projects', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-  return unwrapData<ProjectDetail>(wrapped);
+  return apiPost<ProjectDetail>('/v1/projects', body);
 }
 
 /**
@@ -64,12 +54,7 @@ export async function createLocalProject(body: {
   local_machine?: string;
   description?: string;
 }): Promise<ProjectDetail> {
-  const wrapped = await apiRequest<unknown>(
-    '/v1/projects',
-    { method: 'POST', body: JSON.stringify({ kind: 'local', ...body }) },
-    'local',
-  );
-  const detail = unwrapData<ProjectDetail>(wrapped);
+  const detail = await apiPost<ProjectDetail>('/v1/projects', { kind: 'local', ...body }, 'local');
   registerLocalProject(detail.project_id);
   return detail;
 }
@@ -93,17 +78,17 @@ export async function listLocalGrants(): Promise<LocalGrant[]> {
   return unwrapData<{ items: LocalGrant[] }>(wrapped).items || [];
 }
 export async function addLocalGrant(path: string, mode: 'read' | 'readwrite' = 'readwrite'): Promise<void> {
-  await apiRequest('/v1/local/grants', { method: 'POST', body: JSON.stringify({ path, mode }) }, 'local');
+  await apiPost('/v1/local/grants', { path, mode }, 'local');
 }
 export async function removeLocalGrant(path: string): Promise<void> {
-  await apiRequest(`/v1/local/grants?path=${encodeURIComponent(path)}`, { method: 'DELETE' }, 'local');
+  await apiDelete(`/v1/local/grants?path=${encodeURIComponent(path)}`, 'local');
 }
 export async function getLocalPolicy(): Promise<LocalPolicy> {
   const wrapped = await apiRequest<LocalPolicy>('/v1/local/policy', undefined, 'local');
   return unwrapData<LocalPolicy>(wrapped) || {};
 }
 export async function setLocalPolicy(policy: LocalPolicy): Promise<void> {
-  await apiRequest('/v1/local/policy', { method: 'PUT', body: JSON.stringify(policy) }, 'local');
+  await apiPut('/v1/local/policy', policy, 'local');
 }
 
 export interface LocalSnapshotFile {
@@ -116,7 +101,7 @@ export interface LocalSnapshotFile {
 // 与档位是两件事，只在桌面端有。
 export type ToolApprovalMode = 'ask' | 'auto' | 'full';
 async function writeToolApprovalMode(mode: ToolApprovalMode, target?: 'local'): Promise<void> {
-  await apiRequest('/v1/tool-approval', { method: 'PUT', body: JSON.stringify({ mode }) }, target);
+  await apiPut('/v1/tool-approval', { mode }, target);
 }
 
 async function readAndSyncToolApprovalMode(): Promise<ToolApprovalMode> {
@@ -181,36 +166,22 @@ export async function listLocalSnapshots(): Promise<LocalSnapshotFile[]> {
   return unwrapData<{ items: LocalSnapshotFile[] }>(wrapped).items || [];
 }
 export async function rollbackLocalFile(path: string): Promise<void> {
-  await apiRequest('/v1/local/rollback', { method: 'POST', body: JSON.stringify({ path }) }, 'local');
+  await apiPost('/v1/local/rollback', { path }, 'local');
 }
 
 export async function getProject(projectId: string): Promise<ProjectDetail> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}`,
-    undefined,
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
-  return unwrapData<ProjectDetail>(wrapped);
+  return apiGet<ProjectDetail>(`/v1/projects/${encodeURIComponent(projectId)}`, isLocalProject(projectId) ? 'local' : undefined);
 }
 
 export async function updateProject(
   projectId: string,
   patch: Partial<Pick<ProjectItem, 'name' | 'description' | 'instructions' | 'pinned' | 'icon_color' | 'memory_enabled' | 'memory_write_enabled'>> & EditionProjectUpdateFields,
 ): Promise<ProjectDetail> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}`,
-    { method: 'PATCH', body: JSON.stringify(patch) },
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
-  return unwrapData<ProjectDetail>(wrapped);
+  return apiPatch<ProjectDetail>(`/v1/projects/${encodeURIComponent(projectId)}`, patch, isLocalProject(projectId) ? 'local' : undefined);
 }
 
 export async function deleteProject(projectId: string): Promise<void> {
-  await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}`,
-    { method: 'DELETE' },
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
+  await apiDelete(`/v1/projects/${encodeURIComponent(projectId)}`, isLocalProject(projectId) ? 'local' : undefined);
 }
 
 export async function toggleProjectFavorite(projectId: string, on: boolean): Promise<void> {
@@ -222,12 +193,7 @@ export async function toggleProjectFavorite(projectId: string, on: boolean): Pro
 }
 
 export async function updateProjectInstructions(projectId: string, instructions: string, instructionsRevision?: string): Promise<ProjectDetail> {
-  const wrapped = await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}/instructions`,
-    { method: 'PATCH', body: JSON.stringify({ instructions, instructions_revision: instructionsRevision }) },
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
-  return unwrapData<ProjectDetail>(wrapped);
+  return apiPatch<ProjectDetail>(`/v1/projects/${encodeURIComponent(projectId)}/instructions`, { instructions, instructions_revision: instructionsRevision }, isLocalProject(projectId) ? 'local' : undefined);
 }
 
 export interface ProjectFileFolder { path: string; name: string; file_count: number }
@@ -324,11 +290,7 @@ export async function uploadProjectFile(projectId: string, file: File): Promise<
 
 export async function removeProjectFile(projectId: string, artifactId: string): Promise<void> {
   // A project file = an artifact under a MySpace folder. Deleting simply soft-deletes the artifact (it disappears on the MySpace side too).
-  await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(artifactId)}`,
-    { method: 'DELETE' },
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
+  await apiDelete(`/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(artifactId)}`, isLocalProject(projectId) ? 'local' : undefined);
 }
 
 export async function listProjectChats(
@@ -338,11 +300,6 @@ export async function listProjectChats(
   scope: 'all' | 'mine' | 'shared' = 'all',
 ): Promise<{ items: ProjectChatSummary[]; total: number }> {
   const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), scope });
-  const wrapped = await apiRequest<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}/chats?${params.toString()}`,
-    undefined,
-    isLocalProject(projectId) ? 'local' : undefined,
-  );
-  const data = unwrapData<{ items: ProjectChatSummary[]; pagination: { total_items: number } }>(wrapped);
+  const data = await apiGet<{ items: ProjectChatSummary[]; pagination: { total_items: number } }>(`/v1/projects/${encodeURIComponent(projectId)}/chats?${params.toString()}`, isLocalProject(projectId) ? 'local' : undefined);
   return { items: data?.items || [], total: data?.pagination?.total_items || 0 };
 }

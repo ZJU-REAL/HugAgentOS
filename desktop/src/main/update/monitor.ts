@@ -54,7 +54,7 @@ export class ReleaseDecoder {
   }
 }
 
-export interface MonitorOptions {
+interface MonitorOptions {
   base: string;
   /** Prefetch — awaited; demands arriving meanwhile coalesce into one more run. */
   check: () => Promise<void>;

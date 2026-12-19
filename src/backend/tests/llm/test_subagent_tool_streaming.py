@@ -3,7 +3,6 @@ from core.llm import constants as llm_constants
 
 from types import SimpleNamespace
 
-import core.llm.runtime.streaming as streaming_mod
 import pytest
 from core.llm.runtime.streaming import StreamingAgent
 from core.llm.subagents.tool import _map_subagent_event, _sub_steps
@@ -95,3 +94,22 @@ def test_thinking_and_content_stay_separate():
     assert _sub_steps("text_delta", "<think>answer</think>") == [
         {"sub_type": "content", "delta": "<think>answer</think>"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_subagent_deltas_skip_the_event_generator(monkeypatch):
+    """One delta per raw token is merged synchronously (feed_delta), without an
+    async generator per token; other events still go through the full mapper."""
+    stream = _stream()
+    generators = []
+    original = StreamingAgent._map_event
+
+    def counting(self, ev, **kw):
+        generators.append(type(ev).__name__)
+        return original(self, ev, **kw)
+
+    monkeypatch.setattr(StreamingAgent, "_map_event", counting)
+    assert await _map(stream, TextBlockDeltaEvent("hello")) == [{"sub_type": "content", "delta": "hello"}]
+    await _map(stream, ToolCallStartEvent())
+    await _map(stream, ToolCallDeltaEvent('{"a"'))
+    assert generators == ["ToolCallStartEvent"]

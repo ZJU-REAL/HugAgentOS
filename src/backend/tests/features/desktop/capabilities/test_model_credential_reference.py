@@ -6,7 +6,6 @@ import json
 import pytest
 import httpx
 from features.desktop.bridge import model_credentials as credentials
-from features.desktop.bridge import client as bridge
 from core.capabilities.reference import profile_id
 from core.harness.capability_errors import CloudUnavailable
 

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { build } from 'esbuild';
-import { chromium } from 'playwright';
-import { createServer } from 'node:http';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { withHttpFixturePage } from './lib/browser-harness.mjs';
 
 const fixture = `
 import React,{useCallback,useState} from 'react';
@@ -51,37 +49,29 @@ function Fixture(){
 }
 createRoot(document.getElementById('root')).render(<MemoryRouter><Fixture/></MemoryRouter>);
 `;
-const output=await build({stdin:{contents:fixture,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,
-  format:'esm',jsx:'automatic',splitting:true,entryNames:'fixture',outdir:'out',define:{'import.meta.env':'{}'},
-  plugins:[{name:'dialog-message-renderer',setup(build){build.onResolve({filter:/\/chat\/MessageBody$/},()=>({path:'MessageBody',namespace:'test-renderer'}));build.onLoad({filter:/.*/,namespace:'test-renderer'},()=>({contents:"import React from 'react';export function MessageBody({m}){return React.createElement('div',null,m.content)}",resolveDir:process.cwd()}));}}],
-  loader:{'.css':'css','.woff':'dataurl','.woff2':'dataurl','.ttf':'dataurl','.svg':'dataurl'}});
-let personalRunning=true,threadFinal=false;
-const server=createServer((req,res)=>{
- const asset=/\.(js|css)$/.test(req.url)&&output.outputFiles.find(f=>f.path.endsWith('/out'+req.url));
- if(asset){res.setHeader('Content-Type',req.url.endsWith('.js')?'text/javascript':'text/css');res.end(asset.text);return;}
- if(req.url.startsWith('/api/')){
-   let data={config:{name:'Personal Agent'}};
-   if(req.url.includes('/work-items/dialogtask/conversation')){
-     const message=(id,seq,content)=>({message_id:id,chat_seq:seq,role:'assistant',content,created_at:'2026-10-14T10:00:00Z',metadata:{},is_streaming:false});
-     data={chat_id:'task-thread',task_run_id:threadFinal?'current-run':'old-run',task_status:threadFinal?'completed':'running',terminal_message_id:threadFinal?'current-result':'old-progress',has_more:false,messages:[message('old-progress',1,'Earlier progress'),...(threadFinal?[message('current-result',2,'Final result')]:[])]};
-   }
-   if(req.url.includes('sidebar-status')){
-     const after=Number(new URL(req.url,'http://fixture').searchParams.get('after_seq'));
-     data={tasks:[{id:'p',status:personalRunning?'running':'completed',run_id:personalRunning?'first-run':'second-run',updated_at:personalRunning?'2026-10-14T10:00:00Z':'2026-10-14T10:01:00Z',result_seq:personalRunning?null:6}],replying:false,
-       latest_seq:personalRunning?5:6,unread_count:[1,3,5,...(personalRunning?[]:[6])].filter(n=>n>after).length};
-   }
-   res.setHeader('Content-Type','application/json');res.end(JSON.stringify({code:20000,data}));return;
- }
- res.setHeader('Content-Type','text/html');res.end('<link rel="stylesheet" href="/fixture.css"><style>body{margin:20px}main{max-width:360px}nav{padding:12px;background:var(--color-bg-container)}.jx-historyItem{width:300px}.jx-navItem{display:flex;align-items:center;width:300px;gap:8px;border:0;padding:12px;background:var(--color-bg-container);color:var(--color-text)}.rail{position:relative;width:44px;height:44px;border:0;background:var(--color-bg-container)}</style><div id="root"></div><script type="module" src="/fixture.js"></script>');
-});
-await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM?{executablePath:process.env.PLAYWRIGHT_CHROMIUM}:{})});
-const errors=[];
-const evidence=resolve('../../.scratch/sidebar-task-status');await mkdir(evidence,{recursive:true});
-try{
- const context=await browser.newContext({viewport:{width:960,height:820}});
- const page=await context.newPage();page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});page.on('console',message=>{if(message.type()==='error')console.error('BROWSER',message.text());});
- await page.goto('http://127.0.0.1:'+server.address().port);await page.bringToFront();
+let personalRunning = true, threadFinal = false;
+const evidence = resolve('../../.scratch/sidebar-task-status'); await mkdir(evidence, { recursive: true });
+await withHttpFixturePage({
+  outdir: 'out', write: false, splitting: true, contents: fixture, contextOptions: { viewport: { width: 960, height: 820 } },
+  logPageErrors: true, onConsole: m => { if (m.type() === 'error') console.error('BROWSER', m.text()); },
+  loader: { '.css': 'css', '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
+  plugins: [{ name: 'dialog-message-renderer', setup(b) { b.onResolve({ filter: /\/chat\/MessageBody$/ }, () => ({ path: 'MessageBody', namespace: 'test-renderer' })); b.onLoad({ filter: /.*/, namespace: 'test-renderer' }, () => ({ contents: "import React from 'react';export function MessageBody({m}){return React.createElement('div',null,m.content)}", resolveDir: process.cwd() })); } }],
+  style: 'body{margin:20px}main{max-width:360px}nav{padding:12px;background:var(--color-bg-container)}.jx-historyItem{width:300px}.jx-navItem{display:flex;align-items:center;width:300px;gap:8px;border:0;padding:12px;background:var(--color-bg-container);color:var(--color-text)}.rail{position:relative;width:44px;height:44px;border:0;background:var(--color-bg-container)}',
+  onRequest: (req, res, u) => {
+    if (!u.pathname.startsWith('/api/')) return false;
+    let data = { config: { name: 'Personal Agent' } };
+    if (u.pathname.includes('/work-items/dialogtask/conversation')) {
+      const message = (id, seq, content) => ({ message_id: id, chat_seq: seq, role: 'assistant', content, created_at: '2026-10-14T10:00:00Z', metadata: {}, is_streaming: false });
+      data = { chat_id: 'task-thread', task_run_id: threadFinal ? 'current-run' : 'old-run', task_status: threadFinal ? 'completed' : 'running', terminal_message_id: threadFinal ? 'current-result' : 'old-progress', has_more: false, messages: [message('old-progress', 1, 'Earlier progress'), ...(threadFinal ? [message('current-result', 2, 'Final result')] : [])] };
+    }
+    if (u.pathname.includes('sidebar-status')) {
+      const after = Number(u.searchParams.get('after_seq'));
+      data = { tasks: [{ id: 'p', status: personalRunning ? 'running' : 'completed', run_id: personalRunning ? 'first-run' : 'second-run', updated_at: personalRunning ? '2026-10-14T10:00:00Z' : '2026-10-14T10:01:00Z', result_seq: personalRunning ? null : 6 }], replying: false, latest_seq: personalRunning ? 5 : 6, unread_count: [1, 3, 5, ...(personalRunning ? [] : [6])].filter(n => n > after).length };
+    }
+    res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ code: 20000, data }));
+  },
+}, async ({ page, context, errors, server }) => {
+ await page.bringToFront();
  const row=id=>page.locator('#ordinary .jx-historyItem').filter({has:page.locator('[data-task-status="'+id+'"]')});
  await page.locator('#ordinary [data-task-status="running"]').waitFor({timeout:6000}).catch(async error=>{console.error('FIXTURE DOM',await page.locator('#root').innerHTML());console.error('ERRORS',errors);await page.screenshot({path:resolve(evidence,'failure.png'),fullPage:true});throw error;});
  assert.equal(await page.locator('#ordinary [data-task-status="waiting"]').count(),1,'approval outranks running');
@@ -159,4 +149,4 @@ try{
  await other.close();
  assert.deepEqual(errors,[]);
  console.log('PASS browser: running ring, blue unread dot, left project slots and right default markers; approval priority; actual viewport read; dismissed viewed failure and new failure reminder; Personal Agent lamp only for unread messages; reduced motion; dark mode; narrow rail.');
-}finally{await browser.close();await new Promise(r=>server.close(r));}
+});

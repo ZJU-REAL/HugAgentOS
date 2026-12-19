@@ -10,7 +10,14 @@ from __future__ import annotations
 
 import pytest
 
-from core.capabilities.skills.config import SHARED_LINK_NAME, get_default_skill_sources, get_user_skills_root, get_sandbox_skills_dir, get_user_skills_dir, purge_skill_sandbox_files, sync_user_skill_view
+from core.capabilities.skills.config import (
+    SHARED_LINK_NAME,
+    get_default_skill_sources,
+    get_sandbox_skills_dir,
+    get_user_skills_dir,
+    purge_skill_sandbox_files,
+    sync_user_skill_view,
+)
 
 
 def _a_builtin_skill_id() -> str:

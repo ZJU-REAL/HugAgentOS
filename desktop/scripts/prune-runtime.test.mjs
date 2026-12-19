@@ -1,18 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
 import { pruneBytecodeCaches, pruneRuntime, treeSize } from "./prune-runtime.mjs";
+import { tempDir, writeFixtureFile } from "./test-helpers.mjs";
 
 function fixture(t, files) {
-  const root = mkdtempSync(join(tmpdir(), "runtime-prune-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const file of files) {
-    mkdirSync(join(root, file, ".."), { recursive: true });
-    writeFileSync(join(root, file), "x");
-  }
+  const root = tempDir(t, "runtime-prune-");
+  for (const file of files) writeFixtureFile(root, file, "x");
   return root;
 }
 

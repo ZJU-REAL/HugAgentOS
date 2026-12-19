@@ -236,6 +236,38 @@ def test_anchor_start_without_chat_defaults_to_one():
     assert anchor_start_for_chat("") == 1
 
 
+def test_anchor_start_reads_only_the_citations_of_recent_rows(monkeypatch):
+    """跨轮续号只从库里取 metadata.citations，不搬整行或整份 metadata。"""
+    from sqlalchemy import event
+
+    from core.db.models import ChatMessage, ChatSession
+    from tests.db_support import memory_engine, session_factory, share_factory
+
+    engine = memory_engine(tables=[ChatSession.__table__, ChatMessage.__table__])
+    sessions = session_factory(engine)
+    with sessions() as db:
+        db.add(ChatSession(chat_id="c", user_id="u"))
+        extras = [
+            {"citations": [{"id": "e3"}, {"id": "e7"}], "segments": [{"text": "x" * 500}]},
+            {"citations": "garbage"},
+            {"citations": [{"id": "not-an-anchor"}, "junk", {"id": "e5"}]},
+            {},
+        ]
+        for seq, extra in enumerate(extras, start=1):
+            db.add(ChatMessage(message_id=f"m{seq}", chat_id="c", chat_seq=seq, role="assistant",
+                               content="body", model_steps=[{"kind": "assistant", "blocks": []}],
+                               extra_data=extra))
+        db.commit()
+    statements = []
+    event.listen(engine, "before_cursor_execute",
+                 lambda conn, cursor, statement, *a: statements.append(statement))
+    share_factory(monkeypatch, sessions)
+
+    assert anchor_start_for_chat("c") == 8
+    scan, = [s for s in statements if "chat_messages" in s]
+    assert "model_steps" not in scan and "content" not in scan
+
+
 # ── agent 绑定通道（回归：ContextVar 跨 async-generator/task 不互通） ─────────
 
 

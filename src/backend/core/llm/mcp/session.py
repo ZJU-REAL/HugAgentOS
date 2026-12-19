@@ -5,7 +5,11 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from mcp import types
 from core.llm.mcp.callbacks import route
 from core.infra.hashing import stable_json_hash
-from core.llm.mcp.client import discovery_timeout, make_client
+from core.llm.mcp.client import ToolSchemaChanged, discovery_timeout, make_client
+
+# Server notices that what it lists has changed since this session listed it.
+_LIST_CHANGED = (types.ToolListChangedNotification, types.ResourceListChangedNotification,
+                 types.PromptListChangedNotification)
 
 MAX_PAGES = 100
 
@@ -66,8 +70,9 @@ def tool_signature(descriptors):
 class Session:
     """Owns one SDK client from a dedicated task, so any run's task may call through it.
 
-    A deferred session starts from a recent listing of the same server and connects on its
-    first call; until then it holds no connection, and the run sees the cached surface.
+    A deferred session starts from a listing of the same server and connects on its first
+    call; until then it holds no connection, and the run sees the listed surface. Once
+    connected it is an ordinary session that later runs of the chat may reuse.
     """
 
     def __init__(self, name, cfg):
@@ -78,17 +83,22 @@ class Session:
         self.context = []  # (kind, descriptor) for advertised resources, templates and prompts
         # The server's own usage guidance from the initialize handshake (empty when it sends none).
         self.instructions = ""
+        self.signature = None  # tool_signature(descriptors) once listed
         self.calls = CallGate()
         self.in_flight = set()
         self.failed = False
+        # The server announced a changed listing: this session must not start new runs,
+        # and whoever cached its listing is told (on_lists_changed).
+        self.lists_changed = False
+        self.on_lists_changed = None
         # Deferred sessions only: the tool surface the run was built on, whether the live
         # one differs, the first connection failure (later calls in the run fail fast)
-        # and the observers of both.
+        # and the observers of a failed and a successful connection.
         self.expected_tools = None
         self.surface_changed = False
         self.connect_error = None
         self.on_connect_failure = None
-        self.on_surface_changed = None
+        self.on_connected = None
         self._connecting = asyncio.Lock()
         self._closed = False
         self._stop = asyncio.Event()
@@ -111,25 +121,58 @@ class Session:
             return types.ElicitResult(action="decline")
         return await call.dispatch("elicitation", context, params)
 
+    async def _message(self, message):
+        if isinstance(message, _LIST_CHANGED):
+            self._lists_changed()
+
+    def _lists_changed(self):
+        if not self.lists_changed:
+            self.lists_changed = True
+            if self.on_lists_changed is not None:
+                self.on_lists_changed()
+
+    async def still_lists(self, signature):
+        """Whether this open session may start another run built on ``signature``.
+
+        One tools/list on the open connection, no handshake: it proves the session still
+        answers (a stateful server may have restarted or expired it) and that the tools,
+        whose annotations decide approval, are the ones the run is built on, as a run
+        that connected afresh would have checked."""
+        if self.stopped or self.lists_changed or not self.ready or self.signature != signature:
+            return False
+        try:
+            async with asyncio.timeout(discovery_timeout(self.cfg)):
+                descriptors = (await _pages(self.client.list_tools, "tools")
+                               if self.client.server_capabilities.tools is not None else [])
+        except ToolSchemaChanged:
+            descriptors = None
+        except Exception:  # noqa: BLE001 - any failure means the session cannot be reused
+            return False
+        if descriptors is None or tool_signature(descriptors) != signature:
+            self._lists_changed()  # changed without saying so: the cached listing goes too
+            return False
+        return True
+
     async def _discover(self, client):
         capabilities = client.server_capabilities
         # Optional guidance: a client without it must not fail discovery.
         self.instructions = str(getattr(client, "instructions", None) or "").strip()
+        descriptors = []
         if capabilities.tools is not None:
             descriptors = await _pages(client.list_tools, "tools")
             names = [d.name for d in descriptors]
             if len(names) != len(set(names)):
                 raise ValueError("Duplicate MCP tool name")
-            self.descriptors = descriptors
             client.freeze(descriptors)
+        self.descriptors = descriptors
+        self.signature = tool_signature(descriptors)
         if self.expected_tools is not None:
-            # A deferred run's tools were built on a cached listing. A changed live list
-            # does not fail the server: each tool checks its own definition before calling
-            # (RemoteTool), and the run's resource and prompt tools already exist.
-            if capabilities.tools is None:
-                self.descriptors = []
-            self.surface_changed = tool_signature(self.descriptors) != self.expected_tools
-            return
+            # A deferred run's tools were built on a listing. A changed live list does not
+            # fail the server: each tool checks its own definition before calling
+            # (RemoteTool). While the tools stand, so do the listed resources and prompts.
+            self.surface_changed = self.signature != self.expected_tools
+            if not self.surface_changed:
+                return
         listings = []
         if capabilities.resources is not None:
             listings += [("resource", client.list_resources, "resources"),
@@ -155,7 +198,7 @@ class Session:
 
     async def _start(self):
         client = make_client(self.name, self.cfg, sampling_callback=self._sampling,
-                             elicitation_callback=self._elicitation)
+                             elicitation_callback=self._elicitation, message_handler=self._message)
         ready = asyncio.get_running_loop().create_future()
         # A fresh context keeps run-scoped ContextVars out of the long-lived session task.
         self._owner = asyncio.create_task(self._own(client, ready), name=f"mcp-session:{self.name}",
@@ -184,10 +227,10 @@ class Session:
 
     @classmethod
     def deferred(cls, name, cfg, *, descriptors, context, instructions, signature):
-        """A session bound to a cached listing whose ``tool_signature`` is ``signature``."""
+        """A session bound to a listing whose ``tool_signature`` is ``signature``."""
         session = cls(name, cfg)
         session.descriptors, session.context, session.instructions = descriptors, context, instructions
-        session.expected_tools = signature
+        session.expected_tools = session.signature = signature
         return session
 
     async def connect(self):
@@ -213,11 +256,14 @@ class Session:
                     if self.on_connect_failure is not None:
                         self.on_connect_failure(exc)
                 raise
-            if self.surface_changed and self.on_surface_changed is not None:
-                self.on_surface_changed()
+            if self.on_connected is not None and not self._closed:
+                self.on_connected(self)
 
     async def close(self):
         self._closed = True
         self._stop.set()
         if self._owner is not None:
-            await asyncio.shield(self._owner)
+            try:
+                await asyncio.shield(self._owner)
+            except Exception:  # noqa: BLE001 - the connection had already failed: it is closed
+                pass

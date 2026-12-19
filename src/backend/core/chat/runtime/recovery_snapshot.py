@@ -12,6 +12,7 @@ import core.runs.runtime as runtime
 from core.runs import constants as run_constants
 import core.chat.service as services_ChatService_module
 from core.infra.logging import get_logger
+from core.llm.runtime.model_steps import canonical_steps
 from core.runs.journal import RecoveryDecision
 from core.db.threads import run_db, run_in_session
 
@@ -102,7 +103,7 @@ async def _commit_recovered_chat_snapshot(decision: RecoveryDecision) -> Optiona
                     else None
                 ),
                 model_steps=(
-                    list(snapshot["model_steps"])
+                    canonical_steps(snapshot["model_steps"])
                     if isinstance(snapshot.get("model_steps"), list)
                     else None
                 ),

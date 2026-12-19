@@ -14,7 +14,6 @@ import io
 import json
 import time
 import zipfile
-from pathlib import Path
 
 import pytest
 from core.capabilities.skills import config as skill_config

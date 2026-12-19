@@ -8,7 +8,6 @@ from core.config.store import execution_options
 from core.config.store import system_config
 
 import pytest
-from core.config.store import system_config as sysconf
 
 
 class _StubConfigService:

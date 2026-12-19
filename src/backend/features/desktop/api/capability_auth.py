@@ -8,20 +8,15 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 class CapabilityTokenBody(BaseModel):
-    device_id: str = Field(
-        ..., min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
-    )
-
+    device_id: str = Field(..., min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 @router.post("/token", summary="签发桌面能力令牌")
 async def issue_token(body: CapabilityTokenBody, request: Request, response: Response):
     """Only an actual live cloud cookie session can mint a desktop credential."""
     import hashlib
-
     from core.auth.session import validate_session
     from core.config.settings import settings
     from features.desktop.capability.service import issue_capability_token, session_authorization_epoch
-
     cookie = request.cookies.get(settings.session.cookie_name, "")
     try:
         current = await validate_session(cookie) if cookie else None

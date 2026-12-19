@@ -23,19 +23,14 @@ import core.db.engine as db_engine
 import core.runs.runtime as runtime
 import core.chat.operations.session_context as chat_session_context
 import pytest
-from core.db.engine import Base
 from core.db.models import ChatMessage, ChatSession, Job
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from tests.db_support import memory_engine
 
 
 @pytest.fixture()
 def db_session(monkeypatch):
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
-    Base.metadata.create_all(engine)
+    engine = memory_engine()
     Session = sessionmaker(bind=engine)
     monkeypatch.setattr(db_engine, "SessionLocal", Session)
 
