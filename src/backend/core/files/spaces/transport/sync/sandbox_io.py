@@ -14,7 +14,7 @@ import shlex
 import uuid
 from datetime import timedelta
 
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.ownership import space_owner
 
 
 _SCAN = r"""
@@ -65,7 +65,7 @@ _APPLY = r"""
 import json, os, shutil, sys
 plan = json.load(open(sys.argv[1]))
 root, writable = plan["root"], plan["writable"]
-uid, gid = (plan["uid"], plan["gid"]) if writable else (0, 0)
+uid, gid = plan["owner"]
 baseline = plan["baseline"]
 raced = []
 
@@ -164,7 +164,7 @@ async def scan(sandbox, roots: list[dict], *, md5_limit: int) -> dict:
 
 
 async def apply(sandbox, plan: dict) -> dict:
-    payload = dict(plan, uid=SANDBOX_RUN_UID, gid=SANDBOX_RUN_GID)
+    payload = dict(plan, owner=space_owner(bool(plan["writable"])))
     return await _run(sandbox, _APPLY, payload, timeout_s=300)
 
 

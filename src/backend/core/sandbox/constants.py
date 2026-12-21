@@ -219,10 +219,6 @@ READY_TTL_S = 300
 # Lifetime of the create gate taken while a sandbox is being created.
 CREATE_GATE_TTL_S = 60
 
-# 沙盒内运行用户代码的身份。与 backend 容器的 appuser 同为 UID 1000，这样 bind mount
-# 进来的 myspace 目录两边同属主，沙盒写的文件 backend 能覆盖和删除。
-# 镜像里 /workspace、/home/ubuntu 也归这个 UID（见 docker/sandbox/Dockerfile.opensandbox）。
-# Read by opensandbox providers, processes/cloud.py and core/files/spaces sync.
-SANDBOX_RUN_UID = 1000
-# Group of SANDBOX_RUN_UID; same contract.
-SANDBOX_RUN_GID = 1000
+# HOME of the sandbox user (ubuntu) inside the OpenSandbox image. Who owns what in
+# the sandbox, that user's uid included, is decided only in core/sandbox/ownership.py.
+SANDBOX_HOME = "/home/ubuntu"

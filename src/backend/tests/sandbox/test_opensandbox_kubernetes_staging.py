@@ -33,7 +33,6 @@ async def test_kubernetes_creation_preserves_space_mounts_env_and_resource(monke
     assert kwargs["volumes"] == [mount]
     assert kwargs["resource"] == {"cpu": "750m", "memory": "1536Mi"}
     assert kwargs["env"]["EXECD_API_GRACE_SHUTDOWN"] == "0s"
-    assert kwargs["env"]["JX_MYSPACE_UID"] == "alice"
     assert kwargs["metadata"]["mount-revision"] == "current"
     # Snapshot creation receives the same resources and grants.
     await host._create_jupyter_sandbox(user_id="alice", from_snapshot_id="snapshot")

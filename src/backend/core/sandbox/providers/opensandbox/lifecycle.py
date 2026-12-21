@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from core.config.settings import settings
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.constants import SANDBOX_HOME
 from core.sandbox.errors import SandboxNotFoundError
 from core.sandbox.providers.opensandbox.binding import _OpenSandboxBindingMixin
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
@@ -17,13 +17,15 @@ from core.sandbox.providers.opensandbox.reclamation import _OpenSandboxReclamati
 from core.sandbox.providers.opensandbox.runtime import logger, raise_sandbox_http_error
 from core.sandbox.providers.opensandbox.tracking import _OpenSandboxTrackingMixin
 
-# Clean all writable paths outside active mountpoints before reusing a container.
+# Clean all writable paths outside active mountpoints before reusing a container. The
+# layout (scratch, HOME skeleton, /myspace) and its ownership are rebuilt right after by
+# core/sandbox/ownership.py's prepare_command; this script creates no dirs, changes no owners.
 _RESET_SCRIPT = r"""
 import os, re, shutil, signal, stat, sys, time
 
-uid, gid = int(sys.argv[1]), int(sys.argv[2])
+uid = int(sys.argv[1])
+home = sys.argv[2]
 keep_top = set(sys.argv[3:])
-home = "/home/ubuntu"
 started = time.time()
 mounts = {line.split()[4].encode().decode("unicode_escape") for line in open("/proc/self/mountinfo")}
 execd_output = re.compile(r"[0-9a-f]{32}\.(output|stdout|stderr)$")
@@ -53,8 +55,6 @@ def clear(root, skip=lambda path, info: False):
 
 clear("/workspace", lambda path, info: os.path.dirname(path) == "/workspace"
       and os.path.basename(path) in keep_top)
-os.makedirs("/workspace/scratch", exist_ok=True)
-os.chown("/workspace/scratch", uid, gid)
 
 def system_tmp(path, info):
     if info.st_uid != 0:
@@ -70,12 +70,6 @@ for name in os.listdir("/etc/skel"):
     target = os.path.join(home, name)
     if not os.path.lexists(target):
         shutil.copy2(os.path.join("/etc/skel", name), target)
-        os.lchown(target, uid, gid)
-for name in (".cache", ".config", ".jupyter", ".local", ".npm"):
-    target = os.path.join(home, name)
-    if not os.path.lexists(target):
-        os.mkdir(target)
-        os.chown(target, uid, gid)
 """
 
 
@@ -95,7 +89,11 @@ class _OpenSandboxLifecycleMixin(_OpenSandboxBindingMixin, _OpenSandboxTrackingM
         return sess
 
     async def _attach_session(self, sandbox_id: str, user_id: Optional[str]) -> Optional[_Session]:
-        """Attach to a sandbox bound by another worker; return None only when confirmed missing."""
+        """Attach to a sandbox bound by another worker; return None only when confirmed missing.
+
+        ``setup_done`` stays False: the layout and ownership step (core/sandbox/ownership.py)
+        is idempotent, so it simply runs once before the first command here.
+        """
         from opensandbox import Sandbox
 
         try:
@@ -159,9 +157,15 @@ class _OpenSandboxLifecycleMixin(_OpenSandboxBindingMixin, _OpenSandboxTrackingM
         raise_sandbox_http_error(resp, str(sess.sandbox.id), "renew failed")
 
     async def _wipe_workspace(self, sess: _Session) -> bool:
-        """Reset container workspace/tmp/HOME outside mountpoints before reuse."""
-        args = [str(SANDBOX_RUN_UID), str(SANDBOX_RUN_GID), *self.workspace_mount_names]
-        cmd = shlex.join(["/opt/python/current/bin/python3", "-c", _RESET_SCRIPT, *args])
+        """Reset container workspace/tmp/HOME outside mountpoints, then rebuild the layout and ownership."""
+        from core.sandbox.ownership import prepare_command, sandbox_user
+
+        args = [str(sandbox_user()[0]), SANDBOX_HOME, *self.workspace_mount_names]
+        cmd = (
+            shlex.join(["/opt/python/current/bin/python3", "-c", _RESET_SCRIPT, *args])
+            + " && "
+            + prepare_command(self._workspace_layout(sess.user_id))
+        )
         try:
             from opensandbox.models.execd import RunCommandOpts
 

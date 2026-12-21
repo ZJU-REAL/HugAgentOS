@@ -62,4 +62,6 @@ async def test_every_sandbox_starts_execd_without_the_stream_grace_period(user_i
     await provider._create_jupyter_sandbox(user_id=user_id)
     env = provider._create_owned_sandbox.await_args.kwargs["env"]
     assert env["EXECD_API_GRACE_SHUTDOWN"] == "0s"
-    assert ("JX_MYSPACE_UID" in env) is bool(user_id)
+    # The layout is prepared through execd before the first command, never by the
+    # entrypoint: execd starts first, so a command could overtake it.
+    assert provider._create_owned_sandbox.await_args.kwargs["entrypoint"] == ["sandbox-init", "1000"]

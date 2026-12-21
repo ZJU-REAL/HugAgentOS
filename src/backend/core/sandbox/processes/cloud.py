@@ -13,6 +13,7 @@ import time
 import uuid
 from datetime import timedelta
 
+from core.sandbox.constants import SANDBOX_HOME
 from core.sandbox.errors import SandboxError
 from core.sandbox.processes.sessions import ProcessSessionError, ProcessSessions
 
@@ -30,7 +31,7 @@ _EXECD_BASH_ENVS: dict[str, str] = {
         "/usr/lib/jvm/java-21-openjdk-amd64/bin:"
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     ),
-    "HOME": "/home/ubuntu",
+    "HOME": SANDBOX_HOME,
     "USER": "ubuntu",
     "LOGNAME": "ubuntu",
     "JAVA_HOME": "/usr/lib/jvm/java-21-openjdk-amd64",
@@ -109,7 +110,6 @@ class CloudProcesses:
         return await self._dispatch(self.sessions.close_all)
 
     async def _spawn(self, req):
-        from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
         from core.sandbox.workspace.paths import WORKSPACE
         from core.sandbox.providers.account_env import _firecrawl_extra_envs
         from core.sandbox.credential_dispatch import credential_environment
@@ -149,7 +149,7 @@ class CloudProcesses:
         )
         command = "bash -c " + shlex.quote(wrapper)
         if provider.name == "opensandbox":
-            from opensandbox.models.execd import RunCommandOpts
+            from core.sandbox.ownership import as_user
 
             async with provider._session_use(req.session_id, req.user_id) as sess:
                 # skip_health_check starts execd asynchronously. Readiness reads may retry;
@@ -158,12 +158,10 @@ class CloudProcesses:
                     while not await sess.sandbox.is_healthy():
                         await asyncio.sleep(0.25)
                 await provider._sync_inputs(sess, req)
-                opts = RunCommandOpts(
+                opts = as_user(
                     background=True,
                     timeout=None if req.timeout is None else timedelta(seconds=req.timeout),
                     working_directory=WORKSPACE,
-                    uid=SANDBOX_RUN_UID,
-                    gid=SANDBOX_RUN_GID,
                     envs=({**_EXECD_BASH_ENVS, **_COMMAND_ENVS, "EXECD_ACCESS_TOKEN": ""} if _module_owned(req.session_id) else {**_EXECD_BASH_ENVS, **_COMMAND_ENVS, **credential_environment(), **_firecrawl_extra_envs()}),
                 )
                 # As a subreaper the command keeps everything it starts, however detached,

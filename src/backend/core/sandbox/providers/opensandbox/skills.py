@@ -12,7 +12,7 @@ import uuid
 
 from core.sandbox.errors import SandboxError
 from core.sandbox.providers.opensandbox.runtime import logger
-from core.sandbox.constants import SANDBOX_RUN_GID, SANDBOX_RUN_UID
+from core.sandbox.ownership import as_user
 
 # Serializes staging per sandbox object inside one process.
 _LOCK_ATTR = "_jx_skill_view_lock"
@@ -171,7 +171,7 @@ async def stage_skill_view(sandbox, request):
         try:
             result = await sandbox.commands.run(
                 "python3 -c " + shlex.quote(_SYNC_VIEW) + " " + shlex.quote(source),
-                opts=RunCommandOpts(uid=str(SANDBOX_RUN_UID), gid=str(SANDBOX_RUN_GID), timeout=timedelta(seconds=60)))
+                opts=as_user(timeout=timedelta(seconds=60)))
             if getattr(result, "exit_code", None) != 0:
                 raise SandboxError("Failed to synchronize authorized skill view")
         finally:
@@ -227,14 +227,11 @@ async def link_skill_view(sandbox, request) -> None:
     async with sandbox_lock(sandbox, _LOCK_ATTR):
         if await _installed_digest(sandbox) == digest:
             return
-        from opensandbox.models.execd import RunCommandOpts
-
         state = get_ephemeral_state()
         await state.drop(_installed_key(sandbox))
         result = await sandbox.commands.run(
             "python3 -c " + shlex.quote(_LINK_VIEW) + " " + shlex.quote(payload),
-            opts=RunCommandOpts(uid=str(SANDBOX_RUN_UID), gid=str(SANDBOX_RUN_GID),
-                                timeout=timedelta(seconds=30)))
+            opts=as_user(timeout=timedelta(seconds=30)))
         if getattr(result, "exit_code", None) != 0:
             raise SandboxError("Failed to link the skill view")
         await state.put(_installed_key(sandbox), digest, ttl=settings.sandbox.idle_ttl_s)

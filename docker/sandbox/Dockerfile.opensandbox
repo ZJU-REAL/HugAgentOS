@@ -198,6 +198,10 @@ RUN CHROME_BIN="$(find /ms-playwright -maxdepth 4 -type f -name chrome -path '*c
 # 注：execd 自身仍以 root 跑，_persistent_setup 里的 `ln -s ... /myspace` 要写 / ，
 # 那一步必须是 root；历史上试图用 setpriv wrapper 把整个沙盒切到 ubuntu 的做法与此
 # 冲突（且 entrypoint 被 provider 覆盖后根本执行不到），已删除。
+#
+# 这里只是镜像的初始状态。运行时谁拥有什么只由 src/backend/core/sandbox/ownership.py
+# 决定：沙箱每次交给会话（新建、快照恢复、复用）前都按它重建目录约定并修正属主。
+# 下面预建的目录要和那里的目录约定一致（src/backend/tests/sandbox/test_sandbox_ownership.py 会检查）。
 RUN mkdir -p /home/ubuntu/.local /home/ubuntu/.jupyter /home/ubuntu/.npm \
              /home/ubuntu/.cache /home/ubuntu/.config \
              /workspace/scratch /workspace/myspace \

@@ -35,7 +35,8 @@ class ObjectFsTransport(SpaceTransport):
         # Spaces are edited from both sides, so nothing is cached. Skills only change
         # when republished: caching metadata briefly saves a round trip per open.
         ttl = SKILL_METADATA_TTL_S if grant.kind == "skills" else 0
-        options = ["hugagent_driver=s3fs", "allow_other", "uid=1000", "gid=1000",
+        from core.sandbox.ownership import mount_owner_options
+        options = ["hugagent_driver=s3fs", "allow_other", *mount_owner_options(),
             "umask=0022", f"stat_cache_expire={ttl}", f"attr_timeout={ttl}", f"entry_timeout={ttl}",
             "negative_timeout=0"]
         if backend == "oss":
