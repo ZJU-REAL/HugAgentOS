@@ -123,7 +123,7 @@ export default function ProjectsPanel({ onOpenProject }: { onOpenProject: (proje
       {favorites.length > 0 && <Section title={t('收藏')}>{rows('favorites', favorites, groupBySource(favorites).length > 1)}</Section>}
       {groups.map(group => <Section key={group.key} title={<>{projectKindIcon(group.kind, GROUP_ICON[group.kind] ?? Users)}{group.title}<span className="jx-projectGroupCount">{group.rows.length}</span></>}>{rows(group.key, group.rows)}</Section>)}
     </div>}
-    {empty && !keyword && !listError && <Blank title={t('暂无项目')} action={cloud && <Button onClick={() => setDraft('')}>{t('新建项目')}</Button>} />}
+    {empty && !keyword && !listError && <Blank icon={<FolderPlus />} title={t('暂无项目')} action={cloud && <Button type="primary" onClick={() => setDraft('')}>{t('新建项目')}</Button>} />}
     {cloud && <CreateProjectModal open={draft !== null} initialName={draft || ''}
       onOpenChange={open => { if (!open) setDraft(null); }} onCreated={created} />}
   </Page>;

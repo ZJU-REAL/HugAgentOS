@@ -20,7 +20,7 @@ from core.config.personal_agent_settings import personal_agent_settings
 from personal_agent.memory import layout
 from personal_agent.constants import (
     CONTEXT_FILES, DREAMS_FILE, EDIT_MAX_BYTES, FILE_ROLES, HEARTBEAT_FILE, JOURNAL_DIR, MEMORY_SCHEMA_FILE,
-    READ_MAX_BYTES, TASK_UID, TREE_MAX_DEPTH, TREE_MAX_ENTRIES, WORKSPACE,
+    READ_MAX_BYTES, TASK_UID, TREE_LIMIT_MAX, TREE_MAX_ENTRIES, WORKSPACE,
 )
 
 class WorkspaceUnavailable(RuntimeError):
@@ -208,39 +208,36 @@ def _write_file(ident, path, content, expected=None):
         os.close(dfd)
     return read_file(ident, rel)
 
-def tree(ident):
+def tree(ident, limit=TREE_MAX_ENTRIES):
+    """List the workspace breadth-first, so shallow entries come before deep ones when the listing is cut.
+
+    Links are not followed, so the entry limit alone bounds the walk; truncated means a larger limit lists more.
+    """
     root = local_workspace(ident)
     if not root.exists():
         return {"root": WORKSPACE, "exists": False, "entries": [], "truncated": False}
-    entries, truncated = [], False
-
-    def walk(fd, prefix, depth):
-        nonlocal truncated
-        with os.scandir(fd) as items:
-            children = sorted(items, key=lambda item: (not item.is_dir(follow_symlinks=False), item.name.lower()))
-        for item in children:
-            if len(entries) >= TREE_MAX_ENTRIES:
-                truncated = True
-                return
-            rel = prefix + item.name
-            if item.name.startswith(".") and item.name.endswith(".tmp"): continue
-            info = item.stat(follow_symlinks=False)
-            kind = "link" if stat.S_ISLNK(info.st_mode) else "dir" if stat.S_ISDIR(info.st_mode) else "file" if stat.S_ISREG(info.st_mode) else "other"
-            entries.append({"path": WORKSPACE + "/" + rel, "name": item.name, "type": kind,
-                            "size": info.st_size if kind == "file" else None, "modified": info.st_mtime,
-                            "role": FILE_ROLES.get(rel), "editable": kind == "file" and editable(rel)})
-            if kind == "dir":
-                if depth >= TREE_MAX_DEPTH:
+    limit = max(1, min(limit, TREE_LIMIT_MAX))
+    entries, truncated, queue = [], False, [[]]
+    while queue and not truncated:
+        parts = queue.pop(0)
+        try: fd = _open_dir(root, parts)
+        except OSError: continue
+        try:
+            with os.scandir(fd) as items:
+                children = sorted(items, key=lambda item: (not item.is_dir(follow_symlinks=False), item.name.lower()))
+            for item in children:
+                if item.name.startswith(".") and item.name.endswith(".tmp"): continue
+                if len(entries) >= limit:
                     truncated = True
-                    continue
-                try: child = os.open(item.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                except OSError: continue
-                try: walk(child, rel + "/", depth + 1)
-                finally: os.close(child)
-
-    fd = _open_dir(root, [])
-    try: walk(fd, "", 1)
-    finally: os.close(fd)
+                    break
+                rel = "/".join([*parts, item.name])
+                info = item.stat(follow_symlinks=False)
+                kind = "link" if stat.S_ISLNK(info.st_mode) else "dir" if stat.S_ISDIR(info.st_mode) else "file" if stat.S_ISREG(info.st_mode) else "other"
+                entries.append({"path": WORKSPACE + "/" + rel, "name": item.name, "type": kind,
+                                "size": info.st_size if kind == "file" else None, "modified": info.st_mtime,
+                                "role": FILE_ROLES.get(rel), "editable": kind == "file" and editable(rel)})
+                if kind == "dir": queue.append([*parts, item.name])
+        finally: os.close(fd)
     return {"root": WORKSPACE, "exists": True, "entries": entries, "truncated": truncated}
 
 def _raw(ident, rel):

@@ -4,6 +4,7 @@
 .pa-mem-nav .jx-row{min-height:30px;padding:3px 12px;}
 .pa-mem-nav .jx-section{gap:0;}
 .pa-mem-nav .jx-sectionHead{min-height:32px;padding-top:4px;}
+.pa-mem-nav .pa-mem-more{align-self:flex-start;margin:4px 0 0 4px;}
 .pa-find.ant-input-affix-wrapper{margin:4px 4px 4px;width:auto;height:32px;border-radius:16px;background:var(--color-fill-hover);}
 .pa-find svg{color:var(--color-text-tertiary);}
 .pa-mem-filters{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 0;}

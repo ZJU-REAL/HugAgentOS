@@ -221,9 +221,9 @@ CONTEXT_TOTAL_MAX_CHARS = 60000
 # Workspace files the editor may change, and may read (workspace.files, scheduling.proactive_guard).
 EDIT_MAX_BYTES = 256 * 1024
 READ_MAX_BYTES = 1024 * 1024
-# Workspace tree listing (workspace.files).
+# Workspace tree listing: default page and the most one request may ask for (workspace.files, api.workspace).
 TREE_MAX_ENTRIES = 2000
-TREE_MAX_DEPTH = 8
+TREE_LIMIT_MAX = 20000
 
 # ---------------------------------------------------------------- paths and file names
 

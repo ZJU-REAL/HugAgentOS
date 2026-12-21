@@ -63,16 +63,18 @@ button.jx-libGroup{cursor:pointer;}
 .jx-lib .jx-libProse :is(h1,h2,h3,h4){margin:20px 0 8px;padding:0;border:0;font-size:14px;line-height:20px;font-weight:500;}
 .jx-lib .jx-libProse>:first-child{margin-top:0;}
 .jx-lib .jx-libProse>:last-child{margin-bottom:0;}
-.jx-libTools{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
-.jx-libTools>div{width:100%;}
-.jx-libTool{display:flex;gap:12px;width:100%;padding:2px 0;border:0;background:none;color:inherit;font:inherit;line-height:20px;text-align:left;cursor:pointer;}
-.jx-libTool>span{flex:none;width:168px;overflow-wrap:anywhere;}
-.jx-libTools small{flex:1;min-width:0;overflow:hidden;font-size:14px;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
+.jx-libTools{display:flex;flex-direction:column;align-items:flex-start;gap:4px;}
+.jx-libTools>ul{box-sizing:border-box;width:100%;margin:0;padding:0;list-style:none;border:1px solid var(--color-border);border-radius:10px;overflow:hidden;}
+.jx-libTools li+li{border-top:1px solid var(--color-border);}
+.jx-libTool{display:flex;flex-direction:column;gap:2px;width:100%;padding:8px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;}
+.jx-libTool:hover,.jx-libTools .is-open>.jx-libTool{background:var(--color-fill-hover);}
+.jx-libTool:focus-visible{outline:2px solid var(--color-primary);outline-offset:-2px;}
+.jx-libTool>span{max-width:100%;overflow:hidden;font-family:var(--font-family-mono);font-size:13px;line-height:20px;font-weight:500;text-overflow:ellipsis;white-space:nowrap;}
+.jx-libTool>small{max-width:100%;overflow:hidden;font-size:13px;line-height:20px;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
 .jx-libTools .is-open small{white-space:normal;}
-.jx-libTool:hover small{color:var(--color-text);}
-.jx-libTools dl{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px 12px;}
+.jx-libTools dl{display:flex;flex-direction:column;gap:4px;margin:0;padding:4px 12px 10px 24px;font-size:13px;line-height:20px;}
 .jx-libTools dl>div{display:flex;gap:12px;}
-.jx-libTools dt{flex:none;width:156px;font-weight:400;color:var(--color-text-tertiary);overflow-wrap:anywhere;}
+.jx-libTools dt{flex:none;width:140px;overflow:hidden;font-family:var(--font-family-mono);font-weight:400;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-tertiary);}
 .jx-libTools dd{margin:0;min-width:0;overflow-wrap:anywhere;}
 .jx-libTools>.ant-btn{margin-left:-7px;color:var(--color-text-tertiary);}
 
@@ -96,7 +98,6 @@ button.jx-libGroup{cursor:pointer;}
 .jx-libDialog .jx-libTitle{padding-right:28px;}
 @container library (max-width:720px){
   .jx-libDialog .jx-libHead{padding-right:36px;}
-  .jx-libTool>span{width:120px;}
 }
 
 .jx-libSteps{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none;color:var(--color-text-tertiary);}
@@ -120,7 +121,7 @@ button.jx-libGroup{cursor:pointer;}
 .jx-skillFiles{display:grid;grid-template-columns:216px minmax(0,1fr);gap:16px;min-height:420px;}
 .jx-skillFiles>div:first-child{display:flex;flex-direction:column;gap:1px;}
 .jx-skillFiles .jx-row{flex:none;min-height:34px;padding:0 4px 0 10px;border-radius:8px;}
-.jx-skillFiles>textarea.ant-input{height:100%;min-height:420px;padding:14px 16px;border-radius:12px;font-family:var(--font-family-code,monospace);font-size:13px;line-height:20px;resize:none;}
+.jx-skillFiles>textarea.ant-input{height:100%;min-height:420px;padding:14px 16px;border-radius:12px;font-family:var(--font-family-mono);font-size:13px;line-height:20px;resize:none;}
 .jx-skillFiles>p{color:var(--color-text-tertiary);}
 
 /* 提交本机修改 */

@@ -13,6 +13,7 @@ from core.llm.runtime.model_steps import (
 )
 from core.chat.references import render_reference_block
 from core.llm.constants import KIND_COMPACTION, SESSION_CONTEXT_META_KEY
+from core.llm.context.compaction import is_compact_command
 
 
 def _cancelled_steps(steps: Any, content: str) -> Any:
@@ -57,11 +58,15 @@ def normalize_rows(rows: List[Any], live_run_ids: frozenset = frozenset()) -> Li
 
     A row still being written by a live run is skipped: it is half-written by
     definition and would show the model a truncated version of its own reply.
+    A ``/compact`` turn (the command and its reply) is skipped too: it is an
+    instruction to the system, not conversation, so it neither reaches the
+    model nor counts as new history for the next compaction.
     """
     out: List[Dict[str, Any]] = []
     # Where the latest user row starts: blocks the run injected ahead of the
     # user's message (attachment previews) go back in front of it.
     turn_start = 0
+    in_command_turn = False
     for msg in rows:
         role = getattr(msg, "role", None)
         extra = getattr(msg, "extra_data", None) or {}
@@ -70,9 +75,13 @@ def normalize_rows(rows: List[Any], live_run_ids: frozenset = frozenset()) -> Li
         owner = inflight.marker(extra)
         if owner and owner["run_id"] in live_run_ids:
             continue
+        content = getattr(msg, "content", "")
+        if role == "user":
+            in_command_turn = isinstance(content, str) and is_compact_command(content)
+        if in_command_turn and role in ("user", "assistant"):
+            continue
         if role == "assistant" and extra.get("model_history_display_only"):
             continue
-        content = getattr(msg, "content", "")
         if role == "user":
             quoted = extra.get("quoted_follow_up")
             row = {

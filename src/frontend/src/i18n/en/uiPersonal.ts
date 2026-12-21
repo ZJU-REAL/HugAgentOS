@@ -179,7 +179,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '工作区未配置，请联系管理员': 'The workspace isn’t set up. Ask your administrator',
   '工作区尚未创建': 'The workspace doesn’t exist yet',
   '首次对话后自动创建': 'It is created once you message {name}',
-  '文件过多，仅显示部分': 'Too many files, showing some of them',
   '该文件不支持预览': 'This file can’t be previewed',
   '文件较大，仅显示前 1 MB': 'Large file, showing the first 1 MB',
   '保存“{name}”的修改？': 'Save your changes to “{name}”?',

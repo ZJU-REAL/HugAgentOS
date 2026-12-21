@@ -5,7 +5,7 @@ import { useLoopStore } from '../../stores/loopStore';
 import { createLoop, startLoop, steerLoop, cancelLoop, getLoopIterations } from '../../api';
 import type { LoopItem, LoopIterationItem } from '../../types';
 import { parseSSE } from '../../utils/sse';
-import { ArrowLeft, Plus, X } from 'lucide-react';
+import { ArrowLeft, Plus, X, Repeat } from 'lucide-react';
 import { SkeletonLines } from '../common/LoadState';
 import { Blank, IconButton, List, Row, Split } from '../ui';
 import { Spinner, StepList } from '../chat/ComposerStrip';
@@ -35,7 +35,7 @@ function eventText(event: LoopEvent): string {
 function LoopList({ selectedId, runningId, onSelect }: { selectedId?: string; runningId?: string | null; onSelect: (id: string) => void }) {
   const { loops, loading, fetchLoops } = useLoopStore();
   useEffect(() => { void fetchLoops(); }, [fetchLoops]);
-  if (!loops.length) return loading ? <SkeletonLines /> : <Blank title={t('暂无任务')} />;
+  if (!loops.length) return loading ? <SkeletonLines /> : <Blank icon={<Repeat />} title={t('暂无任务')} />;
   return <List>{loops.map(loop => <Row key={loop.loop_id} title={nameOf(loop)} selected={loop.loop_id === selectedId} onClick={() => onSelect(loop.loop_id)}
     end={loop.loop_id === runningId ? <Spinner /> : <>
       {loop.status === 'failed' ? <span className="jx-lab-error">{STATUS.failed}</span>

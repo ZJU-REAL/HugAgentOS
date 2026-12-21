@@ -106,7 +106,8 @@ async def test_compact_publishes_checkpoint_used_by_next_turn(svc, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_compact_reports_nothing_when_history_fits_the_kept_tail(svc, monkeypatch):
+async def test_compact_summarizes_everything_when_history_fits_the_kept_tail(svc, monkeypatch):
+    """A user's /compact is not gated by context size: a short chat is summarized whole."""
     _conversation(svc)
     _keep_recent(monkeypatch, 1_000_000)
     calls = _summary(monkeypatch)
@@ -115,11 +116,51 @@ async def test_compact_reports_nothing_when_history_fits_the_kept_tail(svc, monk
 
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["compacted"] is False
-    assert data["tokens_after"] is None
-    assert calls == []
+    assert data["compacted"] is True
+    assert len(calls) == 1 and len(calls[0]) == 4
     svc.db.expire_all()
-    assert svc.get_latest_compaction_checkpoint(CHAT_ID) is None
+    history = S._load_history(svc, CHAT_ID, repair=False)
+    assert len(history) == 1 and C.is_summary_message(str(history[0]["content"]))
+
+    # Nothing newer than the checkpoint: a second /compact does not re-summarize.
+    again = await _post()
+    assert again.status_code == 200, again.text
+    assert again.json()["data"]["compacted"] is False
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_compact_command_turns_are_not_conversation(svc, monkeypatch):
+    """``/compact`` and its reply never reach the model or the next summary."""
+    _conversation(svc)
+    _message(svc, "c1", "user", "/compact")
+    _message(svc, "c2", "assistant", "上下文已压缩，可以继续对话。")
+    _keep_recent(monkeypatch, 1_000_000)
+    calls = _summary(monkeypatch)
+
+    first = await _post()
+    assert first.json()["data"]["compacted"] is True
+    assert not any("/compact" in str(item["content"]) for item in calls[0])
+    assert not any("上下文已压缩" in str(item["content"]) for item in calls[0])
+
+    # Only another command turn since the checkpoint: nothing to compact.
+    _message(svc, "c3", "user", " /compact ")
+    _message(svc, "c4", "assistant", "上下文已压缩，可以继续对话。")
+    again = await _post()
+    assert again.json()["data"]["compacted"] is False
+    assert len(calls) == 1
+    svc.db.expire_all()
+    history = S._load_history(svc, CHAT_ID, repair=False)
+    assert len(history) == 1 and C.is_summary_message(str(history[0]["content"]))
+
+    # A real turn after the summary is new conversation: summary and turn go in.
+    _message(svc, "m5", "user", "third question")
+    _message(svc, "m6", "assistant", "third answer")
+    third = await _post()
+    assert third.json()["data"]["compacted"] is True
+    assert len(calls) == 2
+    assert C.is_summary_message(str(calls[1][0]["content"]))
+    assert "third answer" in str(calls[1][-1]["content"])
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 from core.agent_runtime.integrations.compaction_stream import stream_with_compaction
+from core.chat.compaction.manual import ManualCompaction
 from core.chat.compaction.progress import finish_progress, progress_scope, start_progress
 from tests.db_support import share_factory
 
@@ -16,9 +17,9 @@ async def test_manual_command_bypasses_reply_model(monkeypatch):
         calls.append((chat_id, kwargs))
         event = await start_progress(chat_id, kwargs["run_id"], "manual")
         await finish_progress(event, "completed")
-        return [{"role": "user", "content": "summary"}]
+        return ManualCompaction(outcome="compacted")
 
-    monkeypatch.setattr('core.chat.compaction.service.run_compaction', compact)
+    monkeypatch.setattr('core.chat.compaction.manual.compact_chat_now', compact)
     monkeypatch.setattr('core.chat.compaction.progress.persist_progress', lambda event: None)
 
     async def model(**kwargs):
@@ -35,8 +36,7 @@ async def test_manual_command_bypasses_reply_model(monkeypatch):
             context={"chat_id": "c", "run_id": "r"},
         )
     ]
-    assert len(calls) == 1
-    assert calls[0][1].get("token_limit") is None
+    assert calls == [("c", {"run_id": "r"})]
     assert [c["status"] for c in chunks if c["type"] == "compaction_progress"] == [
         "running",
         "completed",
@@ -149,12 +149,15 @@ async def test_coordinator_reports_real_work_and_always_closes(monkeypatch, outc
     assert bool(released) == (outcome != "completed")
 
 
-@pytest.mark.asyncio
-async def test_short_manual_context_reports_noop_without_reply_model(monkeypatch):
-    async def compact(*args, **kwargs):
-        return None
+async def _manual_stream(monkeypatch, outcome, progress=None):
+    async def compact(chat_id, **kwargs):
+        if progress is not None:
+            from core.chat.compaction.progress import report_outcome
 
-    monkeypatch.setattr('core.chat.compaction.service.run_compaction', compact)
+            await report_outcome(chat_id, kwargs["run_id"], "post_turn", "skipped", progress)
+        return ManualCompaction(outcome=outcome)
+
+    monkeypatch.setattr('core.chat.compaction.manual.compact_chat_now', compact)
     monkeypatch.setattr('core.chat.compaction.progress.persist_progress', lambda event: None)
     chunks = [
         c
@@ -167,8 +170,50 @@ async def test_short_manual_context_reports_noop_without_reply_model(monkeypatch
         )
     ]
     statuses = [c for c in chunks if c["type"] == "compaction_progress"]
+    reply = "".join(c["delta"] for c in chunks if c["type"] == "content")
+    return statuses, reply
+
+
+@pytest.mark.asyncio
+async def test_manual_with_nothing_new_reports_noop_without_reply_model(monkeypatch):
+    statuses, reply = await _manual_stream(monkeypatch, "nothing")
     assert len(statuses) == 1 and statuses[0]["status"] == "skipped"
     assert statuses[0]["reason"] == "not_needed"
+    assert reply == "没有新的对话需要压缩。"
+
+
+@pytest.mark.asyncio
+async def test_manual_busy_keeps_the_coordinator_report(monkeypatch):
+    statuses, reply = await _manual_stream(monkeypatch, "busy", progress="busy")
+    assert [s["reason"] for s in statuses] == ["busy"]
+    assert reply == "已有上下文压缩任务正在执行，请稍后重试。"
+
+
+@pytest.mark.asyncio
+async def test_manual_disabled_is_reported(monkeypatch):
+    statuses, reply = await _manual_stream(monkeypatch, "disabled")
+    assert [s["reason"] for s in statuses] == ["disabled"]
+    assert reply == "上下文压缩未启用。"
+
+
+@pytest.mark.asyncio
+async def test_refused_snapshot_without_a_live_lease_is_nothing_not_busy(monkeypatch):
+    from core.chat.compaction.coordinator import CompactionCoordinator
+
+    monkeypatch.setattr('core.chat.compaction.progress.persist_progress', lambda event: None)
+    coordinator = CompactionCoordinator("c")
+    monkeypatch.setattr(coordinator, "_acquire", lambda: None)
+    events = []
+
+    async def sink(event):
+        events.append(event)
+
+    for live, expected in ((False, "nothing"), (True, "busy")):
+        monkeypatch.setattr(coordinator, "_lease_is_live", lambda live=live: live)
+        with progress_scope(sink, "c", "r"):
+            assert await coordinator.compact() is None
+        assert coordinator.outcome == expected
+    assert [e["reason"] for e in events] == ["busy"]
 
 
 @pytest.mark.asyncio

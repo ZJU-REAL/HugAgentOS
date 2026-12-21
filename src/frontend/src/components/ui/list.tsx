@@ -1,5 +1,6 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Button } from 'antd';
+import { Upload } from 'lucide-react';
 import { t } from '../../i18n';
 
 interface SectionProps { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string }
@@ -84,10 +85,29 @@ export function AskCard({ title, children, actions, className = '' }: AskCardPro
   </section>;
 }
 
-/** 空、出错、没权限：一句话加一个能解决它的按钮，没有插图。inline 时文字和按钮排成一行。 */
-export function Blank({ title, detail, action, onRetry, error, inline }: {
-  title: ReactNode; detail?: ReactNode; action?: ReactNode; /** 出错后给一个「重试」按钮 */ onRetry?: () => void; error?: boolean; inline?: boolean;
-}) {
+interface BlankProps {
+  title: ReactNode; detail?: ReactNode; action?: ReactNode;
+  /** 出错后给一个「重试」按钮 */ onRetry?: () => void; error?: boolean; inline?: boolean;
+  /** 整页为空时传一个单色 lucide 图标：图标、标题、按钮居中排开，占住页面主体。列表里的「没有结果」不要传 */
+  icon?: ReactNode;
+  /** 可以往这里上传文件：整块画成虚线拖放区，点击或回车也能选文件。拖放本身由外层 useFileDropZone 接 */
+  onPick?: () => void;
+}
+
+/** 空、出错、没权限：一句话加一个能解决它的按钮，不用彩色插图。inline 时文字和按钮排成一行；
+ *  传 icon 时是整页空状态，传 onPick 时是上传拖放区。 */
+export function Blank({ title, detail, action, onRetry, error, inline, icon, onPick }: BlankProps) {
   const retry = onRetry && <Button size={inline ? 'small' : undefined} onClick={onRetry}>{t('重试')}</Button>;
+  if (icon || onPick) {
+    const pick = onPick && ((event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onPick(); }
+    });
+    return <div className={`jx-blank is-hero${onPick ? ' is-drop' : ''}`} role={error ? 'alert' : onPick ? 'button' : 'status'}
+      tabIndex={onPick ? 0 : undefined} onClick={onPick} onKeyDown={pick} aria-label={onPick && typeof title === 'string' ? title : undefined}>
+      <span className="jx-blankIcon" aria-hidden="true">{icon ?? <Upload />}</span>
+      <strong>{title}</strong>{detail && <span>{detail}</span>}
+      {(action ?? retry) && <div className="jx-blankActions" onClick={event => event.stopPropagation()}>{action ?? retry}</div>}
+    </div>;
+  }
   return <div className={`jx-blank${inline ? ' is-inline' : ''}`} role={error ? 'alert' : 'status'}><strong>{title}</strong>{detail && <span>{detail}</span>}{action ?? retry}</div>;
 }

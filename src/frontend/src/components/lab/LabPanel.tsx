@@ -1,4 +1,4 @@
-import { Repeat, Sparkles } from 'lucide-react';
+import { Repeat, Sparkles, LockKeyhole } from 'lucide-react';
 import { usePanelHeader } from '../../hooks/usePageConfig';
 import { t } from '../../i18n';
 import { hasSkillDistill, SkillDistillPanel } from '../../labEdition';
@@ -17,7 +17,7 @@ export default function LabPanel() {
   const open = (target: string) => (item?: string) => navigateTo(item ? pathForPanel('lab', target, item) : pathForPanel('lab', target));
   const openSkill = open('skill-distill'), openLoop = open('autonomous-loop');
   const back = () => navigateTo(pathForPanel('lab'));
-  if (!enabled) return <Page title={title}><Blank title={t('暂无实验室权限，请联系管理员开通')} /></Page>;
+  if (!enabled) return <Page title={title}><Blank icon={<LockKeyhole />} title={t('暂无实验室权限，请联系管理员开通')} /></Page>;
   if (section === 'skill-distill') return <SkillDistillPanel selectedId={id} onSelect={openSkill} onBack={back} />;
   if (section === 'autonomous-loop') return <LoopPanel selectedId={id} onSelect={openLoop} onBack={back} />;
   return <Page title={title}><TileGrid className="jx-lab">

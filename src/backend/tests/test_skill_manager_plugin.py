@@ -190,7 +190,7 @@ def test_install_marketplace_tool_exposes_and_forwards_secrets(monkeypatch):
 
     res = asyncio.run(
         server.install_from_marketplace(
-            "gpt-image2-pro",
+            "diagram-design",
             secrets={"IMAGE_GEN_API_KEY": "sk-test-123"},
             ctx=ctx,
         )
@@ -199,7 +199,7 @@ def test_install_marketplace_tool_exposes_and_forwards_secrets(monkeypatch):
     assert res["ok"] is True
     assert calls == {
         "user_id": OWNER,
-        "slug": "gpt-image2-pro",
+        "slug": "diagram-design",
         "secrets": {"IMAGE_GEN_API_KEY": "sk-test-123"},
     }
 

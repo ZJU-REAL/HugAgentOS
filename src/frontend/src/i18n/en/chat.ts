@@ -11,7 +11,7 @@ export const CHAT_DICT: Record<string, string> = {
   '压缩状态已过期': 'Compaction status expired',
   '请等待当前回复结束后再压缩上下文': 'Wait for the current reply to finish before compacting context.',
   '上下文压缩失败': 'Context compaction failed',
-  '当前上下文无需压缩': 'No context compaction needed',
+  '没有新的对话需要压缩': 'No new conversation to compact',
   '已有上下文压缩任务正在执行': 'Context compaction is already running',
   '上下文压缩未启用': 'Context compaction is disabled',
   '压缩上下文': 'Compact context',

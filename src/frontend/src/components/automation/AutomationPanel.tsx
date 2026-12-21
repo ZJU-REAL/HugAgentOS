@@ -104,7 +104,7 @@ function AutomationHome() {
     {availabilityWarning && <Blank error title={t(availabilityWarning)} action={<Button onClick={refresh}>{t('重新连接')}</Button>} />}
     {loading && !tasks.length ? <SkeletonLines rows={5} />
       : !shown.length ? word ? <Blank title={t('未找到“{name}”', { name: keyword.trim() })} action={<Button onClick={() => setKeyword('')}>{t('清除搜索')}</Button>} />
-        : !availabilityWarning && <Blank title={t('暂无定时任务')} action={<Button onClick={() => setCreating(null)}>{t('新建任务')}</Button>} />
+        : !availabilityWarning && <Blank icon={<Clock />} title={t('暂无定时任务')} action={<Button onClick={() => setCreating(null)}>{t('新建任务')}</Button>} />
       : view === 'tasks' ? list : <AutomationRunList tasks={shown} runs={runs} isUnread={isUnread} onOpen={openTaskRun} onOpenTask={open} />}
     <AutomationCreateModal open={creating !== false} preset={creating || null} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); void fetchTasks(); }} />
   </Page>;

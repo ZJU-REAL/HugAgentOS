@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button, Segmented, Switch, Tooltip, message } from 'antd';
-import { ChevronRight, GraduationCap, Trash2, Pencil } from 'lucide-react';
+import { ChevronRight, GraduationCap, Trash2, Pencil, Brain } from 'lucide-react';
 import { useAuthStore, useSettingsStore } from '../../stores';
 import { t } from '../../i18n';
 import { SkeletonLines } from '../common/LoadState';
@@ -109,7 +109,7 @@ function ProfileView({ entries, onChange }: { entries: ProfileEntry[]; onChange:
     catch (exc) { message.error(exc instanceof Error ? exc.message : t('保存失败，请重试')); throw exc; }
   };
   const { hidden, ask } = useUndoableRemove(key => run(() => deleteProfileField(key)));
-  if (!entries.length) return <Blank title={t('暂无记忆')} />;
+  if (!entries.length) return <Blank icon={<Brain />} title={t('暂无记忆')} />;
   return <dl className="jx-memProfile">{entries.map((entry, index) => {
     const key = entry.key;
     if (!key) return <div className="jx-memField" key={index}><dt /><dd>{entry.text}</dd></div>;

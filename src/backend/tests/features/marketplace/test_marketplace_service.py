@@ -137,9 +137,24 @@ def test_admin_install_is_global(db):
     assert row.owner_user_id is None
 
 
-def test_secrets_injection(db):
+def _declare_secret(monkeypatch, *, required):
+    """No shipped market skill needs credentials; declare one on diagram-design for the secrets path."""
+    real = skill_metadata.read_manifest
+
+    def fake(slug):
+        m = real(slug)
+        if m and slug == "diagram-design":
+            m = dict(m)
+            m["required_secrets"] = [{"key": "IMAGE_GEN_API_KEY", "label": "Key", "required": required}]
+        return m
+
+    monkeypatch.setattr(skill_metadata, 'read_manifest', fake)
+
+
+def test_secrets_injection(db, monkeypatch):
+    _declare_secret(monkeypatch, required=False)
     r = skill_installation.install_marketplace_skill(
-        db, "gpt-image2-pro", owner_user_id="userA",
+        db, "diagram-design", owner_user_id="userA",
         secrets={"IMAGE_GEN_API_KEY": "sk-test-123"},
     )
     row = db.query(AdminSkill).filter_by(skill_id=r["id"]).one()
@@ -149,21 +164,11 @@ def test_secrets_injection(db):
 
 
 def test_missing_required_secret_rejected(db, monkeypatch):
-    # Temporarily mark gpt-image2-pro's optional credential as required, verifying that missing it gives 400.
-    real = skill_metadata.read_manifest
-
-    def fake(slug):
-        m = real(slug)
-        if m and slug == "gpt-image2-pro":
-            m = dict(m)
-            m["required_secrets"] = [{"key": "IMAGE_GEN_API_KEY", "label": "Key", "required": True}]
-        return m
-
-    monkeypatch.setattr(skill_metadata, 'read_manifest', fake)
+    _declare_secret(monkeypatch, required=True)
     from core.infra.exceptions import BadRequestError
 
     with pytest.raises(BadRequestError):
-        skill_installation.install_marketplace_skill(db, "gpt-image2-pro", owner_user_id="userA", secrets={})
+        skill_installation.install_marketplace_skill(db, "diagram-design", owner_user_id="userA", secrets={})
 
 
 def test_annotate_installed_flags(db):

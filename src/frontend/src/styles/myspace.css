@@ -1,5 +1,9 @@
 /* 文件列表。打开画布时列表变窄，按 pane 容器收紧（见 ui.css）。 */
 .jx-space{container:pane / inline-size;min-height:100%;}
+/* 文件拖进页面时整块高亮；提示文字贴在可见区域里，长列表滚动后也看得到。我的空间与知识库共用。 */
+.jx-space,.jx-kbPane{position:relative;}
+.jx-paneDrop{position:absolute;inset:8px;z-index:20;border:1px dashed var(--color-primary);border-radius:12px;background:color-mix(in srgb,var(--color-bg-container) 88%,transparent);pointer-events:none;}
+.jx-paneDrop>span{position:sticky;top:40%;display:block;text-align:center;color:var(--color-text);}
 .jx-spacePage .jx-section+.jx-section{margin-top:-8px;}
 .jx-spacePage .jx-row{min-height:38px;}
 .jx-spacePage.is-images{max-width:1096px;}

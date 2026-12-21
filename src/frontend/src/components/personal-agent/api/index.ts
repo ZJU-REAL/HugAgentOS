@@ -212,7 +212,7 @@ export const personalApi = {
   memorySnapshots: (signal?: AbortSignal) => personalRequest<{ available: boolean; items?: MemorySnapshot[] }>(base + '/memory/snapshots', { signal }),
   restoreMemorySnapshot: (id: string) => personalRequest<{ restored: string; changed: string[] }>(base + '/memory/snapshots/' + encodeURIComponent(id) + '/restore', { method: 'POST' }),
   memoryLint: (signal?: AbortSignal) => personalRequest<MemoryLint>(base + '/memory/lint', { signal }),
-  workspaceTree: () => personalRequest<WorkspaceTree>(base + '/workspace/tree'),
+  workspaceTree: (limit?: number) => personalRequest<WorkspaceTree>(base + '/workspace/tree' + (limit ? '?limit=' + limit : '')),
   workspaceFile: (path: string, signal?: AbortSignal) => personalRequest<WorkspaceFile>(base + '/workspace/file?path=' + encodeURIComponent(path), { signal }),
   saveWorkspaceFile: (path: string, content: string, etag?: string) => personalRequest<WorkspaceFile>(base + '/workspace/file', { method: 'PUT', body: JSON.stringify({ path, content, etag }) }),
 };

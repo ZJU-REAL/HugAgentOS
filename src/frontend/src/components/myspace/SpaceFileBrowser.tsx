@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dropdown, message, type MenuProps } from 'antd';
 import {
   ArrowLeft, ChevronsUpDown, FileUp, FolderInput, FolderOpen, FolderPlus, FolderUp, Image, ListChecks, LoaderCircle,
-  MessageCircle, Plus, RefreshCw, TextCursorInput, Trash2, X,
+  MessageCircle, Plus, RefreshCw, TextCursorInput, Trash2, Users, X,
 } from 'lucide-react';
 import { t } from '../../i18n';
 import { useDelayedFlag } from '../../hooks';
+import { useFileDropZone } from '../../hooks/useFileDropZone';
 import { useIsMobileViewport } from '../../hooks/useIsMobileViewport';
 import { useCanvasStore } from '../../stores/canvasStore';
 import { useMySpaceStore } from '../../stores/mySpaceStore';
@@ -61,6 +62,7 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   const left = quota ? Math.max(quota - (usage?.used_bytes ?? 0), 0) : 0;
 
   const uploads = useSpaceUploads({ space: selected, path, usage: kind === 'personal' ? usage : null, onStored: reload });
+  const { dragActive, dropZoneProps } = useFileDropZone(!!writable, files => void uploads.upload(Array.from(files)));
   const sending = uploads.items.filter(item => item.state !== 'failed');
   const isMobile = useIsMobileViewport();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -196,12 +198,12 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
   const body = error ? <Blank inline error title={t('文件加载失败：{reason}', { reason: error.replace(/^Error: /, '') })} onRetry={reload} />
     : showSkeleton ? (images ? <ImageSkeleton /> : <ListSkeleton />)
     : pending ? <div aria-busy="true" />
-    : !selected ? <Blank inline title={t('暂未加入任何团队')} />
+    : !selected ? <Blank icon={<Users />} title={t('暂未加入任何团队')} />
     : !empty ? groups
     : query ? <Blank inline title={t('未找到“{name}”', { name: query })} action={<Button size="small" onClick={() => setQuery('')}>{t('清除搜索')}</Button>} />
-    : images ? <Blank inline title={t('暂无图片')} action={<Button size="small" onClick={() => setImages(false)}>{t('显示全部文件')}</Button>} />
-    : writable ? <Blank inline title={t('拖拽文件到此处上传，或')} action={<Button size="small" onClick={pickFiles}>{t('上传')}</Button>} />
-    : <Blank inline title={t('文件夹为空')} />;
+    : images ? <Blank icon={<Image />} title={t('暂无图片')} action={<Button onClick={() => setImages(false)}>{t('显示全部文件')}</Button>} />
+    : writable ? <Blank onPick={pickFiles} title={t('将文件拖到这里，或点击上传')} />
+    : <Blank icon={<FolderOpen />} title={t('文件夹为空')} />;
 
   const actions = picked ? <>
     <Button type="text" size="small" onClick={() => setPicked(new Set(entries.map(entry => entry.path)))}>{t('全选')}</Button>
@@ -220,8 +222,8 @@ export function SpaceFileBrowser({ kind }: { kind: 'personal' | 'team' }) {
       : <Button type="primary" onClick={pickFiles}>{t('上传')}</Button>)}
   </>;
 
-  return <section className="jx-space" aria-label={t('文件')} onDragOver={event => { if (writable) event.preventDefault(); }}
-    onDrop={event => { if (writable) { event.preventDefault(); void uploads.upload(Array.from(event.dataTransfer.files)); } }}>
+  return <section className="jx-space" aria-label={t('文件')} {...dropZoneProps}>
+    {dragActive && <div className="jx-paneDrop" role="status"><span>{t('松开以上传到“{name}”', { name })}</span></div>}
     <input ref={fileInput} type="file" multiple hidden accept={images ? 'image/*' : undefined}
       onChange={event => { void uploads.upload(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
     <input ref={folderInput} type="file" multiple hidden {...{ webkitdirectory: '', directory: '' }}

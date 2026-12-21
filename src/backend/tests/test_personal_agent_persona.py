@@ -64,6 +64,17 @@ def test_links_are_never_followed(workspace, tmp_path):
     assert kinds["MEMORY.md"] == "link" and kinds["memory"] == "link"
 
 
+def test_tree_lists_shallow_entries_first_and_honours_limit(workspace):
+    deep = workspace.joinpath("work", *"abcdefghij")
+    deep.mkdir(parents=True)
+    for i in range(30): (deep / f"f{i}.txt").write_text("x")
+    full = _pa_files.tree(IDENT)
+    top = [e["path"] for e in full["entries"] if e["path"].count("/") == 2]
+    assert "/workspace/work/a/b/c/d/e/f/g/h/i/j/f0.txt" in [e["path"] for e in full["entries"]]
+    assert not full["truncated"] and full["entries"][:len(top)] == [e for e in full["entries"] if e["path"] in top]
+    cut = _pa_files.tree(IDENT, limit=len(top))
+    assert cut["truncated"] and [e["path"] for e in cut["entries"]] == top
+
 def test_edit_requires_current_etag(workspace):
     current = _pa_files.read_file(IDENT, "SOUL.md")
     saved = _pa_files.write_file(IDENT, "/workspace/SOUL.md", "# 新的人格", current["etag"])
