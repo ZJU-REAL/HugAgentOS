@@ -4,6 +4,10 @@ import { usableActions, type ViewProps } from '../ViewProps';
 import { CiteTag, InlineActions, RawValue } from './shared';
 import { BarList, DonutChart, formatNumber, RadarChart, SeriesChart, type Point } from './svg/primitives';
 
+function toPoints(rows: Record<string, unknown>[], label: unknown, value: unknown, fallback: (n: number) => string): Point[] {
+  return rows.map((row, index) => ({ label: readText(row, label) || fallback(index + 1), value: readNumber(row, value) ?? 0 }));
+}
+
 export function ComparisonView({ data, map }: ViewProps) {
   const rows = readRecords(data, map.items ?? map.subjects);
   if (rows.length === 0) return <div className="jx-pv-empty">{t('暂无对比数据')}</div>;
@@ -60,12 +64,7 @@ export function ComparisonView({ data, map }: ViewProps) {
 const DONUT_MAX_SLICES = 8;
 
 export function DistributionView({ data, map }: ViewProps) {
-  const rows = readRecords(data, map.items);
-  const points: Point[] = rows
-    .map((row, index) => ({
-      label: readText(row, map.label) || t('第 {n} 项', { n: index + 1 }),
-      value: readNumber(row, map.value) ?? 0,
-    }))
+  const points = toPoints(readRecords(data, map.items), map.label, map.value, (n) => t('第 {n} 项', { n }))
     .filter((point) => point.value > 0);
 
   if (points.length === 0) return <div className="jx-pv-empty">{t('暂无分布数据')}</div>;
@@ -119,13 +118,7 @@ export function RankingView({ data, map, actions, ctx }: ViewProps) {
 const RADAR_MIN_AXES = 3;
 
 export function ScoreView({ data, map }: ViewProps) {
-  const rows = readRecords(data, map.items);
-  const points: Point[] = rows
-    .map((row, index) => ({
-      label: readText(row, map.label) || t('维度 {n}', { n: index + 1 }),
-      value: readNumber(row, map.value) ?? 0,
-    }))
-    .filter((point) => Number.isFinite(point.value));
+  const points = toPoints(readRecords(data, map.items), map.label, map.value, (n) => t('维度 {n}', { n }));
 
   if (points.length === 0) return <div className="jx-pv-empty">{t('暂无评价数据')}</div>;
 
@@ -189,23 +182,16 @@ export function TimelineView({ data, map, ctx }: ViewProps) {
 }
 
 export function TimeseriesView({ data, map }: ViewProps) {
-  const rows = readRecords(data, map.series ?? map.items);
-  const points: Point[] = rows
-    .map((row, index) => ({
-      label: readText(row, map.x) || String(index + 1),
-      value: readNumber(row, map.y) ?? 0,
-    }))
-    .filter((point) => Number.isFinite(point.value));
+  const points = toPoints(readRecords(data, map.series ?? map.items), map.x, map.y, String);
 
   if (points.length === 0) return <div className="jx-pv-empty">{t('暂无趋势数据')}</div>;
 
   const unit = typeof map.unit === 'string' ? map.unit : '';
-  const kind = map.kind === 'bar' ? 'bar' : 'line';
 
   return (
     <div className="jx-pv-analytic">
       {unit && <div className="jx-pv-analyticUnit">{t('单位：{unit}', { unit })}</div>}
-      <SeriesChart points={points} kind={kind} unit={unit} />
+      <SeriesChart points={points} kind={map.kind === 'bar' ? 'bar' : 'line'} unit={unit} />
     </div>
   );
 }

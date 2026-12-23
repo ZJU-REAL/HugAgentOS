@@ -1,4 +1,4 @@
-"""Automation service — CRUD for scheduled tasks and run history."""
+"""Scheduled tasks and their run history."""
 import uuid
 from typing import Any, Dict, List, Optional
 

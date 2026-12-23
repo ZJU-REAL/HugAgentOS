@@ -1,6 +1,5 @@
 import type { EditionMarketplaceItemFields } from '../editionMarketplaceTypes';
 
-// ── MCP Marketplace ─────────────────────────────────────────────────────────
 export interface McpMarketAuthField {
   key: string;
   label: string;

@@ -1,31 +1,17 @@
 """Regressions for desktop identity, explicit bindings and immutable runs."""
 from features.desktop.bridge import identity as bridge_identity
 
-import base64
-import json
-
 import pytest
 from features.desktop.capabilities import registry, manifest_order
 from core.capabilities.reference import cloud_ref, profile_id
-from features.desktop.bridge import client as bridge
-from features.desktop.bridge import skills as cloud_skills
+from tests.features.desktop.capabilities._cloud_identity import cloud_state, signed_token
 
 
 def _ordered_skill_manifest(st, manifest):
     return manifest_order.stamp(manifest, manifest_order.begin("skill", bridge_identity.require_account_profile(st)))
 
 
-def state(uid):
-    body = (
-        base64.urlsafe_b64encode(
-            json.dumps(
-                {"u": uid, "c": "center-" + uid, "a": 1, "h": "session-" + uid, "d": "device"}
-            ).encode()
-        )
-        .decode()
-        .rstrip("=")
-    )
-    return {"cloud_base": "https://cloud.example", "token": f"dcap2.{body}.sig"}
+state = cloud_state
 
 
 def _zip(files):
@@ -72,13 +58,7 @@ def _shell_id(center: str) -> str:
 
 
 def _state_v2(uid, epoch=1, nonce="one"):
-    claims = {
-        "u": "cloud-" + uid,
-        "c": "center-" + uid,
-        "a": epoch,
-        "h": "session-" + str(epoch),
-        "d": "device",
-        "n": nonce,
-    }
-    body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return {"cloud_base": "https://cloud.example", "token": "dcap2." + body + ".sig"}
+    token = signed_token(
+        u="cloud-" + uid, c="center-" + uid, a=epoch, h="session-" + str(epoch), d="device", n=nonce,
+    )
+    return {"cloud_base": "https://cloud.example", "token": token}

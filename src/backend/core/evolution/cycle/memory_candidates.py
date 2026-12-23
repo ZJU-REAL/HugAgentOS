@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from core.evolution.constants import ASSET_MEMORY, ASSET_SKILL, RISK_HIGH, RISK_MEDIUM
 from core.evolution.cycle import candidate_records
 from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
-from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.ir import EvolutionIR, Rollback
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,6 @@ def memory_candidates(
         if not decision.may_produce_candidate:
             continue
 
-        refs = [op.memory_ref for op in user_ops][:20]
         ir = EvolutionIR(
             target_kind="memory",
             target_asset_id="mem-" + hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12],
@@ -77,27 +76,22 @@ def memory_candidates(
             operation="merge" if any(op.operation == "merge" for op in user_ops) else "reweight",
             hypothesis=f"记忆库有 {len(user_ops)} 处需要重组：{reasons}",
             changes=[{"user_id": user_id, "operations": [op.to_dict() for op in user_ops]}],
-            evidence_refs=refs,
+            evidence_refs=[op.memory_ref for op in user_ops][:20],
             risk_tier=RISK_MEDIUM,
             scope={"level": "user", "user_id": user_id},
             rollback=Rollback(version_id="current", triggers=["user_disable"]),
             evaluation_plan={"replay_set": "personal", "primary_metric": "task_success"},
         )
-        try:
-            validate_ir(ir, credit_decision=decision.to_dict(), allowed_scopes=["user", "workspace"])
-        except InvariantViolation as violation:
-            logger.info("[evolution-loop] memory candidate rejected: %s", violation.code)
-            continue
-        if dry_run:
-            created.append({"dry_run": True, "kind": "memory", "user_id": user_id})
-            continue
-        candidate_id = candidate_records.persist_candidate(
-            ir, credit=decision.to_dict(), proposer="memory_engine", evidence_refs=refs
+        created += candidate_records.submit_candidate(
+            ir,
+            decision=decision,
+            proposer="memory_engine",
+            label="memory candidate",
+            entry={"kind": "memory", "user_id": user_id},
+            created_extra={"operations": len(user_ops)},
+            dry_run=dry_run,
+            allowed_scopes=["user", "workspace"],
         )
-        if candidate_id:
-            created.append(
-                {"candidate_id": candidate_id, "kind": "memory", "user_id": user_id, "operations": len(user_ops)}
-            )
     return created
 
 

@@ -15,8 +15,7 @@ interface MediaPlayerProps {
 }
 
 /**
- * Native audio/video player shared by the canvas sidebar and the file preview
- * pane. Authenticated surfaces stream through HTTP Range requests; public chat
+ * Authenticated surfaces stream through HTTP Range requests; public chat
  * buffers the file into a blob first (see usePublicMediaUrl).
  */
 export function MediaPlayer({ kind, src, name }: MediaPlayerProps) {

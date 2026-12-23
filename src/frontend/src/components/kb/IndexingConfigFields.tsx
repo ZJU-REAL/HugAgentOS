@@ -2,34 +2,14 @@ import { Input, InputNumber, Select, Switch, Tooltip } from 'antd';
 import type { ReactNode } from 'react';
 import { t } from '../../i18n';
 import { CHUNK_METHOD_OPTIONS } from '../../constants/knowledge';
-
-export interface IndexingConfigValues {
-  chunkMethod: string;
-  setChunkMethod: (v: string) => void;
-  parentChildIndexing: boolean;
-  setParentChildIndexing: (v: boolean) => void;
-  parentChunkSize: number;
-  setParentChunkSize: (v: number) => void;
-  childChunkSize: number;
-  setChildChunkSize: (v: number) => void;
-  overlapTokens: number;
-  setOverlapTokens: (v: number) => void;
-  autoKeywordsCount: number;
-  setAutoKeywordsCount: (v: number) => void;
-  autoQuestionsCount: number;
-  setAutoQuestionsCount: (v: number) => void;
-  separators: string;
-  setSeparators: (v: string) => void;
-  childSeparators: string;
-  setChildSeparators: (v: string) => void;
-}
+import type { useIndexingConfig } from './useIndexingConfig';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="jx-kbField"><span>{label}</span>{children}</label>;
 }
 
 /** 怎么分块：一行一项，名称在左，控件在右。平台和后台共用。 */
-export function IndexingConfigFields({ s }: { s: IndexingConfigValues }) {
+export function IndexingConfigFields({ s }: { s: ReturnType<typeof useIndexingConfig>['fields'] }) {
   const nested = s.parentChildIndexing;
   return <div className="jx-kbFields">
     <Field label={t('资料类型')}><Select value={s.chunkMethod} onChange={s.setChunkMethod} options={CHUNK_METHOD_OPTIONS} popupMatchSelectWidth={false} /></Field>

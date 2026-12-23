@@ -2,16 +2,10 @@ import type { ReactNode } from 'react';
 import type { ToolIconKind } from '../../utils/toolIconKind';
 
 /**
- * Line icons for host-owned tools.
- *
- * One icon per kind of action, not per tool function: the three knowledge-base
- * retrievers share the book, every shell entry point shares the terminal.
+ * Line icons for host-owned tools, one per kind of action, not per tool function.
  * Drawn on a 16px canvas with a 2px safe area, 1.5 stroke, round caps and
- * joins, no fill, `currentColor` — so a row tints the icon by colour alone
- * (grey when done, brand blue while running).
- *
- * Tools contributed by skills, plugins and MCP connectors keep their own logo
- * (`ToolCapabilityIcon`); these icons are only for what the host itself ships.
+ * joins, no fill, `currentColor`.
+ * Tools from skills, plugins and MCP connectors keep their own logo (`ToolCapabilityIcon`).
  */
 const DOC = 'M9.5 2H5A1.5 1.5 0 0 0 3.5 3.5v9A1.5 1.5 0 0 0 5 14h6a1.5 1.5 0 0 0 1.5-1.5V5z';
 const FOLDER = 'M2 12V4.5A1.5 1.5 0 0 1 3.5 3h2.4l1.5 1.5h5.1A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z';

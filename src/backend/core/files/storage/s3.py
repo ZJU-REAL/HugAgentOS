@@ -2,11 +2,12 @@
 
 import logging
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 from core.infra.exceptions import StorageError
 from core.files.storage.protocol import StorageBackend
-from core.files.storage.s3_directory import S3DirectoryOperations
+from core.files.storage.s3_directory import S3DirectoryOperations, is_not_found
 
 logger = logging.getLogger(__name__)
 
@@ -58,65 +59,59 @@ class S3StorageBackend(S3DirectoryOperations, StorageBackend):
             logger.error(f"Failed to initialize S3 storage backend: {e}")
             raise StorageError(operation="init", error=str(e))
 
-    def upload(self, file_path: str, storage_key: str) -> str:
+    @contextmanager
+    def _errors(self, operation: str, failure: str, during: str, *, missing: tuple[str, str] | None = None):
+        """Log a failed call and raise it as StorageError.
+
+        ``missing`` is (error code, storage key): that code means the object does not exist,
+        which is reported without an error log.
+        """
         try:
+            yield
+        except self.ClientError as e:
+            if missing and e.response['Error']['Code'] == missing[0]:
+                raise StorageError(operation=operation, error=f"File not found in S3: {missing[1]}")
+            logger.error(f"S3 ClientError during {during}: {e}")
+            raise StorageError(operation=operation, error=str(e))
+        except Exception as e:
+            logger.error(f"{failure}: {e}")
+            raise StorageError(operation=operation, error=str(e))
+
+    def upload(self, file_path: str, storage_key: str) -> str:
+        with self._errors("upload", "Failed to upload file to S3", "upload"):
             source = Path(file_path)
             if not source.exists():
                 raise StorageError(operation="upload", error=f"Source file not found: {file_path}")
             self.s3_client.upload_file(str(source), self.bucket, storage_key)
             logger.info(f"File uploaded to S3: {storage_key}")
             return f"s3://{self.bucket}/{storage_key}"
-        except self.ClientError as e:
-            logger.error(f"S3 ClientError during upload: {e}")
-            raise StorageError(operation="upload", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to upload file to S3: {e}")
-            raise StorageError(operation="upload", error=str(e))
 
     def upload_bytes(self, content: bytes, storage_key: str) -> str:
-        try:
+        with self._errors("upload", "Failed to upload bytes to S3", "upload"):
             self.s3_client.put_object(Bucket=self.bucket, Key=storage_key, Body=content)
             logger.info(f"Bytes uploaded to S3: {storage_key}")
             return f"s3://{self.bucket}/{storage_key}"
-        except self.ClientError as e:
-            logger.error(f"S3 ClientError during upload: {e}")
-            raise StorageError(operation="upload", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to upload bytes to S3: {e}")
-            raise StorageError(operation="upload", error=str(e))
 
     def download(self, storage_key: str, local_path: str) -> None:
-        try:
+        with self._errors("download", "Failed to download file from S3", "download", missing=("404", storage_key)):
             destination = Path(local_path)
             destination.parent.mkdir(parents=True, exist_ok=True)
             self.s3_client.download_file(self.bucket, storage_key, str(destination))
             logger.info(f"File downloaded from S3: {storage_key}")
-        except self.ClientError as e:
-            if e.response['Error']['Code'] == '404':
-                raise StorageError(operation="download", error=f"File not found in S3: {storage_key}")
-            logger.error(f"S3 ClientError during download: {e}")
-            raise StorageError(operation="download", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to download file from S3: {e}")
-            raise StorageError(operation="download", error=str(e))
 
     def download_bytes(self, storage_key: str) -> bytes:
-        try:
+        with self._errors(
+            "download", "Failed to download bytes from S3", "download", missing=("NoSuchKey", storage_key)
+        ):
             response = self.s3_client.get_object(Bucket=self.bucket, Key=storage_key)
             content = response['Body'].read()
             logger.info(f"Bytes downloaded from S3: {storage_key}")
             return content
-        except self.ClientError as e:
-            if e.response['Error']['Code'] == 'NoSuchKey':
-                raise StorageError(operation="download", error=f"File not found in S3: {storage_key}")
-            logger.error(f"S3 ClientError during download: {e}")
-            raise StorageError(operation="download", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to download bytes from S3: {e}")
-            raise StorageError(operation="download", error=str(e))
 
     def generate_presigned_url(self, storage_key: str, expires_in: int = 900) -> str:
-        try:
+        with self._errors(
+            "generate_presigned_url", "Failed to generate presigned URL", "presigned URL generation"
+        ):
             expiry = expires_in if expires_in != 900 else self.presigned_url_expiry
             url = self.s3_client.generate_presigned_url(
                 'get_object', Params={'Bucket': self.bucket, 'Key': storage_key}, ExpiresIn=expiry,
@@ -127,31 +122,17 @@ class S3StorageBackend(S3DirectoryOperations, StorageBackend):
                 url = f"https://{self.cdn_domain}{parsed.path}?{parsed.query}"
             logger.info(f"Presigned URL generated for: {storage_key}")
             return url
-        except self.ClientError as e:
-            logger.error(f"S3 ClientError during presigned URL generation: {e}")
-            raise StorageError(operation="generate_presigned_url", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to generate presigned URL: {e}")
-            raise StorageError(operation="generate_presigned_url", error=str(e))
 
     def delete(self, storage_key: str) -> None:
-        try:
+        with self._errors("delete", "Failed to delete file from S3", "delete"):
             self.s3_client.delete_object(Bucket=self.bucket, Key=storage_key)
             logger.info(f"File deleted from S3: {storage_key}")
-        except self.ClientError as e:
-            logger.error(f"S3 ClientError during delete: {e}")
-            raise StorageError(operation="delete", error=str(e))
-        except Exception as e:
-            logger.error(f"Failed to delete file from S3: {e}")
-            raise StorageError(operation="delete", error=str(e))
 
     def exists(self, storage_key: str) -> bool:
         try:
             self.s3_client.head_object(Bucket=self.bucket, Key=storage_key)
             return True
-        except self.ClientError as exc:
-            if str(exc.response.get("Error", {}).get("Code")) in ("404", "NoSuchKey", "NotFound"):
-                return False
-            raise StorageError(operation="exists", error=type(exc).__name__) from exc
         except Exception as exc:
+            if isinstance(exc, self.ClientError) and is_not_found(exc):
+                return False
             raise StorageError(operation="exists", error=type(exc).__name__) from exc

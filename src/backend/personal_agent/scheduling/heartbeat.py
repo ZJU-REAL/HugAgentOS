@@ -24,7 +24,7 @@ from core.config.personal_agent_settings import personal_agent_settings
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from core.db.repository.chat import ChatMessageRepository
-from core.infra.time import utc_now
+from core.infra.time import as_utc, utc_now
 from personal_agent import access
 from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalWorkItem
 from personal_agent.constants import (
@@ -157,29 +157,19 @@ def _load_locked_hb(db, uid):
 
 def _mutate_agent_hb(agent_id, mutate, *, skip_locked=False, default=None):
     with SessionLocal() as db:
-        q = select(PersonalAgent).where(PersonalAgent.id == agent_id)
-        agent = db.scalar(q.with_for_update(skip_locked=True) if skip_locked else q.with_for_update())
+        agent = db.scalar(select(PersonalAgent).where(PersonalAgent.id == agent_id).with_for_update(skip_locked=skip_locked))
         if agent is None:
             if skip_locked:
                 db.commit()
             return default
         config = dict(agent.config or {})
         hb = settings(config)
-        changed, result = mutate(agent, config, hb)
+        changed, result = mutate(hb)
         if changed:
             _store(agent, {**config, "heartbeat": hb})
         if changed or skip_locked:
             db.commit()
         return result
-
-def _dt(epoch):
-    return datetime.fromtimestamp(epoch, utc_zone.utc)
-
-def _epoch(moment):
-    if moment is None: return None
-    return (moment if moment.tzinfo else moment.replace(tzinfo=utc_zone.utc)).timestamp()
-
-# ---------------------------------------------------------------- settings
 
 def _minutes_of_day(value):
     match = re.fullmatch(r"([01]\d|2[0-3]):([0-5]\d)", value if isinstance(value, str) else "")
@@ -253,8 +243,6 @@ def view(config, db=None, agent=None):
             "proactive": {**state, "backoff": backoff(state)},
             "unavailable": unavailable(db, agent) if db is not None and agent is not None else []}
 
-# ---------------------------------------------------------------- time
-
 def local(now, timezone):
     from personal_agent.scheduling.schedules import zone
     return datetime.fromtimestamp(now, zone(timezone))
@@ -324,8 +312,6 @@ def due(hb, timezone, now, active, offset, audit=None):
     if ready > now: return None, ready, state
     return "idle", now, state
 
-# ---------------------------------------------------------------- checklist
-
 def checklist_items(text):
     """The checklist without comments, headings, blank lines and empty list items."""
     text = re.sub(r"<!--.*?-->", "", text or "", flags=re.DOTALL)
@@ -338,8 +324,7 @@ def checklist_items(text):
     return "\n".join(lines).strip()
 
 def read_checklist(agent_id):
-    from personal_agent.workspace.files import WorkspaceUnavailable
-    from personal_agent.workspace.files import read_text
+    from personal_agent.workspace.files import WorkspaceUnavailable, read_text
     try: return read_text(agent_id, HEARTBEAT_FILE)
     except (WorkspaceUnavailable, OSError): return None
 
@@ -348,13 +333,11 @@ def ensure_checklist(agent_id, name=None, first=False):
     empty template of the older heartbeat. A list the user changed or emptied is never replaced.
     True when written, False when left as it is, None when the workspace could not be reached.
 
-    Called once, when the scheduler first looks at the agent (_before_lock): an empty list is how the user stops
+    Called once, when the scheduler first looks at the agent (_look): an empty list is how the user stops
     the checks, so it must not be filled again later. It opens its own sessions: call it without a row lock."""
-    from personal_agent.workspace.files import WorkspaceUnavailable
+    from personal_agent.workspace.files import WorkspaceUnavailable, read_file, write_file
     from personal_agent.workspace.persona import ensure_seeded
     from personal_agent.workspace.prompting import prompt_part
-    from personal_agent.workspace.files import read_file
-    from personal_agent.workspace.files import write_file
     try:
         ensure_seeded(agent_id)
         template = prompt_part("template_heartbeat").replace("{name}", name or DEFAULT_NAME) + "\n"
@@ -377,20 +360,18 @@ def ensure_checklist(agent_id, name=None, first=False):
         log.info("Proactive list not written (%s)", type(exc).__name__)
         return None
 
-# ---------------------------------------------------------------- scheduling
-
 def last_active_at(db, agent, now=None):
     """When the owner last did something in the last hours: wrote to the agent, or started a run in an
     ordinary chat. Runs the agent itself started do not count: its own conversation and task chats are
     reserved chats, and the runs its tasks start in the owner's chats are known by their operations."""
     from personal_agent.scheduling.proactive_probe import agent_runs, own_runs
     now = now or time.time()
-    since = _dt(now - ACTIVE_LOOKBACK_SEC)
+    since = datetime.fromtimestamp(now - ACTIVE_LOOKBACK_SEC, utc_zone.utc)
     wrote = db.scalar(select(func.max(PersonalMessageInbox.created_at)).where(PersonalMessageInbox.agent_id == agent.id,
         PersonalMessageInbox.kind == "message", PersonalMessageInbox.created_at >= since))
     ran = db.scalar(select(func.max(ChatRun.created_at)).join(ChatSession, ChatSession.chat_id == ChatRun.chat_id)
         .where(own_runs(agent.user_id, agent_runs(db, agent.user_id, now - ACTIVE_LOOKBACK_SEC)), ChatRun.created_at >= since))
-    stamps = [_epoch(stamp) for stamp in (wrote, ran) if stamp]
+    stamps = [as_utc(stamp).timestamp() for stamp in (wrote, ran) if stamp]
     return max(stamps) if stamps else None
 
 def check(db, agent, hb, now, manual=False):
@@ -455,7 +436,7 @@ def _remember_leads(state, found, now):
 def _wrote_since(db, agent, sent):
     """Whether the owner wrote to the agent after the summary sent at `sent`."""
     return bool(db.scalar(select(PersonalMessageInbox.message_id).where(PersonalMessageInbox.agent_id == agent.id,
-        PersonalMessageInbox.kind == "message", PersonalMessageInbox.created_at > _dt(sent)).limit(1)))
+        PersonalMessageInbox.kind == "message", PersonalMessageInbox.created_at > datetime.fromtimestamp(sent, utc_zone.utc)).limit(1)))
 
 def _decide(hb, timezone, now, active, agent_id, wrote=None):
     """(window, next_check, ask): what is due now, with the owner's answer to the last summary taken in.
@@ -572,12 +553,9 @@ def fire_one(db, uid, now, hold=None):
 
     What is read is read before the lock (_look); under the lock only next_run, pending and what the
     look decided on are checked again, and the admission is written."""
-    from personal_agent.identity.config import locked_agent
     from personal_agent.scheduling.schedules import resync, user_zone
     look = _look(db, uid, now, hold)
-    agent = locked_agent(db, uid)
-    config = dict(agent.config or {})
-    hb = settings(config)
+    agent, config, hb = _load_locked_hb(db, uid)
     if not _scheduled(hb, now):
         # Nothing is due here. A column that says otherwise is put right, or the row would be read in every sweep.
         resync(db, agent, config)
@@ -662,13 +640,10 @@ def is_seeded(config):
 def seed_one(db, uid, now=None):
     """Schedule an agent for proactive checks: set next_run and mark the windows already past as done.
     True when seeded. New and old agents take the same path; an older "enabled: false" does not count,
-    the switch is gone. The default list is written when the agent is first looked at (_before_lock)."""
-    from personal_agent.identity.config import locked_agent
+    the switch is gone. The default list is written when the agent is first looked at (_look)."""
     from personal_agent.scheduling.schedules import user_zone
     now = now or time.time()
-    agent = locked_agent(db, uid)
-    config = dict(agent.config or {})
-    hb = settings(config)
+    agent, config, hb = _load_locked_hb(db, uid)
     state = dict(hb.get("proactive") or {})
     if state.get("seeded") or agent.status != "ready" or not access.allowed(db, agent.user_id):
         db.rollback()
@@ -715,11 +690,12 @@ def seed_all(db, now=None):
 def run_now(db, uid, now=None):
     """Start one check at once for the user. The times and the daily limit do not apply."""
     from personal_agent.scheduling.schedules import user_zone
-    from personal_agent.identity.config import locked_agent
     now = now or time.time()
 
-    def too_soon(hb):
-        return bool(hb.get("manual_at") and now - hb["manual_at"] < MANUAL_INTERVAL_SEC)
+    def refuse_too_soon(hb):
+        if hb.get("manual_at") and now - hb["manual_at"] < MANUAL_INTERVAL_SEC:
+            db.rollback()
+            raise ValueError("Wait a minute before the next proactive check")
 
     # As for a scheduled check: what is read is read before the row is locked.
     agent = db.scalar(select(PersonalAgent).where(PersonalAgent.user_id == str(uid)).execution_options(populate_existing=True))
@@ -727,9 +703,7 @@ def run_now(db, uid, now=None):
     config = dict(agent.config or {})
     hb = settings(config)
     agent_id, name, state = agent.id, config.get("name"), hb.get("proactive") or {}
-    if too_soon(hb):
-        db.rollback()
-        raise ValueError("Wait a minute before the next proactive check")
+    refuse_too_soon(hb)
     db.rollback()
     if state.get("seeded") and not state.get("listed"): _ensure_listed(db, uid, agent_id, name)
     reason = check(db, agent, hb, now, manual=True)
@@ -739,12 +713,8 @@ def run_now(db, uid, now=None):
     found = _leads(db, agent, hb, "manual", now, None)
     links = has_news(read_checklist(agent_id))
     db.rollback()
-    agent = locked_agent(db, uid)
-    config = dict(agent.config or {})
-    hb = settings(config)
-    if too_soon(hb):
-        db.rollback()
-        raise ValueError("Wait a minute before the next proactive check")
+    agent, config, hb = _load_locked_hb(db, uid)
+    refuse_too_soon(hb)
     ident = admit(db, agent, HEARTBEAT_KEY_PREFIX + "manual:" + str(int(now * 1000)), int(now), now, manual=True, window="manual", found=found)
     state = dict(hb.get("proactive") or {})
     state["pending"] = {"window": "manual", "attempt": 1, "at": now}
@@ -777,7 +747,7 @@ def record(agent_id, outcome, now=None):
     """Store how a check ended (TURN_OUTCOMES or task outcome)."""
     now = now or time.time()
 
-    def _apply(_agent, _config, hb):
+    def _apply(hb):
         stats = dict(hb.get("stats") or {})
         stats[outcome] = stats.get(outcome, 0) + 1
         state = dict(hb.get("proactive") or {})
@@ -795,8 +765,6 @@ def record(agent_id, outcome, now=None):
         return True, None
 
     _mutate_agent_hb(agent_id, _apply)
-
-# ---------------------------------------------------------------- what the user was told
 
 # A tag that names a matter (constants.TAG_ID, TAG_KINDS say how models really write them).
 KNOWN_TAG = re.compile(r"^[ \t]*[(（][ \t]*(?:ref[ \t]*[:：]?[ \t]*(" + TAG_KINDS + "[:_]" + TAG_ID + ")"
@@ -923,7 +891,7 @@ def remember_told(agent_id, refs, now=None, text=None):
     raw_refs = list(dict.fromkeys(ref for ref in refs or [] if isinstance(ref, str) and ref))
     if not raw_refs and not text: return
 
-    def _apply(_agent, _config, hb):
+    def _apply(hb):
         told = {news_ref(item["ref"]): {**item, "ref": news_ref(item["ref"])} for item in _told(hb, now)}
         state = dict(hb.get("proactive") or {})
         names = state.get("lead_names") or {}
@@ -970,7 +938,7 @@ def dismiss_told(agent_id, refs, now=None):
     raw_refs = [ref.strip().strip("()（）") for ref in refs or [] if isinstance(ref, str) and ref.strip()]
     if not raw_refs: return []
 
-    def _apply(_agent, _config, hb):
+    def _apply(hb):
         told = {item["ref"]: dict(item) for item in _told(hb, now)}
         state = hb.get("proactive") or {}
         resolved = resolve_refs(raw_refs, {**(state.get("leads") or {}), **told})
@@ -1007,7 +975,7 @@ def first_summary_note(agent_id):
     if agent_id in _introduced: return None
     news = "资讯" in checklist_items(read_checklist(agent_id))
 
-    def _apply(_agent, _config, hb):
+    def _apply(hb):
         state = dict(hb.get("proactive") or {})
         note = None
         if not state.get("introduced"):
@@ -1019,12 +987,9 @@ def first_summary_note(agent_id):
 
     return _mutate_agent_hb(agent_id, _apply, skip_locked=True)
 
-# ---------------------------------------------------------------- the check's turn
-
 def is_stale(row, now=None):
-    created = row.created_at
+    created = as_utc(row.created_at)
     if created is None: return False
-    if created.tzinfo is None: created = created.replace(tzinfo=utc_zone.utc)
     return ((now or utc_now()) - created).total_seconds() > STALE_SEC
 
 def _alerts(db, chat_id, now=None):
@@ -1056,8 +1021,7 @@ def prompt_block(db, agent, payload=None):
     """The check's rules, what this window is about, the user's list, the platform's leads, the matters
     already told and the recent proactive messages. payload is the Trigger's: its window and leads."""
     from personal_agent.scheduling import proactive_probe
-    from personal_agent.workspace.prompting import _truncate
-    from personal_agent.workspace.prompting import prompt_part
+    from personal_agent.workspace.prompting import _truncate, prompt_part
     from personal_agent.scheduling.schedules import user_zone, zone
     payload = payload or {}
     window, found = payload.get("window"), payload.get("found")
@@ -1078,8 +1042,6 @@ def prompt_block(db, agent, payload=None):
     # Said last, where it is read last: found in live runs, a rule in the middle of the block is not kept.
     lines += ["", LAST_WORD]
     return "\n".join(lines)
-
-# ---------------------------------------------------------------- cleanup
 
 def _sweep(fd, cutoff, depth=0):
     """Remove the files older than cutoff below the open directory fd. Links are removed, never followed."""

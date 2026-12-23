@@ -202,7 +202,7 @@ class CompactingAgent(ManifestBoundAgent):
             if trailing is not None:
                 from core.llm.context.budget import estimate_history_tokens
 
-                return obs.tokens + (estimate_history_tokens(trailing) if trailing else 0)
+                return obs.tokens + estimate_history_tokens(trailing)
         return self._estimate_prompt_tokens()
 
     def _estimate_prompt_tokens(self) -> int:

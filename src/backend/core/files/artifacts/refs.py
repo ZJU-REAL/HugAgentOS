@@ -1,8 +1,4 @@
-"""Artifact reference helpers — pure data utilities over tool-result payloads.
-
-Kept in core so tools and artifact services can use them without importing an
-API route module.
-"""
+"""Artifact reference helpers — pure data utilities over tool-result payloads."""
 
 import json
 import logging
@@ -23,9 +19,9 @@ def infer_artifact_type(mime_type: str) -> str:
 def resolve_artifact_storage_key(file_id: str, storage_key: Optional[str] = None) -> Optional[str]:
     """Resolve the real storage_key for an artifact.
 
-    Tool results and historical DB rows may only store a placeholder key such as
-    ``artifacts/<file_id>``. The artifact registry keeps the authoritative key,
-    including the file extension required by OSS/local object lookup.
+    Tool results and historical DB rows may only hold a placeholder ``artifacts/<file_id>``;
+    the artifact registry keeps the authoritative key, including the file extension that
+    OSS/local object lookup needs.
     """
     if not file_id:
         return storage_key

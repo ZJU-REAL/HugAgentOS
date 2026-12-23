@@ -2,7 +2,7 @@ import { apiRequest, unwrapData } from '../../api';
 import type { ProjectItem } from '../../types';
 import { t } from '../../i18n';
 
-interface FolderNode {
+export interface FolderNode {
   folder_id: string;
   name: string;
   children?: FolderNode[];

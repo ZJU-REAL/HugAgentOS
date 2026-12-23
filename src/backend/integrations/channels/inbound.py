@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 import core.chat.runtime.admission as admission
 from integrations.channels.protocol import InboundMsg
-from integrations.channels.registry import get_adapter
+from integrations.channels.registry import current_relay_adapter, get_adapter
 from core.db.engine import SessionLocal
 from integrations.channels.models import ChannelConnection
 from integrations.channels.repository import ChannelConnectionRepository
@@ -39,18 +39,28 @@ async def handle_inbound(msg: InboundMsg) -> None:
         return
     if not (msg.text or "").strip() and not msg.attachments:
         return
-    # #1 Per-conversation serialization: until an in-progress run finishes, later messages in the same conversation queue up, avoiding history races/corruption.
+    # Per-conversation serialization: until an in-progress run finishes, later messages in the same conversation queue up, avoiding history races/corruption.
     async with inbound_state.conv_locks[inbound_sessions.conv_key(msg)]:
         await process_inbound(msg)
 
 
 def _inbound_target(db, channel_id: str) -> Optional[ChannelConnection]:
-    conn = ChannelConnectionRepository(db).get_by_id(channel_id)
-    if conn is None or not conn.enabled:
-        return None
-    _ = conn.config  # force-load the credential column so it remains usable after detaching
-    db.expunge(conn)
-    return conn
+    return ChannelConnectionRepository(db).get_enabled_detached(channel_id)
+
+
+def _set_relay_error(message: str) -> None:
+    relay = current_relay_adapter()
+    if relay:
+        relay.error = message
+
+
+async def _notify_failure(adapter, conn, msg: InboundMsg, placeholder_id, notice: str) -> None:
+    try:
+        await inbound_delivery.replace_placeholder(
+            adapter, conn, msg, placeholder_id, f"⚠️ {notice}"
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug("[channels] 失败消息回推异常", exc_info=True)
 
 
 def _observe(db, channel_id: str, msg: InboundMsg) -> None:
@@ -90,7 +100,7 @@ def _admit_run(db, msg: InboundMsg, chat_id: str, user_text: str, uploaded_files
     # models (Qwen family especially) tend to emit shallow filler like "I'll get right on X"
     # without actually landing on tool calls, idling repeatedly across turns. Thinking never
     # leaks into the channel reply: it arrives as separate thinking events, which
-    # _collect_reply ignores (it only accumulates content/meta).
+    # collect_reply ignores (it only accumulates content/meta).
     context = build_runtime_context(
         model_name=None, user_id=owner_id, chat_id=chat_id, enable_thinking=True,
         uploaded_files=uploaded_files,
@@ -118,11 +128,11 @@ def _admit_run(db, msg: InboundMsg, chat_id: str, user_text: str, uploaded_files
     # prompt/tools/model/knowledge bases), via the workflow's direct sub-agent mode. NULL →
     # unset, run with the owner's default capabilities (main agent).
     # Note: the sub-agent carries its own capability bindings, which override the whitelist
-    # narrowing from _resolve_enabled above — this is intended behavior.
+    # narrowing from resolve_enabled above — this is intended behavior.
     direct_agent_id = conn.agent_id or (conn.config or {}).get("desktop_relay_agent_id")
     if direct_agent_id:
         context["agent_id"] = direct_agent_id
-    # #7 Trigger A: let the agent self-create scheduled delivery tasks within this conversation
+    # Let the agent self-create scheduled delivery tasks within this conversation
     context["channel_origin"] = {
         "channel_id": conn.channel_id,
         "conversation_id": msg.external_conversation_id,
@@ -227,11 +237,9 @@ async def process_inbound(msg: InboundMsg) -> None:
 
         chat_id = await run_in_session(_session_for, conn.channel_id, msg)
 
-        # #4 Placeholder first. Everything below this line does real network work —
+        # Placeholder first. Everything below this line does real network work —
         # downloading attachments, pulling group history — and the placeholder exists
-        # precisely so the user is not staring at nothing while that happens. It used to be
-        # sent after the whole prep stage, which put ~1s of history pull ahead of any visible
-        # feedback and read as the bot being slow to react.
+        # precisely so the user is not staring at nothing while that happens.
         # Prefer the channel's send_placeholder (DingTalk: robot API, recallable) — only that
         # path yields a message_id supporting the later edit/recall-replace; otherwise plain
         # send_text.
@@ -243,16 +251,14 @@ async def process_inbound(msg: InboundMsg) -> None:
         except Exception:  # noqa: BLE001
             logger.debug("[channels] 占位消息发送失败", exc_info=True)
 
-        # Inbound attachments: download → store as Artifact → uploaded_files
         uploaded_files = await inbound_attachments.ingest_attachments(adapter, conn, owner_id, chat_id, msg)
-        # File-only message with no text → synthesize a one-line user prompt
         if (msg.text or "").strip():
             user_text = msg.text
         elif uploaded_files:
             user_text = "[收到文件] " + "、".join(f.get("name", "") for f in uploaded_files)
         else:
             return
-        # #5 Label the speaker in group scenarios so the agent can tell multi-person conversations apart
+        # Label the speaker in group scenarios so the agent can tell multi-person conversations apart
         if msg.chat_type == "group":
             user_text = f"{inbound_observation.speaker_label(msg)}：{user_text}"
             # Deterministic incremental pull, before draining: whatever the platform pushed
@@ -272,17 +278,12 @@ async def process_inbound(msg: InboundMsg) -> None:
         )
     except Exception:
         logger.exception("[channels] inbound 准备阶段失败 channel_id=%s", msg.channel_id)
-        from integrations.channels.registry import current_relay_adapter
-        if current_relay_adapter():
-            current_relay_adapter().error = "本机机器人准备失败"
+        _set_relay_error("本机机器人准备失败")
         return
 
-    # (The placeholder is sent inside the prep stage above, before attachment download and
-    # history pull — those are the slow parts it needs to cover.)
-
-    # §13 Channel adaptation: IM clients like Feishu have no approval UI for MySpace write
+    # Channel adaptation: IM clients like Feishu have no approval UI for MySpace write
     # operations. Without pre-authorization, the gate would suspend on a MySpace write waiting
-    # for out-of-band user confirmation (_collect_reply only recognizes content/meta;
+    # for out-of-band user confirmation (collect_reply only recognizes content/meta;
     # file_confirm is dropped) → stuck until the 2h timeout with the placeholder never updated.
     # The bot runs as the owner, and in private chat the message sender is the owner themselves,
     # so pre-mark this session as allowed — equivalent to the owner approving their own write.
@@ -308,46 +309,27 @@ async def process_inbound(msg: InboundMsg) -> None:
     except Exception as exc:
         await run_in_session(_abandon, accepted_run.run_id, str(exc))
         logger.exception("[channels] inbound run 启动失败 channel_id=%s", msg.channel_id)
-        from integrations.channels.registry import current_relay_adapter
-        if current_relay_adapter():
-            current_relay_adapter().error = "本机机器人启动失败"
-        try:
-            await inbound_delivery.replace_placeholder(
-                adapter, conn, msg, placeholder_id, "⚠️ 处理出错了，请稍后重试。"
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("[channels] 失败消息回推异常", exc_info=True)
+        _set_relay_error("本机机器人启动失败")
+        await _notify_failure(adapter, conn, msg, placeholder_id, "处理出错了，请稍后重试。")
         return
 
     try:
-        from integrations.channels.registry import current_relay_adapter
         relay_adapter = current_relay_adapter()
         if relay_adapter:
             relay_adapter.record_run(run.run_id, owner_id)
         reply, gen_artifacts = await inbound_delivery.collect_reply(run.run_id)
     except Exception as exc:
         logger.exception("[channels] inbound run 失败 channel_id=%s", msg.channel_id)
-        if relay_adapter:
-            relay_adapter.error = "本机机器人执行失败"
-        notice = (
-            str(exc).strip()
-            if isinstance(exc, inbound_delivery.ChannelRunError) and str(exc).strip()
-            else "处理出错了，请稍后重试。"
+        _set_relay_error("本机机器人执行失败")
+        detail = str(exc).strip() if isinstance(exc, inbound_delivery.ChannelRunError) else ""
+        await _notify_failure(
+            adapter, conn, msg, placeholder_id, detail or "处理出错了，请稍后重试。"
         )
-        try:
-            await inbound_delivery.replace_placeholder(adapter, conn, msg, placeholder_id, f"⚠️ {notice}")
-        except Exception:  # noqa: BLE001
-            logger.debug("[channels] 失败消息回推异常", exc_info=True)
         return
 
-    # Note: the assistant reply is **not persisted here**. start_run's background executor
-    # (chat_run_executor) already persists the assistant message together with
-    # usage/model/tool_calls/artifacts when the stream ends. Saving another one here would create
-    # a **duplicate assistant message**, and one without usage (tokens recorded as 0) — exactly
-    # the root cause of "input/output tokens are both 0" in channel sessions. We only use the
-    # reply text to push back to the channel, without persisting again.
-
-    # Push back: text (placeholder edit + follow-up chunks) + generated files
+    # The assistant reply is **not persisted here**: start_run's background executor already
+    # saves it with usage/model/tool_calls/artifacts when the stream ends. Saving it again would
+    # create a duplicate message without usage (tokens recorded as 0).
     try:
         if reply:
             await inbound_delivery.deliver_reply(adapter, conn, msg, reply, placeholder_id)
@@ -363,5 +345,4 @@ async def process_inbound(msg: InboundMsg) -> None:
                     logger.warning("[channels] 文件回传失败 name=%s kind=%s", name, fr.error_kind)
     except Exception:
         logger.exception("[channels] inbound 回推阶段失败 channel_id=%s", msg.channel_id)
-        if relay_adapter:
-            relay_adapter.error = "本机机器人回复回传失败"
+        _set_relay_error("本机机器人回复回传失败")

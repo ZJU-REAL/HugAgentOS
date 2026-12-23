@@ -166,7 +166,7 @@ def resolve_enabled_capabilities(
 def _apply_desktop_cloud_bridge(ids, kind: str):
     try:
         apply = bridge_gateway.apply_to_enabled_skill_ids if kind == "skill" else bridge_gateway.apply_to_enabled_mcp_ids
-        return apply(list(ids) if ids is not None else None)
+        return apply(list(ids))
     except Exception:  # noqa: BLE001
         return ids
 
@@ -197,8 +197,6 @@ def build_runtime_context(
         "enabled_kbs": enabled_kbs, "memory_enabled": memory_enabled,
         "memory_write_enabled": memory_write_enabled, "reranker_enabled": reranker_enabled,
     }
-
-
 
 
 def _referenced_file_ids(*file_lists: Any) -> List[str]:

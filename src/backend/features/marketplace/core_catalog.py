@@ -78,14 +78,8 @@ class MarketplaceCatalogProvider:
         return True
 
     def mcp_version(self, db, slug):
-        from core.infra.exceptions import ResourceNotFoundError
         from features.marketplace import mcp_versions
-        from features.marketplace.models import McpMarketItem
-        item = db.query(McpMarketItem).filter(
-            McpMarketItem.slug == slug, McpMarketItem.deleted_at.is_(None), McpMarketItem.status == "active",
-        ).first()
-        if not item:
-            raise ResourceNotFoundError("mcp_market_item", slug)
+        item = mcp_versions.require_installable_item(db, slug)
         return item, mcp_versions.version_for_item(db, item)
 
     def normalize_auth_config(self, config, schema):

@@ -21,22 +21,17 @@ def _extra_dict(obj: Any) -> Dict[str, Any]:
     extra = getattr(obj, "extra_data", None)
     return extra if isinstance(extra, dict) else {}
 
-def _doc_summary(document: KBDocument, *, default_uploaded_at: bool = False) -> Dict[str, Any]:
-    uploaded = (
-        document.uploaded_at.isoformat() if document.uploaded_at else ""
-    ) if default_uploaded_at else document.uploaded_at.isoformat()
+def _doc_summary(document: KBDocument) -> Dict[str, Any]:
     return {
         "document_id": document.document_id,
         "kb_id": document.kb_id,
         "title": document.title,
         "filename": document.filename,
         "size_bytes": document.size_bytes,
-        "uploaded_at": uploaded,
+        "uploaded_at": document.uploaded_at.isoformat() if document.uploaded_at else "",
     }
 
 class KBService:
-    """Service for knowledge base operations."""
-
     def __init__(self, db: Session):
         self.db = db
         self.repo = KBRepository(db)
@@ -160,7 +155,6 @@ class KBService:
         initial_grants: Optional[list[tuple[str, str]]] = None,
         granted_by: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Create a new KB space."""
         space = self.repo.create_space({
             "kb_id": f"kb_{uuid.uuid4().hex[:16]}",
             "user_id": user_id,
@@ -196,7 +190,6 @@ class KBService:
         index_modes: Optional[List[str]] = None,
         wiki_config: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Update an existing KB space."""
         space = self._require_admin_space(kb_id, user_id, "kb.space.update.failed")
         if not space:
             return None
@@ -246,7 +239,6 @@ class KBService:
         storage_key: str,
         checksum: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Upload a document to KB space."""
         space = self.repo.get_space(kb_id)
         if space and self._is_system_managed_space(space):
             raise PermissionError("System managed KB space does not allow manual uploads")
@@ -284,7 +276,7 @@ class KBService:
         chunk_method = space.chunk_method or "semantic"
         for document in self._list_all_space_documents(kb_id):
             if _extra_dict(document).get("source_artifact_id") == artifact_id:
-                return {**_doc_summary(document, default_uploaded_at=True), "already_exists": True, "chunk_method": chunk_method}
+                return {**_doc_summary(document), "already_exists": True, "chunk_method": chunk_method}
         from features.knowledge.quota import enforce_private_kb_upload
         size_bytes = artifact.size_bytes or 0
         enforce_private_kb_upload(self.db, space, size_bytes)
@@ -305,7 +297,7 @@ class KBService:
             details={"kb_id": kb_id, "artifact_id": artifact_id},
         )
         return {
-            **_doc_summary(document, default_uploaded_at=True),
+            **_doc_summary(document),
             "already_exists": False,
             "chunk_method": chunk_method,
             "indexing_config": _extra_dict(space).get("indexing_config"),

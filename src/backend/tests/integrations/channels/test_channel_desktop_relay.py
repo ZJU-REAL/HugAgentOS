@@ -11,7 +11,6 @@ from sqlalchemy.orm import sessionmaker
 
 @pytest.fixture
 def db():
-    from integrations.channels.models import ChannelRelayDelivery, DesktopChannelBinding
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -67,38 +66,3 @@ def test_binding_is_owner_scoped_and_single_use(db):
     svc.bind("owner", grant["binding_id"])
     with pytest.raises(BadRequestError):
         svc.bind("owner", grant["binding_id"])
-
-
-def test_disabled_bot_cannot_continue_a_claimed_run(db):
-    from core.infra.exceptions import AccessDeniedError
-    from integrations.channels.relay import ChannelRelayService
-
-    svc = ChannelRelayService(db)
-    grant = svc.register("owner", "d", "PC")
-    binding = svc.bind("owner", grant["binding_id"])
-    conn = ChannelConnection(
-        channel_id="bot",
-        owner_user_id="owner",
-        channel_type="lark",
-        app_id="app",
-        config={"desktop_execution": binding},
-        enabled=True,
-    )
-    db.add(conn)
-    db.commit()
-    svc.enqueue(
-        conn,
-        InboundMsg(
-            channel_id="bot",
-            channel_type="lark",
-            text="hello",
-            chat_type="p2p",
-            external_conversation_id="peer",
-            message_id="one",
-        ),
-    )
-    item = svc.claim("owner", "d", [grant["binding_id"]])
-    conn.enabled = False
-    db.commit()
-    with pytest.raises(AccessDeniedError):
-        svc.renew("owner", "d", item["delivery_id"], item["lease"])

@@ -2,26 +2,36 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
 import core.agent_runtime.targets as targets_module
 import core.jobs.callback as jobs_callback
+import core.jobs.notifications as jobs_notifications
+import core.jobs.owner as jobs_owner
+import core.jobs.state as jobs_state
+import core.jobs.supervisor as jobs_supervisor
 import fakeredis.aioredis
 import pytest
+from core.agent_runtime import budget
+from core.agent_runtime.integrations import evolution
 from core.agent_runtime.integrations import memory_identity as memory_identity_module
 from core.agent_runtime.integrations import memory_session as memory_session_module
 from core.agent_runtime.integrations.memory_session import SessionMemory
 from core.capabilities.catalog import resolver as catalog_resolver
 from core.config.settings import AppSettings
 from core.db.models import ChatRun, ChatSession
+from core.harness import log_writer
+from core.infra import background
 from core.llm import factory as factory_module
 from core.llm.citations import allocator as allocator_module
 from core.llm.runtime import streaming as streaming_module
 from core.runs import tasks as run_tasks
 from core.runs.journal import RunJournal
-from tests.db_support import file_engine, session_factory, share_factory
+from sqlalchemy.orm import sessionmaker
+from tests.db_support import file_engine, memory_engine, session_factory, share_factory
 
 
 class UtcClock:
@@ -249,6 +259,42 @@ def patch_streaming_workflow(
             monkeypatch.setattr(streaming_module, "StreamingAgent", agent_cls)
 
 
+def stub_turn_runtime(monkeypatch, *, create_agent, adapter) -> None:
+    """Run the real preparation phases with agent, memory, catalog and budget lookups stubbed."""
+
+    async def empty(*_args, **_kwargs):
+        return ""
+
+    async def no_episode(**_kwargs):
+        return None
+
+    monkeypatch.setattr(factory_module, "create_agent_executor", create_agent)
+    monkeypatch.setattr(streaming_module, "StreamingAgent", adapter)
+    monkeypatch.setattr(memory_session_module, "open_session_memory", no_session_memory)
+    monkeypatch.setattr(memory_session_module, "resolve_session_memory", empty)
+    monkeypatch.setattr(memory_identity_module, "build_user_identity_block", empty)
+    monkeypatch.setattr(allocator_module, "anchor_start_for_chat", lambda *_: 0)
+    monkeypatch.setattr(targets_module, "_resolve_mode_spec", lambda *_: None)
+    monkeypatch.setattr(targets_module, "_runtime_visible_subagents", lambda *_: [])
+    direct = SimpleNamespace(name="Direct", extra_config={})
+    monkeypatch.setattr(targets_module, "_load_direct_user_agent", lambda *_: direct)
+    for kind in ("skill", "mcp", "kb"):
+        monkeypatch.setattr(catalog_resolver, f"enabled_{kind}_ids_from_context", lambda *_: [])
+    monkeypatch.setattr(budget, "_resolve_agent_model_runtime", lambda *_: ("test", 32000))
+    monkeypatch.setattr(budget, "_compaction_budget_inputs", lambda *_: {})
+    monkeypatch.setattr(log_writer, "start_subagent_log", empty)
+    monkeypatch.setattr(log_writer, "finish_subagent_log", empty)
+    monkeypatch.setattr(evolution, "assemble_episode_after_turn", no_episode)
+
+
+async def drain_background():
+    for _ in range(50):
+        pending = [t for t in background.process_state().tasks if not t.done()]
+        if not pending:
+            return
+        await asyncio.wait(pending, timeout=2)
+
+
 async def start_test_run(
     admission_module,
     *,
@@ -293,6 +339,7 @@ def chat_run_env(tmp_path, monkeypatch):
     share_factory(monkeypatch, sessions)
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr("core.runs.events.store.get_redis", lambda **_: redis)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     run_tasks.process_state().active_runs.clear()
     with sessions() as db:
         db.add(ChatSession(chat_id="chat-1", user_id="user-1", title="test"))
@@ -351,6 +398,25 @@ def _fresh_callback_cache():
     jobs_callback._probed.clear()
     yield
     jobs_callback._probed.clear()
+
+
+@pytest.fixture
+def job_sessions(monkeypatch):
+    """In-memory job database with no owner loop, no monitored jobs and no chat wake-ups."""
+
+    async def no_wake(*_args, **_kwargs):
+        return None
+
+    engine = memory_engine()
+    sessions = sessionmaker(bind=engine)
+    monkeypatch.setattr(jobs_state, "SessionLocal", sessions)
+    share_factory(monkeypatch, sessions)
+    monkeypatch.setattr(jobs_owner.process_state(), "loop", None)
+    monkeypatch.setattr(jobs_supervisor.process_state(), "entries", {})
+    monkeypatch.setattr(jobs_supervisor, "_maybe_wake", no_wake)
+    monkeypatch.setattr(jobs_notifications, "_maybe_wake", no_wake)
+    yield sessions
+    engine.dispose()
 
 
 @pytest.fixture

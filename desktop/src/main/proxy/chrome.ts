@@ -25,17 +25,9 @@ export const TB_OFFSET_PAGE = offsetCss(TITLEBAR_HEIGHT, TITLEBAR_HEIGHT);
 export const MAC_OFFSET_SPA = offsetCss(MAC_SPA_TITLEBAR_HEIGHT, 0, ':root[data-desktop-titlebar]{--hugagent-desktop-titlebar-height:0px}');
 export const MAC_OFFSET_PAGE = offsetCss(MAC_TITLEBAR_HEIGHT, MAC_TITLEBAR_HEIGHT);
 
-interface ChromeAssets {
-  menuCss: string;
-  menuHtml: string;
-  controlsHtml: string;
-  menuJs: string;
-  macCss: string;
-  macJs: string;
-  workspaceCss: string;
-}
+type ChromeAssets = ReturnType<typeof loadChromeAssets>;
 
-export function loadChromeAssets(sharedDir: string): ChromeAssets {
+export function loadChromeAssets(sharedDir: string) {
   const read = (name: string): string => readFileSync(path.join(sharedDir, 'chrome', name), 'utf8');
   return {
     menuCss: read('menu.css'),

@@ -4,10 +4,7 @@ import { t } from '../../i18n';
 
 const UNDO_SECONDS = 5;
 
-/**
- * 删除先从界面上拿掉，几秒内可以撤销；过后、离开页面或关掉窗口时才真正删除。
- * 删除失败时条目会回来。
- */
+/** 删除先从界面上拿掉，几秒内可以撤销；过后、离开页面或关掉窗口时才真正删除，失败时条目会回来。 */
 export function useUndoableRemove(remove: (id: string) => Promise<void>) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());

@@ -8,7 +8,6 @@ const FOCUS_REFRESH_MS = 30_000;
 
 interface ProjectAutomation { task: AutomationTask; latest?: AutomationRun; error?: string }
 
-/** 项目里的定时任务和各自最近一次结果。 */
 export function useProjectAutomations(project: ProjectDetail) {
   const userId = useAuthStore(s => s.authUser?.user_id);
   const generation = useRef(0);

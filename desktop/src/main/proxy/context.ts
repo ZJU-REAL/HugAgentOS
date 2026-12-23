@@ -50,11 +50,6 @@ export class ProxyContext {
     return epoch.current() === expected && epoch.isActive();
   }
 
-  /** Keep-alive agent of the shared HttpClient; it times out fresh connects. */
-  agentFor(url: URL): http.Agent {
-    return this.deps.http.agentFor(url);
-  }
-
   /** Watch account changes: fires on every session change and every epoch bump/activate. */
   watchSession(onChange: () => void): () => void {
     const offSession = this.deps.session.onChange(onChange);
@@ -80,5 +75,10 @@ export function sendJson(res: http.ServerResponse, status: number, value: unknow
 
 export function sendStatus(res: http.ServerResponse, status: number): void {
   res.writeHead(status, { 'content-length': 0 });
+  res.end();
+}
+
+export function methodNotAllowed(res: http.ServerResponse, allow: 'GET,HEAD' | 'POST'): void {
+  res.writeHead(405, { allow, 'content-length': 0 });
   res.end();
 }

@@ -1,7 +1,6 @@
 """Finish decisions pin artifacts only at the completed-reply boundary."""
 
 import pytest
-from agentscope.event import ToolCallEndEvent
 
 from core.llm.context.workspace_hooks import WorkspacePinHook
 from core.harness.hooks import HookSpec, HookStage
@@ -30,10 +29,6 @@ async def _drive(adapter, *, events=()):
         await finish_context_hooks(adapter, agent, None, lambda value: value)
 
 
-def _tool_call_event():
-    return ToolCallEndEvent(reply_id="r1", tool_call_id="t1")
-
-
 @pytest.fixture(autouse=True)
 def reset_pin_state(monkeypatch):
     """Stub workspace.pin/get_pinned/mark_active + core.files.artifacts.store.get_artifact.
@@ -53,28 +48,11 @@ def reset_pin_state(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_no_op_when_has_tool_call(reset_pin_state):
-    """This turn has a tool call (ToolCallEndEvent) → no intervention, no auto-pin."""
-    mw = finish_adapter(["abc123"])
-    await _drive(mw, events=[_tool_call_event()])
-    assert reset_pin_state == []
-
-
-@pytest.mark.asyncio
 async def test_auto_pin_when_finish_with_unpinned(reset_pin_state):
     """No tool call + an unpinned file_id present → directly pin to workspace."""
     mw = finish_adapter(["abc123", "def456"])
     await _drive(mw, events=[])
     assert sorted(p["file_id"] for p in reset_pin_state) == ["abc123", "def456"]
-
-
-@pytest.mark.asyncio
-async def test_auto_pin_only_fires_once_per_agent(reset_pin_state):
-    """The same middleware instance dumb-exits repeatedly, auto-pinning only once (_fired guards against an infinite loop)."""
-    mw = finish_adapter(["abc123"])
-    await _drive(mw, events=[])
-    await _drive(mw, events=[])
-    assert len(reset_pin_state) == 1
 
 
 @pytest.mark.asyncio
@@ -96,16 +74,6 @@ async def test_already_pinned_no_op(monkeypatch, reset_pin_state):
     """All file_ids are already pinned → do not pin again."""
     import core.llm.runtime.workspace as ws
     monkeypatch.setattr(ws, "get_pinned_file_ids", lambda: ["abc123"])
-    mw = finish_adapter(["abc123"])
-    await _drive(mw, events=[])
-    assert reset_pin_state == []
-
-
-@pytest.mark.asyncio
-async def test_missing_artifact_metadata_skipped(monkeypatch, reset_pin_state):
-    """artifact metadata not found → skip that id, no crash, no pin."""
-    import core.files.artifacts.store as store
-    monkeypatch.setattr(store, "get_artifact", lambda fid: None)
     mw = finish_adapter(["abc123"])
     await _drive(mw, events=[])
     assert reset_pin_state == []

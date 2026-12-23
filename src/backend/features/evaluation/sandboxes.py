@@ -64,11 +64,7 @@ def _result(execution):
 
 
 def _safe_attempt_id(attempt_id: str) -> str:
-    """OpenSandbox metadata labels are limited to 63 chars and must be
-    alphanumeric/-/_/. . Truncate long attempt ids so sandbox creation does not
-    fail with INVALID_METADATA_LABEL."""
-    if len(attempt_id) <= 63:
-        return attempt_id
+    """OpenSandbox rejects metadata labels over 63 characters (INVALID_METADATA_LABEL)."""
     return attempt_id[:63]
 
 
@@ -180,13 +176,11 @@ async def freeze(lease_id, owner):
     await bindings.assert_owner(sid, owner)
     await bindings.begin_freeze(sid, owner)
     def _active_runs(db):
-        runs = db.query(ChatRun.run_id).filter(
+        return db.query(ChatRun.run_id).filter(
             ChatRun.chat_id == sid, ChatRun.user_id == owner,
             ChatRun.status.in_(("pending", "running", "needs_attention")),
         ).all()
-        return runs
-    runs = await run_in_session(_active_runs)
-    for (run_id,) in runs:
+    for (run_id,) in await run_in_session(_active_runs):
         await cancel_run(run_id, user_id=owner)
     await get_evaluation_provider().freeze(sid, owner)
     return {"chat_id": sid, "phase": "frozen"}

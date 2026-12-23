@@ -1,20 +1,16 @@
 """Mandatory integrity labels on the filesystem, the other half of the token.
 
-A low-integrity process may write an object only if the object's own label is
-Low. Windows treats an unlabeled object as Medium, so out of the box the sandbox
-can write nothing; each writable root gets an inheritable Low label and each
-read-only carve-out inside it an explicit Medium one. Explicit beats inherited:
-re-labeling the root later leaves the carve-out alone, and the carve-out's own
-children inherit Medium from it. Neither label needs a privilege the desktop's
-own user lacks — a *protected* SACL would.
+A low-integrity process may write an object only if the object's own label is Low, and
+Windows treats an unlabeled object as Medium. So each writable root gets an inheritable Low
+label and each read-only carve-out inside it an explicit Medium one. Explicit beats
+inherited: re-labeling the root later leaves the carve-out and its children alone. Neither
+label needs a privilege the desktop's own user lacks; a *protected* SACL would.
 
-By default a label only stops writing from below. The label on what the sandbox
-may not read adds "no read up", which stops opening it at all.
+By default a label only stops writing from below; "no read up" also stops opening.
 
-A label is read back before it is written, and that is not an optimisation:
-``SetNamedSecurityInfoW`` propagates an inheritable entry to every existing
-child, so re-applying one that is already there means walking the whole
-workspace on every single command.
+A label is read back before it is written, and not as an optimisation:
+``SetNamedSecurityInfoW`` propagates an inheritable entry to every existing child, so
+re-applying one would walk the whole workspace on every command.
 """
 
 from __future__ import annotations

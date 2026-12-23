@@ -63,6 +63,8 @@ class ProjectFileService:
         return ProjectFileListing(items if limit is None else items[:limit], len(items))
 
     def capacity_used(self, project, items=None):
+        if project.kind == "local":
+            return 0  # its files stay on the user's machine and use no cloud quota
         if items is None:
             items = self.list_files(project).items
         return sum(item["size_bytes"] for item in items)

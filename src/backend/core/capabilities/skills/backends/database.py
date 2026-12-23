@@ -123,6 +123,3 @@ class DatabaseBackend:
             return dict(extra) if extra else {}
 
         return self._run_db(_query)
-
-    def exists(self, skill_id: str) -> bool:
-        return self._run_db(lambda db, M: db.query(M).filter(M.skill_id == skill_id).count() > 0)

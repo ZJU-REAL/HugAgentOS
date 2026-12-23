@@ -3,12 +3,6 @@ import { t } from '../../i18n';
 import { useUIStore } from '../../stores';
 import { resolveAssetUrl, type KBAssetRef } from './kbAssets';
 
-interface KBAssetThumbsProps {
-  assets: KBAssetRef[];
-  /** Compact variant for the dense tool-result / citation card. */
-  compact?: boolean;
-}
-
 /**
  * Thumbnail strip for knowledge-base media assets, click to open the full-size preview.
  *
@@ -17,7 +11,7 @@ interface KBAssetThumbsProps {
  * get a 401 here, so a failed load drops the thumbnail instead of leaving a broken-image
  * icon in the middle of an answer.
  */
-export function KBAssetThumbs({ assets, compact = false }: KBAssetThumbsProps) {
+export function KBAssetThumbs({ assets }: { assets: KBAssetRef[] }) {
   const setPreviewImage = useUIStore((s) => s.setPreviewImage);
   const [broken, setBroken] = useState<Set<string>>(new Set());
 
@@ -25,7 +19,7 @@ export function KBAssetThumbs({ assets, compact = false }: KBAssetThumbsProps) {
   if (!visible.length) return null;
 
   return (
-    <div className={`jx-kbAssetThumbs${compact ? ' jx-kbAssetThumbs--compact' : ''}`}>
+    <div className="jx-kbAssetThumbs">
       {visible.map((asset) => {
         const src = resolveAssetUrl(asset.url);
         const label = asset.caption || t('文档图片');

@@ -43,13 +43,11 @@ async def subagent_bindings(request: AgentRequest, *, _api_scope, _elapsed, _log
         # definition, so a bound-but-unavailable skill must be dropped here too,
         # otherwise it re-raises DependencyMissing for a skill this device lacks.
         if list(request.user_agent.skill_ids or []) != request.enabled_skill_ids:
-            import dataclasses as _dc
-
-            request.user_agent = _dc.replace(
+            request.user_agent = replace(
                 request.user_agent, skill_ids=list(request.enabled_skill_ids)
             )
         request.enabled_kb_ids = request.user_agent.kb_ids or []
-        # Expand bound plugins into their component skills + MCPs (a plugin = a detachable capability bundle). Merge with the loose bindings, deduplicated.
+        # Merge the bound plugins' component skills + MCPs into the loose bindings.
         plugin_ids = request.user_agent.plugin_ids or []
         if plugin_ids:
             from core.capabilities.plugins import runtime as _plug_sub
@@ -61,10 +59,9 @@ async def subagent_bindings(request: AgentRequest, *, _api_scope, _elapsed, _log
                 and _plug_sub.progressive_plugin_loading_enabled()
             ):
                 try:
-
                     def _resolve_bound():
                         # Same ownership/release narrowing the eager expansion
-                        # would have received via factory_capabilities._filter_skill_ids_for_user.
+                        # would have received via filter_skill_ids_for_user.
                         return _plug_sub.resolve_bound_progressive_plugins(
                             list(plugin_ids),
                             skill_filter=lambda sids: factory_capabilities.filter_skill_ids_for_user(

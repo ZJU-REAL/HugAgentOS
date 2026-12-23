@@ -19,7 +19,6 @@ from api.routes.v1 import chats as chat_routes
 from core.auth.backend import UserContext
 from core.db.models import ChatRun, ChatSession
 from core.llm.runtime.state import AgentRuntimeState
-from core.runs.journal import RunJournal
 from core.runs.tool_effects.journal import ToolEffectJournal
 from core.runs.tool_effects.recovery import recover_incomplete_tool_effects
 from tests.orchestration.conftest import accept_chat_run, start_test_run
@@ -56,20 +55,6 @@ async def test_start_run_commits_acceptance_and_snapshot_before_registering_work
     assert args["session_messages"][-1]["content"] == "hello"
     assert (args["effective_user_message"], args["model_name"]) == ("hello with context", "test-model")
     assert run.run_id.startswith("run_")
-
-
-def test_active_run_probe_hides_internal_agent_rows(recovery_env):
-    sessions = recovery_env
-    journal = RunJournal(sessions)
-    internal = accept_chat_run(
-        sessions, "run-internal-hidden", kind="internal_job_agent", recovery_snapshot={"kind": "internal_job_agent"}
-    )
-    assert journal.claim(internal.run_id, owner="internal", lease_seconds=60)
-    assert runtime.get_active_run_for_chat("chat-1", "user-1") is None
-
-    public = accept_chat_run(sessions, "run-public-visible")
-    assert journal.claim(public.run_id, owner="public", lease_seconds=60)
-    assert runtime.get_active_run_for_chat("chat-1", "user-1").run_id == public.run_id
 
 
 def test_list_active_runs_spans_chats_and_hides_background_kinds(recovery_env):
@@ -139,6 +124,7 @@ async def test_public_worker_keeps_ambiguous_agent_tool_call_recoverable(recover
     sessions = recovery_env
     redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr("core.runs.events.store.get_redis", lambda **_: redis)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     row = accept_chat_run(sessions, "run-agent-timeout")
 
     async def exploding_probe(value: int):

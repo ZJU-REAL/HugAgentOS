@@ -1,6 +1,7 @@
 """ORM models for chat runs, their operation journal and the steering queue."""
 from __future__ import annotations
 from core.db.utc_datetime import UTCDateTime
+from core.infra.time import utc_now
 from datetime import datetime, timezone
 from core.db.engine import Base
 from sqlalchemy import BigInteger, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, UniqueConstraint, event
@@ -12,9 +13,8 @@ from core.db.models.column_types import BigIntPK, JSONType
 class ChatRun(Base):
     """Chat Run — decouples AI tasks from the HTTP connection lifecycle.
 
-    Every message send creates a run; a background asyncio.Task runs the workflow,
-    chunks are written to a Redis Stream, and the SSE endpoint pulls from the
-    Stream. After a page refresh, playback resumes via follow_run + offset.
+    A background asyncio.Task writes chunks to a Redis Stream and the SSE endpoint
+    pulls from it; after a page refresh, playback resumes via follow_run + offset.
     """
 
     __tablename__ = "chat_runs"
@@ -31,9 +31,7 @@ class ChatRun(Base):
         nullable=False,
     )
     user_id = Column(String(64), nullable=False)
-    message_id = Column(
-        String(64), nullable=False
-    )  # pre-allocated assistant message id
+    message_id = Column(String(64), nullable=False)  # pre-allocated assistant message id
     user_message_id = Column(String(64))
     user_chat_seq = Column(BigInteger)
     assistant_chat_seq = Column(BigInteger)
@@ -42,9 +40,8 @@ class ChatRun(Base):
     # only one live "main" owner, on both PostgreSQL and SQLite.
     writer_slot = Column(String(20))
     status = Column(String(20), nullable=False, default="pending")
-    request_payload = Column(
-        JSONType
-    )  # serialized ChatRequest (for the worker to rebuild the context)
+    # serialized ChatRequest (for the worker to rebuild the context)
+    request_payload = Column(JSONType)
     last_event_offset = Column(Integer, default=0, nullable=False)
     error_message = Column(Text)
     usage = Column(JSONType)
@@ -66,15 +63,11 @@ class ChatRun(Base):
     failure_reason = Column(Text)
     updated_at = Column(
         UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
         nullable=False,
     )
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
     started_at = Column(UTCDateTime(timezone=True))
     completed_at = Column(UTCDateTime(timezone=True))
 
@@ -178,9 +171,7 @@ class ChatRunOperation(Base):
     __tablename__ = "chat_run_operations"
 
     operation_id = Column(BigIntPK, primary_key=True, autoincrement=True)
-    run_id = Column(
-        String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False
-    )
+    run_id = Column(String(64), ForeignKey("chat_runs.run_id", ondelete="CASCADE"), nullable=False)
     operation_seq = Column(Integer, nullable=False)
     operation_type = Column(String(64), nullable=False)
     phase = Column(String(40), nullable=False)
@@ -188,11 +179,7 @@ class ChatRunOperation(Base):
     owner = Column(String(160))
     snapshot_version = Column(Integer, nullable=False, default=0)
     payload = Column(JSONType)
-    created_at = Column(
-        UTCDateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        nullable=False,
-    )
+    created_at = Column(UTCDateTime(timezone=True), default=utc_now, nullable=False)
 
     __table_args__ = (
         UniqueConstraint("run_id", "operation_seq", name="uq_chat_run_operation_seq"),
@@ -231,19 +218,15 @@ class ChatSteerQueueItem(Base):
         String(64), ForeignKey("chat_runs.run_id", ondelete="SET NULL"), nullable=True
     )
     applied_operation_seq = Column(Integer)
-    accepted_at = Column(
-        UTCDateTime(timezone=True),
-        nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-    )
+    accepted_at = Column(UTCDateTime(timezone=True), nullable=False, default=utc_now)
     claimed_at = Column(UTCDateTime(timezone=True))
     applied_at = Column(UTCDateTime(timezone=True))
     cancelled_at = Column(UTCDateTime(timezone=True))
     updated_at = Column(
         UTCDateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     __table_args__ = (

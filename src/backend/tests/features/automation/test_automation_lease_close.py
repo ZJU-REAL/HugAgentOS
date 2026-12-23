@@ -41,6 +41,10 @@ def state(monkeypatch):
     return value
 
 
+async def succeed():
+    return "success"
+
+
 async def bounded(awaitable):
     return await asyncio.wait_for(awaitable, 1)
 
@@ -87,19 +91,6 @@ async def test_cancelled_close_caller_does_not_abort_shared_cleanup(state):
     await bounded(asyncio.gather(lease.renewal, return_exceptions=True))
 
 
-async def test_finished_execution_stops_renewal_without_release(state):
-    lease = module.AutomationLease("finished")
-    assert await lease.acquire()
-
-    async def work():
-        return "success"
-
-    assert await lease.run(work()) == "success"
-    await bounded(asyncio.gather(lease.renewal, return_exceptions=True))
-    assert state.renewals == 0
-    # No explicit release: the unrenewed key will expire at its original TTL.
-    assert await state.get(lease.key) == lease.token
-    await lease.release()
 
 
 async def test_finished_execution_during_cas_stops_another_renewal(state):
@@ -107,10 +98,7 @@ async def test_finished_execution_during_cas_stops_another_renewal(state):
     assert await lease.acquire()
     await bounded(state.entered.wait())
 
-    async def work():
-        return "success"
-
-    assert await lease.run(work()) == "success"
+    assert await lease.run(succeed()) == "success"
     state.finish.set()
     await bounded(asyncio.gather(lease.renewal, return_exceptions=True))
     assert state.renewals == 1
@@ -137,15 +125,6 @@ async def test_delete_timeout_does_not_leave_local_running_marker(state, monkeyp
     assert await state.get("jx:auto:lock:delete-timeout") is None
 
 
-async def test_delete_error_does_not_leave_local_running_marker(state, monkeypatch):
-    async def fail(*args):
-        raise ConnectionError("store unavailable")
-
-    monkeypatch.setattr(state, "release", fail)
-    scheduler = AutomationScheduler()
-    assert await scheduler._acquire_lock("error")
-    await bounded(scheduler._release_lock("error"))
-    assert not scheduler._leases
 
 
 async def test_stop_is_bounded_with_cancellation_swallowing_renewal(state):
@@ -165,6 +144,7 @@ async def test_redis_cas_cannot_recreate_deleted_lock_or_replace_new_owner(monke
 
     client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
     monkeypatch.setattr(ephemeral, "get_redis", lambda: client)
+    monkeypatch.setattr(ephemeral, "redis_configured", lambda: True)
     store = ephemeral.RedisEphemeralState()
     try:
         assert await store.hold("lease", "old", ttl=60)

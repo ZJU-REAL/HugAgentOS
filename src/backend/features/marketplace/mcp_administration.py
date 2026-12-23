@@ -1,4 +1,3 @@
-"""mcp administration responsibilities."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -112,10 +111,7 @@ def update_market_item(
     )
     version.auth_schema, version.auth_config = auth_schema, auth_config
 
-    admin_source = (
-        db.query(AdminMcpServer).filter(AdminMcpServer.server_id == version.source_server_id, AdminMcpServer.owner_user_id.is_(None)).first()
-        if item.source == "admin" and version.source_server_id else None
-    )
+    admin_source = mcp_credentials.admin_credential_source(db, item, version)
     if admin_source is not None:
         admin_source.extra_config = {**dict(admin_source.extra_config or {}), "market_auth_schema": auth_schema, "market_auth_config": auth_config}
 

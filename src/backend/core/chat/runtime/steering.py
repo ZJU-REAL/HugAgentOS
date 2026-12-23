@@ -50,10 +50,10 @@ async def apply_steer(turn, chunk):
         # refresh from moving every mid-run user message above the
         # whole assistant response.
         def _commit_steer(db) -> None:
+            owned_run = db.get(models.ChatRun, turn.run_id)
             if steer_queue_id and steer_claim_owner:
                 from core.chat.steer_queue import SteerQueue
 
-                owned_run = db.get(models.ChatRun, turn.run_id)
                 # A batched delivery (SteeringHook take_batch) was injected
                 # as one item; every leased item it carries is applied here.
                 for queue_id, claim_owner in batch_claims or [
@@ -66,20 +66,12 @@ async def apply_steer(turn, chunk):
                         applied_run_id=turn.run_id,
                         applied_operation_seq=int(owned_run.operation_seq or 0) + 1,
                     )
-            else:
-                owned_run = db.get(models.ChatRun, turn.run_id)
             chat_service = services_ChatService_module.ChatService(db)
             if had_assistant_output:
-                chat_service.upsert_message(
-                    chat_id=turn.chat_id,
-                    role="assistant",
-                    content=turn.full_response,
-                    model=turn.model_name,
-                    thinking=snapshots._thinking_payload(turn),
-                    tool_calls=turn.tool_calls_log if turn.tool_calls_log else None,
+                snapshots._upsert_assistant(
+                    chat_service,
+                    turn,
                     model_steps=snapshots._model_steps_payload(turn),
-                    message_id=turn.current_message_id,
-                    chat_seq=turn.current_chat_seq,
                     extra_data={
                         "timestamp": now_iso(),
                         "is_markdown": bool(
@@ -93,7 +85,6 @@ async def apply_steer(turn, chunk):
                         "duration_ms": int((time.monotonic() - turn.run_started_monotonic) * 1000),
                         "segments": turn.segments.payload(),
                     },
-                    commit=False,
                 )
             # Persist once the middleware has actually injected the
             # instruction. A deterministic id makes replay safe.

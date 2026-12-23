@@ -1,12 +1,10 @@
-"""Repository — site hosting (sites table)."""
+"""Site hosting table access."""
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from features.sites.models import Site
 from core.infra.time import utc_now
-from sqlalchemy import desc
 from sqlalchemy.orm import Session
-from core.db.paging import apply_page
 
 
 class SiteRepository:
@@ -14,22 +12,13 @@ class SiteRepository:
         self.db = db
 
     def get_by_id(self, site_id: str) -> Optional[Site]:
-        return (
-            self.db.query(Site).filter(Site.site_id == site_id, Site.deleted_at.is_(None)).first()
-        )
+        return self.db.query(Site).filter(Site.site_id == site_id, Site.deleted_at.is_(None)).first()
 
     def get_by_slug(self, slug: str) -> Optional[Site]:
         return self.db.query(Site).filter(Site.slug == slug, Site.deleted_at.is_(None)).first()
 
-    def list_by_user(
-        self, user_id: str, page: int = 1, page_size: int = 50
-    ) -> Tuple[List[Site], int]:
-        query = self.db.query(Site).filter(Site.user_id == user_id, Site.deleted_at.is_(None))
-        total = query.count()
-        items = (
-            apply_page(query.order_by(desc(Site.updated_at)), page=page, page_size=page_size).all()
-        )
-        return items, total
+    def count_by_user(self, user_id: str) -> int:
+        return self.db.query(Site).filter(Site.user_id == user_id, Site.deleted_at.is_(None)).count()
 
     def create(self, data: Dict[str, Any]) -> Site:
         item = Site(**data)
@@ -50,7 +39,7 @@ class SiteRepository:
         return item
 
     def soft_delete(self, site_id: str) -> bool:
-        """Soft-delete and release the slug (rewritten to ``<slug>--del-<ts>`` so the original address can be reused)."""
+        """Soft-delete; rewriting the slug lets the original address be reused."""
         item = self.get_by_id(site_id)
         if not item:
             return False

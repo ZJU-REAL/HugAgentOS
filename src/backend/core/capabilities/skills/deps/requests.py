@@ -1,4 +1,4 @@
-"""Skill dependency request lifecycle (strict verification version).
+"""Skill dependency request lifecycle.
 
 A skill whose declared dependencies are missing in the sandbox is soft-disabled
 (``dep_status='installing'``, excluded from runtime loading) with a pending
@@ -7,8 +7,7 @@ request visible to admins on the "Sandbox Dependencies" admin page.
 Two admin outcomes:
 1. Rebuild the sandbox -> after the rebuild finishes, **probe again** package by
    package; only truly installed ones are set to ``satisfied`` and restored to
-   ``ready``; still-missing ones stay pending (with a refreshed missing list) —
-   no more blind approval.
+   ``ready``; still-missing ones stay pending (with a refreshed missing list).
 2. Reject -> request set to ``rejected`` + reason recorded, skill
    ``dep_status='rejected'`` (stays soft-disabled), reason surfaced to the user.
 """
@@ -31,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 
 def _extract_declared(dependencies: Optional[dict]) -> dict:
-    """Extract non-empty pip/npm/apt entries from a detect_dependencies result (ignore warnings)."""
+    """Non-empty pip/npm/apt entries of a detect_dependencies result."""
     deps = dependencies or {}
     return {k: deps.get(k) or [] for k in DEP_KINDS if deps.get(k)}
 
@@ -46,7 +45,7 @@ def _skills_by_id(db: Session, skill_ids: set[str]) -> dict[str, AdminSkill]:
 
 
 def list_pending(db: Session) -> list[dict[str, Any]]:
-    """List skills awaiting dependency installation (shown on the admin "Sandbox Dependencies" page, so admins know for whom and what to install)."""
+    """Skills awaiting dependency installation, for the admin "Sandbox Dependencies" page."""
     rows = (
         db.query(SkillDependencyRequest)
         .filter(SkillDependencyRequest.status == "pending")
@@ -75,10 +74,7 @@ def reject_pending(
     reason: Optional[str] = None,
     rejected_by: Optional[str] = None,
 ) -> bool:
-    """Admin rejects a pending install request: request set to rejected + reason recorded, skill stays soft-disabled (dep_status='rejected').
-
-    Returns True on successful rejection; returns False if no matching pending request is found. The (optional) reason is surfaced to the user.
-    """
+    """Reject a pending request; False when there is no such pending request."""
     req = (
         db.query(SkillDependencyRequest)
         .filter(
@@ -104,7 +100,7 @@ def reject_pending(
 
 
 def get_reject_reason(db: Session, skill_id: str) -> Optional[str]:
-    """Get the most recent rejection reason for a skill (for user-facing display like "Rejected by admin: ...")."""
+    """The most recent rejection reason, shown to the user."""
     req = (
         db.query(SkillDependencyRequest)
         .filter(
@@ -161,13 +157,9 @@ def _record_probes(db: Session, run_id: str, probes: dict[str, Optional[dict]]) 
 
 
 async def verify_pending_after_rebuild(run_id: str) -> dict[str, int]:
-    """After a successful sandbox rebuild: **re-probe** the dependencies of each pending request's skill, one by one.
+    """After a successful sandbox rebuild, re-probe each pending request's skill.
 
-    Truly installed (no more missing packages in the sandbox) -> set satisfied + restore
-    the skill to ready; still missing -> keep pending and refresh the missing list (this
-    rebuild did not install it). Inconclusive probes also stay pending (conservative).
-    Returns ``{"satisfied": n, "still_pending": m}``. Idempotent: returns all zeros when
-    there are no pending requests.
+    Inconclusive probes stay pending.
     """
     pending = await run_in_session(_pending_declarations)
     if not pending:

@@ -104,11 +104,8 @@ def _save_external(
         body.embedding.model_dump() if body.embedding else None,
         str(request.base_url),
     )
-    args = (db, body.declaration, body.enabled, actor, trace_id_var.get())
-    saved = (
-        external.save(*args, revision, key, embedding)
-        if key is not None
-        else external.save(*args, embedding=embedding)
+    saved = external.save(
+        db, body.declaration, body.enabled, actor, trace_id_var.get(), revision, key, embedding
     )
     return _cached(response, saved)
 

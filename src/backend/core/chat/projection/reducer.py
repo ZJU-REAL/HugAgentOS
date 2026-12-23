@@ -101,10 +101,9 @@ def _signal(state, event):
         identity = f"{event.get('pack_id')}:{event.get('workflow_id')}"
     elif kind == "ontology_gate":
         identity = str(event.get("_offset"))
-    key = f"{kind}:{scope}:{identity}"
-    if kind == "subagent_event":
+    elif kind == "subagent_event":
         identity = f"{event.get('parent_tool_id')}:{event.get('sub_type')}"
-        key = f"{kind}:{scope}:{identity}"
+    key = f"{kind}:{scope}:{identity}"
     if kind == "user_question_resolved":
         state["signals"].pop(f"user_question::{identity}", None)
         return
@@ -210,8 +209,6 @@ def fold_projection(previous, event):
         if parent is not None:
             parent["subSteps"] = [dict(step) for step in parent.get("subSteps", [])]
             _child(parent, event)
-    elif kind == "plan_update":
-        _signal(state, event)
     elif kind == "__terminal__":
         state["terminal"] = True
     else:

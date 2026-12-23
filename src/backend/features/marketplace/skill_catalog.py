@@ -10,6 +10,7 @@ from core.db.models import AdminSkill
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import constants, skill_metadata, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
+from features.marketplace.models import MarketplaceSubmission
 from sqlalchemy.orm import Session
 
 
@@ -22,9 +23,10 @@ def list_marketplace_skills(
             if child.is_dir() and (m := skill_metadata.read_manifest(child.name)):
                 items.append(skill_metadata.public_meta(m))
     items.sort(key=lambda x: (0 if x["featured"] else 1, -x["downloads"], x["slug"]))
-    items = skill_metadata.default_skill_metas() + items
+    builtin = (skill_metadata.default_skill_public_meta(s) for s in constants.DEFAULT_SKILL_MARKET)
+    items = [m for m in builtin if m] + items
     if db is not None:
-        items.extend(skill_metadata.submission_public_meta(s) for s in skill_metadata.approved_submissions(db))
+        items.extend(skill_metadata.submission_public_meta(s) for s in wf.approved_submissions(db, MarketplaceSubmission))
         from features.marketplace import edition as ml
         items = ml.annotate_and_filter(db, KIND_SKILL, items, id_key="slug", include_disabled=include_disabled, viewer_user_id=viewer_user_id)
     return items
@@ -37,10 +39,6 @@ def set_marketplace_skill_enabled(db: Session, slug: str, enabled: bool, *, upda
 
 def categories_from_items(items: List[Dict[str, Any]]) -> List[str]:
     return wf.merge_categories(MARKETPLACE_CATEGORIES, items)
-
-
-def list_categories(db: Optional[Session] = None, *, include_disabled: bool = False, viewer_user_id: Optional[str] = None) -> List[str]:
-    return categories_from_items(list_marketplace_skills(db, include_disabled=include_disabled, viewer_user_id=viewer_user_id))
 
 
 def _dir_detail(pkg_dir: Path, data: Dict[str, Any], *, skip_manifest: bool = False) -> Dict[str, Any]:
@@ -112,6 +110,6 @@ def annotate_installed(items: List[Dict[str, Any]], db: Session, owner_user_id: 
             continue
         iid = install_ids[it["slug"]]
         it["installed"] = iid in status_map
-        it["dep_status"] = status_map.get(iid) if iid in status_map else None
+        it["dep_status"] = status_map.get(iid)
         it["dep_reason"] = reason_map.get(iid)
     return items

@@ -1,6 +1,6 @@
-"""Versioned content-v1 adapter after WB-20 cutover; canonical rows are the only source."""
+"""Versioned content-v1 adapter after the migration cutover; canonical rows are the only source."""
 
-from features.workbench.coordination import configuration
+from features.workbench.coordination import configuration, records
 
 from copy import deepcopy
 
@@ -40,7 +40,7 @@ def version(db):
     if not active(db):
         row = db.get(ContentBlock, "app_config")
         return row.updated_at.isoformat() if row and row.updated_at else None
-    rows = (db.query(ContentBlock).filter(ContentBlock.id.startswith(EXTERNAL_PREFIX, autoescape=True)).all())
+    rows = records(db, EXTERNAL_PREFIX)
     return max((row.updated_at.isoformat() for row in rows if row.updated_at), default=None)
 
 def page_config(db, payload):

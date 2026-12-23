@@ -7,7 +7,6 @@ import { dialogWebPreferences } from './web-prefs.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
 import { CLOSE_CONFIRM } from '../constants.ts';
 
-
 export function openCloseConfirm(shell: Shell, targetLabel: string, windows: Map<string, BrowserWindow>): void {
   const existing = windows.get(CLOSE_CONFIRM);
   if (existing && !existing.isDestroyed()) {

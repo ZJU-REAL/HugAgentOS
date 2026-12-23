@@ -1,4 +1,3 @@
-"""enrichment responsibilities."""
 from __future__ import annotations
 import os
 import re
@@ -7,11 +6,8 @@ logger = logging.getLogger(__name__)
 
 def _strip_markdown(text: str) -> str:
     text = text.strip()
-    # Remove markdown bold/italic markers
     text = re.sub(r'\*+', '', text)
-    # Remove markdown headers
     text = re.sub(r'^#+\s*', '', text, flags=re.MULTILINE)
-    # Remove bullet points
     text = re.sub(r'^[\-\*]\s*', '', text, flags=re.MULTILINE)
     return text.strip()
 
@@ -69,11 +65,7 @@ def extract_keywords_llm(content: str, count: int) -> list[str]:
             )
         )
         lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
-        best_line = raw
-        for line in reversed(lines):
-            if ("," in line or "，" in line) and len(line) < 500:
-                best_line = line
-                break
+        best_line = next((ln for ln in reversed(lines) if ("," in ln or "，" in ln) and len(ln) < 500), raw)
         keywords = [kw.strip() for kw in best_line.replace("，", ",").split(",") if kw.strip() and len(kw.strip()) < 30]
         return keywords[:count]
     except Exception as exc:
@@ -98,11 +90,8 @@ def generate_questions_llm(content: str, count: int) -> list[str]:
         questions = []
         for q in raw.split("\n"):
             q = q.strip().lstrip("0123456789.、）)-— ").strip()
-            if not q or len(q) < 5:
-                continue
-            if q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
-                continue
-            questions.append(q)
+            if len(q) >= 5 and not q.startswith(("分析", "角色", "任务", "输出", "规则", "示例")):
+                questions.append(q)
         return questions[:count]
     except Exception as exc:
         logger.warning("LLM question generation failed: %s", exc)

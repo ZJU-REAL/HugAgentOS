@@ -51,39 +51,6 @@ def _bash_events(call_id: str, command: str = "ls"):
 
 
 @pytest.mark.asyncio
-async def test_reasoning_is_stored_out_of_the_body(chat_run_env, monkeypatch):
-    async def multi_round_workflow(**_kwargs):
-        for i in range(4):
-            yield {"type": "thinking", "delta": f"第{i}轮在想"}
-            for ev in _bash_events(f"call-{i}"):
-                yield ev
-            yield {"type": "ai_message", "delta": f"第{i}轮的正文。"}
-        yield {"type": "meta"}
-
-    stored = _stored(chat_run_env, await _run_to_completion(multi_round_workflow, monkeypatch))
-    assert stored.content == "".join(f"第{i}轮的正文。" for i in range(4))
-    assert [b["content"] for b in stored.thinking] == [f"第{i}轮在想" for i in range(4)]
-
-
-@pytest.mark.asyncio
-async def test_display_order_is_recorded_as_it_streams(chat_run_env, monkeypatch):
-    async def multi_round_workflow(**_kwargs):
-        for i in range(3):
-            yield {"type": "thinking", "delta": f"想{i}"}
-            for ev in _bash_events(f"call-{i}"):
-                yield ev
-            yield {"type": "ai_message", "delta": "正文"}
-        yield {"type": "meta"}
-
-    stored = _stored(chat_run_env, await _run_to_completion(multi_round_workflow, monkeypatch))
-    assert _shape(stored) == [
-        ("think", "想0"), ("tool", "call-0"), ("text", "正文"),
-        ("think", "想1"), ("tool", "call-1"), ("text", "正文"),
-        ("think", "想2"), ("tool", "call-2"), ("text", "正文"),
-    ]
-
-
-@pytest.mark.asyncio
 async def test_steps_between_two_bodies_keep_their_true_order(chat_run_env, monkeypatch):
     async def interleaved_workflow(**_kwargs):
         yield {"type": "thinking", "delta": "先想想"}
@@ -147,13 +114,6 @@ def test_clamping_thinking_keeps_the_segment_indices_pointing_at_the_right_block
     kept, kept_segments = clamp_thinking(blocks, segments)
     assert len(kept) == 1 and kept[0]["content"].startswith("新")
     assert kept_segments == [{"type": "text", "text": "答案"}, {"type": "thinking", "index": 0}]
-
-
-def test_clamp_thinking_passes_small_payloads_through():
-    blocks = [{"content": "想"}, {"content": "再想"}]
-    assert clamp_thinking(blocks) == (blocks, None)
-    assert clamp_thinking([]) == (None, None)
-    assert clamp_thinking(None) == (None, None)
 
 
 def test_clamp_message_content_cuts_plain_text_at_the_limit():

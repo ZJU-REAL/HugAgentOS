@@ -1,25 +1,10 @@
-"""A persisted history row becomes its AgentScope message in one conversion.
-
-The row used to go dict → Msg → context items (normalized, hashed, token-counted)
-→ Msg; the hash and estimate were then recomputed by the request assembly anyway.
-These tests pin that the single conversion yields what the request assembly read
-from the old one, and that loading no longer builds context items at all.
-"""
-
-from __future__ import annotations
+"""A persisted history row becomes its AgentScope message in one conversion."""
 
 import pytest
-from agentscope.message import Msg
-
-from core.llm.constants import CONTEXT_META_KEY, SESSION_CONTEXT_META_KEY
-from core.infra.immutable import thaw_json
+from core.llm.constants import SESSION_CONTEXT_META_KEY
 from core.llm.context import items as items_module
 from core.llm.context.adapter import AgentScopeContextAdapter
-from core.llm.context.rendering import next_context_sequence
-from core.llm.runtime import message_compat
 from core.llm.runtime.message_compat import session_to_msgs
-
-_VOLATILE = {"id", "created_at", "finished_at"}
 
 _REMINDER = {
     "kind": "reminder",
@@ -32,133 +17,66 @@ _REMINDER = {
     "cache_class": "dynamic",
     "render_role": "user",
 }
-
-ROWS = [
-    {"role": "system", "content": "rules"},
-    {"role": "user", "content": "问题一"},
-    {
-        "role": "assistant",
-        "content": [
-            {"type": "thinking", "thinking": "想", "provider": "deepseek", "model": "v4", "signature": "s"},
-            {"type": "text", "text": "先查", "extra": 1},
-            {"type": "tool_call", "id": "c1", "name": "search", "input": "{}"},
-            {"type": "tool_call", "id": "c2", "name": "read", "input": "{}"},
-        ],
-    },
-    {
-        "role": "tool",
-        "content": [
-            {"type": "tool_result", "id": "c1", "name": "search", "output": [{"type": "text", "text": "r1"}],
-             "state": "success"},
-            {"type": "tool_result", "id": "c2", "name": "read", "output": "r2", "state": "interrupted"},
-        ],
-    },
-    {"role": "user", "content": "", "note": "empty rows are skipped but keep their index"},
-    {"role": "assistant", "content": [{"type": "text", "text": "答"}], "name": "planner"},
-    {"role": "user", "content": "wake", SESSION_CONTEXT_META_KEY: dict(_REMINDER)},
-    {"role": "user", "content": "hidden", SESSION_CONTEXT_META_KEY: {**_REMINDER, "visibility": "trace"}},
-    {
-        "role": "user",
-        "content": [
-            {"type": "text", "text": "看图"},
-            {"type": "data", "source": {"type": "url", "url": "https://example.invalid/a.png",
-                                        "media_type": "image/png"}, "name": "a.png"},
-        ],
-    },
-    {"role": "human", "content": "别名角色"},
-    {"role": "ai", "content": "别名回答"},
-    {"role": "weird", "content": "未知角色按用户"},
-]
+_CALL = {"type": "tool_call", "id": "c1", "name": "search", "input": "{}"}
+_RESULT = {"type": "tool_result", "id": "c1", "name": "search", "output": "r", "state": "success"}
+_IMAGE = {"type": "url", "url": "https://example.invalid/a.png", "media_type": "image/png"}
+_THINKING = {"type": "thinking", "thinking": "想", "provider": "deepseek", "signature": "s"}
 
 
-def _old_dict_to_msg(d, *, created_seq):
-    """The previous conversion, kept here as the reference it must match."""
-    role = d.get("role", "user")
-    name = d.get("name", role)
-    role = {"human": "user", "ai": "assistant", "tool": "assistant"}.get(role, role)
-    if role not in ("user", "assistant", "system"):
-        role = "user"
-    prepared = dict(d)
-    prepared.update(role=role, name=name, content=d.get("content", ""))
-    # The old adapter method ``message_from_session_dict``, inlined: the row's
-    # context items rendered back to one message, or an empty message.
-    adapter = AgentScopeContextAdapter()
-    rendered = adapter.messages_from_items(
-        adapter.items_from_session_dict(prepared, created_seq=created_seq)
-    )
-    if rendered:
-        return rendered[0]
-    return Msg(name=str(name or role), role=role, content=[], metadata={CONTEXT_META_KEY: []})
+def _text(text):
+    return {"type": "text", "text": text}
 
 
-def _old_session_to_msgs(rows):
-    return [_old_dict_to_msg(row, created_seq=i) for i, row in enumerate(rows) if row.get("content")]
+@pytest.mark.parametrize(
+    "row,role,name,blocks,kinds",
+    [
+        ({"role": "system", "content": "rules"}, "system", "system", ["text"], ["system_rule"]),
+        ({"role": "human", "content": "别名"}, "user", "human", ["text"], ["user_input"]),
+        ({"role": "ai", "content": "别名"}, "assistant", "ai", ["text"], ["assistant_history"]),
+        ({"role": "weird", "content": "未知"}, "user", "weird", ["text"], ["user_input"]),
+        (
+            {"role": "assistant", "name": "planner", "content": [_THINKING, _text("先查"), _CALL]},
+            "assistant",
+            "planner",
+            ["thinking", "text", "tool_call"],
+            ["thinking", "assistant_history", "tool_call"],
+        ),
+        ({"role": "tool", "content": [_RESULT]}, "assistant", "tool", ["tool_result"], ["tool_result"]),
+        (
+            {"role": "user", "content": [_text("看图"), {"type": "data", "source": _IMAGE}]},
+            "user",
+            "user",
+            ["text", "data"],
+            ["user_input", "attachment"],
+        ),
+    ],
+)
+def test_each_row_kind_becomes_one_message(row, role, name, blocks, kinds):
+    [message] = session_to_msgs([row])
+    assert (message.role, message.name) == (role, name)
+    assert [block.type for block in message.content] == blocks
+    items = AgentScopeContextAdapter().items_from_messages([message])
+    assert [item.kind for item in items] == kinds
 
 
-def _stable(value):
-    if isinstance(value, dict):
-        return {k: _stable(v) for k, v in value.items() if k not in _VOLATILE}
-    if isinstance(value, (list, tuple)):
-        return [_stable(v) for v in value]
-    return value
-
-
-def _blocks(msg: Msg):
-    return [_stable(b.model_dump(mode="json") if hasattr(b, "model_dump") else b) for b in msg.content]
-
-
-def _item_view(item):
-    return {
-        "item_id": item.item_id,
-        "kind": item.kind,
-        "origin": item.origin,
-        "trust": item.trust,
-        "visibility": item.visibility,
-        "priority": item.priority,
-        "token_budget": item.token_budget,
-        "truncation_policy": item.truncation_policy,
-        "cache_class": item.cache_class,
-        "created_seq": item.created_seq,
-        "render_role": item.render_role,
-        "render_name": item.render_name,
-        "pair_id": item.pair_id,
-        "message_group": item.message_group,
-        "unit_id": item.unit_id,
-        "content": _stable(thaw_json(item.content)),
-    }
-
-
-def test_single_conversion_matches_what_the_assembly_read_from_the_old_one():
-    new = session_to_msgs(ROWS)
-    old = _old_session_to_msgs(ROWS)
-
-    assert [(m.role, m.name) for m in new] == [(m.role, m.name) for m in old]
-    assert [_blocks(m) for m in new] == [_blocks(m) for m in old]
-    adapter = AgentScopeContextAdapter()
-    assert [_item_view(i) for i in adapter.items_from_messages(new)] == [
-        _item_view(i) for i in adapter.items_from_messages(old)
+def test_explicit_provenance_and_visibility_survive_loading():
+    hidden = {**_REMINDER, "visibility": "trace"}
+    rows = [
+        {"role": "user", "content": ""},  # skipped, but it keeps its index
+        {"role": "user", "content": "wake", SESSION_CONTEXT_META_KEY: _REMINDER},
+        {"role": "user", "content": "hidden", SESSION_CONTEXT_META_KEY: hidden},
     ]
-    assert next_context_sequence(new) == next_context_sequence(old)
-
-
-@pytest.mark.parametrize("row", ROWS[:4] + ROWS[6:])
-def test_each_row_kind_converts_like_before(row):
-    new = message_compat.dict_to_msg(row, created_seq=7)
-    old = _old_dict_to_msg(row, created_seq=7)
-    assert (new.role, new.name, _blocks(new)) == (old.role, old.name, _blocks(old))
+    messages = session_to_msgs(rows)
+    assert "hidden" not in str([message.content for message in messages])
+    item = AgentScopeContextAdapter().items_from_messages(messages)[0]
+    assert item.item_id == "session:1:block:0"
+    assert _REMINDER.items() <= {key: getattr(item, key) for key in _REMINDER}.items()
 
 
 def test_loading_history_builds_no_context_items(monkeypatch):
     """Cost property: no item construction, hashing or token counting while loading."""
-    created = []
-    original = items_module.ContextItem.create.__func__
-
-    def counting(cls, **kwargs):
-        created.append(kwargs.get("item_id"))
-        return original(cls, **kwargs)
-
-    monkeypatch.setattr(items_module.ContextItem, "create", classmethod(counting))
-    rows = ROWS * 50
-    msgs = session_to_msgs(rows)
-    assert created == []
-    assert len(msgs) == len([r for r in rows if r.get("content")])
+    monkeypatch.setattr(
+        items_module.ContextItem, "create", lambda *a, **k: pytest.fail("built a context item")
+    )
+    rows = [{"role": "user", "content": "q"}, {"role": "assistant", "content": [_CALL]}] * 50
+    assert len(session_to_msgs(rows)) == 100

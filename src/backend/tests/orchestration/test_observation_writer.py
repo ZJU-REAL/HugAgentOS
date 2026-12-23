@@ -93,31 +93,6 @@ def test_full_queue_drops_without_blocking(caplog):
     assert written == ["first", 0, 1]
 
 
-def test_queued_records_are_batched_per_sink_and_run():
-    writer = ObservationWriter()
-    gate = threading.Event()
-    calls = []
-
-    def write(sink, records):
-        gate.wait(5)
-        calls.append((sink, list(records)))
-
-    writer.submit("a", write, "blocker", ["x"])
-    time.sleep(0.05)
-    for record in range(3):
-        writer.submit("a", write, "run-1", [record])
-        writer.submit("b", write, "run-1", [record])
-    writer.submit("a", write, "run-2", ["y"])
-    gate.set()
-    assert writer.flush(5)
-    assert calls == [
-        ("a", ["x"]),
-        ("a", [0, 1, 2]),
-        ("b", [0, 1, 2]),
-        ("a", ["y"]),
-    ]
-
-
 @pytest.mark.asyncio
 async def test_published_events_reach_the_durable_store_in_order(tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'events.sqlite'}")

@@ -51,7 +51,6 @@ def routes(route_class, json_write):
         idempotency_key: str = Header(alias="Idempotency-Key"),
         user: UserContext = Depends(require_auth()),
     ):
-        from fastapi import HTTPException
         if not instance_id or len(instance_id) > 128:
             raise HTTPException(422, "invalid_instance_id")
         response.headers["Cache-Control"] = "no-store"
@@ -73,11 +72,8 @@ def routes(route_class, json_write):
         user: UserContext = Depends(require_auth()),
     ):
         response.headers["Cache-Control"] = "no-store"
-        return success_response(
-            data={
-                "resource": await resource_owner().lease(str(user.user_id), key, instance_id, resource_id)
-            }
-        )
+        value = await resource_owner().lease(str(user.user_id), key, instance_id, resource_id)
+        return success_response(data={"resource": value})
 
     @router.delete("/{resource_id}")
     async def close(

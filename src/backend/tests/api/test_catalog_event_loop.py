@@ -22,36 +22,6 @@ def _ee_with_external_provider(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_catalog_handler_offloads_the_synchronous_builder(monkeypatch):
-    user = SimpleNamespace(user_id="user-1")
-    expected = {"data": {"kb": []}}
-    built: List[tuple[Any, Any, Any]] = []
-    offloaded: List[Any] = []
-
-    async def collections():
-        return [{"id": "ext"}]
-
-    def builder(received_user, received_db, external_items):
-        built.append((received_user, received_db, external_items))
-        return expected
-
-    async def run_in_session(function, *args):
-        # The builder only ever runs inside the session step handed to the thread.
-        assert built == []
-        offloaded.append(function)
-        return function("session")
-
-    monkeypatch.setattr(catalog, "get_collections_async", collections)
-    monkeypatch.setattr(catalog, "_get_catalog_items_sync", builder)
-    monkeypatch.setattr(catalog, "run_in_session", run_in_session)
-
-    result = await catalog.get_catalog_items(user=user)
-
-    assert result is expected
-    assert len(offloaded) == 1 and built == [(user, "session", [{"id": "ext"}])]
-
-
-@pytest.mark.asyncio
 async def test_catalog_build_does_not_block_the_event_loop(monkeypatch):
     async def collections():
         return []

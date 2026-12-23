@@ -42,8 +42,6 @@ def approval_word(text):
     if word in REJECT: return "reject"
     return None
 
-# ---------------------------------------------------------------- the placeholder
-
 async def send_first(adapter, conn, msg, chunk, placeholder_id, send):
     """Send a reply's first chunk, reusing the placeholder.
 
@@ -105,8 +103,6 @@ async def recall_pending(limit=20):
             log.debug("Personal placeholder recall failed (%s)", type(exc).__name__)
         await asyncio.to_thread(settle, ident, ok)
 
-# ---------------------------------------------------------------- replies to the agent's messages
-
 def replied_message(db, agent, chat_ids, platform_id):
     """The agent's message (in this IM conversation or the main one) that an IM reply quotes."""
     if not platform_id: return None
@@ -144,32 +140,28 @@ def quoted(db, agent, chat_id, msg):
 def route(db, agent, chat_id, text, msg, from_owner=False):
     """How an IM message is admitted: (intent, task ids). auto lets the agent decide.
 
-    Only a private message from the owner (see channel_bridge.from_owner) can answer an approval."""
+    Only a private message from the owner (see owner_binding.admission) can answer an approval."""
     target = replied_message(db, agent, [chat_id, agent.chat_id], getattr(msg, "reply_to_message_id", ""))
     task_id = linked_task(db, target.message_id) if target is not None else None
     word = approval_word(text)
     from personal_agent.scheduling import proactive_tasks
     from personal_agent.scheduling.schedules import is_proactive
     if word and from_owner and msg.chat_type == "p2p":
-        quoted = target.message_id if target is not None else None
         # What a proactive check asks for is the agent's own idea. A bare "同意" may be the answer to
         # something else the user was asked, so only a reply that quotes that very notice decides it.
         waiting = [task for task in db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id,
                    PersonalWorkItem.status.in_(("waiting", "running"))))
-                   if _notice_matches(task, msg) and (not proactive_tasks.began(task) or (quoted is not None
-                       and (task.checkpoint or {}).get("approval_notice", {}).get("message_id") == quoted))]
+                   if _notice_matches(task, msg) and (not proactive_tasks.began(task) or (target is not None
+                       and (task.checkpoint or {}).get("approval_notice", {}).get("message_id") == target.message_id))]
         chosen = [task.id for task in waiting if task.id == task_id] or [task.id for task in waiting]
         if chosen:
-            intent = {"once": "approve", "task": "approve_task", "reject": "reject"}[word]
-            return intent, chosen[:8]
+            return {"once": "approve", "task": "approve_task", "reject": "reject"}[word], chosen[:8]
     task = db.get(PersonalWorkItem, task_id) if task_id else None
     # A task the user stopped stays stopped; quoting it is an ordinary message. So is quoting what a
     # proactive check wrote: "先别发" must not hand the task its full tools, so the agent reads the
     # reply and continues the task only when the user asks for that.
     if task is not None and task.status != "cancelled" and not is_proactive(task): return "update", [task.id]
     return "auto", []
-
-# ---------------------------------------------------------------- notices for decisions
 
 SESSION_OPERATIONS = {"chat.create": "新建会话", "chat.update": "修改会话", "chat.delete": "删除会话",
                       "chat.send": "向会话发送消息", "run.cancel": "停止运行", "run.steer": "追加指令"}
@@ -358,7 +350,7 @@ def _post(db, task, text, relation):
 
 def approval_notice(db, task):
     """Tell the IM conversation of a task that an action waits for approval, once per action."""
-    from personal_agent.channels.channel_bridge import home_origin, origin_of
+    from personal_agent.channels.channel_bridge import home_origin, mark_for_delivery, origin_of
     from personal_agent.scheduling.schedules import is_unattended_run
     from personal_agent.tasks.approvals import scope_key
     state = dict(task.checkpoint or {})
@@ -381,14 +373,13 @@ def approval_notice(db, task):
     else:
         head = "「" + _label(task) + "」需要你批准：" + describe(action, db, agent) + "。"
     if proactive_tasks.began(task):
-        text, web_only = proactive_notice(db, agent, task, pending.get("action") or {}, group)
+        text, web_only = proactive_notice(db, agent, task, action, group)
     elif group:
         text = head + "请在 Personal Agent 网页的「需要你处理」中批准或拒绝。"
     else:
-        text = head + "\n回复「同意」允许这一次" + ("，回复「全部同意」允许本任务内的同类操作" if scope_key(pending.get("action") or {}) else "") + "，回复「拒绝」拒绝。"
+        text = head + "\n回复「同意」允许这一次" + ("，回复「全部同意」允许本任务内的同类操作" if scope_key(action) else "") + "，回复「拒绝」拒绝。"
     message = _post(db, task, text, "approval")
     if home and not (message.extra_data or {}).get("channel_delivery"):
-        from personal_agent.channels.channel_bridge import mark_for_delivery
         mark_for_delivery(db, message, task.id, home=True)
     sent = ((message.extra_data or {}).get("channel_delivery") or {}).get("origin") or {}
     msg = sent.get("msg") or {}

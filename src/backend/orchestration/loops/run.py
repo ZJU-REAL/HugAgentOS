@@ -12,12 +12,11 @@ import core.runs.events.writer as writer
 import core.runs.journal as run_journal
 import core.runs.ownership as ownership  # noqa: F401 - monkeypatched by tests
 import core.runs.runtime as runtime
-import orchestration.loops.presentation as _orchestration_loops_presentation
 from core.db.threads import run_db, run_in_session
 from core.infra.logging import get_logger
 from orchestration._run_lifecycle import WorkflowRunLifecycle
 from orchestration.loops.constants import LOOP_STATUS_ZH
-from orchestration.loops.presentation import record_loop_event
+from orchestration.loops.presentation import _loop_transcript_md, record_loop_event
 
 logger = get_logger(__name__)
 
@@ -79,11 +78,8 @@ async def _run_autonomous_loop_workflow(
     content_buf: _typing.List[str] = []
     tool_log: _typing.List[_typing.Dict[str, _typing.Any]] = []
     tool_idx: _typing.Dict[str, int] = {}
-    conversational = True
 
     def _loop_message_effect(status: str):
-        if not conversational:
-            return None
         body = "".join(content_buf).strip()
         captured_tools = [dict(item) for item in tool_log]
         if not body and not captured_tools:
@@ -239,9 +235,7 @@ async def _run_autonomous_loop_workflow(
         await lifecycle.emit_started(loop_id=loop_id)
 
         def _commit_loop_start(db) -> None:  # noqa: ANN001
-            from features.automation.loops import LoopService
-
-            if conversational and gs.objective and not is_resume:
+            if gs.objective and not is_resume:
                 services_ChatService_module.ChatService(db).add_message(
                     chat_id=chat_id,
                     role="user",
@@ -250,7 +244,7 @@ async def _run_autonomous_loop_workflow(
                     extra_data={"autonomous_loop": True, "loop_id": loop_id},
                     commit=False,
                 )
-            LoopService(db).mark_running(loop_id, workspace_session=session_id, commit=False)
+            _LoopSvc(db).mark_running(loop_id, workspace_session=session_id, commit=False)
 
         await run_db(
             journal.append_operation,
@@ -290,39 +284,32 @@ async def _run_autonomous_loop_workflow(
                 tenant_id=await run_db(tenant_of, user_id),
             )
 
-        _asst_content: _typing.Optional[str] = None
-        if conversational:
-            _body = "".join(content_buf).strip()
+        _body = "".join(content_buf).strip()
+        if _body:
             _status_zh = LOOP_STATUS_ZH.get(result.status, result.status)
-            if _body:
-                _asst_content = _body + (
-                    f"\n\n---\n**{_status_zh}** · 共 {result.iterations} 轮"
-                    + (f" · 最终分 {result.final_score}" if result.final_score is not None else "")
-                )
-            else:
-                _asst_content = _orchestration_loops_presentation._loop_transcript_md(
-                    gs.objective, result
-                )
+            _asst_content = _body + (
+                f"\n\n---\n**{_status_zh}** · 共 {result.iterations} 轮"
+                + (f" · 最终分 {result.final_score}" if result.final_score is not None else "")
+            )
+        else:
+            _asst_content = _loop_transcript_md(gs.objective, result)
 
         def _commit_loop_result(db) -> None:  # noqa: ANN001
-            from features.automation.loops import LoopService
-
-            LoopService(db).persist_result(loop_id, result, commit=False)
-            if _asst_content is not None:
-                services_ChatService_module.ChatService(db).upsert_message(
-                    chat_id=chat_id,
-                    role="assistant",
-                    content=_asst_content,
-                    usage={"total_tokens": result.tokens_spent},
-                    tool_calls=tool_log if tool_log else None,
-                    extra_data={
-                        "autonomous_loop": True,
-                        "loop_id": loop_id,
-                        "loop_status": result.status,
-                    },
-                    message_id=message_id,
-                    commit=False,
-                )
+            _LoopSvc(db).persist_result(loop_id, result, commit=False)
+            services_ChatService_module.ChatService(db).upsert_message(
+                chat_id=chat_id,
+                role="assistant",
+                content=_asst_content,
+                usage={"total_tokens": result.tokens_spent},
+                tool_calls=tool_log or None,
+                extra_data={
+                    "autonomous_loop": True,
+                    "loop_id": loop_id,
+                    "loop_status": result.status,
+                },
+                message_id=message_id,
+                commit=False,
+            )
 
         run_status = (
             "completed"

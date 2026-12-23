@@ -39,22 +39,12 @@ def _load(path: Path, name: str):
     return module
 
 
-def test_ce_audit_stub_accepts_positional_calls_like_the_real_impl(ce_audit):
-    stub = ce_audit
-    ctx = SimpleNamespace(user_id="u1", workspace_id=None)
-
-    # Same positional call style as core/memory/profile.py::_audit_sync_safe.
-    stub.record_sync(ctx, "write", "L1", content="v", reason=None)
-    stub.record_sync(ctx, "update", "L1", content="v")
-
-
 @pytest.mark.asyncio
-async def test_ce_audit_stub_async_variants_accept_positional_calls(ce_audit):
-    stub = ce_audit
+async def test_ce_audit_stub_accepts_positional_calls_like_the_real_impl(ce_audit):
     ctx = SimpleNamespace(user_id="u1", workspace_id=None)
-
-    await stub.record(ctx, "write", "L1", reason="r")
-    await stub.record_batch(ctx, [{"action": "write", "layer": "L2"}])
+    # Same positional call style as core/memory/profile.py::_audit_sync_safe.
+    ce_audit.record_sync(ctx, "write", "L1", content="v", reason=None)
+    await ce_audit.record_batch(ctx, [{"action": "write", "layer": "L2"}])
 
 
 def test_ce_models_facade_exports_evolution_and_ref_shadow_tables():

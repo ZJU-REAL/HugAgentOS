@@ -10,10 +10,9 @@ class JobLedgerHook:
         self._chat_id = chat_id or ""
         self._user_id = user_id or ""
         self._last_key: tuple | None = None
-        # A ledger with nothing unsettled moves again only when one of the chat's jobs is
-        # created, started or ended, wherever that happens (this run, a sub-agent, another
-        # run or worker); each of those commits bumps this signal. Until it moves the
-        # ledger is not re-read. Jobs still in flight are re-read every boundary because
+        # A settled ledger moves again only when one of the chat's jobs is created, started
+        # or ended, in any run or worker; each of those commits bumps this signal, and until
+        # then the ledger is not re-read. Jobs in flight are re-read every boundary because
         # their workers move their items in the background.
         self._gate = None  # settled at the version the ledger was last found settled at
 
@@ -84,7 +83,6 @@ class JobLedgerHook:
             "kind": KIND_REMINDER, "origin": "harness:job_ledger", "trust": "system",
             "priority": 850, "token_budget": 4000,
         }]})
-
 
 
 def job_ledger_hooks(request):

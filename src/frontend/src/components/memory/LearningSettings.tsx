@@ -15,7 +15,6 @@ type Loaded = Awaited<ReturnType<typeof getEvolutionPrefs>>;
 /** 改之前要说清后果的开关，就地问一句。 */
 type Asking = 'on' | 'off' | 'auto';
 
-/** 系统从我的对话里学什么、学到了什么。 */
 export function LearningSettings() {
   return <div className="jx-learn"><Preferences /><Learned /></div>;
 }

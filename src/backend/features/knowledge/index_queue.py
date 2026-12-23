@@ -13,7 +13,6 @@ from sqlalchemy.orm.attributes import flag_modified
 
 logger = get_logger(__name__)
 
-# 状态取值
 STATUS_QUEUED = "processing"
 STATUS_RUNNING = "indexing"
 STATUS_FAILED = "failed"
@@ -22,7 +21,6 @@ STATUS_FAILED = "failed"
 # 这个窗口必须显著大于最慢的单篇，否则会把还在干活的任务判死、重复索引。
 STALE_AFTER = timedelta(minutes=30)
 
-# metadata 里的认领字段
 _F_CLAIMED_BY = "indexing_claimed_by"
 _F_HEARTBEAT = "indexing_heartbeat"
 _F_ATTEMPT = "indexing_attempt"
@@ -35,11 +33,19 @@ MAX_ATTEMPTS = 3
 def _meta(doc: KBDocument) -> Dict[str, Any]:
     return dict(doc.extra_data or {})
 
-def _write_meta(db: Session, doc: KBDocument, meta: Dict[str, Any]) -> None:
+def _write_meta(doc: KBDocument, meta: Dict[str, Any]) -> None:
     doc.extra_data = meta
     flag_modified(doc, "extra_data")
 
-# ── 入队 ────────────────────────────────────────────────────────────────────
+def _settle(doc: KBDocument, meta: Dict[str, Any], status: str, error: Optional[str] = None) -> None:
+    """清掉认领痕迹并转到 ``status``；``error`` 只在落 failed 时给，前端直接展示。"""
+    meta.pop(_F_CLAIMED_BY, None)
+    meta.pop(_F_HEARTBEAT, None)
+    if error is not None:
+        meta["indexing_error"] = error[:1000]
+        meta["indexing_failed_at"] = utc_now().isoformat()
+    _write_meta(doc, meta)
+    doc.indexing_status = status
 
 def enqueue(
     db: Session,
@@ -60,17 +66,12 @@ def enqueue(
         "index_modes": list(index_modes) if index_modes is not None else None,
     }
     meta[_F_ATTEMPT] = 0
-    # 重排时清掉上一轮的认领痕迹与错误，避免刚入队就被当成僵尸回收
-    meta.pop(_F_CLAIMED_BY, None)
-    meta.pop(_F_HEARTBEAT, None)
+    # 重排时连同上一轮的认领痕迹与错误一起清掉，避免刚入队就被当成僵尸回收
     meta.pop("indexing_error", None)
     meta.pop("indexing_failed_at", None)
-    _write_meta(db, doc, meta)
-    doc.indexing_status = STATUS_QUEUED
+    _settle(doc, meta, STATUS_QUEUED)
     if commit:
         db.commit()
-
-# ── 认领 ────────────────────────────────────────────────────────────────────
 
 def release_stale(db: Session) -> int:
     """把心跳停摆的 ``indexing`` 文档回收成 ``processing``，等下一轮重新认领。"""
@@ -134,19 +135,14 @@ def claim_next(db: Session, worker_id: str) -> Optional[Dict[str, Any]]:
         # 已经试到头了就别再放它进来。这条守卫针对的是"跑着跑着把进程带走"的文档
         # （比如解析时 OOM）：那种任务不会走到失败分支，只会被僵尸回收重排，没有
         # 上限就会一直循环，永远占着一个并发位。
-        meta["indexing_error"] = f"索引连续失败 {MAX_ATTEMPTS} 次，已停止重试"
-        meta["indexing_failed_at"] = utc_now().isoformat()
-        meta.pop(_F_CLAIMED_BY, None)
-        meta.pop(_F_HEARTBEAT, None)
-        _write_meta(db, doc, meta)
-        doc.indexing_status = STATUS_FAILED
+        _settle(doc, meta, STATUS_FAILED, f"索引连续失败 {MAX_ATTEMPTS} 次，已停止重试")
         db.commit()
         logger.error("[kb-index] 文档 %s 重试已达上限，置 failed", document_id)
         return None
     meta[_F_ATTEMPT] = attempt
     meta[_F_CLAIMED_BY] = worker_id
     meta[_F_HEARTBEAT] = utc_now().isoformat()
-    _write_meta(db, doc, meta)
+    _write_meta(doc, meta)
     db.commit()
     params = meta.get(_F_PARAMS) or {}
     fallback = _params_from_space(db, doc.kb_id) if not params else {}
@@ -186,7 +182,7 @@ def heartbeat(db: Session, document_ids: Sequence[str]) -> None:
     for doc in docs:
         meta = _meta(doc)
         meta[_F_HEARTBEAT] = stamp
-        _write_meta(db, doc, meta)
+        _write_meta(doc, meta)
     db.commit()
 
 def give_up_or_requeue(db: Session, document_id: str, error: str) -> None:
@@ -197,19 +193,11 @@ def give_up_or_requeue(db: Session, document_id: str, error: str) -> None:
     meta = _meta(doc)
     attempt = int(meta.get(_F_ATTEMPT) or 0)
     if attempt < MAX_ATTEMPTS:
-        meta.pop(_F_CLAIMED_BY, None)
-        meta.pop(_F_HEARTBEAT, None)
-        _write_meta(db, doc, meta)
-        doc.indexing_status = STATUS_QUEUED
+        _settle(doc, meta, STATUS_QUEUED)
         db.commit()
         logger.warning("[kb-index] 文档 %s 第 %d 次索引失败，退回队列重试：%s", document_id, attempt, error)
         return
-    meta["indexing_error"] = error[:1000]
-    meta["indexing_failed_at"] = utc_now().isoformat()
-    meta.pop(_F_CLAIMED_BY, None)
-    meta.pop(_F_HEARTBEAT, None)
-    _write_meta(db, doc, meta)
-    doc.indexing_status = STATUS_FAILED
+    _settle(doc, meta, STATUS_FAILED, error)
     db.commit()
     logger.error("[kb-index] 文档 %s 重试 %d 次仍失败，置 failed：%s", document_id, attempt, error)
 

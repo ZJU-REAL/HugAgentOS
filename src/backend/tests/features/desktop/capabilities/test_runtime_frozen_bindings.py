@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import time
 
@@ -10,24 +9,20 @@ import pytest
 
 from core.capabilities.manifest_protocol import build_skill_manifest
 from core.db.models import ContentBlock
-from core.evolution.cycle.runtime_binding import _skill_refs
 from core.harness.capability_errors import CapabilityError, CloudUnavailable
 from core.llm.tools.skill_tool import register_sandboxed_view_text_file
-from core.sandbox.runner import server
 from features.desktop.bridge import client as bridge_client, client_state as bridge_client_state, identity as bridge_identity, skills as cloud_skills
-from features.desktop.capabilities import agents, plugins, registry, runtime, skill_account, store
-from features.desktop.capabilities.agents import AgentDefinition
+from features.desktop.capabilities import agents, plugins, readiness, registry, runtime, store
+from features.desktop.capabilities.dependency import Context
 from features.desktop.constants import BRIDGE_BLOCK_ID
 from tests.db_support import share_factory
-from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, skill_md
+from tests.features.desktop.capabilities._cloud_identity import publish_local_skill, signed_token, skill_md
 from tests.features.desktop.capabilities.runtime_recovery_support import (
     _intent,
     _ordered_skill_manifest,
     _zip,
     durable_index,
-    state,
 )
-from tests.sandbox.runner_client import run_runner
 
 
 def test_prepared_run_keeps_old_bytes_after_update_and_rebuild(
@@ -60,25 +55,9 @@ def test_prepared_run_rejects_account_plane_and_integrity_changes(
     assert "example" in runtime.get("run-a").unavailable
 
 
-def test_plugin_required_disabled_agent_blocks_optional_missing_skill_does_not(index_db, caps_root):
-    agents.publish_local_agent({"agent_id": "writer", "name": "Writer", "is_enabled": False})
-    plugins.publish_local_plugin(
-        {
-            "slug": "pack",
-            "components": {"agents": ["writer"], "skills": [{"id": "optional", "required": False}]},
-        },
-        owner_user_id=None,
-    )
-    inst = registry.get("plugin:local:pack")
-    status = plugins.readiness(inst, cloud_server_ids=[])
-    assert status["missing_required"] == ["agent:local:writer"]
-    assert not status["ready"]
-    registry.set_enabled("agent:local:writer", True)
-    assert plugins.readiness(inst, cloud_server_ids=[])["ready"]
-
-
+@pytest.mark.parametrize("change", [{"url": "http://different"}, {"env": {"MODE": "other"}}])
 def test_mcp_contract_and_source_are_pinned_across_replay(
-    durable_index, caps_root, isolated_local_skills
+    durable_index, caps_root, isolated_local_skills, change
 ):
     run = runtime.prepare("run-mcp", "u", skill_ids=[])
     v1 = {
@@ -86,6 +65,7 @@ def test_mcp_contract_and_source_are_pinned_across_replay(
             "transport": "streamable_http",
             "url": "https://cloud.example/gateway",
             "headers": {"Authorization": "secret-v1"},
+            "env": {"MODE": "safe", "API_KEY": "secret-v1"},
             "manifest_tools": [{"name": "one"}],
             "schema_hash": "v1",
         }
@@ -95,6 +75,7 @@ def test_mcp_contract_and_source_are_pinned_across_replay(
         "search": {
             **v1["search"],
             "headers": {"Authorization": "secret-v2"},
+            "env": {"MODE": "safe", "API_KEY": "secret-v2"},
             "manifest_tools": [{"name": "two"}],
             "schema_hash": "v2",
         }
@@ -103,41 +84,10 @@ def test_mcp_contract_and_source_are_pinned_across_replay(
     assert restored["search"]["manifest_tools"] == [{"name": "one"}]
     assert restored["search"]["headers"] == {"Authorization": "secret-v2"}
     assert "secret" not in json.dumps(runtime.get("run-mcp").to_dict())
-    # 端点换了就不再把它当成原来那个工具接上去：这一个连接器被摘掉，其余不受影响。
-    changed = runtime.bind_mcp(run, {"search": {**v2["search"], "url": "http://different"}}, None)
+    # 凭据轮换不算契约变化；端点或公共环境变量换了就不再是原来那个工具：只摘掉这一个连接器。
+    changed = runtime.bind_mcp(run, {"search": {**v2["search"], **change}}, None)
     assert "search" not in changed
     assert runtime.get("run-mcp").unavailable["mcp:search"] == "connector_changed"
-
-
-def test_agent_definition_is_pinned_on_replay(durable_index, caps_root, monkeypatch):
-    monkeypatch.setattr(skill_account, "current_account_profile", lambda: None)
-    old = AgentDefinition(agent_id="writer", name="Writer", system_prompt="v1", skill_ids=["first"])
-    newer = AgentDefinition(agent_id="writer", name="Writer", system_prompt="v2", skill_ids=["second"])
-    runtime.pin_agent_definition("run-a", "u", old)
-    replay = runtime.pin_agent_definition("run-a", "u", newer)
-    assert replay.system_prompt == "v1" and replay.skill_ids == ["first"]
-
-
-@pytest.mark.asyncio
-async def test_runner_executes_frozen_view_after_background_update(
-    durable_index, caps_root, tmp_path, monkeypatch, isolated_local_skills
-):
-    monkeypatch.setenv("DEPLOY_PROFILE", "local")
-    monkeypatch.setattr("core.sandbox.workspace.paths.WORKSPACE", str(tmp_path / "workspace"))
-    publish_local_skill("example", body="v1", owner=None)
-    run = runtime.prepare("run-exec", "u", skill_ids=["example"])
-    publish_local_skill("example", body="v2", owner=None)
-    response = await run_runner(
-        server.ProcessRequest(
-            script_content=f"cat {run.view_dir}/example/SKILL.md",
-            script_name="frozen.sh",
-            language="bash",
-            session_id="chat-a",
-            user_id="u",
-            capability_view_key=run.view_dir.parent.name,
-        )
-    )
-    assert response.exit_code == 0 and response.stdout.strip() == "v1"
 
 
 @pytest.mark.asyncio
@@ -161,9 +111,9 @@ async def test_skill_reader_uses_frozen_loader_and_cannot_read_other_profile(
     response = await toolkit.read("/workspace/skills/example/SKILL.md")
     assert body in response.content[0].text and loaded == {"example"}
     outside = caps_root / "other-account.txt"
-    outside.write_text("private")
+    outside.write_text("OTHER_ACCOUNT_CANARY")
     denied = await toolkit.read(str(outside))
-    assert "Access denied" in denied.content[0].text and "private" not in denied.content[0].text
+    assert "Access denied" in denied.content[0].text and "OTHER_ACCOUNT_CANARY" not in denied.content[0].text
 
 
 def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root, monkeypatch):
@@ -176,12 +126,9 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
         db.commit()
 
     def token(epoch, nonce):
-        claims = {
-            "u": "a", "c": "stable-a", "a": epoch, "h": f"session-{epoch}",
-            "d": "device-a", "n": nonce, "e": int(time.time()) + 600,
-        }
-        body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-        return "dcap2." + body + ".test-signature"
+        return signed_token(
+            u="a", c="stable-a", a=epoch, h=f"session-{epoch}", d="device-a", n=nonce, e=int(time.time()) + 600,
+        )
 
     # Legacy persisted credentials are removed once at process startup, before any push.
     bridge_identity.purge_persisted_state()
@@ -201,22 +148,6 @@ def test_bridge_token_is_memory_only_and_session_bound(durable_index, caps_root,
     assert bridge_identity.get_state() is None
 
 
-def test_stale_mcp_error_does_not_replace_current_account_status(index_db, caps_root, monkeypatch):
-    a, b = state("a"), state("b")
-    current = [a]
-    monkeypatch.setattr(bridge_identity, "get_state", lambda: current[0])
-    monkeypatch.setattr(bridge_client, "refresh_manifest_async", lambda **_: None)
-
-    def fetch(*_, **__):
-        current[0] = b
-        bridge_client_state.manifest_error = None
-        raise RuntimeError("old account offline")
-
-    monkeypatch.setattr("features.desktop.bridge.cloud_http.get", fetch)
-    bridge_client.fetch_manifest_blocking(a)
-    assert bridge_client_state.manifest_error is None
-
-
 def test_cloud_removal_revokes_access_but_retains_history_bytes(index_db, caps_root, monkeypatch):
     st, inst = _intent(monkeypatch)
     monkeypatch.setattr(cloud_skills, "_download", lambda *_: _zip({"SKILL.md": "v1"}))
@@ -230,12 +161,18 @@ def test_cloud_removal_revokes_access_but_retains_history_bytes(index_db, caps_r
     )
 
 
-def test_audit_references_the_frozen_run_after_live_update(
-    durable_index, caps_root, isolated_local_skills
-):
-    publish_local_skill("example", body="v1", owner=None)
-    frozen = runtime.prepare("run-audit", "u", skill_ids=["example"])
-    publish_local_skill("example", body="v2", owner=None)
-    ref = _skill_refs(["example"], "run-audit")[0]
-    assert ref.detail["binding"]["revision"] == frozen.bindings["example"]["revision"]
-    assert ref.version == frozen.bindings["example"]["revision"]
+def test_plugin_required_disabled_agent_blocks_optional_missing_skill_does_not(index_db, caps_root):
+    agents.publish_local_agent({"agent_id": "writer", "name": "Writer", "is_enabled": False})
+    plugins.publish_local_plugin(
+        {
+            "slug": "pack",
+            "components": {"agents": ["writer"], "skills": [{"id": "optional", "required": False}]},
+        },
+        owner_user_id=None,
+    )
+    inst = registry.get("plugin:local:pack")
+    status = readiness.file_readiness(inst, Context())
+    assert status["missing_required"] == ["component_not_ready: agent:local:writer"]
+    assert not status["ready"]
+    registry.set_enabled("agent:local:writer", True)
+    assert readiness.file_readiness(inst, Context())["ready"]

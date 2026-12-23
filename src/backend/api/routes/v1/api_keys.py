@@ -1,24 +1,19 @@
 """Per-user API-Key management API.
 
-GET    /v1/me/api-keys                List the current user's API-Keys
-POST   /v1/me/api-keys                Create (plaintext returned only this once)
-GET    /v1/me/api-keys/{key_id}/reveal Retrieve the full plaintext again (decrypt key_enc, for copying)
-PATCH  /v1/me/api-keys/{key_id}        Enable / disable
-DELETE /v1/me/api-keys/{key_id}        Revoke
-
-Available when the user's capability bit ``can_use_api_key=true``, otherwise 403. This
-switch is controlled by the user-management module of the Config admin platform.
+Available when the user's capability bit ``can_use_api_key`` is true, otherwise 403.
+The bit is controlled by the user-management module of the Config admin platform.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
+from api.routes.v1._scoped_api_keys import api_key_fields
 from core.auth.backend import UserContext, get_current_user
 from core.auth.capabilities import resolve_user_capabilities
 from core.db.engine import get_db
 from core.db.threads import run_in_session
-from core.infra.exceptions import AccessDeniedError, ResourceNotFoundError
+from core.infra.exceptions import AccessDeniedError, BadRequestError, ResourceNotFoundError
 from core.infra.responses import created_response, success_response
 from core.auth.api_keys import ApiKeyService
 from fastapi import APIRouter, Depends, status
@@ -49,19 +44,7 @@ def _require_api_key_permission(user_id: str, db: Session) -> None:
 
 
 def _key_to_dict(row, *, plaintext: Optional[str] = None) -> dict:
-    return {
-        "id": row.id,
-        "name": row.name,
-        "key_prefix": row.key_prefix,
-        "enabled": row.enabled,
-        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
-        "last_used_at": row.last_used_at.isoformat() if row.last_used_at else None,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        # Whether the plaintext can be retrieved again (yes if ciphertext exists; old keys without ciphertext cannot) — the frontend uses this to decide whether to show "Copy"
-        "revealable": bool(getattr(row, "key_enc", None)),
-        # Plaintext is returned only on create/reveal; always None in listings
-        "api_key": plaintext,
-    }
+    return {"id": row.id, **api_key_fields(row, plaintext=plaintext)}
 
 
 @router.get("", summary="API-Key 列表")
@@ -79,8 +62,6 @@ def _create_key(db: Session, user_id: str, body: "CreateApiKeyRequest"):
     _require_api_key_permission(user_id, db)
     expires_in_days = body.expires_in_days
     if expires_in_days is not None and expires_in_days not in API_KEY_ALLOWED_EXPIRY_DAYS:
-        from core.infra.exceptions import BadRequestError
-
         raise BadRequestError(
             message="无效的过期天数",
             data={"allowed": sorted(API_KEY_ALLOWED_EXPIRY_DAYS)},
@@ -120,8 +101,6 @@ def reveal_api_key(
         raise ResourceNotFoundError("api_key", key_id)
 
     if not row.key_enc:
-        from core.infra.exceptions import BadRequestError
-
         raise BadRequestError(
             message="该密钥创建于「再次复制」功能上线前，明文无法找回，请撤销后新建",
             data={"reason": "api_key_not_revealable"},
@@ -131,9 +110,6 @@ def reveal_api_key(
 
     plaintext = decrypt_secret(row.key_enc)
     if not plaintext:
-        # Ciphertext exists but cannot be decrypted (usually a deployment key change) — treat as unrecoverable
-        from core.infra.exceptions import BadRequestError
-
         raise BadRequestError(
             message="密钥明文解密失败（部署密钥可能已变更），请撤销后新建",
             data={"reason": "api_key_decrypt_failed"},

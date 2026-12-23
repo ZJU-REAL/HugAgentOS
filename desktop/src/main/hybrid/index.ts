@@ -32,7 +32,6 @@ export interface HybridDeps {
   timings?: BridgeTimings;
 }
 
-
 /** Only constructed when provision mode is dual. */
 export function createHybridBridge(deps: HybridDeps): SessionHybridHooks {
   const context: BridgeContext = {

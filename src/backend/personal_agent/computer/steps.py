@@ -43,8 +43,6 @@ def supports_batch(capabilities):
     return BATCH <= set(capabilities or ())
 
 
-# -- older computers ---------------------------------------------------------------
-
 def legacy_action(step):
     """The single old action for one pixels step, or None when old computers cannot do it."""
     kind = step["type"]
@@ -69,16 +67,12 @@ def step_from_legacy(action):
 
 
 def normalize_read(result):
-    """Any read answer in the full read shape: an old observe answer becomes a pixels read."""
+    """Any read answer with the fields every read has, so the model can always rely on them: an old
+    observe answer becomes a pixels read."""
     if isinstance(result, dict) and not result.get("mode") and result.get("observation_id"):
         observation = result["observation_id"]
         result = {key: value for key, value in result.items() if key not in {"observation_id", "status"}}
         result.update(mode="pixels", window="screen", snapshot_id=observation)
-    return finish_read(result)
-
-
-def finish_read(result):
-    """Fill the fields every read answer has, so the model can always rely on them."""
     if not isinstance(result, dict) or not result.get("snapshot_id"): return result
     mode = result.get("mode") or "pixels"
     result["mode"] = mode
@@ -136,8 +130,6 @@ async def run_legacy_steps(send, command):
     if last and (last.get("observation_id") or last.get("mode")): result["after"] = normalize_read(last)
     return result
 
-
-# -- element names for approvals ------------------------------------------------------
 
 ROLE_NAMES = {"AXButton": "按钮", "AXTextArea": "文本区", "AXTextField": "输入框", "AXSearchField": "搜索框",
               "AXSecureTextField": "密码框", "AXCheckBox": "复选框", "AXRadioButton": "单选项",

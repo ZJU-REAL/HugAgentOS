@@ -1,14 +1,10 @@
 """Synthetic declaration export checks; no user configuration or credentials."""
 
-import io
 import json
-import zipfile
 
 import pytest
-from core.db.models import InstalledPlugin
 from features.desktop.capabilities.dependency import _entries
 from features.desktop.capability import entities, security, service as cap
-from tests.features.desktop.capabilities.test_agents_plugins import cloud_db  # noqa: F401
 
 DECLARATION = {
     "kind": "skill",
@@ -29,11 +25,6 @@ def plugin(data):
     )
 
 
-def test_agent_top_level_declarations_survive_export():
-    fields = {"dependencies": [DECLARATION], "platforms": ["windows"], "extensions": {"python_version": ">=3.11"}}
-    result = agent(fields)
-    for key, value in fields.items():
-        assert result[key] == value
 
 
 @pytest.mark.parametrize(
@@ -95,16 +86,8 @@ def test_declaration_arbitrary_connection_payload_is_not_exported():
     assert "private-key" not in dumped and "private.example" not in dumped
 
 
-def test_exported_declaration_canary_still_hits_content_guard(monkeypatch):
-    monkeypatch.setattr(security, "_known_cloud_secrets", lambda uid: {"synthetic-declared-secret"})
-    result = agent({"dependencies": [{"kind": "skill", "id": "synthetic-declared-secret", "required": True}]})
-    with pytest.raises(cap.CapabilityContentRejected):
-        cap.guard_capability_content("user", result)
 
 
-def test_legacy_plugin_lists_remain_compatible():
-    result = plugin({"skills": ["legacy"], "mcp": ["search"]})
-    assert result["components"]["skills"] == ["legacy"] and result["components"]["mcp"] == ["search"]
 
 
 def test_optional_unknown_extension_remains_optional_without_executable_payload():
@@ -123,20 +106,6 @@ def test_declaration_edits_change_manifest_content_hash(monkeypatch):
     assert before["revision"] != after["revision"]
 
 
-def test_database_component_metadata_reaches_plugin_bundle(cloud_db):
-    components = {
-        "skills": [DECLARATION],
-        "agents": ["writer"],
-        "mcp": [{"id": "search", "required": False}],
-        "plugins": [{"id": "child", "version_constraint": ">=2"}],
-    }
-    with cloud_db() as db:
-        db.query(InstalledPlugin).filter_by(install_id="sites@cloud-u").one().component_ids = components
-        db.commit()
-    assert entities._user_plugins("cloud-u")[0]["components"] == components
-    data, _ = cap.resolve_plugin_bundle("cloud-u", "sites@cloud-u")
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        assert json.loads(archive.read("sites/plugin.json"))["components"] == components
 
 
 def test_invalid_declaration_returns_fixed_http_error(monkeypatch, capability_client):

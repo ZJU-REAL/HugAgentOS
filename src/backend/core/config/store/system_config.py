@@ -97,11 +97,7 @@ class SystemConfigService:
     # ── env overlay for MCP sub-processes ─────────────────────────
 
     def get_service_env_overlay(self) -> dict[str, str]:
-        """Return env-var style dict for injecting into MCP sub-processes.
-
-        Maps DB configs to the env var names that MCP servers already read via os.getenv().
-        Only includes keys that have a non-None value (from DB or env fallback).
-        """
+        """Env vars for MCP sub-processes: every mapped config that has a value (DB or env fallback)."""
         overlay: dict[str, str] = {}
         for config_key, env_key in CONFIG_KEY_TO_ENV.items():
             val = self.get(config_key)

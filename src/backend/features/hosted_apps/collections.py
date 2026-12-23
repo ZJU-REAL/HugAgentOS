@@ -7,7 +7,7 @@ from uuid import uuid4
 from core.infra.time import utc_now
 from features.hosted_apps.relational import json_record, table_definition, validated_row
 from features.hosted_apps.sql_policy import application_role
-from features.hosted_apps.store import applications, owned_application, write_connection
+from features.hosted_apps.store import owned_application, write_connection
 from fastapi import HTTPException
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
@@ -65,10 +65,7 @@ def replace_collection(service, app_id, owner, name, revision, rows, *, owner_re
         raise HTTPException(422, "Collection rows must be finite JSON objects")
     try:
         with write_connection(service.engine) as connection:
-            connection.execute(
-                select(applications.c.id).where(applications.c.id == app_id).with_for_update()
-            ).first()
-            app = owned_application(connection, app_id, owner)
+            app = owned_application(connection, app_id, owner, for_update=True)
             definition = table_definition(app, name)
             if not owner_restore and (not definition.public_read or not definition.public_replace):
                 raise HTTPException(404, "Public collection not found")

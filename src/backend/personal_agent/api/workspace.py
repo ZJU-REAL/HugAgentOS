@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from core.infra.responses import success_response
 
 from personal_agent.api.schemas import WorkspaceFile
-from personal_agent.api.dependencies import service
-from personal_agent.api.dependencies import perform
+from personal_agent.api.dependencies import perform, service
 from personal_agent.constants import TREE_LIMIT_MAX, TREE_MAX_ENTRIES, WORKSPACE, WRITER_USER
 
 router = APIRouter()

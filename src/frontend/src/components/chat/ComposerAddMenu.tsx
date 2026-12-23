@@ -38,7 +38,6 @@ export function ComposerAddMenu({ state, editor, options, fileInputRef }: {
   const categories: Category[] = [
     ...(!options.disableMention ? [{
       key: 'agents', label: t('智能体'), icon: <Bot />,
-      // 只列已启用的：未启用的选了也用不了
       entries: state.agents.filter((a) => a.is_enabled).map((a) => ({ key: a.agent_id, name: a.name, kind: t('智能体'), icon: <AgentIcon agent={a} size={16} />, pick: () => editor.onPickAgentFromMenu(a) })),
     }] : []),
     {

@@ -9,12 +9,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.capabilities.catalog.runtime import merge_items_by_id
 
-from core.capabilities.constants import INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, SKILL_MD_NAME
+from core.capabilities.constants import (
+    INVENTORY_NAME, KIND_AGENT, KIND_PLUGIN, KIND_SKILL, LOCAL_PROFILE, SKILL_MD_NAME,
+)
 from features.desktop.capabilities.paths import capabilities_enabled, capability_root
 
 logger = logging.getLogger(__name__)
 
-# 目录按 id 覆盖合并的规则只有一套，这里跟着用同一份。
 merge_items = merge_items_by_id
 
 def active() -> bool:
@@ -31,7 +32,6 @@ def _profile() -> Optional[str]:
 
 def installations(kind: str, user_id=None) -> List[Any]:
     from features.desktop.capabilities import registry
-    from core.capabilities.constants import LOCAL_PROFILE
     if not capabilities_enabled():
         return []
     user_id = user_id or skill_account.current_local_user_id()
@@ -45,8 +45,6 @@ def installations(kind: str, user_id=None) -> List[Any]:
 def _managed_connectors() -> List[Dict[str, Any]]:
     from features.desktop.bridge.managed_connectors import managed_connectors
     return managed_connectors()
-
-# ── 技能正文 ──────────────────────────────────────────────────────────
 
 @lru_cache(maxsize=256)
 def _read_component(root: str, profile: str, key: str, revision: str) -> Optional[Tuple[str, Tuple[str, ...]]]:
@@ -72,8 +70,6 @@ def _skill_body(inst) -> Optional[Tuple[str, Tuple[str, ...]]]:
     if not inst.ready:
         return None
     return _read_component(str(capability_root() or ""), inst.profile_id, inst.key, inst.resolved_revision)
-
-# ── 目录叠加层 ────────────────────────────────────────────────────────
 
 def _skill_item(inst) -> Dict[str, Any]:
     from core.capabilities.catalog.details import skill_body_from_raw
@@ -135,8 +131,6 @@ def catalog_overlay(user_id=None) -> Dict[str, Any]:
         "hidden_skills": hidden_skills,
         "hidden_mcp": hidden_mcp,
     }
-
-# ── 智能体 ────────────────────────────────────────────────────────────
 
 def _account_definitions() -> Dict[str, Any]:
     from features.desktop.capabilities import agents as caps_agents
@@ -207,8 +201,6 @@ from features.desktop.capabilities.device_plugin_catalog import (
     plugin_entries, plugin_detail, plugin_ui_contributions, _projected_plugin,
 )
 
-# ── 启停 ──────────────────────────────────────────────────────────────
-
 def set_enabled(kind: str, item_id: str, enabled: bool, user_id=None) -> bool:
     """把启停写进登记表；返回 False 表示这条不是云端投影项，调用方照常处理。"""
     from features.desktop.capabilities import registry
@@ -221,7 +213,6 @@ def set_enabled(kind: str, item_id: str, enabled: bool, user_id=None) -> bool:
     return True
 
 def set_plugin_enabled(install_id_or_slug: str, enabled: bool, user_id=None) -> bool:
-    """插件按云端 install_id 或 slug 定位后写登记表。"""
     if not capabilities_enabled():
         return False
     from features.desktop.capabilities import registry
@@ -270,7 +261,6 @@ def account_plugin_installations(user_id):
 
 def owned_identities(user_id):
     from features.desktop.capabilities import registry
-    from core.capabilities.constants import LOCAL_PROFILE
     profiles = [LOCAL_PROFILE]
     if skill_account.account_authorized_for(user_id):
         profiles.append(skill_account.current_account_profile())

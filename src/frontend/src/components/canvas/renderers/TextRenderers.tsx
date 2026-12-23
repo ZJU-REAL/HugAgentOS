@@ -21,7 +21,6 @@ function useRemoteText(url: string, maxBytes: number) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
     (async () => {
       try {
@@ -30,17 +29,14 @@ function useRemoteText(url: string, maxBytes: number) {
         const resp = await authFetch(url, { signal: controller.signal });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const text = await readLimitedText(resp, maxBytes);
-        if (!cancelled) setContent(text);
+        if (!controller.signal.aborted) setContent(text);
       } catch (error: unknown) {
-        if (!cancelled) setError(previewErrorMessage(error, t('文本加载失败')));
+        if (!controller.signal.aborted) setError(previewErrorMessage(error, t('文本加载失败')));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [maxBytes, url]);
 
   return { content, loading, error };

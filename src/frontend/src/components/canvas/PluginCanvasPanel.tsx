@@ -1,15 +1,6 @@
 import { useCanvasPane, useCanvasPaneId } from './useCanvasPane';
-/**
- * Canvas panel for a plugin-contributed view.
- *
- * Replaces what used to be one hard-coded panel per plugin feature. The panel
- * looks the active tab's declaration up in the contribution registry and hands
- * it to the material library (or, for an L2 contribution, to the sandboxed
- * module frame). It contains no knowledge of any particular plugin.
- */
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { resourceBinding, type ResourceBinding } from '../../plugin-ui/module/resource';
+import { resourceBinding } from '../../plugin-ui/module/resource';
 import { t } from '../../i18n';
 import { PluginModuleFrame, PluginView, resolveText } from '../../plugin-ui';
 
@@ -20,6 +11,10 @@ import { CanvasTabBar } from './CanvasTabBar';
 import { ViewerContext, ViewerDock, ViewerLoading, ViewerMessage } from '../file/viewer';
 import { useCanvasStore, type PluginPanelTarget } from '../../stores/canvasStore';
 
+/**
+ * Looks the active tab's declaration up in the contribution registry and hands it to the material
+ * library, or to the sandboxed module frame for an L2 contribution. Knows no particular plugin.
+ */
 export function PluginCanvasPanel() {
   const pane = useCanvasPaneId();
   const [headerInset, setHeaderInset] = useState(0);
@@ -46,15 +41,13 @@ export function PluginCanvasPanel() {
   useEffect(() => {
     if (binding && module && target
         && (target.slug !== binding.slug || target.canvasId !== binding.module_id)) {
-      bindCanvasResourceSource(binding, activeTabId);
+      useCanvasStore.getState().updatePluginView({ resource: binding, slug: binding.slug, canvasId: binding.module_id }, activeTabId);
     }
   }, [binding, module, target, activeTabId]);
 
   const embeddedHeader = module?.contribution.canvas_header === 'module';
 
-  const title = target
-    ? target.title || resolveText(canvas?.contribution.title ?? module?.contribution.title) || t('插件视图')
-    : t('插件视图');
+  const title = target?.title || resolveText(canvas?.contribution.title ?? module?.contribution.title) || t('插件视图');
 
   const body = (() => {
     if (!target) return <ViewerMessage text={t('暂无内容')} />;
@@ -111,12 +104,6 @@ export function PluginCanvasPanel() {
       <div className="jx-canvas-dock"><ViewerDock slotRef={setDock} label={title} /></div>
     </ViewerContext>}
   </CanvasFrame>;
-}
-
-function bindCanvasResourceSource(resource: ResourceBinding, tabId?: string | null) {
-  useCanvasStore.getState().updatePluginView({
-    resource, slug: resource.slug, canvasId: resource.module_id,
-  }, tabId);
 }
 
 function runForCurrentCanvas(

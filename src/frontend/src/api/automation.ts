@@ -2,8 +2,6 @@ import type { AutomationTask, AutomationRun } from '../types';
 import { ApiResponseError } from '../utils/apiError';
 import { apiRequest, isHybridDual, registerLocalChat, unwrapData, apiDelete, apiGet, apiPost } from './core';
 
-// ── Automation API ──────────────────────────────────────────────
-
 interface CreateAutomationRequest {
   execution_location?: 'local' | 'cloud';
   project_id?: string;

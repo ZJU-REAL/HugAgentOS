@@ -59,8 +59,7 @@ def set_ignored_deps(db: Session, ignored: Dict[str, List[str]]) -> Dict[str, Li
     return clean
 
 
-def _collect(db: Session, kind: str, *, ignored: Optional[Dict[str, List[str]]] = None) -> Dict[str, Optional[str]]:
-    ignored = get_ignored_deps(db) if ignored is None else ignored
+def _collect(db: Session, kind: str, *, ignored: Dict[str, List[str]]) -> Dict[str, Optional[str]]:
     ignored_set = {n.lower() for n in ignored.get(kind, [])}
     out: Dict[str, Tuple[Optional[str], str]] = {}
     for r in db.query(AdminSkill).filter(AdminSkill.is_enabled.is_(True)).all():

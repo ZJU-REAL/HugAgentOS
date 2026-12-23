@@ -102,7 +102,8 @@ def test_current_lease_full_identity_and_expiration_are_authoritative(boundary,f
     response=check(client,root,body,token)
     assert response.status_code==410,response.text
 
-def test_inflight_owned_http_query_checks_closed_instance_before_return(boundary,monkeypatch):
+@pytest.mark.parametrize("ending",["close","revoke"])
+def test_inflight_owned_http_query_rechecks_approval_before_return(boundary,monkeypatch,ending):
     import threading,asyncio
     from concurrent.futures import ThreadPoolExecutor
     from tests.features.workbench.test_workbench_application_config_http import configure
@@ -122,7 +123,9 @@ def test_inflight_owned_http_query_checks_closed_instance_before_return(boundary
                             json={**body,"approvalId":token,"sourceId":"records","params":{}})
         try:
             assert entered.wait(5)
-            assert client.post(root+"/revision-leases/close",headers=HOST,json=body).status_code==200
+            if ending=="close":ended=client.post(root+"/revision-leases/close",headers=HOST,json=body)
+            else:ended=client.delete(root+"/capabilities/approval/"+token,headers=HOST,params=body)
+            assert ended.status_code==200,ended.text
         finally:finish.set()
         response=pending.result()
     assert response.status_code in (403,410),response.text
@@ -151,6 +154,9 @@ def test_private_file_upload_download_bind_instance_and_poststorage_close_denies
                       files={"file":("private.txt",b"isolated private bytes","text/plain")})
     assert saved.status_code==200,saved.text
     file_id=saved.json()["data"]["fileId"]
+    headers={**HOST,"X-Workbench-Approval":token}
+    unselected=client.get(path+"/files/"+file_id,headers=headers,params=body)
+    assert unselected.status_code==403,unselected.text
     for instance in (None,B):
         request={"revision":body["revision"],"approvalId":token,"fileId":file_id}
         if instance:request["instanceId"]=instance
@@ -158,8 +164,9 @@ def test_private_file_upload_download_bind_instance_and_poststorage_close_denies
     selected=client.post(path+"/files/resource",headers=HOST,json={**body,"approvalId":token,"fileId":file_id})
     assert selected.status_code==200,selected.text
     url=selected.json()["data"]["resourceUrl"];assert "instanceId="+A in url
-    headers={**HOST,"X-Workbench-Approval":token}
     assert client.get(url,headers=headers).content==b"isolated private bytes"
+    assert client.get(url,headers={**headers,"Origin":"null"}).status_code==403
+    assert clients["other"].get(url,headers=headers).status_code==404
     for instance in (None,B):
         params={"revision":body["revision"]}
         if instance:params["instanceId"]=instance
@@ -180,18 +187,6 @@ def test_private_file_upload_download_bind_instance_and_poststorage_close_denies
     assert b"isolated private bytes" not in response.content
     assert not list((Path(os.environ["STORAGE_PATH"])/".workbench-resources").iterdir())
 
-def test_empty_json_get_configuration_and_query_only_delete_are_legal(boundary):
-    from tests.features.workbench.test_workbench_application_config_http import ROOT
-    clients,_,_=boundary;client=clients["owner"];item,root,body=installed(client)
-    token=approval(client,root,body)
-    headers={**HOST,"Content-Type":"application/json"}
-    result=clients["admin"].get(ROOT+"/configurable",headers=headers)
-    assert result.status_code==200,result.text
-    assert any(row["applicationKey"]==item["applicationKey"] for row in result.json()["data"]["items"])
-    result=client.delete(root+"/capabilities/approval/"+token,headers=headers,
-                         params={"revision":body["revision"]})
-    assert result.status_code==200,result.text
-    assert check(client,root,body,token).status_code==403
 
 def test_json_budget_origin_and_required_write_body_remain_enforced(boundary):
     from tests.features.workbench.test_workbench_application_config_http import ROOT
@@ -212,12 +207,3 @@ def test_json_budget_origin_and_required_write_body_remain_enforced(boundary):
     assert response.status_code==413,response.text
     response=clients["admin"].get(ROOT+"/configurable",headers={"Content-Type":"application/json","Origin":"null","Sec-Fetch-Site":"cross-site"})
     assert response.status_code==403,response.text
-
-def test_empty_json_get_configuration_query_only_delete_existing_approval(boundary):
-    clients,_,_=boundary;client=clients["owner"];_,root,body=installed(client)
-    token=approval(client,root,body)
-    response=client.delete(root+"/capabilities/approval/"+token,
-                           headers={**HOST,"Content-Type":"application/json"},
-                           params={"revision":body["revision"]})
-    assert response.status_code==200,response.text
-    with SessionLocal() as db:assert db.get(ContentBlock,record_id(token)).payload["revoked"]

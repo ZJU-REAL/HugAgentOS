@@ -55,7 +55,7 @@ export async function bootstrap(p: Prepared): Promise<Shell> {
 
   // 2. Configuration directory.
   mkdirSync(paths.configDir, { recursive: true });
-  platform.attach?.({ resourceDir: paths.resourceDir, appRoot: p.appRoot, configDir: paths.configDir, sharedDir: paths.sharedDir });
+  platform.attach?.({ resourceDir: paths.resourceDir, appRoot: p.appRoot, sharedDir: paths.sharedDir });
   const configStore = m.createConfigStore(paths, brand);
   const prefs = m.createPrefs(paths);
   lifecycle.onExit(() => prefs.flush());

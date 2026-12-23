@@ -1,29 +1,15 @@
-"""Scheduled task and run models; loaded independently of scheduler enablement."""
+"""Loaded even when the scheduler is disabled."""
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
-
-from datetime import datetime, timezone
-
 from core.db.models import Base, UserShadow
 from sqlalchemy import (
-    Boolean,
-    CheckConstraint,
-    Column,
-    ForeignKey,
-    Index,
-    Integer,
-    String,
-    Text,
-    text,
+    Boolean, CheckConstraint, Column, ForeignKey, Index, Integer, String, Text, text,
 )
 from core.db.models.column_types import JSONType
 from sqlalchemy.orm import relationship
 
 
-
 class ScheduledTask(Base):
-    """Automation — scheduled tasks table"""
-
     __tablename__ = "scheduled_tasks"
 
     task_id = Column(String(64), primary_key=True)
@@ -36,21 +22,16 @@ class ScheduledTask(Base):
     task_type = Column(String(20), nullable=False)
     prompt = Column(Text)
 
-    # Scheduling config
     cron_expression = Column(String(100), nullable=False)
     recurring = Column(Boolean, nullable=False, default=True)
     timezone = Column(String(50), nullable=False, default="Asia/Shanghai")
-    schedule_type = Column(
-        String(20), nullable=False, default="recurring"
-    )  # "recurring" | "once" | "manual"
+    schedule_type = Column(String(20), nullable=False, default="recurring")
 
-    # Execution capability config
     enabled_mcp_ids = Column(JSONType, default=list)
     enabled_skill_ids = Column(JSONType, default=list)
     enabled_kb_ids = Column(JSONType, default=list)
     enabled_agent_ids = Column(JSONType, default=list)
 
-    # Status
     status = Column(String(20), nullable=False, default="active")
     next_run_at = Column(UTCDateTime(timezone=True))
     last_run_at = Column(UTCDateTime(timezone=True))
@@ -59,12 +40,10 @@ class ScheduledTask(Base):
     run_count = Column(Integer, default=0)
     max_runs = Column(Integer)
 
-    # Failure tracking
     consecutive_failures = Column(Integer, default=0)
     max_failures = Column(Integer, default=3)
     last_error = Column(Text)
 
-    # Metadata
     name = Column(String(200))
     description = Column(Text, default="")
     extra_data = Column("metadata", JSONType, default={})
@@ -72,7 +51,6 @@ class ScheduledTask(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
-    # Relationships
     user = relationship(UserShadow)
     run_history = relationship(
         "ScheduledTaskRun",
@@ -105,8 +83,6 @@ class ScheduledTask(Base):
 
 
 class ScheduledTaskRun(Base):
-    """Automation — execution records table"""
-
     __tablename__ = "scheduled_task_runs"
 
     run_id = Column(String(64), primary_key=True)
@@ -118,7 +94,7 @@ class ScheduledTaskRun(Base):
     chat_id = Column(String(64))
     result_summary = Column(Text)
     error_message = Column(Text)
-    started_at = Column(UTCDateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    started_at = Column(UTCDateTime(timezone=True), default=utc_now)
     completed_at = Column(UTCDateTime(timezone=True))
     duration_ms = Column(Integer)
     usage = Column(JSONType, default={})

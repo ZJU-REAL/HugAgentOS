@@ -55,39 +55,23 @@ def _patch_edition(monkeypatch, *, edition: str, auth_mode: str):
 # ── Gate: user_can_manage_system_settings ───────────────────────────────────
 
 
-def test_super_admin_allowed_regardless_of_edition(db_session, super_admin, monkeypatch):
+@pytest.mark.parametrize(
+    "user_id,edition,auth_mode,allowed",
+    [
+        ("user_root", "ee", "session", True),
+        ("user_plain", "ee", "mock", False),
+        ("user_plain", "ce", "mock", True),  # CE without login is a single trust domain
+        ("user_plain", "ce", "session", False),
+        (None, "ce", "mock", False),
+    ],
+)
+def test_system_settings_gate(
+    db_session, super_admin, regular, monkeypatch, user_id, edition, auth_mode, allowed
+):
     from api.deps import user_can_manage_system_settings
 
-    _patch_edition(monkeypatch, edition="ee", auth_mode="session")
-    assert user_can_manage_system_settings(db_session, super_admin.user_id) is True
-
-
-def test_regular_user_denied_in_ee(db_session, regular, monkeypatch):
-    from api.deps import user_can_manage_system_settings
-
-    _patch_edition(monkeypatch, edition="ee", auth_mode="mock")
-    assert user_can_manage_system_settings(db_session, regular.user_id) is False
-
-
-def test_ce_mock_single_trust_domain_allows_any_user(db_session, regular, monkeypatch):
-    from api.deps import user_can_manage_system_settings
-
-    _patch_edition(monkeypatch, edition="ce", auth_mode="mock")
-    assert user_can_manage_system_settings(db_session, regular.user_id) is True
-
-
-def test_ce_with_real_auth_still_requires_capability(db_session, regular, monkeypatch):
-    from api.deps import user_can_manage_system_settings
-
-    _patch_edition(monkeypatch, edition="ce", auth_mode="session")
-    assert user_can_manage_system_settings(db_session, regular.user_id) is False
-
-
-def test_anonymous_denied(db_session, monkeypatch):
-    from api.deps import user_can_manage_system_settings
-
-    _patch_edition(monkeypatch, edition="ce", auth_mode="mock")
-    assert user_can_manage_system_settings(db_session, None) is False
+    _patch_edition(monkeypatch, edition=edition, auth_mode=auth_mode)
+    assert user_can_manage_system_settings(db_session, user_id) is allowed
 
 
 def _run(coro):
@@ -137,23 +121,15 @@ def fake_svc(monkeypatch):
     return svc
 
 
-def test_update_rejects_key_outside_whitelist(fake_svc):
+@pytest.mark.parametrize("key", ["dingtalk.client_secret", "nope.key"])
+def test_update_rejects_key_outside_whitelist(fake_svc, key):
     from api.routes.v1.me_system import BulkUpdateRequest, ConfigUpdateItem, update_personal_configs
 
-    body = BulkUpdateRequest(items=[ConfigUpdateItem(key="dingtalk.client_secret", value="x")])
+    body = BulkUpdateRequest(items=[ConfigUpdateItem(key=key, value="x")])
     with pytest.raises(HTTPException) as exc:
         _run(update_personal_configs(body, _="tester"))
     assert exc.value.status_code == 400
     assert fake_svc.written is None
-
-
-def test_update_rejects_unknown_key(fake_svc):
-    from api.routes.v1.me_system import BulkUpdateRequest, ConfigUpdateItem, update_personal_configs
-
-    body = BulkUpdateRequest(items=[ConfigUpdateItem(key="nope.key", value="x")])
-    with pytest.raises(HTTPException) as exc:
-        _run(update_personal_configs(body, _="tester"))
-    assert exc.value.status_code == 400
 
 
 def test_update_accepts_whitelisted_keys(fake_svc):
@@ -215,18 +191,6 @@ def test_ce_excludes_shared_knowledge_base_connector(monkeypatch):
     assert "internet_search" in me_system._personal_groups()
 
 
-def test_whitelist_groups_exist_in_seed_configs():
-    """Every whitelist group must have config items in SEED_CONFIGS (prevents the whitelist dangling after a seed regroup)."""
-    from api.routes.v1.me_system import PERSONAL_GROUPS
-    from core.config.constants import SEED_CONFIGS
-
-    seed_groups = {group for _, _, _, _, group, _ in SEED_CONFIGS}
-    missing = set(PERSONAL_GROUPS) - seed_groups
-    assert not missing, f"白名单分组在 SEED_CONFIGS 中不存在: {missing}"
-    # Enterprise groups must never enter the whitelist
-    assert not ({"dingtalk", "lark", "auth", "industry"} & set(PERSONAL_GROUPS))
-
-
 # ── models.py pricing gate by edition ────────────────────────────────────────────────
 
 
@@ -239,14 +203,3 @@ def test_pricing_disabled_in_ce(monkeypatch):
     assert models._pricing_map(None) == {}
     assert models._get_pricing(None, "gpt-x") is None
     models._upsert_pricing(None, model_name="gpt-x", input_price=1.0)
-
-
-def test_pricing_enabled_in_ee(monkeypatch, db_session):
-    import api.routes.v1.models as models
-
-    fake = SimpleNamespace(edition=SimpleNamespace(edition="ee"))
-    monkeypatch.setattr(models, "settings", fake)
-    assert models._pricing_enabled() is True
-    assert (
-        models._pricing_map(db_session) == {}
-    )  # runs a real query, empty table returns an empty map

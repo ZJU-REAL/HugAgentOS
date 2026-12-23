@@ -1,8 +1,8 @@
 import React from 'react';
 import { Tag } from 'antd';
 import { CheckCircleOutlined } from '@ant-design/icons';
-import { renderRetrieveDatasetContent, renderRetrieveLocalKB } from './renderers/KBRenderer';
-import { unwrapMcpResult } from './renderers/utils';
+import { renderRetrieveDatasetContent, renderRetrieveLocalKB, type SetDetailModal } from './renderers/KBRenderer';
+import { unwrapMcpResult } from '../../utils/mcpResult';
 import { renderInternetSearch } from './renderers/SearchRenderer';
 import { DataView } from './renderers/DataView';
 import { t } from '../../i18n';
@@ -11,7 +11,6 @@ import { MarkdownHtml } from '../common/MarkdownHtml';
 import { skillCardName } from '../../utils/skillToolLabel';
 
 interface SqlTable { columns: string[]; rows: unknown[][]; row_count?: number; truncated?: boolean; note?: string; affected_rows?: number; }
-type DetailSetter = (modal: { title: string; body: React.ReactNode } | null) => void;
 
 const GENERIC_LIST_KEYS = ['items', 'results', 'events', 'pages', 'records', 'entries', 'data', 'list', 'rows', 'docs'];
 const GENERIC_TITLE_KEYS = ['title', '标题', '文件名称', '企业名称', '产品名称', 'name', '名称', 'document_name'];
@@ -158,7 +157,7 @@ function renderSqlTable(table: SqlTable): React.ReactNode {
 }
 
 
-export function renderToolOutputBody(toolName: string, out: unknown, setDetailModal: DetailSetter, highlight?: string): React.ReactNode {
+export function renderToolOutputBody(toolName: string, out: unknown, setDetailModal: SetDetailModal): React.ReactNode {
   out = unwrapMcpResult(out);
   const empty = (msg: string) => <div className="jx-tr-empty">{msg}</div>;
 
@@ -251,7 +250,7 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
       {isError ? t('命令执行失败') : t('命令执行完成')}
       {exitCode !== null && <span style={{ marginLeft: 8, fontSize: 12, opacity: .6 }}>(exit={exitCode})</span>}
       {typeof data.execution_time_ms === 'number' && <span style={{ marginLeft: 8, fontSize: 12, opacity: .6 }}>({(data.execution_time_ms / 1000).toFixed(2)}s)</span>}
-    </>, displayText ? <DataView value={displayText} focus={highlight} maxHeight={340} /> : null, isError ? 'error' : 'success');
+    </>, displayText ? <DataView value={displayText} maxHeight={340} /> : null, isError ? 'error' : 'success');
   }
   if (toolName === 'sandbox_put_artifact' || toolName === 'sandbox_get_artifact') {
     const data = (out && typeof out === 'object' ? out : {}) as any;
@@ -289,7 +288,7 @@ export function renderToolOutputBody(toolName: string, out: unknown, setDetailMo
   const fallbackStr = typeof out === 'string' ? out : out && typeof out === 'object' ? JSON.stringify(out, null, 2) : String(out ?? '');
   if (fallbackStr) {
     const wholeCiteId = out && typeof out === 'object' && typeof (out as any).cite_id === 'string' ? String((out as any).cite_id) : '';
-    return dbBox(<>{t('工具执行完成')}{wholeCiteId && <span className="jx-tr-citeTag">{wholeCiteId}</span>}</>, <DataView value={out} focus={highlight} />);
+    return dbBox(<>{t('工具执行完成')}{wholeCiteId && <span className="jx-tr-citeTag">{wholeCiteId}</span>}</>, <DataView value={out} />);
   }
   return okBadge(t('工具执行完成'));
 }

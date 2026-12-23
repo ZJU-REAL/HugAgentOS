@@ -37,11 +37,7 @@ def device_records(db, user_id):
         stamp = row.created_at if row is not None else inst.created_at
         result.append(
             DeviceRecord(
-                inst.install_id,
-                inst.key,
-                stamp,
-                manifest.get("ui_contributions") or {},
-                represented,
+                inst.install_id, inst.key, stamp, manifest.get("ui_contributions") or {}, represented
             )
         )
     return result
@@ -71,11 +67,8 @@ def exact(db, slug, user_id, install_id):
                 raise HTTPException(409, detail={"code": "package_asset_missing"})
             manifest = plugins.load_manifest(component)
             return Installation(
-                inst.install_id,
-                inst.resolved_revision,
-                inst.key,
-                manifest.get("ui_contributions") or {},
-                package,
+                inst.install_id, inst.resolved_revision, inst.key,
+                manifest.get("ui_contributions") or {}, package,
             )
         if device_catalog.active():
             raise HTTPException(404, detail={"code": "app_not_found"})

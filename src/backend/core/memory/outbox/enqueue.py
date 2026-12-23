@@ -1,7 +1,6 @@
 """Durable memory outbox: idempotent admission."""
 from __future__ import annotations
 
-import logging
 import uuid
 from typing import Any, Optional
 
@@ -10,8 +9,6 @@ from core.memory.context import MemoryContext
 from core.memory.extractors.router import ExtractorType
 from core.memory.outbox import common
 from sqlalchemy.exc import IntegrityError
-
-logger = logging.getLogger(__name__)
 
 
 def _enqueue(

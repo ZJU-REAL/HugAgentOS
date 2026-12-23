@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import typing as _typing
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.db.threads import run_in_session
@@ -52,7 +51,7 @@ def _drain(
     An empty batch may arrive as ``None`` rather than ``[]``; a read that
     returns nothing must never surface to the client as "流式响应中断".
     """
-    delivered: _typing.List[_typing.Dict[str, _typing.Any]] = []
+    delivered: List[Dict[str, Any]] = []
     for entry_cursor, event in entries or ():
         cursor = entry_cursor
         if not isinstance(event, dict) or event.get("type") == "model_progress":

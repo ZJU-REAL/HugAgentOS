@@ -1,8 +1,7 @@
 """子智能体 <-> Markdown 互转（YAML frontmatter + 正文即 system prompt）。
 
-对齐 Claude Code / pi agent 一类 harness 的 subagent 文件格式：一个智能体一个
-``.md`` 文件，frontmatter 写 name/description/tools/skills 等配置，正文即系统
-提示词；批量导出打包为 zip。导入侧同时兼容旧版 JSON 数组导出文件。
+对齐 Claude Code / pi agent 的 subagent 文件格式：一个智能体一个 ``.md`` 文件，
+批量导出打包为 zip。导入侧同时兼容旧版 JSON 数组导出文件。
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from typing import Any, Dict, List
 
 import yaml
 
-# frontmatter 键 <-> DB 字段（对齐 Claude Code / pi 的 tools / skills / model 惯例）
+# frontmatter 键 -> DB 字段
 _ALIAS_TO_FIELD = {
     "tools": "mcp_server_ids",
     "skills": "skill_ids",
@@ -57,7 +56,6 @@ _MAX_MEMBER_BYTES = 5 * 1024 * 1024
 
 
 def agent_to_markdown(item: Dict[str, Any]) -> str:
-    """把智能体字典序列化为 frontmatter markdown，正文为 system_prompt。"""
     meta: Dict[str, Any] = {}
     for field in _FRONTMATTER_FIELDS:
         val = item.get(field)
@@ -74,7 +72,6 @@ def agent_to_markdown(item: Dict[str, Any]) -> str:
 
 
 def parse_agent_markdown(text: str) -> Dict[str, Any]:
-    """解析 frontmatter markdown 为导入用的智能体字典。"""
     match = _FRONTMATTER_RE.match(text.strip())
     if not match:
         raise ValueError("Markdown 缺少 YAML frontmatter（--- 分隔块）")
@@ -109,12 +106,10 @@ def _safe_filename(name: str, used: set) -> str:
 
 
 def agent_filename(name: str) -> str:
-    """单个智能体导出时的 .md 文件名。"""
     return _safe_filename(str(name or ""), set())
 
 
 def agents_to_zip(items: List[Dict[str, Any]]) -> bytes:
-    """把一批智能体打包为 zip（每个智能体一个 .md 文件）。"""
     buf = io.BytesIO()
     used: set = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:

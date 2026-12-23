@@ -1,13 +1,11 @@
 """Mock SSO server for local development and testing.
 
-Provides two endpoints that simulate the external unified login system:
-  - GET  /mock-sso/login          → Generates a one-time ticket and redirects to the app
-  - POST /mock-sso/ticket/exchange → Validates the ticket and returns user info
+Simulates the external unified login system: the login page issues a one-time ticket and
+redirects to the app, which exchanges the ticket for user info.
 
 Enable with:  SSO_MOCK_ENABLED=true  in .env
 """
 
-import html
 import json
 import os
 from html import escape
@@ -158,10 +156,10 @@ def _login_branding() -> Dict[str, str]:
     # Percent-encoding leaves no quote, backslash or angle bracket to end the CSS url('…') or the <style>.
     background = quote(brand["login_background_url"], safe=":/?#[]@!$&()*+,;=%~")
     return {
-        "name": html.escape(brand["product_name"]),
+        "name": escape(brand["product_name"]),
         "name_js": json.dumps(brand["product_name"]).replace("<", "\\u003c"),
-        "logo": html.escape(brand["login_logo_url"]),
-        "favicon": html.escape(brand["favicon_url"]),
+        "logo": escape(brand["login_logo_url"]),
+        "favicon": escape(brand["favicon_url"]),
         "background_preload": f'<link rel="preload" as="image" href="{background}"/>' if background else "",
         "background_layer": f"url('{background}') center center / cover no-repeat," if background else "",
     }
@@ -230,6 +228,15 @@ def _build_redirect_target(request: Request, redirect: str, ticket: str) -> str:
     )
 
 
+async def _ticket_redirect(
+    request: Request, redirect: str, user_info: Dict[str, Any], *, status_code: int = 303
+) -> RedirectResponse:
+    ticket = await _generate_ticket(user_info)
+    return RedirectResponse(
+        url=_build_redirect_target(request, redirect, ticket), status_code=status_code
+    )
+
+
 async def _try_auto_login(
     request: Request, redirect: str, auto: Optional[str]
 ) -> Optional[RedirectResponse]:
@@ -240,8 +247,8 @@ async def _try_auto_login(
         user = MOCK_USERS[int(auto)]
     except (ValueError, IndexError):
         user = MOCK_USERS[0]
-    ticket = await _generate_ticket(_user_info_without_password(user))
-    return RedirectResponse(url=_build_redirect_target(request, redirect, ticket), status_code=302)
+    user_info = _user_info_without_password(user)
+    return await _ticket_redirect(request, redirect, user_info, status_code=302)
 
 
 def _render_field(
@@ -267,6 +274,12 @@ def _render_field(
         f'placeholder="{placeholder}"{ph_attr}{attrs}/>'
         f"</div></div>"
     )
+
+
+def _render_error_row(row_id: str, error: str) -> str:
+    """The form's error line; ``error`` must already be HTML-escaped."""
+    hidden = "" if error else " hidden"
+    return f'<div class="error-row" id="{row_id}" role="alert"{hidden}>{error}</div>'
 
 
 def _render_auth_shell(
@@ -317,12 +330,12 @@ def _render_auth_shell(
 </html>"""
 
 
-def _render_register_form(redirect: str, error_html: str, action: str = "register") -> str:
+def _render_register_form(redirect: str, error_html: str) -> str:
     """Render the registration form section (reuses the login page CSS)."""
     fields_html = "\n".join(_render_field(*spec) for spec in _REGISTER_FIELD_SPECS)
     return (
         f'<div class="form-panel" id="panel-register">'
-        f'<form method="POST" action="{action}" id="registerForm" novalidate>'
+        f'<form method="POST" action="register" id="registerForm" novalidate>'
         f'<input type="hidden" name="redirect" value="{redirect}"/>'
         f"{fields_html}{error_html}"
         f'<button type="submit" data-i18n="注册并登录">注册并登录</button>'
@@ -333,7 +346,7 @@ def _render_register_form(redirect: str, error_html: str, action: str = "registe
 def _render_legacy_mock_page(redirect: str, error: Optional[str]) -> str:
     """Legacy Mock SSO login page: MOCK_USERS account dropdown + password input."""
     redirect, error = escape(redirect), escape(error or "")
-    error_html = f'<div class="error-row" id="formError" role="alert"{" hidden" if not error else ""}>{error}</div>'
+    error_html = _render_error_row("formError", error)
     first = MOCK_USERS[0] if MOCK_USERS else {"username": "", "email": ""}
     option_items = "".join(
         f'<li><button type="button" class="username-option{" active" if i == 0 else ""}" '
@@ -449,13 +462,12 @@ async def mock_login_page(
         local_enabled, default_lang = True, "zh-CN"
 
     show_register = local_enabled and is_register_allowed()
-    active_tab = "register" if (tab == "register" and show_register) else "login"
-    login_active = "active" if active_tab == "login" else ""
-    register_active = "active" if active_tab == "register" else ""
+    register_tab = tab == "register" and show_register
+    login_active, register_active = ("", "active") if register_tab else ("active", "")
 
     redirect, error, reg_error = escape(redirect), escape(error or ""), escape(reg_error or "")
-    login_error_html = f'<div class="error-row" id="loginError" role="alert"{" hidden" if not error else ""}>{error}</div>'
-    register_error_html = f'<div class="error-row" id="registerError" role="alert"{" hidden" if not reg_error else ""}>{reg_error}</div>'
+    login_error_html = _render_error_row("loginError", error)
+    register_error_html = _render_error_row("registerError", reg_error)
     tabs_html = (
         f'<div class="tabs" role="tablist">'
         f'<button type="button" class="tab-btn {login_active}" data-tab="login" role="tab" data-i18n="登录">登录</button>'
@@ -463,7 +475,7 @@ async def mock_login_page(
         if show_register
         else ""
     )
-    register_form_html = _render_register_form(redirect, register_error_html, "register") if show_register else ""
+    register_form_html = _render_register_form(redirect, register_error_html) if show_register else ""
     brand = _login_branding()
 
     login_fields = (
@@ -568,9 +580,6 @@ async def mock_login_page(
     )
 
 
-login_page = mock_login_page
-
-
 def _encode_query(value: str) -> str:
     return quote(value or "", safe="")
 
@@ -588,15 +597,13 @@ def _try_local_login(username: str, password: str) -> Optional[Dict[str, Any]]:
         logger.warning("local auth unavailable: %s", exc)
         return None
 
-    db = SessionLocal()
-    try:
-        result = LocalUserService(db).authenticate(username, password)
-        return result.user_info if result.ok and result.user_info else None
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("local auth failed unexpectedly: %s", exc)
-        return None
-    finally:
-        db.close()
+    with SessionLocal() as db:
+        try:
+            result = LocalUserService(db).authenticate(username, password)
+            return result.user_info if result.ok and result.user_info else None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("local auth failed unexpectedly: %s", exc)
+            return None
 
 
 def _audit_local_login(
@@ -607,8 +614,7 @@ def _audit_local_login(
         from core.db.engine import SessionLocal
         from core.db.repository import AuditLogRepository
 
-        db = SessionLocal()
-        try:
+        with SessionLocal() as db:
             AuditLogRepository(db).create(
                 {
                     "user_id": user_id,
@@ -621,17 +627,23 @@ def _audit_local_login(
                     "error_code": None if success else 401,
                 }
             )
-        finally:
-            db.close()
     except Exception:  # noqa: BLE001
         pass
 
 
-def _login_page_path(request: Request, *, suffix: str = "") -> str:
+def _login_page_path(request: Request) -> str:
     path = request.url.path or "/login"
     if path.endswith("/register"):
         path = path[: -len("/register")] + "/login"
-    return path + suffix
+    return path
+
+
+def _back_to_login(
+    request: Request, redirect: str, message: str, *, error_param: str = "error"
+) -> RedirectResponse:
+    """Send a failed form POST back to the login page with the message to show."""
+    url = f"{_login_page_path(request)}?redirect={_encode_query(redirect)}"
+    return RedirectResponse(url=f"{url}&{error_param}={_encode_query(message)}", status_code=303)
 
 
 def _parse_remember(raw: Optional[str]) -> bool:
@@ -649,12 +661,8 @@ async def mock_login_submit(
 ):
     """提交账号密码登录（表单 POST）：依次尝试本地账号与 Mock 账号验证，成功 303 跳回 redirect。"""
     username = (username or "").strip()
-    page_path = _login_page_path(request)
     if not username or not password or not password.strip():
-        return RedirectResponse(
-            url=f"{page_path}?redirect={_encode_query(redirect)}&error={_encode_query('请输入账号和密码')}",
-            status_code=303,
-        )
+        return _back_to_login(request, redirect, "请输入账号和密码")
 
     remember_flag = _parse_remember(remember)
     from core.db.threads import run_db
@@ -662,33 +670,20 @@ async def mock_login_submit(
     local_info = await run_db(_try_local_login, username, password)
     if local_info is not None:
         # The login payload carries a local account's users_shadow.user_id as user_center_id.
-        await run_db(
-            _audit_local_login,
-            request,
-            username,
-            success=True,
-            user_id=local_info.get("user_center_id"),
-        )
+        user_id = local_info.get("user_center_id")
+        await run_db(_audit_local_login, request, username, success=True, user_id=user_id)
         local_info["remember"] = remember_flag
-        ticket = await _generate_ticket(local_info)
-        return RedirectResponse(url=_build_redirect_target(request, redirect, ticket), status_code=303)
+        return await _ticket_redirect(request, redirect, local_info)
 
     if _mock_account_shortcuts_enabled():
         mock_user = _USER_BY_NAME.get(username)
         if mock_user is not None and mock_user["password"] == password:
             mock_info = _user_info_without_password(mock_user)
             mock_info["remember"] = remember_flag
-            ticket = await _generate_ticket(mock_info)
-            return RedirectResponse(url=_build_redirect_target(request, redirect, ticket), status_code=303)
+            return await _ticket_redirect(request, redirect, mock_info)
 
     await run_db(_audit_local_login, request, username, success=False)
-    return RedirectResponse(
-        url=f"{page_path}?redirect={_encode_query(redirect)}&error={_encode_query('用户名或密码错误，请重试')}",
-        status_code=303,
-    )
-
-
-login_submit = mock_login_submit
+    return _back_to_login(request, redirect, "用户名或密码错误，请重试")
 
 
 @login_router.post("/register", summary="注册提交")
@@ -706,22 +701,15 @@ async def mock_register_submit(
     redirect: str = Form("/"),
 ):
     """提交本地账号注册（表单 POST）：校验注册码与字段后创建本地账号并直接登录。"""
-    page_path = _login_page_path(request)
 
     def _bounce(msg: str) -> RedirectResponse:
-        return RedirectResponse(
-            url=f"{page_path}?redirect={_encode_query(redirect)}&tab=register&reg_error={_encode_query(msg)}",
-            status_code=303,
-        )
+        return _back_to_login(request, redirect, msg, error_param="tab=register&reg_error")
 
     try:
         from core.config.settings import settings as _settings
 
         if not _settings.auth.local_enabled or not is_register_allowed():
-            return RedirectResponse(
-                url=f"{page_path}?redirect={_encode_query(redirect)}&error={_encode_query('注册已关闭')}",
-                status_code=303,
-            )
+            return _back_to_login(request, redirect, "注册已关闭")
     except Exception:
         pass
 
@@ -749,11 +737,7 @@ async def mock_register_submit(
     if not result.ok or not result.user_info:
         return _bounce(result.message or "注册失败")
 
-    ticket = await _generate_ticket(result.user_info)
-    return RedirectResponse(url=_build_redirect_target(request, redirect, ticket), status_code=303)
-
-
-register_submit = mock_register_submit
+    return await _ticket_redirect(request, redirect, result.user_info)
 
 
 @router.post("/ticket/exchange", summary="模拟 ticket 换取用户信息")

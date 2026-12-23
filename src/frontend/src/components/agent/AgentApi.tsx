@@ -14,7 +14,6 @@ import { CopyButton } from '../common/CopyButton';
 
 const agentKeys = { list: listAgentApiKeys, create: createAgentApiKey, toggle: toggleAgentApiKey, revoke: revokeAgentApiKey, reveal: revealAgentApiKey };
 
-/** 智能体的 API：密钥、调用方式、调用记录和对话链接。 */
 export function AgentApi({ agent, onBack }: { agent: UserAgentItem; onBack: () => void }) {
   const [tab, setTab] = useState<'keys' | 'guide' | 'calls'>('keys');
   return <LibraryDetail wide title={`${agent.name} API`} onBack={onBack}>

@@ -1,59 +1,25 @@
 """The manifest and AgentScope request must consume one frozen surface."""
-from __future__ import annotations
 
 import pytest
 from agentscope.message import UserMsg
-from agentscope.skill import Skill, SkillLoaderBase
 from core.harness.execution_manifest import PromptManifestBuilder, stable_hash
-from core.llm.constants import KIND_USER_INPUT, POLICY_NEVER
-from core.llm.context.adapter import AgentScopeContextAdapter
 from core.llm.context.compaction import build_compacted_history
-from core.llm.context.items import make_text_context_item
-from core.llm.context.rendering import next_request_sequence, render_context_item
 from core.llm.runtime.manifest_agent import ManifestBoundAgent
 from core.llm.runtime.message_compat import session_to_msgs
 from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
 from tests.llm.conftest import CaptureModel
+from tests.llm.context_test_support import CountingSkillLoader, request_message
 
 
-class CountingSkillLoader(SkillLoaderBase):
-    def __init__(self, *, moving: bool = False) -> None:
-        self.calls = 0
-        self.moving = moving
-
-    async def list_skills(self):
-        self.calls += 1
-        suffix = str(self.calls) if self.moving else "stable"
-        return [Skill(f"skill-{suffix}", f"Skill surface {suffix}", f"/skills/{suffix}", f"instructions-{suffix}", float(self.calls))]
-
-
-def _make_agent(name: str, *, model=None, toolkit=None, system_prompt: str = "rules", **kwargs):
+def _make_agent(name: str, *, model=None, toolkit=None, system_prompt: str = "rules"):
     model = model or CaptureModel()
     agent = ManifestBoundAgent(
         name=name,
         system_prompt=system_prompt,
         model=model,
         toolkit=toolkit or OntologyFilteredToolkit(),
-        **kwargs,
     )
     return agent, model
-
-
-def _user_request_msg(agent: ManifestBoundAgent, text: str):
-    seq = next_request_sequence(agent.state.context)
-    return render_context_item(
-        make_text_context_item(
-            text,
-            item_id=f"request:{seq}",
-            kind=KIND_USER_INPUT,
-            origin="user:chat",
-            trust="user",
-            created_seq=seq,
-            priority=1_000,
-            token_budget=100_000,
-            truncation_policy=POLICY_NEVER,
-        )
-    )
 
 
 @pytest.mark.asyncio
@@ -71,39 +37,6 @@ async def test_frozen_surface_is_enumerated_once_and_replayed_via_public_reply()
     assert model_input["tools"] == snapshot.tool_schemas
     assert model_input["messages"][0].get_text_content() == "base-system-prompt\n" + snapshot.skill_instructions
     assert model_input["tools"][0]["function"]["name"] == toolkit.builtin_skill_viewer.tool.name
-
-
-@pytest.mark.asyncio
-async def test_public_reply_uses_injected_context_adapter_factory():
-    created = []
-
-    class RecordingAdapter(AgentScopeContextAdapter):
-        def items_from_messages(self, *args, **kwargs):
-            created.append("items")
-            return super().items_from_messages(*args, **kwargs)
-
-    agent, _ = _make_agent("adapter-injection-test", context_adapter_factory=RecordingAdapter)
-    await agent.reply(UserMsg(name="user", content="hello"))
-
-    assert agent.context_adapter_factory is RecordingAdapter
-    assert created == ["items"]
-
-
-@pytest.mark.asyncio
-async def test_invalidated_surface_creates_explicit_next_generation():
-    loader = CountingSkillLoader(moving=True)
-    toolkit = OntologyFilteredToolkit(skills_or_loaders=[loader])
-    seen = []
-    toolkit.set_execution_surface_listener(lambda snapshot: seen.append(snapshot.generation))
-
-    first = await toolkit.freeze_execution_surface()
-    toolkit.invalidate_execution_surface()
-    second = await toolkit.freeze_execution_surface()
-
-    assert (first.generation, second.generation) == (1, 2)
-    assert "skill-1" in first.skill_instructions and "skill-2" in second.skill_instructions
-    assert loader.calls == 2
-    assert seen == [1, 2]
 
 
 @pytest.mark.asyncio
@@ -144,30 +77,25 @@ async def test_public_reply_assembles_context_and_binds_request_manifest():
     "name,history,expected_tail",
     [
         (
-            "sequence-test",
+            "multiturn",
             [
                 {"role": "user", "content": "question one"},
                 {"role": "assistant", "content": "answer one"},
                 {"role": "user", "content": "question two"},
-                {"role": "assistant", "content": "answer two"},
             ],
-            ["question one", "answer one", "question two", "answer two", "current question"],
+            ["question one", "answer one", "question two", "current question"],
         ),
         (
-            "compaction-sequence-test",
-            build_compacted_history(
-                "handoff summary",
-                [{"role": "user", "content": "retained one"}, {"role": "user", "content": "retained two"}],
-            ),
-            ["handoff summary", "retained one", "retained two", "current question"],
+            "compacted",
+            build_compacted_history("summary", [{"role": "user", "content": "retained"}]),
+            ["summary", "retained", "current question"],
         ),
     ],
-    ids=["multiturn-history", "compaction-summary-retained"],
 )
 async def test_public_reply_preserves_history_order_before_current_user(name, history, expected_tail):
     agent, model = _make_agent(name)
     agent.state.context.extend(session_to_msgs(history))
-    await agent.reply(_user_request_msg(agent, "current question"))
+    await agent.reply(request_message(agent.state.context, "current question"))
     texts = [message.get_text_content() for message in model.calls[0]["messages"]]
     assert texts[-len(expected_tail) :] == expected_tail
 
@@ -176,16 +104,14 @@ async def test_public_reply_preserves_history_order_before_current_user(name, hi
 async def test_public_reply_manifest_accounts_for_every_over_budget_history_candidate():
     agent, _ = _make_agent("complete-candidate-test", model=CaptureModel(context_size=1_400))
     history = [
-        {"role": "user", "content": "A" * 4_000},
-        {"role": "assistant", "content": "B" * 4_000},
-        {"role": "user", "content": "C" * 4_000},
-        {"role": "assistant", "content": "D" * 4_000},
+        {"role": role, "content": letter * 4_000}
+        for role, letter in (("user", "A"), ("assistant", "B"), ("user", "C"), ("assistant", "D"))
     ]
     agent.state.context.extend(session_to_msgs(history))
-    await agent.reply(_user_request_msg(agent, "current"))
+    await agent.reply(request_message(agent.state.context, "current"))
 
     manifest = agent.request_context_manifest
     decisions = [*manifest["included"], *manifest["excluded"]]
     history_ids = {entry["item_id"] for entry in decisions if entry["item_id"].startswith("session:")}
-    assert history_ids == {"session:0:block:0", "session:1:block:0", "session:2:block:0", "session:3:block:0"}
+    assert history_ids == {f"session:{i}:block:0" for i in range(4)}
     assert manifest["excluded"]

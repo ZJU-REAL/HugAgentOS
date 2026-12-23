@@ -61,9 +61,6 @@ def _get_own_skill(db: Session, user_id: str, skill_id: str) -> AdminSkill:
     return row
 
 
-# ── MCP ──────────────────────────────────────────────────────────────────────
-
-
 class CreateUserMcpRequest(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=255, description="展示名称")
     description: str = Field("", max_length=2000)
@@ -129,9 +126,6 @@ def delete_my_mcp_server(
     db.commit()
     refresh_mcp_caches()
     return success_response(data={"server_id": server_id, "deleted": True})
-
-
-# ── Skills ─────────────────────────────────────────────────────────────────
 
 
 class CreateUserSkillRequest(BaseModel):

@@ -41,11 +41,7 @@ _AUTH_FAIL_REASONS = {
     "unauthorized",
     "login_required",
 }
-_IDENTITY_FIELDS = {
-    "dingtalk_user_id": "dingtalk_user_id",
-    "dingtalk_name": "dingtalk_name",
-    "corp_id": "corp_id",
-}
+_IDENTITY_FIELDS = ("dingtalk_user_id", "dingtalk_name", "corp_id")
 
 
 def _dws_env(user_id: str) -> Dict[str, str]:
@@ -72,9 +68,7 @@ async def _build_connected_update(user_id: str) -> Dict[str, Any]:
     bout, _, brc = await _run_dws(user_id, ["auth", "export", "--base64"], timeout=30)
     return {
         "status": "connected",
-        "dingtalk_user_id": ident.get("dingtalk_user_id"),
-        "dingtalk_name": ident.get("dingtalk_name"),
-        "corp_id": ident.get("corp_id"),
+        **ident,
         "auth_bundle": bout.strip() if (brc == 0 and bout.strip()) else None,
         **_CLEAR_LOGIN,
         "last_verified_at": utc_now(),
@@ -226,17 +220,11 @@ class DingTalkService(CliConnectionService):
         cancel_login_task(_LOGIN_TASKS, user_id)
         await _run_dws(user_id, ["auth", "logout", "-y"], timeout=30)
         purge_user_cache(dingtalk_storage.dws_cache_dir, user_id, log_tag="dingtalk")
-        await self.repo.update(
-            user_id,
-            {
-                "status": "disconnected",
-                "dingtalk_user_id": None,
-                "dingtalk_name": None,
-                "corp_id": None,
-                "granted_scopes": [],
-                **_CLEAR_LOGIN,
-                "auth_bundle": None,
-                "last_error": None,
-            },
-        )
-        return self.status_dict(await self.repo.get(user_id))
+        return await self._update_status(user_id, {
+            "status": "disconnected",
+            **dict.fromkeys(_IDENTITY_FIELDS),
+            "granted_scopes": [],
+            **_CLEAR_LOGIN,
+            "auth_bundle": None,
+            "last_error": None,
+        })

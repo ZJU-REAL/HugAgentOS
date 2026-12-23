@@ -29,32 +29,25 @@ class ChatModeService:
     def __init__(self, db: Session):
         self.db = db
 
-    def list_for_user(self, user_id: Optional[str]) -> List[ChatMode]:
-        """Return enabled official modes plus the user's own enabled private modes."""
+    def _list(self, *conditions: Any) -> List[ChatMode]:
         return (
             self.db.query(ChatMode)
-            .filter(ChatMode.deleted_at.is_(None), _owner_or_global(ChatMode.owner_user_id, user_id), ChatMode.enabled.is_(True))
+            .filter(ChatMode.deleted_at.is_(None), *conditions)
             .order_by(ChatMode.sort_order.asc(), ChatMode.created_at.asc())
             .all()
         )
+
+    def list_for_user(self, user_id: Optional[str]) -> List[ChatMode]:
+        """Return enabled official modes plus the user's own enabled private modes."""
+        return self._list(_owner_or_global(ChatMode.owner_user_id, user_id), ChatMode.enabled.is_(True))
 
     def list_official(self) -> List[ChatMode]:
         """List all official modes (including disabled) for the admin console."""
-        return (
-            self.db.query(ChatMode)
-            .filter(ChatMode.deleted_at.is_(None), ChatMode.owner_user_id.is_(None))
-            .order_by(ChatMode.sort_order.asc(), ChatMode.created_at.asc())
-            .all()
-        )
+        return self._list(ChatMode.owner_user_id.is_(None))
 
     def list_owned(self, user_id: str) -> List[ChatMode]:
         """List private modes owned by ``user_id``."""
-        return (
-            self.db.query(ChatMode)
-            .filter(ChatMode.deleted_at.is_(None), ChatMode.owner_user_id == user_id)
-            .order_by(ChatMode.sort_order.asc(), ChatMode.created_at.asc())
-            .all()
-        )
+        return self._list(ChatMode.owner_user_id == user_id)
 
     def resolve(self, slug: Optional[str], user_id: Optional[str]) -> mode_types.ChatModeSpec:
         """Resolve ``slug`` to a ``ChatModeSpec``, falling back to the standard mode."""

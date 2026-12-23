@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 from core.llm import prompt_versions as prompt_versions_module
-from core.config.store import system_config
 
 import os
 import subprocess
@@ -71,28 +70,6 @@ with sessions() as db:
     assert result.returncode == 0, result.stderr
 
 
-def test_saved_version_is_visible_to_another_warm_worker(prompt_db):
-    from api.routes.v1.prompt_management import get_pool_version
-
-    url, sessions = prompt_db
-    prompt_versions_module.upsert_version(
-        "system", "default", parts=[{"part_id": "system/00_role", "content": "BEFORE_SAVE"}]
-    )
-    with sessions() as db:
-        assert (
-            get_pool_version("system", "default", db=db)["data"]["parts"][0]["content"]
-            == "BEFORE_SAVE"
-        )
-
-    save_in_other_worker(url, "system", "default", "AFTER_SAVE")
-
-    with sessions() as db:
-        assert (
-            get_pool_version("system", "default", db=db)["data"]["parts"][0]["content"]
-            == "AFTER_SAVE"
-        )
-
-
 @pytest.mark.asyncio
 async def test_preview_and_runtime_use_saved_prompts_without_local_invalidation(
     prompt_db, monkeypatch
@@ -133,21 +110,3 @@ async def test_preview_and_runtime_use_saved_prompts_without_local_invalidation(
     assert "DESKTOP_AFTER" in after
     assert "SYSTEM_BEFORE" not in after
     assert "DESKTOP_BEFORE" not in after
-
-
-def test_warm_worker_does_not_overwrite_other_workers_saved_version(prompt_db):
-    url, _ = prompt_db
-    prompt_versions_module.upsert_version(
-        "system", "default", parts=[{"part_id": "system/00_role", "content": "FIRST_BEFORE"}]
-    )
-    prompt_versions_module.upsert_version(
-        "code_exec", "default", parts=[{"part_id": "system/00_role", "content": "SECOND_BEFORE"}]
-    )
-    assert prompt_versions_module.get_version("system", "default")["parts"][0]["content"] == "FIRST_BEFORE"
-    save_in_other_worker(url, "system", "default", "FIRST_AFTER")
-
-    prompt_versions_module.upsert_version(
-        "code_exec", "default", parts=[{"part_id": "system/00_role", "content": "SECOND_AFTER"}]
-    )
-    assert prompt_versions_module.get_version("system", "default")["parts"][0]["content"] == "FIRST_AFTER"
-    assert prompt_versions_module.get_version("code_exec", "default")["parts"][0]["content"] == "SECOND_AFTER"

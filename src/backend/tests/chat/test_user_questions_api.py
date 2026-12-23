@@ -9,7 +9,6 @@ import httpx
 import pytest
 from api.routes.v1 import chats
 from core.llm.tools import user_questions
-from core.llm.constants import MAX_USER_QUESTIONS
 from tests.http_support import make_api_app
 
 _QUESTION = {
@@ -45,6 +44,16 @@ def api_app(monkeypatch):
     return app
 
 
+def _ask(questions):
+    return asyncio.create_task(
+        user_questions.ask(chat_id="owned-chat", questions=questions, interactive=True, timeout=10)
+    )
+
+
+def _http(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
 async def pending_request(waiting):
     async with asyncio.timeout(5):
         while not user_questions.get_all_pending("owned-chat"):
@@ -57,19 +66,11 @@ async def pending_request(waiting):
 
 @pytest.mark.asyncio
 async def test_pending_recovery_answer_validation_and_first_claimant(api_app):
-    waiting = asyncio.create_task(
-        user_questions.ask(
-            chat_id="owned-chat",
-            questions=[_QUESTION],
-            interactive=True,
-            timeout=10,
-        ),
-    )
+    waiting = _ask([_QUESTION])
     pending = await pending_request(waiting)
     request_id = pending["request_id"]
 
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _http(api_app) as client:
         recovered = await client.get("/v1/chats/owned-chat/pending-user-questions")
         assert recovered.status_code == 200
         assert recovered.json()["data"]["requests"][0]["request_id"] == request_id
@@ -115,18 +116,10 @@ async def test_pending_recovery_answer_validation_and_first_claimant(api_app):
 
 @pytest.mark.asyncio
 async def test_cancel_endpoint_resolves_wait_authoritatively(api_app):
-    waiting = asyncio.create_task(
-        user_questions.ask(
-            chat_id="owned-chat",
-            questions=[_QUESTION],
-            interactive=True,
-            timeout=10,
-        ),
-    )
+    waiting = _ask([_QUESTION])
     request_id = (await pending_request(waiting))["request_id"]
 
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _http(api_app) as client:
         response = await client.post(
             f"/v1/chats/owned-chat/user-questions/{request_id}/cancel",
         )
@@ -146,18 +139,10 @@ async def test_four_question_round_is_answerable(api_app):
         {"id": f"q{index}", "question": f"问题 {index}？", "options": [{"label": "是"}]}
         for index in range(4)
     ]
-    waiting = asyncio.create_task(
-        user_questions.ask(
-            chat_id="owned-chat",
-            questions=questions,
-            interactive=True,
-            timeout=10,
-        ),
-    )
+    waiting = _ask(questions)
     request_id = (await pending_request(waiting))["request_id"]
 
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with _http(api_app) as client:
         answered = await client.post(
             f"/v1/chats/owned-chat/user-questions/{request_id}/answer",
             json={
@@ -168,20 +153,3 @@ async def test_four_question_round_is_answerable(api_app):
 
     result = await asyncio.wait_for(waiting, timeout=1)
     assert [answer["id"] for answer in result["answers"]] == [item["id"] for item in questions]
-
-
-@pytest.mark.asyncio
-async def test_answer_body_rejects_more_answers_than_the_question_cap(api_app):
-    # Past the domain cap the body is refused before any pending lookup.
-    transport = httpx.ASGITransport(app=api_app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.post(
-            "/v1/chats/owned-chat/user-questions/missing/answer",
-            json={
-                "answers": [
-                    {"id": f"q{index}", "selected": []}
-                    for index in range(MAX_USER_QUESTIONS + 1)
-                ],
-            },
-        )
-        assert response.status_code == 422

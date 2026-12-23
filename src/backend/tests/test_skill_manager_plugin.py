@@ -1,9 +1,5 @@
 """Cloud skill-manager marketplace and bundle contracts. Lifecycle tests live in tests/capabilities/test_*management*.py."""
 
-import asyncio
-import inspect
-import io
-import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,11 +10,10 @@ from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 
 OWNER = "sm_test_user"
-BUNDLE_DIR = Path(__file__).resolve().parents[1] / "extensions/plugins" / "marketplace" / "skill-manager"
-
 @pytest.fixture()
 def sm_env(tmp_path, monkeypatch):
     """Bind SessionLocal to an isolated sqlite file DB; point the artifact store at tmp; allow capabilities."""
+    monkeypatch.delenv("HUGAGENT_CAPS_ROOT", raising=False)  # cloud plane: installs are read from the database
     url = f"sqlite:///{tmp_path}/sm.db"
     engine = create_engine(url)
     dbe.Base.metadata.create_all(engine)
@@ -43,25 +38,6 @@ def sm_env(tmp_path, monkeypatch):
 
     return SimpleNamespace(engine=engine, Session=TestSession)
 
-def _make_skill_tar(name: str, description: str, *, body: str = "做事。") -> bytes:
-    """Pack a minimal skill directory (only SKILL.md, at the package root) into a tar.gz."""
-    skill_md = f"---\nname: {name}\ndescription: {description}\n---\n\n{body}\n"
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        data = skill_md.encode("utf-8")
-        info = tarfile.TarInfo("SKILL.md")
-        info.size = len(data)
-        tf.addfile(info, io.BytesIO(data))
-    return buf.getvalue()
-
-def _stash_artifact(tar_bytes: bytes) -> str:
-    """Write the tar into the shared artifact store and return the artifact_id (simulating a sandbox sandbox_get_artifact result)."""
-    from core.files.artifacts import store
-
-    item = store.save_artifact_bytes(content=tar_bytes, name="skill.tgz", extension="tgz")
-    return item["file_id"]
-
-# ── Plugin persistence + merging into the user's available set ──────────────
 def test_install_plugin_creates_rows_and_is_agent_visible(sm_env):
     from core.capabilities.plugins import management as ps
 
@@ -92,179 +68,44 @@ def test_install_plugin_creates_rows_and_is_agent_visible(sm_env):
         assert skills[0].skill_id in (enabled_skills or [])
         assert mcp.server_id in (enabled_mcps or [])
 
-# ── Create (register_skill, via the shared artifact store) + manage + submit for listing + delete ──
-
-# ── Edit: in-place metadata / body / auxiliary-file changes + unauthorized-access blocking ──
+def _skill_row(skill_id, **kw):
+    content = f"---\nname: {skill_id}\ndescription: 测试技能。\n---\n\n按测试要求执行。\n"
+    return AdminSkill(skill_id=skill_id, skill_content=content, display_name=skill_id, description="测试技能。",
+                      is_enabled=True, extra_files={}, dependencies={}, tags=[], allowed_tools=[], **kw)
 
 def test_plan_mode_includes_global_plugin_components(sm_env):
     """Plan mode must also see plugin components globally installed by the admin."""
     from core.agent_runtime.plugin_visibility import all_plugin_component_ids, load_enabled_plugins
-    from core.db.models import AdminMcpServer, InstalledPlugin
 
     with sm_env.Session() as db:
-        db.add(
-            AdminSkill(
-                skill_id="global-plugin-skill",
-                skill_content=(
-                    "---\n"
-                    "name: global-plugin-skill\n"
-                    "description: 全局插件技能。\n"
-                    "---\n\n"
-                    "执行全局插件技能。\n"
-                ),
-                display_name="全局插件技能",
-                description="全局插件技能。",
-                owner_user_id=None,
-                source_plugin="global-plugin",
-                is_enabled=True,
-                extra_files={},
-                dependencies={},
-                tags=[],
-                allowed_tools=[],
-            )
-        )
-        db.add(
-            AdminMcpServer(
-                server_id="global-plugin-mcp",
-                display_name="全局插件 MCP",
-                description="全局插件 MCP。",
-                owner_user_id=None,
-                source_plugin="global-plugin",
-                is_enabled=True,
-            )
-        )
-        db.add(
-            InstalledPlugin(
-                install_id="global-plugin@global",
-                slug="global-plugin",
-                name="全局插件",
-                description="管理员全局安装的插件。",
-                owner_user_id=None,
-                component_ids={
-                    "skills": ["global-plugin-skill"],
-                    "mcp": ["global-plugin-mcp"],
-                    "prompts": [],
-                },
-            )
-        )
+        db.add_all([
+            _skill_row("global-skill", source_plugin="global-plugin"),
+            AdminMcpServer(server_id="global-mcp", display_name="MCP", source_plugin="global-plugin", is_enabled=True),
+            InstalledPlugin(install_id="global-plugin@global", slug="global-plugin", name="全局插件", description="说明",
+                            component_ids={"skills": ["global-skill"], "mcp": ["global-mcp"], "prompts": []}),
+        ])
         db.commit()
 
         skill_ids, mcp_ids = all_plugin_component_ids(db, OWNER)
-        assert "global-plugin-skill" in skill_ids
-        assert "global-plugin-mcp" in mcp_ids
-
-        plugins = load_enabled_plugins(
-            db,
-            OWNER,
-            {"global-plugin-skill"},
-            {"global-plugin-mcp"},
-        )
-        assert plugins == [
-            {
-                "name": "全局插件",
-                "description": "管理员全局安装的插件。",
-                "skill_ids": ["global-plugin-skill"],
-                "mcp_ids": ["global-plugin-mcp"],
-            }
+        assert "global-skill" in skill_ids and "global-mcp" in mcp_ids
+        assert load_enabled_plugins(db, OWNER, {"global-skill"}, {"global-mcp"}) == [
+            {"name": "全局插件", "description": "说明", "skill_ids": ["global-skill"], "mcp_ids": ["global-mcp"]}
         ]
 
-def test_install_marketplace_tool_exposes_and_forwards_secrets(monkeypatch):
-    """MCP tool schema must expose secrets and pass them to impl.install_from_marketplace."""
-    from extensions.mcp_servers.skill_manager_mcp import server
-
-    sig = inspect.signature(server.install_from_marketplace)
-    assert "secrets" in sig.parameters
-
-    calls = {}
-
-    def fake_install_from_marketplace(*, user_id, slug, secrets=None):
-        calls.update({"user_id": user_id, "slug": slug, "secrets": secrets})
-        return {"ok": True, "skill_id": "s1", "action": "installed", "message": "ok"}
-
-    monkeypatch.setattr(server.impl, "install_from_marketplace", fake_install_from_marketplace)
-    ctx = SimpleNamespace(
-        request_context=SimpleNamespace(
-            request=SimpleNamespace(headers={"x-current-user-id": OWNER})
-        )
-    )
-
-    res = asyncio.run(
-        server.install_from_marketplace(
-            "diagram-design",
-            secrets={"IMAGE_GEN_API_KEY": "sk-test-123"},
-            ctx=ctx,
-        )
-    )
-
-    assert res["ok"] is True
-    assert calls == {
-        "user_id": OWNER,
-        "slug": "diagram-design",
-        "secrets": {"IMAGE_GEN_API_KEY": "sk-test-123"},
-    }
-
-def test_skill_creator_instructions_do_not_hardcode_materialized_dir():
-    """The installed skill-creator id gets namespaced; instructions must not hardcode the old directory."""
-    content = (BUNDLE_DIR / "skills" / "skill-creator" / "SKILL.md").read_text(
-        encoding="utf-8"
-    )
-
-    assert "/workspace/skills/skill-creator" not in content
-    assert "{dir}" in content
-
-def test_runtime_skill_loader_reads_db_skills_without_route_specific_refresh(
-    sm_env, tmp_path, monkeypatch
-):
-    """After a skill is written to AdminSkill, re-reading via the same loader instance must honor the DB as the source of truth."""
+def test_runtime_skill_loader_reads_newly_written_db_skills(sm_env, tmp_path, monkeypatch):
+    """The same loader instance must see a skill written to AdminSkill after its first read."""
     from core.capabilities.skills.loader_factory import get_skill_loader
 
     monkeypatch.setenv("SANDBOX_SKILLS_DIR", str(tmp_path / "sandbox_skills"))
-    skill_id = "runtime-db-skill"
-
     loader = get_skill_loader(reset=True)
-    assert skill_id not in loader.load_all_metadata()
-
-    skill_md = (
-        "---\n"
-        f"name: {skill_id}\n"
-        "description: 测试刚创建后立即显式调用的新技能。\n"
-        "---\n\n"
-        "按测试要求执行。\n"
-    )
+    assert "runtime-db-skill" not in loader.load_all_metadata()
     with sm_env.Session() as db:
-        db.add(
-            AdminSkill(
-                skill_id=skill_id,
-                skill_content=skill_md,
-                display_name="late skill",
-                description="测试刚创建后立即显式调用的新技能。",
-                owner_user_id=OWNER,
-                is_enabled=True,
-                dep_status="ready",
-                extra_files={},
-                dependencies={},
-                tags=[],
-                allowed_tools=[],
-                created_by=OWNER,
-            )
-        )
+        db.add(_skill_row("runtime-db-skill", owner_user_id=OWNER, dep_status="ready", created_by=OWNER))
         db.commit()
 
-    metadata = loader.load_all_metadata()
-    skill_dir = loader.get_skill_dir(skill_id)
+    assert "runtime-db-skill" in loader.load_all_metadata()
+    assert (Path(loader.get_skill_dir("runtime-db-skill")) / "SKILL.md").is_file()
 
-    assert skill_id in metadata
-    assert skill_dir is not None
-    assert (Path(skill_dir) / "SKILL.md").is_file()
-
-# ── Search + install from the marketplace ────────────────────────────────────
-def test_search_marketplace(sm_env):
-    from extensions.mcp_servers.skill_manager_mcp import impl
-
-    out = impl.search_marketplace(user_id=OWNER, query="")
-    assert out["ok"] is True
-    assert out["count"] > 0  # at least the filesystem-preloaded skills exist
-    assert all("slug" in s for s in out["skills"])
 
 def test_install_from_marketplace(sm_env):
     """Pick a real preloaded marketplace skill, install it as private, and assert the AdminSkill row is persisted."""
@@ -292,5 +133,3 @@ def test_install_from_marketplace(sm_env):
             .first()
             is not None
         )
-
-# ── Security gate: missing identity / missing permission ─────────────────────

@@ -1,27 +1,13 @@
-"""Sub-agent streaming event side-channel — relays call_subagent's internal
-thinking / tool_call / tool_result / content events into the main chat SSE stream in real time.
+"""Relay call_subagent's internal thinking / tool_call / tool_result / content events
+into the main chat SSE stream in real time.
 
-Background: ``call_subagent`` (core/llm/subagents/tool.py) runs the sub-agent as a
-separate task with its own (empty) ContextVar context, so it cannot reach the parent
-run's stream state directly. The sub-agent used to execute one-shot via
-``agent.reply()``, swallowing all intermediate events; the frontend only saw a single "call sub-agent" tool card and the
-final summary text, with no visibility into its internal tool calls.
+A sub-agent runs in its own empty ContextVar context, so it cannot reach the parent
+run's stream state. ``stream()`` attaches its ``event_q`` and loop here; ``call_subagent``
+and background job notifications deliver to it through ``push``.
 
-This module provides a per-chat side-channel shaped after the proven ``_tool_confirmation``:
-- ``stream()`` (core/llm/runtime/streaming.py) calls ``attach`` on startup with its own
-  ``event_q`` + the loop it runs on, and ``detach`` on shutdown.
-- ``call_subagent``, its child task and background job notifications deliver events
-  back to the main ``event_q`` via ``push`` — using ``loop.call_soon_threadsafe``, so
-  callers on any thread are safe; the main stream loop is ``await event_q.get()``-ing, so an arriving event
-  wakes it immediately -> true streaming, no polling delay.
-
-Keyed by chat_id: a chat has only one active run at a time (chat_run serialization),
-so keys never collide. When chat_id is missing it falls back to ``_nochat_`` (only for
-edge flows without a chat; a tiny chance of concurrent key collision is acceptable).
-
-Storage: in-process per-chat (same process-local stream constraint). In multi-worker
-setups a sub-agent is naturally in the same process as its parent run (spawned within
-the same run executor), so no cross-process support is needed.
+Keyed by chat_id: a chat has only one active run at a time (chat_run serialization).
+Without a chat_id the key is ``_nochat_``, where a rare collision is acceptable. State is
+in-process: a sub-agent always runs in its parent run's process.
 """
 
 from __future__ import annotations
@@ -34,7 +20,6 @@ from typing import Any, Dict, Optional
 from core.llm.constants import SUBAGENT_QUEUE_KIND
 
 logger = logging.getLogger(__name__)
-
 
 _NO_CHAT = "_nochat_"
 
@@ -62,15 +47,9 @@ def detach(chat_id: Optional[str]) -> None:
 
 
 def push(chat_id: Optional[str], payload: Dict[str, Any]) -> None:
-    """Deliver one sub-agent event back to the chat's main stream queue.
+    """Deliver one sub-agent event to the chat's main stream queue, from any thread.
 
-    Thread-safe: callable from any thread or from a coroutine on the main loop —
-    both go through ``loop.call_soon_threadsafe``, with the main loop thread
-    executing ``put_nowait``.
-
-    Silently discarded when there is no matching active stream (run finished /
-    never registered) or the loop is already closed; never raises and drags down
-    the sub-agent.
+    Discarded when the chat has no active stream or its loop is closed; never raises.
     """
     with process_state().LOCK:
         bus = process_state().BUSES.get(_key(chat_id))
@@ -93,8 +72,8 @@ def is_active(chat_id: Optional[str]) -> bool:
 
 @dataclass
 class StreamState:
-    LOCK: object = field(default_factory=lambda: threading.RLock())
-    BUSES: Dict[str, _Bus] = field(default_factory=lambda: {})
+    LOCK: object = field(default_factory=threading.RLock)
+    BUSES: Dict[str, _Bus] = field(default_factory=dict)
 
 
 _STATE = StreamState()

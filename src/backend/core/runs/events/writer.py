@@ -28,34 +28,23 @@ def _events() -> RunEventStream:
 class EventOffsets:
     """Durable SSE offsets for one worker, without a database write per event.
 
-    Allocating an offset and proving the worker still owns the run used to be
-    the same write, so every token cost a serialized transaction — invisible
-    against a server database, and a disk flush per token on the desktop, where
-    the journal is SQLite and the person is watching the answer appear.
+    A database write per event is a disk flush per token on the desktop, where
+    the journal is SQLite. So offsets come from reservations the journal hands
+    out in runs (this keeps the unused remainder), and ownership is proven by
+    reading the lease, on a bounded schedule rather than once per event.
 
-    The two are separable. Offsets come from reservations the journal hands out
-    in runs, and this keeps the unused remainder. Ownership is proven by reading
-    the lease rather than writing to it, and on a bounded schedule rather than
-    once per event: measured in the deployment that read costs ~0.5 ms, which at
-    forty concurrent streams is a whole core spent asking a question whose
-    answer almost never changes.
+    Ownership can stop being ours two ways:
 
-    Ownership can stop being ours two ways, and the bound is sized against the
-    slower one:
-
-    * This process notices itself — its own heartbeat fails to renew, or the
-      user cancelled here. ``lease_lost`` is set, and the very next event is
-      fenced without leaving the loop at all, so this path got *faster*, not
-      looser.
-    * Another worker decided it — a cancel that landed on a different process,
-      or a recovery that re-claimed this run. That can only arrive through the
-      shared journal, so the read cannot be dropped, only bounded: at most one
-      per ``CANCEL_VISIBILITY_SEC``, and the same read is the chunk loop's
-      cancellation check (a held lease implies a live run). Re-claiming requires the lease to have *expired*,
-      which means this worker went a full lease without renewing — it was not
-      emitting during that stretch either — so the window where a fenced worker
-      could still append is bounded by a quarter second and reached only by a
-      process that had stopped producing anyway.
+    * This process notices itself: its heartbeat fails to renew, or the user
+      cancelled here. ``lease_lost`` is set and the very next event is fenced
+      without leaving the loop.
+    * Another worker decided it: a cancel that landed on a different process, or
+      a recovery that re-claimed this run. That only arrives through the shared
+      journal, so the read cannot be dropped, only bounded to one per
+      ``CANCEL_VISIBILITY_SEC``; the same read is the chunk loop's cancellation
+      check (a held lease implies a live run). Re-claiming requires the lease to
+      have *expired*, so a fenced worker had already stopped emitting for a full
+      lease.
 
     A terminal event is allocated on its own: it has to sit after every live
     offset, including the ones a reservation left unused. That allocation is an

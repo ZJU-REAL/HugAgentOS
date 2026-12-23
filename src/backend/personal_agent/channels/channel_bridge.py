@@ -11,16 +11,18 @@ import posixpath
 import re
 import time
 import uuid
-from datetime import timezone
 
 from sqlalchemy import and_, or_, select, update
 
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
-from core.db.models import Artifact, ChatMessage
+from core.db.models import Artifact, ChatMessage, ChatSession
+from core.infra.time import as_utc
 from personal_agent import access
+from personal_agent.channels import owner_binding
 from personal_agent.channels.owner_binding import access as channel_access
-from personal_agent.models import PersonalAgent, PersonalMessageTask
+from personal_agent.context import AgentContext
+from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import ACK_PLACEHOLDER, CHANNEL_MARKER, FILE_MAX_BYTES, NOT_LISTED_REPLY
 
 log = logging.getLogger(__name__)
@@ -35,17 +37,19 @@ FILE_LINK = re.compile(r"(?<![A-Za-z0-9_:/.-])/(?:api/)?files/([A-Za-z0-9_-]+)(?
 class OutputUnavailable(ValueError):
     """A deleted, forbidden or oversized output cannot be retried."""
 
+def _chat_agent(db, chat_id):
+    """The agent whose IM conversation or main conversation this is, or None."""
+    session = db.get(ChatSession, chat_id)
+    ident = (session.extra_data or {}).get(CHANNEL_MARKER) if session else None
+    return db.get(PersonalAgent, ident) if ident else db.scalar(select(PersonalAgent).where(PersonalAgent.chat_id == chat_id))
+
 def exported_artifact(db, chat_id, artifact_id):
     """Resolve only this owner's Personal Agent outputs; never fetch reply URLs."""
-    from core.db.models import ChatSession
-    session = db.get(ChatSession, chat_id)
-    agent = (db.get(PersonalAgent, (session.extra_data or {}).get(CHANNEL_MARKER)) if session and (session.extra_data or {}).get(CHANNEL_MARKER)
-             else db.scalar(select(PersonalAgent).where(PersonalAgent.chat_id == chat_id)))
+    agent = _chat_agent(db, chat_id)
     item = db.get(Artifact, artifact_id)
     if not agent or not item or item.user_id != agent.user_id or item.chat_id != chat_id:
         return None
     meta = item.extra_data or {}
-    from personal_agent.models import PersonalWorkItem
     task = db.get(PersonalWorkItem, meta.get("personal_work_item_id")) if meta.get("personal_work_item_id") else None
     if (item.deleted_at or not item.storage_key or item.size_bytes > FILE_MAX_BYTES
             or meta.get("source") != "ai_generated" or not task or task.agent_id != agent.id):
@@ -94,23 +98,18 @@ def unpack(data):
     fields = {field.name for field in dataclasses.fields(InboundMsg)}
     return InboundMsg(**{key: value for key, value in data.items() if key in fields})
 
-# ---------------------------------------------------------------- who may speak for the owner
-# owner_binding decides; the owner lists their IM accounts in the web settings.
-
 def _channel_chat(db, conn, msg):
     """What msg may do (see owner_binding.admission), and the conversation it goes to.
 
     Only the owner's messages and group context get a conversation: a stranger's private
     message leaves nothing behind in the owner's account."""
-    from personal_agent.channels.owner_binding import admission
-    from personal_agent.context import AgentContext
     from personal_agent.conversation.conversations import channel_session
     from personal_agent.identity.config import locked_agent
     svc = AgentContext(db, conn.owner_user_id)
     svc.identity.ensure()
     agent = locked_agent(db, svc.user_id)
     config = dict(agent.config or {})
-    verdict = admission(config, conn.channel_id, msg)
+    verdict = owner_binding.admission(config, conn.channel_id, msg)
     if config != (agent.config or {}): agent.config = config
     chat_id = None
     if verdict in ("owner", "context"):
@@ -120,7 +119,6 @@ def _channel_chat(db, conn, msg):
 
 def _admit_message(db, owner_id, chat_id, text, key, file_ids, origin, msg):
     from personal_agent.channels.im_actions import quoted, route
-    from personal_agent.context import AgentContext
     from personal_agent.conversation.message_routing import admit
     svc = AgentContext(db, owner_id, chat_id)
     # A reply to one of the agent's messages, or an approval answer, needs no model to route.
@@ -133,7 +131,6 @@ def _record_context(db, owner_id, chat_id, text, key, origin):
     """Someone other than the owner in a group: kept as context for the owner's next message.
 
     No inbox row, so nothing wakes the agent, and nothing is sent back to the group."""
-    from personal_agent.context import AgentContext
     from personal_agent.identity.config import locked_agent
     svc = AgentContext(db, owner_id, chat_id)
     agent = locked_agent(db, owner_id)
@@ -149,7 +146,6 @@ async def admit_inbound(conn, msg, adapter):
     """Store the IM message in the Personal Agent conversation. The worker answers it later."""
     from integrations.channels.inbound_attachments import ingest_attachments as _ingest_attachments
     from integrations.channels.inbound_observation import speaker_label as _speaker_label
-    from personal_agent.channels.owner_binding import sender_keys
     chat_id, verdict = await run_in_session(_channel_chat, conn, msg)
     if verdict == "unlisted":
         log.info("Personal channel private message while no account is listed channel=%s", conn.channel_id)
@@ -184,7 +180,7 @@ async def admit_inbound(conn, msg, adapter):
     if msg.chat_type == "group": text = _speaker_label(msg) + "：" + text
     # "owner" lets messages nobody asked for (home_origin) go only to a conversation the owner wrote in.
     origin = {"channel_id": conn.channel_id, "channel_type": conn.channel_type, "msg": pack(msg),
-              "placeholder_id": placeholder, "owner": True, "sender_keys": sender_keys(msg)}
+              "placeholder_id": placeholder, "owner": True, "sender_keys": owner_binding.sender_keys(msg)}
     await run_in_session(_admit_message, conn.owner_user_id, chat_id, text[:20000], key[:100],
                          [item["file_id"] for item in files if item.get("file_id")][:10], origin, msg)
 
@@ -210,12 +206,10 @@ def home_origin(db, chat_id):
     ids = connected_ids(db, agent.user_id, enabled_only=True)
     if not ids or (channel and channel not in ids): return None
     # No bot chosen: the bot of the owner's latest direct chat.
-    from core.db.models import ChatSession
     rows = db.scalars(select(ChatMessage).join(ChatSession, ChatSession.chat_id == ChatMessage.chat_id).where(
         ChatSession.user_id == agent.user_id, ChatMessage.role == "user",
         or_(ChatMessage.chat_id == chat_id, ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id))
         .order_by(ChatMessage.created_at.desc(), ChatMessage.message_id.desc()).limit(200)).all()
-    from personal_agent.channels.owner_binding import listed
     for row in rows:
         origin = (row.extra_data or {}).get("channel_origin") or {}
         if (origin.get("channel_id") not in ids or (channel and origin["channel_id"] != channel)
@@ -223,8 +217,8 @@ def home_origin(db, chat_id):
                 or not origin.get("owner") or not row.created_at):
             continue
         # Never a group, and only an account listed now, written in since it was listed: an alert is for the owner only.
-        entry = listed(config, origin["channel_id"], origin.get("sender_keys") or [])
-        if entry and row.created_at.replace(tzinfo=row.created_at.tzinfo or timezone.utc).timestamp() >= entry["added_at"]:
+        entry = owner_binding.listed(config, origin["channel_id"], origin.get("sender_keys") or [])
+        if entry and as_utc(row.created_at).timestamp() >= entry["added_at"]:
             return origin
     return None
 
@@ -246,7 +240,7 @@ def mark_for_delivery(db, message, task_id=None, reply_to=None, home=False):
         delivery = {"origin": origin, "status": "pending", "attempts": 0, "file_ids": file_ids}
         # Only the direct answer to an IM message takes over that message's placeholder.
         if reply_to and origin.get("placeholder_id"): delivery["placeholder_id"] = origin["placeholder_id"]
-        message.extra_data = {**(message.extra_data or {}), "channel_delivery": delivery}
+        message.extra_data = {**metadata, "channel_delivery": delivery}
 
 async def send_text(conn, msg, text, sent_chunks=0, record=None, placeholder=None, sent_ids=()):
     """Persist each successful chunk, and its channel message ID, before attempting the next one.
@@ -278,10 +272,7 @@ async def send_text(conn, msg, text, sent_chunks=0, record=None, placeholder=Non
 
 def delivery_allowed(chat_id, conn):
     with SessionLocal() as db:
-        from core.db.models import ChatSession
-        session = db.get(ChatSession, chat_id)
-        agent = (db.get(PersonalAgent, (session.extra_data or {}).get(CHANNEL_MARKER)) if session and (session.extra_data or {}).get(CHANNEL_MARKER)
-                 else db.scalar(select(PersonalAgent).where(PersonalAgent.chat_id == chat_id)))
+        agent = _chat_agent(db, chat_id)
         return bool(agent and conn and agent.user_id == conn.owner_user_id
                     and connected(conn, agent.user_id) and access.allowed(db, agent.user_id))
 
@@ -466,7 +457,6 @@ def _own_bot(db, uid, channel_id):
 
 def allow_account(db, uid, channel_id, *, key=None, sender_id=None):
     """List an account that may instruct this bot: a recent private sender (key), or a typed ID."""
-    from personal_agent.channels import owner_binding
     from personal_agent.identity.config import update_config
     _own_bot(db, uid, channel_id)
     if key:
@@ -479,7 +469,6 @@ def allow_account(db, uid, channel_id, *, key=None, sender_id=None):
     return bots(db, uid)
 
 def remove_account(db, uid, channel_id, key):
-    from personal_agent.channels import owner_binding
     from personal_agent.identity.config import update_config
     _own_bot(db, uid, channel_id)
     update_config(db, uid, lambda config: owner_binding.remove(config, channel_id, key))

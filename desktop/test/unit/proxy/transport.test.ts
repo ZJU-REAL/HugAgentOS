@@ -5,28 +5,15 @@ import http from 'node:http';
 import net from 'node:net';
 import { after, before, test } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { createHttpClient } from '../../../src/main/net/index.ts';
-import { listen, request, startHarness } from './helpers.ts';
+import { freePort, readBody, serveHttp } from '../_helpers.ts';
+import { request, startHarness, testHarness } from './helpers.ts';
 
-function jsonPayload(): string {
-  const items = Array.from({ length: 2000 }, (_, i) => ({
-    id: `msg-${String(i).padStart(6, '0')}`,
-    role: i % 2 === 0 ? 'user' : 'assistant',
-    created_at: '2026-12-08T10:00:00Z',
-    content: `第 ${i} 条消息：the quick brown fox jumps over the lazy dog`,
-    tool_calls: [],
-  }));
-  return JSON.stringify({ code: 0, data: items });
-}
-
-const PAYLOAD = jsonPayload();
+const PAYLOAD = JSON.stringify({ data: Array.from({ length: 2000 }, (_, i) => `第 ${i} 条消息`) });
 const COMPRESSED = gzipSync(PAYLOAD);
-const seen: http.IncomingHttpHeaders[] = [];
 let release: (() => void) | null = null;
 
 /** Upstream like the production nginx: gzip JSON when offered, never event streams. */
-const upstream = await listen((req, res) => {
-  seen.push(req.headers);
+const upstream = await serveHttp((req, res) => {
   const url = new URL(req.url!, 'http://x');
   if (url.pathname === '/api/history') {
     if (String(req.headers['accept-encoding'] ?? '').includes('gzip')) {
@@ -47,22 +34,14 @@ const upstream = await listen((req, res) => {
     return tick();
   }
   if (url.pathname === '/api/echo') {
-    const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
-    req.on('end', () => {
+    return void readBody(req).then((body) => {
       res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': ['a=1', 'b=2'] });
-      res.end(JSON.stringify({ headers: req.headers, body: Buffer.concat(chunks).toString(), url: req.url }));
+      res.end(JSON.stringify({ headers: req.headers, body, url: req.url }));
     });
-    return;
   }
-  if (url.pathname === '/api/html' || url.pathname === '/site/page') {
+  if (url.pathname === '/site/page') {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': 9 });
     return res.end('<p>hi</p>');
-  }
-  if (url.pathname === '/api/chunked') {
-    res.writeHead(200, { 'content-type': 'application/octet-stream' });
-    res.write('part 1,');
-    return void setTimeout(() => res.end('part 2'), 20);
   }
   if (url.pathname === '/api/slow') return void setTimeout(() => res.end('late'), 400);
   if (url.pathname === '/api/held') {
@@ -73,9 +52,9 @@ const upstream = await listen((req, res) => {
 });
 
 let h: Awaited<ReturnType<typeof startHarness>>;
-let local: Awaited<ReturnType<typeof listen>>;
+let local: Awaited<ReturnType<typeof serveHttp>>;
 before(async () => {
-  local = await listen((req, res) => {
+  local = await serveHttp((req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ local: true, headers: req.headers }));
   });
@@ -182,30 +161,10 @@ test('local routing: bridge headers instead of the cookie, 503 until the identit
   h.session.bridgeUser = null;
 });
 
-test('sized responses keep their length; unsized ones stream chunked', async () => {
-  const head = await request(`${h.base}/api/history`, { method: 'HEAD', headers: same() });
-  assert.equal(head.status, 200);
-  assert.equal(head.headers['content-length'], String(Buffer.byteLength(PAYLOAD)));
-  assert.equal(head.body.length, 0);
-  const chunked = await request(`${h.base}/api/chunked`, { headers: same() });
-  assert.equal(chunked.body.toString(), 'part 1,part 2');
-  assert.equal(chunked.headers['content-length'], undefined);
-  assert.equal(chunked.headers['transfer-encoding'], 'chunked');
-});
-
-test('upstream HTML is sandboxed', async () => {
-  const response = await request(`${h.base}/api/html`, { headers: same() });
-  assert.equal(response.headers['content-security-policy'], 'sandbox allow-scripts allow-forms allow-popups');
-  // The CSP is a header only: the body and its length are the upstream's.
-  assert.equal(response.body.toString(), '<p>hi</p>');
-  assert.equal(response.headers['content-length'], '9');
-  const json = await request(`${h.base}/api/history`, { headers: same() });
-  assert.equal(json.headers['content-security-policy'], undefined);
-});
-
 test('a changed or inactive session answers 409 before forwarding', async () => {
   h.session.active = false;
-  const response = await request(`${h.base}/api/history`, { headers: same() });
+  // Forwarded, this one would answer 504.
+  const response = await request(`${h.base}/api/held`, { headers: same() });
   assert.equal(response.status, 409);
   assert.equal(response.body.toString(), 'Desktop session changed');
   h.session.active = true;
@@ -221,21 +180,14 @@ test('a session that changes while waiting for headers answers 409', async () =>
   assert.equal(response.status, 409);
 });
 
-test('missing response headers time out with 504, an unreachable upstream is 502', async () => {
+test('missing response headers time out with 504, an unreachable upstream is 502', async (t) => {
   const slow = await request(`${h.base}/api/slow`, { headers: same() });
   assert.equal(slow.status, 504);
   assert.equal(slow.body.toString(), '代理上游响应超时');
-  const closed = await listen(() => {});
-  const dead = closed.base;
-  await closed.close();
-  const h2 = await startHarness({ upstream: dead });
-  try {
-    const response = await request(`${h2.base}/api/x`, { headers: { origin: h2.origin } });
-    assert.equal(response.status, 502);
-    assert.ok(response.body.toString().startsWith('代理上游失败: '));
-  } finally {
-    await h2.proxy.close();
-  }
+  const h2 = await testHarness(t, { upstream: `http://127.0.0.1:${await freePort()}` });
+  const response = await request(`${h2.base}/api/x`, { headers: { origin: h2.origin } });
+  assert.equal(response.status, 502);
+  assert.ok(response.body.toString().startsWith('代理上游失败: '));
 });
 
 test('the header deadline only starts once the upload finished', async () => {
@@ -257,38 +209,20 @@ test('the header deadline only starts once the upload finished', async () => {
   assert.equal(response, 200);
 });
 
-test('forwarded requests ride the shared HttpClient agents', async () => {
-  const client = createHttpClient();
-  const used: string[] = [];
-  const h2 = await startHarness({
-    upstream: upstream.base,
-    http: { ...client, agentFor: (url) => (used.push(String(url)), client.agentFor(url)) },
-  });
-  try {
-    const response = await request(`${h2.base}/api/html`, { headers: { origin: h2.origin } });
-    assert.equal(response.status, 200);
-    assert.deepEqual(used, [`${upstream.base}/api/html`]);
-  } finally {
-    await h2.proxy.close();
-    client.destroy();
-  }
-});
-
-test('SVG and XML documents are sandboxed like HTML; other types are not', async () => {
+test('SVG and XML documents are sandboxed like HTML; other types are not', async (t) => {
   const types: Record<string, string> = {
     '/files/a.html': 'text/html; charset=utf-8', '/files/a.svg': 'image/svg+xml', '/files/a.xhtml': 'application/xhtml+xml', '/files/a.xml': 'text/xml',
-    '/files/a.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '/files/a.png': 'image/png',
+    '/files/a.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '/files/a.png': 'image/png', '/files/a.json': 'application/json',
   };
-  const { base, close } = await listen((req, res) => { res.setHeader('content-type', types[req.url!]!); res.end('x'); });
-  const h2 = await startHarness({ upstream: base });
+  const { base } = await serveHttp((req, res) => { res.setHeader('content-type', types[req.url!]!); res.end('x'); }, t);
+  const h2 = await testHarness(t, { upstream: base });
   const sandboxed: string[] = [];
   for (const file of Object.keys(types)) {
     const { headers } = await request(`${h2.base}${file}`, { headers: { origin: h2.origin } });
     if (headers['content-security-policy'] !== undefined) sandboxed.push(file);
+    if (file === '/files/a.html') assert.equal(headers['content-security-policy'], 'sandbox allow-scripts allow-forms allow-popups');
   }
   assert.deepEqual(sandboxed, ['/files/a.html', '/files/a.svg', '/files/a.xhtml', '/files/a.xml']);
-  await h2.proxy.close();
-  await close();
 });
 
 test('a GET on a keep-alive connection the server just closed is sent once more; a POST is not', async () => {

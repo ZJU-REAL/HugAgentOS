@@ -13,15 +13,9 @@ import type {
 } from '../plugin-ui/types';
 
 /**
- * Registry of everything installed plugins contribute to the interface.
- *
- * The render path asks this store "who renders tool X?" instead of testing tool
- * names, so the host contains no branch naming any particular plugin. Because
- * the backend only returns contributions from plugins that are installed *and*
- * enabled, disabling a plugin withdraws its interface on the next refresh.
- *
- * Mirrors `pluginStore`'s `fetch(force)` idiom: the capability centre forces a
- * refresh after install/uninstall so the chat surface updates immediately.
+ * Registry of everything installed and enabled plugins contribute to the interface. The render path
+ * asks it "who renders tool X?", so the host names no particular plugin.
+ * The capability centre forces a refresh after install / uninstall.
  */
 
 interface Indexed<T> {
@@ -59,18 +53,12 @@ interface PluginUiState {
    * which layer answered, so the two are unified here rather than at each site.
    */
   findCanvasTargetForTool: (toolName: string) => CanvasTarget | null;
-  /** An L2 module bound to a tool, or looked up by id. */
-  findModuleForTool: (toolName: string) => Indexed<ModuleContribution> | null;
   findModule: (slug: string, moduleId: string) => Indexed<ModuleContribution> | null;
 }
 
 /**
- * Rewrite package-relative icon paths to their served URLs.
- *
- * A plugin ships its icons inside its own package (`web/assets/…`), so the
- * declaration carries a relative path; the browser needs the endpoint that
- * serves it. Absolute paths and full URLs are left alone, which lets a plugin
- * still point at a host asset when it wants to.
+ * Plugins ship icons inside their package (`web/assets/…`): rewrite those relative paths to the served
+ * URL. Absolute paths and full URLs are left alone.
  */
 function resolveIcons(item: PluginContributions): PluginContributions {
   const fix = (icon?: string): string | undefined => {
@@ -182,9 +170,6 @@ export const usePluginUiStore = create<PluginUiState>((set, get) => ({
     }
     return null;
   },
-
-  findModuleForTool: (toolName) =>
-    search<ModuleContribution>(get().items, 'modules', (entry) => !!entry.for_tools?.includes(toolName)),
 
   findModule: (slug, moduleId) => {
     const item = get().items.find((candidate) => candidate.slug === slug);

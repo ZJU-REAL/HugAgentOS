@@ -2,14 +2,11 @@
 
 import core.runs.runtime as runtime
 from core.auth.backend import UserContext, get_current_user
-from core.infra.logging import get_logger
 from core.infra.responses import success_response
 from core.chat.steer import list_run_steers, remove_pending_steer
 from core.chat.operations.schemas import SteerChatRunRequest
 from core.db.threads import run_db
 from fastapi import APIRouter, Depends, HTTPException
-
-logger = get_logger(__name__)
 
 router = APIRouter(prefix="/v1/chat-runs", tags=["ChatRuns"])
 

@@ -1,9 +1,8 @@
-"""KB upload file validation: extension-first + file header (magic bytes) as fallback.
+"""KB upload file validation: extension first, then the file header (magic bytes).
 
-Deliberately does not use the browser-reported ``UploadFile.content_type``:
-WPS Office, old IE versions, and different operating systems report inconsistent
-MIME types for .docx/.doc (commonly ``application/octet-stream``), which is the
-root cause of "invalid file format" false positives in production.
+The browser-reported ``UploadFile.content_type`` is deliberately ignored: WPS Office, old
+IE and different operating systems report inconsistent MIME types for .docx/.doc (commonly
+``application/octet-stream``), which caused false "invalid file format" errors.
 """
 
 from __future__ import annotations

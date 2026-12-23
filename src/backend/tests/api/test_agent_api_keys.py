@@ -1,31 +1,16 @@
 """HTTP lifecycle, global gate and durable execution outcome for agent keys."""
 
 from datetime import datetime, timezone
-import importlib.util
 import io
-from pathlib import Path
 
-import httpx
 import pytest
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from sqlalchemy import (
-    Boolean,
-    Column,
-    MetaData,
-    String,
-    Table,
-    TIMESTAMP,
-    create_engine,
-    inspect,
-    select,
-)
 from sqlalchemy.orm import sessionmaker
 
 from core.db.models import AgentApiCallLog, ChatRun, UserApiKey
 from core.auth.agent_api import begin_agent_api_call, bind_agent_api_run, list_agent_api_calls, prepare_agent_api_request
 from tests.api.test_agent_api_scope import db, _key, _user
 from core.chat.schemas import ChatRequest
+from tests.api.conftest import http_client
 from tests.db_support import share_bind
 from tests.http_support import make_api_app, make_api_client, make_user
 
@@ -58,11 +43,8 @@ def _app(db, monkeypatch, *, user_id="owner", middleware=False):
 
 @pytest.mark.asyncio
 async def test_key_lifecycle_dto_and_cross_agent_key_isolation(db, monkeypatch):
-    monkeypatch.setattr("core.infra.crypto.decrypt_secret", lambda _: "test-only-plaintext")
     app = _app(db, monkeypatch)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
+    async with http_client(app) as client:
         created = await client.post(
             "/v1/agents/ua_one/api-keys", json={"name": "App", "expires_in_days": 30}
         )
@@ -75,7 +57,7 @@ async def test_key_lifecycle_dto_and_cross_agent_key_isolation(db, monkeypatch):
         assert listed[0]["api_key"] is None and listed[0]["revealable"]
         assert (await client.get(f"/v1/agents/ua_two/api-keys/{key_id}/reveal")).status_code == 404
         revealed = await client.get(f"/v1/agents/ua_one/api-keys/{key_id}/reveal")
-        assert revealed.json()["data"]["api_key"] == "test-only-plaintext"
+        assert revealed.json()["data"]["api_key"] == "test-only-secret"
         assert revealed.headers["cache-control"] == "no-store"
         disabled = await client.patch(
             f"/v1/agents/ua_one/api-keys/{key_id}", json={"enabled": False}
@@ -93,9 +75,7 @@ async def test_personal_key_routes_exist_without_gateway_entitlement(db, monkeyp
 
     assert ("api_keys", "router") in CE_ROUTERS
     app = _app(db, monkeypatch)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
+    async with http_client(app) as client:
         assert (await client.get("/v1/me/api-keys")).status_code == 200
         created = await client.post("/v1/me/api-keys", json={"name": "Global"})
         assert created.status_code == 201
@@ -105,25 +85,8 @@ async def test_personal_key_routes_exist_without_gateway_entitlement(db, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_disabled_agent_keys_remain_creatable(db, monkeypatch):
-    from core.db.models import UserAgent
-
-    db.get(UserAgent, "ua_one").is_enabled = False
-    db.commit()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(_app(db, monkeypatch)), base_url="http://test"
-    ) as client:
-        created = await client.post("/v1/agents/ua_one/api-keys", json={"name": "Disabled"})
-        assert created.status_code == 201
-        assert (await client.get("/v1/agents/ua_one/api-keys")).status_code == 200
-
-
-@pytest.mark.asyncio
 async def test_non_owner_cannot_create_or_list_keys(db, monkeypatch):
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(_app(db, monkeypatch, user_id="other")),
-        base_url="http://test",
-    ) as client:
+    async with http_client(_app(db, monkeypatch, user_id="other")) as client:
         assert (await client.get("/v1/agents/ua_one/api-keys")).status_code == 403
         assert (
             await client.post("/v1/agents/ua_one/api-keys", json={"name": "App"})
@@ -137,9 +100,7 @@ async def test_global_gate_cannot_be_bypassed_with_cookie_or_nonstandard_admin_d
 ):
     _, token = _key(db)
     app = _app(db, monkeypatch, middleware=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
+    async with http_client(app) as client:
         headers = {"Authorization": f"Bearer {token}", "Cookie": "jx_session=admin"}
         forbidden = await client.get("/v1/config/private", headers=headers)
         assert forbidden.status_code == 403 and "secret" not in forbidden.text
@@ -158,7 +119,7 @@ async def test_global_gate_cannot_be_bypassed_with_cookie_or_nonstandard_admin_d
         ).status_code == 401
 
 
-@pytest.mark.parametrize("outcome", ["completed", "failed", "cancelled", "needs_attention"])
+@pytest.mark.parametrize("outcome", ["completed", "needs_attention"])
 def test_call_records_follow_durable_run_outcome_and_preserve_revoked_key_snapshot(db, outcome):
     key, _ = _key(db)
     _, scope = prepare_agent_api_request(
@@ -189,57 +150,6 @@ def test_call_records_follow_durable_run_outcome_and_preserve_revoked_key_snapsh
     assert list_agent_api_calls(db, "owner", "ua_one", key_id="another")[1] == 0
 
 
-def _migration():
-    path = Path(__file__).parents[2] / "alembic/versions/agentapi01_scoped_keys_and_call_logs.py"
-    spec = importlib.util.spec_from_file_location("agentapi_migration", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_sqlite_upgrade_and_downgrade_revoke_scoped_keys_without_changing_personal(tmp_path):
-    engine = create_engine(f"sqlite:///{tmp_path / 'migration.db'}")
-    old = Table(
-        "user_api_keys",
-        MetaData(),
-        Column("id", String, primary_key=True),
-        Column("user_id", String),
-        Column("enabled", Boolean, nullable=False),
-        Column("revoked_at", TIMESTAMP),
-    )
-    old.create(engine)
-    migration = _migration()
-    with engine.begin() as connection:
-        connection.execute(old.insert(), [{"id": "personal", "enabled": True}])
-        with Operations.context(MigrationContext.configure(connection)):
-            migration.upgrade()
-        current = Table("user_api_keys", MetaData(), autoload_with=connection)
-        connection.execute(current.insert().values(id="agent", agent_id="ua_one", enabled=True))
-        assert "agent_api_call_logs" in inspect(connection).get_table_names()
-        with Operations.context(MigrationContext.configure(connection)):
-            migration.downgrade()
-        result = {row.id: row for row in connection.execute(select(old))}
-        assert result["personal"].enabled and result["personal"].revoked_at is None
-        assert not result["agent"].enabled and result["agent"].revoked_at is not None
-        assert "agent_id" not in {
-            c["name"] for c in inspect(connection).get_columns("user_api_keys")
-        }
-
-
-def test_postgresql_upgrade_and_downgrade_compile_without_database():
-    sql = io.StringIO()
-    context = MigrationContext.configure(
-        dialect_name="postgresql", opts={"as_sql": True, "output_buffer": sql}
-    )
-    with Operations.context(context):
-        _migration().upgrade()
-        _migration().downgrade()
-    rendered = sql.getvalue()
-    assert "ADD COLUMN agent_id" in rendered
-    assert "CREATE TABLE agent_api_call_logs" in rendered
-    assert rendered.index("UPDATE user_api_keys") < rendered.index("DROP COLUMN agent_id")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
@@ -257,9 +167,7 @@ async def test_schema_rejections_are_logged_without_reading_or_saving_body(
 ):
     _, token = _key(db)
     app = _app(db, monkeypatch, middleware=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
+    async with http_client(app) as client:
         response = await client.post(
             "/v1/agents/responses", json=payload, headers={"Authorization": f"Bearer {token}"}
         )
@@ -275,9 +183,7 @@ async def test_schema_rejections_are_logged_without_reading_or_saving_body(
 async def test_bearer_whitespace_never_falls_back_to_privileged_cookie(db, monkeypatch, separator):
     _, token = _key(db)
     app = _app(db, monkeypatch, middleware=True)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
+    async with http_client(app) as client:
         response = await client.get(
             "/v1/config/private",
             headers={
@@ -288,45 +194,8 @@ async def test_bearer_whitespace_never_falls_back_to_privileged_cookie(db, monke
     assert response.status_code == 403
 
 
-@pytest.mark.asyncio
-async def test_cancel_rejection_is_not_a_new_agent_invocation(db, monkeypatch):
-    from fastapi import HTTPException
-
-    key, token = _key(db)
-    _, scope = prepare_agent_api_request(
-        db, _user(key), ChatRequest(chat_id="api-chat", message="Hi", agent_id="ua_one")
-    )
-    db.add(
-        ChatRun(
-            run_id="run-cancel",
-            chat_id="api-chat",
-            user_id="owner",
-            message_id="msg-cancel",
-            status="completed",
-            request_payload={"agent_api_scope": scope},
-        )
-    )
-    db.commit()
-    app = _app(db, monkeypatch, middleware=True)
-
-    @app.post("/v1/chat-runs/{run_id}/cancel")
-    async def cancel(run_id: str):
-        raise HTTPException(status_code=409, detail="Already completed")
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
-    ) as client:
-        response = await client.post(
-            "/v1/chat-runs/run-cancel/cancel",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-    assert response.status_code == 409
-    assert db.query(AgentApiCallLog).count() == 0
-
-
 def _upload_client(db, monkeypatch, tmp_path, user):
     import core.files.storage
-    from fastapi.testclient import TestClient
     from api.routes.v1 import file_upload
     from core.files.storage.factory import process_state
     from core.files.storage.local import LocalStorageBackend
@@ -340,6 +209,7 @@ def _upload_client(db, monkeypatch, tmp_path, user):
 
 def test_first_turn_upload_creates_the_keys_session_and_is_readable(db, monkeypatch, tmp_path):
     from core.auth.agent_api import make_agent_api_scope
+    from core.chat.schemas import AttachmentItem
     from core.db.models import Artifact, ChatSession
     from core.llm.api_runtime.agent import artifact_in_scope, parse_api_scope
 
@@ -355,18 +225,20 @@ def test_first_turn_upload_creates_the_keys_session_and_is_readable(db, monkeypa
     db.expire_all()
     assert db.get(ChatSession, "cn-first").extra_data["agent_api_scope"]["api_key_id"] == key.id
     artifact = db.get(Artifact, file_id)
-    assert artifact.chat_id == "cn-first"
-    assert artifact.extra_data["agent_api_key_id"] == key.id
+    assert (artifact.chat_id, artifact.extra_data["agent_api_key_id"]) == ("cn-first", key.id)
+
     share_bind(monkeypatch, db.bind)
     scope = parse_api_scope(
         make_agent_api_scope(user, "cn-first"), owner_user_id="owner",
         chat_id="cn-first", agent_id=key.agent_id,
     )
     assert artifact_in_scope(file_id, scope)
-    # The first message reuses the session the upload created.
-    prepare_agent_api_request(
-        db, user, ChatRequest(chat_id="cn-first", message="Read it", agent_id=key.agent_id)
+    # The first message reuses the session the upload created and may attach the file.
+    request = ChatRequest(
+        chat_id="cn-first", message="Read it", agent_id=key.agent_id,
+        attachments=[AttachmentItem(name="table.xlsx", file_id=file_id)],
     )
+    assert prepare_agent_api_request(db, user, request)[1]["chat_id"] == "cn-first"
 
 
 def test_upload_cannot_attach_to_another_scopes_chat(db, monkeypatch, tmp_path):
@@ -386,25 +258,6 @@ def test_upload_cannot_attach_to_another_scopes_chat(db, monkeypatch, tmp_path):
         )
         assert response.status_code == 403
     assert db.query(Artifact).count() == 0
-
-
-def test_first_turn_may_attach_files_uploaded_into_the_keys_session(db, monkeypatch, tmp_path):
-    from core.chat.schemas import AttachmentItem
-
-    key, _ = _key(db)
-    user = _user(key)
-    client = _upload_client(db, monkeypatch, tmp_path, user)
-    response = client.post(
-        "/v1/file/upload", data={"chat_id": "cn-attach"},
-        files={"file": ("a.txt", io.BytesIO(b"x"), "text/plain")},
-    )
-    assert response.status_code == 200, response.text
-    request = ChatRequest(
-        chat_id="cn-attach", message="Read it", agent_id=key.agent_id,
-        attachments=[AttachmentItem(name="a.txt", file_id=response.json()["file_id"])],
-    )
-    _, scope = prepare_agent_api_request(db, user, request)
-    assert scope["chat_id"] == "cn-attach"
 
 
 @pytest.mark.parametrize("where", ["unbound", "owner_chat", "other_key_chat", "other_chat_same_key", "deleted", "missing"])

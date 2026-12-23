@@ -61,11 +61,10 @@ def extract_plugin_zip(raw: bytes) -> Iterator[Path]:
                     member_path = PurePosixPath(normalized_name)
                     parts = member_path.parts
                     if (
-                        not normalized_name
-                        or not parts
+                        not parts
                         or member_path.is_absolute()
                         or ".." in parts
-                        or (parts and parts[0].endswith(":"))
+                        or parts[0].endswith(":")
                     ):
                         raise BadRequestError(message=f"非法压缩包条目：{member.filename}")
                     target_key = "/".join(parts)

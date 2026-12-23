@@ -1,4 +1,4 @@
-"""Promote recurring sequences, procedures and skill combinations into proposals."""
+"""Promote recurring tool sequences into skill proposals and find overlapping skills."""
 from __future__ import annotations
 
 import logging
@@ -10,8 +10,6 @@ from core.evolution.cycle import patterns, promotion_types
 
 MIN_TOOL_SEQUENCE_LEN = 3
 INTENT_COHESION_RATIO = 0.6
-PROCEDURAL_MIN_OCCURRENCES = 3
-PROCEDURAL_MIN_SUCCESS_RATE = 0.6
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +51,6 @@ def promote_tool_sequence_to_skill(
     min_support: Optional[int] = None,
     skill_credit: float = 0.0,
     workflow_credit: float = 0.0,
-    existing_skill_signatures: Optional[Dict[str, str]] = None,
 ) -> Optional[promotion_types.PromotionProposal]:
     """Compile a recurring successful tool sequence with shared intent into a skill proposal."""
     if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
@@ -78,8 +75,6 @@ def promote_tool_sequence_to_skill(
     intent_ids = set(intent.episode_ids)
     covered = [e for e in pattern.episode_ids if e in intent_ids]
     return promotion_types.PromotionProposal(
-        from_layer="episode",
-        to_layer="skill",
         signature=pattern.signature,
         support=len(covered),
         rationale=(
@@ -88,63 +83,12 @@ def promote_tool_sequence_to_skill(
             f"（{len(covered)} 个 Episode，成功率 {pattern.success_rate:.0%}）——"
             "同类意图 + 稳定做法，具备沉淀为 SOP 的共性"
         ),
-        source_refs=[],
         payload={
             "tool_sequence": pattern.tool_sequence,
             "episode_ids": covered[:20],
             "intent": intent.representative,
             "occasions": intent.occasions,
-            "co_retrieved_memory_refs": list(pattern.memory_refs),
         },
-        patch_target=(existing_skill_signatures or {}).get(pattern.signature),
-    )
-
-
-def promote_procedural_memory_to_skill(
-    *,
-    memories: Sequence[Dict[str, Any]],
-    intent_cluster: Dict[str, Any],
-    occurrences: int,
-    success_rate: float,
-    plan_variety: int,
-    existing_skill_id: Optional[str] = None,
-) -> Optional[promotion_types.PromotionProposal]:
-    """Compile recurring procedural memories into a skill proposal."""
-    procedural = [
-        m for m in memories
-        if str(m.get("memory_type") or "") == "procedural" and str(m.get("content") or "").strip()
-    ]
-    if (
-        not procedural
-        or occurrences < PROCEDURAL_MIN_OCCURRENCES
-        or success_rate < PROCEDURAL_MIN_SUCCESS_RATE
-        or plan_variety < 2
-    ):
-        return None
-
-    representative = str(intent_cluster.get("representative") or "")
-    refs = [str(m.get("ref") or "") for m in procedural if m.get("ref")]
-    return promotion_types.PromotionProposal(
-        from_layer="memory",
-        to_layer="skill",
-        signature="proc:" + "|".join(sorted(str(m.get("ref") or "") for m in procedural)),
-        support=occurrences,
-        rationale=(
-            f"「{representative[:40]}」类请求出现 {occurrences} 次、成功率 "
-            f"{success_rate:.0%}，却用了 {plan_variety} 种不同做法；"
-            f"其中 {len(procedural)} 条做法/口径已被反复检索，应编译为一次性装配的技能"
-        ),
-        source_refs=refs,
-        payload={
-            "procedures": [
-                {"rule": str(m.get("content") or ""), "why": str(m.get("why") or ""), "applies_to": str(m.get("applies_to") or "")}
-                for m in procedural
-            ],
-            "episode_ids": [str(e) for e in (intent_cluster.get("episode_ids") or [])][:20],
-            "intent": representative,
-            "memory_refs": refs,
-        },
-        patch_target=existing_skill_id,
     )
 
 

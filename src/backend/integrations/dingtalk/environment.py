@@ -3,13 +3,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 def dws_extra_envs() -> dict[str, str]:
-    """Return deployment-level dws Custom App environment variables.
-
-    This helper lives in the provider-neutral sandbox module because both the
-    backend OAuth subprocess and optional sandbox providers need it.  Keeping
-    it here also lets DingTalk configuration load without importing any concrete
-    sandbox provider.
-    """
+    """Deployment-level dws Custom App variables, for backend subprocesses and sandboxes."""
     out: dict[str, str] = {}
     try:
         from core.config.store.system_config import SystemConfigService

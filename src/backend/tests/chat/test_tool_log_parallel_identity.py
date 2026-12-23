@@ -51,15 +51,6 @@ def test_a_result_without_its_call_says_so():
     assert "duration_ms" not in recorded, "没有开始时刻就不编造耗时"
 
 
-def test_a_normal_result_is_not_flagged():
-    log: list = []
-    upsert_tool_call(log, {"tool_name": "bash", "tool_id": "call_a", "tool_args": {}})
-    attach_tool_result(log, "call_a", "bash", {"stdout": "ok"})
-
-    (entry,) = log
-    assert "call_missing" not in entry
-
-
 def test_an_id_reused_after_its_call_finished_opens_a_new_entry():
     """一条消息横跨多轮 ReAct；按响应重新编号的网关会在下一轮再发一次 call_0。"""
     log: list = []

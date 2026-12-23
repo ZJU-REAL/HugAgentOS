@@ -1,4 +1,3 @@
-"""skill submission data responsibilities."""
 from __future__ import annotations
 
 import re
@@ -20,15 +19,12 @@ def strip_injected_secrets(skill_content: str) -> str:
     return skill_content[: sep if sep >= 0 else idx].rstrip() + "\n"
 
 
-def existing_slugs(db: Session) -> set:
-    return wf.existing_slugs(db, constants.MARKETPLACE_DIR, MarketplaceSubmission)
-
-
 def derive_slug(db: Session, skill_id: str, owner_user_id: str) -> str:
     suffix = f"-{package_installation.owner_suffix(owner_user_id)}"
     base = skill_id[: -len(suffix)] if skill_id.endswith(suffix) else skill_id
     base = re.sub(r"[^a-z0-9_-]+", "-", base.lower()).strip("-") or "skill"
-    return wf.unique_slug(base, existing_slugs(db))
+    taken = wf.existing_slugs(db, constants.MARKETPLACE_DIR, MarketplaceSubmission)
+    return wf.unique_slug(base, taken)
 
 
 def submission_to_dict(sub: MarketplaceSubmission, *, with_content: bool = False) -> Dict[str, Any]:

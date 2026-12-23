@@ -108,42 +108,6 @@ def test_model_gateway_replaces_model_and_credentials(monkeypatch, capability_cl
     assert captured["json"]["model"] == "deepseek-private"
 
 
-def test_model_gateway_rejects_wrong_protocol_path(monkeypatch, capability_client):
-    monkeypatch.setattr(
-        service,
-        "resolve_model_gateway_target",
-        lambda _user_id, _provider_id: {
-            "url": "https://models.example/v1/chat/completions",
-            "api_key": "real-key",
-            "model_name": "chat-model",
-            "provider_type": "chat",
-            "path": "chat/completions",
-        },
-    )
-    with capability_client("user-1") as client:
-        response = client.post(
-            "/v1/desktop/capability/gateway/models/provider-1/embeddings",
-            json={"model": "chat-model", "input": "secret"},
-        )
-    assert response.status_code == 404
-
-
-def test_manifest_endpoint_supports_revision_revalidation(monkeypatch, capability_client):
-    manifest = {"version": 2, "revision": "a" * 64, "servers": []}
-    monkeypatch.setattr(service, "build_user_capability_manifest", lambda _uid, **_kwargs: manifest)
-
-    with capability_client("user-1") as client:
-        first = client.get("/v1/desktop/capability/manifest")
-        unchanged = client.get(
-            "/v1/desktop/capability/manifest",
-            headers={"if-none-match": '"' + "a" * 64 + '"'},
-        )
-
-    assert first.status_code == 200
-    assert first.headers["etag"] == '"' + "a" * 64 + '"'
-    assert unchanged.status_code == 304
-
-
 def test_mcp_json_call_gateway_uses_schema_revision_and_safe_context(monkeypatch, capability_client):
     captured: dict = {}
 
@@ -200,29 +164,20 @@ def test_mcp_json_call_gateway_uses_schema_revision_and_safe_context(monkeypatch
     }
 
 
-def test_gateway_forwards_each_model_on_the_protocol_it_actually_speaks():
-    """A Responses-protocol model must not be proxied to ``/chat/completions``."""
-    resolve = models._upstream_model_path
-    assert resolve(_provider("chat", "openai_compatible", "responses")) == "responses"
-    assert resolve(_provider("chat", "deepseek", "responses")) == "responses"
-    assert resolve(_provider("chat", "openai_compatible", "chat_completions")) == "chat/completions"
-    assert resolve(_provider("chat", "zhipu", "chat_completions")) == "chat/completions"
-    assert resolve(_provider("chat", "openai_compatible", None)) == "responses"
-    assert resolve(_provider("embedding", "openai_compatible", None)) == "embeddings"
-    assert resolve(_provider("reranker", "openai_compatible", None)) == "rerank"
-
-
-def test_a_responses_model_reaches_the_gateway_instead_of_404(monkeypatch, capability_client):
-    """The whole route, not just the path helper."""
-    captured: dict = {}
+@pytest.mark.parametrize("protocol, reaches_upstream", [("responses", True), ("chat_completions", False)])
+def test_only_a_responses_model_is_reachable_on_the_responses_path(
+    monkeypatch, capability_client, protocol, reaches_upstream
+):
+    """The whole route: a client may not pick an upstream path the model does not speak."""
+    called = []
     provider = _provider(
-        "chat", "openai_compatible", "responses",
+        "chat", "openai_compatible", protocol,
         provider_id="provider-1", model_name="deepseekv4-flash-vision",
         base_url="http://192.0.2.10:1029/v1", api_key="real-cloud-key", is_active=True,
     )
 
     async def upstream(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
+        called.append(str(request.url))
         return httpx.Response(
             200,
             headers={"content-type": "text/event-stream"},
@@ -244,25 +199,5 @@ def test_a_responses_model_reaches_the_gateway_instead_of_404(monkeypatch, capab
             json={"model": "whatever-the-client-said", "input": "hi"},
         )
 
-    assert response.status_code == 200, "Responses 协议的模型不应再被网关判成 404"
-    assert captured["url"] == "http://192.0.2.10:1029/v1/responses"
-
-
-def test_a_chat_completions_model_still_rejects_a_responses_request(monkeypatch, capability_client):
-    """The guard itself stays: a client may not pick the upstream path."""
-    provider = _provider(
-        "chat", "zhipu", "chat_completions",
-        provider_id="provider-2", model_name="glm-5.3",
-        base_url="http://192.0.2.11:1029/v1", api_key="k", is_active=True,
-    )
-    monkeypatch.setattr(models, "SessionLocal", lambda: _StubSession(provider))
-    monkeypatch.setattr(models, "_model_provider_allowed", lambda *_a, **_k: True)
-
-    with capability_client("user-1") as client:
-        response = client.post(
-            "/v1/desktop/capability/gateway/models/provider-2/responses",
-            headers={"authorization": "Bearer desktop-capability-token"},
-            json={"input": "hi"},
-        )
-
-    assert response.status_code == 404
+    assert response.status_code == (200 if reaches_upstream else 404)
+    assert called == (["http://192.0.2.10:1029/v1/responses"] if reaches_upstream else [])

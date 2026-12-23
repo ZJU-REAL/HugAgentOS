@@ -1,6 +1,6 @@
 import type { InstalledPluginItem } from '../types';
 
-export const AUTOMATION_PLUGIN_SLUG = 'automation';
+const _AUTOMATION_PLUGIN_SLUG = 'automation';
 
 interface AutomationPluginReference {
   id: string;
@@ -11,7 +11,7 @@ export function resolveAutomationPluginReference(
   installed: InstalledPluginItem[],
 ): AutomationPluginReference | null {
   const plugin = installed.find(
-    (item) => item.slug === AUTOMATION_PLUGIN_SLUG && item.enabled !== false,
+    (item) => item.slug === _AUTOMATION_PLUGIN_SLUG && item.enabled !== false,
   );
   if (!plugin) return null;
 

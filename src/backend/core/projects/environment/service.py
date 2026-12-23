@@ -10,6 +10,14 @@ from core.projects.constants import ENVIRONMENT_FIELDS
 from fastapi import HTTPException
 
 
+def _with_environment(project, config) -> dict:
+    return {
+        **(project.extra_data or {}),
+        "environment": config,
+        "environment_revision": uuid4().hex,
+    }
+
+
 class ProjectEnvironmentService:
     def __init__(self, db):
         self.db = db
@@ -53,11 +61,7 @@ class ProjectEnvironmentService:
         def attach_metadata(session, _flush_context, _instances):
             for project in session.new:
                 if isinstance(project, Project) and project.owner_user_id == user_id:
-                    project.extra_data = {
-                        **(project.extra_data or {}),
-                        "environment": config,
-                        "environment_revision": uuid4().hex,
-                    }
+                    project.extra_data = _with_environment(project, config)
 
         event.listen(self.db, "before_flush", attach_metadata)
         try:
@@ -70,11 +74,7 @@ class ProjectEnvironmentService:
         # Lock the row before merging JSON so concurrent memory/environment
         # changes cannot overwrite one another's metadata.
         self.db.refresh(project, with_for_update=True)
-        project.extra_data = {
-            **(project.extra_data or {}),
-            "environment": config,
-            "environment_revision": uuid4().hex,
-        }
+        project.extra_data = _with_environment(project, config)
         self.db.commit()
         return self.read(project)
 

@@ -77,7 +77,7 @@ WORKSPACE_CAPABILITIES = {
 }
 
 # Key prefix of plugin revision leases (persisted).
-# Used by plugin_candidate_storage.py, plugin_revisions.py.
+# Used by plugin_candidate_storage.py, plugin_revisions.py, revocation.py.
 PLUGIN_LEASE_PREFIX = "workbench_plugin_lease:"
 
 # ContentBlock id prefix of plugin upgrade records (persisted).
@@ -147,4 +147,4 @@ UI_TOOL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 # In-process data provider reference: ``package.module:name``. Only functions a
 # host-shipped ``extensions.mcp_servers.*`` module deliberately publishes in its
 # ``DATA_PROVIDERS`` dict are callable — a manifest cannot name arbitrary code.
-UI_PROVIDER_RE = re.compile(r"^mcp_servers\.[A-Za-z0-9_.]{1,120}:[A-Za-z_][A-Za-z0-9_]{0,63}$")
+UI_PROVIDER_RE = re.compile(r"^extensions\.mcp_servers\.[A-Za-z0-9_.]{1,120}:[A-Za-z_][A-Za-z0-9_]{0,63}$")

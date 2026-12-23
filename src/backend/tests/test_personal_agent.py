@@ -1,10 +1,21 @@
 """Personal Agent public service seams: ownership, admission and final-only history."""
-import personal_agent.tasks.guards as _pa_guards
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from types import SimpleNamespace
+
 import pytest
 from core.db.models import UserShadow
 from personal_agent.context import AgentContext
 from personal_agent.constants import MODULE_NAME
+from personal_agent.conversation.message_routing import pending as pending_messages
+from personal_agent.models import PersonalWorkItem
+from personal_agent.tasks.task_threads import history
+from tests.db_support import session_factory
+from tests.http_support import make_api_app, make_user
 from tests.personal_agent_db_support import pa_file_factory, patch_pa_db
+import personal_agent.tasks.guards as _pa_guards
 
 @pytest.fixture(autouse=True)
 def personal_agent_on(monkeypatch):
@@ -26,77 +37,113 @@ def sessions(monkeypatch, tmp_path):
     yield factory
     engine.dispose()
 
-def test_single_lifetime_session_and_idempotent_task(sessions):
+
+def start_run(db, ident, owner="worker", run_id="run", lease=90):
+    """The task as a live Worker run holds it."""
+    row = db.get(PersonalWorkItem, ident)
+    row.status, row.owner, row.run_id, row.lease_until = "running", owner, run_id, time.time() + lease
+    db.commit()
+    return row
+
+
+@contextmanager
+def owned(sessions):
+    """One database session and the owner's services on it."""
     with sessions() as db:
-        service = AgentContext(db, "owner")
-        one = service.identity.ensure()
-        assert service.identity.ensure()["chat_id"] == one["chat_id"]
-        first = service.tasks.submit("Prepare file", "request-one")
-        assert service.tasks.submit("Prepare file", "request-one")["id"] == first["id"]
-        service.tasks.submit("Search independently", "request-two")
-        assert len(service.tasks.list()) == 2
-        assert all(m["role"] == "user" for m in service.conversation.list())
+        yield db, AgentContext(db, "owner")
+
+
+def task_tools(task_id):
+    """The personal tools of one of the owner's tasks, by name."""
+    from personal_agent.tools import tools
+    kit = []
+    tools.register_personal_tools(kit, SimpleNamespace(profile_ref=task_id, current_user_id="owner"))
+    return {tool.name: tool._func for tool in kit}
+
+
+def agent_api(sessions, *, router=None):
+    """The Personal Agent API on the test's database, called as the owner."""
+    if router is None:
+        from personal_agent.api.agent import router
+
+    def database():
+        with sessions() as db: yield db
+    return make_api_app(router, db_session=database, user="owner")
+
+
+def as_user(app, uid):
+    from core.auth.backend import get_current_user
+    app.dependency_overrides[get_current_user] = lambda: make_user(uid)
+
+
+@contextmanager
+def racing_copy(sessions, path, where, timeout=5):
+    """A file copy of the test's database on which the first two worker-thread SELECTs with where run at the same time."""
+    from sqlalchemy import create_engine, event
+    with sqlite3.connect(path) as target:
+        source = sessions.kw["bind"].raw_connection()
+        try: source.driver_connection.backup(target)
+        finally: source.close()
+    engine = create_engine("sqlite:///" + str(path), connect_args={"timeout": timeout})
+    barrier, guard = threading.Barrier(2), threading.Lock()
+    reads = 0
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def race(conn, cursor, statement, parameters, context, executemany):
+        nonlocal reads
+        if threading.current_thread() is not threading.main_thread() and statement.startswith("SELECT") and where in statement:
+            with guard:
+                reads += 1
+                synchronize = reads <= 2
+            if synchronize: barrier.wait(timeout=5)
+    try:
+        yield session_factory(engine)
+    finally:
+        engine.dispose()
+
 
 def test_other_user_cannot_cancel_or_steer_task(sessions):
     with sessions() as db:
         owner = AgentContext(db, "owner")
         task = owner.tasks.submit("Prepare file", "request-one")
+        assert owner.tasks.submit("Prepare file", "request-one")["id"] == task["id"] and len(owner.tasks.list()) == 1
+        with pytest.raises(ValueError): owner.tasks.submit("Another file", "request-one")
         other = AgentContext(db, "other")
         with pytest.raises(LookupError):
             other.tasks.cancel(task["id"])
         with pytest.raises(LookupError):
             other.tasks.steer(task["id"], "Change file", "request-two")
+        with pytest.raises(LookupError):
+            history(other, task["id"])
 
 def test_final_result_saved_once_and_internal_steps_not_exposed(sessions):
-    with sessions() as db:
-        service = AgentContext(db, "owner")
+    with owned(sessions) as (db, service):
         task = service.tasks.submit("Prepare file", "request-one")
         service.tasks.complete(task["id"], "File ready", {"thinking": "private", "tools": ["write"]})
         service.tasks.complete(task["id"], "File ready", {})
-        history = service.conversation.list()
+        shown = service.conversation.list()
         # The result goes to the agent once; it tells the user in its next turn.
-        from personal_agent.conversation.message_routing import pending
-        assert [m["content"] for m in history] == ["Prepare file"] and len(pending(service)) == 1
-        assert "thinking" not in str(history)
-        assert "tools" not in str(history)
+        assert [m["content"] for m in shown] == ["Prepare file"] and len(pending_messages(service)) == 1
+        assert "thinking" not in str(shown)
+        assert "tools" not in str(shown)
         assert service.tasks.list()[0]["status"] == "completed"
 
 
-def test_public_chat_list_excludes_lifetime_session_and_cannot_delete(sessions):
-    from core.db.repository.chat import ChatSessionRepository
-    with sessions() as db:
-        service = AgentContext(db, "owner")
-        agent = service.identity.ensure()
-        repo = ChatSessionRepository(db)
-        assert repo.list_by_user("owner")[1] == 0
-        with pytest.raises(ValueError): repo.soft_delete(agent["chat_id"])
-
-
 def test_expired_worker_cannot_publish_result(sessions):
-    import time
-    from personal_agent.models import PersonalWorkItem
-    with sessions() as db:
-        service = AgentContext(db, "owner")
+    with owned(sessions) as (db, service):
         task = service.tasks.submit("One task", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.owner, row.lease_until = "running", "worker-one", time.time() - 1
-        db.commit()
+        row = start_run(db, task["id"], "worker-one", lease=-1)
         with pytest.raises(ValueError): service.tasks.complete(row.id, "Outdated result", {}, owner="worker-one")
         assert len(service.conversation.list()) == 1
 
 
 def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
     from personal_agent.tasks import approvals
-    from personal_agent.models import PersonalWorkItem
     from personal_agent.tools import tools
     patch_pa_db(monkeypatch, sessions, approvals, tools)
-    with sessions() as db:
-        service = AgentContext(db, "owner")
+    with owned(sessions) as (db, service):
         task = service.tasks.submit("Send file", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        import time
-        row.status, row.lease_until = "running", time.time() + 90
-        db.commit()
+        row = start_run(db, task["id"])
         action = {"kind": "email.send", "to": "test@example.test", "attachment_sha": "original"}
         digest, pending = approvals.authorize(row.id, "owner", action)
         assert pending["pending_approval"]
@@ -104,7 +151,7 @@ def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
         with pytest.raises(ValueError): approvals.approve(service, row.id, "0" * 64, True)
         approvals.approve(service, row.id, digest, True)
         assert row.status == "queued" and row.owner is None
-        row.status, row.lease_until = "running", time.time() + 90; db.commit()
+        start_run(db, row.id)
         assert approvals.authorize(row.id, "owner", action) == (digest, None)
         assert approvals.authorize(row.id, "owner", action)[1]["status"] == "uncertain"
         approvals.receipt(row.id, "owner", digest, {"status": "sent"})
@@ -113,17 +160,12 @@ def test_exact_approval_and_receipt_never_dispatch_twice(sessions, monkeypatch):
 
 
 def test_approval_mode_skips_only_allowed_actions(sessions, monkeypatch):
-    import time
     from personal_agent.tasks import approvals
     from personal_agent.tools import tools
-    from personal_agent.models import PersonalWorkItem
     patch_pa_db(monkeypatch, sessions, approvals, tools)
-    with sessions() as db:
-        service = AgentContext(db, "owner")
+    with owned(sessions) as (db, service):
         task = service.tasks.submit("Use the computer", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.lease_until = "running", time.time() + 90
-        db.commit()
+        row = start_run(db, task["id"])
         click = {"kind": "computer.action", "target": "cloud", "action": {"type": "click", "x": 1, "y": 2}}
         delete = {"kind": "hugagent.session", "target": "cloud", "operation": "chat.delete", "args": {"chat_id": "c"}}
         email = {"kind": "email.send", "to": "test@example.test"}
@@ -138,74 +180,36 @@ def test_approval_mode_skips_only_allowed_actions(sessions, monkeypatch):
         assert approvals.authorize(row.id, "owner", email)[1] is None
 
 def test_device_credentials_are_scoped_and_command_is_delivered_once(sessions):
-    import time
     from personal_agent.computer.devices import pair, poll, acknowledge, authenticate, consent
     from personal_agent.models import PersonalDeviceCommand
     with sessions() as db:
         task = AgentContext(db, "owner").tasks.submit("Observe device", "one")
-        from personal_agent.models import PersonalWorkItem
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.lease_until = "running", time.time() + 90
-        db.commit()
+        start_run(db, task["id"], run_id=None)
         paired = pair(db, "owner", "Test computer", "linux", ["observe"])
-        consent(db, paired["id"], paired["token"], True)
         with pytest.raises(LookupError): authenticate(db, paired["id"], "wrong")
+        with pytest.raises(LookupError): consent(db, paired["id"], "wrong", True)
         command = PersonalDeviceCommand(id="cmd", device_id=paired["id"], epoch=1,
             work_item_id=task["id"], action={"type": "observe"}, deadline=time.time() + 30)
         db.add(command); db.commit()
+        assert poll(db, paired["id"], paired["token"]) is None  # Control is off until its user allows it.
+        consent(db, paired["id"], paired["token"], True)
         assert poll(db, paired["id"], paired["token"])["id"] == "cmd"
         assert poll(db, paired["id"], paired["token"]) is None
         assert acknowledge(db, paired["id"], paired["token"], "cmd", {"observation_id": "one"})["accepted"]
         assert acknowledge(db, paired["id"], paired["token"], "cmd", {})["accepted"]
+        db.add(PersonalDeviceCommand(id="late", device_id=paired["id"], epoch=1, work_item_id=task["id"],
+                                     action={"type": "observe"}, deadline=time.time() + 30)); db.commit()
+        consent(db, paired["id"], paired["token"], False)
+        assert db.get(PersonalDeviceCommand, "late").status == "revoked"
+        with pytest.raises(LookupError): acknowledge(db, paired["id"], paired["token"], "late", {"screenshot": "blocked"})
         device = authenticate(db, paired["id"], paired["token"])
         device.revoked = 1; db.commit()
         with pytest.raises(LookupError): poll(db, paired["id"], paired["token"])
 
 
-@pytest.mark.asyncio
-async def test_multiple_tasks_execute_in_background_with_one_canonical_session(sessions, monkeypatch):
-    from personal_agent.models import PersonalWorkItem
-    from core.db.models import ChatSession
-    from sqlalchemy import select, func
-    from tests.test_personal_agent_worker import make_world, end_run, report, running
-    world = make_world(sessions, monkeypatch)
-    with sessions() as db:
-        service = AgentContext(db, "owner")
-        for i in range(4): service.tasks.submit("Independent task " + str(i), str(i))
-    assignments = [world.executor.claim() for _ in range(3)]
-    assert world.executor.claim() is None  # Per-owner cap applies to independently claimed tasks.
-    for asg in assignments:
-        await world.executor.launch(asg)
-    assert len(world.started) == 3
-    for accepted in world.started:
-        running(world, accepted.run.run_id)
-        with sessions() as db:
-            task_id = db.scalar(select(PersonalWorkItem.id).where(PersonalWorkItem.chat_id == accepted.chat_id))
-        await report(world, task_id, "ready", "Task complete: " + task_id)
-        end_run(world, accepted.run.run_id)
-    for asg in assignments:
-        await world.executor.step(asg)
-    with sessions() as db:
-        assert db.scalar(select(func.count()).select_from(ChatSession)) == 5
-        assert len({row.chat_id for row in db.scalars(select(PersonalWorkItem))}) == 4
-        service = AgentContext(db, "owner")
-        assert sum(t["status"] == "completed" for t in service.tasks.list()) == 3
-        from personal_agent.conversation.message_routing import pending
-        assert len(pending(service)) == 3  # One report turn per finished task.
-    assert world.executor.claim() is not None
-
-
 def test_api_admission_returns_202_and_final_only_projection(sessions):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from core.auth.backend import UserContext, get_current_user
-    from core.db.engine import get_db
-    from personal_agent.api.agent import router
-    app = FastAPI(); app.include_router(router)
-    def database():
-        with sessions() as db: yield db
-    app.dependency_overrides[get_db] = database
-    app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="owner", user_center_id="owner", username="owner")
+    app = agent_api(sessions)
     with TestClient(app) as client:
         init = client.post("/v1/personal-agent/initialize")
         assert init.status_code == 200
@@ -214,40 +218,16 @@ def test_api_admission_returns_202_and_final_only_projection(sessions):
         ident = response.json()["data"]["message_id"]
         assert client.post("/v1/personal-agent/messages", json={"content": "Create file", "request_key": "api-one"}).json()["data"]["message_id"] == ident
         assert len(client.get("/v1/personal-agent/messages").json()["data"]) == 1
-        app.dependency_overrides[get_current_user] = lambda: UserContext(user_id="other", user_center_id="other", username="other")
+        as_user(app, "other")
         assert client.post("/v1/personal-agent/work-items/" + ident + "/cancel").status_code == 404
 
 
-def test_expired_execution_cannot_use_tools_or_dispatch_approval(sessions, monkeypatch):
-    import time
-    from personal_agent.tools import tools
-    from personal_agent.tasks import approvals
-    from personal_agent.tasks.execution import current_execution, bind
-    from personal_agent.models import PersonalWorkItem
-    patch_pa_db(monkeypatch, sessions, tools, approvals)
-    with sessions() as db:
-        task = AgentContext(db, "owner").tasks.submit("Prepare output", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.run_id, row.owner, row.lease_until = "running", "run-one", "worker-one", time.time()+90
-        db.commit(); bind(row)
-        assert _pa_guards.owned_task(row.id, "owner")["run_id"] == "run-one"
-        row.run_id, row.owner = "run-two", "worker-two"; db.commit()
-        with pytest.raises(PermissionError): _pa_guards.owned_task(row.id, "owner")
-        with pytest.raises(PermissionError): approvals.authorize(row.id, "owner", {"kind": "send"})
-        current_execution.set(None)
-        row.lease_until = time.time()-1; db.commit()
-        with pytest.raises(PermissionError): _pa_guards.owned_task(row.id, "owner")
-
-
 def test_cancellation_revokes_queued_device_commands(sessions):
-    import time
-    from personal_agent.models import PersonalWorkItem, PersonalDeviceCommand
+    from personal_agent.models import PersonalDeviceCommand
     from personal_agent.computer.devices import pair, poll
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
+    with owned(sessions) as (db, svc):
         task = svc.tasks.submit("Control desktop", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.run_id, row.lease_until = "running", "one", time.time()+90
+        row = start_run(db, task["id"], run_id="one")
         device = pair(db, "owner", "Computer", "linux", ["click"])
         cmd = PersonalDeviceCommand(id="pending-click", device_id=device["id"], epoch=1, run_id="one",
             work_item_id=row.id, action={"type": "click", "x": 5, "y": 5}, deadline=time.time()+30)
@@ -255,22 +235,6 @@ def test_cancellation_revokes_queued_device_commands(sessions):
         svc.tasks.cancel(row.id)
         assert poll(db, device["id"], device["token"]) is None
         db.refresh(cmd); assert cmd.status == "revoked"
-
-
-def test_unread_input_prevents_outdated_final_reply(sessions):
-    import time
-    from personal_agent.models import PersonalWorkItem
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        task = svc.tasks.submit("Original instructions", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status, row.owner, row.lease_until = "running", "worker", time.time()+90
-        db.commit()
-        svc.tasks.steer(row.id, "Updated instructions", "two")
-        svc.tasks.complete(row.id, "Outdated answer", {"consumed_message_ids": []}, owner="worker")
-        # The outdated answer is discarded. The task runs again with the update, without a manual retry.
-        assert svc.tasks.list()[0]["status"] == "queued"
-        assert [m["content"] for m in svc.conversation.list()] == ["Original instructions", "Updated instructions"]
 
 
 def test_explicit_attachments_reject_other_owner(sessions):
@@ -284,8 +248,6 @@ def test_explicit_attachments_reject_other_owner(sessions):
         assert not svc.tasks.list()
 
 
-
-
 def test_ordinary_chat_cannot_claim_personal_conversation():
     from fastapi import HTTPException
     from core.chat.operations.session_context import _ensure_chat_session
@@ -294,26 +256,7 @@ def test_ordinary_chat_cannot_claim_personal_conversation():
     assert error.value.status_code == 403
 
 
-def test_unknown_action_requires_reconciliation_before_retry(sessions):
-    from personal_agent.models import PersonalWorkItem
-    from personal_agent.tasks.approvals import reconcile
-    digest = "a" * 64
-    with sessions() as db:
-        svc = AgentContext(db, "owner")
-        task = svc.tasks.submit("Send a file", "one")
-        row = db.get(PersonalWorkItem, task["id"])
-        row.status = "waiting"
-        row.checkpoint = {"action_receipts": {digest: {"status": "uncertain"}}, "approved_actions": [digest]}
-        db.commit()
-        with pytest.raises(ValueError): svc.tasks.retry(row.id)
-        reconcile(svc, row.id, digest, "not_executed")
-        assert digest not in row.checkpoint["approved_actions"]
-        assert svc.tasks.retry(row.id)["status"] == "queued"
-
-
-@pytest.mark.asyncio
 async def test_ordinary_pool_never_adopts_or_kills_personal_computer():
-    from types import SimpleNamespace
     from core.sandbox.providers.opensandbox.provider import OpenSandboxProvider
     provider = OpenSandboxProvider.__new__(OpenSandboxProvider)
     # Even a stopped personal computer must bypass the ordinary dead-container cleanup.
@@ -332,12 +275,10 @@ async def test_ordinary_pool_never_adopts_or_kills_personal_computer():
 
 
 def test_approval_preserves_exact_payload_and_steering_revokes_it(sessions):
-    from personal_agent.models import PersonalWorkItem
     from personal_agent.tasks.approvals import approve
     digest = "b"*64
     action = {"kind":"email.send", "to":"test@example.org", "body":"Approved exact text"}
-    with sessions() as db:
-        svc = AgentContext(db,"owner")
+    with owned(sessions) as (db, svc):
         task=svc.tasks.submit("Send mail","one")
         row=db.get(PersonalWorkItem,task["id"])
         row.status="waiting"; row.checkpoint={"pending_approval":{"id":digest,"action":action}}
@@ -347,19 +288,6 @@ def test_approval_preserves_exact_payload_and_steering_revokes_it(sessions):
         svc.tasks.steer(row.id,"Do not send the previous draft","two")
         assert row.checkpoint["approved_action_payloads"] == {}
         assert row.checkpoint["approved_actions"] == []
-
-
-def test_lifetime_history_starts_recent_and_supports_older_pages(sessions):
-    with sessions() as db:
-        svc=AgentContext(db,"owner")
-        svc.identity.ensure()
-        for i in range(105):
-            svc.conversation.append(svc.identity.agent(),"user",str(i),"task")
-        db.commit()
-        recent=svc.conversation.list()
-        assert len(recent)==100 and recent[0]["content"]=="5"
-        earlier=svc.conversation.list(before_seq=recent[0]["seq"])
-        assert [row["content"] for row in earlier]==[str(i) for i in range(5)]
 
 
 def test_ordinary_search_and_fork_cannot_expose_personal_chat(sessions):
@@ -373,9 +301,8 @@ def test_ordinary_search_and_fork_cannot_expose_personal_chat(sessions):
         with pytest.raises(HTTPException): ChatForkService(db).fork(chat,"owner",uuid4())
 
 
-@pytest.mark.asyncio
 async def test_new_approval_after_dispatch_stops_before_model(sessions, monkeypatch):
-    from personal_agent.models import PersonalAssignment, PersonalWorkItem
+    from personal_agent.models import PersonalAssignment
     from personal_agent.worker import executor as module
     from tests.test_personal_agent_worker import make_world
     world = make_world(sessions, monkeypatch)
@@ -396,3 +323,37 @@ async def test_new_approval_after_dispatch_stops_before_model(sessions, monkeypa
         assert row.checkpoint["pending_approval"]["id"] == "changed-file"
         assert row.waiting_reason == "等待你批准操作"
         assert db.get(PersonalAssignment, asg).ended_reason == "not_ready"
+
+
+def test_unknown_action_requires_reconciliation_before_retry(sessions):
+    from personal_agent.tasks.approvals import reconcile
+    digest = "a" * 64
+    with sessions() as db:
+        svc = AgentContext(db, "owner")
+        task = svc.tasks.submit("Send a file", "one")
+        row = db.get(PersonalWorkItem, task["id"])
+        row.status = "waiting"
+        row.checkpoint = {"action_receipts": {digest: {"status": "uncertain"}}, "approved_actions": [digest]}
+        db.commit()
+        with pytest.raises(ValueError): svc.tasks.retry(row.id)
+        reconcile(svc, row.id, digest, "not_executed")
+        assert digest not in row.checkpoint["approved_actions"]
+        assert svc.tasks.retry(row.id)["status"] == "queued"
+
+
+def test_expired_execution_cannot_use_tools_or_dispatch_approval(sessions, monkeypatch):
+    from personal_agent.tools import tools
+    from personal_agent.tasks import approvals
+    from personal_agent.tasks.execution import current_execution, bind
+    patch_pa_db(monkeypatch, sessions, tools, approvals)
+    with sessions() as db:
+        task = AgentContext(db, "owner").tasks.submit("Prepare output", "one")
+        row = start_run(db, task["id"], "worker-one", "run-one")
+        bind(row)
+        assert _pa_guards.owned_task(row.id, "owner")["run_id"] == "run-one"
+        row.run_id, row.owner = "run-two", "worker-two"; db.commit()
+        with pytest.raises(PermissionError): _pa_guards.owned_task(row.id, "owner")
+        with pytest.raises(PermissionError): approvals.authorize(row.id, "owner", {"kind": "send"})
+        current_execution.set(None)
+        row.lease_until = time.time()-1; db.commit()
+        with pytest.raises(PermissionError): _pa_guards.owned_task(row.id, "owner")

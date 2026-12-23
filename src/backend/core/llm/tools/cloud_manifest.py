@@ -45,7 +45,7 @@ def manifest_tools(name, cfg):
             continue
         import jsonschema
         jsonschema.Draft202012Validator.check_schema(item["inputSchema"])
-        headers = dict(cfg.get("headers") or {})
+        headers = cfg.get("headers") or {}
         if local and declared(item, plugin):
             result.append(ManagementTool(name, item, plugin, headers, cloud_backed=bool(url)))
         else:

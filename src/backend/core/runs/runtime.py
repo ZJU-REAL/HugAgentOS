@@ -181,8 +181,7 @@ async def cancel_run(
         return False
     await link_request(run_id, "cancel")
 
-    payload = run.request_payload if isinstance(run.request_payload, dict) else {}
-    cooperative_only = payload.get("kind") in run_constants.COOPERATIVE_KINDS
+    cooperative_only = _run_kind(run) in run_constants.COOPERATIVE_KINDS
 
     # Cooperative workers are fenced by the cancelled DB row and therefore
     # deliberately stay silent when their heartbeat cancels them. Project the

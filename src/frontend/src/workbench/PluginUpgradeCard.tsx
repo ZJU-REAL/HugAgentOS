@@ -58,11 +58,10 @@ async function readPluginUpgrade(installId: string, token?: string, signal?: Abo
   return (await workbenchRequest<{ data: PluginUpgrade }>(upgradePath(installId, !!token), { signal, headers: token ? { Authorization: 'Bearer ' + token } : {} }, upgradeScope(installId))).data;
 }
 async function decidePluginUpgrade(value: PluginUpgrade, decision: 'approve' | 'reject', resetState: boolean, token?: string) {
-  const result = await workbenchRequest<unknown>(upgradePath(value.installId, !!token) + '/decision', {
+  await workbenchRequest<unknown>(upgradePath(value.installId, !!token) + '/decision', {
     method: 'POST', headers: token ? { Authorization: 'Bearer ' + token } : {},
     body: JSON.stringify({ expectedRevision: value.currentRevision, candidateRevision: value.candidateRevision, decision, resetState }),
   }, upgradeScope(value.installId));
-  invalidateWorkbenchDirectory('mutation');
+  invalidateWorkbenchDirectory();
   await reloadDirectory();
-  return result;
 }

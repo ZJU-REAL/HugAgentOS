@@ -1,7 +1,3 @@
-/* ══════════════════════════════════════════
-   Design System CSS Variables
-   Based on UI design spec (img/设计规范/)
-   ══════════════════════════════════════════ */
 :root{
   --delivery-fill:#FAFAFA;
   --delivery-hover:#F5F5F5;
@@ -17,14 +13,12 @@
   --delivery-art-muted:#A2A4A6;
   --delivery-icon-code:#4176E6;
   --delivery-icon-excel:#22C55E;
-  --delivery-icon-folder:#F7AD31;
   --delivery-icon-image:#8B76F6;
   --delivery-icon-other:#CFD3D6;
   --delivery-icon-pdf:#EC1313;
   --delivery-icon-ppt:#F59E0B;
   --delivery-icon-word:#5686FE;
 
-  /* Neutral secondary navigation balances the subtly tinted outer rail. */
   --module-rail-bg:var(--color-bg-layout);
   --module-rail-gradient:none;
 
@@ -34,7 +28,6 @@
   --color-primary-active:#0862F3;
   /* 品牌火花点：只用在品牌标志里（含智能体标记），不当界面强调色 */
   --color-brand-spark:#19D3A7;
-  --color-primary-disabled:#A0C5FF;
   --color-primary-bg:#E7F0FF;
   --color-primary-light:#F3F3F3;
   /* v2 floating layer (L2) and state overlays */
@@ -79,42 +72,28 @@
 
   /* ── 成功 (Success Green) ── */
   --color-success:#767676;
-  --color-success-hover:#5C5C5C;
-  --color-success-active:#5C5C5C;
-  --color-success-disabled:#BDBDBD;
   --color-success-bg:#EDEDED;
-  --color-success-light:#F3F3F3;
   /* 测试通过的对勾：界面里少有的真绿色，只用在“连接测试成功”上。 */
   --color-test-pass:#16A34A;
   --color-test-pass-bg:#ECFDF3;
 
   /* ── 警告 (Warning Orange) ── */
   --color-warning:#767676;
-  --color-warning-active:#5C5C5C;
   --color-warning-bg:#EDEDED;
-  --color-warning-light:#F3F3F3;
 
   /* ── 错误/危险 (Error Red) ── */
   --color-error:#D92D20;
-  --color-error-active:#B42318;
-  --color-error-disabled:#F0A8A2;
   --color-error-bg:#F3F3F3;
-  --color-error-light:#F8F8F8;
 
   /* ── 语义前景（v2）：语义色当文字时用 *-text，保证对比度 ── */
   --color-success-text:#1C1C1C;
   --color-warning-text:#1C1C1C;
   --color-error-text:#C9271B;
 
-  /* ── Icon 色 ── */
-  --color-icon-purple:#5C5C5C;
-
   /* ── 分类色（tint pair：浅底 + 同色系深字）──
    * 用途：技能 / 插件 / 模式 这类**只为区分类别**的胶囊、chip、徽标。
    * 语义色（成功/警告/错误/主色）已有 --color-*-bg + --color-* 成对令牌，够用就别来这儿取。
-   * 为什么必须成对给：单给一个浅底色，深色模式下就是一块白斑——历史上 slash 命令面板、
-   * 技能/插件 chip 全踩过。深色档的对应值在文件末尾 :root[data-theme='dark'] 块里改写，
-   * 底变暗、字提亮，两边一起维护。 */
+   * 必须成对给：单给一个浅底色，深色模式下就是一块白斑。深色档在 :root[data-theme='dark'] 块里一起维护。 */
   --color-tint-purple-bg:#F3F3F3;
   --color-tint-purple:#5C5C5C;
   --color-tint-teal-bg:#F3F3F3;
@@ -134,8 +113,6 @@
   /* ── 间距 (4px 基准) ── */
   --space-xs:4px;
   --space-sm:8px;
-  --space-md:16px;
-  --space-lg:20px;
   --space-xl:40px;
 
   /* ── 字体 ── */
@@ -146,12 +123,10 @@
   --font-family-number:"DingTalk Sans",var(--font-family);
   --font-size-xs:12px;
   --font-size-sm:14px;
-  --font-size-md:16px;
   --font-size-xl:22px;
 
   /* ── 投影 (双层: ambient + key-light) ── */
   --shadow-card:none;
-  --shadow-card-hover:none;
   --shadow-dropdown:0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.09);
 
   /* ── Motion: Duration 梯度（4 级）──
@@ -186,11 +161,7 @@
   --border:var(--color-border);
 }
 
-/* ══════════════════════════════════════════
-   深色模式覆盖块
-   data-theme="dark" 由 index.html 防闪烁脚本 / src/theme.ts 打在 <html> 上。
-   只重定义颜色/阴影令牌，几何与 motion 令牌两个主题共用。
-   ══════════════════════════════════════════ */
+/* data-theme="dark" 由 index.html 防闪烁脚本 / src/theme.ts 打在 <html> 上。只重定义颜色/阴影令牌，几何与 motion 令牌两个主题共用。 */
 :root[data-theme="dark"]{
   --delivery-fill:#212123;
   --delivery-hover:#292929;
@@ -205,7 +176,6 @@
 
   --module-rail-bg:var(--color-bg-layout);
   --module-rail-gradient:none;
-  /* Match the sidebar surface used before modular navigation. */
 
   color-scheme:dark;
 
@@ -214,7 +184,6 @@
   --color-primary-hover:#3C87FF;
   --color-primary-active:#0862F3;
   --color-brand-spark:#19D3A7;
-  --color-primary-disabled:#28497E;
   --color-primary-bg:rgba(18,109,255,.24);
   --color-primary-light:#232323;
   /* v2 floating layer (L2) and state overlays */
@@ -226,7 +195,6 @@
   --shadow-raised:0 1px 2px rgba(0,0,0,.4), 0 1px 4px rgba(0,0,0,.25);
 
   --color-warning:#8A8A8A;
-  --color-warning-active:#ACACAC;
   --color-control:#363636;
   --color-bubble:#151515;
   --color-composer:#121212;
@@ -255,34 +223,23 @@
   --color-text-placeholder:#8A8A8A;
 
   --color-success:#8A8A8A;
-  --color-success-hover:#ACACAC;
-  --color-success-active:#ACACAC;
-  --color-success-disabled:#4A4A4A;
   --color-success-bg:#2A2A2A;
-  --color-success-light:#232323;
   --color-test-pass:#4ADE80;
   --color-test-pass-bg:#14271B;
 
-  /* warning 主三档与浅色相同，仅淡色底翻转 */
   --color-warning-bg:#2A2A2A;
-  --color-warning-light:#232323;
 
   --color-error:#E5483C;
-  --color-error-disabled:#6A2A25;
   --color-error-bg:#2A2A2A;
-  --color-error-light:#232323;
 
   --color-success-text:#EDEDED;
   --color-warning-text:#EDEDED;
   --color-error-text:#FF8A80;
 
-  --color-icon-purple:#ACACAC;
 
   /* 分类色深色档：底翻成低透明度同色（透出容器底、不做白斑），字提亮到暗底可读 */
   --color-tint-purple-bg:#2A2A2A;
   --color-tint-purple:#ACACAC;
-  /* teal 与 green 在浅色档是两个可分辨的色相（青绿 vs 正绿），深色档也必须分开——
-     否则两个不同类别的胶囊在暗底下变成同一个颜色，令牌名给的区分承诺就落空了。 */
   --color-tint-teal-bg:#2A2A2A;
   --color-tint-teal:#ACACAC;
   --color-tint-amber-bg:#2A2A2A;
@@ -293,10 +250,8 @@
 
   /* 暗底上阴影加深，靠边框分层为主 */
   --shadow-card:none;
-  --shadow-card-hover:none;
   --shadow-dropdown:0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.45);
 
-  /* Legacy aliases（见浅色块说明） */
   --muted:#ACACAC;
   --border:var(--color-border);
 }
@@ -370,7 +325,6 @@ code::-webkit-scrollbar,
   opacity:1;
 }
 
-/* AntD tweaks */
 .ant-layout{background:transparent}
 
 

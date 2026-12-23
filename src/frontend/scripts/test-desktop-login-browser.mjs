@@ -46,11 +46,6 @@ try {
   const context = await browser.newContext();
   await context.request.post(base + '/__test__/session');
   const page = await context.newPage();
-  page.on('response', async response => {
-    if (response.url().endsWith('/approve') || response.url().endsWith('/deny')) {
-      console.log('Browser decision', response.status(), await response.text());
-    }
-  });
   let protocols = 0;
   page.on('request', request => { if (request.url().startsWith('hugagent:')) protocols++; });
   const errors = [];
@@ -106,10 +101,10 @@ try {
   const cookieName = (await context.cookies()).find(c => c.httpOnly).name;
   let opened;
   const flows = createSessionFlows({
-    config: { raw: { deployment_mode: 'remote', provision_mode: 'cloud_only', cloud_server_base: base, server_base: base, cookie_name: cookieName, insecure_tls: false } },
+    config: { raw: { deployment_mode: 'remote', provision_mode: 'cloud_only', cloud_server_base: base, server_base: base, cookie_name: cookieName, insecure_tls: false }, serverBaseTrimmed: () => base },
     session, tokens, deviceLogin: login, http, hybrid: null,
     urls: { home: 'http://127.0.0.1:4242/', waiting: 'http://127.0.0.1:4242/__desktop/login?waiting=1', loginIdle: 'http://127.0.0.1:4242/__desktop/login' },
-    localServer: { reportedReady: () => false, subscribe: () => () => {} },
+    localServer: { notifyChanged: () => {}, reportedReady: () => false, subscribe: () => () => {} },
     shell: { navigateMain: () => {}, dispatchAction: () => {}, showMain: () => {}, openExternal: async url => { opened = url; } },
   });
   const accepted = async () => {
@@ -155,7 +150,6 @@ try {
   assert.equal(protocols, 0);
   assert.deepEqual(errors, []);
   console.log('PASS: production device-login controller; offline recovery, refusal, cancellation and zero browser errors');
-  await page.screenshot({ path: '/tmp/desktop-device-login-e2e.png', fullPage: true });
 } catch (error) {
   console.error('E2E children diagnostics', children.map(p => ({exit: p.exitCode, stderr: p.errors.slice(-5000), stdout: p.output.slice(-3000)})));
   throw error;

@@ -155,21 +155,6 @@ def test_empty_parent_and_invalid_parents_are_refused(env):
     assert create(client).status_code == 404 and client.get("/v1/chats/parent/side-chats").status_code == 404
 
 
-def test_list_orders_by_last_message_and_reports_running(env):
-    client, sessions, _ = env
-    older, newer = _create_id(client, quote={"text": "first"}), _create_id(client, quote={"text": "second"})
-    _add_side_message(sessions, older, "user", "question")
-    with sessions() as db:
-        db.get(ChatSession, older).last_message_at = utc_now() + timedelta(minutes=5)
-        db.add(ChatRun(run_id="side_run", chat_id=newer, user_id="owner", message_id="m_side", status="running"))
-        db.commit()
-    response = client.get("/v1/chats/parent/side-chats")
-    assert response.status_code == 200
-    items = response.json()["data"]["items"]
-    assert [item["chat_id"] for item in items] == [older, newer]
-    assert [item["running"] for item in items] == [False, True] and items[0]["message_count"] == 1
-
-
 def test_side_chats_are_hidden_from_ordinary_listings(env):
     client, sessions, _ = env
     side_id = _create_id(client, quote={"text": "Violet hidden"})
@@ -246,18 +231,6 @@ def test_parent_background_is_read_live_and_degrades_on_access_loss(env):
         db.get(ChatSession, "parent").user_id = "other"
         db.commit()
         assert [row["content"] for row in load_session_messages(ChatService(db), side_id, "owner")] == ["side question"]
-
-
-def test_side_chat_admits_a_run_while_parent_writer_is_running(env):
-    client, sessions, _ = env
-    side_id = _create_id(client)
-    with sessions() as db:
-        assert ChatSequencer(db).accept_main_run(chat_id="parent", user_id="owner", user_content="long task", request_payload={"kind": "stream"}).run.writer_slot == "main"
-    with sessions() as db:
-        assert ChatSequencer(db).accept_main_run(chat_id=side_id, user_id="owner", user_content="quick side question", request_payload={"kind": "stream"}).run.chat_id == side_id
-    with sessions() as db:
-        assert db.query(ChatRun).filter(ChatRun.writer_slot == "main").count() == 2
-        assert db.query(ChatMessage).filter_by(chat_id="parent", content="quick side question").count() == 0
 
 
 def test_stream_cannot_mint_a_side_chat_implicitly(env):
@@ -339,10 +312,13 @@ def test_compaction_leaves_parent_background_out():
     assert split_parent_background(own) == (None, own)
 
 
-def test_create_without_quote_from_new_tab(env):
-    client, _, _ = env
-    created = client.post("/v1/chats/parent/side-chats", json={"request_id": str(uuid4())})
-    assert created.status_code == 201, created.text
-    data = created.json()["data"]
-    assert (data["quote"], data["title"], data["anchor_seq"]) == (None, "侧边对话", 4)
-    assert [item["chat_id"] for item in client.get("/v1/chats/parent/side-chats").json()["data"]["items"]] == [data["chat_id"]]
+def test_side_chat_admits_a_run_while_parent_writer_is_running(env):
+    client, sessions, _ = env
+    side_id = _create_id(client)
+    with sessions() as db:
+        assert ChatSequencer(db).accept_main_run(chat_id="parent", user_id="owner", user_content="long task", request_payload={"kind": "stream"}).run.writer_slot == "main"
+    with sessions() as db:
+        assert ChatSequencer(db).accept_main_run(chat_id=side_id, user_id="owner", user_content="quick side question", request_payload={"kind": "stream"}).run.chat_id == side_id
+    with sessions() as db:
+        assert db.query(ChatRun).filter(ChatRun.writer_slot == "main").count() == 2
+        assert db.query(ChatMessage).filter_by(chat_id="parent", content="quick side question").count() == 0

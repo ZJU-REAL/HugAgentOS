@@ -23,25 +23,17 @@ def write_tool_call_sync(record: Dict[str, Any]) -> None:
         result_safe, result_trunc = log_context.truncate_json(record.get("tool_result"), harness_constants.MAX_RESULT_BYTES)
         username = log_context.fetch_username(db, record.get("user_id", ""), record.get("run_id"))
         effect = None
+        intents = db.query(ToolEffectLedger).filter(ToolEffectLedger.event_type == "intent")
         effect_id = str(record.get("effect_id") or "")
         run_id = str(record.get("run_id") or "")
         tool_call_id = str(record.get("tool_call_id") or "")
         if effect_id:
-            effect = (
-                db.query(ToolEffectLedger)
-                .filter(
-                    ToolEffectLedger.effect_id == effect_id,
-                    ToolEffectLedger.event_type == "intent",
-                )
-                .one_or_none()
-            )
+            effect = intents.filter(ToolEffectLedger.effect_id == effect_id).one_or_none()
         if effect is None and run_id and tool_call_id:
             effect = (
-                db.query(ToolEffectLedger)
-                .filter(
+                intents.filter(
                     ToolEffectLedger.run_id == run_id,
                     ToolEffectLedger.tool_call_id == tool_call_id,
-                    ToolEffectLedger.event_type == "intent",
                 )
                 .order_by(ToolEffectLedger.event_id.desc())
                 .first()
@@ -184,16 +176,15 @@ def write_subagent_finish_sync(
         if "intermediate_steps" in updates:
             steps_safe, _ = log_context.truncate_json(updates.get("intermediate_steps"), harness_constants.MAX_RESULT_BYTES)
             row.intermediate_steps = steps_safe
-        if "token_usage" in updates:
-            row.token_usage = updates.get("token_usage")
-        if "tool_calls_count" in updates:
-            row.tool_calls_count = updates.get("tool_calls_count")
-        if "skill_calls_count" in updates:
-            row.skill_calls_count = updates.get("skill_calls_count")
-        if "error_message" in updates:
-            row.error_message = updates.get("error_message")
-        if "duration_ms" in updates:
-            row.duration_ms = updates.get("duration_ms")
+        for name in (
+            "token_usage",
+            "tool_calls_count",
+            "skill_calls_count",
+            "error_message",
+            "duration_ms",
+        ):
+            if name in updates:
+                setattr(row, name, updates[name])
         row.completed_at = log_context.now_utc()
         db.commit()
     except Exception as exc:  # noqa: BLE001

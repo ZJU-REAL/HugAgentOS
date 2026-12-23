@@ -67,11 +67,6 @@ def test_shared_link_resolves_from_the_view(skills_dir) -> None:
     assert (link / "SKILL.md").read_text(encoding="utf-8") == "# skill"
 
 
-def test_shared_hop_is_hidden_from_a_workspace_listing() -> None:
-    # The model only needs /workspace/skills; the hop it resolves through stays out of `ls /workspace`.
-    assert SHARED_LINK_NAME.startswith(".")
-
-
 def test_sync_repairs_a_link_with_a_stale_target(skills_dir) -> None:
     _make(skills_dir, "cn-web-search")
     view = sync_user_skill_view("alice")

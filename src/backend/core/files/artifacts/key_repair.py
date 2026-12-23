@@ -29,6 +29,26 @@ def verified_legacy_key(artifact, storage) -> str | None:
     return candidate
 
 
+def _swap_key(db, artifact, old: str, new: str, meta: dict, *unchanged) -> bool:
+    """Write ``new`` only while the row still holds ``old``, its content version and ``unchanged``."""
+    from core.db.models import Artifact
+
+    result = db.execute(
+        update(Artifact)
+        .where(
+            Artifact.artifact_id == artifact.artifact_id,
+            Artifact.storage_key == old,
+            Artifact.updated_at == artifact.updated_at,
+            *unchanged,
+        )
+        .values(storage_key=new, extra_data=meta, updated_at=artifact.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    db.refresh(artifact)
+    return bool(result.rowcount)
+
+
 def repair_legacy_key(db, artifact, storage) -> bool:
     """Compare-and-swap a verified key, keeping the content version unchanged.
 
@@ -51,29 +71,17 @@ def repair_legacy_key(db, artifact, storage) -> bool:
         "sha256": hashlib.sha256(data).hexdigest(),
         "content_version": artifact.updated_at.isoformat() if artifact.updated_at else None,
     }
-    result = db.execute(
-        update(Artifact)
-        .where(
-            Artifact.artifact_id == artifact.artifact_id,
-            Artifact.storage_key == old,
-            Artifact.filename == artifact.filename,
-            Artifact.size_bytes == artifact.size_bytes,
-            Artifact.updated_at == artifact.updated_at,
-        )
-        .values(storage_key=candidate, extra_data=meta, updated_at=artifact.updated_at)
-        .execution_options(synchronize_session=False)
+    repaired = _swap_key(
+        db, artifact, old, candidate, meta,
+        Artifact.filename == artifact.filename, Artifact.size_bytes == artifact.size_bytes,
     )
-    db.commit()
-    db.refresh(artifact)
-    if result.rowcount:
+    if repaired:
         logger.info("Artifact storage key repaired artifact=%s old=%s new=%s", artifact.artifact_id, old, candidate)
-    return bool(result.rowcount)
+    return repaired
 
 
 def rollback_legacy_key(db, artifact) -> bool:
     """Undo only an audited repair whose content has not changed since repair."""
-    from core.db.models import Artifact
-
     meta = dict(artifact.extra_data or {})
     audit = meta.get("storage_key_repair") or {}
     version = artifact.updated_at.isoformat() if artifact.updated_at else None
@@ -82,13 +90,4 @@ def rollback_legacy_key(db, artifact) -> bool:
             or audit.get("old_key") != f"artifacts/{artifact.artifact_id}"):
         return False
     meta.pop("storage_key_repair")
-    result = db.execute(
-        update(Artifact)
-        .where(Artifact.artifact_id == artifact.artifact_id,
-               Artifact.storage_key == audit["new_key"], Artifact.updated_at == artifact.updated_at)
-        .values(storage_key=audit["old_key"], extra_data=meta, updated_at=artifact.updated_at)
-        .execution_options(synchronize_session=False)
-    )
-    db.commit()
-    db.refresh(artifact)
-    return bool(result.rowcount)
+    return _swap_key(db, artifact, audit["new_key"], audit["old_key"], meta)

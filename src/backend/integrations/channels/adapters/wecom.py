@@ -30,7 +30,6 @@ class WeComAdapter:
         channel_type="wecom",
         max_message_len=2000,
         supports_markdown=False,
-        splits_long_messages=False,
         supports_long_conn=False,
         bind_mode="credentials",
         credential_fields=("app_id", "app_secret", "agent_id", "token", "aes_key"),
@@ -39,24 +38,12 @@ class WeComAdapter:
     _token_cache: Dict[str, tuple] = {}
 
     @staticmethod
-    def _cfg(conn: Any, key: str) -> str:
-        return decrypt_config_field(conn, key)
-
-    def _secret(self, conn: Any) -> str:
-        return self._cfg(conn, "app_secret")
-
-    def _agent_id(self, conn: Any) -> str:
-        return self._cfg(conn, "agent_id")
-
-    def _token(self, conn: Any) -> str:
-        return self._cfg(conn, "token")
-
-    def _aes_key(self, conn: Any) -> bytes:
-        raw = self._cfg(conn, "aes_key")
+    def _aes_key(conn: Any) -> bytes:
+        raw = decrypt_config_field(conn, "aes_key")
         return base64.b64decode(raw + "=") if raw else b""
 
     async def _access_token(self, conn: Any) -> str:
-        corpid, secret = conn.app_id, self._secret(conn)
+        corpid, secret = conn.app_id, decrypt_config_field(conn, "app_secret")
 
         async def _fetch() -> tuple[str, int]:
             _, data = await http_json(
@@ -70,7 +57,7 @@ class WeComAdapter:
         return await cached_token(self._token_cache, corpid, _fetch)
 
     async def validate_credentials(self, conn: Any) -> Dict[str, Any]:
-        if not conn.app_id or not self._secret(conn):
+        if not conn.app_id or not decrypt_config_field(conn, "app_secret"):
             raise RuntimeError("缺少 CorpID / Secret")
         await self._access_token(conn)
         return {"app_id": conn.app_id}
@@ -93,7 +80,7 @@ class WeComAdapter:
             return False
         return (
             self._signature(
-                self._token(conn),
+                decrypt_config_field(conn, "token"),
                 headers.get("timestamp") or "",
                 headers.get("nonce") or "",
                 headers.get("_encrypt") or "",
@@ -119,7 +106,8 @@ class WeComAdapter:
     def verify_url(self, conn: Any, params: Dict[str, str]) -> str:
         echostr = params.get("echostr") or ""
         if not echostr or self._signature(
-            self._token(conn), params.get("timestamp") or "", params.get("nonce") or "", echostr
+            decrypt_config_field(conn, "token"),
+            params.get("timestamp") or "", params.get("nonce") or "", echostr
         ) != (params.get("msg_signature") or ""):
             raise ValueError("企业微信 URL 校验签名不匹配")
         return self._aes_decrypt(conn, echostr)
@@ -172,7 +160,8 @@ class WeComAdapter:
                 payload = {"chatid": chat_id, "msgtype": msgtype, **body}
             else:
                 url = f"{WECOM_API_BASE}/cgi-bin/message/send?access_token={token}"
-                payload = {"touser": from_user, "agentid": self._agent_id(conn), "msgtype": msgtype, **body}
+                agent_id = decrypt_config_field(conn, "agent_id")
+                payload = {"touser": from_user, "agentid": agent_id, "msgtype": msgtype, **body}
             _, data = await http_json("POST", url, json=payload)
         except Exception as exc:  # noqa: BLE001
             return SendResult.fail("transient", str(exc))

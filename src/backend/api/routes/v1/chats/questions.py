@@ -7,7 +7,6 @@ from core.auth.backend import UserContext
 from core.infra.logging import quiet_access_log
 from core.infra.responses import success_response
 from fastapi import APIRouter, Depends, HTTPException
-from core.db.threads import run_in_session
 
 router = APIRouter()
 
@@ -41,9 +40,7 @@ async def get_pending_user_questions(
 ):
     """Return the authoritative pending queue for refresh/chat switching."""
 
-    if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-    ):
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+    await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
     from core.llm.tools import user_questions
 
@@ -64,9 +61,7 @@ async def answer_user_question(
 ):
     """Validate the human answer and wake the exact suspended tool call."""
 
-    if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-    ):
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+    await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
     from core.llm.tools import user_questions
 
@@ -78,19 +73,8 @@ async def answer_user_question(
     if result.get("ok"):
         return success_response(data=result)
     if result.get("reason") == "stale":
-        interrupted = await run_in_session(chat_pending_access._detect_chat_run_interrupted, chat_id
-        )
-        return success_response(
-            data={
-                **result,
-                "stale": True,
-                "chat_interrupted": interrupted,
-                "message": (
-                    "上次会话因服务端重启未完成，请重新发送您的消息"
-                    if interrupted
-                    else result.get("error", "该问题已失效")
-                ),
-            },
+        return await chat_pending_access.stale_response(
+            chat_id, result, result.get("error", "该问题已失效")
         )
     raise HTTPException(status_code=400, detail=result.get("error", "回答无效"))
 
@@ -106,26 +90,13 @@ async def cancel_user_question(
 ):
     """Cancel the pending request; the tool receives an explicit non-retry result."""
 
-    if not await run_in_session(chat_pending_access._owns_pending_chat, chat_id, user.user_id
-    ):
-        raise HTTPException(status_code=404, detail="会话不存在或无权访问")
+    await chat_pending_access.require_owned_pending_chat(chat_id, user.user_id)
 
     from core.llm.tools import user_questions
 
     result = await user_questions.cancel_shared(chat_id, request_id)
     if result.get("ok"):
         return success_response(data=result)
-    interrupted = await run_in_session(chat_pending_access._detect_chat_run_interrupted, chat_id
-    )
-    return success_response(
-        data={
-            **result,
-            "stale": True,
-            "chat_interrupted": interrupted,
-            "message": (
-                "上次会话因服务端重启未完成，请重新发送您的消息"
-                if interrupted
-                else result.get("error", "该问题已失效")
-            ),
-        },
+    return await chat_pending_access.stale_response(
+        chat_id, result, result.get("error", "该问题已失效")
     )

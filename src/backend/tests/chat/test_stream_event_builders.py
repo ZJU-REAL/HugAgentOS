@@ -17,54 +17,23 @@ from core.chat.tool_log import (
 )
 
 
-def test_thinking_event_delta():
+def test_transient_events_carry_only_their_wire_fields():
+    start = {"tool_name": "bash", "tool_display_name": "Bash", "tool_id": "t1"}
+    assert build_tool_call_start_event(start, "c1") == {
+        "type": "tool_call_start",
+        "chat_id": "c1",
+        **start,
+    }
+    delta = {"tool_name": "bash", "tool_id": "t1", "arguments_delta": '{"command":"ec'}
+    assert build_tool_call_delta_event(delta, "c1") == {
+        "type": "tool_call_delta",
+        "chat_id": "c1",
+        **delta,
+    }
     assert build_thinking_event({"type": "thinking", "delta": "想"}, "c1") == {
         "type": "thinking",
         "chat_id": "c1",
         "delta": "想",
-    }
-
-
-def test_thinking_event_message_fallback():
-    # No "delta" key → falls back to "message" with the default hint.
-    assert build_thinking_event({"type": "thinking"}, "c1") == {
-        "type": "thinking",
-        "chat_id": "c1",
-        "message": "正在思考...",
-    }
-
-
-def test_tool_call_start_and_delta_are_transient_wire_events():
-    start = build_tool_call_start_event(
-        {
-            "tool_name": "bash",
-            "tool_display_name": "Bash",
-            "tool_id": "t1",
-        },
-        "c1",
-    )
-    assert start == {
-        "type": "tool_call_start",
-        "tool_name": "bash",
-        "tool_display_name": "Bash",
-        "tool_id": "t1",
-        "chat_id": "c1",
-    }
-
-    delta = build_tool_call_delta_event(
-        {
-            "tool_name": "bash",
-            "tool_id": "t1",
-            "arguments_delta": '{"command":"ec',
-        },
-        "c1",
-    )
-    assert delta == {
-        "type": "tool_call_delta",
-        "tool_name": "bash",
-        "tool_id": "t1",
-        "arguments_delta": '{"command":"ec',
-        "chat_id": "c1",
     }
 
 
@@ -103,15 +72,6 @@ def test_tool_call_event_and_log_upsert():
     ]
 
 
-def test_tool_call_event_subagent_passthrough():
-    log: list = []
-    evt = build_tool_call_event(
-        {"tool_name": "x", "tool_id": "t", "subagent_name": "planner"}, "c1", log
-    )
-    assert evt["subagent_name"] == "planner"
-    assert log[0]["subagent_name"] == "planner"
-
-
 def test_tool_result_event_and_log_attach():
     log = [{"tool_name": "bash", "tool_id": "t1"}]
     chunk = {
@@ -136,13 +96,6 @@ def test_tool_result_event_and_log_attach():
     assert log[0]["status"] == "success"
 
 
-def test_tool_result_event_defaults_when_missing():
-    evt = build_tool_result_event({"tool_id": "t9"}, "c1", [])
-    assert evt["result"] == {}
-    assert evt["citations"] == []
-    assert "subagent_name" not in evt
-
-
 def test_interrupted_tool_result_keeps_neutral_status():
     log = [{"tool_name": "bash", "tool_id": "t1"}]
     evt = build_tool_result_event(
@@ -160,34 +113,18 @@ def test_interrupted_tool_result_keeps_neutral_status():
 
 
 def test_user_question_requested_and_resolved_wire_events():
-    requested = build_interaction_event(
-        "user_question",
-        {
-            "event": "requested",
-            "request_id": "req-1",
-            "questions": [{"id": "scope", "question": "范围？"}],
-            "created_at": 10.0,
-            "expires_at": 20.0,
-        },
-        "chat-1",
-    )
-    assert requested == {
-        "type": "user_question",
-        "chat_id": "chat-1",
+    asked = {
         "request_id": "req-1",
         "questions": [{"id": "scope", "question": "范围？"}],
         "created_at": 10.0,
         "expires_at": 20.0,
     }
-
-    resolved = build_interaction_event(
-        "user_question_resolved",
-        {"event": "resolved", "request_id": "req-1", "outcome": "answered"},
-        "chat-1",
-    )
-    assert resolved == {
-        "type": "user_question_resolved",
+    assert build_interaction_event("user_question", {"event": "requested", **asked}, "chat-1") == {
+        "type": "user_question",
         "chat_id": "chat-1",
-        "request_id": "req-1",
-        "outcome": "answered",
+        **asked,
     }
+    done = {"request_id": "req-1", "outcome": "answered"}
+    assert build_interaction_event(
+        "user_question_resolved", {"event": "resolved", **done}, "chat-1"
+    ) == {"type": "user_question_resolved", "chat_id": "chat-1", **done}

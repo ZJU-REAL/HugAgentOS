@@ -85,7 +85,6 @@ async def upload(request: Request, space: str, path: str, files: SpaceFiles = De
 def usage(user: UserContext = Depends(get_current_user), db: Session = Depends(get_db)):
     """My Space storage: the account's per-file cap, total quota and (when a quota applies) bytes used."""
     from core.auth.capabilities import resolve_storage_limits
-    from core.files.spaces.access import resolve_grants
     from core.files.spaces.quota import personal_usage_bytes
     user_id = str(user.user_id)
     if not any(g.kind == "personal" for g in resolve_grants(db, user_id)):

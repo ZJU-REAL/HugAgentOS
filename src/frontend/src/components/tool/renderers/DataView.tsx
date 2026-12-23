@@ -8,7 +8,6 @@ interface DataViewProps {
   value: unknown;
   focus?: string;
   maxHeight?: number;
-  className?: string;
 }
 
 type Path = Array<string | number>;
@@ -146,7 +145,7 @@ function RecordCard({ index, value, depth, path, ctx, bare }: { index?: number; 
   );
 }
 
-export function DataView({ value, focus, maxHeight = 420, className }: DataViewProps) {
+export function DataView({ value, focus, maxHeight = 420 }: DataViewProps) {
   const parsed = useMemo(() => {
     if (typeof value !== 'string') return value;
     const trimmed = value.trim();
@@ -212,7 +211,7 @@ export function DataView({ value, focus, maxHeight = 420, className }: DataViewP
     : <div className="jx-dv-plain">{String(shown ?? '')}</div>;
 
   return (
-    <div className={`jx-dv${className ? ` ${className}` : ''}`}>
+    <div className="jx-dv">
       <div className="jx-dv-bar">
         <span className="jx-dv-barMeta">{narrowed ? t('引用出处：{trail}', { trail }) : summary}</span>
         <span className="jx-dv-barActions">
@@ -243,5 +242,3 @@ export function DataView({ value, focus, maxHeight = 420, className }: DataViewP
     </div>
   );
 }
-
-export default DataView;

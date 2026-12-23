@@ -8,7 +8,7 @@ import { t } from '../../i18n';
 import '../../styles/api-access.css';
 
 interface LinkInfo { token: string; enabled: boolean }
-export function StandaloneLinkCard({ kind, resourceId, canManage = true }: StandaloneTarget & { canManage?: boolean }) {
+export function StandaloneLinkCard({ kind, resourceId }: StandaloneTarget) {
   const [link, setLink] = useState<LinkInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -17,13 +17,11 @@ export function StandaloneLinkCard({ kind, resourceId, canManage = true }: Stand
   const path = `/v1/${kind}/${encodeURIComponent(resourceId)}/web-link`;
   useEffect(() => {
     let cancelled = false;
-    if (!canManage) { setLoading(false); return; }
     setLoading(true); setError(false);
     void apiRequest(path).then(data => { if (!cancelled) setLink(unwrapData<LinkInfo | null>(data)); })
       .catch(() => { if (!cancelled) setError(true); }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [path, attempt, canManage]);
-  if (!canManage) return null;
+  }, [path, attempt]);
   const url = link ? new URL(pathForStandalone({ kind, resourceId: link.token }), window.location.origin).href : '';
   const update = async (enabled?: boolean) => {
     setBusy(true);

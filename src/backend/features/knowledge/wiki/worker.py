@@ -58,7 +58,6 @@ class WikiIngestWorker:
             delay = _POLL_INTERVAL_SECONDS if worked else _IDLE_BACKOFF_SECONDS
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._stopping.wait(), timeout=delay)
-    # ── 单个作业 ────────────────────────────────────────────────────────────
 
     def _run_one(self) -> bool:
         from core.db.engine import SessionLocal

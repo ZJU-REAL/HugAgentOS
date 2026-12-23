@@ -1,37 +1,14 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { t } from '../../i18n';
+import type { MessageSegment } from '../../types';
 
-export interface PlanStepData {
-  step_order: number;
-  title: string;
-  description?: string;
-  expected_tools?: string[];
-  expected_skills?: string[];
-  expected_agents?: string[];
-  acceptance_criteria?: string;
-  status?: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
-  summary?: string;
-  text?: string;          // live progress text during execution
-}
-
-export interface PlanCardProps {
-  mode: 'preview' | 'executing' | 'complete';
-  decided?: 'confirmed' | 'cancelled';
-  title: string;
-  description?: string;
-  steps: PlanStepData[];
-  completedSteps?: number;
-  totalSteps?: number;
-  resultText?: string;
-  agentNameMap?: Record<string, string>;
-  cancelled?: boolean;
-}
+export type PlanCardProps = NonNullable<MessageSegment['planData']>;
 
 const STATUS_TEXT: Record<string, string> = { failed: t('执行失败'), skipped: t('已跳过') };
 
 /** 计划的步骤：一行一步，点开看说明、用到的能力和验收标准。 */
-export function PlanSteps({ steps, agentNameMap }: { steps: PlanStepData[]; agentNameMap?: Record<string, string> }) {
+export function PlanSteps({ steps, agentNameMap }: { steps: PlanCardProps['steps']; agentNameMap?: Record<string, string> }) {
   const [open, setOpen] = useState<number | null>(null);
   return <ol className="jx-planSteps">
     {steps.map((step, index) => {

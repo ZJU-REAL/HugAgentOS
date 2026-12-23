@@ -14,12 +14,11 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 const CE_EDITION_MARKER = ".hugagent-edition";
 
-function git(repoRoot, args, options = {}) {
+function git(repoRoot, args) {
   const result = spawnSync("git", args, {
     cwd: repoRoot,
     encoding: "utf8",
     shell: false,
-    ...options,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -82,17 +81,17 @@ function assertCleanRepository(repoRoot) {
   }
 }
 
+/** Whether a `path.relative` result leaves the directory it was computed from. */
+function leavesRoot(fromRoot) {
+  return fromRoot === ".." || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
+}
+
 function assertSafeTrackedPath(repoRoot, relativePath) {
   if (!relativePath || isAbsolute(relativePath)) {
     throw new Error(`Unsafe tracked path: ${relativePath || "<empty>"}`);
   }
   const sourcePath = resolve(repoRoot, relativePath);
-  const fromRoot = relative(repoRoot, sourcePath);
-  if (
-    fromRoot === ".." ||
-    fromRoot.startsWith(`..${sep}`) ||
-    isAbsolute(fromRoot)
-  ) {
+  if (leavesRoot(relative(repoRoot, sourcePath))) {
     throw new Error(`Tracked path escapes the repository: ${relativePath}`);
   }
   return sourcePath;
@@ -104,12 +103,7 @@ export function stageTrackedCeRepository(repoRoot, outputRoot, options = {}) {
 
   const resolvedOutput = resolve(outputRoot);
   const outputFromRoot = relative(repoRoot, resolvedOutput);
-  if (
-    outputFromRoot === "" ||
-    outputFromRoot === ".." ||
-    outputFromRoot.startsWith(`..${sep}`) ||
-    isAbsolute(outputFromRoot)
-  ) {
+  if (outputFromRoot === "" || leavesRoot(outputFromRoot)) {
     throw new Error(
       "The CE payload output must be a dedicated directory inside the repository",
     );
@@ -133,12 +127,7 @@ export function stageTrackedCeRepository(repoRoot, outputRoot, options = {}) {
     if (!existsSync(sourcePath)) continue;
 
     const destinationPath = resolve(resolvedOutput, relativePath);
-    const fromOutput = relative(resolvedOutput, destinationPath);
-    if (
-      fromOutput === ".." ||
-      fromOutput.startsWith(`..${sep}`) ||
-      isAbsolute(fromOutput)
-    ) {
+    if (leavesRoot(relative(resolvedOutput, destinationPath))) {
       throw new Error(`Tracked path escapes the CE payload: ${relativePath}`);
     }
 

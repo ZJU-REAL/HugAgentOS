@@ -8,8 +8,11 @@ from features.desktop.auth.bridge import bridge_enabled
 from integrations.channels.protocol import InboundMsg
 from integrations.channels.registry import get_adapter
 from core.db.threads import run_db
-from integrations.channels.models import ChannelConnection
-from integrations.channels.models import ChannelRelayDelivery, ChannelRelayOperation
+from integrations.channels.models import (
+    ChannelConnection,
+    ChannelRelayDelivery,
+    ChannelRelayOperation,
+)
 from integrations.channels.relay import ChannelRelayService, execution
 from sqlalchemy import delete, select, update
 
@@ -43,11 +46,11 @@ async def dispatch_to_desktop(msg, factory):
         return False
     if not conn.enabled:
         return True
-    from integrations.channels.inbound_observation import resolve_addressed as _resolve_addressed
+    from integrations.channels.inbound_observation import resolve_addressed
 
     adapter = get_adapter(conn.channel_type)
     if msg.chat_type == "group":
-        msg.addressed_to_bot = await _resolve_addressed(adapter, conn, msg)
+        msg.addressed_to_bot = await resolve_addressed(adapter, conn, msg)
         if not msg.addressed_to_bot and conn.group_listen_mode != "observe_all":
             return True
     if not await run_db(_enqueue, factory, msg.channel_id, msg):

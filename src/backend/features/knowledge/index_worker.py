@@ -57,7 +57,6 @@ class KBIndexWorker:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None
         logger.info("[kb-index] 已停止")
-    # ── 轮询 ────────────────────────────────────────────────────────────────
 
     async def _loop(self) -> None:
         first_round = True
@@ -65,8 +64,7 @@ class KBIndexWorker:
             worked = False
             try:
                 if first_round:
-                    # 启动即接手上个进程留下的僵死文档（老实现里它们会永远停在
-                    # processing，刷新也不自愈）
+                    # 启动即接手上个进程留下的僵死文档
                     await asyncio.to_thread(self._release_stale)
                     first_round = False
                 await asyncio.to_thread(self._beat)
@@ -94,7 +92,7 @@ class KBIndexWorker:
         loop = asyncio.get_running_loop()
         assert self._pool is not None
         # loop 一并交给工作线程：索引链路里的图像理解要把协程投回**这个**循环执行
-        # （见 core/kb/kb_assets.py::_describe_batch）。这个池是我们自己的，不是 anyio
+        # （见 asset_captions.describe_batch）。这个池是我们自己的，不是 anyio
         # 的工作线程池，线程里既没有运行中的循环、也没有回到宿主循环的通路。
         future = loop.run_in_executor(self._pool, self._run_one, snapshot, loop)
         self._inflight[document_id] = future
@@ -106,7 +104,6 @@ class KBIndexWorker:
             if exc is not None:
                 logger.error("[kb-index] 文档 %s 索引线程异常", document_id, exc_info=exc)
         future.add_done_callback(_done)
-    # ── 同步侧（跑在线程里） ────────────────────────────────────────────────
 
     def _release_stale(self) -> None:
         from core.db.engine import SessionLocal

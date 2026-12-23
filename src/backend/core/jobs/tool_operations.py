@@ -1,11 +1,8 @@
 """run_job 工具 —— 主对话智能体提交批量作业的唯一入口。
 
-定位：这不是「又一个固定形状的批处理工具」，而是一个**可编程的编排面**。智能体先用
-``write`` 把一段作业脚本写进沙箱，再用 ``run_job`` 提交；脚本里的控制流（循环、条件、
-分层取数、动态收敛、嵌套 map）都是普通 Python，平台不需要知道任务在做什么。
-
-与 Bash / read / write / glob / grep 同级原生注册，不走 catalog 开关——「对话内默认
-可用」就落在这里。
+智能体先用 ``write`` 把一段作业脚本写进沙箱，再用 ``run_job`` 提交；脚本里的控制流都是
+普通 Python，平台不需要知道任务在做什么。与 Bash / read / write / glob / grep 同级原生
+注册，不走 catalog 开关，对话内默认可用。
 """
 
 from __future__ import annotations
@@ -14,7 +11,6 @@ import asyncio
 import json as _json
 import logging
 from typing import Any, Dict, List, Optional
-
 
 from core.sandbox.permissions.dispatch_models import (
     LocalConfinementUnavailableError,
@@ -29,10 +25,8 @@ from core.db.threads import run_db, run_in_session
 logger = logging.getLogger(__name__)
 
 # 前台等待（wait=True）的硬上限。超过就把作业转后台，不再阻塞这一轮对话。
-# 该等多久是模型自己判断的，而它对"这批要跑多久"的估计经常偏乐观——实测把一个 265 项、
-# 每项都要过模型的分类作业当成"小作业"，前台一口气阻塞了 5 分钟，用户看不到进度、
-# 插不上话、也没法中途取消。提示词已经写过"几分钟以上就走后台"仍然拦不住，所以在
-# 机制上给前台等待封顶：等够 90 秒还没完，作业照跑，对话先还给用户。
+# 该等多久由模型判断，而它的估计经常偏乐观（实测把 265 项的模型分类作业当"小作业"阻塞了
+# 5 分钟，用户看不到进度、插不上话、也没法取消），提示词拦不住，所以在机制上封顶。
 FOREGROUND_WAIT_CAP_S = 90.0
 
 
@@ -48,7 +42,7 @@ def mark_wake_on_finish(job_id: str) -> None:
         logger.warning("[run_job] mark wake_on_finish failed job=%s", job_id, exc_info=True)
 
 
-def detached_payload(job_id: str, *, resumed: bool = False) -> Dict[str, Any]:
+def detached_payload(job_id: str) -> Dict[str, Any]:
     """前台等超时 → 按后台语义返回（作业没停，只是不占着这一轮对话了）。"""
     mark_wake_on_finish(job_id)
     return {
@@ -66,7 +60,6 @@ def detached_payload(job_id: str, *, resumed: bool = False) -> Dict[str, Any]:
             "也不要重新提交一遍（它还在跑）。"
         ),
     }
-
 
 
 def _job_confinement(interpreter: str):
@@ -181,10 +174,8 @@ def job_operations(
         name: str = "",
         job_id: str = "",
         wait: bool = False,
-        # 默认必须是**带三方库**的那个解释器。沙箱里裸 python3 是干净的系统解释器，
-        # 连 openpyxl/pandas 都没有——默认值写成 python3 的直接后果是作业脚本第一行
-        # import 就 ModuleNotFoundError 当场失败（实测踩过）。$PY_BIN 指向预装全套数据
-        # 依赖的解释器，取不到时才退回 python3。
+        # 默认必须是**带三方库**的那个解释器：沙箱里裸 python3 连 openpyxl/pandas 都没有，
+        # 作业脚本第一行 import 就会失败。$PY_BIN 取不到时才退回 python3。
         interpreter: str = DEFAULT_JOB_INTERPRETER,
         max_calls: int = 0,
         max_seconds: int = 0,
@@ -213,13 +204,9 @@ def job_operations(
             if not sandbox_session_id:
                 return {"ok": False, "error": "当前会话没有可用沙箱，无法提交作业"}
 
-            # 同一会话不许叠加在跑的作业。被进度唤醒后"改个脚本再交一份"是很自然的动作，
-            # 但旧作业不会自己消失：两份并存会同时烧预算、同时叫醒会话，用户在状态条上
-            # 也分不清哪份才算数。要么先 cancel，要么 resume（已完成的项不会重做）。
-            # 本会话已有在跑的作业时**默认**拦一道：默默叠加两份会双倍烧预算、双份叫醒会话，
-            # 用户在状态条上也分不清哪份算数。但这只是默认，不是禁令——确实要换新版本时
-            # 用 on_conflict 明说：'replace' 停掉旧的再跑新的，'parallel' 两份并行。
-            # 判断权留给调用方，工具只负责让"叠加"变成一个显式选择而不是意外。
+            # 本会话已有在跑的作业时**默认**拦一道：被进度唤醒后"改个脚本再交一份"很自然，
+            # 但旧作业不会自己消失，两份会双倍烧预算、双份叫醒会话，用户也分不清哪份算数。
+            # 确实要叠加或换新版本时用 on_conflict 明说，让它是显式选择而不是意外。
             conflict = (on_conflict or "block").strip().lower()
             if chat_id and conflict != "parallel":
                 # 字段必须在 session 内取出：出了 with 块 ORM 实例就 detached，再读属性会炸
@@ -236,6 +223,7 @@ def job_operations(
                     live_id = live.job_id if live is not None else ""
                     live_name = (live.name or "未命名") if live is not None else ""
                     return live_id, live_name
+
                 live_id, live_name = await run_in_session(_live_job)
                 if live_id and conflict == "replace":
                     await job_runtime.cancel_job(live_id, user_id=user_id)
@@ -257,8 +245,7 @@ def job_operations(
                         }
 
             # 读脚本正文：既做存在性校验，也作为 job 的审计快照与 resume 依据。
-            # ⚠️ 必须走 base64，不能直接 `cat`：沙箱 execute 回传的 stdout 会丢换行，
-            # 脚本会被压成一行落地 → SyntaxError（实测踩过）。base64 -w0 保字节不变。
+            # ⚠️ 必须走 base64，不能直接 `cat`：沙箱 execute 回传的 stdout 会丢换行。
             try:
                 code, out, err = await job_files._sbx_bash(
                     f"base64 -w0 {_quote_path(script_path)} 2>/dev/null || base64 -i {_quote_path(script_path)}",
@@ -332,12 +319,13 @@ def job_operations(
             )
             if res.get("status") == "detached":
                 return await run_db(detached_payload, jid)
+
             def _finished_job(db):
                 svc = JobService(db)
                 stats = svc.stats(jid)
                 job = svc.get(jid)
-                usage = dict(job.usage or {}) if job else {}
-                return stats, usage
+                return stats, (dict(job.usage or {}) if job else {})
+
             stats, usage = await run_in_session(_finished_job)
             payload = {
                 "ok": res.get("status") == "completed",
@@ -372,13 +360,11 @@ def job_operations(
         if not job_id:
             return {"ok": False, "error": f"action={act} 需要 job_id"}
 
-        # job_id 容错 + 找不到时把本会话的作业列出来。
-        # 实测踩过：模型凭记忆抄 id 时漏了 "job_" 前缀，只回一句「job 不存在」它无从自救，
-        # 结果决定把 568 次子调用整个重跑一遍。错误信息必须自带下一步。
-        resolved_id, missing = await run_in_session(_resolve_job, job_id, user_id, chat_id)
+        # job_id 容错 + 找不到时把本会话的作业列出来：模型凭记忆抄 id 时漏过 "job_" 前缀，
+        # 只回「job 不存在」它就把 568 次子调用整个重跑一遍。错误信息必须自带下一步。
+        job_id, missing = await run_in_session(_resolve_job, job_id, user_id, chat_id)
         if missing is not None:
             return missing
-        job_id = resolved_id
 
         if act == "status":
             return await run_in_session(_job_status, job_id, user_id)
@@ -394,10 +380,8 @@ def job_operations(
             rows, stats = ledger["rows"], ledger["stats"]
             dest = dest_path or f"jobs/{job_id}_ledger.jsonl"
             body = "\n".join(_json.dumps(r, ensure_ascii=False) for r in rows)
-            # 分块写 + 读回校验：单条 Bash 携带大 base64 到约 170KB 会**静默失败**
-            # （exit=0、stderr 空、文件不存在）。568 行台账正好落在这个区间——历史上
-            # 因此出现过「导出报成功 rows=568，文件却从来没出现」。成功与否只认沙箱
-            # 里读回的真实字节数，绝不用 Python 侧的行数报平安。
+            # 成功与否只认沙箱里读回的真实字节数（大命令会静默失败，见 write_sandbox_file），
+            # 绝不用 Python 侧的行数报平安。
             try:
                 ok_write, detail = await job_files.write_sandbox_file(
                     dest, body, session_id=sandbox_session_id, user_id=user_id
@@ -433,11 +417,8 @@ def job_operations(
                 job_id, chat_id=chat_id, detach_after=FOREGROUND_WAIT_CAP_S
             )
             if done.get("status") == "detached":
-                return await run_db(detached_payload, job_id, resumed=True)
-            def _job_stats(db):
-                stats = JobService(db).stats(job_id)
-                return stats
-            stats = await run_in_session(_job_stats)
+                return await run_db(detached_payload, job_id)
+            stats = await run_in_session(lambda db: JobService(db).stats(job_id))
             return {
                     "ok": done.get("status") == "completed",
                     "job_id": job_id,

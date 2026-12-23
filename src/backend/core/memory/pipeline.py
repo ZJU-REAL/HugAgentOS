@@ -95,10 +95,7 @@ def schedule_post_response_tasks(
     3. `ctx.write_enabled`: **whether the user explicitly consented to writes** (user-level, default False)
     4. `user_message / assistant_message / user_id` are non-empty
     """
-    if not settings.memory.layered_enabled:
-        _report_settlement(ctx)
-        return
-    if not settings.memory.enabled:
+    if not (settings.memory.layered_enabled and settings.memory.enabled):
         _report_settlement(ctx)
         return
     if not ctx.write_enabled:
@@ -129,21 +126,12 @@ def schedule_post_response_tasks(
         logger.debug("[memory_pipeline] outbox wakeup skipped", exc_info=True)
 
 
-def _report_settlement(
-    ctx: MemoryContext,
-    items: Optional[list] = None,
-    *,
-    failed: bool = False,
-) -> None:
-    """Report the memories this turn actually wrote to its evolution settlement.
+def _report_settlement(ctx: MemoryContext, *, failed: bool = False) -> None:
+    """Settle a turn that never reached the outbox, so it wrote no memories.
 
-    Called on **every** exit path, including the gates that write nothing: the
-    turn's card is held open until this arrives, and a silent skip would leave
-    it waiting on the watchdog. An empty list is a perfectly good answer — it
-    settles the turn to "nothing happened", which draws no card at all.
-
-    Items, not counts: the card lists each memory and offers to edit or delete
-    it, which is only possible for entries it can address.
+    Called on **every** early exit: the turn's card is held open until this
+    arrives, and a silent skip would leave it waiting on the watchdog. An empty
+    list settles the turn to "nothing happened", which draws no card at all.
     """
     message_id = getattr(ctx, "message_id", None)
     if not message_id:
@@ -151,7 +139,7 @@ def _report_settlement(
     try:
         from core.memory.settlement_port import memory_settlement
 
-        memory_settlement().report_writes(message_id, items=list(items or []), failed=failed)
+        memory_settlement().report_writes(message_id, items=[], failed=failed)
     except Exception as exc:  # noqa: BLE001 - settlement must never break writes
         logger.debug("[memory_pipeline] settlement report skipped: %s", exc)
 

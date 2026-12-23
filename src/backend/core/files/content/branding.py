@@ -13,6 +13,10 @@ from core.files.constants import DICT_PAYLOAD_BLOCKS
 from core.files.content import content_blocks_constants
 
 
+def _page_config_row(db: Session) -> ContentBlock | None:
+    return db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+
+
 def _commit_page_config(db: Session, row: ContentBlock, payload: dict[str, Any]) -> None:
     from sqlalchemy.orm.attributes import flag_modified
 
@@ -26,13 +30,10 @@ def _commit_page_config(db: Session, row: ContentBlock, payload: dict[str, Any])
 def _read_page_config_payload() -> dict[str, Any]:
     from core.db.engine import SessionLocal
 
-    db = SessionLocal()
-    try:
-        row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
-        payload = (row.payload if row else {}) or {}
+    with SessionLocal() as db:
+        row = _page_config_row(db)
+        payload = row.payload if row else None
         return payload if isinstance(payload, dict) else {}
-    finally:
-        db.close()
 
 
 def normalize_app_config(payload: Any) -> dict[str, Any]:
@@ -67,7 +68,7 @@ def default_payload(alias: str) -> Any:
 
 def seed_page_config_if_missing(db: Session) -> bool:
     """Insert default page_config row if it does not yet exist. Returns True if inserted."""
-    if db.query(ContentBlock).filter(ContentBlock.id == "page_config").first():
+    if _page_config_row(db):
         return False
     db.add(ContentBlock(
         id="page_config", payload=content_blocks_constants.DEFAULT_PAGE_CONFIG,
@@ -81,7 +82,7 @@ def enforce_ce_branding(db: Session) -> bool:
     """Keep the fixed CE product identity and auth policy consistent on startup."""
     if settings.edition.edition != "ce":
         return False
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    row = _page_config_row(db)
     if row is None or not isinstance(row.payload, dict):
         return False
     product_name = "HugAgentOS"
@@ -115,7 +116,7 @@ def enforce_ce_branding(db: Session) -> bool:
 
 def backfill_navigation_entries(db: Session) -> int:
     """Patch existing page_config row with missing navigation entries and legacy renames."""
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    row = _page_config_row(db)
     if not row:
         return 0
     payload = row.payload if isinstance(row.payload, dict) else {}
@@ -163,7 +164,7 @@ def backfill_navigation_entries(db: Session) -> int:
 
 def backfill_login_logo(db: Session) -> bool:
     """Ensure ``branding.login_logo_url`` has an explicit value on older page_config rows."""
-    row = db.query(ContentBlock).filter(ContentBlock.id == "page_config").first()
+    row = _page_config_row(db)
     payload = row.payload if row and isinstance(row.payload, dict) else None
     branding = payload.get("branding") if payload else None
     if not isinstance(branding, dict) or "login_logo_url" in branding:

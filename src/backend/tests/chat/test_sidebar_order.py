@@ -7,6 +7,9 @@
 import core.chat.operations.schemas as chat_models
 import api.routes.v1.chats.sidebar as chat_sidebar
 import core.auth.users as chat_services_UserService_module
+import pytest
+
+MAX = chat_sidebar.SIDEBAR_ORDER_MAX
 
 
 class _StubUser:
@@ -29,68 +32,29 @@ class _StubUserService:
         type(self).captured = {"user_id": user_id, "patch": patch}
 
 
-def test_dedup_id_list_strips_blanks_and_duplicates():
-    assert chat_sidebar._dedup_id_list(["a", " b ", "a", "", "  ", "c"]) == ["a", "b", "c"]
-    # 非列表（历史脏数据 / 手改过的 metadata）不能炸，退成空
-    assert chat_sidebar._dedup_id_list(None) == []
-    assert chat_sidebar._dedup_id_list("abc") == []
-
-
-def test_get_sidebar_order_cleans_stored_value(monkeypatch):
-    _StubUserService.settings = {chat_sidebar.SIDEBAR_ORDER_KEY: ["c1", "c1", " c2 ", ""]}
+@pytest.mark.parametrize(
+    "stored, shown", [(["c1", "c1", " c2 ", ""], ["c1", "c2"]), ("abc", []), (None, [])]
+)
+def test_get_sidebar_order_cleans_stored_value(monkeypatch, stored, shown):
+    _StubUserService.settings = {chat_sidebar.SIDEBAR_ORDER_KEY: stored}
     monkeypatch.setattr(chat_services_UserService_module, "UserService", _StubUserService)
-
-    resp = chat_sidebar.get_sidebar_order(user=_StubUser(), db=object())
-
-    assert resp["data"]["order"] == ["c1", "c2"]
+    assert chat_sidebar.get_sidebar_order(user=_StubUser(), db=object())["data"]["order"] == shown
 
 
-def test_get_sidebar_order_defaults_to_empty(monkeypatch):
-    """没拖过的账号返回空数组——前端据此退回默认排序。"""
-    _StubUserService.settings = {}
+@pytest.mark.parametrize(
+    "sent, kept",
+    [
+        (["c2", "c1", "c2", " "], ["c2", "c1"]),
+        ([], []),  # 空数组＝恢复默认排序，必须真的写成空
+        ([f"c{i}" for i in range(MAX + 30)], [f"c{i}" for i in range(MAX)]),
+    ],
+)
+def test_update_sidebar_order_persists_cleaned_order(monkeypatch, sent, kept):
     monkeypatch.setattr(chat_services_UserService_module, "UserService", _StubUserService)
-
-    resp = chat_sidebar.get_sidebar_order(user=_StubUser(), db=object())
-
-    assert resp["data"]["order"] == []
-
-
-def test_update_sidebar_order_persists_cleaned_order(monkeypatch):
-    _StubUserService.captured = {}
-    monkeypatch.setattr(chat_services_UserService_module, "UserService", _StubUserService)
-    body = chat_models.UpdateSidebarOrderRequest(order=["c2", "c1", "c2", " "])
-
+    body = chat_models.UpdateSidebarOrderRequest(order=sent)
     resp = chat_sidebar.update_sidebar_order(request=body, user=_StubUser(), db=object())
-
-    assert resp["data"]["order"] == ["c2", "c1"]
-    assert _StubUserService.captured["user_id"] == "user_1"
-    assert _StubUserService.captured["patch"] == {chat_sidebar.SIDEBAR_ORDER_KEY: ["c2", "c1"]}
-
-
-def test_update_sidebar_order_truncates_to_cap(monkeypatch):
-    _StubUserService.captured = {}
-    monkeypatch.setattr(chat_services_UserService_module, "UserService", _StubUserService)
-    ids = [f"c{i}" for i in range(chat_sidebar.SIDEBAR_ORDER_MAX + 30)]
-
-    resp = chat_sidebar.update_sidebar_order(
-        request=chat_models.UpdateSidebarOrderRequest(order=ids),
-        user=_StubUser(),
-        db=object(),
-    )
-
-    assert len(resp["data"]["order"]) == chat_sidebar.SIDEBAR_ORDER_MAX
-    assert resp["data"]["order"][0] == "c0"
-
-
-def test_update_sidebar_order_empty_resets(monkeypatch):
-    """空数组＝恢复默认排序，必须真的把键写成空，而不是跳过写入。"""
-    _StubUserService.captured = {}
-    monkeypatch.setattr(chat_services_UserService_module, "UserService", _StubUserService)
-
-    chat_sidebar.update_sidebar_order(
-        request=chat_models.UpdateSidebarOrderRequest(order=[]),
-        user=_StubUser(),
-        db=object(),
-    )
-
-    assert _StubUserService.captured["patch"] == {chat_sidebar.SIDEBAR_ORDER_KEY: []}
+    assert resp["data"]["order"] == kept
+    assert _StubUserService.captured == {
+        "user_id": "user_1",
+        "patch": {chat_sidebar.SIDEBAR_ORDER_KEY: kept},
+    }

@@ -31,7 +31,6 @@ export class QuestionPrompt implements Component, Focusable {
     this.input.focused = value && this.typing;
   }
 
-  get requestId(): string { return this.request.requestId; }
   private get question(): Question { return this.request.questions[this.index]; }
 
   private rows(): { value: string; label: string; description?: string }[] {

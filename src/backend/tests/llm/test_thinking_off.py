@@ -1,25 +1,20 @@
-"""How a model's thinking is turned off is observed once per model, then only read.
-
-Pins four things: what the probe concludes for each kind of endpoint, what each stored
-value puts on the wire (auxiliary calls and agent models, both wires), the once-only
-first-use settle for rows saved before the probe existed, and the memory extractor's
-token headroom, which follows the probed facts.
-"""
+"""How a model's thinking is turned off is observed once per model, then only read."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from agentscope.message import Msg, TextBlock
 
 from core.memory.extractors import _base as memory_base
 from core.models import repository as model_repository
 from core.models import thinking_off as T
-from core.models.api_protocol_backfill import backfill_missing_thinking_off
-from core.models.chat_models import build_model_for_mode, make_chat_model
+from core.models.chat_models import build_model_for_mode
 from core.models.completions import single_turn
 from core.models.completions.single_turn import Endpoint, build_request, turns
 from core.models.config import ResolvedModelConfig
@@ -43,17 +38,18 @@ def _fresh_state(monkeypatch):
 # ── Probe ────────────────────────────────────────────────────────────────────
 
 
-def _chat_reply(thinks: bool, *, inline: bool = False, hidden: bool = False) -> dict:
-    message = {"role": "assistant", "content": "2"}
+def _chat_reply(thinking: str) -> dict:
     usage = {"prompt_tokens": 5, "completion_tokens": 3}
-    if thinks and inline:
-        message["content"] = "<think>let me add"
-    elif thinks and hidden:
-        message["content"] = ""
+    if thinking == "hidden":
         usage["completion_tokens_details"] = {"reasoning_tokens": 32}
-    elif thinks:
-        message = {"role": "assistant", "content": "", "reasoning_content": "let me add"}
-    return {"choices": [{"message": message}], "usage": usage}
+    message = {
+        "": {"content": "2"},
+        "inline": {"content": "<think>let me add"},
+        "empty block": {"content": "<think>\n\n</think>\n\n2"},
+        "hidden": {"content": ""},
+        "field": {"content": "", "reasoning_content": "let me add"},
+    }[thinking]
+    return {"choices": [{"message": {"role": "assistant", **message}}], "usage": usage}
 
 
 def _responses_reply(thinks: bool) -> dict:
@@ -73,26 +69,15 @@ def _control_in(body: dict) -> str:
     if effort:
         return f"reasoning_effort_{effort}"
     rows = body.get("messages") or body.get("input") or []
-    text = json.dumps(rows[-1], ensure_ascii=False)
-    if "/no_think" in text:
-        return "no_think_prompt"
-    return "not_thinking"
+    prompt = json.dumps(rows[-1], ensure_ascii=False)
+    return "no_think_prompt" if "/no_think" in prompt else "not_thinking"
 
 
 @pytest.fixture
-def upstream(monkeypatch):
-    """A fake endpoint: ``works`` is the control that stops thinking, ``rejects`` the
-    controls refused with 400, ``status`` overrides the reply for one control."""
-    state = {
-        "works": None,
-        "rejects": set(),
-        "status": {},
-        "down": False,
-        "inline": False,
-        "hidden": False,
-        "seen": [],
-        "bodies": [],
-    }
+def upstream(mock_httpx_transport):
+    """A fake endpoint: ``works`` is the control that stops thinking, ``shape`` how thinking
+    shows in a chat reply, ``status`` overrides the reply for one control."""
+    state = {"works": None, "status": {}, "down": False, "shape": "field", "seen": [], "bodies": []}
 
     def handler(request: httpx.Request) -> httpx.Response:
         if state["down"]:
@@ -103,21 +88,12 @@ def upstream(monkeypatch):
         state["bodies"].append(body)
         if control in state["status"]:
             return httpx.Response(state["status"][control], json={})
-        if control in state["rejects"]:
-            return httpx.Response(400, json={"error": "unknown field"})
         thinks = state["works"] not in (control, "never_thinks")
         if request.url.path.endswith("/responses"):
             return httpx.Response(200, json=_responses_reply(thinks))
-        return httpx.Response(
-            200, json=_chat_reply(thinks, inline=state["inline"], hidden=state["hidden"])
-        )
+        return httpx.Response(200, json=_chat_reply(state["shape"] if thinks else ""))
 
-    real_client = httpx.AsyncClient
-
-    def client(**kw):
-        return real_client(transport=httpx.MockTransport(handler), **kw)
-
-    monkeypatch.setattr(httpx, "AsyncClient", client)
+    mock_httpx_transport(handler)
     return state
 
 
@@ -129,69 +105,41 @@ async def test_a_model_that_does_not_think_needs_nothing(upstream):
     upstream["works"] = "never_thinks"
 
     assert await _probe() == "not_thinking"
-    assert upstream["seen"] == ["not_thinking"]
-    baseline = upstream["bodies"][0]
+    (baseline,) = upstream["bodies"]
     assert baseline["max_tokens"] == 32
     assert "chat_template_kwargs" not in baseline and "enable_thinking" not in baseline
 
 
-@pytest.mark.parametrize(
-    "works",
-    [
-        "chat_template_kwargs",
-        "enable_thinking",
-        "reasoning_effort_none",
-        "reasoning_effort_minimal",
-        "no_think_prompt",
-    ],
-)
+@pytest.mark.parametrize("works", [*T._CANDIDATES, None])
 async def test_the_probe_stops_at_the_first_control_that_works(upstream, works):
+    """``None``: nothing works, which is recorded as such after every candidate was tried."""
     upstream["works"] = works
     order = list(T._CANDIDATES)
 
-    assert await _probe() == works
-    assert upstream["seen"] == ["not_thinking", *order[: order.index(works) + 1]]
-
-
-async def test_rejected_controls_are_skipped(upstream):
-    upstream["works"] = "reasoning_effort_minimal"
-    upstream["rejects"] = {"chat_template_kwargs", "enable_thinking", "reasoning_effort_none"}
-
-    assert await _probe() == "reasoning_effort_minimal"
-
-
-async def test_nothing_working_is_recorded_as_unavailable(upstream):
-    assert await _probe() == "unavailable"
-    assert upstream["seen"] == ["not_thinking", *T._CANDIDATES]
-
-
-@pytest.mark.parametrize("kind", ["inline", "hidden"])
-async def test_inline_and_hidden_thinking_count_as_thinking(upstream, kind):
-    upstream[kind] = True
-    upstream["works"] = "enable_thinking"
-
-    assert await _probe() == "enable_thinking"
-
-
-def test_an_empty_think_block_is_not_thinking():
-    reply = {"choices": [{"message": {"content": "<think>\n\n</think>\n\n2"}}]}
-
-    assert T.reply_thinks(reply, responses=False) is False
+    assert await _probe() == (works or "unavailable")
+    tried = order[: order.index(works) + 1] if works else order
+    assert upstream["seen"] == ["not_thinking", *tried]
 
 
 @pytest.mark.parametrize(
-    "status", [{"not_thinking": 401}, {"not_thinking": 400}, {"chat_template_kwargs": 503}]
+    "setup,expected",
+    [
+        ({"status": {"chat_template_kwargs": 400}}, "enable_thinking"),
+        # Thinking inlined in the answer or visible only in the usage still counts.
+        ({"shape": "inline"}, "enable_thinking"),
+        ({"shape": "hidden"}, "enable_thinking"),
+        ({"shape": "empty block"}, "not_thinking"),
+        # Auth, server errors, a refused baseline and an unreachable endpoint prove nothing.
+        ({"status": {"not_thinking": 401}}, None),
+        ({"status": {"not_thinking": 400}}, None),
+        ({"status": {"chat_template_kwargs": 503}}, None),
+        ({"down": True}, None),
+    ],
 )
-async def test_auth_server_errors_and_a_refused_baseline_are_inconclusive(upstream, status):
-    upstream["status"] = status
+async def test_what_the_probe_concludes_from_awkward_replies(upstream, setup, expected):
+    upstream.update(works="enable_thinking", **setup)
 
-    assert await _probe() is None
-
-
-async def test_an_unreachable_endpoint_is_inconclusive(upstream):
-    upstream["down"] = True
-
-    assert await _probe() is None
+    assert await _probe() == expected
 
 
 async def test_responses_endpoints_are_probed_on_their_own_wire(upstream):
@@ -206,83 +154,25 @@ async def test_responses_endpoints_are_probed_on_their_own_wire(upstream):
 
 # ── Runtime: auxiliary calls ─────────────────────────────────────────────────
 
-_CHAT_FIELDS = {
-    "chat_template_kwargs": {"chat_template_kwargs": {"enable_thinking": False}},
-    "enable_thinking": {"enable_thinking": False},
-    "reasoning_effort_none": {"reasoning_effort": "none"},
-    "reasoning_effort_minimal": {"reasoning_effort": "minimal"},
-    "no_think_prompt": {},
-    "not_thinking": {},
-    "unavailable": {},
-}
+_TEMPLATE = {"chat_template_kwargs": {"enable_thinking": False}}
+_WIRE_FIELDS = [
+    (CHAT, "chat_template_kwargs", _TEMPLATE),
+    (CHAT, "enable_thinking", {"enable_thinking": False}),
+    (CHAT, "reasoning_effort_none", {"reasoning_effort": "none"}),
+    (CHAT, "reasoning_effort_minimal", {"reasoning_effort": "minimal"}),
+    (CHAT, "no_think_prompt", {}),
+    (CHAT, "not_thinking", {}),
+    (CHAT, "unavailable", {}),
+    (CHAT, None, _TEMPLATE),  # nothing recorded yet: the switch sent before the probe existed
+    (RESPONSES, "reasoning_effort_none", {"reasoning": {"effort": "none"}}),
+    (RESPONSES, "enable_thinking", {"enable_thinking": False}),
+    (RESPONSES, "no_think_prompt", {}),
+    (RESPONSES, "not_thinking", {}),
+]
 _SWITCH_KEYS = ("chat_template_kwargs", "enable_thinking", "reasoning_effort", "reasoning")
 
 
-@pytest.mark.parametrize("control", sorted(_CHAT_FIELDS))
-def test_auxiliary_chat_requests_send_exactly_the_stored_control(control):
-    _, _, body = build_request(
-        Endpoint(**CHAT, thinking_off=control), turns("问题", "系统"), temperature=0
-    )
-
-    assert {k: body[k] for k in _SWITCH_KEYS if k in body} == _CHAT_FIELDS[control]
-    user = body["messages"][-1]["content"]
-    assert user.startswith("/no_think\n") is (control == "no_think_prompt")
-    assert body["messages"][0]["content"] == "系统"
-
-
-@pytest.mark.parametrize(
-    "control,fields",
-    [
-        ("reasoning_effort_none", {"reasoning": {"effort": "none"}}),
-        ("chat_template_kwargs", {"chat_template_kwargs": {"enable_thinking": False}}),
-        ("not_thinking", {}),
-    ],
-)
-def test_auxiliary_responses_requests_send_exactly_the_stored_control(control, fields):
-    _, _, body = build_request(Endpoint(**RESPONSES, thinking_off=control), turns("问题"), temperature=0)
-
-    assert {k: body[k] for k in _SWITCH_KEYS if k in body} == fields
-
-
-def test_the_prompt_switch_rides_on_the_responses_input_too():
-    _, _, body = build_request(
-        Endpoint(**RESPONSES, thinking_off="no_think_prompt"), turns("问题"), temperature=0
-    )
-
-    assert body["input"][-1]["content"][0]["text"] == "/no_think\n问题"
-
-
-def test_unsettled_endpoints_send_what_they_sent_before():
-    _, _, chat = build_request(Endpoint(**CHAT), turns("q"), temperature=0)
-    _, _, responses = build_request(Endpoint(**RESPONSES), turns("q"), temperature=0)
-
-    assert chat["chat_template_kwargs"] == {"enable_thinking": False}
-    assert not any(k in responses for k in _SWITCH_KEYS)
-
-
-def test_the_stored_value_is_read_from_the_model_row():
-    cfg = SimpleNamespace(
-        base_url="http://up.test/v1",
-        api_key="k",
-        model_name="m",
-        provider="openai_compatible",
-        provider_id="p1",
-        extra={"api_protocol": "chat_completions", "thinking_off": "enable_thinking"},
-    )
-    endpoint = Endpoint.from_resolved(cfg)
-
-    assert (endpoint.provider_id, endpoint.thinking_off) == ("p1", "enable_thinking")
-    cfg.extra["thinking_off"] = "something-else"
-    assert Endpoint.from_resolved(cfg).thinking_off is None
-
-
-# ── Runtime: agent models ────────────────────────────────────────────────────
-
-
 def _resolved(protocol: str, control: str | None) -> ResolvedModelConfig:
-    extra = {"api_protocol": protocol}
-    if control:
-        extra["thinking_off"] = control
     return ResolvedModelConfig(
         base_url="http://up.test/v1",
         api_key="k",
@@ -290,31 +180,32 @@ def _resolved(protocol: str, control: str | None) -> ResolvedModelConfig:
         context_length=65536,
         provider="openai_compatible",
         provider_id="p1",
-        extra=extra,
+        extra={"api_protocol": protocol, **({"thinking_off": control} if control else {})},
     )
 
 
-@pytest.mark.parametrize("control", sorted(_CHAT_FIELDS))
-def test_fast_mode_translates_to_the_stored_control_on_chat(control):
-    model = build_model_for_mode(_resolved("chat_completions", control), mode="fast")
+@pytest.mark.parametrize("wire,control,fields", _WIRE_FIELDS)
+def test_the_stored_control_is_exactly_what_is_sent(wire, control, fields):
+    cfg = _resolved(wire["api_protocol"], control)
+    prompt_switch = control == "no_think_prompt"
 
-    assert model._extra_body == _CHAT_FIELDS[control]
-    assert model._thinking_off_prompt is (control == "no_think_prompt")
+    # Auxiliary calls.
+    endpoint = Endpoint.from_resolved(cfg)
+    assert (endpoint.provider_id, endpoint.thinking_off) == ("p1", control)
+    _, _, body = build_request(endpoint, turns("问题", "系统"), temperature=0)
+    assert {k: body[k] for k in _SWITCH_KEYS if k in body} == fields
+    user = (body.get("messages") or body.get("input"))[-1]["content"]
+    text = user if isinstance(user, str) else user[0]["text"]
+    assert text == ("/no_think\n问题" if prompt_switch else "问题")
 
-
-@pytest.mark.parametrize(
-    "control,fields,effort",
-    [
-        ("reasoning_effort_none", {"reasoning": {"effort": "none"}}, None),
-        ("enable_thinking", {"enable_thinking": False}, None),
-        ("not_thinking", {}, None),
-    ],
-)
-def test_fast_mode_translates_to_the_stored_control_on_responses(control, fields, effort):
-    model = build_model_for_mode(_resolved("responses", control), mode="fast")
-
+    # Agent models in fast mode.
+    model = build_model_for_mode(cfg, mode="fast")
     assert model._extra_body == fields
-    assert model._reasoning_effort is effort
+    assert model._thinking_off_prompt is prompt_switch
+
+
+def test_an_unknown_stored_value_is_ignored():
+    assert Endpoint.from_resolved(_resolved("chat_completions", "something-else")).thinking_off is None
 
 
 def test_thinking_on_is_untouched_by_the_stored_control():
@@ -324,25 +215,8 @@ def test_thinking_on_is_untouched_by_the_stored_control():
     assert model._thinking_off_prompt is False
 
 
-def test_an_unsettled_model_keeps_the_template_switch():
-    model = build_model_for_mode(_resolved("chat_completions", None), mode="fast")
-
-    assert model._extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
-
-
 async def test_the_prompt_switch_is_applied_to_the_latest_user_message(monkeypatch):
-    model = make_chat_model(
-        model="m",
-        temperature=0,
-        max_tokens=None,
-        timeout=600,
-        base_url="http://up.test/v1",
-        api_key="k",
-        disable_thinking=True,
-        thinking_off="no_think_prompt",
-        context_size=65536,
-        api_protocol="chat_completions",
-    )
+    model = build_model_for_mode(_resolved("chat_completions", "no_think_prompt"), mode="fast")
     sent = {}
 
     async def create(**kwargs):
@@ -350,20 +224,13 @@ async def test_the_prompt_switch_is_applied_to_the_latest_user_message(monkeypat
         raise RuntimeError("stop")
 
     monkeypatch.setattr(model.client.chat.completions, "create", create)
-    from agentscope.message import Msg, TextBlock
-
+    history = [("user", "早先"), ("assistant", "好"), ("user", "现在")]
     with pytest.raises(Exception):
         await model._call_api(
-            "m",
-            [
-                Msg(name="u", role="user", content=[TextBlock(type="text", text="早先")]),
-                Msg(name="a", role="assistant", content=[TextBlock(type="text", text="好")]),
-                Msg(name="u", role="user", content=[TextBlock(type="text", text="现在")]),
-            ],
+            "m", [Msg(name="x", role=role, content=[TextBlock(text=text)]) for role, text in history]
         )
-    texts = [json.dumps(row["content"], ensure_ascii=False) for row in sent["messages"]]
-    assert "/no_think" in texts[-1]
-    assert not any("/no_think" in text for text in texts[:-1])
+    marked = ["/no_think" in json.dumps(row["content"], ensure_ascii=False) for row in sent["messages"]]
+    assert marked == [False, False, True]
 
 
 def test_kb_description_turns_thinking_off_through_the_summarizer(monkeypatch):
@@ -393,17 +260,7 @@ def first_use(monkeypatch):
 
     monkeypatch.setattr(T, "probe_thinking_off", probe)
 
-    class _Session:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def close(self):
-            pass
-
-    share_factory(monkeypatch, _Session)
+    share_factory(monkeypatch, nullcontext)
     monkeypatch.setattr(model_repository, "get_provider", lambda db, pid: state["rows"].get(pid))
     monkeypatch.setattr(
         model_repository,
@@ -423,10 +280,8 @@ async def test_first_use_settles_once_and_persists(first_use):
     endpoint = Endpoint(**CHAT, provider_id="p1")
 
     settled = await asyncio.gather(*(T.settle_endpoint(endpoint) for _ in range(3)))
-    again = await T.settle_endpoint(endpoint)
 
     assert {e.thinking_off for e in settled} == {"enable_thinking"}
-    assert again.thinking_off == "enable_thinking"
     assert first_use["probed"] == 1
     assert first_use["writes"] == [
         ("p1", {"extra_config": {"api_protocol": "chat_completions", "thinking_off": "enable_thinking"}})
@@ -452,13 +307,6 @@ async def test_an_inconclusive_first_use_writes_nothing_and_waits_before_retryin
     assert first_use["writes"] == []
 
 
-async def test_a_recorded_control_is_never_probed(first_use):
-    endpoint = Endpoint(**CHAT, provider_id="p1", thinking_off="not_thinking")
-
-    assert await T.settle_endpoint(endpoint) is endpoint
-    assert first_use["probed"] == 0
-
-
 async def test_a_slow_first_use_probe_does_not_hold_the_call(first_use, monkeypatch):
     release = asyncio.Event()
 
@@ -476,30 +324,13 @@ async def test_a_slow_first_use_probe_does_not_hold_the_call(first_use, monkeypa
     assert (await T.settle_endpoint(endpoint)).thinking_off == "enable_thinking"
 
 
-async def test_auxiliary_completion_settles_before_sending(first_use, monkeypatch):
-    sent = []
-
-    class _Client:
-        def __init__(self, **kw):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *a):
-            return False
-
-        async def post(self, url, headers=None, json=None):
-            sent.append(json)
-            return httpx.Response(200, json=_chat_reply(False))
-
-    monkeypatch.setattr(single_turn.httpx, "AsyncClient", _Client)
+async def test_auxiliary_completion_settles_before_sending(first_use, upstream):
+    upstream["works"] = "enable_thinking"
 
     result = await single_turn.complete(Endpoint(**CHAT, provider_id="p1"), "q", temperature=0)
 
     assert result.text == "2"
-    assert sent[0]["enable_thinking"] is False
-    assert "chat_template_kwargs" not in sent[0]
+    assert upstream["seen"] == ["enable_thinking"]
 
 
 async def test_a_fast_build_settles_in_the_background(first_use):
@@ -514,87 +345,28 @@ async def test_a_fast_build_settles_in_the_background(first_use):
     assert later._extra_body == {"enable_thinking": False}
 
 
-# ── Save time and startup backfill ───────────────────────────────────────────
+# ── Save time ────────────────────────────────────────────────────────────────
 
 
-async def test_autofill_records_and_keeps_the_control(monkeypatch):
-    calls = []
+@pytest.mark.parametrize(
+    "provider,extra,recorded",
+    [
+        ("openai_compatible", {"api_protocol": "responses"}, True),
+        ("openai_compatible", {"thinking_off": "not_thinking"}, False),
+        # These take no such switch.
+        ("anthropic", {}, False),
+        ("azure_openai", {}, False),
+    ],
+)
+async def test_autofill_probes_only_unrecorded_supported_models(first_use, provider, extra, recorded):
+    before = dict(extra)
 
-    async def probe(endpoint, **_kw):
-        calls.append(endpoint.api_protocol)
-        return "chat_template_kwargs"
-
-    monkeypatch.setattr(T, "probe_thinking_off", probe)
-    extra = {"api_protocol": "responses"}
-    facts = dict(provider="openai_compatible", base_url="http://up.test/v1", api_key="k", model_name="m")
-
-    assert await T.autofill_thinking_off(extra=extra, **facts) is True
-    assert extra["thinking_off"] == "chat_template_kwargs"
-    assert await T.autofill_thinking_off(extra=extra, **facts) is False
-    assert calls == ["responses"]
-
-
-@pytest.mark.parametrize("provider", ["anthropic", "azure_openai"])
-async def test_autofill_skips_endpoints_that_take_no_such_switch(monkeypatch, provider):
-    async def probe(endpoint, **_kw):
-        raise AssertionError("must not probe")
-
-    monkeypatch.setattr(T, "probe_thinking_off", probe)
-    extra = {}
-
-    assert (
-        await T.autofill_thinking_off(
-            provider=provider, base_url="http://up.test/v1", api_key="k", model_name="m", extra=extra
-        )
-        is False
-    )
-    assert extra == {}
-
-
-async def test_backfill_settles_unrecorded_chat_rows(monkeypatch):
-    rows = [
-        SimpleNamespace(
-            provider_id=pid,
-            provider_type="chat",
-            is_active=True,
-            provider="openai_compatible",
-            model_name=f"model-{pid}",
-            base_url="http://up.test/v1",
-            api_key="k",
-            extra_config=extra,
-        )
-        for pid, extra in [
-            ("new", {"api_protocol": "chat_completions"}),
-            ("done", {"api_protocol": "chat_completions", "thinking_off": "not_thinking"}),
-            ("unknown", {"api_protocol": "chat_completions"}),
-        ]
-    ]
-    writes, probed = [], []
-
-    class _Session:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    share_factory(monkeypatch, _Session)
-    monkeypatch.setattr(model_repository, "list_providers", lambda db: rows)
-    monkeypatch.setattr(
-        model_repository, "update_provider", lambda db, pid, **fields: writes.append((pid, fields))
+    wrote = await T.autofill_thinking_off(
+        provider=provider, base_url="http://up.test/v1", api_key="k", model_name="m", extra=extra
     )
 
-    async def probe(endpoint, **_kw):
-        probed.append(endpoint.model_name)
-        return None if endpoint.model_name == "model-unknown" else "no_think_prompt"
-
-    monkeypatch.setattr(T, "probe_thinking_off", probe)
-
-    assert await backfill_missing_thinking_off() == 1
-    assert sorted(probed) == ["model-new", "model-unknown"]
-    assert writes == [
-        ("new", {"extra_config": {"api_protocol": "chat_completions", "thinking_off": "no_think_prompt"}})
-    ]
+    assert (wrote, first_use["probed"]) == (recorded, int(recorded))
+    assert extra == ({**before, "thinking_off": "enable_thinking"} if recorded else before)
 
 
 # ── Memory extraction ────────────────────────────────────────────────────────
@@ -602,28 +374,23 @@ async def test_backfill_settles_unrecorded_chat_rows(monkeypatch):
 
 @pytest.fixture
 def memory(monkeypatch):
-    state = {"extra": {}, "endpoint": Endpoint(**CHAT, provider_id="mem"), "sent": [], "message": None}
+    state = {"extra": {}, "sent": [], "message": SimpleNamespace(content='{"facts": []}')}
 
-    class _Completions:
-        async def create(self, **kwargs):
-            state["sent"].append(kwargs)
-            return SimpleNamespace(choices=[SimpleNamespace(message=state["message"])])
+    async def create(**kwargs):
+        state["sent"].append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=state["message"])])
 
-    client = SimpleNamespace(chat=SimpleNamespace(completions=_Completions()))
-    monkeypatch.setattr(memory_base, "_STATE", memory_base.BaseState())
-    memory_base.process_state().client = client
-    memory_base.process_state().model_name = "m"
-    memory_base.process_state().client_identity_key = ("http://up.test/v1", "k")
+    process = memory_base.BaseState()
+    process.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    process.model_name = "m"
+    process.client_identity_key = ("http://up.test/v1", "k")
+    monkeypatch.setattr(memory_base, "_STATE", process)
 
     def resolve():
-        endpoint = state["endpoint"]
-        return (
-            Endpoint(**{**endpoint.__dict__, "thinking_off": T.stored_control(state["extra"])}),
-            state["extra"],
-        )
+        control = T.stored_control(state["extra"])
+        return Endpoint(**CHAT, provider_id="mem", thinking_off=control), state["extra"]
 
     monkeypatch.setattr(memory_base, "_resolve_memory_model", resolve)
-    state["message"] = SimpleNamespace(content='{"facts": []}')
     return state
 
 
@@ -646,17 +413,8 @@ async def test_memory_headroom_follows_the_probed_facts(memory, extra, expected)
     assert memory["sent"][0]["max_tokens"] == expected
 
 
-async def test_memory_settles_an_unprobed_model_before_sizing(memory, monkeypatch):
-    monkeypatch.setattr(T, "_settle", _REAL_SETTLE)
-
-    async def probe(endpoint, **_kw):
-        return "not_thinking"
-
-    async def persist(*a, **kw):
-        return False
-
-    monkeypatch.setattr(T, "probe_thinking_off", probe)
-    monkeypatch.setattr("core.db.threads.run_in_session", persist)
+async def test_memory_settles_an_unprobed_model_before_sizing(memory, first_use):
+    first_use["control"] = "not_thinking"
 
     await memory_base.run_llm_with_prompt("p", timeout_s=5, max_tokens=500)
 

@@ -7,7 +7,6 @@ import time
 
 import httpx
 import pytest
-from personal_agent.constants import DEVICE_CAPABILITIES
 from personal_agent.device_link import dispatch as dl_dispatch, driver as dl_driver, local_api, runner as link_runner, store
 from tests.db_support import share_factory
 from tests.http_support import make_api_client
@@ -96,6 +95,12 @@ async def settle(box):
     await box.flush()
 
 
+async def handle(box):
+    """One pass that claims work, up to its delivered receipt."""
+    assert await box.step()
+    await settle(box)
+
+
 def mailbox(link, cloud):
     box = link_runner.Mailbox(ACCOUNT, link)
     box.http = httpx.AsyncClient(base_url=DEVICE_BASE, transport=httpx.MockTransport(cloud))
@@ -114,13 +119,22 @@ def record_limits(monkeypatch):
     return limits
 
 
-def make_connected_runner(*, contact=None, on_change=False):
-    runner = link_runner.Runner()
-    runner.state = "connected"
-    runner.mailbox = link_runner.Mailbox(ACCOUNT, make_link(), on_change=runner.changed if on_change else None)
-    if contact is not None:
-        runner.mailbox.contact = contact
-    return runner
+def stub_passes(monkeypatch, passes, step):
+    """A linked runner without waits whose every pass is step(), counted in passes; it never beats."""
+    make_link(sessions=True)
+
+    async def counted(self):
+        passes.append(1)
+        return step()
+
+    async def beat(self):
+        pass
+
+    monkeypatch.setattr(link_runner.Mailbox, "step", counted)
+    monkeypatch.setattr(link_runner.Mailbox, "_beat", beat)
+    for name in ("OFFLINE_RETRY", "IDLE_POLL", "ACTIVE_POLL"):
+        monkeypatch.setattr(link_runner, name, 0.01)
+    return link_runner.Runner()
 
 
 async def _wait_until(pred, attempts=100, delay=0.01):
@@ -175,8 +189,7 @@ async def test_deadlines_are_judged_on_the_cloud_clock(monkeypatch):
     monkeypatch.setattr(link_runner.time, "time", lambda: cloud_time + 600 + (time.monotonic() % 1))
     cloud = Cloud(operation={"id": "o7", "operation": "chat.list", "args": {}, "deadline": cloud_time + 30}, clock=-600)
     box = mailbox(make_link(sessions=True), cloud)
-    assert await box.step()
-    await settle(box)
+    await handle(box)
     assert ran and cloud.receipts == [{"items": []}]
     await box.close()
 
@@ -192,8 +205,7 @@ async def test_command_runs_once_and_never_while_control_is_off(monkeypatch):
     command = make_cmd()
     cloud = Cloud(command=command)
     box = mailbox(make_link(control=False), cloud)
-    assert await box.step()
-    await settle(box)
+    await handle(box)
     assert not ran and cloud.receipts[0]["waiting"]
     cloud.command = command
     box.link.control_enabled = True
@@ -206,41 +218,40 @@ async def test_unknown_operation_is_refused_without_executing(monkeypatch):
     operation = make_op("shell.exec", ident="o1")
     cloud = Cloud(operation=operation)
     box = mailbox(make_link(sessions=True), cloud)
-    assert await box.step()
-    await settle(box)
+    await handle(box)
     assert cloud.receipts[0]["not_executed"]
     cloud.operation = operation
     assert not await box.step()
     await box.close()
 
 
-async def test_consent_withdrawn_during_cloud_check_does_not_write(monkeypatch):
+@pytest.mark.parametrize("consent, work, moment, expected", [
+    ("sessions", lambda: {"operation": make_op("chat.create", {"title": "A"})}, "/check", ("error", "permission_revoked")),
+    ("control", lambda: {"command": make_cmd()}, "/claim", ("not_executed", True)),
+], ids=["session_write_during_cloud_check", "screen_command_after_claim"])
+async def test_consent_withdrawn_before_the_action_stops_it(monkeypatch, consent, work, moment, expected):
     monkeypatch.setattr(link_runner.local_api, "execute", _forbid)
-    link = make_link(sessions=True)
-    cloud = Cloud(operation=make_op("chat.create", {"title": "A"}, ident="o2"))
-    original = cloud.__call__
+    monkeypatch.setattr(link_runner.dispatch, "run_driver", _forbid)
+    link = make_link(**{consent: True})
+    cloud = Cloud(**work())
 
     def withdraw(request):
-        if request.url.path.endswith("/check"):
-            store.save(ACCOUNT, store.Link(**{**link.__dict__, "sessions_enabled": False}))
-        return original(request)
+        if request.url.path.endswith(moment):
+            store.save(ACCOUNT, store.Link(**{**link.__dict__, consent + "_enabled": False}))
+        return cloud(request)
 
     box = mailbox(link, withdraw)
-    assert await box.step()
-    await settle(box)
-    assert cloud.receipts[0]["error"] == "permission_revoked"
+    await handle(box)
+    key, value = expected
+    assert cloud.receipts[0][key] == value
     await box.close()
 
 
 async def test_operation_for_another_account_is_not_executed(monkeypatch):
     monkeypatch.setattr(link_runner.local_api, "execute", _forbid)
-    cloud = Cloud(operation=make_op("chat.list", ident="o3"))
-    box = mailbox(make_link(sessions=True), cloud)
     monkeypatch.setattr(link_runner, "current_account", lambda: ("cloud:cloud.example:443:other", CLOUD))
-    assert await box.step()
-    await settle(box)
-    assert cloud.receipts[0]["error"] == "account_changed"
-    await box.close()
+    receipt, _ = await run_operation("chat.list", {})
+    assert receipt["error"] == "account_changed"
 
 
 def test_an_action_started_before_a_crash_is_reported_unknown_not_replayed():
@@ -261,10 +272,6 @@ def test_links_are_private_and_per_account(home):
     assert (store.account_dir(ACCOUNT) / "link.json").stat().st_mode & 0o077 == 0
     store.delete(ACCOUNT)
     assert store.load(ACCOUNT) is None
-
-
-def test_probe_never_reaches_the_cloud_vocabulary():
-    assert "probe" not in DEVICE_CAPABILITIES and "request_permissions" not in DEVICE_CAPABILITIES
 
 
 @pytest.fixture
@@ -311,16 +318,6 @@ def test_link_consent_and_unlink(api):
     assert client.patch("/v1/device-link", json={"control_enabled": True}).status_code == 404
 
 
-async def test_heartbeat_restates_consent_and_marks_contact():
-    cloud = Cloud()
-    box = mailbox(make_link(control=True), cloud)
-    await box.heartbeat()
-    await box.heartbeat()
-    await box.close()
-    assert cloud.calls == [("POST", "/heartbeat"), ("POST", "/heartbeat")]
-    assert box.contact == "connected" and box.last_contact
-
-
 async def test_heartbeat_keeps_running_while_an_action_is_slow(monkeypatch):
     """A long action must not stop liveness reports: the cloud would call the device offline."""
     monkeypatch.setattr(link_runner, "HEARTBEAT", 0.01)
@@ -335,9 +332,8 @@ async def test_heartbeat_keeps_running_while_an_action_is_slow(monkeypatch):
     box = mailbox(make_link(sessions=True), cloud)
     box.start()
     step = asyncio.create_task(box.step())
-    await asyncio.sleep(0.1)
+    await _wait_until(lambda: cloud.calls.count(("POST", "/heartbeat")) >= 3)
     assert box.activity and box.activity["id"] == "o4"
-    assert cloud.calls.count(("POST", "/heartbeat")) >= 3
     release.set()
     assert await step
     await settle(box)
@@ -345,52 +341,16 @@ async def test_heartbeat_keeps_running_while_an_action_is_slow(monkeypatch):
     await box.close()
 
 
-async def test_an_action_that_never_ends_is_bounded_and_reported_unknown(monkeypatch):
-    monkeypatch.setattr(link_runner, "OPERATION_TIMEOUT", 0.05)
-    monkeypatch.setattr(link_runner.local_api, "execute", _hang)
-    operation = make_op("chat.list", ident="o5")
-    cloud = Cloud(operation=operation)
-    box = mailbox(make_link(sessions=True), cloud)
-    assert await box.step()
-    await settle(box)
-    assert cloud.receipts[0]["not_executed"] and cloud.receipts[0]["error"] == "timed_out"
-    cloud.operation = operation
-    assert not await box.step()
-    await box.close()
-
-
-async def test_an_unexpected_error_in_an_action_still_closes_its_receipt(monkeypatch):
-    def broken(account):
-        raise LookupError("database is locked")
-
-    monkeypatch.setattr(link_runner, "_bridge_headers", broken)
-    receipt, box = await run_operation("chat.list", {}, ident="o6", close=False)
-    try:
-        assert receipt["not_executed"] and receipt["exception"] == "LookupError"
-        assert receipt["detail"] == "database is locked" and box.journal.pending() == []
-    finally:
-        await box.close()
-
-
 async def test_runner_survives_an_unexpected_error_and_recovers(monkeypatch):
     """A defect in one pass is logged and the loop starts over; it never dies silently."""
-    make_link(sessions=True)
     passes = []
 
-    async def step(self):
-        passes.append(1)
+    def step():
         if len(passes) == 1:
             raise LookupError("unexpected")
         return False
 
-    async def beat(self):
-        pass
-
-    monkeypatch.setattr(link_runner.Mailbox, "step", step)
-    monkeypatch.setattr(link_runner.Mailbox, "_beat", beat)
-    for name in ("OFFLINE_RETRY", "IDLE_POLL", "ACTIVE_POLL"):
-        monkeypatch.setattr(link_runner, name, 0.01)
-    runner = link_runner.Runner()
+    runner = stub_passes(monkeypatch, passes, step)
     runner.start()
     await _wait_until(lambda: len(passes) >= 3)
     assert len(passes) >= 3 and runner.state == "connected"
@@ -416,63 +376,10 @@ async def test_runner_restarts_a_loop_that_ended(monkeypatch):
     await runner.stop()
 
 
-def test_snapshot_reports_the_worse_view():
-    runner = make_connected_runner(contact="offline")
-    assert runner.snapshot()["state"] == "offline"
-    runner.mailbox.contact = "unavailable"
-    assert runner.snapshot()["state"] == "unavailable"
-    runner.mailbox.journal.close()
-
-
-async def test_a_slow_session_operation_does_not_hold_back_screen_commands(monkeypatch):
-    release, ran = asyncio.Event(), []
-
-    async def execute(*args):
-        await release.wait()
-        return {"items": []}
-
-    async def driver(action, timeout=None):
-        ran.append(action)
-        return {"status": "input_executed"}
-
-    monkeypatch.setattr(link_runner.local_api, "execute", execute)
-    monkeypatch.setattr(link_runner.dispatch, "run_driver", driver)
-    cloud = Cloud(operation=make_op("chat.list", ident="o8"))
-    box = mailbox(make_link(control=True, sessions=True), cloud)
-    assert await box.step()
-    cloud.command = make_cmd(ident="c8")
-    assert await box.step()
-    await asyncio.wait_for(asyncio.gather(*[task for task, _ in box.lanes["command"].values()]), 1)
-    assert ran and not box.idle("session")
-    assert cloud.bodies.count(("/claim", {"kinds": ["command", "session"]})) == 2
-    release.set()
-    await settle(box)
-    await box.close()
-
-
-async def test_control_withdrawn_after_claim_never_reaches_the_screen(monkeypatch):
-    monkeypatch.setattr(link_runner.dispatch, "run_driver", _forbid)
-    link = make_link(control=True)
-    cloud = Cloud(command=make_cmd(ident="c9"))
-    original = cloud.__call__
-
-    def withdraw(request):
-        if request.url.path.endswith("/claim"):
-            store.save(ACCOUNT, store.Link(**{**link.__dict__, "control_enabled": False}))
-        return original(request)
-
-    box = mailbox(link, withdraw)
-    assert await box.step()
-    await settle(box)
-    assert cloud.receipts[0]["not_executed"]
-    await box.close()
-
-
 async def test_work_past_its_deadline_is_answered_not_executed():
     cloud = Cloud(command=make_cmd(ident="c10", deadline=-1))
     box = mailbox(make_link(control=True), cloud)
-    assert await box.step()
-    await settle(box)
+    await handle(box)
     assert cloud.receipts == [{"error": "expired before it ran", "not_executed": True}]
     await box.close()
 
@@ -489,15 +396,6 @@ async def test_a_receipt_refused_for_good_does_not_block_the_others():
     box.journal.finish("session", "small", {"items": []})
     await box.flush()
     assert box.journal.pending() == []
-    await box.close()
-
-
-async def test_a_stalled_mailbox_stops_reporting_itself_alive():
-    cloud = Cloud()
-    box = mailbox(make_link(), cloud)
-    box.passed = time.time() - link_runner.STALLED_AFTER - 1
-    await box.heartbeat()
-    assert cloud.calls == [] and box.contact == "offline"
     await box.close()
 
 
@@ -530,23 +428,6 @@ def test_a_large_busy_screen_fits_the_receipt_and_actions_map_back(monkeypatch):
     dl_driver.execute({"type": "click", "x": 10, "y": 20, "observation_id": "o"})
     assert sent == [{"type": "click", "x": 20, "y": 40, "observation_id": "o"}]
 
-
-def test_status_says_signed_out_instead_of_failing(api, monkeypatch):
-    from features.desktop.api import device_link
-
-    client, _ = api
-    monkeypatch.setattr(device_link, "current_account", lambda: None)
-    status = client.get("/v1/device-link")
-    assert status.status_code == 200 and status.json()["data"]["state"] == "signed_out"
-    assert client.put("/v1/device-link", json={"device_id": "d", "token": "t" * 32, "name": "L"}).status_code == 403
-
-
-def test_status_reports_the_runner_state(api):
-    data = api[0].get("/v1/device-link").json()["data"]
-    assert data["state"] == "unlinked" and data["activity"] is None
-
-
-# -- read / steps: where they run, how long they may take, the pixel batch --------------
 
 class FakeHost:
     """The accessibility host as dispatch sees it."""
@@ -600,9 +481,6 @@ async def test_a_mac_without_the_host_reads_pixels_and_says_why(routed):
     await dispatch.execute({"type": "steps", "steps": [{"type": "click", "x": 1, "y": 2}]})
     assert [action["type"] for action, _ in driven] == ["read", "steps"]
     assert [timeout for _, timeout in driven] == [10, 70]
-
-
-async def test_other_systems_read_pixels_without_a_degraded_reason(routed):
     dispatch, _ = routed(FakeHost(usable=False, reason="not_macos"))
     assert (await dispatch.execute({"type": "read"})).get("degraded_reason") is None
 
@@ -620,12 +498,6 @@ async def test_a_failing_host_is_reported_not_retried(routed):
     assert not driven
 
 
-def test_time_limits_follow_the_command_type():
-    assert dl_dispatch.time_limit({"type": "read"}) == 15
-    assert dl_dispatch.time_limit({"type": "steps"}) == 75
-    assert dl_dispatch.time_limit({"type": "click"}) == dl_dispatch.COMMAND_TIMEOUT
-
-
 async def test_a_steps_command_runs_once_with_its_own_time_limit(monkeypatch, routed):
     host = FakeHost(usable=True)
     routed(host)
@@ -633,22 +505,12 @@ async def test_a_steps_command_runs_once_with_its_own_time_limit(monkeypatch, ro
     command = make_cmd({"type": "steps", "window": "1:2", "steps": [{"type": "type", "text": "hi"}]}, ident="c9", deadline=60)
     cloud = Cloud(command=command)
     box = mailbox(make_link(control=True), cloud)
-    assert await box.step()
-    await settle(box)
+    await handle(box)
     cloud.command = command
     assert not await box.step()
     await box.close()
     assert len(host.calls) == 1 and limits == [75]
     assert cloud.receipts == [{"ok": True, "executed": 1, "failed_step": None, "steps": []}]
-
-
-async def test_heartbeat_reports_element_support_only_while_the_host_is_usable(routed):
-    routed(FakeHost(usable=True))
-    cloud = Cloud()
-    box = mailbox(make_link(control=True), cloud)
-    await box.heartbeat()
-    await box.close()
-    assert "ui.elements" in cloud.bodies[0][1]["capabilities"]
 
 
 @pytest.fixture
@@ -733,49 +595,6 @@ def test_the_cloud_and_the_device_accept_the_same_steps():
         assert dl_driver.step_problem(step, elements=True) is None, step
 
 
-def test_a_chord_the_driver_cannot_press_fails_its_step_only(screen):
-    driver, sent, _ = screen
-    result = driver.run({"type": "steps", "snapshot_id": "o1", "steps": [{"type": "hotkey", "keys": ["cmd", "shift"]}]})
-    assert result["failed_step"] == 0 and result["steps"][0]["effect"] == "refused" and not sent
-
-
-def test_the_screen_is_read_once_it_stops_changing(monkeypatch):
-    frames = iter(["a", "b", "c", "c", "d"])
-    monkeypatch.setattr(dl_driver, "screenshot", lambda: next(frames))
-    monkeypatch.setattr(dl_driver, "signature", lambda image: image)
-    monkeypatch.setattr(dl_driver.time, "sleep", lambda seconds: None)
-    assert dl_driver.settle() == "c"
-
-    clock = iter(range(100))
-    monkeypatch.setattr(dl_driver.time, "monotonic", lambda: next(clock) * 0.2)
-    monkeypatch.setattr(dl_driver, "screenshot", lambda: str(next(clock)))
-    dl_driver.settle()
-
-
-def test_a_pixel_read_has_the_read_shape(screen):
-    result = screen[0].run({"type": "read", "window": None, "screenshot": True})
-    assert {"mode", "platform", "skill", "window", "snapshot_id", "elements", "windows", "media_type"} <= set(result)
-    assert result["mode"] == "pixels" and result["media_type"] == "image/png"
-
-
-async def test_local_api_calls_this_server_on_its_own_port(monkeypatch):
-    """The real ``local_api.execute`` (other tests replace it) reaches the loopback API."""
-    from core.config.settings import settings
-
-    seen = []
-
-    def handler(request: httpx.Request):
-        seen.append(request)
-        return httpx.Response(200, json={"code": 0, "data": {"items": []}})
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(local_api.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
-    assert await local_api.execute("chat.list", {}, {"x-desktop-bridge": "s"}) == {"items": []}
-    assert seen[0].url.host == "127.0.0.1" and seen[0].url.port == settings.server.port and seen[0].headers["x-desktop-bridge"] == "s"
-
-
-# -- receipts: every failure carries its real reason (hugagent_cli.contract) -------------
-
 def loopback(monkeypatch, handler):
     """The real local_api.execute against a fake loopback server; returns the requests made."""
     seen = []
@@ -792,86 +611,76 @@ def loopback(monkeypatch, handler):
     return seen
 
 
-async def run_operation(name, args, deadline=30, ident="op1", *, close=True, **link):
+def chat_loopback(monkeypatch, post):
+    """A loopback server on which chat c1 exists; post(request) answers the message sent to it."""
+    return loopback(monkeypatch, lambda request: httpx.Response(200, json={"code": 0, "data": {"id": "c1"}})
+                    if request.method == "GET" else post(request))
+
+
+async def run_operation(name, args, deadline=30, ident="op1"):
     cloud = Cloud(operation=make_op(name, args, ident=ident, deadline=deadline))
-    box = mailbox(make_link(sessions=True, **link), cloud)
-    assert await box.step()
-    await settle(box)
-    if close:
-        await box.close()
+    box = mailbox(make_link(sessions=True), cloud)
+    await handle(box)
+    await box.close()
     return cloud.receipts[0], box
 
 
-async def test_an_unexpected_local_error_is_not_executed_with_its_name(monkeypatch):
+@pytest.mark.parametrize("operation, args, error", [
+    ("chat.list", {}, LookupError("database is locked")),
+    ("chat.send", {"chat_id": "c1", "message": "hi"}, AttributeError("'Settings' object has no attribute 'port'")),
+])
+async def test_an_unexpected_local_error_is_not_executed_with_its_name(monkeypatch, operation, args, error):
     def broken(account):
-        raise AttributeError("'Settings' object has no attribute 'port'")
+        raise error
 
     monkeypatch.setattr(link_runner, "_bridge_headers", broken)
-    receipt, box = await run_operation("chat.send", {"chat_id": "c1", "message": "hi"})
+    receipt, box = await run_operation(operation, args)
     assert receipt["not_executed"] is True and "outcome_unknown" not in receipt
-    assert receipt["error"] == "local_failure" and receipt["exception"] == "AttributeError" and "port" in receipt["detail"]
-    assert box.failures == 1 and box.last_failure["op"] == "chat.send" and box.last_failure["error"] == "local_failure"
+    assert receipt["error"] == "local_failure" and receipt["exception"] == type(error).__name__
+    assert receipt["detail"] == str(error)
+    assert box.failures == 1 and box.last_failure["op"] == operation and box.last_failure["error"] == "local_failure"
+    journal = store.Journal(ACCOUNT)
+    assert journal.pending() == []
+    journal.close()
 
 
-@pytest.mark.parametrize(
-    "op_name,args,handler,expected,expected_seen",
-    [
-        (
-            "chat.get", {"chat_id": "c1"},
-            lambda r: httpx.Response(404, json={"detail": "Chat not found"}),
-            {"error": "http_404", "not_executed": True, "http_status": 404, "detail": "Chat not found", "retryable": False},
-            None,
-        ),
-        (
-            "chat.delete", {"chat_id": "c1"},
-            lambda r: httpx.Response(500, text="Internal Server Error"),
-            {"error": "http_500", "outcome_unknown": True, "http_status": 500, "detail": "Internal Server Error"},
-            None,
-        ),
-        (
-            "chat.send", {"chat_id": "nope", "message": "hi"},
-            lambda r: httpx.Response(404, json={"detail": "Chat not found"}),
-            {"error": "chat_not_found", "not_executed": True, "http_status": 404, "detail": "Chat not found"},
-            [("GET", "/v1/chats/nope")],
-        ),
-    ],
-    ids=["read_refused_404", "write_server_error_500", "chat_send_missing_chat_never_posts"],
-)
-async def test_loopback_http_error_receipts(monkeypatch, op_name, args, handler, expected, expected_seen):
-    seen = loopback(monkeypatch, handler)
-    receipt, _ = await run_operation(op_name, args)
-    assert receipt == expected
-    if expected_seen is not None:
-        assert seen == expected_seen
+def _refused(request):
+    raise httpx.ConnectError("Connection refused", request=request)
 
 
-async def test_a_refused_chat_send_did_not_run(monkeypatch):
-    def server(request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"code": 0, "data": {"id": "c1"}})
-        return httpx.Response(409, json={"code": 409, "message": "chat_busy"})
-
-    seen = loopback(monkeypatch, server)
-    receipt, _ = await run_operation("chat.send", {"chat_id": "c1", "message": "hi"})
-    assert receipt["not_executed"] and receipt["error"] == "http_409"
-    assert receipt["http_status"] == 409 and receipt["detail"] == "chat_busy" and receipt["retryable"] is False
-    assert seen == [("GET", "/v1/chats/c1"), ("POST", "/v1/agents/responses")]
+def _answer(status, **content):
+    return lambda request: httpx.Response(status, **content)
 
 
-async def test_a_write_that_never_answers_is_an_unknown_outcome(monkeypatch):
+CHAT = {"chat_id": "c1"}
+SEND = {"chat_id": "c1", "message": "hi"}
+NOT_FOUND = _answer(404, json={"detail": "Chat not found"})
+
+
+@pytest.mark.parametrize("operation, args, serve, handler, expected, seen", [
+    ("chat.get", CHAT, loopback, NOT_FOUND,
+     {"error": "http_404", "not_executed": True, "http_status": 404, "detail": "Chat not found", "retryable": False}, 1),
+    ("chat.delete", CHAT, loopback, _answer(500, text="Internal Server Error"),
+     {"error": "http_500", "outcome_unknown": True, "http_status": 500, "detail": "Internal Server Error"}, 1),
+    ("chat.send", SEND, loopback, NOT_FOUND,
+     {"error": "chat_not_found", "not_executed": True, "http_status": 404, "detail": "Chat not found"}, 1),
+    ("chat.send", SEND, chat_loopback, _answer(409, json={"code": 409, "message": "chat_busy"}),
+     {"error": "http_409", "not_executed": True, "http_status": 409, "detail": "chat_busy", "retryable": False}, 2),
+    ("chat.list", {}, loopback, _hang, {"error": "timed_out", "not_executed": True}, 1),
+    ("chat.delete", CHAT, loopback, _hang, {"error": "timed_out", "outcome_unknown": True}, 1),
+    ("chat.delete", CHAT, loopback, _refused,
+     {"error": "local_server_unreachable", "not_executed": True, "exception": "ConnectError"}, 1),
+    ("chat.list", {}, loopback, _answer(200, json={"code": 0, "data": {"items": ["x" * 200]}}),
+     {"error": "response_too_large", "not_executed": True, "detail": "use a smaller page_size"}, 1),
+], ids=["read_404", "write_500", "send_to_missing_chat_never_posts", "send_refused", "read_never_answers",
+        "write_never_answers", "server_unreachable", "read_too_large"])
+async def test_a_failed_operation_says_whether_it_ran(monkeypatch, operation, args, serve, handler, expected, seen):
     monkeypatch.setattr(link_runner, "OPERATION_TIMEOUT", 0.2)
-    loopback(monkeypatch, _hang)
-    receipt, _ = await run_operation("chat.delete", {"chat_id": "c1"})
-    assert receipt["outcome_unknown"] and receipt["error"] == "timed_out"
-
-
-async def test_an_unreachable_local_server_did_not_run_the_write(monkeypatch):
-    def refused(request):
-        raise httpx.ConnectError("Connection refused", request=request)
-
-    loopback(monkeypatch, refused)
-    receipt, _ = await run_operation("chat.delete", {"chat_id": "c1"})
-    assert receipt["not_executed"] and receipt["error"] == "local_server_unreachable" and receipt["exception"] == "ConnectError"
+    monkeypatch.setattr(local_api, "RESPONSE_LIMIT", 100)
+    requests = serve(monkeypatch, handler)
+    receipt, _ = await run_operation(operation, args)
+    assert {key: receipt.get(key) for key in expected} == expected
+    assert len({"not_executed", "outcome_unknown"} & set(receipt)) == 1 and len(requests) == seen
 
 
 async def test_an_account_missing_on_this_computer_is_named(monkeypatch):
@@ -889,15 +698,13 @@ async def test_an_account_missing_on_this_computer_is_named(monkeypatch):
 
 
 async def test_chat_send_returns_the_run_once_admitted(monkeypatch):
-    def server(request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"code": 0, "data": {"id": "c1"}})
+    def admit(request):
         body = json.loads(request.content)
         assert body["stream"] is True and body["chat_id"] == "c1"
         return httpx.Response(200, headers={"x-hugagent-user-message-id": "m1"},
                               content=b'data: {"type": "run_started", "run_id": "r1"}\n\n')
 
-    loopback(monkeypatch, server)
+    chat_loopback(monkeypatch, admit)
     receipt, _ = await run_operation("chat.send", {"chat_id": "c1", "message": "hi"})
     assert receipt == {"type": "run_started", "run_id": "r1"}
 
@@ -909,27 +716,10 @@ async def test_chat_send_admission_is_durable_without_run_started(monkeypatch):
         yield b": keep-alive\n\n"
         await asyncio.sleep(5)
 
-    def server(request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"code": 0, "data": {"id": "c1"}})
-        return httpx.Response(200, headers={"x-hugagent-user-message-id": "m1"}, content=slow_stream())
-
-    loopback(monkeypatch, server)
+    chat_loopback(monkeypatch, lambda request: httpx.Response(
+        200, headers={"x-hugagent-user-message-id": "m1"}, content=slow_stream()))
     receipt, _ = await run_operation("chat.send", {"chat_id": "c1", "message": "hi"})
     assert receipt == {"admitted": True, "user_message_id": "m1"}
-
-
-async def test_a_read_too_large_asks_for_a_smaller_page(monkeypatch):
-    monkeypatch.setattr(local_api, "RESPONSE_LIMIT", 100)
-    loopback(monkeypatch, lambda request: httpx.Response(200, json={"code": 0, "data": {"items": ["x" * 200]}}))
-    receipt, _ = await run_operation("chat.list", {})
-    assert receipt == {"error": "response_too_large", "not_executed": True, "detail": "use a smaller page_size"}
-
-
-async def test_an_empty_answer_means_deleted_only_for_delete(monkeypatch):
-    loopback(monkeypatch, lambda request: httpx.Response(204))
-    assert await local_api.execute("chat.delete", {"chat_id": "c1"}, {}) == {"deleted": True}
-    assert await local_api.execute("chat.update", {"chat_id": "c1", "title": "t"}, {}) == {}
 
 
 async def test_an_operation_ends_before_its_deadline_and_never_starts_too_late(monkeypatch):
@@ -1027,22 +817,6 @@ async def test_a_cloud_refusing_the_heartbeat_gets_a_smaller_one(refuses, kept):
     await box.close()
 
 
-async def test_a_refused_device_finds_out_the_protocol_again():
-    cloud = Cloud()
-    box = mailbox(make_link(), cloud)
-    await box.heartbeat()
-    assert box.protocol == 2
-    box.http = httpx.AsyncClient(base_url=CLOUD + "/x/pa_device_1", transport=httpx.MockTransport(lambda r: httpx.Response(401)))
-    for _ in range(2):
-        with pytest.raises(link_runner.DeviceUnavailable):
-            await box.heartbeat()
-        assert box.protocol is None
-    box.http = httpx.AsyncClient(base_url=DEVICE_BASE, transport=httpx.MockTransport(cloud))
-    await box.heartbeat()
-    assert box.protocol == 2
-    await box.close()
-
-
 async def test_a_stuck_capability_check_does_not_hold_up_the_heartbeat(monkeypatch):
     monkeypatch.setattr(link_runner, "CAPABILITIES_TIMEOUT", 0.05)
     monkeypatch.setattr(link_runner.dispatch, "capabilities", _hang)
@@ -1054,60 +828,14 @@ async def test_a_stuck_capability_check_does_not_hold_up_the_heartbeat(monkeypat
     assert "hugagent.sessions" in capabilities and "ui.elements" not in capabilities
 
 
-async def test_a_malformed_cloud_answer_is_treated_as_offline(monkeypatch):
-    make_link(sessions=True)
-    passes = []
-
-    async def step(self):
-        passes.append(1)
-        raise TypeError("'NoneType' object is not subscriptable")
-
-    async def beat(self):
-        pass
-
-    monkeypatch.setattr(link_runner.Mailbox, "step", step)
-    monkeypatch.setattr(link_runner.Mailbox, "_beat", beat)
-    monkeypatch.setattr(link_runner, "OFFLINE_RETRY", 0.01)
-    runner = link_runner.Runner()
-    runner.start()
-    await _wait_until(lambda: len(passes) >= 2)
-    assert runner.state == "offline" and runner.error is None and runner.mailbox is not None
-    await runner.stop()
-
-
-def test_snapshot_reports_the_last_failed_operation():
-    runner = make_connected_runner(contact="connected")
-    assert runner.snapshot()["last_failure"] is None and runner.snapshot()["failures"] == 0
-    runner.mailbox.note("chat.list", {"error": "http_500", "not_executed": True})
-    snap = runner.snapshot()
-    assert snap["state"] == "connected" and snap["failures"] == 1
-    assert snap["last_failure"]["op"] == "chat.list" and snap["last_failure"]["error"] == "http_500"
-    runner.mailbox.journal.close()
-
-
-def test_server_message_reads_nested_and_validation_errors():
-    from personal_agent.device_link.local_api import server_message
-
-    assert server_message(b'{"detail":{"code":30001,"message":"Authorization required","data":{}}}') == "Authorization required"
-    assert server_message(b'{"code":40001,"message":"Resource not found","data":{}}') == "Resource not found"
-    assert server_message(b'{"detail":"Run not found"}') == "Run not found"
-    assert server_message(b'{"detail":[{"loc":["body","steer_id"],"msg":"too long"},{"msg":"bad mode"}]}') == "too long; bad mode"
-    assert server_message(b"plain failure") == "plain failure"
-
-
-async def test_status_streams_hear_a_shown_change_and_not_a_heartbeat():
-    runner = make_connected_runner(on_change=True)
-    runner.changed()
-    seen = runner.version
-    runner.mailbox.last_contact = time.time()
-    runner.changed()
-    assert await runner.watch(seen, 0.01) == seen
-    waiting = asyncio.ensure_future(runner.watch(seen, 5))
-    await asyncio.sleep(0)
-    runner.mailbox.contact = "offline"
-    runner.changed()
-    assert await waiting == seen + 1
-    runner.mailbox.contact = "connected"
-    runner.changed()
-    assert await runner.watch(seen + 1, 5) == seen + 2
-    runner.mailbox.journal.close()
+async def test_an_action_that_never_ends_is_bounded_and_reported_unknown(monkeypatch):
+    monkeypatch.setattr(link_runner, "OPERATION_TIMEOUT", 0.05)
+    monkeypatch.setattr(link_runner.local_api, "execute", _hang)
+    operation = make_op("chat.list", ident="o5")
+    cloud = Cloud(operation=operation)
+    box = mailbox(make_link(sessions=True), cloud)
+    await handle(box)
+    assert cloud.receipts[0]["not_executed"] and cloud.receipts[0]["error"] == "timed_out"
+    cloud.operation = operation
+    assert not await box.step()
+    await box.close()

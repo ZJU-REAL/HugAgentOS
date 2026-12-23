@@ -26,7 +26,7 @@ async def recover_orphan_runs() -> int:
     # Desktop channel runs require a live device lease and a scoped I/O adapter.
     # Neither survives process restart. Fail closed before any tool-effect recovery.
     def _orphaned_channel_runs(db):
-        local_channel_runs = [
+        return [
             (run.run_id, run.chat_id)
             for run in db.query(models.ChatRun)
             .filter(models.ChatRun.status.in_(run_constants.LIVE_STATUSES))
@@ -34,7 +34,7 @@ async def recover_orphan_runs() -> int:
             if (run.request_payload or {}).get("source") == "desktop_channel"
             and run.run_id not in tasks.process_state().active_runs
         ]
-        return local_channel_runs
+
     local_channel_runs = await run_in_session(_orphaned_channel_runs)
     for run_id, chat_id in local_channel_runs:
         if await run_db(

@@ -11,16 +11,13 @@ from sqlalchemy.orm import Session
 from core.auth.constants import ChatAccessLevel, PERMISSION_RANK, PermissionLevel
 
 
-
 def has_permission(current: PermissionLevel, required: PermissionLevel) -> bool:
     return PERMISSION_RANK[current] >= PERMISSION_RANK[required]
 
 
 def resolve_artifact_access(db: Session, user_id: str, owner_id, scope_id) -> PermissionLevel:
     """Resolve access solely from personal ownership."""
-    if owner_id and str(owner_id) == str(user_id):
-        return "admin"
-    return "none"
+    return "admin" if owner_id and str(owner_id) == str(user_id) else "none"
 
 
 # ── 项目权限（CE：个人项目 owner 判定保留） ───────────────────────────────────
@@ -110,9 +107,7 @@ def resolve_chat_access(db: Session, user_id: str, session: ChatSession) -> Chat
 
 
 def can_delete_session(db: Session, user_id: str, session: ChatSession) -> bool:
-    if session is None or session.deleted_at is not None:
-        return False
-    return session.user_id == user_id
+    return resolve_chat_access(db, user_id, session) == "admin"
 
 
 __all__ = [

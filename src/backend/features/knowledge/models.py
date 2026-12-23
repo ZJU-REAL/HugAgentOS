@@ -22,7 +22,6 @@ class KBSpace(Base):
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     deleted_at = Column(UTCDateTime(timezone=True))
-    # Relationships
     user = relationship("UserShadow")
     documents = relationship("KBDocument", back_populates="kb_space", cascade="all, delete-orphan")
     __table_args__ = (
@@ -58,7 +57,6 @@ class KBDocument(Base):
     extra_data = Column("metadata", JSONType, default={})
     uploaded_at = Column(UTCDateTime(timezone=True), default=utc_now)
     deleted_at = Column(UTCDateTime(timezone=True))
-    # Relationships
     kb_space = relationship("KBSpace", back_populates="documents")
     chunks = relationship("KBChunk", back_populates="document", cascade="all, delete-orphan")
     __table_args__ = (
@@ -91,7 +89,6 @@ class KBChunk(Base):
     char_end = Column(Integer)
     created_at = Column(UTCDateTime(timezone=True), default=utc_now)
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
-    # Relationships
     document = relationship("KBDocument", back_populates="chunks")
     __table_args__ = (
         Index("idx_kb_chunks_kb_id", "kb_id"),

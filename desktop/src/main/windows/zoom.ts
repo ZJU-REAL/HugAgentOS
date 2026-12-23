@@ -20,7 +20,6 @@ export function createZoomController(prefs: Prefs, sessionWindows: () => Browser
   }
 
   return {
-    current: () => zoom,
     adjust(delta: number) {
       zoom = delta === 0 ? DEFAULT_ZOOM : steppedZoom(zoom, delta);
       const value = zoom;

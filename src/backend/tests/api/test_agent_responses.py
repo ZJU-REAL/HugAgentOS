@@ -37,15 +37,14 @@ def response_client(monkeypatch):
     return TestClient(app), seen, app
 
 
-@pytest.mark.parametrize("stream", [False, True])
-def test_one_endpoint_selects_response_transport(response_client, stream):
+@pytest.mark.parametrize("options", [{"stream": False}, {"stream": True}, {}])
+def test_one_endpoint_selects_response_transport(response_client, options):
     client, seen, _app = response_client
-    result = client.post("/v1/agents/responses", json={
-        "chat_id": "chat-1", "message": "hello", "stream": stream,
-    })
+    body = {"chat_id": "chat-1", "message": "hello", **options}
+    result = client.post("/v1/agents/responses", json=body)
     assert result.status_code == 200
-    assert seen == {"stream": stream}
-    if stream:
+    assert seen == {"stream": options.get("stream", False)}
+    if seen["stream"]:
         assert result.headers["content-type"].startswith("text/event-stream")
         assert result.headers["x-hugagent-user-message-id"] == "user-message-1"
         assert "run_started" in result.text
@@ -54,13 +53,6 @@ def test_one_endpoint_selects_response_transport(response_client, stream):
         assert result.headers["content-type"].startswith("application/json")
         assert result.json()["response"] == "hello"
         assert "data" not in result.json()
-
-
-def test_transport_defaults_to_json(response_client):
-    client, seen, _app = response_client
-    result = client.post("/v1/agents/responses", json={"chat_id": "chat-1", "message": "hello"})
-    assert result.json()["response"] == "hello"
-    assert seen["stream"] is False
 
 
 def test_openapi_declares_both_transports_and_old_posts_are_removed(response_client):

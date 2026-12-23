@@ -1,12 +1,6 @@
-"""路由不得把阻塞式数据库调用压在事件循环上。
+"""路由不得把阻塞式数据库调用压在事件循环上（生产曾因此整进程停摆）。
 
-同步 SQLAlchemy Session 的每一次查询都是阻塞调用。路由声明成 ``async def`` 时它直接跑在
-事件循环上，一次行锁等待就能冻结整个进程：等锁的请求占住事件循环，持锁的请求又要拿回
-事件循环才能收尾释放锁，两边互相干等，全部接口一起停摆（生产曾因站点面板并发只读请求
-触发过一次）。声明成 ``def`` 则由 FastAPI 丢进线程池，阻塞只占一个线程。
-
-因此：用同步会话（``db: Session`` 参数或就地 ``SessionLocal()``）且函数体内没有任何
-``await`` 的路由，必须写成 ``def``。
+用同步会话且函数体内没有任何 ``await`` 的路由必须写成 ``def``，由 FastAPI 放进线程池。
 """
 
 import ast
@@ -17,7 +11,7 @@ BACKEND_ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCANNED_PACKAGES = ("api", "edition_ee")
 
 
-def _is_route(node: ast.AsyncFunctionDef) -> bool:
+def _is_route(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any(
         isinstance(d, ast.Call)
         and isinstance(d.func, ast.Attribute)
@@ -27,11 +21,7 @@ def _is_route(node: ast.AsyncFunctionDef) -> bool:
 
 
 def _uses_sync_session(node: ast.AsyncFunctionDef) -> bool:
-    """声明式（``db: Session``）与就地开的（``with SessionLocal()``）一样算。
-
-    只认参数注解会漏掉后者，而后者一样在事件循环上跑阻塞查询——生产上请求量最大的
-    ``/v1/jobs`` 正是这样从这条守卫底下溜过去的。
-    """
+    # 就地开的 ``with SessionLocal()`` 与 ``db: Session`` 参数一样算。
     if any(
         arg.annotation is not None and ast.unparse(arg.annotation) == "Session"
         for arg in list(node.args.args) + list(node.args.kwonlyargs)

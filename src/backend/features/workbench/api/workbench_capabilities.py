@@ -110,13 +110,10 @@ def file_info(artifact):
     }
 
 def _file_selection_response(
-    db: Session, user: UserContext, key: str, body: Selection, response: Response, *, capability: str | None = None
+    db: Session, user: UserContext, key: str, body: Selection, response: Response, *, capability: str = "file.pick"
 ):
-    args = (db, user.user_id, key, body.revision, body.approvalId, body.fileId)
-    artifact = (
-        grants.select_file(*args, capability, body.instanceId)
-        if capability is not None
-        else grants.select_file(*args, instance_id=body.instanceId)
+    artifact = grants.select_file(
+        db, user.user_id, key, body.revision, body.approvalId, body.fileId, capability, body.instanceId
     )
     qs = urlencode({"revision": body.revision, **({"instanceId": body.instanceId} if body.instanceId else {})})
     return _no_store(

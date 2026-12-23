@@ -70,14 +70,19 @@ def _load_skill_dir(skill_dir: Path) -> Tuple[str, Dict[str, str]]:
     return (skill_dir / SKILL_MD_NAME).read_text(encoding="utf-8"), pack_directory(skill_dir, skip_names={SKILL_MD_NAME})
 
 
+def skill_dirs(plugin_dir: Path) -> List[Path]:
+    """The bundle's ``skills/*/`` directories that hold a SKILL.md, by name."""
+    skills_root = plugin_dir / "skills"
+    if not skills_root.is_dir():
+        return []
+    return [c for c in sorted(skills_root.iterdir()) if c.is_dir() and (c / SKILL_MD_NAME).is_file()]
+
+
 def _discover_skills(plugin_dir: Path) -> List[NormalizedSkill]:
     out: List[NormalizedSkill] = []
-    skills_root = plugin_dir / "skills"
-    if skills_root.is_dir():
-        for child in sorted(skills_root.iterdir()):
-            if child.is_dir() and (child / SKILL_MD_NAME).is_file():
-                content, extra = _load_skill_dir(child)
-                out.append(NormalizedSkill(name=child.name, skill_content=content, extra_files=extra))
+    for child in skill_dirs(plugin_dir):
+        content, extra = _load_skill_dir(child)
+        out.append(NormalizedSkill(name=child.name, skill_content=content, extra_files=extra))
     if (plugin_dir / SKILL_MD_NAME).is_file():
         content, extra = _load_skill_dir(plugin_dir)
         extra = {k: v for k, v in extra.items() if k != "plugin.json" and not k.startswith(_ROOT_SKIP_PREFIXES)}
@@ -92,10 +97,9 @@ def _find_mcp_map(plugin_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(obj, dict):
             return
         inner = obj.get("mcpServers") if isinstance(obj.get("mcpServers"), dict) else obj
-        if isinstance(inner, dict):
-            for k, v in inner.items():
-                if isinstance(v, dict):
-                    merged[str(k)] = v
+        for k, v in inner.items():
+            if isinstance(v, dict):
+                merged[str(k)] = v
 
     for fname in ("mcp.json", ".mcp.json"):
         p = plugin_dir / fname
@@ -114,8 +118,7 @@ def _find_mcp_map(plugin_dir: Path, manifest: Dict[str, Any]) -> Dict[str, Any]:
                         merged[str(item["server_id"])] = item
         except Exception as exc:  # noqa: BLE001
             logger.warning("plugin mcp/servers.json broken: %s", exc)
-    if isinstance(manifest.get("mcpServers"), dict):
-        _merge(manifest["mcpServers"])
+    _merge(manifest.get("mcpServers"))
     return merged
 
 
@@ -156,11 +159,9 @@ def _normalize_mcp_entry(name: str, raw: Dict[str, Any]) -> NormalizedMcp:
     )
 
 
-def _normalize_required_secrets(
-    manifest: Dict[str, Any], ext: Optional[Dict[str, Any]] = None,
-) -> List[Dict[str, Any]]:
+def _normalize_required_secrets(manifest: Dict[str, Any], ext: Dict[str, Any]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    rs = ext_or_top(manifest, ext or {}, "required_secrets")
+    rs = ext_or_top(manifest, ext, "required_secrets")
     if isinstance(rs, list):
         for item in rs:
             if isinstance(item, str):
@@ -176,15 +177,13 @@ def _normalize_required_secrets(
         for key, spec in uc.items():
             if isinstance(spec, dict):
                 out.append({"key": str(key), "label": str(spec.get("title") or key), "required": bool(spec.get("required", False))})
-    seen, deduped = set(), []
+    deduped: Dict[str, Dict[str, Any]] = {}
     for f in out:
-        if f["key"] not in seen:
-            seen.add(f["key"])
-            deduped.append(f)
-    return deduped
+        deduped.setdefault(f["key"], f)
+    return list(deduped.values())
 
 
-def _collect_dropped(plugin_dir: Path, manifest: Dict[str, Any], kind: str) -> List[Dict[str, str]]:
+def _collect_dropped(plugin_dir: Path, manifest: Dict[str, Any]) -> List[Dict[str, str]]:
     dropped: List[Dict[str, str]] = []
     drop = lambda t, name, reason: dropped.append({"type": t, "name": name, "reason": reason})
 
@@ -216,10 +215,8 @@ def _slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9_-]+", "-", (value or "").lower()).strip("-") or "plugin"
 
 
-def normalize_admin_config(
-    manifest: Dict[str, Any], ext: Optional[Dict[str, Any]] = None,
-) -> Optional[Dict[str, Any]]:
-    ac = ext_or_top(manifest, ext or {}, "admin_config")
+def normalize_admin_config(manifest: Dict[str, Any], ext: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    ac = ext_or_top(manifest, ext, "admin_config")
     if not isinstance(ac, dict) or not isinstance(ac.get("fields"), list) or not ac["fields"]:
         return None
     fields = [
@@ -264,7 +261,7 @@ def normalize_plugin_dir(plugin_dir: Path) -> NormalizedPlugin:
             mcp_map[srv_name] = merged
     mcp = [_normalize_mcp_entry(n, raw) for n, raw in sorted(mcp_map.items())]
 
-    dropped = _collect_dropped(plugin_dir, manifest, kind)
+    dropped = _collect_dropped(plugin_dir, manifest)
     ui, ui_dropped = normalize_ui(ext_or_top(manifest, ext, "ui"))
     dropped.extend(ui_dropped)
 

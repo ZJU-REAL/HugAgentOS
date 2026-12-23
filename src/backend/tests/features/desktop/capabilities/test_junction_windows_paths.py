@@ -6,23 +6,14 @@ from core.infra import directory_links as junction
 from core.infra.directory_links import extended_windows_path as _extended_windows_path, strip_windows_prefix as _strip_windows_prefix
 
 
-def test_drive_path_adds_extended_prefix_and_roundtrips():
-    raw = r"C:\Users\Aaron\long directory\data"
-    native = _extended_windows_path(raw)
-    assert native == "\\\\?\\" + raw
-    assert _strip_windows_prefix(native) == raw
-
-
-def test_unc_keeps_network_server_and_share():
-    raw = r"\\server\share\long directory"
-    native = _extended_windows_path(raw)
-    assert native == r"\\?\UNC\server\share\long directory"
-    assert _strip_windows_prefix(native) == raw
-
-
-def test_existing_extended_prefix_is_not_duplicated():
-    raw = r"\\?\C:\directory\file"
-    assert _extended_windows_path(raw) == raw
+@pytest.mark.parametrize("raw, native", [
+    (r"C:\Users\Aaron\long directory\data", "\\\\?\\" + r"C:\Users\Aaron\long directory\data"),
+    (r"\\server\share\long directory", r"\\?\UNC\server\share\long directory"),
+    (r"\\?\C:\directory\file", r"\\?\C:\directory\file"),
+])
+def test_extended_prefix_keeps_the_path_and_roundtrips(raw, native):
+    assert _extended_windows_path(raw) == native
+    assert _extended_windows_path(_strip_windows_prefix(native)) == native
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires native Windows junctions")

@@ -23,16 +23,9 @@ def _xml_escape(text: str) -> str:
 
 def split_into_batches(chunks: Sequence[Any], batch_size: int) -> List[List[Tuple[str, Any]]]:
     """把分块切成批，并给每块配一个批内短 ID。"""
-    batches: List[List[Tuple[str, Any]]] = []
-    current: List[Tuple[str, Any]] = []
-    for index, chunk in enumerate(chunks, start=1):
-        current.append((f"c{index:03d}", chunk))
-        if len(current) >= max(1, batch_size):
-            batches.append(current)
-            current = []
-    if current:
-        batches.append(current)
-    return batches
+    numbered = [(f"c{index:03d}", chunk) for index, chunk in enumerate(chunks, start=1)]
+    size = max(1, batch_size)
+    return [numbered[start : start + size] for start in range(0, len(numbered), size)]
 
 def render_candidates_xml(candidates: Sequence[CandidateItem]) -> str:
     lines = []
@@ -55,9 +48,7 @@ def render_chunks_xml(batch: Sequence[Tuple[str, Any]]) -> str:
     return "\n".join(lines)
 
 def _parse_citations(payload: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
-    if not payload:
-        return {}
-    raw = payload.get("citations")
+    raw = (payload or {}).get("citations")
     if not isinstance(raw, dict):
         return {}
     result: Dict[str, List[str]] = {}
@@ -71,9 +62,7 @@ def _parse_citations(payload: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
     return result
 
 def _parse_new_slugs(payload: Optional[Dict[str, Any]]) -> Tuple[List[CandidateItem], Dict[str, List[str]]]:
-    if not payload:
-        return [], {}
-    raw = payload.get("new_slugs")
+    raw = (payload or {}).get("new_slugs")
     if not isinstance(raw, list):
         return [], {}
     entities = [e for e in raw if isinstance(e, dict) and str(e.get("type") or "") == "entity"]

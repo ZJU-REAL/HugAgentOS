@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentProps } from 'react';
 import { Input, Segmented } from 'antd';
 import { RotateCw } from 'lucide-react';
 import { getApiUrl, isLocalProject, apiRequest, projectTargetHeaders, unwrapData, type ApiKeyItem } from '../../api';
@@ -14,7 +14,17 @@ import { Blank, IconButton } from '../ui';
 import { t } from '../../i18n';
 import '../../styles/api-access.css';
 
-const projectKeys = { list: listProjectApiKeys, create: createProjectApiKey, toggle: toggleProjectApiKey, revoke: revokeProjectApiKey, reveal: revealProjectApiKey };
+const keysPath = (projectId: string, keyId?: string) => `/v1/projects/${encodeURIComponent(projectId)}/api-keys${keyId ? '/' + encodeURIComponent(keyId) : ''}`;
+async function keyRequest<T>(projectId: string, path: string, init: RequestInit): Promise<T> {
+  return unwrapData<T>(await apiRequest(path, { headers: projectTargetHeaders(projectId), ...init }));
+}
+const projectKeys: ComponentProps<typeof ApiKeyManager>['api'] = {
+  list: async (id, signal) => (await keyRequest<{ items: ApiKeyItem[] }>(id, keysPath(id), { signal })).items,
+  create: (id, name, expiresInDays, signal) => keyRequest(id, keysPath(id), { signal, method: 'POST', body: JSON.stringify({ name, expires_in_days: expiresInDays }) }),
+  toggle: (id, keyId, enabled, signal) => keyRequest(id, keysPath(id, keyId), { signal, method: 'PATCH', body: JSON.stringify({ enabled }) }),
+  revoke: async (id, keyId, signal) => { await apiRequest(keysPath(id, keyId), { headers: projectTargetHeaders(id), signal, method: 'DELETE' }); },
+  reveal: async (id, keyId, signal) => (await keyRequest<ApiKeyItem>(id, keysPath(id, keyId) + '/reveal', { signal })).api_key || '',
+};
 const newChatId = () => `project-api-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 function CallExample({ projectId }: { projectId: string }) {
@@ -50,34 +60,4 @@ export default function ProjectApiPane({ project }: { project: ProjectDetail }) 
     <div className="jx-projectApi-id">{t('项目 ID')} <span>{project.project_id}</span>
       <CopyButton type="text" size="small" text={project.project_id} aria-label={t('复制项目 ID')} /></div>
   </div>;
-}
-
-interface ProjectApiKey extends ApiKeyItem { project_id: string }
-const base = (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/api-keys`;
-const options = (projectId: string, signal?: AbortSignal) => ({
-  headers: projectTargetHeaders(projectId), signal,
-});
-
-async function listProjectApiKeys(projectId: string, signal?: AbortSignal): Promise<ProjectApiKey[]> {
-  const data = unwrapData<{ items: ProjectApiKey[] }>(await apiRequest(base(projectId), options(projectId, signal)));
-  return data.items;
-}
-async function createProjectApiKey(projectId: string, name: string, expiresInDays: number | null, signal?: AbortSignal): Promise<ProjectApiKey> {
-  return unwrapData(await apiRequest(base(projectId), {
-    ...options(projectId, signal), method: 'POST', body: JSON.stringify({ name, expires_in_days: expiresInDays }),
-  }));
-}
-async function toggleProjectApiKey(projectId: string, keyId: string, enabled: boolean, signal?: AbortSignal): Promise<ProjectApiKey> {
-  return unwrapData(await apiRequest(`${base(projectId)}/${encodeURIComponent(keyId)}`, {
-    ...options(projectId, signal), method: 'PATCH', body: JSON.stringify({ enabled }),
-  }));
-}
-async function revokeProjectApiKey(projectId: string, keyId: string, signal?: AbortSignal): Promise<void> {
-  await apiRequest(`${base(projectId)}/${encodeURIComponent(keyId)}`, { ...options(projectId, signal), method: 'DELETE' });
-}
-async function revealProjectApiKey(projectId: string, keyId: string, signal?: AbortSignal): Promise<string> {
-  const key = unwrapData<ProjectApiKey>(await apiRequest(
-    `${base(projectId)}/${encodeURIComponent(keyId)}/reveal`, options(projectId, signal),
-  ));
-  return key.api_key || '';
 }

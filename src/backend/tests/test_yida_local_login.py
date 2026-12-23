@@ -57,7 +57,6 @@ async def test_local_skill_uses_login_workspace(tmp_path, monkeypatch):
     class Tools:
         def append(self, tool):
             function = tool._func
-            kwargs = {"func_description": tool.description, "permission": getattr(tool, "dispatch_spec", None)}
             self.read = function
     tools = Tools()
     register_sandboxed_view_text_file(tools, [str(tmp_path)], SimpleNamespace(), user_id="owner")

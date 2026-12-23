@@ -91,20 +91,17 @@ async def backfill_missing_api_protocol() -> int:
     return len(updates)
 
 
-async def backfill_missing_reasoning_field() -> int:
-    """给还没记录思考字段的对话上游补上（规则见 ``autofill_reasoning_field``），返回写入的条数。"""
+async def _autofill_pending(wanted, autofill) -> int:
+    """对 ``wanted`` 的上游逐个跑 ``autofill``（就地改 extra），落库并返回写入的条数。"""
     from core.db.threads import run_in_session
-    from core.models.reasoning_fields import autofill_reasoning_field
 
-    pending = await run_in_session(
-        _pending_probes, lambda _name, extra: "reasoning_field" not in extra
-    )
+    pending = await run_in_session(_pending_probes, wanted)
     if not pending:
         return 0
 
     written = await asyncio.gather(
         *(
-            autofill_reasoning_field(
+            autofill(
                 provider=name,
                 base_url=base_url,
                 api_key=api_key,
@@ -122,6 +119,15 @@ async def backfill_missing_reasoning_field() -> int:
     if updates:
         await run_in_session(_save_extra, updates)
     return len(updates)
+
+
+async def backfill_missing_reasoning_field() -> int:
+    """给还没记录思考字段的对话上游补上（规则见 ``autofill_reasoning_field``），返回写入的条数。"""
+    from core.models.reasoning_fields import autofill_reasoning_field
+
+    return await _autofill_pending(
+        lambda _name, extra: "reasoning_field" not in extra, autofill_reasoning_field
+    )
 
 
 async def backfill_missing_thinking_off() -> int:
@@ -129,32 +135,8 @@ async def backfill_missing_thinking_off() -> int:
 
     依赖上面先补好的 ``api_protocol``：关思考的方式是在端点自己那条线上观察出来的。
     """
-    from core.db.threads import run_in_session
     from core.models.thinking_off import autofill_thinking_off, stored_control
 
-    pending = await run_in_session(
-        _pending_probes, lambda _name, extra: stored_control(extra) is None
+    return await _autofill_pending(
+        lambda _name, extra: stored_control(extra) is None, autofill_thinking_off
     )
-    if not pending:
-        return 0
-
-    written = await asyncio.gather(
-        *(
-            autofill_thinking_off(
-                provider=name,
-                base_url=base_url,
-                api_key=api_key,
-                model_name=model_name,
-                extra=extra,
-            )
-            for _, model_name, base_url, api_key, extra, name in pending
-        )
-    )
-    updates = [
-        (provider_id, extra)
-        for (provider_id, _, _, _, extra, _), wrote in zip(pending, written)
-        if wrote
-    ]
-    if updates:
-        await run_in_session(_save_extra, updates)
-    return len(updates)

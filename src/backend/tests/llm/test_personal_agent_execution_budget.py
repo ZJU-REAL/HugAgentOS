@@ -1,10 +1,10 @@
 """Personal execution does not inherit chat turn budgets."""
+
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.runtime.execution_budget import execution_budget
 

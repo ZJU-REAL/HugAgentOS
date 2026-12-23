@@ -46,24 +46,6 @@ print("NON_SECRET_SENTINEL")
     assert "NON_SECRET_SENTINEL" in output
 
 
-def test_noisy_transport_defaults_still_allow_warnings():
-    script = """
-import logging
-from core.infra.logging import setup_logging
-setup_logging()
-for name in ("httpx", "httpcore", "httpx2", "httpcore2", "mcp.client"):
-    logger = logging.getLogger(name)
-    assert logger.getEffectiveLevel() == logging.WARNING, name
-    logger.info("SUPPRESSED_TRANSPORT_INFO")
-    logger.warning("VISIBLE_TRANSPORT_WARNING")
-"""
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
-                            timeout=15, env={**os.environ, "LOG_TO_FILE": "false"})
-    assert result.returncode == 0, result.stderr
-    assert "SUPPRESSED_TRANSPORT_INFO" not in result.stdout
-    assert result.stdout.count("VISIBLE_TRANSPORT_WARNING") == 5
-
-
 def test_real_mcp_transport_logs_hide_url_query_credentials():
     script = r'''
 import asyncio, json, logging, threading

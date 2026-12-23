@@ -39,7 +39,7 @@
 .jx-spacePreview .jx-chatFooter{display:none;}
 
 /* 搜索 */
-.jx-spaceSearch .ant-modal-container,.jx-spaceSearch .ant-modal-content{padding:6px;}
+.jx-spaceSearch .ant-modal-container{padding:6px;}
 .jx-spaceSearch .ant-input-affix-wrapper{height:44px;margin-bottom:6px;border-bottom:1px solid var(--color-border);border-radius:0;}
 .jx-spaceSearch .ant-input-prefix svg{color:var(--color-text-secondary);}
 .jx-spaceSearch .jx-list{max-height:min(520px,60vh);overflow:auto;}

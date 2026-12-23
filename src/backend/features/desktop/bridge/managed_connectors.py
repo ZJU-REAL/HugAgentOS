@@ -93,11 +93,8 @@ def set_managed_connector_enabled(server_id: str, enabled: bool) -> bool:
     st = bridge_identity.get_state()
     if not capabilities_enabled() or not bridge_auth.bridge_enabled() or not st:
         return False
-    profile = account_profile(st)
-    if not profile:
-        return False
     try:
-        mcp_json.set_managed_enabled(profile, str(server_id), bool(enabled))
+        mcp_json.set_managed_enabled(account_profile(st), str(server_id), bool(enabled))
     except mcp_json.McpJsonError:
         return False
     return True

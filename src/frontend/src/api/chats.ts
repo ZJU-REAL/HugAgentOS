@@ -1,6 +1,6 @@
 import type { ChatItem, ReferencableChat } from '../types';
 import type { EditionChatDetailFields } from '../editionModelTypes';
-import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest, apiDelete, apiGet, apiPatch, apiPost, apiPut } from './core';
+import { apiRequest, authFetch, chatTargetHeaders, type CreateSessionRequest, getApiUrl, isHybridDual, isLocalChat, isLocalProject, type JsonObject, type PaginatedData, registerLocalChat, type SessionListResponse, toChatItem, toTimestamp, unwrapData, type UpdateSessionRequest, apiDelete, apiGet, apiPatch, apiPost, apiPut, withQuery } from './core';
 
 export async function listSessions(
   page: number = 1, pageSize: number = 50, options: { background?: boolean } = {},
@@ -67,12 +67,9 @@ export async function listReferencableChats(params: {
   excludeChatId?: string;
   limit?: number;
 } = {}): Promise<ReferencableChat[]> {
-  const qs = new URLSearchParams();
-  if (params.q) qs.set('q', params.q);
-  if (params.projectId) qs.set('project_id', params.projectId);
-  if (params.excludeChatId) qs.set('exclude_chat_id', params.excludeChatId);
-  qs.set('limit', String(params.limit ?? 20));
-  const data = await apiGet<{ items: ReferencableChat[] }>(`/v1/chats/referencable?${qs.toString()}`);
+  const data = await apiGet<{ items: ReferencableChat[] }>(withQuery('/v1/chats/referencable', {
+    q: params.q, project_id: params.projectId, exclude_chat_id: params.excludeChatId, limit: params.limit ?? 20,
+  }));
   return Array.isArray(data.items) ? data.items : [];
 }
 
@@ -155,13 +152,7 @@ interface ToolCallResultPayload {
   truncated: boolean;
 }
 
-/**
- * 按需取回某个工具调用的完整结果。
- *
- * 历史列表只下发梗概（后端 `_tool_calls_for_history`）：一页 100 条消息、每条挂着
- * 好几张工具卡，把完整结果一起搬进浏览器正是"打开长对话就卡死"的来源。用户真正
- * 展开哪张卡，才来取哪一张。
- */
+/** 按需取回某个工具调用的完整结果：历史列表只下发梗概（后端 `_tool_calls_for_history`），展开卡片时再取。 */
 export async function getToolCallResult(
   chatId: string,
   messageId: string,
@@ -183,15 +174,6 @@ export async function getChatContextState(chatId: string): Promise<ChatContextSt
 }
 
 /** Build "?key=value&..." string while skipping nullish values. */
-function buildQuery(params: Record<string, string | number | undefined | null>): string {
-  const parts: string[] = [];
-  for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === null || v === '') continue;
-    parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
-  }
-  return parts.length > 0 ? `?${parts.join('&')}` : '';
-}
-
 /**
  * Cancel a running chat run. Truly kills the backend asyncio task.
  * `userId` is a fallback for non-cookie auth (mock/dev); production uses cookies.
@@ -199,7 +181,7 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
 export async function cancelChatRun(runId: string, userId?: string, chatId?: string): Promise<void> {
   // runId 无法反查归属，路径推断兜底失效——本机会话需显式传 chatId 打路由头，
   // 否则取消请求落云端，本机任务杀不掉。
-  await apiRequest<unknown>(`/v1/chat-runs/${runId}/cancel${buildQuery({ user_id: userId })}`, {
+  await apiRequest<unknown>(withQuery(`/v1/chat-runs/${runId}/cancel`, { user_id: userId }), {
     method: 'POST',
     headers: { ...chatTargetHeaders(chatId) },
   });
@@ -295,7 +277,7 @@ export async function getActiveChatRun(
   chatId: string,
   userId?: string,
 ): Promise<ActiveChatRun | null> {
-  const data = await apiGet<unknown>(`/v1/chats/${chatId}/active-run${buildQuery({ user_id: userId })}`);
+  const data = await apiGet<unknown>(withQuery(`/v1/chats/${chatId}/active-run`, { user_id: userId }));
   if (!data || typeof data !== 'object') return null;
   return data as ActiveChatRun;
 }
@@ -314,40 +296,6 @@ export interface ActiveChatRunSummary {
 export type RecentRunChat = Pick<ActiveChatRunSummary, 'chat_id' | 'target'>;
 
 /**
- * 当前用户所有还在跑的会话。
- *
- * 单会话的 ``getActiveChatRun`` 只回答"我正打开的这段在不在跑"，换设备登录时
- * 侧边栏对没点开过的会话一无所知。这个接口一次问完，供侧边栏点亮小圆点。
- * ``recentSeconds`` 另要这段时间内起过 run 的会话，让别处发起、两次对账之间
- * 就已跑完的会话也能被发现。
- */
-export async function listActiveChatRuns(
-  recentSeconds = 0,
-): Promise<{ items: ActiveChatRunSummary[]; recent: RecentRunChat[] }> {
-  // 双模式下侧边栏同时挂着本机执行面的会话，那边跑起来的 run 云端并不知道，两边都要问。
-  const targets: Array<'local' | undefined> = isHybridDual() ? [undefined, 'local'] : [undefined];
-  const responses = await Promise.allSettled(
-    targets.map((target) =>
-      apiRequest<unknown>(`/v1/chats/active-runs?recent_seconds=${recentSeconds}`, undefined, target),
-    ),
-  );
-  // 调用方把返回值当成服务端权威快照，没列进来的会话会被灭灯——所以任一面查询失败就整体
-  // 抛错，让调用方保留现有状态等下一轮，绝不能把查不到的一面当成「那边没有在跑的了」。
-  const failed = responses.find((response) => response.status === 'rejected');
-  if (failed?.status === 'rejected') throw failed.reason;
-  const items: ActiveChatRunSummary[] = [];
-  const recent: RecentRunChat[] = [];
-  responses.forEach((response, index) => {
-    if (response.status !== 'fulfilled') return;
-    const target = targets[index];
-    const data = unwrapData<{ items?: ActiveChatRunSummary[]; recent_chat_ids?: string[] }>(response.value);
-    for (const item of data.items ?? []) if (item?.chat_id) items.push({ ...item, target });
-    for (const chatId of data.recent_chat_ids ?? []) recent.push({ chat_id: chatId, target });
-  });
-  return { items, recent };
-}
-
-/**
  * Open the resume SSE stream for an existing run. Returns a fetch Response
  * whose body is an SSE stream — the caller pipes it through the same
  * SSE handler as the live chat stream (see hooks/useStreaming.ts).
@@ -359,8 +307,7 @@ export async function followChatRun(
   userId?: string,
   chatId?: string,
 ): Promise<Response> {
-  const qs = buildQuery({ from: fromOffset, user_id: userId });
-  const url = `${getApiUrl()}/v1/chats/stream/${encodeURIComponent(runId)}${qs || '?from=0'}`;
+  const url = withQuery(`${getApiUrl()}/v1/chats/stream/${encodeURIComponent(runId)}`, { from: fromOffset, user_id: userId });
   return authFetch(url, { method: 'GET', signal, headers: { ...chatTargetHeaders(chatId) } });
 }
 

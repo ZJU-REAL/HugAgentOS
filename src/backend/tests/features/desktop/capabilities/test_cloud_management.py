@@ -92,12 +92,13 @@ def test_cloud_artifact_owned_bytes_reach_installer(cloud_db, tmp_path, monkeypa
 
 def test_official_manager_upgrade_replaces_retired_tools(cloud_db, monkeypatch):
     monkeypatch.setattr(plugin_projection, "refresh_after_change", lambda *_: None)
+    monkeypatch.setattr("core.harness.registry.run_capabilities.has_run_capabilities", lambda: False)
     with cloud_db() as db:
         plugin_service.install_plugin(db, "skill-manager", owner_user_id="owner")
         db.query(InstalledPlugin).filter_by(slug="skill-manager").one().version = "1.0.0"
-        db.query(AdminMcpServer).filter_by(source_plugin="skill-manager").one().tools_json = [
-            {"name": "register_skill", "inputSchema": {"type": "object"}}
-        ]
+        server = db.query(AdminMcpServer).filter_by(source_plugin="skill-manager").one()
+        server.url = "http://mcp:9112/mcp/"  # address shipped with the 1.0.0 bundle
+        server.tools_json = [{"name": "register_skill", "inputSchema": {"type": "object"}}]
         db.commit()
         assert manager_bundle_upgrade.refresh(db) == 1
         db.expire_all()

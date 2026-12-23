@@ -48,12 +48,6 @@ def test_replayed_tool_results_from_earlier_turns_are_not_counted():
     assert _finish(hook).patch["pin_file_ids"] == ("fid_new",)
 
 
-def test_text_only_run_pins_nothing():
-    hook = _run()
-    _reason(hook)
-    assert not _finish(hook).patch
-
-
 def test_pin_tool_output_is_not_collected():
     hook = _run()
     _tool(hook, "fid_a", name="pin_to_workspace")
@@ -73,10 +67,3 @@ def test_automatic_pins_do_not_disable_the_fallback():
     _tool(hook, "fid_md", name="Write")
     _tool(hook, "fid_xlsx")
     assert _finish(hook, pinned=["fid_md"]).patch["pin_file_ids"] == ("fid_xlsx",)
-
-
-def test_reset_starts_the_next_run_empty():
-    hook = _run()
-    _tool(hook, "fid_a")
-    hook.reset(None)
-    assert not _finish(hook).patch

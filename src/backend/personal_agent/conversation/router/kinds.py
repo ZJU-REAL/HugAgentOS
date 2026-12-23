@@ -7,9 +7,13 @@ Each kind declares how it reads in the history, which context and permissions it
 to the turn, what the user sees when the turn wrote nothing, and how it is settled.
 """
 from dataclasses import dataclass
+from datetime import timedelta
+
+from sqlalchemy import select
 
 from core.db.models import ChatMessage
-from personal_agent.models import PersonalWorkItem
+from core.infra.time import as_utc, utc_now
+from personal_agent.models import PersonalAgent, PersonalMessageInbox, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import (
     BOOTSTRAP_EVENT, CONTEXT_ONLY, EVENT_ROLE, PROACTIVE_RESTORED_KEY, SESSION_RUN_EVENT, TURN_FAILED_REPLY,
 )
@@ -47,8 +51,6 @@ class TriggerKind:
     name = ""
     # May share a turn with other Triggers of the same conversation.
     batchable = True
-    # Starts a turn of its own. False: only taken along by a turn of the same conversation.
-    wakes = True
     # A user's message: the reply answers it and may change tasks.
     from_user = False
 
@@ -89,7 +91,6 @@ def _task(db, trigger):
 
 def _owner(db, trigger):
     """The agent a Trigger belongs to."""
-    from personal_agent.models import PersonalAgent, PersonalMessageInbox
     return db.get(PersonalAgent, db.get(PersonalMessageInbox, trigger.message_id).agent_id)
 
 
@@ -135,14 +136,11 @@ def proactive_row(db, kind, payload):
 FOLLOWUP_SEC = 86400
 
 
-def answers_summary(db, chat_id, triggers, now=None):
+def answers_summary(db, chat_id, triggers):
     """True when the user's messages of a turn answer a proactive summary: one of them quotes it, or it is
     the agent's latest message in the conversation and at most a day old. Decided here, not by the model:
     "按草稿发吧" must not become an ordinary task that sends without asking: the matter was the agent's idea, so
     the task it starts is marked (proactive_tasks.mark_followup) and asks before each outward action."""
-    from sqlalchemy import select
-    from core.infra.time import utc_now
-
     def summary(row):
         return row is not None and row.role == "assistant" and bool((row.extra_data or {}).get("heartbeat"))
     users = [trigger for trigger in triggers if trigger.type.from_user]
@@ -159,23 +157,16 @@ def answers_summary(db, chat_id, triggers, now=None):
         # In an IM conversation the summary is a row of the main conversation: it counts when it was sent
         # there within the day and the agent has said nothing in this conversation since.
         agent = _owner(db, users[0])
-        sent = sent_here(db, agent, rows[0], now)[0] if agent.chat_id != chat_id else None
+        sent = sent_here(db, agent, rows[0])[0] if agent.chat_id != chat_id else None
         return sent is not None and (last is None or last.created_at is None or last.created_at < sent.created_at)
     if not summary(last) or last.created_at is None: return False
-    sent = last.created_at
-    if sent.tzinfo is None:
-        from datetime import timezone
-        sent = sent.replace(tzinfo=timezone.utc)
-    return ((now or utc_now()) - sent).total_seconds() <= FOLLOWUP_SEC
+    return (utc_now() - as_utc(last.created_at)).total_seconds() <= FOLLOWUP_SEC
 
 
-def sent_here(db, agent, message, now=None):
+def sent_here(db, agent, message):
     """(the latest proactive summary, the tasks that wait for approval) sent within the last day to the direct
     IM conversation a user's message came from; (None, []) for a web message. Both live in the main
     conversation, which the agent does not see in the turn of an IM conversation."""
-    from datetime import timedelta
-    from sqlalchemy import select
-    from core.infra.time import utc_now
     origin = (message.extra_data or {}).get("channel_origin") if message is not None else None
     place = (origin or {}).get("msg") or {}
     if not origin or place.get("chat_type") == "group": return None, []
@@ -183,7 +174,7 @@ def sent_here(db, agent, message, now=None):
     def here(other):
         return (bool(other) and other.get("channel_id") == origin.get("channel_id")
                 and (other.get("msg") or {}).get("external_conversation_id") == place.get("external_conversation_id"))
-    since = (now or utc_now()) - timedelta(seconds=FOLLOWUP_SEC)
+    since = utc_now() - timedelta(seconds=FOLLOWUP_SEC)
     summary = next((row for row in db.scalars(select(ChatMessage).where(ChatMessage.chat_id == agent.chat_id,
         ChatMessage.role == "assistant", ChatMessage.created_at >= since).order_by(ChatMessage.chat_seq.desc()).limit(100))
         if (row.extra_data or {}).get("heartbeat") and here(((row.extra_data or {}).get("channel_delivery") or {}).get("origin"))), None)
@@ -207,19 +198,15 @@ class Message(TriggerKind):
         return "user", text
 
     def focus(self, db, trigger):
-        from sqlalchemy import select
-        from personal_agent.models import PersonalMessageTask
         payload = trigger.payload or {}
-        focus = list(payload.get("work_item_ids") or [])
-        if payload.get("reply_to"):
-            focus += list(db.scalars(select(PersonalMessageTask.work_item_id).where(PersonalMessageTask.message_id == payload["reply_to"])))
-        elif trigger.message is not None:
+        focus, answered, waiting = list(payload.get("work_item_ids") or []), payload.get("reply_to"), []
+        if not answered and trigger.message is not None:
             # An IM message that quotes nothing may still answer what was last sent there.
             summary, waiting = sent_here(db, _owner(db, trigger), trigger.message)
-            if summary is not None:
-                focus += list(db.scalars(select(PersonalMessageTask.work_item_id).where(PersonalMessageTask.message_id == summary.message_id)))
-            focus += [task.id for task in waiting]
-        return focus
+            answered = summary.message_id if summary is not None else None
+        if answered:
+            focus += db.scalars(select(PersonalMessageTask.work_item_id).where(PersonalMessageTask.message_id == answered))
+        return focus + [task.id for task in waiting]
 
     def context(self, db, agent, trigger):
         if trigger.message is None or (trigger.payload or {}).get("reply_to") or trigger.message.chat_id == agent.chat_id: return None
@@ -374,8 +361,7 @@ class Heartbeat(TriggerKind):
         # A check that started its task says nothing itself: what it found is in the task's goal, and the
         # task's result is the one message of this check.
         if task_ids: return "delegated"
-        quiet = turn.quiet or heartbeat.is_quiet_text(text)
-        if quiet: return "quiet"
+        if turn.quiet or heartbeat.is_quiet_text(text): return "quiet"
         chat_id = db.get(ChatMessage, reply.id).chat_id
         if heartbeat.is_duplicate(db, chat_id, text, exclude=reply.id): return "duplicate"
         return "alert"

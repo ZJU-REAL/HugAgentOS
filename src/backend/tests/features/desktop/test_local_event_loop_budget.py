@@ -1,16 +1,9 @@
-"""The desktop local backend must answer /health promptly while bridge work runs.
-
-The shell probes ``/health`` every few seconds and marks local mode offline when it
-is slow. These tests pin the properties that keep it fast: no SQL on the request
-path, shell pushes off the event loop, and repeated pushes/imports that carry
-nothing new doing no work.
-"""
+"""The shell marks local mode offline when /health is slow, so bridge work must never delay it."""
 from __future__ import annotations
 
 import asyncio
 import threading
 import time
-from contextlib import nullcontext
 from types import SimpleNamespace
 
 import httpx
@@ -20,9 +13,11 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
+from core.harness.capability_errors import CloudUnavailable
 from features.desktop.bridge import client as bridge
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
+from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 
 @pytest.fixture(autouse=True)
@@ -30,9 +25,6 @@ def _clean_bridge():
     bridge_identity.reset_for_tests()
     yield
     bridge_identity.reset_for_tests()
-
-
-# ── /health ─────────────────────────────────────────────────────────────────
 
 
 def test_health_runs_no_sql_and_sends_no_capability_epoch():
@@ -64,43 +56,8 @@ def test_health_runs_no_sql_and_sends_no_capability_epoch():
     assert all(r.headers.get("x-trace-id") for r in responses)
 
 
-# ── shell pushes ────────────────────────────────────────────────────────────
-
-
 def _token(subject="alice", device="device"):
-    import base64
-    import json
-
-    claims = base64.urlsafe_b64encode(
-        json.dumps({"u": subject, "c": "center", "d": device}).encode()
-    ).decode().rstrip("=")
-    return f"dcap2.{claims}.sig"
-
-
-def test_get_state_does_not_wait_for_a_held_state_lock():
-    bridge_client_state.state = {
-        "cloud_base": "https://cloud.example", "token": _token(), "expires_at": time.time() + 600,
-    }
-    bridge_client_state.state_loaded = True
-    held, release = threading.Event(), threading.Event()
-
-    def hold():
-        with bridge_client_state.state_lock:
-            held.set()
-            release.wait(5)
-
-    worker = threading.Thread(target=hold)
-    worker.start()
-    try:
-        assert held.wait(2)
-        started = time.monotonic()
-        assert bridge_identity.get_state()["cloud_base"] == "https://cloud.example"
-        assert bridge_identity.get_identity_state()["user_center_id"] == "center"
-        assert bridge_identity.current_credentials(bridge_client_state.state)
-        assert time.monotonic() - started < 0.5
-    finally:
-        release.set()
-        worker.join()
+    return signed_token(u=subject, c="center", d=device)
 
 
 def test_cloud_bridge_push_waits_off_the_event_loop(monkeypatch):
@@ -120,7 +77,16 @@ def test_cloud_bridge_push_waits_off_the_event_loop(monkeypatch):
 
     @app.get("/health")
     async def health():
-        return {"ok": True}
+        # Reading the live identity must not wait for the held lock either.
+        state = bridge_identity.get_state()
+        assert bridge_identity.get_identity_state()["user_center_id"] == "center"
+        assert bridge_identity.current_credentials(state)
+        return {"ok": state["cloud_base"] == "https://cloud.example"}
+
+    bridge_client_state.state = {
+        "cloud_base": "https://cloud.example", "token": _token(), "expires_at": time.time() + 600,
+    }
+    bridge_client_state.state_loaded = True
 
     held, release = threading.Event(), threading.Event()
 
@@ -151,7 +117,7 @@ def test_cloud_bridge_push_waits_off_the_event_loop(monkeypatch):
     finally:
         release.set()
         worker.join()
-    assert health.status_code == 200 and latency < 0.5
+    assert health.json() == {"ok": True} and latency < 0.5
     assert pushed.status_code == 200
     assert bridge_identity.get_state()["cloud_base"] == "https://cloud.example"
     assert purges == [], "legacy cleanup runs once at startup, not on every push"
@@ -186,25 +152,6 @@ def test_account_switch_clears_old_manifest_before_new_state_is_visible(monkeypa
     assert seen == [(_token("bob"), None)]
 
 
-def test_startup_purges_legacy_bridge_state_once_on_desktop(monkeypatch):
-    from api.startup import runtime
-
-    purges = []
-    monkeypatch.setattr(bridge_identity, "purge_persisted_state", lambda: purges.append(1))
-    monkeypatch.setattr("features.desktop.auth.bridge.bridge_enabled", lambda: False)
-    asyncio.run(runtime._startup_purge_desktop_bridge())
-    assert purges == []
-    monkeypatch.setattr("features.desktop.auth.bridge.bridge_enabled", lambda: True)
-    asyncio.run(runtime._startup_purge_desktop_bridge())
-    assert purges == [1]
-    # The request path no longer purges lazily.
-    bridge_identity.get_state()
-    assert purges == [1]
-
-
-# ── manifest retry backoff ──────────────────────────────────────────────────
-
-
 def test_failed_manifest_sync_backs_off_exponentially_to_ten_minutes(monkeypatch):
     state = {"cloud_base": "https://cloud.example", "token": _token(), "expires_at": time.time() + 600}
     bridge_client_state.state, bridge_client_state.state_loaded = state, True
@@ -230,73 +177,22 @@ def test_failed_manifest_sync_backs_off_exponentially_to_ten_minutes(monkeypatch
     assert started == [1]
 
 
-def test_successful_manifest_sync_resets_backoff(monkeypatch):
+@pytest.mark.parametrize("status", [304, 401])
+def test_manifest_reply_resets_backoff_or_revokes_the_session(monkeypatch, status):
     state = {"cloud_base": "https://cloud.example", "token": _token(), "expires_at": time.time() + 600}
     bridge_client_state.state, bridge_client_state.state_loaded = state, True
-    bridge_client_state.manifest = {"revision": "r1", "servers": []}
     bridge_client_state.manifest_retry_s = 600.0
     monkeypatch.setattr(
         "features.desktop.bridge.cloud_http.get",
-        lambda *a, **k: SimpleNamespace(status_code=304),
+        lambda *a, **k: SimpleNamespace(status_code=status),
     )
-    bridge.sync_tool_manifest(dict(state))
-    assert bridge_client_state.manifest_retry_s == 0.0
-
-
-# ── 304: nothing to publish ─────────────────────────────────────────────────
-
-
-def _forbid(*_a, **_k):
-    raise AssertionError("a 304 must not rewrite intent rows or the cache file")
-
-
-def test_unchanged_definition_manifest_skips_upserts_and_cache_write(monkeypatch):
-    from features.desktop.bridge import bundles, manifest_cache
-    from features.desktop.capabilities import manifest_order, registry
-
-    state = {"cloud_base": "https://cloud.example", "token": _token()}
-    monkeypatch.setattr(bridge_identity, "account_scope", lambda st: nullcontext())
-    monkeypatch.setattr(registry, "upsert", _forbid)
-    monkeypatch.setattr(registry, "mark_removed", _forbid)
-    monkeypatch.setattr(manifest_cache, "save", _forbid)
-    ready = SimpleNamespace(key="a1", ready=True, content_hash="h", resolved_revision=None)
-    pending = SimpleNamespace(key="a2", ready=False, content_hash="h2", resolved_revision=None)
-    monkeypatch.setattr(registry, "list_installations", lambda **kw: [ready, pending])
-    monkeypatch.setattr(bundles, "revision_for_hash", lambda h: "rev-" + h)
-    ready.resolved_revision = "rev-h"
-    prepared = []
-    monkeypatch.setattr(bundles, "_prepare", lambda kind, st, inst: prepared.append(inst.key))
-
-    kind = "agent"
-    manifest = {"revision": "r1", "entries": [{"agent_id": "a1"}, {"agent_id": "a2"}]}
-    ticket = manifest_order.begin(kind, bridge_identity.require_account_profile(state))
-    snapshot = manifest_order.stamp(manifest, ticket, not_modified=True)
-    assert bundles._reconcile(kind, snapshot, state) == 1
-    assert prepared == ["a2"], "only unfinished packages are retried"
-
-
-def test_unchanged_skill_manifest_skips_upserts_and_cache_write(monkeypatch):
-    from features.desktop.bridge import manifest_cache, skills
-    from features.desktop.capabilities import manifest_order, registry
-
-    state = {"cloud_base": "https://cloud.example", "token": _token()}
-    monkeypatch.setattr(bridge_identity, "account_scope", lambda st: nullcontext())
-    monkeypatch.setattr(registry, "upsert", _forbid)
-    monkeypatch.setattr(registry, "mark_removed", _forbid)
-    monkeypatch.setattr(manifest_cache, "save", _forbid)
-    rows = [
-        SimpleNamespace(key="s1", install_id="i1", ready=True, payload={}),
-        SimpleNamespace(key="s2", install_id="i2", ready=False, payload={}),
-        SimpleNamespace(key="gone", install_id="i3", ready=False, payload={}),
-    ]
-    monkeypatch.setattr(registry, "list_installations", lambda **kw: rows)
-    manifest = {"revision": "r1", "skills": [{"skill_id": "s1"}, {"skill_id": "s2"}]}
-    ticket = manifest_order.begin("skill", bridge_identity.require_account_profile(state))
-    snapshot = manifest_order.stamp(manifest, ticket, not_modified=True)
-    assert skills._reconcile_intent(snapshot, state) == ["i2"]
-
-
-# ── Windows warm-up ─────────────────────────────────────────────────────────
+    if status == 304:
+        bridge.sync_tool_manifest(dict(state))
+        assert bridge_client_state.manifest_retry_s == 0.0 and bridge_identity.get_state()
+        return
+    with pytest.raises(CloudUnavailable):
+        bridge.sync_tool_manifest(dict(state))
+    assert bridge_identity.get_state() is None
 
 
 def test_warmup_reads_each_package_revision_once_per_process(monkeypatch):
@@ -334,9 +230,6 @@ def test_warmup_reads_each_package_revision_once_per_process(monkeypatch):
     warmup.reset_for_tests()
 
 
-# ── model import ────────────────────────────────────────────────────────────
-
-
 @pytest.fixture
 def model_db(tmp_path):
     from core.db.engine import Base
@@ -361,26 +254,9 @@ def _topology(token_ref="desktop-capability:acct"):
     }
 
 
-def test_reimporting_same_topology_is_a_no_op(model_db):
-    from core.db.model_config_revision import read_revision
-    from core.models.repository import get_provider, import_all
-
-    assert import_all(model_db, _topology())["changed"] is True
-    revision = read_revision(model_db)
-    updated = get_provider(model_db, "p1").updated_at
-    result = import_all(model_db, _topology())
-    assert result == {"imported_providers": 1, "imported_roles": 1, "changed": False}
-    assert read_revision(model_db) == revision
-    assert get_provider(model_db, "p1").updated_at == updated
-
-    changed = _topology()
-    changed["providers"][0]["model_name"] = "m2"
-    assert import_all(model_db, changed)["changed"] is True
-    assert read_revision(model_db) != revision
-
-
 def test_import_endpoint_keeps_memory_runtime_when_topology_is_unchanged(model_db, monkeypatch):
     from api.routes.v1 import models as models_route
+    from core.db.model_config_revision import read_revision
     from features.desktop.bridge import model_credentials
 
     monkeypatch.setattr(model_credentials, "sanitize_import", lambda data: data)
@@ -391,12 +267,17 @@ def test_import_endpoint_keeps_memory_runtime_when_topology_is_unchanged(model_d
     monkeypatch.setattr(models_route, "_invalidate_model_caches", lambda: resets.append(1))
     request = SimpleNamespace(headers={})
 
-    def push():
-        return models_route.import_endpoint(
-            models_route.ImportRequest(**_topology()), request, None, model_db
+    def push(model="m"):
+        topology = _topology()
+        topology["providers"][0]["model_name"] = model
+        models_route.import_endpoint(
+            models_route.ImportRequest(**topology), request, None, model_db
         )
 
     push()
     assert resets == [1]
+    revision = read_revision(model_db)
     push()  # e.g. only the shell's capability token rotated
-    assert resets == [1]
+    assert resets == [1] and read_revision(model_db) == revision
+    push("m2")
+    assert resets == [1, 1] and read_revision(model_db) != revision

@@ -1,15 +1,8 @@
 """FastAPI application for HugAgentOS.
 
-This module is the slim orchestrator: it creates the FastAPI instance and
-wires up middleware / error-handlers / routers; the lifespan (startup and
-shutdown steps) comes from api.lifecycle. Heavy logic lives in dedicated sub-modules:
-
-- api.middleware.cors          – CORS setup
-- api.middleware.logging       – HTTP logging & request-size limit
-- api.middleware.error_handler – global exception handlers
-- api.health                   – /health, /ready, /live endpoints
+Creates the FastAPI instance and wires up middleware, error handlers and routers;
+the lifespan (startup and shutdown steps) comes from ``api.lifecycle``.
 """
-
 
 from orchestration.configuration import register_configuration
 register_configuration()
@@ -47,23 +40,10 @@ from features.installed import INSTALLED_FEATURES
 from fastapi import FastAPI
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 
-# ---------------------------------------------------------------------------
-# Bootstrap
-# ---------------------------------------------------------------------------
-
-# Env files are loaded by core.config.settings (repo root only). The bare
-# load_dotenv() that used to live here searched parent directories as well.
 logger = get_logger(__name__)
 
-# ---------------------------------------------------------------------------
-# Create app
-# ---------------------------------------------------------------------------
-
-# The title/docs heading does not hard-code the brand: it defaults to the env
-# brand (settings.branding.product_name), then at runtime the /docs and /redoc
-# custom routes plus _custom_openapi override it live from the admin-platform config.
-# docs_url/redoc_url are set to None to disable FastAPI's default docs routes,
-# replaced by the custom routes below that inject the dynamic title.
+# The brand is not hard-coded: the title defaults to the env brand, and _custom_openapi plus the
+# custom docs routes below (hence docs_url/redoc_url=None) override it live from the admin config.
 app = FastAPI(
     title=f"{settings.branding.product_name} API",
     description="Multi-agent system with MCP integration",
@@ -73,11 +53,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Custom OpenAPI: inject the unified envelope into /v1/* response schemas (see api/openapi.py).
 app.openapi = _build_custom_openapi(app)  # type: ignore[assignment]
 
 
-# Custom docs routes: title follows the admin-platform brand config (replacing FastAPI's default hard-coded app.title).
 @app.get("/docs", include_in_schema=False)
 async def custom_swagger_ui_html():
     return get_swagger_ui_html(
@@ -94,10 +72,6 @@ async def custom_redoc_html():
     )
 
 
-# ---------------------------------------------------------------------------
-# Middleware & error handlers (order matters – last registered runs first)
-# ---------------------------------------------------------------------------
-
 # Registration order is the reverse of execution order (later registrations sit
 # further out and run first). Edition middleware is innermost so CORS can still
 # decorate any edition-specific rejection response.
@@ -108,20 +82,14 @@ setup_cors(app)
 setup_logging_middleware(app)
 setup_error_handlers(app)
 
-# Docker-free local mode: single process, single origin — nginx's `/api` prefix
-# stripping is moved into the process (outermost, runs before routing). Only
-# active when DEPLOY_PROFILE=local; zero impact on the compose path.
+# Docker-free local mode: nginx's `/api` prefix stripping moves into the process
+# (outermost, runs before routing).
 if settings.deploy.is_local:
     from api.local_hosting import setup_local_api_prefix
 
     setup_local_api_prefix(app)
 
-# ---------------------------------------------------------------------------
-# Routers
-# ---------------------------------------------------------------------------
 
-
-# Root endpoint
 @app.get("/", tags=["root"], summary="服务根路径")
 async def root():
     """API 根路径。
@@ -144,16 +112,13 @@ async def root():
     }
 
 
-# Health / monitoring endpoints
 app.include_router(health_router)
 
 # Non-v1 routers (file downloads keep legacy path for artifact URL stability)
 app.include_router(files_router)
 
-# V1 API routers — community-capable routes first, then edition extensions.
-# The CE registry contains no extension entries and the derived tree does not
-# carry their modules. The full repository attaches edition policy dependencies
-# while registering extension routers.
+# V1 API routers — community-capable routes first, then edition extensions with their policy
+# dependencies. The CE tree carries neither the extension entries nor their modules.
 for _name, _router, _ in iter_edition_routers(CE_ROUTERS):
     app.include_router(_router)
 for _name, _router, _feature in iter_edition_routers(EE_ROUTERS):
@@ -161,14 +126,19 @@ for _name, _router, _feature in iter_edition_routers(EE_ROUTERS):
         _router,
         dependencies=edition_router_dependencies(_feature),
     )
-# Optional modules mount their routers only when switched on.
-from features import register_product_tools, register_package_sources, register_resource_owners
+
+from features import (
+    register_catalog_options,
+    register_package_sources,
+    register_product_tools,
+    register_resource_owners,
+)
 
 register_product_tools()
-from features import register_catalog_options
 register_catalog_options()
 register_package_sources()
 register_resource_owners()
+# Optional modules mount their routers only when switched on.
 load_extensions(INSTALLED_FEATURES)
 for _router, _feature in extension_routers():
     app.include_router(_router, dependencies=edition_router_dependencies(_feature))
@@ -179,33 +149,25 @@ app.include_router(sites_serve_router)
 # Unified login entry points: /login + /register (always on, coexisting with mock-sso)
 app.include_router(login_router)
 
-# Mock SSO pages (/mock-sso/*): registered in every mode except pure remote
-# production — serving both as the primary login in mock mode and as a debug
-# fallback entry in local mode.
+# Mock SSO pages (/mock-sso/*): the primary login in mock mode and a debug fallback in local
+# mode; never registered in pure remote production.
 _sso_login_mode = settings.sso.effective_login_mode
 if _sso_login_mode in ("mock", "local"):
     app.include_router(mock_sso_router)
     logger.info("mock_sso_router_registered", login_mode=_sso_login_mode)
 
-# Docker-free local mode: single process hosts the frontend static files + SPA
-# fallback. Must be registered **after all API routes** (the catch-all
-# `/{full_path:path}` only takes unmatched GETs). Zero impact on the compose path.
+# Docker-free local mode: the process also hosts the frontend. Must be registered **after all
+# API routes**: the catch-all `/{full_path:path}` only takes unmatched GETs.
 if settings.deploy.is_local:
     from api.local_hosting import mount_frontend_static
 
     mount_frontend_static(app)
 
-# ---------------------------------------------------------------------------
-# CLI entry point
-# ---------------------------------------------------------------------------
-
 
 def main():
-    """Main entry point for running the server."""
     import uvicorn
 
-    port = settings.server.port
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    uvicorn.run(app, host="0.0.0.0", port=settings.server.port)
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import hashlib
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.evolution.constants import ASSET_SKILL, PATTERN_SUCCESS_SUBSEQUENCE, RISK_HIGH, RISK_MEDIUM
+from core.evolution.constants import ASSET_SKILL, PATTERN_SUCCESS_SUBSEQUENCE, RISK_HIGH
 from core.evolution.cycle import candidate_records, episode_views, graph_candidates, ordering, patterns, promotion
 from core.evolution.evidence.credit import aggregate_finding, assign_credit, confidence_from_evidence
 
@@ -67,7 +67,6 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
     from core.evolution.constants import STATUS_CREATED, STATUS_REJECTED
     from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
 
-    existing_signatures: Dict[str, str] = {}
     covered_tool_sets: List[List[str]] = []
     by_episode_id = {str(v.get("episode_id") or ""): v for v in views}
 
@@ -89,13 +88,12 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
             pattern, episodes=views,
             skill_credit=decision.scores.get("skill", 0.0),
             workflow_credit=decision.scores.get("workflow", 0.0),
-            existing_skill_signatures=existing_signatures,
         )
         if proposal is None:
             continue
         report["proposals"] += 1
 
-        asset_id = proposal.patch_target or ("auto-" + hashlib.sha256(proposal.signature.encode("utf-8")).hexdigest()[:12])
+        asset_id = "auto-" + hashlib.sha256(proposal.signature.encode("utf-8")).hexdigest()[:12]
         sequence = [str(t) for t in proposal.payload.get("tool_sequence", [])]
         supporting = [by_episode_id[e] for e in (proposal.payload.get("episode_ids") or []) if e in by_episode_id]
 
@@ -118,10 +116,7 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
             asset_id=asset_id, proposer="promotion_chain", hypothesis=proposal.rationale,
             views=supporting, tool_sequence=sequence,
             ordering_constraints=[c.to_dict() for c in constraints if c.before in sequence and c.after in sequence],
-            operation="patch" if proposal.patch_target else "new",
-            base_version="current" if proposal.patch_target else "v0",
-            risk_tier=RISK_MEDIUM if proposal.patch_target else RISK_HIGH,
-            scope={"level": "workspace"},
+            operation="new", base_version="v0", risk_tier=RISK_HIGH, scope={"level": "workspace"},
             tenant_id=str((supporting[0].get("tenant_id") if supporting else "") or "default"),
             write_document=False,
         )

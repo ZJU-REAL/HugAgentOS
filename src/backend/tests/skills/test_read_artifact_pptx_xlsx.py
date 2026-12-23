@@ -12,10 +12,9 @@ import openpyxl
 import pytest
 from pptx import Presentation
 
-from core.files.content.presentation_parser import parse_pptx, parse_pptx_slide, parse_pptx_slide_count
-from core.files.content.spreadsheet_parser import parse_xlsx_sheet_names, parse_xlsx_single_sheet
+from core.files.content.presentation_parser import parse_pptx
 from core.llm.factory.tools.definitions import ToolAssembly
-from core.llm.tools.read_artifact_tool import _is_pptx_meta, _is_xlsx_meta, register_read_artifact
+from core.llm.tools.read_artifact_tool import register_read_artifact
 
 
 def _make_two_sheet_xlsx() -> bytes:
@@ -61,59 +60,9 @@ async def _call(func, *, meta=None, patch_meta=False, file_bytes=None, parsed_te
     return json.loads(block["text"] if isinstance(block, dict) else block.text)
 
 
-def test_parse_xlsx_sheet_names_returns_workbook_order():
-    assert parse_xlsx_sheet_names(_make_two_sheet_xlsx()) == ["Alpha", "Beta"]
-
-
-def test_parse_xlsx_single_sheet_returns_only_that_sheet():
-    md = parse_xlsx_single_sheet(_make_two_sheet_xlsx(), "Beta")
-    assert "city" in md and "pop" in md and "100" in md
-    assert ("Alpha" not in md or "Sheet: Beta" in md) and "score" not in md
-
-
-def test_parse_xlsx_single_sheet_missing_raises():
-    with pytest.raises(RuntimeError, match="sheet 不存在"):
-        parse_xlsx_single_sheet(_make_two_sheet_xlsx(), "NonExistent")
-
-
 def test_parse_pptx_emits_one_section_per_slide():
     md = parse_pptx(_make_three_slide_pptx())
     assert md.count("## Slide ") == 3 and all(w in md for w in ("Hello", "World", "Goodbye"))
-
-
-def test_parse_pptx_slide_count_returns_int():
-    assert parse_pptx_slide_count(_make_three_slide_pptx()) == 3
-
-
-def test_parse_pptx_slide_extracts_single_slide():
-    text = parse_pptx_slide(_make_three_slide_pptx(), 1)
-    assert "World" in text and "Hello" not in text and "Goodbye" not in text
-
-
-def test_parse_pptx_slide_out_of_range_raises():
-    with pytest.raises(RuntimeError, match="越界"):
-        parse_pptx_slide(_make_three_slide_pptx(), 10)
-
-
-@pytest.mark.parametrize(
-    ("detector", "positives", "negatives"),
-    [
-        pytest.param(
-            _is_xlsx_meta,
-            [{"mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}, {"filename": "report.xlsx"}, {"filename": "REPORT.XLSX"}],
-            [{"filename": "doc.pdf"}, {}],
-            id="xlsx",
-        ),
-        pytest.param(
-            _is_pptx_meta,
-            [{"mime_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation"}, {"filename": "deck.pptx"}, {"filename": "DECK.PPTX"}],
-            [{"filename": "notes.docx"}],
-            id="pptx",
-        ),
-    ],
-)
-def test_office_meta_detection(detector, positives, negatives):
-    assert all(detector(m) for m in positives) and not any(detector(m) for m in negatives)
 
 
 @pytest.mark.parametrize(

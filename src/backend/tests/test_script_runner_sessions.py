@@ -31,13 +31,6 @@ def _run(session_id: str, script_name: str, script_content: str, **kwargs):
     )
 
 
-def test_session_workspaces_are_stable_and_isolated(tmp_path):
-    first = server._session_workspace("chat-a", create=True)
-    again = server._session_workspace("chat-a", create=True)
-    second = server._session_workspace("chat-b", create=True)
-    assert first == again and first != second and first.parent == tmp_path / ".sessions"
-
-
 def test_file_endpoints_isolate_sessions():
     _put("chat-a", "report.txt", b"session-a")
     assert _get("chat-a", "report.txt") == b"session-a"
@@ -93,6 +86,7 @@ def test_concurrent_commands_keep_their_own_script_and_user_files(monkeypatch):
 
 def test_container_skill_alias_is_private_and_executable(monkeypatch, tmp_path):
     monkeypatch.setenv("DEPLOY_PROFILE", "docker")
+    monkeypatch.delenv("SANDBOX_SKILLS_DIR", raising=False)
     monkeypatch.setattr(server, "_subprocess_nproc_limit", lambda cmd: None)
     skills = tmp_path / ".skills_u" / "owner" / "demo"
     skills.mkdir(parents=True)

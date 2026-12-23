@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from typing import Any, AsyncIterator, Literal
 
@@ -111,12 +110,13 @@ async def stream_turn_events(
             if is_main and tool_name in PLAN_TOOLS:
                 continue
 
-            _is_fast_emit = tool_name in FAST_EMIT_TOOLS
-            if tool_id and tool_id in turn.displayed_tools:
-                if _is_fast_emit and tool_args:
-                    pass  # re-emit with updated args
-                else:
-                    continue
+            # Fast-emit tools are re-emitted with their updated args.
+            if (
+                tool_id
+                and tool_id in turn.displayed_tools
+                and not (tool_name in FAST_EMIT_TOOLS and tool_args)
+            ):
+                continue
             if not tool_payloads._tool_args_ready(tool_name, tool_args):
                 continue
             if tool_id:
@@ -209,10 +209,7 @@ async def stream_turn_events(
                 yield _missing_call
 
             tool_content = payload.get("content", "")
-            try:
-                tool_result_json = json.loads(tool_content) if tool_content else {}
-            except json.JSONDecodeError:
-                tool_result_json = {"result": tool_content}
+            tool_result_json = ontology_evidence._parse_tool_result_value(tool_content or "")
 
             if is_skill_result:
                 _sid = turn.skill_id_by_tool_id.get(

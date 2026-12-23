@@ -20,11 +20,21 @@ logger = logging.getLogger(__name__)
 
 from .me_capabilities import _require_flag, _get_own_skill, USER_SKILL_FILE_MAX_BYTES
 
-# ── Private skill file management (read/write/delete/upload of files inside the skill folder) ──
-
 
 class UserSkillFileUpdate(BaseModel):
     content: str = Field(..., description="文件内容（UTF-8 文本）")
+
+
+def _writable_path(filename: str, size: int) -> str:
+    """The normalized path of a file being written; rejects SKILL.md and oversized content."""
+    filename = validate_skill_file_path(filename)
+    if filename == SKILL_MD_NAME:
+        raise BadRequestError(message="SKILL.md 请在「编辑技能」表单中修改")
+    if size > USER_SKILL_FILE_MAX_BYTES:
+        raise BadRequestError(
+            message=f"文件过大（上限 {USER_SKILL_FILE_MAX_BYTES // (1024 * 1024)}MB）"
+        )
+    return filename
 
 
 @router.get("/skills/{skill_id}/files/{filename:path}", summary="读取我的技能文件")
@@ -46,9 +56,10 @@ def get_my_skill_file(
     if filename not in extra:
         raise ResourceNotFoundError("skill_file", filename)
     stored = extra[filename]
-    if is_binary_value(stored):
-        return success_response(data={"filename": filename, "content": "", "is_binary": True})
-    return success_response(data={"filename": filename, "content": stored, "is_binary": False})
+    binary = is_binary_value(stored)
+    return success_response(
+        data={"filename": filename, "content": "" if binary else stored, "is_binary": binary}
+    )
 
 
 @router.put("/skills/{skill_id}/files/{filename:path}", summary="保存我的技能文件")
@@ -67,13 +78,7 @@ def save_my_skill_file(
         return success_response(data=local_editor.file_change(str(user.user_id), skill_id, filename, body.content.encode("utf-8")))
     _require_flag(str(user.user_id), db, "can_add_skill", "自助添加技能")
 
-    filename = validate_skill_file_path(filename)
-    if filename == SKILL_MD_NAME:
-        raise BadRequestError(message="SKILL.md 请在「编辑技能」表单中修改")
-    if len(body.content.encode("utf-8")) > USER_SKILL_FILE_MAX_BYTES:
-        raise BadRequestError(
-            message=f"文件过大（上限 {USER_SKILL_FILE_MAX_BYTES // (1024 * 1024)}MB）"
-        )
+    filename = _writable_path(filename, len(body.content.encode("utf-8")))
     row = _get_own_skill(db, str(user.user_id), skill_id)
     skill_store.set_files(row, write={filename: body.content})
     db.commit()
@@ -117,14 +122,8 @@ def upload_my_skill_file(
 
     from core.capabilities.skills.binary_files import encode_upload
 
-    filename = validate_skill_file_path(path or file.filename or "")
-    if filename == SKILL_MD_NAME:
-        raise BadRequestError(message="SKILL.md 请在「编辑技能」表单中修改")
     raw = file.file.read()
-    if len(raw) > USER_SKILL_FILE_MAX_BYTES:
-        raise BadRequestError(
-            message=f"文件过大（上限 {USER_SKILL_FILE_MAX_BYTES // (1024 * 1024)}MB）"
-        )
+    filename = _writable_path(path or file.filename or "", len(raw))
     row = _get_own_skill(db, str(user.user_id), skill_id)
     skill_store.set_files(row, write={filename: encode_upload(filename, raw)})
     db.commit()

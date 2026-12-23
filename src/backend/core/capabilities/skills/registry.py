@@ -13,8 +13,6 @@ _ID_RE = re.compile(r"^[a-z0-9_-]{1,63}$")
 
 @dataclass(frozen=True)
 class AgentSkillMetadata:
-    """Lightweight skill metadata (no instructions loaded)."""
-
     id: str
     name: str
     description: str
@@ -27,8 +25,6 @@ class AgentSkillMetadata:
 
 @dataclass(frozen=True)
 class AgentSkillSpec:
-    """Full skill spec with instructions."""
-
     id: str
     name: str
     description: str
@@ -168,7 +164,6 @@ def _build_spec(raw: str, fallback_id: str, error_prefix: str | None, skill_path
         instructions=instructions,
         inputs=_extract_section_text(body, "Inputs"),
         outputs=_extract_section_text(body, "Outputs"),
-        examples=[],
         skill_path=skill_path if skill_path is not None else f"db:admin/{base['id']}",
     )
 

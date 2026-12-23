@@ -16,7 +16,7 @@ export interface SidebarProjectGroup {
   canAdmin: boolean;
   /** Project creator or team owner: the only roles allowed to remove the project. */
   canDelete: boolean;
-  /** Project is known in the project list (false = only reconstructed as a fallback from leftover chat.projectId) */
+  /** false = not in the project list, rebuilt from a leftover chat.projectId. */
   known: boolean;
   isLocal: boolean;
   isTeam: boolean;
@@ -72,7 +72,7 @@ export function listGetter(key: string): () => ChatItem[] {
 }
 const groupCache = new Map<string, SidebarProjectGroup>();
 function stableGroup(next: SidebarProjectGroup): SidebarProjectGroup {
-  const items = stableList('project:' + next.projectId, next.items);
+  const items = stableList(projectKey(next.projectId), next.items);
   const previous = groupCache.get(next.projectId);
   if (previous && previous.items === items && (Object.keys(next) as (keyof SidebarProjectGroup)[])
     .every(key => key === 'items' || previous[key] === next[key])) return previous;
@@ -97,23 +97,20 @@ export function useSidebarHistory() {
     [projects],
   );
 
-  /** Whether a chat is a "project orphan": its bound project is neither in the project list nor has a locally cached project name
-   *  (typical case: the project was deleted, and the chat fetched back from the backend only has a project_id). Orphans fall back to History,
-   *  avoiding a nameless fallback project group in the sidebar. */
+  /** A chat whose project is neither listed nor has a cached name (typically deleted). Orphans stay in History,
+   *  avoiding a nameless project group. */
   const isProjectOrphan = useCallback(
     (item: ChatItem) =>
       !!item.projectId && !knownProjectIds.has(item.projectId) && !item.projectName,
     [knownProjectIds],
   );
 
-  // Chats owned by a project are nested under it; orphans (see isProjectOrphan) stay in History.
   const historyItems = useMemo(
     () => stableList('history', sortedHistoryList.filter(item => !item.automationRun && (!item.projectId || isProjectOrphan(item)))),
     [sortedHistoryList, isProjectOrphan]);
 
-  // "Projects" section: one group per project in the project list, with its owned chats attached (reusing the pinned+updated-time sort).
-  // When the project list doesn't yet contain a projectId (not fetched / lost access) but a chat has cached a project name, use that name
-  // to build a fallback group, so these chats don't vanish from the sidebar; orphans without even a name fall back to History.
+  // One group per listed project. A project missing from the list (not fetched / lost access) gets a fallback group
+  // under the name its chats cached, so these chats don't vanish from the sidebar.
   const projectGroups = useMemo<SidebarProjectGroup[]>(() => {
     const chatsByProject = new Map<string, ChatItem[]>();
     for (const item of sortedHistoryList) {

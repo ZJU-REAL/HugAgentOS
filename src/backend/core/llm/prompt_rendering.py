@@ -16,23 +16,21 @@ TURBO_LAST_RESORT = (
 )
 
 
-def render_active_prompt(kind: str, db: Optional[Session] = None) -> Optional[str]:
-    """Concatenate enabled parts of the active version into a single string.
+def _join_parts(parts: List[Dict[str, Any]], skip: set) -> str:
+    """启用且非空的段拼成正文，剔除 ``skip`` 里的段。"""
+    return "\n\n".join(
+        content
+        for p in parts
+        if p.get("is_enabled", True)
+        and (content := (p.get("content") or "").strip())
+        and (p.get("part_id") or "").strip() not in skip
+    )
 
-    Returns None if no active version exists in DB (caller should fall back).
-    """
-    v = prompt_versions.get_active_version(kind, db=db)
-    if not v:
-        return None
-    parts = v.get("parts") or []
-    chunks: List[str] = []
-    for p in parts:
-        if not p.get("is_enabled", True):
-            continue
-        content = (p.get("content") or "").strip()
-        if content:
-            chunks.append(content)
-    return "\n\n".join(chunks) if chunks else None
+
+def render_active_prompt(kind: str, db: Optional[Session] = None) -> Optional[str]:
+    """The active version's text, or None when it has none (caller should fall back)."""
+    version = prompt_versions.get_active_version(kind, db=db)
+    return _join_parts(version.get("parts") or [], set()) or None if version else None
 
 
 def render_active_prompt_part(
@@ -98,14 +96,7 @@ def render_kind_segment(
         logger.debug("render %s active prompt failed", kind, exc_info=True)
     if not fs_fallback or kind not in prompt_kinds.KIND_SPECS:
         return ""
-    chunks = [
-        (p.get("content") or "").strip()
-        for p in prompt_files.read_fs_parts(kind)
-        if p.get("is_enabled", True)
-        and (p.get("content") or "").strip()
-        and (p.get("part_id") or "") not in skip
-    ]
-    return "\n\n".join(chunks)
+    return _join_parts(prompt_files.read_fs_parts(kind), skip)
 
 
 def render_active_parts(kind: str, *, db: Optional[Session], skip: set) -> Optional[str]:
@@ -115,14 +106,7 @@ def render_active_parts(kind: str, *, db: Optional[Session], skip: set) -> Optio
     version = prompt_versions.get_active_version(kind, db=db)
     if not version:
         return None
-    chunks = [
-        (p.get("content") or "").strip()
-        for p in (version.get("parts") or [])
-        if p.get("is_enabled", True)
-        and (p.get("content") or "").strip()
-        and (p.get("part_id") or "").strip() not in skip
-    ]
-    return "\n\n".join(chunks) or None
+    return _join_parts(version.get("parts") or [], skip) or None
 
 
 def render_turbo_system_prompt(db: Optional[Session] = None) -> str:

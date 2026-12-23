@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { browsersPath, pythonEnv, releasesRoot, resolvedActive } from '../payload/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 import { pumpOutput, RotatingLog, tailFile } from './logging.ts';
 import { type ManagerState, ownChild } from './state.ts';

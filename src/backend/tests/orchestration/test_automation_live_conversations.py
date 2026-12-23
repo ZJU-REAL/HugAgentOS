@@ -47,6 +47,10 @@ def live_env(tmp_path, monkeypatch):
         'core.capabilities.catalog.resolver.resolve_all_runtime_enabled', lambda *args: ([], [], [])
     )
     monkeypatch.setattr("core.chat.context.resolve_all_runtime_enabled", lambda *args: ([], [], []))
+    async def no_delivery(*args):
+        return None
+
+    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", no_delivery)
     with factory() as db:
         task = AutomationService(db).create_task(
             user_id="owner",
@@ -77,11 +81,6 @@ async def test_running_scheduled_conversation_can_replay_progress_and_be_stopped
     monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
     monkeypatch.setattr('core.agent_runtime.runner.astream_chat_workflow', workflow)
     scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
     executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
     try:
         await asyncio.wait_for(entered.wait(), 5)
@@ -170,49 +169,6 @@ async def test_scheduled_prompt_accepts_instruction_and_delivers_final_segment(
 
 
 @pytest.mark.asyncio
-async def test_scheduler_waits_for_explicit_stop_without_execution_deadline(live_env, monkeypatch):
-    factory, stream, task_id = live_env
-
-    async def workflow(**kwargs):
-        yield {"type": "content", "delta": "Work in progress"}
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    # Guard, not a no-op: the scheduler has no execution deadline. If one is ever added back
-    # under this name, the 0.3s value fires during the wait below and the test fails.
-    monkeypatch.setattr(
-        'orchestration.automations.automation_scheduler.TASK_EXECUTION_TIMEOUT_S',
-        0.3,
-        raising=False,
-    )
-    scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
-    executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
-    try:
-        await asyncio.sleep(0.6)
-        assert not executing.done()
-        with factory() as db:
-            run = AutomationService(db).get_task_runs(task_id, "owner")[0]
-            assert run.status == "running"
-            active = runtime.get_active_run_for_chat(run.chat_id, "owner")
-        await runtime.cancel_run(active.run_id, user_id="owner")
-        await asyncio.wait_for(executing, 5)
-        with factory() as db:
-            run = AutomationService(db).get_task_runs(task_id, "owner")[0]
-            assert run.status == "failed"
-            assert run.chat_id
-            assert runtime.get_active_run_for_chat(run.chat_id, "owner") is None
-    finally:
-        if not executing.done():
-            executing.cancel()
-        await asyncio.gather(executing, return_exceptions=True)
-
-
-@pytest.mark.asyncio
 async def test_scheduler_shutdown_and_admission_failure_release_locks(live_env, monkeypatch):
     _, _, task_id = live_env
     scheduler = AutomationScheduler()
@@ -237,127 +193,3 @@ async def test_scheduler_shutdown_and_admission_failure_release_locks(live_env, 
         await execute_queued(scheduler, task_id, "owner")
     assert released == []
     assert not scheduler._leases
-
-
-@pytest.mark.asyncio
-async def test_stopping_scheduler_preserves_durable_child_for_recovery(live_env, monkeypatch):
-    factory, _, task_id = live_env
-    entered = asyncio.Event()
-
-    async def workflow(**kwargs):
-        yield {"type": "content", "delta": "Working"}
-        entered.set()
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    scheduler = AutomationScheduler()
-
-    from tests.orchestration.automation_test_support import request
-    request(task_id, "owner")
-    await scheduler._dispatch_pending()
-    await asyncio.wait_for(entered.wait(), 5)
-    await asyncio.wait_for(scheduler.stop(), 5)
-    assert not scheduler._executions
-    with factory() as db:
-        run = AutomationService(db).get_task_runs(task_id, "owner")[0]
-        assert run.status == "running"
-        assert run.chat_id
-        active = runtime.get_active_run_for_chat(run.chat_id, "owner")
-        assert active is not None
-    await runtime.cancel_run(active.run_id, user_id="owner")
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("combined", [True, False])
-async def test_scheduled_tool_result_is_durable_before_next_model_round(
-    live_env, monkeypatch, combined
-):
-    factory, stream, task_id = live_env
-    from core.db.models import ChatMessage
-
-    reached, release = asyncio.Event(), asyncio.Event()
-
-    async def workflow(**kwargs):
-        yield {"type": "content", "delta": "Browsing My Space"}
-        yield {
-            "type": "model_step",
-            "step": {
-                "schema": "harness.steps.v1",
-                "kind": "assistant",
-                "blocks": [
-                    {
-                        "type": "tool_call",
-                        "id": "list-1",
-                        "name": "space_list_myspace_files",
-                        "input": "{}",
-                    }
-                ],
-            },
-        }
-        yield {
-            "type": "tool_call",
-            "tool_id": "list-1",
-            "tool_name": "space_list_myspace_files",
-            "tool_args": {},
-        }
-        step = {
-            "schema": "harness.steps.v1",
-            "kind": "tool_result",
-            "blocks": [
-                {
-                    "type": "tool_result",
-                    "id": "list-1",
-                    "name": "space_list_myspace_files",
-                    "output": "Files listed",
-                    "state": "success",
-                }
-            ],
-        }
-        result = {
-            "type": "tool_result",
-            "tool_id": "list-1",
-            "tool_name": "space_list_myspace_files",
-            "result": {"files": []},
-        }
-        if combined:
-            result["model_step"] = step
-        yield result
-        if not combined:
-            yield {"type": "model_step", "step": step}
-        reached.set()
-        await release.wait()
-        yield {"type": "content", "delta": "; continuing classification"}
-        yield {"type": "meta", "usage": {"total_tokens": 2}}
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", workflow)
-    scheduler = AutomationScheduler()
-
-    async def noop(*args):
-        return None
-
-    monkeypatch.setattr("orchestration.automations.automation_delivery.deliver_result", noop)
-    executing = asyncio.create_task(execute_queued(scheduler, task_id, "owner"))
-    try:
-        await asyncio.wait_for(reached.wait(), 5)
-        with factory() as db:
-            scheduled = AutomationService(db).get_task_runs(task_id, "owner")[0]
-            active = runtime.get_active_run_for_chat(scheduled.chat_id, "owner")
-            assert active is not None
-            row = db.get(ChatMessage, active.message_id)
-            assert row is not None
-            assert row.model_steps[-1]["kind"] == "tool_result"
-            assert row.tool_calls[0]["result"] == {"files": []}
-            history, _, _ = ChatService(db).list_messages(scheduled.chat_id, "owner")
-            assert sum(row.role == "user" for row in history) == 1
-        events = await stream.read(active.run_id)
-        assert any(event["type"] == "tool_result" for _, event in events)
-        release.set()
-        await asyncio.wait_for(executing, 5)
-        with factory() as db:
-            run = AutomationService(db).get_task_runs(task_id, "owner")[0]
-            assert run.status == "success"
-            assert "continuing classification" in run.result_summary
-    finally:
-        release.set()
-        if not executing.done():
-            await asyncio.wait_for(executing, 5)

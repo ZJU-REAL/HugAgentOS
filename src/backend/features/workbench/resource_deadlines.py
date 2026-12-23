@@ -8,7 +8,6 @@ from core.capabilities.plugins.resources.deadlines import provider_for
 from core.capabilities.plugins.resources.owners import runtime_session
 
 def invalidate(db, row):
-    from features.workbench import external
     rid, user = row.resource_id, row.user_id
     db.commit()
     runtime(db, user)
@@ -53,14 +52,8 @@ def _arming(db, resource_id, require_background):
     digest = hashlib.sha256(
         json.dumps(
             [
-                row.resource_id,
-                row.user_id,
-                row.application_key,
-                row.instance_id,
-                row.install_id,
-                row.revision,
-                row.scope,
-                source,
+                row.resource_id, row.user_id, row.application_key, row.instance_id,
+                row.install_id, row.revision, row.scope, source,
             ],
             sort_keys=True,
         ).encode()

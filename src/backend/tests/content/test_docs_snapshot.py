@@ -1,66 +1,43 @@
-"""Docs content snapshot export/import helpers and the /v1/content/docs routes."""
-
-from __future__ import annotations
+"""Docs content snapshot export/import and the /v1/content/docs routes."""
 
 import pytest
-
+from api.deps import require_config
+from api.routes.v1 import content
 from core.db.models import ContentBlock
-from core.files.content.content_blocks import (
-    ContentSnapshotError,
-    build_docs_snapshot,
-    import_docs_snapshot,
-)
+from core.files.content.content_blocks import ContentSnapshotError, import_docs_snapshot
 from core.infra.time import utc_now
 from tests.http_support import make_api_client
 
 
 @pytest.fixture
 def seeded(db_session):
-    db_session.add_all(
-        [
-            ContentBlock(id="docs_updates", payload=[{"title": "old"}], updated_at=utc_now()),
-            ContentBlock(id="docs_capabilities", payload=[{"title": "cap"}], updated_at=utc_now()),
-        ]
-    )
+    old = [{"title": "old"}]
+    db_session.add(ContentBlock(id="docs_updates", payload=old, updated_at=utc_now()))
     db_session.commit()
     return db_session
 
 
-def test_export_contains_stored_blocks(seeded):
-    snapshot = build_docs_snapshot(seeded)
-
-    assert snapshot["schema_version"] == 1
-    assert snapshot["blocks"]["updates"]["payload"] == [{"title": "old"}]
-    assert snapshot["blocks"]["capabilities"]["payload"] == [{"title": "cap"}]
+def _snapshot(title, **extra):
+    return {"blocks": {"updates": {"payload": [{"title": title}]}}, **extra}
 
 
-def test_import_overwrites_and_stamps_default_author(seeded):
-    result = import_docs_snapshot(
-        seeded,
-        {
-            "schema_version": 1,
-            "blocks": {
-                "updates": {"payload": [{"title": "new"}]},
-                "capabilities": {"payload": [{"title": "cap2"}]},
-            },
-        },
-        overwrite=True,
-        default_updated_by="tester",
+def test_export_and_import_routes(seeded):
+    client = make_api_client(
+        content.router, db_session=seeded, overrides={require_config: lambda: None}
     )
+    exported = client.get("/v1/content/docs/export").json()["data"]
+    assert exported["schema_version"] == 1
+    assert exported["blocks"]["updates"]["payload"] == [{"title": "old"}]
 
-    assert result["count"] == 2
+    imported = client.post("/v1/content/docs/import", json=_snapshot("via-api", schema_version=1))
+    assert imported.status_code == 200, imported.text
+    seeded.expire_all()
     row = seeded.get(ContentBlock, "docs_updates")
-    assert row.payload == [{"title": "new"}]
-    assert row.updated_by == "tester"
+    assert (row.payload, row.updated_by) == ([{"title": "via-api"}], "admin_import")
 
 
 def test_import_without_overwrite_skips_existing(seeded):
-    result = import_docs_snapshot(
-        seeded,
-        {"blocks": {"updates": {"payload": [{"title": "ignored"}]}}},
-        overwrite=False,
-    )
-
+    result = import_docs_snapshot(seeded, _snapshot("ignored"), overwrite=False)
     assert result["skipped"] == ["updates"] and result["count"] == 0
     assert seeded.get(ContentBlock, "docs_updates").payload == [{"title": "old"}]
 
@@ -68,7 +45,7 @@ def test_import_without_overwrite_skips_existing(seeded):
 @pytest.mark.parametrize(
     "snapshot",
     [
-        {"schema_version": 2, "blocks": {"updates": {"payload": []}}},
+        _snapshot("new", schema_version=2),
         {"blocks": {"no_such_block": {"payload": []}}},
         {"blocks": {"updates": {"payload": {"not": "a list"}}}},
         {"blocks": {}},
@@ -77,25 +54,3 @@ def test_import_without_overwrite_skips_existing(seeded):
 def test_invalid_snapshot_is_rejected(seeded, snapshot):
     with pytest.raises(ContentSnapshotError):
         import_docs_snapshot(seeded, snapshot)
-
-
-def test_export_and_import_routes(seeded):
-    from api.deps import require_config
-    from api.routes.v1 import content as content_route
-    from core.db.engine import get_db
-
-    client = make_api_client(content_route.router, db_session=seeded, overrides={require_config: lambda: None})
-
-    exported = client.get("/v1/content/docs/export")
-    assert exported.status_code == 200, exported.text
-    assert exported.json()["data"]["blocks"]["updates"]["payload"] == [{"title": "old"}]
-
-    imported = client.post(
-        "/v1/content/docs/import",
-        json={"schema_version": 1, "blocks": {"updates": {"payload": [{"title": "via-api"}]}}},
-    )
-    assert imported.status_code == 200, imported.text
-    seeded.expire_all()
-    row = seeded.get(ContentBlock, "docs_updates")
-    assert row.payload == [{"title": "via-api"}]
-    assert row.updated_by == "admin_import"

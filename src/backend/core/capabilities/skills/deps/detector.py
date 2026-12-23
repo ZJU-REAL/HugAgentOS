@@ -133,7 +133,7 @@ def _scan_py_imports(extra_files: Dict[str, str]) -> Tuple[List[Dict[str, Any]],
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     _register(alias.name.split(".", 1)[0], seen, intra)
-            elif isinstance(node, ast.ImportFrom) and not (node.level and node.level > 0) and node.module:
+            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
                 _register(node.module.split(".", 1)[0], seen, intra)
     return list(seen.values()), warnings
 

@@ -3,9 +3,8 @@ from __future__ import annotations
 import threading
 from typing import Any, Dict, Optional, Tuple
 
-# Current retry delay after a failed sync: 30 s doubling to 10 min, reset on success
-# or account switch. Every ``get_cached_manifest`` call can start a retry, so a fixed
-# 30 s window turned a long cloud outage into a full sync pass every 30 s.
+# Current retry delay after a failed sync: 30 s doubling to 10 min, reset on success or
+# account switch. It backs off because every ``get_cached_manifest`` call can start a retry.
 manifest_retry_s = 0.0
 
 state_lock = threading.RLock()

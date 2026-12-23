@@ -9,8 +9,6 @@ from typing import Dict, List, Tuple
 from core.db.engine import SessionLocal
 from features.desktop.constants import EFFECTIVE_CONFIG_TTL_S
 
-# ── 用户有效能力解析（manifest 与网关共用，30s per-user 缓存） ──────────
-
 _effective_cache: Dict[str, Tuple[float, List[str], List[str], Dict[str, dict]]] = {}
 _effective_lock = threading.Lock()
 

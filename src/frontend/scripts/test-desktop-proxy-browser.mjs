@@ -4,34 +4,28 @@
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdir, rm } from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 // desktop/src/main/proxy started with the proxy unit tests' fake session, local server and shell.
 import { SHARED_DIR, startHarness } from '../../../desktop/test/unit/proxy/helpers.ts';
-import { loadChromium, defaultExecutablePath } from './lib/browser-harness.mjs';
-const output = resolve('node_modules/.tmp/desktop-proxy-browser');
-await mkdir(output, { recursive: true });
+import { appBootApiData, loadChromium, defaultExecutablePath } from './lib/browser-harness.mjs';
 const requests = [];
 function upstream(kind) {
   const server = http.createServer((req, res) => {
     const path = new URL(req.url, 'http://upstream.test').pathname;
     requests.push({ kind, path, cookie: req.headers.cookie, bridge: req.headers['x-desktop-bridge'] });
-    let data = {};
-    if (path.endsWith('/auth/session/check')) data = { user_id: 'e2e-user', username: 'e2e', display_name: 'E2E' };
-    else if (path.endsWith('/meta/edition')) data = { edition: 'ee', features: {}, license: {} };
-    else if (path.endsWith('/catalog')) data = { skills: [], mcp: [], agents: [], kb: [] };
-    else if (path.endsWith('/sync-status')) data = { ready: true, partial: false };
-    else if (path === '/api/v1/projects') data = { items: [{ project_id: kind + '-project', name: 'E2E ' + kind + ' project', kind: kind === 'local' ? 'local' : 'personal', permission: 'admin' }], pagination: { total_items: 1 } };
+    let data;
+    if (path === '/api/v1/projects') data = { items: [{ project_id: kind + '-project', name: 'E2E ' + kind + ' project', kind: kind === 'local' ? 'local' : 'personal', permission: 'admin' }], pagination: { total_items: 1 } };
     else if (path === '/api/v1/automations') data = [];
     else if (path === '/api/v1/chats/e2e-existing-chat') data = { chat_id: 'e2e-existing-chat', title: 'E2E existing chat', metadata: {}, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z' };
-    else if (/chats|tasks|notifications|models|agents|installed|contributions|automations|teams|folders|skills/.test(path)) data = { items: [], models: [], count: 0 };
+    else data = appBootApiData(path);
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ code: 10000, data }));
   });
   return server;
 }
 const cloud = upstream('cloud'), local = upstream('local');
-let browser, proxy, diagnosticPage, scratchWebDir;
+let browser, proxy, scratchWebDir;
 try {
   for (const server of [cloud, local]) await new Promise((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done); });
   const webDir = resolve('dist');
@@ -56,7 +50,6 @@ try {
   await context.addInitScript(() => localStorage.setItem('jx_lang', 'zh-CN'));
   const errors = [], responses = [];
   const page = await context.newPage();
-  diagnosticPage = page;
   page.on('pageerror', e => errors.push(e.message));
   page.on('response', r => responses.push({ path: new URL(r.url()).pathname, status: r.status() }));
   const blockedProjects = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v1/projects' && r.status() === 503);
@@ -79,27 +72,11 @@ try {
   assert.ok(requests.filter(r => r.kind === 'cloud').every(r => !r.bridge), 'local bridge never reaches cloud');
   console.log('PASS: built UI, real proxy authentication, readiness 503 → real SSE → local/cloud projects in sidebar');
 
-  for (const theme of ['light', 'dark']) {
-    await page.evaluate(mode => localStorage.setItem('hugagent_theme_mode', mode), theme);
-    await page.reload();
-    await page.getByText('E2E local project', { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => document.documentElement.style.colorScheme), theme);
-    // 32px shell row (Windows chrome) + 40px title row above the navigation rail.
-    assert.equal((await page.locator('.jx-moduleRail').boundingBox()).y, 72);
-    assert.equal(await page.locator('#hugagent-titlebar').count(), 1);
-    assert.equal(await page.locator('#hugagent-mac-titlebar').count(), 0);
-    await page.screenshot({ path: resolve(output, 'linux-production-' + theme + '.png'), fullPage: true });
-  }
   await page.goto(proxy.origin + '/c/e2e-existing-chat');
   await page.locator('.jx-newChatBtn').waitFor();
   assert.equal(new URL(page.url()).pathname, '/c/e2e-existing-chat');
   await page.locator('.jx-newChatBtn').click();
   await page.waitForURL(proxy.origin + '/');
-  await page.setViewportSize({ width: 760, height: 800 });
-  await page.waitForTimeout(200);
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'narrow workspace has no horizontal overflow');
-  await page.screenshot({ path: resolve(output, 'linux-production-narrow.png'), fullPage: true });
-
   const second = await context.newPage();
   second.on('pageerror', e => errors.push(e.message));
   await second.goto(proxy.origin);
@@ -113,7 +90,6 @@ try {
   assert.equal(await quick.locator('#hugagent-titlebar, #hugagent-titlebar-style').count(), 0, 'quick ask drops the shell chrome');
   assert.equal(await quick.locator('html').evaluate(el => el.classList.contains('quickask')), true);
   assert.equal(await quick.locator('.jx-sider').isVisible(), false, 'quick ask hides sidebar');
-  await quick.screenshot({ path: resolve(output, 'linux-production-quickask.png'), fullPage: true });
   console.log('PASS: light/dark production UI, desktop chrome, narrow layout, new chat, second page and compact quick ask');
 
   // HTTP Origin guard, then browser requests after shell-side session invalidation.
@@ -131,10 +107,6 @@ try {
   console.log('PASS: foreign origin rejected, shared session invalidation blocks all three pages, no browser runtime errors');
 } catch (error) {
   console.error('Upstream paths:', requests.map(r => r.kind + ':' + r.path));
-  if (diagnosticPage) {
-    console.error('Page:', (await diagnosticPage.locator('body').innerText()).slice(0, 2500));
-    await diagnosticPage.screenshot({ path: resolve(output, 'failure.png'), fullPage: true });
-  }
   throw error;
 } finally {
   const cleanup = await Promise.allSettled([

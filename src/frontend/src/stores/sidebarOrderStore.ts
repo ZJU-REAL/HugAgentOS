@@ -4,17 +4,10 @@ import { loadJsonPref, saveJsonPref, userScopedKey } from '../storage';
 import { mergeGroupOrder, reorderGroupSequence } from '../utils/sidebarOrder';
 
 /**
- * 侧边栏对话列表的「手动顺序」真源。
+ * 侧边栏对话列表的「手动顺序」真源：一维 chat_id 序列，压住默认的「置顶 + updatedAt 倒序」。
+ * 比较只发生在同一分组内，序列只取相对下标；不在序列里的会话按 updatedAt 排在该组最前。
  *
- * 默认排序是派生的（置顶优先 + updatedAt 倒序），用户一旦手动拖过，就要有一份
- * 显式顺序压住它——否则下一条消息把 updatedAt 一顶，手动摆的位置立刻被冲掉。
- *
- * 数据形态：一维 chat_id 序列。跨分组穿插不影响正确性，因为比较只发生在同一
- * 分组内部（历史/自动化/某个项目），序列只用来取相对下标。
- * 不在序列里的会话＝没被手动排过，按 updatedAt 排在该组最前（新会话自然冒头）。
- *
- * 持久化两层：localStorage（按账号隔离，秒开、离线可用）+ 服务端 users_shadow.metadata
- * （换设备跟随账号）。服务端一旦读到就是真源。
+ * 持久化两层：localStorage（按账号隔离）+ 服务端 users_shadow.metadata；服务端读到就是真源。
  */
 
 const SIDEBAR_ORDER_KEY = 'hugagent_ui_sidebar_order_v1';

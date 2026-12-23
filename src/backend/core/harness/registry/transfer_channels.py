@@ -8,8 +8,13 @@ means registering a channel here, not adding a branch to the transport.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+
+from core.harness.registry._slot import CollectionState
+
+_state = CollectionState(CHANNELS=dict, LOCALIZERS=dict, RECEIVERS=dict)
+registration_state = _state.accessor()
 
 
 @dataclass(frozen=True)
@@ -30,17 +35,17 @@ class UploadReceiver:
 
 
 def register_upload_channel(source_plugin, tool_name, factory, *, receiver=None):
-    registration_state().CHANNELS.setdefault(source_plugin, {})[tool_name] = factory
+    _state.CHANNELS.setdefault(source_plugin, {})[tool_name] = factory
     if receiver is not None:
-        registration_state().RECEIVERS[factory().endpoint] = receiver
+        _state.RECEIVERS[factory().endpoint] = receiver
 
 
 def register_result_localizer(source_plugin, tool_name, localize):
-    registration_state().LOCALIZERS.setdefault(source_plugin, {})[tool_name] = localize
+    _state.LOCALIZERS.setdefault(source_plugin, {})[tool_name] = localize
 
 
 def upload_receiver(endpoint):
-    receiver = registration_state().RECEIVERS.get(endpoint)
+    receiver = _state.RECEIVERS.get(endpoint)
     if receiver is None:
         raise RuntimeError("gateway upload component is not registered")
     return receiver
@@ -48,13 +53,13 @@ def upload_receiver(endpoint):
 
 def upload_channel(source_plugin: str, tool_name: str) -> Optional[UploadChannel]:
     """The declared upload channel for this plugin's tool, if it has one."""
-    factory = registration_state().CHANNELS.get(str(source_plugin or ""), {}).get(tool_name)
+    factory = _state.CHANNELS.get(str(source_plugin or ""), {}).get(tool_name)
     return factory() if factory is not None else None
 
 
 def endpoint_plugin(endpoint: str) -> Optional[str]:
     """Which providing plugin a gateway upload endpoint belongs to."""
-    for slug, tools in registration_state().CHANNELS.items():
+    for slug, tools in _state.CHANNELS.items():
         for factory in tools.values():
             if factory().endpoint == endpoint:
                 return slug
@@ -63,18 +68,4 @@ def endpoint_plugin(endpoint: str) -> Optional[str]:
 
 def result_localizer(source_plugin: str, tool_name: str):
     """Resolve component-owned receipt handling independently of upload transport."""
-    return registration_state().LOCALIZERS.get(source_plugin, {}).get(tool_name)
-
-
-@dataclass
-class RegistrationState:
-    CHANNELS: Dict[str, Dict[str, Callable[[], UploadChannel]]] = field(default_factory=dict)
-    LOCALIZERS: Dict[str, Dict[str, Callable[..., Any]]] = field(default_factory=dict)
-    RECEIVERS: Dict[str, UploadReceiver] = field(default_factory=dict)
-
-
-_REGISTRATIONS = RegistrationState()
-
-
-def registration_state() -> RegistrationState:
-    return _REGISTRATIONS
+    return _state.LOCALIZERS.get(source_plugin, {}).get(tool_name)

@@ -9,10 +9,8 @@ export const STORAGE_KEY = 'hugagent_ui_chat_history_v2';
  *  time blocks the main thread. We coalesce into one write per window. */
 const SAVE_DEBOUNCE_MS = 800;
 
-/** 流式输出期间的写盘间隔。合并写要把磁盘上整棵聊天树 `JSON.parse` 回来、
- *  合并、再整棵 `JSON.stringify` 出去 —— 正文越长越贵，边流边每 0.8 秒来一次
- *  会和正文渲染抢同一条主线程，长回答时两边一起把标签页拖垮。流式期间拉宽到
- *  4 秒；流结束、切标签、关页面都会立刻 flush，不会少存内容。 */
+/** 流式输出期间的写盘间隔。合并写要解析并重新序列化整棵聊天树，会和正文渲染抢主线程；
+ *  流结束、切标签、关页面都会立刻 flush，不会少存内容。 */
 const SAVE_DEBOUNCE_STREAMING_MS = 4000;
 
 let pendingSaveTimer: number | null = null;
@@ -102,20 +100,9 @@ function adoptMessageIdentity(store: ChatStore): ChatStore {
   return mutated ? { ...store, chats } : store;
 }
 
-/** Strip `toolCall.output` from every message before persisting to
- *  localStorage. The full output lives in the backend `ChatMessage.tool_calls`
- *  JSONB column; on refresh / chat switch, `useChatInit`'s lazy-load (gated
- *  by `loadedMsgIds`) calls `/v1/chats/{cid}/messages` and overwrites the
- *  in-memory messages with the complete payload, restoring `output`.
- *
- *  Persisting `output` here would balloon localStorage with multi-MB tool
- *  results (evaluation reports / batch outputs / knowledge-base retrieval), force synchronous
- *  multi-MB `JSON.stringify` on every save, and—on 4GB-RAM machines—stall
- *  the main thread long enough to crash the tab.
- *
- *  This rebuilds the affected branches as fresh objects; the original
- *  in-memory store is untouched, so the active session keeps its full
- *  `output` references for rendering. */
+/** Strip `toolCall.output` before persisting: multi-MB tool results would balloon localStorage and
+ *  stall the main thread on every save. The backend keeps the full output and useChatInit's lazy load
+ *  restores it. Affected branches are rebuilt, so the in-memory store keeps its outputs. */
 function trimForPersistence(store: ChatStore): ChatStore {
   let storeMutated = false;
   const nextChats: ChatStore['chats'] = {};
@@ -195,12 +182,8 @@ export function wasChatDeletedThisSession(id: string): boolean {
   return sessionDeletedChatIds.has(id);
 }
 
-/** 已删除项目的 id。落 localStorage（按账号隔离）而不是只放内存：
- *  合并写盘是按 chat 的 updatedAt 取新者，而"解绑项目"并不改 updatedAt ——
- *  A 窗口删了项目、把 chat 的 projectId 摘掉写回磁盘后，还留着旧绑定的 B 窗口
- *  一写盘就按 updatedAt 平手把绑定又贴了回去。侧边栏于是拿 chat.projectName
- *  兜底造出一个"已删除项目"的分组，新对话就挂在一个并不存在的项目下。
- *  记成跨窗口可见的黑名单后，任何一侧合并时都会把这些绑定清干净。 */
+/** 已删除项目的 id，按账号落 localStorage 让其他窗口可见：合并写盘按 updatedAt 取新者，而"解绑项目"
+ *  不改 updatedAt，还留着旧绑定的窗口一写盘就会把绑定贴回去，侧边栏于是冒出"已删除项目"分组。 */
 const UNBOUND_PROJECTS_KEY = 'hugagent_ui_unbound_projects_v1';
 const UNBOUND_PROJECTS_MAX = 200;
 // 只保留"当前账号"的那一份：换账号时整体丢弃，别把 A 的已删项目带到 B 的会话上。
@@ -268,8 +251,7 @@ export function setStreamingIdsProvider(fn: () => Set<string>) {
 
 /**
  * 按会话粒度合并两棵聊天树：同一 chat 取 updatedAt 较新者（相同时取 preferred 侧）。
- * 过去写盘是"整棵树全量覆盖"——两个标签页各持一份旧快照互相抹掉对方的新消息/
- * 新会话，切标签页（visibilitychange→flush）就稳定触发（问题17 串台的主因之一）。
+ * 整棵覆盖会让两个标签页互相抹掉对方的新消息。
  */
 export function mergeChatStores(
   preferred: ChatStore,
@@ -296,16 +278,9 @@ export function mergeChatStores(
 }
 
 /**
- * 聊天树允许占用的 localStorage 预算。
- *
- * 浏览器给**整个站点**的 localStorage 只有 5MB 左右，而这里存的是全部会话的正文。
- * 长对话 + 长回答几十轮就能把它顶满，后果有两个，都很难查：
- *   1. 本地聊天缓存从此**再也存不进去**（写入静默失败），刷新就掉最近的内容；
- *   2. 更糟的是**连累同源的其它写入**——主题、语言、界面偏好、模型选择这些
- *      小到几十字节的写入也会一起抛 QuotaExceededError。其中发生在 React
- *      渲染/副作用里的那一次，会被顶层错误边界接住，整页变成"页面显示遇到异常"。
- * 所以这里主动留出余量：超预算就按最久未用丢弃老会话。会话正文在后端有完整副本
- * （切回该会话时 useChatInit 会重新拉），本地这份只是加速缓存，丢了不丢数据。
+ * 聊天树允许占用的 localStorage 预算。浏览器给整个站点只有 5MB 左右，顶满后本地聊天缓存存不进去，
+ * 还会连累同源的其它写入（主题、语言、偏好）抛 QuotaExceededError。超预算就按最久未用丢弃老会话：
+ * 正文在后端有完整副本，这份只是加速缓存。
  */
 const PERSIST_BUDGET_BYTES = 3_500_000;
 
@@ -420,15 +395,8 @@ export function flushChatStore() {
   if (payload) performSave(payload.userId, payload.store);
 }
 
-/** 订阅"另一个窗口改了这个账号的聊天树"。
- *
- *  多开窗口时每个页面各持一份内存快照，磁盘只在写盘时按会话粒度合并 ——
- *  所以 A 窗口新建/改名/解绑的会话，B 窗口在刷新之前一直看不到，反过来 B 窗口
- *  随后的一次写盘还会把自己的旧快照贴回磁盘。用户看到的就是"另开一个窗口就冒出
- *  一堆记录 / 对话挂在已删除的项目下，刷新后才正常"。这里监听 storage 事件把
- *  外部改动即时合回内存，两个窗口不再各说各话。
- *
- *  只读不写：回调里不得再触发写盘，否则两个窗口会互相唤醒形成写盘乒乓。 */
+/** 订阅"另一个窗口改了这个账号的聊天树"，把外部改动即时合回内存，否则本窗口随后的写盘会把旧快照
+ *  贴回磁盘。只读不写：回调里不得再触发写盘，否则两个窗口会互相唤醒。 */
 export function subscribeChatStoreChanges(
   userId: string | null | undefined,
   handler: (disk: ChatStore) => void,
@@ -465,15 +433,10 @@ if (typeof window !== 'undefined') {
  * 需要按账号隔离的数据请先用 {@link userScopedKey} 包一下 key。
  */
 /**
- * 写一个 localStorage 项，永不抛。
+ * 写一个 localStorage 项，永不抛：配额按站点算，撑满后写几十字节也会抛 QuotaExceededError，发生在
+ * React 渲染 / 副作用里会让整页退化成错误页。localStorage 写入一律走 writeLocal / removeLocal。
  *
- * 浏览器的 localStorage 配额是**按站点**算的（约 5MB）。一旦被撑满，哪怕只写
- * 几十字节也会抛 QuotaExceededError；而这类写入散落在主题、语言、界面偏好、
- * 模型选择等各处，其中发生在 React 渲染 / 副作用里的那一次会被顶层错误边界接住，
- * 整页退化成"页面显示遇到异常"——一个无关紧要的偏好写不进去，不该有这种后果。
- * 新增的 localStorage 写入一律走这两个函数，别再写裸 setItem / removeItem。
- *
- * @returns 是否真的写进去了（调用方通常不关心）
+ * @returns 是否真的写进去了
  */
 export function writeLocal(key: string, value: string): boolean {
   if (typeof window === 'undefined') return false;
@@ -526,15 +489,9 @@ function nowId(prefix = 'chat') {
   return `${prefix}_${ts}_${rand}`;
 }
 
-/** 只在浏览器里存在、还没在服务端建档的对话 id（点了「新对话」但一句话没发）。
- *
- *  这类 id 刷新后仍会被恢复成「当前对话」，前端随后拿它去问会话详情 / 待确认 /
- *  待回答提问，服务端一律 404。功能上这就是「没东西可恢复」，但浏览器会把每个
- *  404 响应打成红色报错，看着像页面坏了。登记下来，就能在发请求前先跳过。
- *
- *  登记只增不减：这段对话一旦真发了消息，它就有了本地消息、也会进
- *  backendSessionIds，isLocalDraftChat 的另外两个条件不再成立，登记项自然失效。
- *  按账号隔离并封顶，避免长期积累。 */
+/** 只在浏览器里存在、还没在服务端建档的对话 id（点了「新对话」但一句话没发）。刷新后仍会恢复成当前
+ *  对话，登记下来就能跳过那些必然 404 的请求。登记只增不减：真发了消息后 isLocalDraftChat 的另外两个
+ *  条件不再成立，登记项自然失效。按账号隔离并封顶。 */
 const DRAFT_CHAT_IDS_KEY = 'hugagent_ui_draft_chat_ids_v1';
 const DRAFT_CHAT_IDS_MAX = 50;
 

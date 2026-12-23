@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
 import os
 import socket
@@ -367,31 +368,23 @@ def configure_file_parser(
     ])
 
 
+_SEARCH_ENGINES = ["tavily", "baidu", "langsearch", "deepseek"]
+
+
 def configure_search_engine(engine: str, api_key: str) -> None:
     """Write the internet-search engine + key into system_configs."""
-    key_fields = {
-        "tavily": "tavily_api_key",
-        "baidu": "baidu_api_key",
-        "langsearch": "langsearch_api_key",
-        "deepseek": "deepseek_api_key",
-    }
-    if engine not in key_fields:
+    if engine not in _SEARCH_ENGINES:
         raise ValueError(f"不支持的互联网搜索引擎: {engine}")
     _bulk_set_onboard_configs([
         {"key": "internet_search.engine", "value": engine},
-        {"key": f"internet_search.{key_fields[engine]}", "value": api_key},
+        {"key": f"internet_search.{engine}_api_key", "value": api_key},
     ])
 
 
-def report_site_template(verbose: bool = True) -> bool:
+def report_site_template() -> bool:
     """向导里报一句建站模板的状态；铺设本身在安装站点插件时就做了。"""
-    from features.desktop.local.plugins.assets import site_template_home
-
-    home = site_template_home()
-    ready = (home / "init-react-site.sh").is_file()
-    if not verbose:
-        return ready
-    if not ready:
+    home = _site_template_home()
+    if not (home / "init-react-site.sh").is_file():
         _status("  ! 站点模板未就绪，React 建站不可用", file=sys.stderr)
         return False
     tools = _probe_host_tools()
@@ -445,8 +438,6 @@ def _configure_aux_model_step(
         bu = _prompt("  base_url（留空跳过）", "")
         if bu:
             model = _prompt("  模型名", "")
-            import getpass
-
             key = getpass.getpass("  api_key: ").strip()
     if bu and model:
         try:
@@ -466,8 +457,6 @@ def cmd_onboard(args) -> int:
     if args.username and args.password:
         username, password = args.username, args.password
     else:
-        import getpass
-
         print("\n[1/2] 设置管理员账号")
         username = _prompt("  用户名", "admin")
         password = getpass.getpass("  密码: ").strip()
@@ -486,8 +475,6 @@ def cmd_onboard(args) -> int:
         base_url, api_key, model_name = args.model_base_url, args.model_api_key, args.model_name
         context_length = args.model_context_length
     else:
-        import getpass
-
         print("\n[2] 配置对话模型（主模型，OpenAI 兼容端点）")
         print("  会指派给全部对话角色（主智能体 / 子智能体 / 摘要 / 追问 / 记忆 / 计划等）")
         print("  预设：" + " / ".join(_PRESETS))
@@ -558,7 +545,7 @@ def cmd_onboard(args) -> int:
         print("\n[可选] 配置互联网搜索（智能体联网检索用；直接回车跳过）")
         print("  支持 tavily（默认）/ baidu（千帆 AppBuilder）/ langsearch / deepseek。")
         eng = _prompt("  搜索引擎 (tavily/baidu/langsearch/deepseek)", "tavily").strip().lower()
-        search_engine = eng if eng in ("tavily", "baidu", "langsearch", "deepseek") else "tavily"
+        search_engine = eng if eng in _SEARCH_ENGINES else "tavily"
         search_key = _prompt("  API Key（留空跳过）", "")
     if search_key:
         try:
@@ -1025,7 +1012,7 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument("--reranker-base-url", help="重排模型端点（可选，知识库检索增强）")
     po.add_argument("--plugins", help="要安装的插件：逗号分隔 slug / all / none / default（缺省交互选择）")
     po.add_argument("--file-parser-url", help="PDF/文档解析服务 API URL（可选）")
-    po.add_argument("--search-engine", choices=["tavily", "baidu", "langsearch", "deepseek"], help="互联网搜索引擎（可选，默认 tavily）")
+    po.add_argument("--search-engine", choices=_SEARCH_ENGINES, help="互联网搜索引擎（可选，默认 tavily）")
     po.add_argument("--search-api-key", help="互联网搜索 API Key（可选）")
     po.add_argument("--no-test", action="store_true", help="跳过模型连通性实测")
     po.add_argument("--no-serve", action="store_true", help="初始化后不自动起服务")

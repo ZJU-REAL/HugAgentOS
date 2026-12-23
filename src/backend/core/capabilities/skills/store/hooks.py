@@ -125,7 +125,7 @@ def _collect(session, _flush_context, _instances) -> None:
     touched = _skill_ids(session.new) | _skill_ids(session.deleted) | _skill_ids(
         o for o in session.dirty if table_name(o) == _TABLE and session.is_modified(o))
     if touched:
-        session.info.setdefault(_IDS, set()).update(touched)
+        queue(session, touched)
 
 
 @event.listens_for(Session, "do_orm_execute")

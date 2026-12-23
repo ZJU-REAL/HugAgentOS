@@ -11,7 +11,6 @@ from typing import Any, Dict, List, Set
 from core.capabilities.plugins.runtime import (
     activation_history as plugin_activation_history,
     models as plugin_runtime_models,
-    resolution as plugin_resolution,
 )
 from core.llm.factory.tools.definitions import function_tool
 
@@ -104,20 +103,19 @@ def register_load_plugin(
         wanted = (plugin or "").strip().strip("`")
         matches = [
             item for slug, item in deferred_by_slug.items()
-            if wanted == slug or wanted == item.name or wanted.lower() == slug.lower()
+            if wanted == item.name or wanted.lower() == slug.lower()
         ]
-        exact = [item for slug, item in deferred_by_slug.items() if wanted == slug]
+        exact = deferred_by_slug.get(wanted)
         prepared = runtime.get("prepared_run")
-        if prepared is not None and not exact:
+        if prepared is not None and exact is None:
             dir_matches = [
                 item for item in runtime.get("plugin_directory", deferred_by_slug.values())
                 if wanted == item.name or wanted.lower() == item.slug.lower()
             ]
-            if len(dir_matches) > 1:
-                return _text("插件名称有多个来源，请使用目录中的完整标识：" + "、".join(i.slug for i in dir_matches))
-        if prepared is not None and len(matches) > 1 and len(exact) != 1:
-            return _text("插件名称有多个来源，请使用目录中的完整标识：" + "、".join(i.slug for i in matches))
-        target = exact[0] if exact else (matches[0] if matches else None)
+            for found in (dir_matches, matches):
+                if len(found) > 1:
+                    return _text("插件名称有多个来源，请使用目录中的完整标识：" + "、".join(i.slug for i in found))
+        target = exact or (matches[0] if matches else None)
         activated: Set[str] = runtime.setdefault("activated_slugs", set())
         if target is None:
             if wanted in activated:
@@ -200,7 +198,6 @@ def register_load_plugin(
                             key, {**cfg, "read_only": bool(runtime.get("read_only"))},
                             interactions=interactions, scope=scope,
                         )
-                        tools = client.tools
                         await stage.checkpoint()
                     except BaseException as exc:  # noqa: BLE001
                         if client is not None:
@@ -213,7 +210,7 @@ def register_load_plugin(
                         failed_servers.append(key)
                         continue
                     stage.add_client(key, client)
-                    new_tool_names.extend(t.name for t in tools if getattr(t, "name", None))
+                    new_tool_names.extend(t.name for t in client.tools if getattr(t, "name", None))
                 for key in mcp_ids:
                     if key not in wanted_cfgs and key not in failed_servers:
                         failed_servers.append(key)
@@ -289,8 +286,6 @@ def register_load_plugin(
             parts.append("新增工具（下一步即可直接调用）：" + "、".join(f"`{n}`" for n in new_tool_names))
         if skill_lines:
             parts.append("新增技能（使用前必须先用 `view_text_file` 读取所列说明文件）：\n" + "\n".join(skill_lines))
-        if failed_servers:
-            parts.append("以下 MCP 服务连接失败，其工具本轮不可用：" + "、".join(failed_servers))
         if not new_tool_names and not skill_lines:
             parts.append("该插件本轮没有可加载的组件（可能均已被禁用）。")
         return _text("\n".join(parts))

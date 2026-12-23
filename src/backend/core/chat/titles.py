@@ -12,6 +12,19 @@ from core.models.completions.summarizer import get_summarizer
 logger = logging.getLogger(__name__)
 
 
+def _swap(db, row: ChatSession, values: dict) -> int:
+    """Write *values* only while the title and metadata are still what *row* read."""
+    changed = db.query(ChatSession).filter(
+        ChatSession.chat_id == row.chat_id,
+        ChatSession.user_id == row.user_id,
+        ChatSession.title == row.title,
+        ChatSession.extra_data == row.extra_data,
+        ChatSession.deleted_at.is_(None),
+    ).update({**values, ChatSession.updated_at: ChatSession.updated_at}, synchronize_session=False)
+    db.commit()
+    return changed
+
+
 def _claim(chat_id: str, user_id: str, run_id: str) -> str | None:
     with db_engine.SessionLocal() as db:
         row = db.query(ChatSession).filter_by(chat_id=chat_id, user_id=user_id).first()
@@ -32,16 +45,7 @@ def _claim(chat_id: str, user_id: str, run_id: str) -> str | None:
         if not question or question in ("/init", "/初始化指令", "/compact"):
             return None
         claimed = {**meta, "title_generation": {"run_id": run_id, "status": "pending", "fallback": row.title}}
-        changed = db.query(ChatSession).filter(
-            ChatSession.chat_id == chat_id,
-            ChatSession.user_id == user_id,
-            ChatSession.title == row.title,
-            ChatSession.extra_data == row.extra_data,
-            ChatSession.deleted_at.is_(None),
-        ).update({ChatSession.extra_data: claimed, ChatSession.updated_at: ChatSession.updated_at},
-                 synchronize_session=False)
-        db.commit()
-        return question if changed else None
+        return question if _swap(db, row, {ChatSession.extra_data: claimed}) else None
 
 
 def _finish(chat_id: str, user_id: str, run_id: str, title: str | None) -> None:
@@ -59,18 +63,10 @@ def _finish(chat_id: str, user_id: str, run_id: str, title: str | None) -> None:
             manual = bool(meta.get("title_manually_set")) or row.title != generation.get("fallback")
             status = "superseded" if manual else "completed" if title else "failed"
             updated = {**meta, "title_generation": {**generation, "status": status}}
-            values = {ChatSession.extra_data: updated, ChatSession.updated_at: ChatSession.updated_at}
+            values = {ChatSession.extra_data: updated}
             if title and not manual:
                 values[ChatSession.title] = title
-            changed = db.query(ChatSession).filter(
-                ChatSession.chat_id == chat_id,
-                ChatSession.user_id == user_id,
-                ChatSession.title == row.title,
-                ChatSession.extra_data == row.extra_data,
-                ChatSession.deleted_at.is_(None),
-            ).update(values, synchronize_session=False)
-            db.commit()
-            if changed:
+            if _swap(db, row, values):
                 return
     logger.warning("chat_title_update_conflict", extra={"chat_id": chat_id})
 
@@ -84,8 +80,6 @@ async def _generate(chat_id: str, user_id: str, run_id: str, question: str) -> N
             )
         if result:
             title = " ".join(result.split())[:30]
-    except asyncio.CancelledError:
-        raise
     except Exception as exc:
         # Do not expose the user's prompt, model output or provider credentials.
         logger.warning("chat_title_generation_failed: %s", type(exc).__name__)
@@ -113,7 +107,7 @@ def schedule_first_title(chat_id: str, user_id: str, run_id: str) -> asyncio.Tas
 
 @dataclass
 class TitlesState:
-    tasks: set[asyncio.Task] = field(default_factory=lambda: set())
+    tasks: set[asyncio.Task] = field(default_factory=set)
 
 
 _STATE = TitlesState()

@@ -1,19 +1,14 @@
 """The user's own environment, for commands run in a folder the user chose (local mode).
 
-A local project is the user's real folder, so its commands should find what the
-user's terminal finds: Homebrew, pyenv, nvm, cargo, their git and ssh setup. A
-desktop app started from the Dock or Start menu does not have that environment,
-so on POSIX it is read once from a login shell, the way editors resolve it.
+Commands in a local project should find what the user's terminal finds (Homebrew, pyenv, nvm,
+their git and ssh setup). A desktop app started from the Dock or Start menu lacks that
+environment, so on POSIX it is read once from a login shell.
 
-Two things stay as they are:
-
-* Credentials never follow. Like Codex's default ``shell_environment_policy``,
-  any variable whose name looks like a key, secret, token or password is left
-  out, and so are this backend's own process variables.
-* Skill scripts keep their interpreter. Bundled skills run ``python3 <skill>/…``
-  and need the dependencies installed beside the backend, so a small shim in
-  front of the user's PATH sends exactly those calls to ``$PY_BIN`` and every
-  other ``python3`` to the user's own.
+* Credentials never follow: variables whose name looks like a key, secret, token or password
+  are left out, and so are this backend's own process variables.
+* Skill scripts keep their interpreter: bundled skills run ``python3 <skill>/…`` and need the
+  dependencies installed beside the backend, so a shim in front of the user's PATH sends
+  exactly those calls to ``$PY_BIN`` and every other ``python3`` to the user's own.
 """
 
 from __future__ import annotations
@@ -109,10 +104,10 @@ def _parse_login_output(output: bytes) -> dict[str, str]:
 
 @lru_cache(maxsize=1)
 def login_environment() -> dict[str, str]:
-    """The user's login-shell environment, credentials and backend internals removed.
+    """The user's login-shell environment without credentials and backend internals.
 
-    Read once per runner. Falls back to this process's own environment when there
-    is no login shell to ask (Windows) or it does not answer in time.
+    Falls back to this process's environment when there is no login shell to ask (Windows) or
+    it does not answer in time.
     """
     captured: dict[str, str] = {}
     if os.name != "nt":
@@ -172,10 +167,8 @@ def _join_path(*groups: Iterable[str]) -> str:
 def project_environment(managed: Mapping[str, str], workspace_root: str, skill_roots: Iterable[str]) -> dict[str, str]:
     """Environment for a command in a user's folder: theirs, plus what the runner needs.
 
-    ``managed`` is the runner's own clean environment. Its tool directories go
-    after the user's PATH, so the user's ``python3``, ``node`` or ``git`` win.
-    The result is laid over ``managed``, so a managed variable the user does not
-    set (a scratch cache directory, thread limits) stays as the runner had it.
+    The tool directories of ``managed``, the runner's clean environment, go after the user's
+    PATH, so the user's ``python3``, ``node`` or ``git`` win.
     """
     user = login_environment()
     env = dict(user)

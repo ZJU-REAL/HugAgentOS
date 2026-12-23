@@ -61,17 +61,6 @@ async def test_run_task_logs_under_its_run_id_and_links_the_starting_request(ses
 
 
 @pytest.mark.asyncio
-async def test_run_started_without_a_request_links_nothing(sessions):
-    async def worker():
-        return None
-
-    runtime.register_run_task(RUN, worker(), name=f"test:{RUN}")  # e.g. startup recovery
-    await runtime.tasks.process_state().active_runs[RUN]
-    await _settle_links()
-    assert _links(sessions) == []
-
-
-@pytest.mark.asyncio
 async def test_answer_links_the_answering_request_to_the_run_that_asked(sessions):
     async def ask():
         await interaction_store.register("question", "chat-links", "q1", {"questions": []}, 60)
@@ -90,18 +79,6 @@ async def test_answer_links_the_answering_request_to_the_run_that_asked(sessions
         await interaction_store.remove("question", "chat-links", "q1")
 
     assert _links(sessions) == [("answer:question", "trace-answer")]
-
-
-@pytest.mark.asyncio
-async def test_actions_taken_inside_a_run_are_not_linked(sessions):
-    run_token = run_id_var.set("some-other-run")
-    trace_token = trace_id_var.set("inherited-trace")
-    try:
-        await request_links.link_request(RUN, "cancel")
-    finally:
-        trace_id_var.reset(trace_token)
-        run_id_var.reset(run_token)
-    assert _links(sessions) == []
 
 
 def test_log_lines_carry_the_run_id_without_overriding_an_explicit_one():

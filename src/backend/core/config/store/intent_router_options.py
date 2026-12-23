@@ -33,7 +33,8 @@ def truthy(raw: object) -> bool:
     return str(raw or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _slug_list(raw: object) -> tuple[str, ...]:
+def id_list(raw: object) -> tuple[str, ...]:
+    """A comma-separated value as unique, trimmed ids in their given order."""
     return tuple(dict.fromkeys(p.strip() for p in str(raw or "").split(",") if p.strip()))
 
 
@@ -52,7 +53,7 @@ def intent_router_options() -> IntentRouterOptions:
         get = system_config.SystemConfigService.get_instance().get
         enabled = truthy(get("intent_router.enable", "false"))
         strategy = str(get("intent_router.strategy", STRATEGY_SMART_KEEP) or "").strip().lower()
-        candidates = _slug_list(get("intent_router.candidate_slugs", ""))
+        candidates = id_list(get("intent_router.candidate_slugs", ""))
         fallback = str(get("intent_router.fallback_slug", INTENT_ROUTER_DEFAULT_FALLBACK_SLUG) or "").strip()
         timeout = timeout_ms(get("intent_router.timeout_ms", str(SIDE_CALL_DEFAULT_TIMEOUT_MS)))
     except Exception:  # noqa: BLE001 — 配置层异常按未开启处理

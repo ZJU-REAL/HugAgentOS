@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Input, Popover, Select, message } from 'antd';
 import {
   getEmailStatus,
@@ -33,24 +33,17 @@ export function EmailConnect({ target, onChange }: EmailConnectProps = {}) {
   const [showForm, setShowForm] = useState(false);
   const [manual, setManual] = useState(false);
 
-  // form fields
   const [email, setEmail] = useState('');
   const [secret, setSecret] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [ov, setOv] = useState<EmailServerOverrides>({});
 
-  const refresh = useCallback(async (probe = false, silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      setStatus(await getEmailStatus(probe, target));
-    } catch {
-      if (!silent) message.error(t('获取邮箱连接状态失败'));
-    } finally {
-      if (!silent) setLoading(false);
-    }
+  useEffect(() => {
+    setLoading(true);
+    getEmailStatus(true, target).then(setStatus)
+      .catch(() => { message.error(t('获取邮箱连接状态失败')); })
+      .finally(() => setLoading(false));
   }, [target]);
-
-  useEffect(() => { refresh(true); }, [refresh]);
 
   const onConnect = async () => {
     if (!email.trim() || !secret) {

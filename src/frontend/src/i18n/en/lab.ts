@@ -1,54 +1,42 @@
-/** 英文字典（lab 域）：key 为中文原文，value 为英文译文。 */
 export const LAB_DICT: Record<string, string> = {
   '个人': 'Personal',
   '个人智能体': 'Personal Agent',
-  // ── Status labels ──────────────────────────────────────────────
   '已暂停': 'Paused',
   '已停用': 'Disabled',
   '已过期': 'Expired',
 
-  // ── Common actions ─────────────────────────────────────────────
   '编辑': 'Edit',
   '返回': 'Back',
   '已更新': 'Updated',
   '已恢复': 'Resumed',
 
-  // ── AutomationCard ─────────────────────────────────────────────
   '提示词': 'Prompt',
   '计划': 'Plan',
   '单次执行': 'One-time',
   '已执行 {n} 次': 'Executed {n} times',
-  '立即执行': 'Run Now',
   '暂停': 'Pause',
   '恢复': 'Resume',
   '已触发执行': 'Triggered',
   '触发失败': 'Trigger failed',
 
-  // ── AutomationCreateModal ──────────────────────────────────────
   '任务类型': 'Task Type',
   '任务名称': 'Task Name',
   '调度方式': 'Schedule',
   '定时任务创建成功': 'Scheduled task created',
-  '投递目标': 'Delivery target',
   '发送到': 'Send to',
   '渠道会话': 'Channel conversation',
   '群': 'Group',
   '单聊': 'DM',
 
-  // ── AutomationDetailPage ───────────────────────────────────────
   '重新启用': 'Re-enable',
   '已重新启用': 'Re-enabled',
-  '查看详情': 'View Details',
-  '任务内容': 'Task Content',
   '（空）': '(empty)',
   '时区': 'Timezone',
   '执行时间': 'Run Time',
   '已执行': 'Executed',
   '说明': 'Description',
   '执行记录': 'Run History',
-  '手动执行': 'Manual',
 
-  // ── ScheduleSelector ──────────────────────────────────────────
   '每小时': 'Every hour',
   '每天': 'Every day',
   '每周': 'Every week',
@@ -59,80 +47,50 @@ export const LAB_DICT: Record<string, string> = {
   '周五': 'Friday',
   '周六': 'Saturday',
   '周日': 'Sunday',
-  '频率': 'Frequency',
   '星期': 'Day of week',
   '起始分钟': 'Starting minute',
   '第 {m} 分': 'Minute {m}',
 
-  // ── SkillDistillPanel ─────────────────────────────────────────
   '自主循环': 'Autonomous Loop',
 
-  // ── LabPanel ──────────────────────────────────────────────────
   'AI 能力实验性应用': 'Experimental AI Features',
 
-  // ── automationUtils (display labels) ─────────────────────────
   '自定义': 'Custom',
 
-  // cronToHumanReadable interpolated keys
   '每 {n} 小时': 'Every {n} hours',
   '每 {n} 分钟': 'Every {n} minutes',
   '工作日 {time}': 'Weekdays at {time}',
   '每天 {time}': 'Every day at {time}',
   '每{day} {time}': 'Every {day} at {time}',
 
-  // CRON_PRESETS labels
-  '每天 09:00': 'Every day at 09:00',
-
-  // ── Scheduled-task run card ───────────────────────────────────
   '成功率': 'Success Rate',
   '详情': 'Details',
   '{n} 次': '{n} runs',
   '生成中': 'Generating',
 
-  // ── AgentPanel ────────────────────────────────────────────────
-  '选择与启用智能体，并查看其职责边界与路由提示': 'Select and enable agents, view their role boundaries and routing hints',
   '变更记录': 'Change History',
-  '基础信息': 'Basic Info',
-  '用户创建': 'User',
   '角色设定': 'Role Prompt',
   '开场白': 'Welcome Message',
   '能力绑定': 'Capability Bindings',
-  '能力来源': 'Capability Source',
-  '权限边界': 'Permission Boundary',
-  '工具 (MCP)': 'Tools (MCP)',
-  '绑定工具 (MCP)': 'Bound Tools (MCP)',
   '绑定技能': 'Bound Skills',
   '绑定插件': 'Bound Plugins',
   '最大推理轮次': 'Max Reasoning Steps',
-  '共享上下文': 'Shared Context',
-  '变更内容': 'Change',
-  '修改前': 'Before',
-  '修改后': 'After',
   '未填写': 'Not filled',
   '未知用户': 'Unknown user',
 
-  // ── AgentFormFields ───────────────────────────────────────────
   '请输入智能体名称': 'Please enter an agent name',
 
-  // ── AgentFormModal ────────────────────────────────────────────
-  '编辑智能体': 'Edit Agent',
-
-  // ── AgentCreatePage ───────────────────────────────────────────
   '清空': 'Clear',
 
-  // ── 定时任务页（原「自动化」，已拆为侧边栏一级入口） ──
   '新建定时任务': 'New Scheduled Task',
   '每次执行的内容': 'What to do each run',
   '到点后智能体按这段内容执行一次，时间已在上面设置，不用再写“每天”“定时”。\n例如：汇总前一天的客户投诉，按问题类型分类，列出需要跟进的事项': 'At each scheduled time the agent runs this once. The timing is set above, so leave out words like "every day".\ne.g. Summarize yesterday\'s customer complaints by issue type and list the items that need follow-up',
   '例如：客户投诉汇总': 'e.g. Complaint summary',
-  '通过对话创建': 'Create through Chat',
   '首次通过对话创建定时任务需要安装插件，请先在能力中心 → 插件里安装后再创建':
     'To create a scheduled task through chat, first install the plugin from Capability Center → Plugins.',
   '定时任务视图': 'Scheduled task views',
-  '我的定时任务': 'My Scheduled Tasks',
   '未命名任务': 'Untitled task',
 
-  // ── 推荐任务轮播 ──
   '推荐任务': 'Recommended Tasks',
   '上一组': 'Previous',
   '下一组': 'Next',
@@ -149,7 +107,6 @@ export const LAB_DICT: Record<string, string> = {
   '周会提纲': 'Meeting Agenda',
   '梳理本周周会需要的材料：本周关键数据变化、上周遗留事项的进展、需要在会上拍板的决策点，输出成一页会议提纲。': 'Prepare the material for this week\'s meeting: key metric movements, progress on last week\'s open items, and the decisions that need to be made — as a one-page agenda.',
 
-  // ── #51/#52/#53/#56 定时任务表单校验与展示格式 ──
   '执行时间已过，请重新选择一个未来的时间': 'That time has already passed — pick a future time',
   '{s} 秒': '{s}s',
   '{m} 分 {s} 秒': '{m}m {s}s',

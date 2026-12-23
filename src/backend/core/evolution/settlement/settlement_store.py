@@ -87,14 +87,11 @@ def update_entry_text(message_id: str, handle: str, text: str) -> bool:
 
     def _update(summary: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         entries = [dict(e) for e in (summary.get("entries") or [])]
-        hit = False
-        for item in entries:
-            if item.get("handle") == handle:
-                item["text"] = text
-                item["action"] = "edited"
-                hit = True
-        if not hit:
+        edited = [e for e in entries if e.get("handle") == handle]
+        if not edited:
             return None
+        for item in edited:
+            item.update(text=text, action="edited")
         summary["entries"] = entries
         return summary
 

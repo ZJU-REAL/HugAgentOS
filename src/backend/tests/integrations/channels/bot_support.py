@@ -8,6 +8,7 @@ import re
 from types import SimpleNamespace
 
 import core.runs.events.subscription as subscription
+import httpx
 import pytest
 from core.auth.capabilities import resolve_capabilities
 from core.auth.constants import BOOL_CAPABILITY_DEFAULTS
@@ -25,6 +26,7 @@ from integrations.channels.adapters.dingtalk import DingTalkAdapter
 from integrations.channels.adapters.lark import LarkAdapter
 from integrations.channels.protocol import HistoryItem, InboundMsg, SendResult
 from integrations.channels.repository import ChannelConnectionRepository
+from httpx import _client
 from integrations.channels.service import _clean_scope, bot_to_dict
 from tests.db_support import share_factory
 
@@ -224,6 +226,21 @@ def _hist(mid, text, ts_ms, name="群友", attachments=None):
     )
 
 
+def mock_http(monkeypatch, handler):
+    """Serve every ``httpx.AsyncClient`` from ``handler``; returns the recorded requests."""
+    calls = []
+
+    def record(request):
+        calls.append(request)
+        return handler(request)
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient",
+        lambda **kw: _client.AsyncClient(transport=httpx.MockTransport(record), **kw),
+    )
+    return calls
+
+
 __all__ = [
     "AccessDeniedError", "BOOL_CAPABILITY_DEFAULTS", "BadRequestError",
     "ChannelConnectionRepository", "DingTalkAdapter", "InboundMsg", "LarkAdapter",
@@ -233,5 +250,5 @@ __all__ = [
     "_share_sessions", "_tool_json", "_wecom_conn", "_wecom_encrypt", "asyncio",
     "base64", "bot_to_dict", "channel_service", "hashlib", "inbound",
     "inbound_attachments", "inbound_delivery", "inbound_sessions", "inbound_state",
-    "json", "pytest", "re", "resolve_capabilities", "subscription",
+    "json", "mock_http", "pytest", "re", "resolve_capabilities", "subscription",
 ]

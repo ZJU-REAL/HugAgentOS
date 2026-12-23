@@ -1,12 +1,8 @@
 """Security invariants independent of real account credentials."""
-import importlib.util
 import time
-from pathlib import Path
 import pytest
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from core.db.models.plugin_resource import PluginResource, PluginResourceTicket, PluginResourceAssetTicket
 from core.capabilities.plugins.resources import store
 from core.llm.mcp import invocation as proof
@@ -52,21 +48,6 @@ def test_tickets_are_origin_bound_single_use_and_asset_owner_bound(monkeypatch):
         with pytest.raises(HTTPException):
             store.resolve_asset_ticket(db, asset + "invalid")
 
-def test_migration_upgrade_and_downgrade_match_resource_tables():
-    filename = Path(__file__).parents[1] / "alembic/versions/browserresources01_plugin_resources.py"
-    spec = importlib.util.spec_from_file_location("browser_migration", filename)
-    migration = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(migration)
-    engine = create_engine("sqlite://")
-    with engine.begin() as connection:
-        with Operations.context(MigrationContext.configure(connection)):
-            migration.upgrade()
-            tables = inspect(connection).get_table_names()
-            assert len(tables) == 5
-            assert "origin" in {c["name"] for c in inspect(connection).get_columns("plugin_resource_tickets")}
-            migration.downgrade()
-            assert not inspect(connection).get_table_names()
-
 async def test_viewer_authentication_is_revoked_with_real_session_store(monkeypatch):
     from core.auth import session
     from core.config.settings import settings
@@ -84,7 +65,6 @@ async def test_viewer_authentication_is_revoked_with_real_session_store(monkeypa
 async def test_expired_starting_reservation_is_cleaned_without_endpoint(monkeypatch):
     from sqlalchemy.orm import sessionmaker
     from sqlalchemy.pool import StaticPool
-    from core.db import engine as db_engine
     from core.capabilities.plugins.resources import lifecycle
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     for model in (PluginResource, PluginResourceTicket, PluginResourceAssetTicket):

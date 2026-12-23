@@ -1,6 +1,5 @@
 """Atomic shared Redis budgets and fail-closed behavior."""
 import asyncio
-import shutil
 import socket
 import subprocess
 from types import SimpleNamespace
@@ -8,12 +7,11 @@ import pytest
 from fastapi import HTTPException
 from redis.asyncio import Redis
 from features.sites import rate_limit as limiter
+from tests.redis_support import redis_server_binary
 
 @pytest.mark.asyncio
 async def test_two_workers_share_atomic_budget(tmp_path, monkeypatch):
-    executable = shutil.which("redis-server")
-    if not executable:
-        pytest.skip("Disposable Redis binary unavailable")
+    executable = redis_server_binary()
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]

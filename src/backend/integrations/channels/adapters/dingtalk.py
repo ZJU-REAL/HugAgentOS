@@ -22,7 +22,6 @@ class DingTalkAdapter(DingTalkHistory, DingTalkDelivery):
         channel_type="dingtalk",
         max_message_len=4000,
         supports_markdown=True,
-        splits_long_messages=False,
         supports_long_conn=True,
         supports_group_observe=True,
         bind_mode="credentials",

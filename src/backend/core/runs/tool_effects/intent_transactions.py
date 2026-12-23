@@ -8,7 +8,6 @@ from typing import Any, Mapping, Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.infra.time import as_utc
 from core.runs.constants import LIVE_STATUSES, RECOVERY_POLICIES
-from core.runs.journal import RunLeaseLost, RunNotFound
 from core.runs.tool_effects import arguments, errors, types
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -22,6 +21,22 @@ def intent_from_row(row: ToolEffectLedger) -> types.ToolIntent:
         tool_call_id=row.tool_call_id or "", args_hash=row.args_hash,
         redacted_args=dict(row.redacted_args or {}), idempotency_key=row.idempotency_key or "",
         recovery_policy=row.recovery_policy, created_at=as_utc(row.created_at),
+    )
+
+
+def intent_query(db: Session, effect_id: str):
+    return db.query(ToolEffectLedger).filter(
+        ToolEffectLedger.effect_id == effect_id,
+        ToolEffectLedger.event_type == "intent",
+    )
+
+
+def locked_lease(db: Session, effect_id: str) -> ToolEffectLease:
+    return (
+        db.query(ToolEffectLease)
+        .filter(ToolEffectLease.effect_id == effect_id)
+        .with_for_update()
+        .one()
     )
 
 
@@ -83,14 +98,11 @@ def existing_decision(
         if intent.run_id != caller_run_id:
             return types.IntentDecision("wait", intent)
 
-        lease = (
-            db.query(ToolEffectLease)
-            .filter(ToolEffectLease.effect_id == intent.effect_id)
-            .with_for_update().one()
-        )
+        lease = locked_lease(db, intent.effect_id)
         run = self._runs._locked_owned_run(db, caller_run_id, run_owner)
         if (terminal := self._terminal_row(db, intent.effect_id)) is not None:
             return self._decision_from_terminal(intent, terminal)
+        action = "reconcile" if intent.recovery_policy == "reconcile" else "execute"
         lease_expiry = as_utc(lease.lease_expires_at)
         if (
             lease.run_owner == run_owner
@@ -101,15 +113,8 @@ def existing_decision(
                 lease.lease_expires_at = self._clock() + timedelta(seconds=max(1, lease_seconds))
                 lease.updated_at = self._clock()
                 db.commit()
-                return types.IntentDecision(
-                    "reconcile"
-                    if intent.recovery_policy == "reconcile"
-                    else "execute",
-                    intent,
-                )
+                return types.IntentDecision(action, intent)
             return types.IntentDecision("wait", intent)
-
-        action = "reconcile" if intent.recovery_policy == "reconcile" else "execute"
 
         clock_now = self._clock()
         affected = (
@@ -204,7 +209,7 @@ def begin_intent(
             )
             if principal is None:
                 raise errors.ToolIntentCommitError(f"run does not exist: {run_id}")
-            key, _explicit = arguments.resolved_idempotency_key(
+            key = arguments.resolved_idempotency_key(
                 run_id=run_id,
                 principal_scope=str(principal[0]),
                 tool_name=tool_name,
@@ -261,8 +266,6 @@ def begin_intent(
             if retries > 0:
                 retries -= 1
                 continue
-            raise errors.ToolIntentCommitError(str(exc)) from exc
-        except (RunNotFound, RunLeaseLost) as exc:
             raise errors.ToolIntentCommitError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001
             raise errors.ToolIntentCommitError(str(exc)) from exc

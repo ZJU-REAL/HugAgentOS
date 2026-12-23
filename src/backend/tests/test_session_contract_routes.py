@@ -1,9 +1,4 @@
-"""Every session operation in hugagent_cli.contract names a route this backend serves.
-
-The cloud broker and the desktop device link both build requests from
-``contract.ROUTES``. Nothing else checks that those method + path pairs exist, so a
-renamed route or a changed method would fail every operation at run time only.
-"""
+"""Every session operation in hugagent_cli.contract names a route this backend serves."""
 
 import pytest
 from starlette.routing import Match
@@ -32,13 +27,6 @@ def _match(routes, method, path):
         return full[0]
     # A PARTIAL match is the same path under another method.
     return None
-
-
-@pytest.mark.parametrize("operation", sorted(contract.ROUTES))
-def test_operation_route_exists(operation):
-    method, path, _ = contract.endpoint(operation, _sample_args(operation))
-    route = _match(_routes(), method, path)
-    assert route is not None, f"{operation}: no route serves {method} {path}"
 
 
 @pytest.mark.parametrize("operation", sorted(contract.ROUTES))

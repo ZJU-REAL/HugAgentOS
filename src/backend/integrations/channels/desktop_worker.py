@@ -136,7 +136,7 @@ class DesktopChannelAdapter:
 
     async def call(self, method, args):
         self.sequence += 1
-        result = await cloud_post(
+        return await cloud_post(
             self.captured,
             self.item["delivery_id"] + "/operation",
             {
@@ -146,6 +146,12 @@ class DesktopChannelAdapter:
                 "args": args,
             },
         )
+
+    async def _send(self, conn, method, args, failure=None):
+        self.check_connection(conn)
+        result = SendResult(**await self.call(method, args))
+        if failure and not result.success:
+            self.error = failure
         return result
 
     async def resolve_addressed(self, conn, msg):
@@ -163,43 +169,23 @@ class DesktopChannelAdapter:
 
     async def push_file(self, conn, msg, content, filename, mime_type):
         self.check_connection(conn)
-        result = SendResult(
-            **await self.call(
-                "push_file",
-                {"content": pack_bytes(content), "filename": filename, "mime_type": mime_type},
-            )
-        )
-        if not result.success:
-            self.error = "渠道文件回传失败"
-        return result
+        args = {"content": pack_bytes(content), "filename": filename, "mime_type": mime_type}
+        return await self._send(conn, "push_file", args, "渠道文件回传失败")
 
     async def send_text(self, conn, msg, text):
-        self.check_connection(conn)
-        result = SendResult(**await self.call("send_text", {"text": text}))
-        if not result.success:
-            self.error = "渠道回复发送失败"
-        return result
+        return await self._send(conn, "send_text", {"text": text}, "渠道回复发送失败")
 
     async def send_placeholder(self, conn, msg, text):
-        self.check_connection(conn)
-        return SendResult(**await self.call("send_placeholder", {"text": text}))
+        return await self._send(conn, "send_placeholder", {"text": text})
 
     async def send_markdown(self, conn, msg, text):
-        self.check_connection(conn)
-        result = SendResult(**await self.call("send_markdown", {"text": text}))
-        if not result.success:
-            self.error = "渠道回复发送失败"
-        return result
+        return await self._send(conn, "send_markdown", {"text": text}, "渠道回复发送失败")
 
     async def edit_message(self, conn, message_id, text):
-        self.check_connection(conn)
-        return SendResult(
-            **await self.call("edit_message", {"message_id": message_id, "text": text})
-        )
+        return await self._send(conn, "edit_message", {"message_id": message_id, "text": text})
 
     async def recall_message(self, conn, msg, message_id):
-        self.check_connection(conn)
-        return SendResult(**await self.call("recall_message", {"message_id": message_id}))
+        return await self._send(conn, "recall_message", {"message_id": message_id})
 
 
 def _accept_delivery(factory, identity, owner, item, receipt_id):
@@ -284,6 +270,12 @@ async def run_delivery(factory, captured, identity, owner, item):
     return adapter.error
 
 
+async def _complete(captured, item, error):
+    await cloud_post(
+        captured, item["delivery_id"] + "/complete", {"lease": item["lease"], "error": error}
+    )
+
+
 def _claim_inputs(factory):
     with factory() as db:
         identity, owner = identity_owner(db)
@@ -327,27 +319,14 @@ class ChannelDesktopWorker:
                     item = reply["delivery"]
                     if item:
                         error = await run_delivery(self.factory, captured, identity, owner, item)
-                        await cloud_post(
-                            captured,
-                            item["delivery_id"] + "/complete",
-                            {"lease": item["lease"], "error": error},
-                        )
+                        await _complete(captured, item, error)
                         break
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 # Never log tokens, channel messages or file contents. No replay after a
                 # claim: cloud expiry makes ambiguous execution visible as a failure.
                 if item and captured:
                     try:
-                        await cloud_post(
-                            captured,
-                            item["delivery_id"] + "/complete",
-                            {
-                                "lease": item["lease"],
-                                "error": "本机执行中断，请检查桌面端后重发消息",
-                            },
-                        )
+                        await _complete(captured, item, "本机执行中断，请检查桌面端后重发消息")
                     except Exception:
                         pass
                 logger.debug("desktop channel worker unavailable", exc_info=False)

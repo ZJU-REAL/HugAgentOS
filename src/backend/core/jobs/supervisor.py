@@ -64,34 +64,34 @@ async def wait(jid, timeout=0):
             return await asyncio.shield(entry.task)
         except asyncio.TimeoutError:
             return {"status": "detached"}
+    return _outcome(jid)
+
+
+def _outcome(jid):
     row = state.snapshot(jid)
     return {"status": row["status"], "stats": row["stats"], "error": row["error"]}
 
 
 async def _settle_exit(execution, row, result):
+    jid, attempt = execution.job_id, execution.attempt_id
     # A transport/status error is uncertain, not evidence the process exited.
     if result.get("error"):
-        state.save_execution(row["job_id"], execution.attempt_id, phase="unknown")
+        state.save_execution(jid, attempt, phase="unknown")
         state.finish(
-            row["job_id"],
-            execution.attempt_id,
-            "interrupted",
-            "进程状态查询失败，原执行状态待确认；禁止自动重跑",
+            jid, attempt, "interrupted", "进程状态查询失败，原执行状态待确认；禁止自动重跑"
         )
         return
-    state.save_execution(row["job_id"], execution.attempt_id, phase="exited")
+    state.save_execution(jid, attempt, phase="exited")
     if row["status"] in TERMINAL:
         return
     receipt = await asyncio.wait_for(execution.receipt(), timeout=10)
     if receipt:
-        state.finish(
-            row["job_id"], execution.attempt_id, receipt["status"], receipt.get("error", "")
-        )
+        state.finish(jid, attempt, receipt["status"], receipt.get("error", ""))
     else:
         detail = await asyncio.wait_for(execution.log(), timeout=15)
         state.finish(
-            row["job_id"],
-            execution.attempt_id,
+            jid,
+            attempt,
             "failed",
             f"作业进程退出但未留下完成回执（exit={result.get('exit_code')}）：{detail}",
         )
@@ -183,9 +183,9 @@ async def _monitor(entry):
         entry.ready.set()
         if process_state().entries.get(jid) is entry:
             process_state().entries.pop(jid)
-    row = state.snapshot(jid)
+    outcome = _outcome(jid)
     _notify(_maybe_wake(jid))
-    return {"status": row["status"], "stats": row["stats"], "error": row["error"]}
+    return outcome
 
 
 async def shutdown():

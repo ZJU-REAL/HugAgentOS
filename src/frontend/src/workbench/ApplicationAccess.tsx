@@ -21,9 +21,8 @@ export function ApplicationAccess({id, children}: {id: string; children: ReactNo
   const item = catalog.items.find(i => i.applicationKey === 'builtin:' + id);
   const authoritative = catalog.items.length > 0 && !catalog.error;
   const capability = LAYOUT_ITEMS[id]?.requiresCapability;
-  const denied = ((id === 'automation' && Array.isArray(auth?.allowed_apps) && !auth.allowed_apps.includes(id))
-    || (capability !== undefined && auth?.[capability] === false)
-    );
+  const denied = (id === 'automation' && Array.isArray(auth?.allowed_apps) && !auth.allowed_apps.includes(id))
+    || (capability !== undefined && auth?.[capability] === false);
   if (denied || (authoritative && !item)) {
     return <Denied />;
   }

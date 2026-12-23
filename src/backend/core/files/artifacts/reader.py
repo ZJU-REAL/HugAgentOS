@@ -82,12 +82,10 @@ def fetch_parsed_text(
 ) -> str:
     """Return the artifact's parsed text, populating Artifact.parsed_text on miss.
 
-    Returns "" on any failure (missing, deleted, unauthorized, parse error).
-    Parse errors are persisted to Artifact.parse_error to avoid retry churn.
-
-    When ``prefetched_bytes`` is supplied, it's used as the input on cache
-    miss so callers that already downloaded the file (e.g. read_artifact's
-    sheet/slide probes) don't pay for a second storage round-trip.
+    Returns "" on any failure (missing, deleted, unauthorized, parse error). Parse errors
+    are persisted to Artifact.parse_error to avoid retry churn. ``prefetched_bytes`` saves
+    callers that already downloaded the file (read_artifact's sheet/slide probes) a second
+    storage round-trip.
     """
     if not file_id:
         return ""

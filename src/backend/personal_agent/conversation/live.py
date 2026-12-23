@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any, AsyncIterator, Dict, Iterable, Optional
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 
 from core.infra.logging import get_logger
@@ -131,8 +131,6 @@ async def follow(user_id: str) -> AsyncIterator[str]:
             yield ": keepalive\n\n"
             last = time.monotonic()
 
-
-# ── Collecting signals from commits ──────────────────────────────────────────
 
 def _changed(obj, *names) -> bool:
     state = inspect(obj)
@@ -289,7 +287,6 @@ def _bulk(state):
     where = getattr(state.statement, "whereclause", None)
     if found is None or where is None:
         return
-    from sqlalchemy import select
     columns, ref = found
     try:
         rows = state.session.execute(select(*columns(state.bind_mapper.class_)).where(where)).all()
@@ -309,8 +306,6 @@ def _committed(session):
 def _rolled_back(session):
     session.info.pop("pa_feed", None)
 
-
-# ── Publishing ───────────────────────────────────────────────────────────────
 
 class _Publisher:
     """One daemon thread per process turns committed (person, topic) pairs into one signal per person.
@@ -346,14 +341,12 @@ class _Publisher:
     async def publish(self, signals: set) -> None:
         topics: Dict[str, set] = {}
         for user, topic in signals:
-            found = topics.setdefault(user, set())
-            found.add(topic or STATE_TOPIC)
-        for found in topics.values():
+            topics.setdefault(user, set()).add(topic or STATE_TOPIC)
+        for user, found in topics.items():
             # A change with no topic of its own alone keeps the original empty list;
             # merged with topics it stays visible as ``state``.
             if found == {STATE_TOPIC}:
                 found.clear()
-        for user, found in topics.items():
             await feed().append(user, {"topics": sorted(found)})
 
 

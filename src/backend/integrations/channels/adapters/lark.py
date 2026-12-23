@@ -55,7 +55,6 @@ class LarkAdapter(LarkMessages, LarkDelivery):
         channel_type="lark",
         max_message_len=4000,
         supports_markdown=False,
-        splits_long_messages=False,
         supports_long_conn=True,
         supports_group_observe=True,
     )
@@ -85,6 +84,10 @@ class LarkAdapter(LarkMessages, LarkDelivery):
 
         return await cached_token(self._token_cache, app_id, _fetch)
 
+    async def _auth_headers(self, conn: Any) -> Dict[str, str]:
+        token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+        return {"Authorization": f"Bearer {token}"}
+
     async def validate_credentials(self, conn: Any) -> Dict[str, Any]:
         secret = self._app_secret(conn)
         if not conn.app_id or not secret:
@@ -97,12 +100,12 @@ class LarkAdapter(LarkMessages, LarkDelivery):
 
     async def _bot_open_id(self, conn: Any) -> str:
         async def _fetch() -> str:
-            token = await self._tenant_token(conn.app_id, self._app_secret(conn))
+            headers = await self._auth_headers(conn)
             _, data = await http_json(
                 "GET",
                 f"{settings.channels.lark_api_base}/open-apis/bot/v3/info",
                 timeout=10,
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
             )
             return ((data or {}).get("bot") or {}).get("open_id") or ""
 

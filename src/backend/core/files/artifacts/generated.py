@@ -8,6 +8,25 @@ from core.config.settings import settings
 logger = logging.getLogger(__name__)
 MAX_ARTIFACT_FILE_SIZE = settings.sandbox.artifact_max_bytes
 
+
+def _metadata(source: str, user_id: Optional[str], extra: Optional[dict[str, Any]]) -> dict[str, Any]:
+    metadata: dict[str, Any] = {"source": source}
+    if user_id:
+        metadata["user_id"] = user_id
+    return {**metadata, **(extra or {})}
+
+
+def _artifact_ref(item: dict[str, Any], name: str, mime_type: str, size: int) -> dict[str, Any]:
+    return {
+        "file_id": item["file_id"],
+        "name": item.get("name", name),
+        "url": f"/files/{item['file_id']}",
+        "mime_type": item.get("mime_type", mime_type),
+        "size": item.get("size", size),
+        "storage_key": item.get("storage_key"),
+    }
+
+
 def store_generated_files(
     files_data: list[dict[str, Any]],
     *,
@@ -42,34 +61,19 @@ def store_generated_files(
             logger.warning("skip invalid base64 artifact payload: %s", name)
             continue
 
-        metadata: dict[str, Any] = {"source": source}
-        if user_id:
-            metadata["user_id"] = user_id
-        if extra_metadata:
-            metadata.update(extra_metadata)
-
         try:
             item = save_artifact_bytes(
                 content=content,
                 name=name,
                 mime_type=mime_type,
                 extension=Path(name).suffix.lstrip("."),
-                metadata=metadata,
+                metadata=_metadata(source, user_id, extra_metadata),
             )
         except Exception as exc:
             logger.warning("failed to persist generated artifact %s: %s", name, exc)
             continue
 
-        refs.append(
-            {
-                "file_id": item["file_id"],
-                "name": item.get("name", name),
-                "url": f"/files/{item['file_id']}",
-                "mime_type": item.get("mime_type", mime_type),
-                "size": item.get("size", len(content)),
-                "storage_key": item.get("storage_key"),
-            }
-        )
+        refs.append(_artifact_ref(item, name, mime_type, len(content)))
 
     return refs
 
@@ -90,32 +94,19 @@ def store_generated_file_path(
         logger.warning("artifact store unavailable for %s: %s", source, exc)
         return None
 
-    metadata: dict[str, Any] = {"source": source}
-    if user_id:
-        metadata["user_id"] = user_id
-    if extra_metadata:
-        metadata.update(extra_metadata)
-
     try:
         item = save_artifact_file(
             file_path=file_path,
             name=name,
             mime_type=mime_type,
             extension=Path(name).suffix.lstrip("."),
-            metadata=metadata,
+            metadata=_metadata(source, user_id, extra_metadata),
         )
     except Exception as exc:
         logger.warning("failed to persist generated artifact %s: %s", name, exc)
         return None
 
-    return {
-        "file_id": item["file_id"],
-        "name": item.get("name", name),
-        "url": f"/files/{item['file_id']}",
-        "mime_type": item.get("mime_type", mime_type),
-        "size": item.get("size", 0),
-        "storage_key": item.get("storage_key"),
-    }
+    return _artifact_ref(item, name, mime_type, 0)
 
 
 def resolve_artifact_files(
@@ -158,17 +149,13 @@ def resolve_artifact_files(
             from core.db.engine import SessionLocal
             from core.db.repository import ArtifactRepository
 
-            db = SessionLocal()
-            try:
-                repo = ArtifactRepository(db)
-                art = repo.get_by_id(artifact_id)
+            with SessionLocal() as db:
+                art = ArtifactRepository(db).get_by_id(artifact_id)
                 if art:
                     if user_id and art.user_id != user_id:
                         owner_ok = False
                     else:
                         storage_key = resolve_artifact_storage_key(art.artifact_id, art.storage_key)
-            finally:
-                db.close()
         except Exception as fallback_error:
             from core.infra.failures import record_best_effort_failure
             record_best_effort_failure('core.llm.tools._tool_helpers:_resolve_artifact_files', fallback_error)

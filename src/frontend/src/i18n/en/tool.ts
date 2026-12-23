@@ -1,6 +1,4 @@
-/** 英文字典（tool 域）：key 为中文原文，value 为英文译文。 */
 export const TOOL_DICT: Record<string, string> = {
-  // DataView.tsx / WindowedText.tsx / CitedTextBody.tsx —— 工具结果可读视图与引用定位
   '共 {n} 项': '{n} fields',
   '显示更多（还有 {n} 条）': 'Show more ({n} left)',
   '展开全部 {n} 字': 'Show all {n} chars',
@@ -39,7 +37,6 @@ export const TOOL_DICT: Record<string, string> = {
   '包含文档': 'Documents',
   '知识库详情': 'Knowledge Base Detail',
   '文档数量': 'Document Count',
-  '文档列表': 'Document List',
   '公有知识库': 'Public Knowledge Base',
   '私有知识库': 'Private Knowledge Base',
   '点击查看详情': 'Click to view details',
@@ -63,7 +60,6 @@ export const TOOL_DICT: Record<string, string> = {
   '文件过大': 'File too large',
   '是': 'Yes',
   '否': 'No',
-  // ToolCallRow.tsx — getRowLabel prefixes
   '搜索页面：': 'Search: ',
   '知识库检索': 'KB Search',
   '本地知识库': 'Local KB',
@@ -94,35 +90,27 @@ export const TOOL_DICT: Record<string, string> = {
   '获取技能列表': 'Get Skill List',
   '获取智能体列表': 'Get Agent List',
   '获取连接器': 'Get Connectors',
-  // ToolRunShell.tsx
   '{n}秒': '{n}s',
   '{m}分{s}秒': '{m}m {s}s',
-  // toolActionLabel.ts
   '正在调用工具': 'Calling tools…',
   '正在调用 {label}': 'Calling {label}',
   '已调用 {label}': 'Called {label}',
-  // ThinkingStepRow.tsx
   '思考': 'Thinking',
-  // SearchRenderer.tsx
   '暂无搜索结果': 'No search results',
   '（无标题）': '(No title)',
-  // KBRenderer.tsx
   '未检索到相关内容': 'No relevant content found',
   '正在加载全文…': 'Loading full text…',
   '查看全文 →': 'Read more →',
   '相关度 {n}%': 'Relevance {n}%',
   '无结果': 'No result',
   '未知文件': 'Unknown file',
-  // ToolOutputRenderer.tsx（通用列表兜底渲染）
   '第 {n} 条': 'Item {n}',
-  // CitationBadge.tsx
   '互联网': 'Internet',
   '数据库': 'Database',
   '来源': 'Source',
   '点击查看全文': 'Click to read full text',
   '打开原文 →': 'Open source →',
   '引用 {citId} 未找到': 'Citation {citId} not found',
-  // toolActionLabel.ts
   '正在执行命令': 'Running command',
   '运行了命令': 'Ran a command',
   '正在读取文件': 'Reading file',
@@ -190,11 +178,9 @@ export const TOOL_DICT: Record<string, string> = {
   '读取了项目说明': 'Read project instructions',
   '正在更新项目说明': 'Updating project instructions',
   '更新了项目说明': 'Updated project instructions',
-  // ToolRunShell.tsx / TurnStatusIndicator.tsx
   '正在分析结果…': 'Analyzing results…',
   '正在思考下一步…': 'Working out the next step…',
   '仍在等待模型响应…': 'Still waiting for the model…',
-  // Intent routing (mode_slug=auto): toolActionLabel.ts / ToolCallRow.tsx / IntentRecognitionBody.tsx
   '用户意图识别': 'Intent recognition',
   '正在识别意图': 'Recognizing intent',
   '识别中': 'Recognizing',

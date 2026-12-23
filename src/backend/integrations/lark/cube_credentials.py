@@ -10,10 +10,6 @@ from integrations.cli_connection.cube_credentials import BaseCubeCredentials, pa
 
 
 class CubeCredentials(BaseCubeCredentials):
-    def __init__(self, request_timeout):
-        super().__init__(request_timeout)
-        self._lark_bootstrapped = self._bootstrapped
-
     def _build_lark_bundle_b64(self, user_id: str) -> Optional[str]:
         from integrations.lark.storage import lark_home_dir
 

@@ -1,7 +1,7 @@
 """channel_read_attachment tool — lazily fetch a file seen in group listening.
 
-Group listening (``core/channels/inbound.py``) records bystander messages as background
-context but deliberately does **not** download their attachments: eagerly pulling every file
+Group listening (``integrations/channels/inbound_observation.py``) records bystander messages
+as background context but deliberately does **not** download their attachments: eagerly pulling every file
 a group shares would mean large I/O and a much wider privacy footprint than reading text.
 What it does keep is the attachment **key** plus whatever the adapter needs to resolve it,
 in ``ChatSession.extra_data['observed_files']``.
@@ -25,11 +25,9 @@ from typing import Any, Dict, Optional
 from agentscope.message import TextBlock
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
+from integrations.channels.constants import MAX_INBOUND_FILE_BYTES
 
 logger = logging.getLogger(__name__)
-
-# Same ceiling as inbound attachment ingestion and /v1/file/upload.
-_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
 
 def _err(msg: str) -> ToolChunk:
@@ -38,8 +36,8 @@ def _err(msg: str) -> ToolChunk:
     )])
 
 
-def _lookup(db, chat_id: str, user_id: Optional[str], file_key: str):
-    """Resolve (session, channel connection, index entry) or return an error string."""
+def _resolve(db, chat_id: str, user_id: Optional[str], file_key: str):
+    """``(owner_id, detached connection, entry, inbound)`` or an error string."""
     from integrations.channels.models import ChannelConnection
     from core.db.models import ChatSession
 
@@ -49,34 +47,26 @@ def _lookup(db, chat_id: str, user_id: Optional[str], file_key: str):
         .first()
     )
     if session is None:
-        return None, None, None, "当前会话不存在"
+        return "当前会话不存在"
     # The channel bot runs as its owner, so the session must belong to the calling identity.
     # Without this check a leaked chat_id would let one user pull another's group files.
     if user_id and str(session.user_id) != str(user_id):
-        return None, None, None, "无权访问该会话"
+        return "无权访问该会话"
     entry = ((session.extra_data or {}).get("observed_files") or {}).get(file_key)
     if not entry:
-        return None, None, None, (
+        return (
             f"未找到 file_key={file_key} 对应的群聊附件；"
             "只有旁听记录里带 key= 的文件可以取回，且过旧的记录会被淘汰"
         )
     if not session.channel_id:
-        return None, None, None, "当前会话不是渠道会话"
+        return "当前会话不是渠道会话"
     conn = (
         db.query(ChannelConnection)
         .filter(ChannelConnection.channel_id == session.channel_id)
         .first()
     )
     if conn is None or not conn.enabled:
-        return None, None, None, "渠道连接不存在或已停用"
-    return session, conn, entry, None
-
-
-def _resolve(db, chat_id: str, user_id: Optional[str], file_key: str):
-    """``(owner_id, detached connection, entry, inbound)`` or an error string."""
-    session, conn, entry, err = _lookup(db, chat_id, user_id, file_key)
-    if err:
-        return err
+        return "渠道连接不存在或已停用"
     inbound = _rebuild_inbound(conn, session, entry)
     owner_id = str(session.user_id)
     db.expunge(conn)
@@ -165,7 +155,7 @@ def register_channel_attachment(
             return _err("附件下载失败，可能下载码已过期")
         if not content:
             return _err("附件下载失败或已过期（渠道返回空内容）")
-        if len(content) > _MAX_ATTACHMENT_BYTES:
+        if len(content) > MAX_INBOUND_FILE_BYTES:
             return _err(f"文件过大（{len(content)} 字节），超出 50MB 上限")
 
         # An online document is fetched as markdown *content*, and its name is a title

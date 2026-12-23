@@ -42,7 +42,6 @@
 .jx-tmGauges { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 1100px) { .jx-tmGauges { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .jx-tmGauge { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }
-.jx-tmGauge .ant-progress-circle-trail { stroke: var(--color-fill); }
 .jx-tmGauge-value { font-family: var(--font-family-number); font-variant-numeric: tabular-nums; font-size: 1.25rem; font-weight: 600; color: var(--color-text); }
 .jx-tmGauge--none .jx-tmGauge-value { color: var(--color-text-tertiary); }
 .jx-tmGauge-label { margin-top: -8px; font-size: 0.8125rem; font-weight: 500; color: var(--color-text); }
@@ -148,6 +147,7 @@
 .jx-tmRowLine .ant-tag { margin: 0; flex-shrink: 0; }
 .jx-tmRowLine .ant-btn { flex-shrink: 0; }
 .jx-tmRowLine-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); }
+.jx-tmRowLine-t--wrap { white-space: normal; overflow-wrap: anywhere; }
 
 /* Resources */
 .jx-tmResTop { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

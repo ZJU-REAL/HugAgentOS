@@ -45,10 +45,7 @@ def admin_client(db: Session, slug: str) -> Optional[Tuple[str, str]]:
 
 
 def has_admin_client(db: Session, slug: str) -> bool:
-    return (
-        db.query(McpMarketOAuthClient.slug).filter(McpMarketOAuthClient.slug == slug).first()
-        is not None
-    )
+    return db.query(McpMarketOAuthClient.slug).filter(McpMarketOAuthClient.slug == slug).first() is not None
 
 
 def save_admin_client(
@@ -132,11 +129,7 @@ def apply_oauth_policy(
     if registration == "admin_app":
         if (client_id or "").strip() or not has_admin_client(db, slug):
             save_admin_client(
-                db,
-                slug,
-                client_id=client_id or "",
-                client_secret=client_secret or "",
-                updated_by=updated_by,
+                db, slug, client_id=client_id or "", client_secret=client_secret or "", updated_by=updated_by,
             )
         elif (client_secret or "").strip():
             row = db.query(McpMarketOAuthClient).filter(McpMarketOAuthClient.slug == slug).first()
@@ -164,9 +157,8 @@ def apply_oauth_policy(
 def submission_auth_config(bundle: Dict[str, Any]) -> Dict[str, Any]:
     """OAuth contract for listing a user's OAuth-connected MCP, never its credentials.
 
-    Installers each authorize on their own.  When the submitter registered
-    automatically, installers will too; when they brought their own OAuth App,
-    installers must as well until an administrator configures a shared one.
+    When the submitter brought their own OAuth App, installers must as well until an
+    administrator configures a shared one.
     """
     manual = bundle.get("client_registration") == "manual"
     scope = str((bundle.get("client_metadata") or {}).get("scope") or "")

@@ -1,9 +1,6 @@
 import type { MemoryGraphRelation, WikiGraphData } from '../../types';
 
-/**
- * 把关系三元组摊成一张图：实体去重成点，关系原样成边。
- * 单独成文件是为了能脱离浏览器直接验，见 scripts/test-memory-graph.ts。
- */
+/** 单独成文件是为了能脱离浏览器直接验，见 scripts/test-memory-graph.ts。 */
 
 /** 实体在关系里担任的角色，由关系本身算出来：既发出又承接的是枢纽，只发出的是主体，只承接的是关联对象。 */
 export type MemoryEntityRole = 'hub' | 'subject' | 'object';

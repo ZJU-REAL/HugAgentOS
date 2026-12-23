@@ -1,15 +1,13 @@
-import { applicationOrigin, validOrigin } from './sourceIdentity';
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useAuthStore } from '../stores/authStore';
 import { connectionLimited, useDeploymentModeStore } from '../stores/deploymentModeStore';
 import type { ExternalApplication } from './externalApi';
-import {workbenchFetch, setHostedWorkbenchOrigin} from './sourceRequest';
-import {workbenchRequest} from './sourceRequest';
+import {workbenchFetch, workbenchRequest, setHostedWorkbenchOrigin} from './sourceRequest';
 import {identityKey,reconcileWorkbenchSessions,subscribeDirectoryInvalidation} from './invalidation';
 import {onLocalPlaneReady} from '../stores/localReadyHub';
 import {pageVisible} from '../utils/pageVisibility';
-import {sourceTargets, type WorkbenchOrigin, type WorkbenchSource, type SourceFailure} from './sourceIdentity';
+import {applicationOrigin, sourceTargets, validOrigin, type WorkbenchOrigin, type WorkbenchSource, type SourceFailure} from './sourceIdentity';
 
 /** Back-off between directory refreshes after consecutive failures: 1 min doubling up to 10 min. */
 const directoryPollDelay = (failures: number) => Math.min(60000 * 2 ** Math.min(failures, 4), 600000);
@@ -24,13 +22,12 @@ export interface CatalogItem extends Omit<ExternalApplication, 'revision'> {
 }
 export interface LayoutPolicy { revision: number; defaultPinned: string[]; forced: string[]; hidden?: string[] }
 interface CatalogState {
-  userId?: string; contextId: string; items: CatalogItem[]; policy: LayoutPolicy;
-  loading: boolean; error: string; sourceErrors: SourceFailure[]; identity:string; revision:string;
+  userId?: string; identity: string; items: CatalogItem[]; policy: LayoutPolicy;
+  loading: boolean; error: string; sourceErrors: SourceFailure[];
 }
 const emptyPolicy: LayoutPolicy = { revision: 0, defaultPinned: [], forced: [] };
-const useDirectory = create<CatalogState>(() => ({
-  identity:'',revision:'',contextId:'', items: [], policy: emptyPolicy, loading: true, error: '', sourceErrors:[],
-}));
+const emptyDirectory: CatalogState = { identity:'', items: [], policy: emptyPolicy, loading: true, error: '', sourceErrors:[] };
+const useDirectory = create<CatalogState>(() => emptyDirectory);
 let request: AbortController | undefined;
 let owner = '';
 let consumers = 0;
@@ -64,11 +61,11 @@ async function reloadSources(options?:{only?:WorkbenchSource[]}) {
   request = controller;
   if(owner!==current.id) {
     owner=current.id; snapshots={}; events?.abort();events=undefined;failures=0; setHostedWorkbenchOrigin();
-    useDirectory.setState({userId:current.userId,contextId:current.id,identity:identityKey(),revision:'',items:[],policy:emptyPolicy,loading:true,error:'',sourceErrors:[]});
+    useDirectory.setState({...emptyDirectory,userId:current.userId,identity:current.id});
   } else useDirectory.setState({loading:true});
   if(!current.userId || useAuthStore.getState().loggingOut){
    events?.abort();events=undefined;clearTimeout(timer);snapshots={};
-   useDirectory.setState({items:[],policy:emptyPolicy,loading:false,error:'',sourceErrors:[],revision:''});return;
+   useDirectory.setState({items:[],policy:emptyPolicy,loading:false,error:'',sourceErrors:[]});return;
   }
   const sources=sourceTargets(current.mode);
   const previousErrors=useDirectory.getState().sourceErrors;
@@ -107,7 +104,7 @@ async function reloadSources(options?:{only?:WorkbenchSource[]}) {
     forced:[...new Set(sources.flatMap(source=>snapshots[source]?.policy.forced || []))].filter(key=>visible.has(key)),
   } : emptyPolicy;
   reconcileWorkbenchSessions(items);
-  useDirectory.setState({userId:current.userId,contextId:current.id,identity:identityKey(),revision:JSON.stringify(sources.map(source=>snapshots[source]?.revision)),items,policy,loading:false,
+  useDirectory.setState({userId:current.userId,identity:current.id,items,policy,loading:false,
     error:errors.length===sources.length?'应用目录加载失败':'',sourceErrors:errors});
   failures=errors.length?failures+1:0;
   if(!events && !errors.length && pageVisible())watchRevisions(current.id,sources);
@@ -196,9 +193,8 @@ export function useApplicationDirectory() {
       }
     };
   }, [userId,mode,server]);
-  return state.contextId===context().id ? state : {
-    userId,identity:identityKey(),revision:'',contextId:context().id,items:[],policy:emptyPolicy,loading:true,error:'',sourceErrors:[],
-  };
+  const identity = identityKey();
+  return state.identity===identity ? state : {...emptyDirectory,userId,identity};
 }
 
 export interface SourceDirectory { items: CatalogItem[]; policy: LayoutPolicy; origin: WorkbenchOrigin; revision: string }

@@ -108,11 +108,8 @@ async def wait(seconds: float, last_report: float, seen: int) -> None:
             await asyncio.sleep(min(gap, max(0.0, deadline - loop.time())))
     finally:
         with _lock:
-            if waiter in _waiters:
-                _waiters.remove(waiter)
+            _waiters.remove(waiter)
 
-
-# ── Noticing changes ─────────────────────────────────────────────────────────
 
 def _changed(obj) -> bool:
     return any(attr.key not in QUIET_COLUMNS and attr.history.has_changes() for attr in inspect(obj).attrs)
@@ -122,22 +119,10 @@ def _rows(session: Session) -> Tuple[set, bool]:
     from core.db.models import ChatMessage, ChatSession
     from core.db.models.chat_runs import ChatRun
 
-    chats, listed = set(), False
-    for obj in session.new:
-        if isinstance(obj, (ChatMessage, ChatRun)):
-            chats.add(obj.chat_id)
-        elif isinstance(obj, ChatSession):
-            chats.add(obj.chat_id)
-            listed = True
-    for obj in session.deleted:
-        if isinstance(obj, (ChatMessage, ChatRun, ChatSession)):
-            chats.add(obj.chat_id)
-            listed = listed or isinstance(obj, ChatSession)
-    for obj in session.dirty:
-        if isinstance(obj, (ChatMessage, ChatRun, ChatSession)) and _changed(obj):
-            chats.add(obj.chat_id)
-            listed = listed or isinstance(obj, ChatSession)
-    return chats, listed
+    models = (ChatMessage, ChatRun, ChatSession)
+    rows = [obj for group in (session.new, session.deleted) for obj in group if isinstance(obj, models)]
+    rows += [obj for obj in session.dirty if isinstance(obj, models) and _changed(obj)]
+    return {obj.chat_id for obj in rows}, any(isinstance(obj, ChatSession) for obj in rows)
 
 
 def _collect(session, _context):

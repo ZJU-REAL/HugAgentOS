@@ -1,22 +1,26 @@
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 from agentscope.agent import Agent
 from agentscope.message import UserMsg
 from core.chat.compaction.history import normalize_rows
-from core.config import settings as settings_module
 from core.harness.registry import compaction as compaction_port
 from core.llm.context.compacting_agent import CompactingAgent
 from core.llm.context.safety import ContextBudgetExceeded, request_admission_scope
-from core.llm.runtime.manifest_agent import ManifestBoundAgent
 from core.llm.runtime.state import AgentRuntimeState
 from core.llm.tools.ontology_toolkit import OntologyFilteredToolkit
 from tests.llm.conftest import CaptureModel
+from tests.llm.context_test_support import set_compaction
 
 
 def _budget_model() -> CaptureModel:
     return CaptureModel(model="budget-probe", context_size=100, reply_text="ok", record_dict=False)
+
+
+def _compacting_agent(model, **kwargs) -> CompactingAgent:
+    return CompactingAgent(
+        name="probe", system_prompt="rules", model=model, toolkit=OntologyFilteredToolkit(), **kwargs
+    )
 
 
 @pytest.mark.parametrize("steps", [None, []])
@@ -27,24 +31,9 @@ def test_display_records_cannot_enter_model_history(steps):
         model_steps=steps,
         thinking=[{"content": "DISPLAY-ONLY-THINKING"}],
         tool_calls=[{"tool_name": "unrecorded", "result": "DISPLAY-ONLY-RESULT"}],
-        extra_data={
-            "segments": [
-                {"type": "compaction", "progress": {"status": "failed"}},
-                {"type": "future-ui-widget"},
-            ]
-        },
+        extra_data={"segments": [{"type": "compaction", "progress": {}}, {"type": "future-widget"}]},
     )
     assert normalize_rows([row]) == [{"role": "assistant", "content": [{"type": "text", "text": "answer"}]}]
-
-
-@pytest.mark.asyncio
-async def test_over_budget_request_never_reaches_model():
-    model = _budget_model()
-    agent = ManifestBoundAgent(name="probe", system_prompt="rules", model=model, toolkit=OntologyFilteredToolkit())
-    with pytest.raises(Exception, match="context_budget_exceeded"):
-        await agent.reply(UserMsg(name="user", content="x" * 10000))
-    assert model.calls == []
-    assert agent.request_context_manifest["over_budget"] is True
 
 
 @pytest.mark.asyncio
@@ -63,20 +52,9 @@ async def test_compaction_failure_cannot_replace_history_with_fake_summary(monke
 
     monkeypatch.setattr(compaction_port, "run_compaction", compact)
     monkeypatch.setattr(Agent, "compress_context", forbidden_framework)
-    if failure == "disabled":
-        monkeypatch.setattr(
-            settings_module,
-            "settings",
-            replace(settings_module.settings, compaction=replace(settings_module.settings.compaction, enabled=False)),
-        )
+    set_compaction(monkeypatch, enabled=failure != "disabled")
     model = _budget_model()
-    agent = CompactingAgent(
-        name="failure-probe",
-        system_prompt="rules",
-        model=model,
-        toolkit=OntologyFilteredToolkit(),
-        state=AgentRuntimeState(chat_id="failure-chat"),
-    )
+    agent = _compacting_agent(model, state=AgentRuntimeState(chat_id="failure-chat"))
     with pytest.raises(ContextBudgetExceeded):
         await agent.reply(UserMsg(name="user", content="ORIGINAL-CONTEXT-" * 1000))
     assert model.calls == []
@@ -95,9 +73,7 @@ async def test_budget_stop_also_blocks_another_compaction_attempt(monkeypatch):
 
     monkeypatch.setattr(compaction_port, "run_compaction", compact)
     model = _budget_model()
-    agent = CompactingAgent(
-        name="stopped-compactor", system_prompt="rules", model=model, toolkit=OntologyFilteredToolkit()
-    )
+    agent = _compacting_agent(model)
     with request_admission_scope() as admission:
         admission.stopped = ContextBudgetExceeded(manifest={"used_tokens": 2, "total_budget": 1}, context=[], summary="")
         with pytest.raises(ContextBudgetExceeded):

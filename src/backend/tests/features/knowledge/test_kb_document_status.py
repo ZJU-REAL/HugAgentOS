@@ -1,60 +1,39 @@
-from datetime import datetime, timezone
-
-from features.knowledge.models import KBDocument, KBSpace
+from features.knowledge.models import KBSpace
 from core.db.models import UserShadow
 from features.knowledge.repository import KBRepository
-from features.knowledge.document_status import classify_document_status, summarize_document_statuses
-
-
-def test_classify_document_status_normalizes_local_and_external_values():
-    for status in ("processing", "indexing", "waiting", "pending", "finalizing"):
-        assert classify_document_status(status) == "processing"
-    for status in ("failed", "error"):
-        assert classify_document_status(status) == "failed"
-    for status in ("completed", "completed_indexing", ""):
-        assert classify_document_status(status) == "indexed"
+from features.knowledge.document_status import summarize_document_statuses
+from tests.features.knowledge.kb_vector_support import kb_document
 
 
 def test_summarize_document_statuses_counts_the_full_input():
     items = [
-        {"indexing_status": "completed"},
-        {"indexing_status": "completed"},
-        {"indexing_status": "indexing"},
-        {"indexing_status": "error"},
+        {"indexing_status": status}
+        for status in (
+            "completed",
+            "completed_indexing",
+            "",
+            "indexing",
+            "waiting",
+            "error",
+            "failed",
+        )
     ]
 
     assert summarize_document_statuses(items) == {
-        "indexed": 2,
-        "processing": 1,
-        "failed": 1,
+        "indexed": 3,
+        "processing": 2,
+        "failed": 2,
     }
 
 
 def test_repository_counts_all_documents_not_only_the_current_page(db_session):
     db_session.add(UserShadow(user_id="user-kb-stats", username="KB Stats"))
-    db_session.add(
-        KBSpace(
-            kb_id="kb-stats",
-            user_id="user-kb-stats",
-            name="统计测试库",
-            visibility="private",
-        )
-    )
+    db_session.add(KBSpace(kb_id="kb-stats", user_id="user-kb-stats", name="统计测试库"))
     statuses = ["completed"] * 23 + ["processing"] * 3 + ["failed"] * 2
-    for index, status in enumerate(statuses):
-        db_session.add(
-            KBDocument(
-                document_id=f"doc-stats-{index}",
-                kb_id="kb-stats",
-                title=f"统计文档 {index}",
-                filename=f"stats-{index}.txt",
-                size_bytes=1,
-                mime_type="text/plain",
-                storage_key=f"kb/stats-{index}.txt",
-                indexing_status=status,
-                uploaded_at=datetime.now(timezone.utc),
-            )
-        )
+    db_session.add_all(
+        kb_document(f"doc-stats-{index}", kb_id="kb-stats", status=status)
+        for index, status in enumerate(statuses)
+    )
     db_session.commit()
 
     repository = KBRepository(db_session)

@@ -3,9 +3,11 @@ import type { ResourceItem } from '../../types';
 import { t } from '../../i18n';
 import { exceedsPreviewLimit, formatPreviewBytes, getPreviewLimitBytes } from '../../utils/filePreviewSafety';
 import { getFilePreviewKind } from '../../utils/filePreviewKind';
+import { artifactUrl } from '../../utils/artifactAccess';
+import { MarkdownHtml } from '../common/MarkdownHtml';
 import { ArchiveBrowser } from './ArchiveBrowser';
-import { buildOfficePreviewUrl, buildRawUrl, withPdfViewerParams } from './filePreviewUrls';
-import { CsvViewer, FrameViewer, ImageViewer, JsonViewer, MarkdownViewer, TextViewer, XlsxViewer } from './FilePreviewViewers';
+import { buildRawUrl, withPdfViewerParams } from './filePreviewUrls';
+import { CsvTable, FrameViewer, ImageViewer, JsonText, TextFileViewer, XlsxViewer } from './FilePreviewViewers';
 import { MediaPlayer } from './MediaPlayer';
 import { DockGroup, FileActionButton, ViewerContext, ViewerDock, ViewerMessage } from './viewer';
 import './FilePreviewPane.css';
@@ -13,7 +15,7 @@ import './FilePreviewPane.css';
 /** Read-only view of any file. The surface around it provides the dock (see ViewerContext). */
 export function FilePreviewBody({ item }: { item: ResourceItem }) {
   const kind = getFilePreviewKind(item);
-  const rawUrl = buildRawUrl(item, true);
+  const rawUrl = buildRawUrl(item);
   const limitBytes = getPreviewLimitBytes(kind);
   const maxBytes = limitBytes ?? Number.MAX_SAFE_INTEGER;
   if (limitBytes !== null && exceedsPreviewLimit(item.size, limitBytes)) {
@@ -25,14 +27,14 @@ export function FilePreviewBody({ item }: { item: ResourceItem }) {
     case 'pdf': return <FrameViewer src={withPdfViewerParams(rawUrl)} />;
     case 'video':
     case 'audio': return <MediaPlayer kind={kind} src={rawUrl} name={item.name} />;
-    case 'markdown': return <MarkdownViewer item={item} maxBytes={maxBytes} />;
-    case 'json': return <JsonViewer item={item} maxBytes={maxBytes} />;
-    case 'csv': return <CsvViewer item={item} maxBytes={maxBytes} />;
+    case 'markdown': return <TextFileViewer key={kind} item={item} maxBytes={maxBytes} render={text => <MarkdownHtml className="jx-preview-md jx-md" markdown={text} />} />;
+    case 'json': return <TextFileViewer key={kind} item={item} maxBytes={maxBytes} render={text => <JsonText text={text} />} />;
+    case 'csv': return <TextFileViewer key={kind} item={item} maxBytes={maxBytes} render={text => <CsvTable text={text} name={item.name} />} />;
     // HTML is shown as source here: this pane never executes previewed markup.
     case 'html':
-    case 'text': return <TextViewer item={item} maxBytes={maxBytes} />;
+    case 'text': return <TextFileViewer key="text" item={item} maxBytes={maxBytes} render={text => <pre className="jx-preview-text">{text}</pre>} />;
     case 'office':
-    case 'docx': return <FrameViewer src={withPdfViewerParams(buildOfficePreviewUrl(item))} />;
+    case 'docx': return <FrameViewer src={withPdfViewerParams(artifactUrl(item, { preview: true }))} />;
     case 'xlsx': return <XlsxViewer item={item} />;
     default: return <ViewerMessage text={t('不能预览这种格式')} />;
   }

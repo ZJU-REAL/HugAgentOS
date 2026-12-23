@@ -59,19 +59,13 @@ def run(monkeypatch, memory_sessions):
     return _run
 
 
-def test_chunks_clear_old_rows_then_insert(run):
-    log = run(questions=0)
-
-    assert log["status"] == [("completed", None)]
-    assert log["deleted"] == [("doc1", "kb1")]
-    assert len(log["inserted"]) == 1
-    assert [r["chunk_id"] for r in log["inserted"][0]] == [f"p{i}_{j}" for i in range(3) for j in range(2)]
-
-
-def test_questions_are_embedded_and_inserted_once_per_document(run):
+def test_old_rows_are_cleared_then_chunks_and_questions_inserted_once_per_document(run):
     log = run(questions=2)
 
     assert log["status"] == [("completed", None)]
+    assert log["deleted"] == [("doc1", "kb1")]
+    assert len(log["inserted"]) == 2
+    assert [r["chunk_id"] for r in log["inserted"][0]] == [f"p{i}_{j}" for i in range(3) for j in range(2)]
     # one embed call for the child chunks, one for every question of the document
     assert len(log["embed"]) == 2
     assert log["embed"][1] == [f"parent {i}?{k}" for i in range(3) for k in range(2)]

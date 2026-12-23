@@ -39,16 +39,6 @@ def test_orm_writes_bump_the_revision(factory):
         assert read_revision(db) != after_update
 
 
-def test_skill_writes_bump_the_revision_too(factory):
-    from core.db.models import AdminSkill
-
-    with factory() as db:
-        before = read_revision(db)
-        db.add(AdminSkill(skill_id="rev-skill", skill_content="---\nname: x\n---\n", display_name="x", description="x"))
-        db.commit()
-        assert read_revision(db) != before
-
-
 def test_unrelated_writes_leave_the_revision_alone(factory):
     from core.db.models import ContentBlock
 

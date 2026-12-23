@@ -11,8 +11,7 @@ import { McpPage } from './McpPage';
 import { PluginsPage } from './PluginsPage';
 import { SkillsPage } from './SkillsPage';
 
-/** 每个类别对应的 pane。写成 Record 而非数组，是为了拿到对 AbilityTabKey 的穷尽性检查——
- *  往 ABILITY_TABS 里加一个类别却忘了加 pane，会在编译期报错而不是渲染出一片空白。 */
+/** 用 Record 拿到穷尽性检查：加了类别却忘了加 pane 会在编译期报错。 */
 const PANES: Record<AbilityTabKey, () => ReactNode> = {
   agents: () => <AgentPanel />,
   skills: () => <SkillsPage />,
@@ -20,20 +19,10 @@ const PANES: Record<AbilityTabKey, () => ReactNode> = {
   plugins: () => <PluginsPage />,
 };
 
-/**
- * 能力中心：智能体 / 技能 / 连接器 / 插件。
- *
- * 类别切换在**左侧边栏的二级导航**上（与这里共用
- * `ABILITY_TABS` 这张表），选中项从路由读取，所以本页不画 Tab 栏。
- *
- * pane 采取「首次访问才挂载、之后常驻」：四个 pane 各自会在挂载时拉自己的列表（智能体、技能、
- * MCP、插件），一上来全挂等于把四份请求都打出去；只开过一个类别的用户不该为另外三个买单。
- * 挂载后不再卸载，切回来仍保留滚动位置与列表状态。
- */
+/** 类别切换在左侧边栏的二级导航上，选中项从路由读取，所以本页不画 Tab 栏。 */
 export function AbilityCenterPage() {
   const abilityTab = useAbilityTab();
-  // 四个 pane 首次访问才挂载（各自会拉一份列表），挂载后常驻——这是本页的懒加载状态，
-  // 不是「当前在哪个类别」的副本。
+  // 首次访问才挂载（各自会拉一份列表），挂载后常驻，切回来仍保留滚动位置与列表状态
   const [visited, setVisited] = useState<Set<AbilityTabKey>>(() => new Set([abilityTab]));
   if (!visited.has(abilityTab)) setVisited(new Set(visited).add(abilityTab));
   const partial = useDeploymentModeStore((s) => s.partialCapabilities);
@@ -42,8 +31,7 @@ export function AbilityCenterPage() {
   useEffect(() => {
     if (!dual) return;
     const kind: DeviceCapabilityKind = abilityTab === 'skills' ? 'skill' : abilityTab === 'plugins' ? 'plugin' : abilityTab === 'mcp' ? 'mcp' : 'agent';
-    // 回到窗口才重新拉一次来源标记。定时器在这里是多余的：用户看不见的时候刷新没有
-    // 意义，看得见的时候 focus / visibilitychange 已经覆盖了每一次回到页面。
+    // 回到窗口才重新拉一次来源标记，不需要定时器
     const refresh = () => { if (document.visibilityState === 'visible') void load(kind, true); };
     refresh();
     window.addEventListener('focus', refresh);

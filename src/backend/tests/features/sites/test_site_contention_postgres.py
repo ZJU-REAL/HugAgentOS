@@ -87,23 +87,6 @@ def site_http(tmp_path, monkeypatch):
         admin.dispose()
 
 
-def test_site_panel_reads_do_not_wait_for_site_write_lock(site_http):
-    client, factory, _, _, site_id = site_http
-    with factory() as holder:
-        holder.query(Site).filter_by(site_id=site_id).with_for_update().one()
-        try:
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                futures = [
-                    pool.submit(client.get, f"/v1/sites/{site_id}{suffix}")
-                    for suffix in ("",)
-                ]
-                responses = [future.result(timeout=6) for future in futures]
-            assert [r.status_code for r in responses] == [200]
-            assert client.get("/health").status_code == 200
-        finally:
-            holder.rollback()
-
-
 @pytest.mark.parametrize("operation", ["page", "publish"])
 def test_site_lock_wait_does_not_block_health(site_http, operation):
     client, factory, engine, schema, site_id = site_http

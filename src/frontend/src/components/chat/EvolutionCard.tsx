@@ -66,12 +66,10 @@ export function EvolutionCard({ summary, chatId, messageId }: { summary: Evoluti
   const [removed, setRemoved] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
 
-  useEvolutionSettlement(messageId ?? summary?.message_id, summary?.state, (settled) => {
-    const id = messageId ?? summary?.message_id ?? '';
-    if (id) applySettlement(chatId, id, settled);
-  });
+  const id = messageId ?? summary.message_id;
+  useEvolutionSettlement(id, summary.state, (settled) => { if (id) applySettlement(chatId, id, settled); });
 
-  if (!summary || ['empty', 'pending', 'failed'].includes(summary.state) || summary.status === 'failed') return null;
+  if (['empty', 'pending', 'failed'].includes(summary.state) || summary.status === 'failed') return null;
   const entries = (summary.entries ?? []).filter((e) => !removed.includes(e.handle));
   if (!entries.length) return null;
 
@@ -81,7 +79,7 @@ export function EvolutionCard({ summary, chatId, messageId }: { summary: Evoluti
     </button>
     {open && <ul>
       {entries.map((entry) => <MemoryRow key={entry.handle} entry={{ ...entry, text: edits[entry.handle] ?? entry.text }}
-        messageId={messageId ?? summary.message_id}
+        messageId={id}
         onChanged={(text) => setEdits((prev) => ({ ...prev, [entry.handle]: text }))}
         onRemoved={() => setRemoved((prev) => [...prev, entry.handle])} />)}
     </ul>}

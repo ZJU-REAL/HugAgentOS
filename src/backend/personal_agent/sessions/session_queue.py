@@ -13,7 +13,7 @@ whose outcome is unknown keeps its row until the user says it did not happen (re
 import json
 import time
 import uuid
-from sqlalchemy import select, update, func
+from sqlalchemy import delete, select, update, func
 from sqlalchemy.exc import IntegrityError
 from hugagent_cli.contract import (
     READS, STATUS_COMPLETED, STATUS_FAILED, STATUS_NOT_EXECUTED, STATUS_OUTCOME_UNKNOWN,
@@ -193,7 +193,6 @@ def prune(db):
     """Remove reads that ended long ago: their results can hold whole chat histories. Writes stay:
     their row is the receipt a task finds instead of repeating the write. Run by the background
     maintenance loop, not on every submit."""
-    from sqlalchemy import delete
     db.execute(
         delete(Operation).where(
             Operation.operation.in_(sorted(READS)),
@@ -218,8 +217,7 @@ def active_task(db, row):
 
 def poll(db, ident, token):
     """Protocol 1: the next session operation, if any."""
-    device = authenticate(db, ident, token)
-    db.refresh(device, with_for_update=True)
+    device = authenticate(db, ident, token, lock=True)
     now = time.time()
     device.last_seen = now
     result = take_operation(db, device, now)
@@ -271,8 +269,7 @@ def set_sessions(db, device, enabled):
     device.sessions_enabled = int(enabled)
 
 def acknowledge(db, ident, token, operation_id, result):
-    device = authenticate(db, ident, token)
-    db.refresh(device, with_for_update=True)
+    device = authenticate(db, ident, token, lock=True)
     row = db.get(Operation, operation_id)
     if (
         row is None
@@ -297,8 +294,7 @@ def acknowledge(db, ident, token, operation_id, result):
     return {"accepted": True}
 
 def consent(db, ident, token, enabled):
-    device = authenticate(db, ident, token)
-    db.refresh(device, with_for_update=True)
+    device = authenticate(db, ident, token, lock=True)
     if "hugagent.sessions" not in device.capabilities:
         raise ValueError("Session capability not paired")
     set_sessions(db, device, enabled)

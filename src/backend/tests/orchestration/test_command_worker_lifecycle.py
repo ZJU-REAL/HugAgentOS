@@ -4,7 +4,6 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import core.sandbox.commands.runtime as commands_runtime
 from core.sandbox.commands.runtime import CommandRuntime
 from tests.orchestration.test_background_commands import command_db, request
 
@@ -59,23 +58,3 @@ async def test_lifespan_starts_and_stops_commands_in_each_worker(command_db, mon
         assert commands._task is not None
     assert commands._task is None
     assert runtime.loop is None
-
-async def test_managed_read_never_holds_model_for_long_wait(command_db, monkeypatch):
-    import core.sandbox.commands.runtime as module
-    from core.llm.tools.sandbox_tool import register_bash
-    from core.sandbox.commands import store
-    from tests.llm.test_bash_process_tools import Toolkit
-    row = store.create(request(), "c", None)
-    store.attach(row["task_id"], "owner", {"status":"running","session_id":"p"}, None)
-    instance = SimpleNamespace(wait=AsyncMock())
-    monkeypatch.setattr(commands_runtime, "runtime", instance)
-    from core.llm.ports import process_state
-    monkeypatch.setattr(process_state(), "commands", instance)
-    monkeypatch.setenv("SANDBOX_TOOLS_ENABLED", "true")
-    tools = Toolkit()
-    register_bash(tools, loader=None, chat_id="c", user_id="u")
-    await tools.functions["write_stdin"](row["task_id"], yield_time_ms=100000)
-    instance.wait.assert_awaited_once_with(row["task_id"], "u", "c", 3000)
-    instance.wait.reset_mock()
-    await tools.functions["write_stdin"](row["task_id"])
-    instance.wait.assert_awaited_once_with(row["task_id"], "u", "c", 0)

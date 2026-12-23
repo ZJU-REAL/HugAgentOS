@@ -1,42 +1,25 @@
-"""Per-turn evolution settlement.
+"""Per-turn evolution settlement: what did this turn teach the system?
 
-The in-chat card answers one question: **what did this turn teach the system?**
+The card reports memory writes and nothing else. Skills and orchestration are mined
+in batch, so no single turn creates one, and opening an installed skill is not an
+evolution. It carries the entries themselves (text plus an edit/delete handle), not
+a count, so the user can check and correct them.
 
-The only honest answer at turn scope is *memory*. Skills and orchestration
-policies are mined in batch — a turn cannot create one, and the skills it opened
-were already installed, so reporting them announced an evolution that never
-happened. Every turn that used a skill claimed one, which is how the card
-learned to be ignored. So the card reports memory writes and nothing else.
-
-Memory is also the one mechanism a user can act on, which is why the summary
-carries the **entries themselves** — text plus the handle needed to edit or
-delete each one — rather than a count. A card that says "wrote 3 memories" is
-unverifiable and unfixable; one that shows the three sentences and lets the user
-correct a wrong one is neither.
-
-Settlement cannot run while the stream is open: the write pipeline is scheduled
-after it closes. So the closing frame carries only a marker, settlement happens
-in the background (`settlement_runner`), and the result is persisted onto the
-message so a reload — or a client that had disconnected — still sees it.
+Memory is written after the stream closes, so the closing frame carries only a
+marker; ``settlement_runner`` settles in the background and the result is stored on
+the message for reloads and disconnected clients.
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from core.evolution.constants import SETTLE_EMPTY, SETTLE_PENDING, SETTLE_SETTLED
 
-logger = logging.getLogger(__name__)
-
-# ── Status vocabulary (single source of truth; the client only maps to text) ──
-
+# Status vocabulary: single source of truth, the client only maps it to text.
 ST_WRITTEN = "written"
 ST_FAILED = "failed"
-
-# Settlement lifecycle (``SETTLE_*``) lives in ``core.evolution.constants``; the
-# L1/L2 layer names of a written memory are ``core.memory.extractors.writers``.
 
 
 @dataclass
@@ -112,25 +95,11 @@ class EvolutionSummary:
             "settled_at": self.settled_at,
         }
 
-    @classmethod
-    def from_dict(cls, raw: Dict[str, Any]) -> "EvolutionSummary":
-        return cls(
-            episode_id=str(raw.get("episode_id") or ""),
-            message_id=str(raw.get("message_id") or ""),
-            state=str(raw.get("state") or SETTLE_PENDING),
-            status=str(raw.get("status") or ""),
-            entries=[MemoryEntry.from_dict(e) for e in (raw.get("entries") or [])],
-            error=str(raw.get("error") or ""),
-            settled_at=str(raw.get("settled_at") or ""),
-        )
-
 
 def pending_payload(*, message_id: str) -> Dict[str, Any]:
     """The marker carried on the closing frame, so the client knows what to watch.
 
-    It renders nothing. The card appears only once settlement has something to
-    show — announcing an evolution before knowing whether one happened is what
-    put a spinner at the end of every conversation.
+    It renders nothing: the card appears only once settlement has something to show.
     """
     return {"message_id": message_id, "state": SETTLE_PENDING}
 
@@ -148,37 +117,21 @@ def settle_turn(
     ``state`` is ``empty`` when nothing was written — the overwhelmingly common
     case — and the client then renders no card at all.
     """
-    now = datetime.now(timezone.utc).isoformat()
-
-    if memory_failed:
-        return EvolutionSummary(
-            episode_id=episode_id,
-            message_id=message_id,
-            state=SETTLE_SETTLED,
-            status=ST_FAILED,
-            settled_at=now,
-        )
-
-    entries: List[MemoryEntry] = []
-    if memory_enabled:
-        for raw in memory_entries or []:
-            entry = MemoryEntry.from_dict(raw)
-            if entry.is_valid():
-                entries.append(entry)
-
-    if not entries:
-        return EvolutionSummary(
-            episode_id=episode_id,
-            message_id=message_id,
-            state=SETTLE_EMPTY,
-            settled_at=now,
-        )
-
-    return EvolutionSummary(
+    summary = EvolutionSummary(
         episode_id=episode_id,
         message_id=message_id,
         state=SETTLE_SETTLED,
-        status=ST_WRITTEN,
-        entries=entries,
-        settled_at=now,
+        settled_at=datetime.now(timezone.utc).isoformat(),
     )
+    if memory_failed:
+        summary.status = ST_FAILED
+        return summary
+
+    if memory_enabled:
+        entries = [MemoryEntry.from_dict(raw) for raw in memory_entries or []]
+        summary.entries = [entry for entry in entries if entry.is_valid()]
+    if summary.entries:
+        summary.status = ST_WRITTEN
+    else:
+        summary.state = SETTLE_EMPTY
+    return summary

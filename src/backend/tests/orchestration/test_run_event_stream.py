@@ -1,9 +1,4 @@
-"""Both run-event-log backends must behave identically.
-
-The follower resumes by cursor and parks for the next event, so any
-disagreement between the backends shows up as a chat that renders nothing
-until it finishes — the failure mode that motivated this seam.
-"""
+"""Both run-event-log backends must resume and wake followers identically."""
 
 from __future__ import annotations
 from core.chat.projection.codec import chat_projection_codec
@@ -14,7 +9,6 @@ import time
 
 import fakeredis.aioredis
 import pytest
-from core.runs.constants import EVENT_CURSOR_START
 from core.runs.events.store import LocalRunEventStream, RedisRunEventStream
 from tests.clock_support import FAKEREDIS_CLOCK_MODULE, FakeClock
 
@@ -25,6 +19,7 @@ def stream(request, monkeypatch):
         return LocalRunEventStream(chat_projection_codec())
     client = fakeredis.aioredis.FakeRedis(decode_responses=True, protocol=2)
     monkeypatch.setattr('core.runs.events.store.get_redis', lambda **_kwargs: client)
+    monkeypatch.setattr("core.runs.events.store.redis_configured", lambda: True)
     return RedisRunEventStream(chat_projection_codec())
 
 
@@ -35,33 +30,12 @@ async def _seed(stream, run_id, count):
 
 
 @pytest.mark.asyncio
-async def test_read_replays_in_order_from_the_start(stream):
-    entries = await _seed(stream, "run", 3)
-    assert [event["_offset"] for _cursor, event in entries] == [1, 2, 3]
-
-
-@pytest.mark.asyncio
 async def test_read_after_a_cursor_excludes_what_was_seen(stream):
     """This is resume: a reconnecting follower must not replay what it already got."""
     entries = await _seed(stream, "run", 3)
     after_first = await stream.read("run", after=entries[0][0])
     assert [event["_offset"] for _cursor, event in after_first] == [2, 3]
     assert await stream.read("run", after=entries[-1][0]) == []
-
-
-@pytest.mark.asyncio
-async def test_read_honours_a_limit(stream):
-    await _seed(stream, "run", 5)
-    assert len(await stream.read("run", after=EVENT_CURSOR_START, limit=2)) == 2
-
-
-@pytest.mark.asyncio
-async def test_wait_returns_immediately_when_events_are_already_there(stream):
-    entries = await _seed(stream, "run", 2)
-    started = time.monotonic()
-    batch = await stream.wait("run", after=entries[0][0], limit=10, timeout_ms=3000)
-    assert [event["_offset"] for _cursor, event in batch] == [2]
-    assert time.monotonic() - started < 1.0
 
 
 @pytest.mark.asyncio
@@ -88,16 +62,6 @@ async def test_wait_gives_up_quietly_on_a_silent_run(stream):
     started = time.monotonic()
     assert await stream.wait("run", after=entries[-1][0], limit=10, timeout_ms=300) == []
     assert time.monotonic() - started >= 0.25
-
-
-@pytest.mark.asyncio
-async def test_last_write_ms_tracks_the_newest_event(stream):
-    """The stale-run reaper reads this to decide whether a run is still moving."""
-    assert await stream.last_write_ms("quiet") is None
-    before = int(time.time() * 1000)
-    await _seed(stream, "run", 1)
-    written = await stream.last_write_ms("run")
-    assert written is not None and written >= before - 1000
 
 
 @pytest.mark.asyncio

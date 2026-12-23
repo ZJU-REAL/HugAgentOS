@@ -1,15 +1,13 @@
 """Progressive plugin runtime: sticky selection."""
 
 from __future__ import annotations
-from core.harness.registry import execution_account as skill_account
 
 import logging
-from typing import Any, Callable, Dict, List, Optional, Set
-
-
+from typing import Any, Callable, Dict, List, Optional
 
 from core.capabilities.plugins.runtime import activation_history as plugin_activation_history
 from core.capabilities.plugins.runtime import models as plugin_runtime_models
+from core.harness.registry import execution_account as skill_account
 
 logger = logging.getLogger(__name__)
 
@@ -128,49 +126,39 @@ def resolve_sticky_plugin_capabilities(
             for row in rows:
                 by_slug.setdefault(str(row.slug), []).append(row)
 
-            selected: List[Any] = []
-            seen_install_ids: Set[str] = set()
+            selected: Dict[str, Any] = {}
             for token in tokens:
                 row = by_id.get(token)
                 if row is None:
                     # Legacy activation rows stored only the slug. Prefer the
                     # user's own installation when a private/global duplicate
                     # exists, matching catalog visibility semantics.
-                    matches = by_slug.get(token) or []
-                    matches = sorted(
-                        matches,
+                    row = min(
+                        by_slug.get(token) or [],
                         key=lambda item: (item.owner_user_id != user_id, str(item.install_id)),
+                        default=None,
                     )
-                    row = matches[0] if matches else None
-                install_id = str(getattr(row, "install_id", "") or "")
-                if row is not None and install_id and install_id not in seen_install_ids:
-                    selected.append(row)
-                    seen_install_ids.add(install_id)
+                if row is not None:
+                    selected.setdefault(str(row.install_id), row)
 
-            requested_skills: List[str] = []
-            requested_mcps: List[str] = []
+            requested: Dict[str, List[str]] = {"skills": [], "mcp": []}
             from core.capabilities.plugins.packaging.sources import component_keys as _component_keys
 
-            for row in selected:
-                component_ids = row.component_ids or {}
-                requested_skills.extend(_component_keys(component_ids, "skills"))
-                requested_mcps.extend(_component_keys(component_ids, "mcp"))
-            requested_skills = list(dict.fromkeys(requested_skills))
-            requested_mcps = list(dict.fromkeys(requested_mcps))
+            for row in selected.values():
+                for kind, ids in requested.items():
+                    ids.extend(_component_keys(row.component_ids or {}, kind))
             allowed_skills, allowed_mcps, unavailable_skills, unavailable_mcps = (
                 resolve_explicit_runtime_capabilities(
                     db,
                     user_id,
-                    skill_ids=requested_skills,
-                    mcp_ids=requested_mcps,
+                    skill_ids=list(dict.fromkeys(requested["skills"])),
+                    mcp_ids=list(dict.fromkeys(requested["mcp"])),
                 )
             )
 
-            result.install_ids = list(
-                dict.fromkeys([*result.install_ids, *[str(row.install_id) for row in selected]])
-            )
+            result.install_ids = list(dict.fromkeys([*result.install_ids, *selected]))
             result.slugs = list(
-                dict.fromkeys([*result.slugs, *[str(row.slug) for row in selected]])
+                dict.fromkeys([*result.slugs, *(str(row.slug) for row in selected.values())])
             )
             result.skill_ids = list(dict.fromkeys([*result.skill_ids, *allowed_skills]))
             result.mcp_ids = list(dict.fromkeys([*result.mcp_ids, *allowed_mcps]))

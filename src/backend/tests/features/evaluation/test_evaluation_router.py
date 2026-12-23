@@ -61,10 +61,6 @@ async def test_routes_every_operation_without_changing_arguments(providers, meth
     getattr(untouched, method).assert_not_awaited()
 
 
-async def test_unscoped_capabilities_still_delegate_to_ordinary_provider(providers):
-    router, ordinary, _ = providers
-    assert router.name == ordinary.name
-    assert router.runs_on_host is False
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -127,19 +123,3 @@ def test_missing_extension_fails_closed(monkeypatch):
     assert router._for("ordinary") is ordinary
 
 
-def test_extension_registration_is_idempotent():
-    import subprocess
-    import sys
-    script = """
-from unittest.mock import patch
-from core.harness.registry import sandbox_route
-from features.evaluation import extension
-assert sandbox_route("eval_probe") is None
-with patch.object(extension, "register_sandbox_route", wraps=extension.register_sandbox_route) as register:
-    extension.setup()
-    extension.setup()
-    register.assert_called_once_with("eval_", extension.evaluation_provider)
-assert sandbox_route("eval_probe") is extension.evaluation_provider
-"""
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr

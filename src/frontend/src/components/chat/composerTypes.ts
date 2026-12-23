@@ -2,13 +2,10 @@ import type React from 'react';
 import type { InstalledPluginItem, ReferencableChat } from '../../types';
 import type { ChatCommand } from '../../utils/projectCommands';
 
-export interface InputAreaProps {
+/** What a conversation page hands down to its composer. */
+export interface ComposerActions {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
-  /** The conversation this composer writes to; defaults to the enclosing conversation / current chat. */
-  chatId?: string;
-  /** Compact (side chat) composer: plain chat only — no project, mode, prompt hub or run target controls. */
-  compact?: boolean;
   send: (text?: string) => void;
   abort?: () => void;
   activateQueuedMessage?: (chatId: string) => Promise<void>;
@@ -16,13 +13,17 @@ export interface InputAreaProps {
   continueLoop?: (chatId: string) => void;
   handleFileSelect: (e: React.ChangeEvent<HTMLInputElement>, ref: React.RefObject<HTMLInputElement | null>, draftKey?: string) => void;
   removeFile: (index: number, draftKey?: string) => void;
-  placeholder?: string;
-  mobilePlaceholder?: string;
-  rows?: number;
-  disableMention?: boolean;
-
 }
 
+export interface InputAreaProps extends ComposerActions {
+  /** The conversation this composer writes to; defaults to the enclosing conversation / current chat. */
+  chatId?: string;
+  /** Compact (side chat) composer: plain chat only — no project, mode, prompt hub or run target controls. */
+  compact?: boolean;
+  placeholder?: string;
+  mobilePlaceholder?: string;
+  disableMention?: boolean;
+}
 
 export type ComposerOptions = {
   disableMention: boolean;

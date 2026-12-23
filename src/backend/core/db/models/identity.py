@@ -34,7 +34,6 @@ class UserShadow(Base):
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     last_sync_at = Column(UTCDateTime(timezone=True))
 
-    # Relationships
     chat_sessions = relationship("ChatSession", back_populates="user", cascade="all, delete-orphan")
     catalog_overrides = relationship(
         "CatalogOverride", back_populates="user", cascade="all, delete-orphan"
@@ -47,10 +46,9 @@ class UserShadow(Base):
     __table_args__ = (
         Index("idx_users_shadow_user_center_id", "user_center_id"),
         Index("idx_users_shadow_updated_at", "updated_at"),
-        # 一个用户中心身份最多一行影子用户。缺了这条约束，"先查后建"在并发下会各建
-        # 一行：桌面壳登录后一次性打出的多个桥接请求就足以造出重复身份，而会话、生成物
-        # 等全部挂在 user_id 上——之后认到哪一行，就只看得见挂在那一行下的数据。
-        # 局部索引：user_center_id 为空表示这行还没有绑定用户中心身份，彼此不冲突。
+        # 一个用户中心身份最多一行影子用户：否则"先查后建"在并发下会各建一行，而会话、生成物等
+        # 都挂在 user_id 上，认到哪一行就只看得见那一行的数据（见 core.db.identity_dedup）。
+        # 局部索引：user_center_id 为空表示尚未绑定，彼此不冲突。
         Index(
             "uq_users_shadow_user_center_id",
             "user_center_id",
@@ -90,10 +88,9 @@ class LocalUser(Base):
 
 
 class UserFolder(Base):
-    """Personal folder — tree structure under My Space; NULL parent means the root directory.
+    """Personal folder in the My Space tree; NULL parent means the root directory.
 
-    Constraints such as tree depth and name validation are enforced by UserFolderService
-    (see core/projects/user_folders.py).
+    Depth and name rules are enforced by UserFolderService (core/projects/user_folders.py).
     """
 
     __tablename__ = "user_folders"
@@ -131,14 +128,12 @@ class UserFolder(Base):
 class UserApiKey(Base):
     """Personal user API key: for invoking the agent over HTTP with the user's identity.
 
-    Stores the key's SHA256 hash (for auth reverse lookup) and its prefix (for list display),
-    plus a reversible ciphertext of the full key (``key_enc``, Fernet application-layer
-    encryption) to support "copy again". The plaintext is returned exactly once at creation;
-    list responses carry no plaintext — copying goes through the reveal endpoint, which
-    decrypts on demand. Callers send ``Authorization: Bearer sk-jx-...``; the auth layer looks
-    the key up by hash. A non-null agent_id restricts it to that agent's API
-    sessions; project_id restricts it to a project's API sessions. Both null
-    preserve the full-account personal-key contract.
+    ``key_hash`` (SHA256) serves the auth lookup of ``Authorization: Bearer sk-jx-...``,
+    ``key_prefix`` the list display, and ``key_enc`` (Fernet) "copy again" through the reveal
+    endpoint; the plaintext is otherwise returned only once, at creation.
+
+    A non-null agent_id restricts the key to that agent's API sessions, project_id to a
+    project's; both null is a full-account personal key.
     """
 
     __tablename__ = "user_api_keys"
@@ -154,13 +149,9 @@ class UserApiKey(Base):
     agent_id = Column(String(64), nullable=True)
     project_id = Column(String(64), nullable=True)
     name = Column(String(128), nullable=False, default="API Key")
-    key_prefix = Column(
-        String(32), nullable=False
-    )  # Plaintext prefix (e.g. sk-jx-a1b2c3), for list display
+    key_prefix = Column(String(32), nullable=False)  # plaintext prefix, e.g. sk-jx-a1b2c3
     key_hash = Column(String(128), nullable=False)  # sha256(full key), unique
-    key_enc = Column(
-        Text
-    )  # Reversible ciphertext of the full key (Fernet), supports copy-again; NULL for legacy keys
+    key_enc = Column(Text)  # reversible ciphertext of the full key; NULL for legacy keys
     enabled = Column(Boolean, nullable=False, default=True)
     expires_at = Column(UTCDateTime(timezone=True))  # NULL = never expires
     last_used_at = Column(UTCDateTime(timezone=True))

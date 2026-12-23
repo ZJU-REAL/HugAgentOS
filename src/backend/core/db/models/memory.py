@@ -39,11 +39,10 @@ class ProfileMemory(Base):
 class MemoryOutbox(Base):
     """Durable state machine for post-response memory effects.
 
-    The unique tuple is the admission idempotency boundary: replaying the same
-    message, layer and normalized candidate resolves to this row.  External
-    L2/L3 writers additionally persist this row id as an effect receipt so a
-    crash after the remote effect but before acknowledgement does not apply it
-    twice.
+    The unique tuple is the admission idempotency boundary: replaying the same message,
+    layer and normalized candidate resolves to this row. External L2/L3 writers persist
+    this row id as an effect receipt, so a crash after the remote effect but before the
+    acknowledgement does not apply it twice.
     """
 
     __tablename__ = "memory_outbox"
@@ -99,24 +98,16 @@ class MemoryOutbox(Base):
 class MemoryRefShadow(Base):
     """Stable local identity for memories whose real home is an external store.
 
-    L2/L3 memories live in the vector / graph store, and those stores rewrite
-    their own ids whenever a memory is merged, split or updated.  That is fine
-    for retrieval but fatal for attribution: months later we still need to
-    answer "which memory was injected into that run", and the id recorded at
-    the time may no longer resolve.
-
-    This table pins a content-derived ``ref_id`` that survives id churn, so an
-    Episode can reference a memory by something that stays valid.  It stores a
-    hash plus a short sanitized preview — never the full memory text, which
-    already lives in the memory store and would only widen the privacy surface
-    if duplicated here.
+    The vector / graph stores rewrite their own ids whenever a memory is merged, split or
+    updated, which is fatal for attribution: months later we still need to answer "which
+    memory was injected into that run". The content-derived ``ref_id`` survives that. The
+    row holds a hash plus a short sanitized preview, never the full text, which would only
+    widen the privacy surface.
     """
 
     __tablename__ = "memory_ref_shadow"
 
-    # Derived from (layer, user, workspace, content_hash) — deterministic, so the
-    # same content always resolves to the same ref no matter how often the
-    # external store renumbers it.
+    # Deterministic over (layer, user, workspace, content_hash).
     ref_id = Column(String(64), primary_key=True)
     layer = Column(String(16), nullable=False)
     user_id = Column(String(64), nullable=False)
@@ -147,9 +138,8 @@ class MemorySanitizerRule(Base):
     __tablename__ = "memory_sanitizer_rules"
 
     id = Column(BigIntPK, primary_key=True, autoincrement=True)
-    rule_type = Column(
-        String(32), nullable=False
-    )  # redact | classified | disable_redact | disable_classified
+    # redact | classified | disable_redact | disable_classified
+    rule_type = Column(String(32), nullable=False)
     name = Column(String(64))  # redact rule name; used as target name when disable_redact
     pattern = Column(Text, nullable=False)  # redact regex or classified word
     description = Column(Text)

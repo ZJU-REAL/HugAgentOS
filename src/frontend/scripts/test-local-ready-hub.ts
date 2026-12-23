@@ -1,157 +1,107 @@
 import assert from 'node:assert/strict';
+import { FakeClock } from './lib/ts-test-helpers';
 import { createLocalReadyHub, type ReadySignals } from '../src/stores/localReadyHubCore';
 import { capabilityCheckSignal, markUserGestureForTest, setHybridDual } from '../src/api/core';
 
-// ── Fake clock ────────────────────────────────────────────────────────────
-let clock = 0;
-let nextId = 1;
-const timers = new Map<number, { at: number; fn: () => void }>();
-const setTimer = (fn: () => void, ms: number) => { const id = nextId++; timers.set(id, { at: clock + ms, fn }); return id; };
-const clearTimer = (id: unknown) => { timers.delete(id as number); };
-function advance(ms: number) {
-  const end = clock + ms;
-  for (;;) {
-    const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-    if (!due) break;
-    timers.delete(due[0]);
-    clock = due[1].at;
-    due[1].fn();
-  }
-  clock = end;
-}
-
 function setup(initial: ReadySignals = { local: false, capabilities: false }) {
+  const clock = new FakeClock();
   let signals = { ...initial };
   const hub = createLocalReadyHub({
-    read: () => signals, delayMs: 1000, maxWaitMs: 4000, now: () => clock, setTimer, clearTimer,
+    read: () => signals, delayMs: 1000, maxWaitMs: 4000,
+    now: () => clock.now, setTimer: clock.set, clearTimer: clock.clear,
   });
   const set = (next: Partial<ReadySignals>) => { signals = { ...signals, ...next }; hub.observe(); };
-  return { hub, set };
-}
-
-// Rising edge only; debounced.
-{
-  const { hub, set } = setup();
-  let local = 0;
-  hub.on('local', () => { local++; });
-  set({ local: true });
-  assert.equal(local, 0, 'nothing runs before the debounce window ends');
-  advance(999);
-  assert.equal(local, 0);
-  advance(1);
-  assert.equal(local, 1, 'one refresh after the rising edge');
-  set({ local: false });
-  advance(5000);
-  assert.equal(local, 1, 'a falling edge never refreshes');
-  set({ local: false });
-  set({ local: false });
-  advance(5000);
-  assert.equal(local, 1, 'unchanged frames never refresh');
-}
-
-// A local restart (true → false → true → false → true) inside the window is one refresh.
-{
-  const { hub, set } = setup({ local: true, capabilities: true });
-  let local = 0;
-  hub.on('local', () => { local++; });
-  set({ local: false });
-  set({ local: true });
-  advance(500);
-  set({ local: false });
-  set({ local: true });
-  advance(1000);
-  assert.equal(local, 1, 'flapping inside the window collapses into one refresh');
-}
-
-// The plane went down again before the flush: skip, nothing to refresh against.
-{
-  const { hub, set } = setup();
-  let local = 0;
-  hub.on('local', () => { local++; });
-  set({ local: true });
-  advance(300);
-  set({ local: false });
-  advance(2000);
-  assert.equal(local, 0, 'a kind that is down at flush time is skipped');
-}
-
-// Continuous flapping cannot postpone the refresh past maxWait.
-{
-  const { hub, set } = setup();
-  let local = 0;
-  hub.on('local', () => { local++; });
-  for (let i = 0; i < 6; i++) {
-    set({ local: true });
-    advance(800);
-    if (i < 5) set({ local: false });
-  }
-  assert.ok(local >= 1, 'maxWait bounds the debounce');
-  assert.ok(local <= 2, 'still far fewer refreshes than flips');
-}
-
-// Kinds: handlers only run for their kind; a handler on both kinds runs once per flush.
-{
-  const { hub, set } = setup();
   const calls = { local: 0, capabilities: 0, both: 0 };
-  hub.on('local', () => { calls.local++; });
+  const off = hub.on('local', () => { calls.local++; });
   hub.on('capabilities', () => { calls.capabilities++; });
   hub.on(['local', 'capabilities'], () => { calls.both++; });
+  return { clock, hub, set, calls, off };
+}
+
+// Rising edge only, debounced; both kinds in one window are one flush.
+{
+  const { clock, set, calls } = setup();
   set({ local: true });
-  advance(200);
+  await clock.advance(999);
+  assert.equal(calls.local, 0, 'nothing runs before the debounce window ends');
   set({ capabilities: true });
-  advance(1000);
-  assert.deepEqual(calls, { local: 1, capabilities: 1, both: 1 }, 'both edges in one window → one flush');
+  await clock.advance(1000);
+  assert.deepEqual(calls, { local: 1, capabilities: 1, both: 1 });
+  set({ local: false });
+  set({ local: false });
+  await clock.advance(5000);
+  assert.equal(calls.local, 1, 'falling edges and unchanged frames never refresh');
   set({ capabilities: false });
   set({ capabilities: true });
-  advance(1000);
+  await clock.advance(1000);
   assert.deepEqual(calls, { local: 1, capabilities: 2, both: 2 }, 'a capabilities edge leaves local handlers alone');
 }
 
-// Already ready at creation is not an edge; unsubscribe works; a throwing handler is isolated.
+// Already ready at creation is not an edge; a local restart inside the window is one refresh.
 {
-  const { hub, set } = setup({ local: true, capabilities: false });
-  let local = 0;
+  const { clock, hub, set, calls, off } = setup({ local: true, capabilities: true });
+  hub.observe();
+  await clock.advance(2000);
+  assert.equal(calls.local, 0);
+  for (let i = 0; i < 2; i++) {
+    set({ local: false });
+    set({ local: true });
+    await clock.advance(500);
+  }
+  await clock.advance(1000);
+  assert.equal(calls.local, 1);
+  // Down again before the flush: nothing to refresh against.
+  set({ local: false });
+  set({ local: true });
+  await clock.advance(300);
+  set({ local: false });
+  await clock.advance(2000);
+  assert.equal(calls.local, 1);
+  off();
+  set({ local: true });
+  await clock.advance(1000);
+  assert.deepEqual([calls.local, calls.both], [1, 2], 'unsubscribed handler no longer runs');
+}
+
+// Continuous flapping cannot postpone the refresh past maxWait; failing handlers are isolated.
+{
+  const { clock, hub, set } = setup();
   let after = 0;
-  const off = hub.on('local', () => { local++; });
   hub.on('local', () => { throw new Error('boom'); });
   hub.on('local', () => Promise.reject(new Error('async boom')));
   hub.on('local', () => { after++; });
-  hub.observe();
-  advance(2000);
-  assert.equal(local, 0, 'initial ready state is not a rising edge');
-  set({ local: false });
-  set({ local: true });
-  advance(1000);
-  assert.equal(local, 1);
-  assert.equal(after, 1, 'a failing handler does not stop the others');
-  off();
-  set({ local: false });
-  set({ local: true });
-  advance(1000);
-  assert.equal(local, 1, 'unsubscribed handler no longer runs');
-  assert.equal(after, 2);
+  for (let i = 0; i < 6; i++) {
+    set({ local: true });
+    await clock.advance(800);
+    if (i < 5) set({ local: false });
+  }
+  assert.ok(after >= 1 && after <= 2, `far fewer refreshes than flips, got ${after}`);
 }
 
-// ── Capability sync-check signal (api/core.ts) ────────────────────────────
+// Which finished requests offer a capability sync check.
 {
-  setHybridDual(false);
-  markUserGestureForTest(Date.now());
-  assert.equal(capabilityCheckSignal('/v1/chats', undefined, true, false), null, 'non-dual never checks');
+  const install = '/v1/plugins/marketplace/x/install';
+  const cases: [string, RequestInit & { background?: boolean } | undefined, boolean, boolean, 'activity' | 'force' | null][] = [
+    ['/v1/chats', undefined, true, false, 'activity'],
+    ['/v1/chats', { background: true }, true, false, null],
+    ['/v1/chats', undefined, true, true, null],
+    ['/v1/chats', undefined, false, false, null],
+    [install, { method: 'POST' }, true, false, 'force'],
+    ['/v1/catalog/skills/a', { method: 'PATCH' }, true, true, null],
+  ];
   setHybridDual(true);
-  assert.equal(capabilityCheckSignal('/v1/chats', undefined, true, false), 'activity', 'user request offers a check');
-  assert.equal(capabilityCheckSignal('/v1/chats', { background: true }, true, false), null, 'background polls never check');
-  assert.equal(capabilityCheckSignal('/v1/chats', undefined, true, true), null, 'local requests never check');
-  assert.equal(capabilityCheckSignal('/v1/chats', undefined, false, false), null, 'failed requests never check');
+  markUserGestureForTest(Date.now());
+  for (const [path, init, ok, isLocal, expected] of cases) {
+    assert.equal(capabilityCheckSignal(path, init, ok, isLocal), expected, `${path} local=${isLocal} ok=${ok}`);
+  }
+  // Idle windows never check, but a completed cloud capability edit still forces one.
   markUserGestureForTest(Date.now() - 60_000);
-  assert.equal(capabilityCheckSignal('/v1/chats', undefined, true, false), null, 'an idle window never checks');
-  assert.equal(capabilityCheckSignal('/v1/plugins/marketplace/x/install', { method: 'POST', background: true }, true, false),
-    'force', 'a completed cloud capability edit forces a check, even without a gesture');
-  assert.equal(capabilityCheckSignal('/v1/catalog/skills/a', { method: 'PATCH' }, true, true), null,
-    'a local capability edit cannot change the cloud manifest');
+  assert.equal(capabilityCheckSignal('/v1/chats', undefined, true, false), null);
+  assert.equal(capabilityCheckSignal(install, { method: 'POST', background: true }, true, false), 'force');
   assert.equal(capabilityCheckSignal('/v1/catalog/kb/a', { method: 'PATCH' }, true, false), null, 'knowledge bases are not capabilities');
-  assert.equal(capabilityCheckSignal('/v1/agents/responses', { method: 'POST' }, true, false), null, 'agent responses are not edits');
-  assert.equal(capabilityCheckSignal('/v1/catalog', { method: 'GET' }, true, false), null, 'reads are not edits');
+  assert.equal(capabilityCheckSignal('/v1/agents/responses', { method: 'POST' }, true, false), null);
   setHybridDual(false);
+  assert.equal(capabilityCheckSignal(install, { method: 'POST' }, true, false), null, 'non-dual never checks');
 }
 
 console.log('local-ready hub and capability-check signal tests passed');

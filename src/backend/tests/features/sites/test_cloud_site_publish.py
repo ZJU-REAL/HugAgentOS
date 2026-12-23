@@ -1,6 +1,6 @@
+"""The desktop sends file bytes; the cloud owns hosted sites."""
 from features.desktop.bridge import identity as bridge_identity
 from core.harness.constants import UPLOAD_OPTIONS_HEADER, UPLOAD_SCHEMA_HEADER
-"""The desktop sends file bytes; the cloud owns hosted sites."""
 from features.desktop.api import capability_dependencies
 
 import io
@@ -74,8 +74,7 @@ def test_uploaded_bytes_are_hosted_and_versioned_for_cloud_user(tmp_path, monkey
         "resolve_gateway_tool",
         lambda *a, **k: {
             "target": {"source_plugin": "sites"},
-            "user_id": "cloud-user",
-            "server_id": "sites-site_publish",
+            "user_id": "cloud-user", "server_id": "sites-site_publish",
         },
     )
     client = TestClient(app)
@@ -137,7 +136,6 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
 
     import httpx
     from core.llm.tools.cloud_gateway import GatewayMCPTool
-    from features.desktop.bridge import client as bridge
     from features.sites.packaging import safe_extract_tar
     from tests.features.desktop.capabilities.test_runtime_recovery import state
 
@@ -149,12 +147,8 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
         async def start_process(self, request, yield_time_ms=10000):
             assert request.language == "python"
             return dict(
-                status="exited",
-                session_id=None,
-                stdout="",
-                stderr="",
-                exit_code=0,
-                execution_time_ms=1,
+                status="exited", session_id=None, stdout="", stderr="",
+                exit_code=0, execution_time_ms=1,
             )
 
         async def get_file(self, *args, **kwargs):
@@ -168,21 +162,9 @@ def test_gateway_transfers_local_build_bytes_and_returns_cloud_url(caps_root, mo
         assert request.headers["authorization"] == "Bearer " + st["token"]
         assert json.loads(request.headers[UPLOAD_OPTIONS_HEADER])["title"] == "中文站点"
         received.extend(safe_extract_tar(request.content))
-        return httpx.Response(
-            200,
-            json={
-                "data": {
-                    "content": [
-                        {
-                            "type": "text",
-                            "text": json.dumps(
-                                {"ok": True, "site_id": "cloud-site", "url": "/site/report/"}
-                            ),
-                        }
-                    ]
-                }
-            },
-        )
+        published = {"ok": True, "site_id": "cloud-site", "url": "/site/report/"}
+        content = [{"type": "text", "text": json.dumps(published)}]
+        return httpx.Response(200, json={"data": {"content": content}})
 
     tool = GatewayMCPTool(
         mcp_name="sites-site_publish",

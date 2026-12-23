@@ -1,7 +1,7 @@
 """Task-scoped instructions and bulk message associations."""
 from sqlalchemy import select, and_, or_, exists
 from core.db.models import ChatMessage
-from personal_agent.models import PersonalMessageTask, PersonalWorkItem
+from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
 
 def instruction_messages(db, chat_id, task_id, *, exclude=(), limit=None):
     # SQLite upgrades use metadata reconciliation, so legacy JSON links need a read fallback.
@@ -33,7 +33,6 @@ def message_links(db, message_ids):
         task_id = (message.extra_data or {}).get("work_item_id")
         task = db.get(PersonalWorkItem, task_id) if task_id else None
         if task:
-            from personal_agent.models import PersonalAgent
             if db.get(PersonalAgent, task.agent_id).chat_id == message.chat_id:
                 result[message.message_id].append({"work_item_id": task.id, "relation": "legacy"})
     return result

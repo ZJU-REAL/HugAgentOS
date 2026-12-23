@@ -73,11 +73,14 @@ class McpServerConfigService:
             with self._lock:
                 return self._load_from_db(enabled_only, strict=True)
         if self._cache is not None and (time.monotonic() - self._cache_ts) < _CACHE_TTL and self._revision_current():
-            return dict(self._cache) if enabled_only else dict(self._cache_all or self._cache)
+            return self._cached(enabled_only)
         with self._lock:
             if self._cache is not None and (time.monotonic() - self._cache_ts) < _CACHE_TTL:
-                return dict(self._cache) if enabled_only else dict(self._cache_all or self._cache)
+                return self._cached(enabled_only)
             return self._load_from_db(enabled_only)
+
+    def _cached(self, enabled_only: bool) -> Dict[str, dict]:
+        return dict(self._cache if enabled_only else self._cache_all or self._cache)
 
     def _revision_current(self) -> bool:
         from core.db.capability_revision import current_revision
@@ -125,7 +128,7 @@ class McpServerConfigService:
             if strict:
                 raise
             if self._cache is not None:
-                return dict(self._cache) if enabled_only else dict(self._cache_all or self._cache)
+                return self._cached(enabled_only)
             return {}
 
         self._cache, self._cache_all = enabled_map, all_map
@@ -217,9 +220,9 @@ class McpServerConfigService:
             if strict:
                 raise
             logger.warning("[mcp_service] Failed to load owned servers for %s: %s", user_id, exc)
-        from core.harness.registry.execution_catalog import local_plugin_configs as configs
+        from core.harness.registry.execution_catalog import local_plugin_configs
 
-        owned.update(configs(user_id, enabled_only=enabled_only))
+        owned.update(local_plugin_configs(user_id, enabled_only=enabled_only))
         return owned
 
     def invalidate_cache(self) -> None:
@@ -253,7 +256,6 @@ def _edition_absent_builtin_ids() -> frozenset[str]:
 def prune_removed_builtin_mcp_servers(db) -> List[str]:
     from core.capabilities.skills.store import write as skill_store
     from core.db.retire_chart_mcp import retire_chart_mcp
-    from extensions.mcp_servers._ports import PORTS
 
     rebound_skills: set[str] = set()
     if retire_chart_mcp(db.connection(), skill_ids=rebound_skills):
@@ -261,11 +263,7 @@ def prune_removed_builtin_mcp_servers(db) -> List[str]:
         db.commit()
         McpServerConfigService.get_instance().invalidate_cache()
 
-    removed_ids = RETIRED_BUILTIN_MCP_SERVER_IDS | {
-        str(spec["server_id"]) for spec in BUILTIN_MCP_SERVERS if str(spec["server_id"]) not in PORTS
-    }
-    if not removed_ids:
-        return []
+    removed_ids = RETIRED_BUILTIN_MCP_SERVER_IDS | _edition_absent_builtin_ids()
     rows = db.query(AdminMcpServer).filter(
         AdminMcpServer.server_id.in_(removed_ids),
         AdminMcpServer.owner_user_id.is_(None),

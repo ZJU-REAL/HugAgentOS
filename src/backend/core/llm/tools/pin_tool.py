@@ -21,9 +21,6 @@ logger = logging.getLogger(__name__)
 def register_pin_to_workspace(
     toolkit: Toolkit, *, scope: Optional["ProjectScope"] = None, sandbox_session_id: Optional[str] = None,
 ) -> None:
-    """Register the ``pin_to_workspace`` tool."""
-    from core.projects.edition import ProjectScope  # noqa: F401
-
     async def pin_to_workspace(file_ids: list[str] = [], file_paths: list[str] = []) -> ToolChunk:
         """把文件交付到对话区——**唯一**让用户看到文件的方式。
 
@@ -56,6 +53,7 @@ def register_pin_to_workspace(
         from core.files.artifacts.store import get_artifact
         from core.infra.logging import chat_id_var, user_id_var
         from core.llm.runtime import workspace as _workspace
+        from fastapi import HTTPException
 
         _workspace.mark_active()
         if isinstance(file_ids, str):
@@ -73,7 +71,6 @@ def register_pin_to_workspace(
 
         if file_paths:
             from core.files.artifacts.local_reference import project_file_path, reference_local_file
-            from fastapi import HTTPException
 
             paths = file_paths if isinstance(file_paths, list) else [file_paths]
             prepared_paths: set[str] = set()
@@ -96,7 +93,7 @@ def register_pin_to_workspace(
 
         processed_ids: set[str] = set()
         for raw in raw_ids:
-            fid = str(raw or "").strip() if isinstance(raw, str) else ""
+            fid = raw.strip() if isinstance(raw, str) else ""
             if not fid:
                 failed_results.append({"file_id": str(raw), "error": "file_id 为空或非字符串"})
                 continue
@@ -139,8 +136,6 @@ def register_pin_to_workspace(
                         logger.warning("pin_to_workspace: space copy failed (%s)", type(exc).__name__)
                         space_failures = [{"file_id": i["file_id"], "error": "保存到空间失败"} for i in inserted]
         except Exception as exc:  # noqa: BLE001
-            from fastapi import HTTPException
-
             logger.warning("pin_to_workspace: eager DB persist failed (%s)", type(exc).__name__)
             message = exc.detail if isinstance(exc, HTTPException) else "文件保存失败，请稍后重试"
             failed_results.extend({"file_id": i["file_id"], "error": message} for i in to_persist)

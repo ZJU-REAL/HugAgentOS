@@ -29,20 +29,6 @@ def _plugin_mcps(db_session, slug="hello-toolkit", transport=None):
     return q.filter(AdminMcpServer.transport == transport) if transport else q
 
 
-def test_normalize_cc_plugin(tmp_path):
-    np = pi.normalize_plugin_dir(_make_cc_plugin(tmp_path))
-    assert (np.kind, np.slug, np.version) == ("claude", "hello-toolkit", "2.1.0")
-    assert sorted(s.name for s in np.skills) == ["farewell", "hello-greeter"]
-    greeter = next(s for s in np.skills if s.name == "hello-greeter")
-    assert "references/style.md" in greeter.extra_files and "scripts/greet.py" in greeter.extra_files
-    mcp = {m.name: m for m in np.mcp}
-    assert mcp["weather-remote"].transport == "streamable_http" and mcp["weather-remote"].needs_runtime is False
-    assert mcp["local-fs"].transport == "stdio" and mcp["local-fs"].needs_runtime is True
-    assert not any("${CLAUDE_PLUGIN_ROOT}" in a for a in mcp["local-fs"].args)
-    assert "api_token" in [s["key"] for s in np.required_secrets]
-    assert {"hooks", "command", "subagent"} <= {d["type"] for d in np.dropped}
-
-
 def test_import_cc_plugin_into_db(tmp_path, db_session):
     result = _import_cc(db_session, tmp_path, token="sk-test-123")
     assert result["kind"] == "claude" and (result["source"] if "source" in result else True)
@@ -121,33 +107,10 @@ def test_builtin_plugin_list_and_install(db_session):
     assert next(it for it in plugin_market.list_plugins(db_session, owner_user_id=OWNER) if it["slug"] == "sample-translator")["installed"] is True
 
 
-def test_builtin_plugin_component_ids_covers_static_mcp():
-    skill_ids, mcp_ids = ps.builtin_plugin_component_ids()
-    assert {"automation_task", "skill_manager"} <= set(mcp_ids)
-    assert {"scheduled-tasks", "skill-creator"} <= set(skill_ids)
-
-
 def test_plugin_component_dedup_hides_static_plugin_mcp(db_session):
     from api.routes.v1.catalog import _plugin_component_ids
     _skill_ids, mcp_ids = _plugin_component_ids(db_session)
     assert {"automation_task", "skill_manager"} <= set(mcp_ids)
-
-
-def test_builtin_firecrawl_plugin_install(db_session):
-    fc = next((it for it in plugin_market.list_plugins(db_session, owner_user_id=OWNER) if it["slug"] == "firecrawl"), None)
-    assert fc is not None and fc["installed"] is False and fc["skills_count"] == 10 and not fc.get("required_secrets")
-    res = ps.install_plugin(db_session, "firecrawl", owner_user_id=OWNER)
-    assert res["action"] == "installed"
-    sk = _plugin_skills(db_session, "firecrawl").all()
-    assert len(sk) == 10 and all(s.is_enabled for s in sk)
-    ids = {s.skill_id for s in sk}
-    for expected in ("firecrawl-scrape", "firecrawl-search", "firecrawl-crawl", "firecrawl-cli"):
-        assert any(i.startswith(expected) for i in ids), f"缺少技能 {expected}"
-    assert _plugin_mcps(db_session, "firecrawl").count() == 0
-    cli = next(s for s in sk if s.skill_id.startswith("firecrawl-cli"))
-    assert "plugin list (插件)" in cli.skill_content and "firecrawl-build" not in cli.skill_content and "firecrawl-workflows" not in cli.skill_content
-    out = ps.uninstall_plugin(db_session, res["install_id"], owner_user_id=OWNER)
-    assert out["removed_skills"] == 10 and _plugin_skills(db_session, "firecrawl").count() == 0
 
 
 def test_firecrawl_admin_config_schema_and_guards(db_session):

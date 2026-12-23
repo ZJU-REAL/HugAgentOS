@@ -76,11 +76,7 @@ class ApplicationDataService:
 
     def define_table(self, app_id: str, owner: str, definition: TableDefinition) -> dict:
         with write_connection(self.engine) as conn:
-            app = conn.execute(
-                select(applications).where(applications.c.id == app_id, applications.c.user_id == owner).with_for_update()
-            ).mappings().first()
-            if not app:
-                raise HTTPException(404, "Application not found")
+            app = owned_application(conn, app_id, owner, for_update=True)
             tables, dumped = dict(app["tables"]), definition.model_dump()
             if definition.name in tables:
                 if tables[definition.name] != dumped:
@@ -96,8 +92,7 @@ class ApplicationDataService:
     def insert(self, app_id: str, owner: str, name: str, batch: RecordBatch, *, public=False) -> dict:
         try:
             with write_connection(self.engine) as conn:
-                conn.execute(select(applications.c.id).where(applications.c.id == app_id).with_for_update()).first()
-                app = owned_application(conn, app_id, owner)
+                app = owned_application(conn, app_id, owner, for_update=True)
                 definition = table_definition(app, name)
                 if public and not definition.public_insert:
                     raise HTTPException(403, "Visitor submissions are disabled")

@@ -68,8 +68,7 @@ def latest_origin(db, agent, chat_id):
         ChatMessage.chat_id == chat_id, ChatMessage.role == "user")
         .order_by(ChatMessage.chat_seq.desc()).limit(100))
     for metadata in origins:
-        origin = (metadata or {}).get("channel_origin")
-        if origin: return origin
+        if origin := (metadata or {}).get("channel_origin"): return origin
     raise ValueError("Send a message from this channel first")
 
 def listing(svc):

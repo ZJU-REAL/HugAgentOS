@@ -1,16 +1,9 @@
-"""Cycle metrics (GCE ticket 26).
+"""Cycle metrics: skill reuse, memory coverage, orchestration efficiency and
+human-intervention rate, as rolling series.
 
-Four rolling series: skill reuse, memory coverage, orchestration efficiency and
-human-intervention rate.  One rule dominates the design — **no back-filling.**
-
-Before this shipped there were no cycle metrics, so there is no honest way to
-show a trend for that period.  An invented curve is worse than a missing one
-precisely because it is believed: everyone downstream reasons from a shape that
-never happened, and the error is nearly impossible to spot later.  So a period
-without data reports "collecting data" and draws nothing.
-
-The console reads this module directly; do not compute these series anywhere
-else, or two numbers for the same period will drift apart.
+**No back-filling.** A period without enough data is reported as missing; an invented
+curve is worse than a gap because it is believed. The console reads this module
+directly; computing these series elsewhere would let two numbers drift apart.
 """
 
 from __future__ import annotations
@@ -27,21 +20,23 @@ CYCLE_DAYS = 7
 MIN_EPISODES_PER_CYCLE = 5
 
 
-def _cycle_bounds(index: int, *, now: Optional[datetime] = None):
-    end = (now or datetime.now(timezone.utc)) - timedelta(days=CYCLE_DAYS * index)
+def _rate(part: int, whole: int) -> Optional[float]:
+    return round(part / whole, 4) if whole else None
+
+
+def _cycle_bounds(index: int):
+    end = datetime.now(timezone.utc) - timedelta(days=CYCLE_DAYS * index)
     return end - timedelta(days=CYCLE_DAYS), end
 
 
-def compute_cycle(db, *, index: int, now: Optional[datetime] = None) -> Optional[Dict[str, Any]]:
+def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
     """Metrics for one cycle, or ``None`` when there is too little data.
 
-    Returning ``None`` rather than zeros is deliberate: zero is a measurement,
-    "we do not know" is not, and rendering the latter as the former turns a data
-    gap into a visible decline that never happened.
+    Not zeros: zero is a measurement, "we do not know" is not.
     """
     from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionTraceEvent
 
-    start, end = _cycle_bounds(index, now=now)
+    start, end = _cycle_bounds(index)
     episodes = (
         db.query(EvolutionEpisode)
         .filter(
@@ -74,7 +69,7 @@ def compute_cycle(db, *, index: int, now: Optional[datetime] = None) -> Optional
             memory_hits += int(payload.get("injected") or 0)
 
     graded = [e for e in episodes if e.quality_score is not None]
-    succeeded = [e for e in graded if (e.quality_score or 0) >= 0.65]
+    succeeded = [e for e in graded if e.quality_score >= 0.65]
 
     candidates = (
         db.query(EvolutionCandidate)
@@ -91,20 +86,14 @@ def compute_cycle(db, *, index: int, now: Optional[datetime] = None) -> Optional
         "start": start.isoformat(),
         "end": end.isoformat(),
         "episodes": len(episodes),
-        "skill_reuse_rate": round(skill_selected / skill_considered, 4)
-        if skill_considered
-        else None,
-        "memory_coverage": round(memory_hits / len(episodes), 4) if episodes else None,
-        "orchestration_efficiency": round(len(succeeded) / len(graded), 4)
-        if graded
-        else None,
-        "human_intervention_rate": round(len(manual) / len(candidates), 4)
-        if candidates
-        else None,
+        "skill_reuse_rate": _rate(skill_selected, skill_considered),
+        "memory_coverage": _rate(memory_hits, len(episodes)),
+        "orchestration_efficiency": _rate(len(succeeded), len(graded)),
+        "human_intervention_rate": _rate(len(manual), len(candidates)),
     }
 
 
-def recent_cycles(db, *, limit: int = 12, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+def recent_cycles(db, *, limit: int = 12) -> List[Dict[str, Any]]:
     """Most recent cycles that actually have data, oldest first.
 
     Cycles without enough data are omitted rather than emitted as zeros — the
@@ -113,10 +102,10 @@ def recent_cycles(db, *, limit: int = 12, now: Optional[datetime] = None) -> Lis
     out: List[Dict[str, Any]] = []
     for index in range(limit):
         try:
-            cycle = compute_cycle(db, index=index, now=now)
+            cycle = compute_cycle(db, index=index)
         except Exception as exc:
             logger.debug("[metrics] cycle %d failed: %s", index, exc)
             continue
         if cycle is not None:
             out.append(cycle)
-    return list(reversed(out))
+    return out[::-1]

@@ -184,8 +184,6 @@ class SideChatService:
         return candidates[-1]
 
     def list(self, parent_id: str, user_id: str) -> List[Dict[str, Any]]:
-        if reserved_chat_owner(parent_id):
-            raise SideChatError(404, "chat_not_found", "会话不存在或无权访问")
         self._accessible_parent(parent_id, user_id)
         rows = (
             self.db.query(ChatSession)

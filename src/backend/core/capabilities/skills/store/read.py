@@ -49,8 +49,14 @@ def _source(skill_id: str, user_id: Optional[str]) -> Optional[sources.Source]:
     wanted = sources.desired_cached([skill_id]).get(skill_id, [])
     mine = [s for s in wanted if s.owner and s.owner == user_id]
     shared = [s for s in wanted if not s.owner]
-    picked = (mine or shared or [None])[0]
-    return picked
+    return (mine or shared or [None])[0]
+
+
+def _read_from_source(source: sources.Source, rel_path: str) -> bytes:
+    files, _fingerprint, _owner = source.load()
+    if rel_path not in files:
+        raise FileNotFoundError(f"{source.skill_id}/{rel_path}")
+    return files[rel_path]
 
 
 def manifest(skill_id: str, user_id: Optional[str] = None) -> Optional[dict[str, str]]:
@@ -80,10 +86,7 @@ def read_file(skill_id: str, rel_path: str, user_id: Optional[str] = None) -> by
         return path.read_bytes()
     published = _location(skill_id, source)
     if published is None:
-        files, _fingerprint, _owner = source.load()
-        if rel_path not in files:
-            raise FileNotFoundError(f"{skill_id}/{rel_path}")
-        return files[rel_path]
+        return _read_from_source(source, rel_path)
     sha = published.get(rel_path)
     if sha is None:
         raise FileNotFoundError(f"{skill_id}/{rel_path}")
@@ -95,10 +98,7 @@ def read_file(skill_id: str, rel_path: str, user_id: Optional[str] = None) -> by
     data = publish._storage().download_bytes(key[0])
     if skill_files.digest(data) != sha:
         # Republished while we read: serve the current row, cache nothing.
-        files, _fingerprint, _owner = source.load()
-        if rel_path not in files:
-            raise FileNotFoundError(f"{skill_id}/{rel_path}")
-        return files[rel_path]
+        return _read_from_source(source, rel_path)
     if len(data) <= _SMALL:
         global _cached_bytes
         with _guard:

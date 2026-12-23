@@ -29,7 +29,6 @@ interface PlanStreamEvent {
   result_text?: string;
 }
 
-
 /** Mark the approval decision on the newest preview plan segment carrying planId
  *  (hides the confirm/discard buttons on the card afterwards). */
 export function markPlanDecision(chatId: string, planId: string, decision: 'confirmed' | 'cancelled') {
@@ -291,7 +290,6 @@ async function readPlanSse(
   return events;
 }
 
-/** Helper: append/update assistant message in current chat */
 export function makePlanAppender(chatId: string, bubbleUid: string) {
   return (content: string, streaming: boolean, toolCalls?: ToolCall[], segments?: MessageSegment[]) => {
     useChatStore.getState().updateStore((prev) => {
@@ -317,7 +315,6 @@ export function makePlanAppender(chatId: string, bubbleUid: string) {
   };
 }
 
-/** Build structured plan data for PlanCard segment rendering */
 function buildPlanSegmentData(planData: Record<string, unknown>): MessageSegment['planData'] {
   const steps = (planData.steps || []) as Array<Record<string, unknown>>;
   return {

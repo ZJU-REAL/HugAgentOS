@@ -118,13 +118,12 @@ def ngrams(text: str, n: int = 3) -> set:
     return {cleaned[i : i + n] for i in range(len(cleaned) - n + 1)}
 
 
-def lexical_similarity(a: str, b: str, n: int = 3) -> float:
+def lexical_similarity(a: str, b: str) -> float:
     """Jaccard overlap of character n-grams."""
-    ga, gb = ngrams(a, n), ngrams(b, n)
+    ga, gb = ngrams(a), ngrams(b)
     if not ga or not gb:
         return 0.0
-    union = len(ga | gb)
-    return len(ga & gb) / union if union else 0.0
+    return len(ga & gb) / len(ga | gb)
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
@@ -149,10 +148,10 @@ def _embed_all(texts: Sequence[str]) -> Optional[List[List[float]]]:
     return vectors
 
 
-def _greedy_cluster(items: List[Tuple[str, str]], similarity, threshold: float) -> List[List[int]]:
+def _greedy_cluster(count: int, similarity, threshold: float) -> List[List[int]]:
     clusters: List[List[int]] = []
     reps: List[int] = []
-    for index in range(len(items)):
+    for index in range(count):
         for slot, rep in enumerate(reps):
             if similarity(rep, index) >= threshold:
                 clusters[slot].append(index)
@@ -185,7 +184,7 @@ def cluster_intents(
         similarity = lambda i, j: lexical_similarity(texts[i], texts[j])  # noqa: E731
 
     clusters: List[IntentCluster] = []
-    for slot, members in enumerate(_greedy_cluster([(t, t) for t in texts], similarity, threshold)):
+    for slot, members in enumerate(_greedy_cluster(len(texts), similarity, threshold)):
         if len(members) < min_support:
             continue
         signatures, task_types, memory_refs, chat_ids, success = set(), set(), set(), set(), 0

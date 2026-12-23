@@ -22,7 +22,6 @@ export function InlineActions({
   item: Record<string, unknown>;
   ctx: ViewContext;
 }) {
-  if (actions.length === 0) return null;
   return (
     <>
       {actions.map((action) => (

@@ -34,8 +34,7 @@ class RedactingFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         rendered = self.formatter.format(record)
         rendered = _URL.sub(_redact_url, rendered)
-        rendered = _AUTH.sub(lambda match: match.group(1) + " [redacted]", rendered)
-        return rendered
+        return _AUTH.sub(lambda match: match.group(1) + " [redacted]", rendered)
 
 
 def protect_log_sinks(handlers: list[logging.Handler]) -> None:

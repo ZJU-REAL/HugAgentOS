@@ -3,6 +3,11 @@ import { Button } from 'antd';
 import { Upload } from 'lucide-react';
 import { t } from '../../i18n';
 
+/** Enter or Space on the element itself presses it; keys from controls inside are left alone. */
+export const pressOnKey = (press: () => void) => (event: KeyboardEvent<HTMLElement>) => {
+  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); press(); }
+};
+
 interface SectionProps { title?: ReactNode; extra?: ReactNode; children: ReactNode; className?: string }
 
 /** 内容分组：一行标题加内容。里面是 boxed 列表时，标题加深，像设置页的分组名。 */
@@ -47,11 +52,8 @@ interface RowProps {
 }
 
 export function Row({ title, icon, detail, end, actions, selected, muted, error, onClick, className = '' }: RowProps) {
-  const open = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onClick?.(); }
-  };
   return <div className={`jx-row${selected ? ' is-on' : ''}${muted ? ' is-muted' : ''}${onClick ? ' is-link' : ''}${actions ? ' has-actions' : ''} ${className}`}
-    onClick={onClick} onKeyDown={onClick ? open : undefined} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
+    onClick={onClick} onKeyDown={onClick && pressOnKey(onClick)} role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
     aria-current={selected || undefined}>
     {icon && <span className="jx-rowIcon">{icon}</span>}
     <span className="jx-rowTitle">{title}</span>
@@ -99,11 +101,8 @@ interface BlankProps {
 export function Blank({ title, detail, action, onRetry, error, inline, icon, onPick }: BlankProps) {
   const retry = onRetry && <Button size={inline ? 'small' : undefined} onClick={onRetry}>{t('重试')}</Button>;
   if (icon || onPick) {
-    const pick = onPick && ((event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onPick(); }
-    });
     return <div className={`jx-blank is-hero${onPick ? ' is-drop' : ''}`} role={error ? 'alert' : onPick ? 'button' : 'status'}
-      tabIndex={onPick ? 0 : undefined} onClick={onPick} onKeyDown={pick} aria-label={onPick && typeof title === 'string' ? title : undefined}>
+      tabIndex={onPick ? 0 : undefined} onClick={onPick} onKeyDown={onPick && pressOnKey(onPick)} aria-label={onPick && typeof title === 'string' ? title : undefined}>
       <span className="jx-blankIcon" aria-hidden="true">{icon ?? <Upload />}</span>
       <strong>{title}</strong>{detail && <span>{detail}</span>}
       {(action ?? retry) && <div className="jx-blankActions" onClick={event => event.stopPropagation()}>{action ?? retry}</div>}

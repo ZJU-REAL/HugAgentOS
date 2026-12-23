@@ -24,25 +24,6 @@ class Pattern:
     success_rate: float = 0.0
     tool_sequence: List[str] = field(default_factory=list)
     skill_sequence: List[str] = field(default_factory=list)
-    memory_refs: List[str] = field(default_factory=list)
-    single_shot: bool = False
-
-    @property
-    def meets_support(self) -> bool:
-        return self.support >= evolution_constants.MIN_SUPPORT or self.single_shot
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "kind": self.kind,
-            "signature": self.signature,
-            "support": self.support,
-            "success_rate": round(self.success_rate, 3),
-            "tool_sequence": self.tool_sequence,
-            "skill_sequence": self.skill_sequence,
-            "memory_refs": self.memory_refs,
-            "single_shot": self.single_shot,
-            "episode_ids": self.episode_ids[:20],
-        }
 
 
 def pattern_signature(items: Sequence[str]) -> str:
@@ -72,7 +53,7 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
     for signature, group in by_tool_seq.items():
         successes = [e for e in group if e.get("verdict") == "success"]
         failures = [e for e in group if e.get("verdict") == "failed"]
-        rate = len(successes) / len(group) if group else 0.0
+        rate = len(successes) / len(group)
 
         if len(successes) >= evolution_constants.MIN_SUPPORT and rate >= SKILL_MIN_SUCCESS_RATE:
             patterns.append(
@@ -83,13 +64,6 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
                     episode_ids=[e.get("episode_id", "") for e in successes],
                     success_rate=rate,
                     tool_sequence=signature.split("→"),
-                    memory_refs=sorted(
-                        {
-                            ref
-                            for e in successes
-                            for ref in (e.get("memory_refs") or [])
-                        }
-                    ),
                 )
             )
         if len(failures) >= evolution_constants.MIN_SUPPORT:
@@ -105,7 +79,7 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
             )
 
     for signature, group in by_skill_seq.items():
-        if len(group) >= WORKFLOW_MIN_COMBO_FREQUENCY:
+        if len(group) >= max(WORKFLOW_MIN_COMBO_FREQUENCY, evolution_constants.MIN_SUPPORT):
             successes = [e for e in group if e.get("verdict") == "success"]
             patterns.append(
                 Pattern(
@@ -118,4 +92,4 @@ def discover_patterns(episodes: List[Dict[str, Any]]) -> List[Pattern]:
                 )
             )
 
-    return [p for p in patterns if p.meets_support]
+    return patterns

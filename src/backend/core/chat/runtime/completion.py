@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import functools
 import time
 import typing as _typing
 
@@ -45,10 +44,8 @@ async def complete_turn(turn, chunk):
         usage=usage_payload,
         budget_inputs=turn.compaction_budget_inputs,
     )
-    # 本轮总耗时：同一个值既下发给正在看的这一页，也写进 extra_data 供历史
-    # 加载使用。以前只写库不下发，前端只能自己按「占位气泡创建到现在」估一个，
-    # 把网络往返和排队也算了进去 —— 于是同一条回答，实时看到的耗时和刷新后
-    # 从历史读出来的对不上。
+    # 同一个值既下发给正在看的这一页，也写进 extra_data：实时看到的耗时与刷新后
+    # 从历史读出来的必须一致。
     _duration_ms = int((time.monotonic() - turn.run_started_monotonic) * 1000)
     turn.metadata = {
         "type": "meta",
@@ -73,7 +70,6 @@ async def complete_turn(turn, chunk):
         turn.metadata["intent_route"] = _intent_route
     await turn.emit(turn.metadata)
 
-    # Persist: assistant message + artifacts
     _persist_extra = {
         "timestamp": now_iso(),
         "route": turn.metadata.get("route"),
@@ -102,7 +98,7 @@ async def complete_turn(turn, chunk):
         "message_id": turn.current_message_id,
         "model_name": turn.model_name,
         "thinking": snapshots._thinking_payload(turn),
-        "tool_calls": turn.tool_calls_log if turn.tool_calls_log else None,
+        "tool_calls": turn.tool_calls_log or None,
         "model_steps": stored_steps,
         "usage": usage_payload,
         "extra_data": _persist_extra,
@@ -128,7 +124,6 @@ async def complete_turn(turn, chunk):
     queued_handoff: _typing.Dict[str, _typing.Any] = {}
 
     def _commit_output(db) -> None:
-        chat_service = services_ChatService_module.ChatService(db)
         # 评价判定：开关开着、运行可评价、不是人工压缩时，在完成本轮的同一次写入里打上
         # 「判定中」标记；读取侧只把带标记的回答列进 gating，派发也只看这一个结论。
         if not chunk.get("manual_compaction") and evaluation_gate.gate_expected(db, turn.run_id):
@@ -137,20 +132,13 @@ async def complete_turn(turn, chunk):
         # while streaming); this is the final write that also drops
         # the in-flight marker because ``_persist_extra`` never
         # carries it.
-        chat_service.upsert_message(
-            chat_id=turn.chat_id,
-            role="assistant",
-            content=turn.full_response,
-            model=turn.model_name,
-            thinking=snapshots._thinking_payload(turn),
-            tool_calls=turn.tool_calls_log if turn.tool_calls_log else None,
+        snapshots._upsert_assistant(
+            services_ChatService_module.ChatService(db),
+            turn,
             model_steps=stored_steps,
             usage=usage_payload,
-            message_id=turn.current_message_id,
-            chat_seq=turn.current_chat_seq,
             extra_data=_persist_extra,
             invalidate_mid_turn_checkpoint=compaction_pending,
-            commit=False,
         )
         # Build a ProjectScope from the workflow context and pass it
         # explicitly so pinned files keep their project ownership.
@@ -175,33 +163,23 @@ async def complete_turn(turn, chunk):
         if prepared is not None:
             queued_handoff.update(prepared)
 
-    # Offloaded to a worker thread on purpose. This is the one
-    # journal call that commits the turn's real side effects (the
-    # assistant message, pinned artifacts, a queued handoff), so it
-    # is the one that can sit waiting on a row lock. ``complete``
-    # is synchronous SQLAlchemy; calling it inline blocks the event
-    # loop, and a blocked loop cannot run the coroutine holding the
-    # conflicting transaction — the process deadlocks and every
-    # request, stream and health probe stops answering. In a thread
-    # a lock wait costs this run its latency and nothing else.
-    # ``_commit_output`` and everything it calls are plain sync
-    # code, so they are safe to run off the loop.
+    # Off the event loop on purpose: this commit can wait on a row lock, and a
+    # blocked loop cannot run the coroutine holding the conflicting transaction,
+    # so the whole process would deadlock. ``_commit_output`` is plain sync code.
     completed = await asyncio.to_thread(
-        functools.partial(
-            turn.journal.complete,
-            turn.run_id,
-            owner=turn.owner,
-            status="completed",
-            usage=usage_payload,
-            last_event_offset=turn.offsets.last,
-            commit_effect=_commit_output,
-            committed_operation={
-                "operation_type": "message_committed",
-                "phase": "message_committed",
-                "safety": "side_effect_committed",
-                "payload": {"message_id": turn.current_message_id},
-            },
-        )
+        turn.journal.complete,
+        turn.run_id,
+        owner=turn.owner,
+        status="completed",
+        usage=usage_payload,
+        last_event_offset=turn.offsets.last,
+        commit_effect=_commit_output,
+        committed_operation={
+            "operation_type": "message_committed",
+            "phase": "message_committed",
+            "safety": "side_effect_committed",
+            "payload": {"message_id": turn.current_message_id},
+        },
     )
     if not completed:
         logger.warning(

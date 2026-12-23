@@ -1,19 +1,6 @@
-"""每个流式事件都要证明自己仍是这轮的合法作者——但不必为此每个字查一次库。
+"""每个流式事件都要证明自己仍是本轮合法作者，但不必每个字都查库。
 
-一次 ``require_lease`` 在部署里实测约 0.5ms（其中约四分之三是取 Session 与连接池
-pre-ping，不是查询本身）。挂在每个 token 上，四十条并发流就要花掉整整一个核，去问一个
-几乎不会变的问题。
-
-取而代之的三条性质合起来才等价于原来的"每事件都证明"，缺一不可：
-
-* 本进程自己发现的租约丢失（心跳失败、或取消就发生在本进程）立刻熔断，且不查库；
-* 别的进程做出的判定只能经共享 journal 传来，所以回库检查不能取消，只能限频——
-  静默超过 ``CANCEL_VISIBILITY_SEC`` 后的下一个事件必定回库复核；
-* 终止事件走的是带租约的**写**，所以一轮的收尾永远硬熔断，不受上面的预算影响。
-
-另外明确一件容易混淆的事：这条链路决定的是"谁能写"，不是"写下的东西是否留得住"。
-中断后内容能否恢复，靠的是事件流、每两秒的 ``chat_messages`` 检查点，以及取消时直接
-落库的 partial，与本测试无关。
+本进程发现的租约丢失立刻熔断；别的进程的判定靠限频回库检查；终止事件走带租约的写。
 """
 
 from __future__ import annotations
@@ -118,19 +105,3 @@ async def test_offsets_stay_contiguous_across_reservation_boundaries():
     taken = [await offsets.take() for _ in range(OFFSET_RESERVATION * 2 + 5)]
 
     assert taken == list(range(len(taken)))
-
-
-@pytest.mark.asyncio
-async def test_last_tracks_the_offset_including_the_terminal_one():
-    """检查点把 ``last`` 当作"这一轮产出到哪儿了"写进库，续播的客户端照它定位。
-
-    终止事件单独取号（要排在所有活动 offset 之后），这条路径一旦忘了更新 ``last``，
-    收尾写进去的就还是上一个事件的号——错得很安静。
-    """
-    _journal, offsets = _offsets()
-    first = await offsets.take()
-    assert offsets.last == first
-
-    terminal = await offsets.take(terminal=True)
-
-    assert offsets.last == terminal

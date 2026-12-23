@@ -11,7 +11,7 @@ import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Iterator, Literal, Optional
+from typing import Any, Iterator, Literal, Optional, get_args
 
 import sqlalchemy as sa
 from sqlalchemy import inspect as sa_inspect
@@ -25,7 +25,7 @@ Bump = Literal["patch", "minor"]
 
 logger = logging.getLogger(__name__)
 
-SOURCES = frozenset({"manual", "correction", "evolution", "distillation", "import", "rollback"})
+SOURCES = frozenset(get_args(VersionSource))
 _HINT_KEY = "skill_version_hint"
 _CONTENT_FIELDS = ("skill_content", "extra_files")
 _READY_ENGINES: "weakref.WeakSet" = weakref.WeakSet()
@@ -108,12 +108,10 @@ def list_versions(db: Session, skill_id: str, *, include_files: bool = False) ->
         .order_by(AdminSkillVersion.seq.desc())
         .all()
     )
-    holders = {r.version: r for r in rows if r.extra_files is not None}
+    holders = {r.version: r.extra_files for r in rows if r.extra_files is not None}
     out = []
     for r in rows:
-        files = r.extra_files if r.extra_files is not None else (
-            holders[r.files_version].extra_files if r.files_version in holders else None
-        )
+        files = r.extra_files if r.extra_files is not None else holders.get(r.files_version)
         if files is None and r.files_version:
             files = _files_of(db, skill_id, r.files_version)
         out.append(_to_row(r, files or {}, include_files=include_files))
@@ -150,6 +148,10 @@ def current_snapshot(db: Session, skill_id: str) -> dict[str, Any]:
     row = db.query(AdminSkill).filter(AdminSkill.skill_id == skill_id).first()
     if row is None:
         raise ResourceNotFoundError("skill", skill_id)
+    return _snapshot(row)
+
+
+def _snapshot(row) -> dict[str, Any]:
     return {"version": row.version or "1.0.0", "skill_content": row.skill_content or "", "extra_files": dict(row.extra_files or {})}
 
 
@@ -199,9 +201,7 @@ def _persisted_state(conn, skill_id: str) -> Optional[dict]:
     if conn.dialect.name == "postgresql":
         query = query.with_for_update()
     row = conn.execute(query).first()
-    if row is None:
-        return None
-    return {"version": row.version or "1.0.0", "skill_content": row.skill_content or "", "extra_files": dict(row.extra_files or {})}
+    return _snapshot(row) if row is not None else None
 
 
 def _history(conn, skill_id: str) -> list[dict]:

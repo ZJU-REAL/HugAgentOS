@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Button, Dropdown, Input, Modal, Segmented, message, type MenuProps } from 'antd';
+import { Button, Dropdown, Input, Modal, message, type MenuProps } from 'antd';
 import { ClipboardList, CloudUpload, Download, History, KeyRound, MessageSquareCode, Pencil, Plus, Power, Store, TextCursorInput, Trash2, Upload } from 'lucide-react';
 import { useEditionAgentPolicy } from '../../agentEdition';
 import {
@@ -14,11 +14,11 @@ import type { AgentMarketSubmission, AgentMarketplaceFetchers } from '../../type
 import { sortCapabilitiesByCreation } from '../../utils/capabilityOrder';
 import { saveBlob } from '../../utils/download';
 import { CapabilityChanges } from '../catalog/CapabilityChanges';
-import { CapabilityLibrary, LibraryDetail, useLibrarySelection, useMarketGroups, type LibraryGroup, type LibraryRow, LibraryFacts, LibraryProse } from '../catalog/library';
+import { CapabilityLibrary, LibraryDetail, type LibraryGroup, type LibraryRow, LibraryFacts, LibraryProse } from '../catalog/library';
 import { LibraryEmpty } from '../catalog/LibraryEmpty';
 import { ListingCard } from '../catalog/ListingCard';
 import { useDeviceCapability } from '../catalog/useDeviceCapability';
-import { useLibraryPage, type LibraryTab } from '../catalog/useLibraryPage';
+import { deviceRow, useLibraryPage, useLibraryView } from '../catalog/useLibraryPage';
 import { useListings } from '../catalog/useListings';
 import { ChannelBotsPanel } from '../settings/ChannelBotsPanel';
 import { Row, confirmDanger } from '../ui';
@@ -29,12 +29,10 @@ import { DEFAULT_AGENT_MAX_ITERS, ABILITY_TAB_TITLE, AGENT_MARKETPLACE_CATEGORIE
 import { AgentEditor } from './AgentEditor';
 import { AgentIcon } from './AgentIcon';
 import { useAgentMarket } from './useAgentMarket';
-import { searchGroups } from '../catalog/library/selection';
 
 const NEW = '__new__';
 const MARKET: AgentMarketplaceFetchers = { loadList: getMarketplaceAgents, loadDetail: getMarketplaceAgentDetail, install: installMarketplaceAgent };
 const listingTarget = (listing: AgentMarketSubmission) => listing.agent_id;
-type Task = 'edit' | 'apply' | 'rename' | 'history' | 'bots' | 'api' | 'changes';
 
 export function AgentPanel() {
   const { agents, loading, fetchAgents, deleteAgent, updateAgent, toggleBuiltinAgent, fetchAvailableResources, availableResources, importAgents, exportAgent } = useAgentStore(useShallow(s => ({
@@ -50,16 +48,14 @@ export function AgentPanel() {
   const canInstall = user?.can_install_market_agent === true;
   const policy = useEditionAgentPolicy();
   const device = useDeviceCapability('agent');
-  const { tab, setTab, query, setQuery } = useLibraryPage();
-  // 正在做的事。换一项就结束
-  const [task, setTask] = useState<{ id: string; kind: Task } | null>(null);
+  const page = useLibraryPage<'edit' | 'apply' | 'rename' | 'history' | 'bots' | 'api' | 'changes'>();
+  const { inMarket, setTab, query, needle, task, setTask } = page;
   const [listingsOpen, setListingsOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const listings = useListings({ enabled: canAdd, load: getMyAgentSubmissions, withdraw: withdrawAgentSubmission, targetOf: listingTarget });
   useEffect(() => { void fetchAgents(); }, [fetchAgents]);
 
   const canEdit = (agent: UserAgentItem) => agent.owner_type === 'user' || policy.canManage(agent);
-  const begin = (id: string, kind: Task) => { selection.select(id); setTask({ id, kind }); };
   const toggle = async (agent: UserAgentItem) => {
     try {
       if (agent.owner_type === 'builtin' || agent.owner_type === 'admin') await toggleBuiltinAgent(agent.agent_id, !agent.is_enabled);
@@ -92,16 +88,12 @@ export function AgentPanel() {
       ...(editable ? [{ type: 'divider' as const }, { key: 'delete', icon: <Trash2 />, label: t('删除'), onClick: () => remove(agent) }] : []),
     ].filter(Boolean) as MenuProps['items'];
   };
-  const rowOf = (agent: UserAgentItem): LibraryRow => {
-    const { note, installId } = device(agent.name);
-    return {
-      id: agent.agent_id, name: agent.name, icon: <AgentIcon agent={agent} size={18} />, menu: menuOf(agent), note, ...listings.rowState(agent.agent_id),
-      action: installId ? <Button size="small" onClick={() => begin(agent.agent_id, 'changes')}>{t('提交')}</Button> : undefined,
-    };
-  };
+  const rowOf = (agent: UserAgentItem): LibraryRow => ({
+    id: agent.agent_id, name: agent.name, icon: <AgentIcon agent={agent} size={18} />, menu: menuOf(agent),
+    ...deviceRow(device(agent.name), () => begin(agent.agent_id, 'changes')), ...listings.rowState(agent.agent_id),
+  });
 
   const library = sortCapabilitiesByCreation(agents);
-  const needle = query.trim().toLowerCase();
   const matched = library.filter(agent => !needle || `${agent.name} ${agent.description || ''}`.toLowerCase().includes(needle));
   const rejected = (agent: UserAgentItem) => listings.of(agent.agent_id)?.status === 'rejected';
   const on = matched.filter(agent => agent.is_enabled && !rejected(agent));
@@ -112,26 +104,21 @@ export function AgentPanel() {
     { key: 'off', title: t('停用'), folded: !needle, rows: matched.filter(agent => !agent.is_enabled && !rejected(agent)).map(rowOf) },
   ];
   const market = useAgentMarket({
-    active: canInstall && (tab === 'market' || !!needle), fetchers: MARKET, scopeLabel: t('仅自己可用'), onInstalled: () => void fetchAgents(),
+    active: canInstall && (inMarket || !!needle), fetchers: MARKET, scopeLabel: t('仅自己可用'), onInstalled: () => void fetchAgents(),
     open: item => {
       const agent = library.find(row => row.owner_type === 'user' && row.name === item.name);
-      return agent && (() => { setTab('installed'); setQuery(''); selection.select(agent.agent_id); });
+      return agent && (() => openInstalled(agent.agent_id));
     },
   });
-  const { groups: marketGroups, filter } = useMarketGroups(market, query);
-  const inMarket = tab === 'market';
-  const shown = inMarket ? marketGroups : searchGroups(groups, marketGroups, needle);
-  const selection = useLibrarySelection(shown);
-  if (task && task.id !== selection.id) setTask(null);
+  const { selection, begin, doing, openInstalled, marketDetail, libraryProps } = useLibraryView(page, groups, loading, market, canInstall);
   const selected = library.find(agent => agent.agent_id === selection.id);
   // Only an agent's detail shows resource names; the list does not need them.
   const needResources = !!selected && !availableResources;
   useEffect(() => { if (needResources) void fetchAvailableResources(); }, [needResources, fetchAvailableResources]);
-  const doing = task && task.id === selection.id ? task.kind : undefined;
   const listing = selected && listings.of(selected.agent_id);
   const done = () => setTask(null);
 
-  const create = () => { setTab('installed'); setQuery(''); begin(NEW, 'edit'); };
+  const create = () => openInstalled(NEW, 'edit');
   const importFile = async (file?: File) => {
     if (!file) return;
     try { message.success(t('已导入 {n} 个智能体', { n: await importAgents(file) })); }
@@ -160,14 +147,11 @@ export function AgentPanel() {
   };
 
   return <>
-    <CapabilityLibrary title={title} groups={shown} selection={selection} loading={inMarket ? market.loading : loading} error={inMarket ? market.error : null} onRetry={() => void market.reload()}
-      search={{ value: query, onChange: setQuery }}
-      tabs={canInstall && <Segmented<LibraryTab> value={tab} onChange={next => { setTab(next); selection.close(); }} options={[{ value: 'installed', label: t('已安装') }, { value: 'market', label: t('市场') }]} />}
-      filter={inMarket && filter}
+    <CapabilityLibrary {...libraryProps} title={title}
       actions={(canAdd || canInstall) && <Dropdown trigger={['click']} placement="bottomRight" menu={{ items: addMenu }}><Button size="small" icon={<Plus />}>{t('新建')}</Button></Dropdown>}
       empty={<LibraryEmpty query={query} title={t('暂无智能体')} onMarket={canInstall && !inMarket ? () => setTab('market') : undefined} onCreate={canAdd ? create : undefined} />}>
       {selection.id === NEW ? <AgentEditor key={NEW} onClose={() => { done(); selection.close(); }} onSaved={id => { done(); selection.select(id); }} />
-        : inMarket || !selected ? selection.id && market.detail(selection.id.replace(/^market:/, '')) : renderSelected(selected)}
+        : inMarket || !selected ? marketDetail() : renderSelected(selected)}
     </CapabilityLibrary>
     {market.dialogs}
     <input ref={fileInput} type="file" accept=".md,.zip,.json" hidden onChange={event => { void importFile(event.target.files?.[0]); event.target.value = ''; }} />
@@ -175,7 +159,7 @@ export function AgentPanel() {
       {listings.listings.map(item => <Row key={item.submission_id} icon={<AgentIcon agent={{ agent_id: item.agent_id, name: item.name, avatar: item.avatar ?? null }} size={18} />} title={item.name}
         detail={item.status === 'pending' ? t('审核中') : item.status === 'approved' ? t('已上架') : item.review_note || t('被驳回')} error={item.status === 'rejected'}
         actions={item.status === 'pending' ? <Button size="small" onClick={() => listings.confirmCancel(item, item.name)}>{t('撤回')}</Button>
-          : item.status === 'rejected' && <Button size="small" onClick={() => { setListingsOpen(false); setTab('installed'); setQuery(''); begin(item.agent_id, 'edit'); }}>{t('修改')}</Button>} />)}
+          : item.status === 'rejected' && <Button size="small" onClick={() => { setListingsOpen(false); openInstalled(item.agent_id, 'edit'); }}>{t('修改')}</Button>} />)}
       {!listings.listings.length && <div>{t('暂无上架申请')}</div>}
     </Modal>
   </>;

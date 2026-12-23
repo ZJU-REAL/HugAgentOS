@@ -27,9 +27,8 @@ def register_personal_tools(toolkit, request, loader=None):
     # Paths read or written in this run. An edit needs the current content first.
     known = set()
     versions = {}
-    from personal_agent.workspace import persona
     from personal_agent.scheduling.proactive_tasks import draft_path
-    from personal_agent.scheduling.schedules import is_proactive, is_unattended_run
+    from personal_agent.scheduling.schedules import is_proactive, is_unattended_run, listing
     from personal_agent.identity.capabilities import platform_synced, runtime_config
     with SessionLocal() as db:
         task = db.get(PersonalWorkItem, ident)
@@ -169,7 +168,6 @@ def register_personal_tools(toolkit, request, loader=None):
             return response([{"seq": m.chat_seq, "role": speaker_role(m), "content": m.content[:4000]} for m in rows])
 
     from contextlib import contextmanager
-    from personal_agent.scheduling.schedules import listing
     from personal_agent.tools._shared import build_schedule_tools, build_set_name_tool
 
     @contextmanager

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # 单次调用超时。写页阶段的输出可能上千字，给得比常规工具调用宽
 _DEFAULT_TIMEOUT = 180.0
 _MAX_ATTEMPTS = 3
+_STRING_REPAIRS = {"\n": "\\n", "\r": "", "\t": "\\t"}
 
 class WikiLLMError(RuntimeError):
     """LLM 调用最终失败（已用尽重试，或遇到不可重试的错误）。"""
@@ -77,25 +78,13 @@ def _repair_literal_newlines(text: str) -> str:
     escaped = False
     for ch in text:
         if escaped:
-            out.append(ch)
             escaped = False
-            continue
-        if ch == "\\":
-            out.append(ch)
+        elif ch == "\\":
             escaped = True
-            continue
-        if ch == '"':
+        elif ch == '"':
             in_string = not in_string
-            out.append(ch)
-            continue
-        if in_string and ch == "\n":
-            out.append("\\n")
-            continue
-        if in_string and ch == "\r":
-            continue
-        if in_string and ch == "\t":
-            out.append("\\t")
-            continue
+        elif in_string:
+            ch = _STRING_REPAIRS.get(ch, ch)
         out.append(ch)
     return "".join(out)
 
@@ -164,8 +153,6 @@ def call_llm_json(
             max_tokens=max_tokens,
             purpose=purpose,
         )
-    except WikiQuotaExceeded:
-        raise
     except WikiLLMError as exc:
         logger.warning("Wiki 阶段 %s 调用失败，按空结果降级: %s", purpose, exc)
         return None

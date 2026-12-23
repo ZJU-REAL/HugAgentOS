@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Optional
 
 from core.chat import (
@@ -15,8 +14,6 @@ from core.chat import (
 )
 from core.db.repository import AuditLogRepository, ChatMessageRepository, ChatSessionRepository
 from sqlalchemy.orm import Session
-
-logger = logging.getLogger(__name__)
 
 
 class ChatService:

@@ -33,12 +33,10 @@ _AVATAR_URL_DEFAULT_PATTERNS = (
     re.compile(r"^/icons/avatar/avatar-[1-8]\.png$"),
     re.compile(r"^/home/default-avatar\.svg$"),
 )
-_AVATAR_RAW_PREFIX = "/v1/users/"
-_AVATAR_RAW_SUFFIX = "/avatar/raw"
 
 
 def _build_avatar_raw_url(user_id: str) -> str:
-    return f"{_AVATAR_RAW_PREFIX}{user_id}{_AVATAR_RAW_SUFFIX}?v={int(time.time())}"
+    return f"/v1/users/{user_id}/avatar/raw?v={int(time.time())}"
 
 
 def _delete_old_avatar_storage(meta: dict) -> None:

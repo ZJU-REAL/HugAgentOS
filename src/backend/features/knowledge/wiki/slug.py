@@ -26,28 +26,19 @@ def slugify_name(name: str) -> str:
 
 def normalize_slug(raw: str, *, default_type: str = "concept") -> str:
     """把模型给的 slug 归一成 ``<type>/<name>``。"""
-    text = str(raw or "").strip().replace("／", "/").strip("/")
-    if not text:
-        return ""
-    parts = [p for p in text.split("/") if p.strip()]
+    parts = [p for p in str(raw or "").strip().replace("／", "/").split("/") if p.strip()]
     if not parts:
         return ""
-    if len(parts) == 1:
-        page_type = default_type
-        name = parts[0]
+    page_type = parts[0].strip().lower()
+    if len(parts) > 1 and page_type in VALID_SLUG_PREFIXES:
+        parts = parts[1:]
     else:
-        head = parts[0].strip().lower()
-        if head in VALID_SLUG_PREFIXES:
-            page_type = head
-            name = "-".join(parts[1:])
-        else:
-            page_type = default_type
-            name = "-".join(parts)
+        page_type = default_type
+    name = "-".join(parts)
     # summary 页的名字段是文档 ID，原样保留（大小写敏感、不能被 slugify 改写）
     if page_type == "summary":
         return f"summary/{name.strip()}"
-    slug_name = slugify_name(name)
-    return f"{page_type}/{slug_name}" if slug_name else ""
+    return f"{page_type}/{slugify_name(name)}"
 
 def summary_slug(document_id: str) -> str:
     return f"summary/{str(document_id).strip()}"

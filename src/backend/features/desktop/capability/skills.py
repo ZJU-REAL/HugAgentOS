@@ -12,11 +12,8 @@ from features.desktop.capability import manifest_cache
 from core.capabilities.manifest_protocol import build_skill_manifest, skill_content_hash
 from core.capabilities.constants import SKILL_MD_NAME, ZIP_SKIP_DIR_PARTS
 
-# ── 技能清单 / 技能包（云端为真源，本机只缓存文件快照） ───────────────────
-
-# skill_id -> (input fingerprint, content_hash). Rebuilding a manifest used to
-# read and hash every visible skill; the hash is reused while its inputs are
-# unchanged (file sizes/mtimes, or the capability revision for DB skills).
+# skill_id -> (input fingerprint, content_hash); reused while the inputs are unchanged
+# (file sizes/mtimes, or the capability revision for DB skills).
 _content_hash_memo: Dict[str, Tuple[Tuple[Any, ...], str]] = {}
 _memo_lock = threading.Lock()
 
@@ -126,9 +123,8 @@ def build_user_skill_manifest(user_id: str, *, use_cache: bool = True) -> Dict[s
 def resolve_skill_bundle(user_id: str, skill_id: str) -> Optional[Tuple[bytes, str]]:
     """打包一个当前授权技能为 zip，返回 (bytes, content_hash)；未授权返回 None。"""
     from features.marketplace.skill_archives import build_skill_zip, build_skill_zip_from_dir
-    # Authorization against the account's current manifest. The cached one is
-    # at most 30 s old and dropped at once on any admin skill/MCP write; a full
-    # uncached rebuild per bundle made a first sync of N skills cost O(N²).
+    # Authorize against the cached manifest: at most 30 s old and dropped on any admin
+    # skill/MCP write. An uncached rebuild per bundle costs O(N²) on a first sync.
     manifest = build_user_skill_manifest(user_id)
     if not any(s["skill_id"] == skill_id for s in manifest["skills"]):
         return None

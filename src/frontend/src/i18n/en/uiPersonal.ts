@@ -1,5 +1,4 @@
 export const UI_PERSONAL_DICT: Record<string, string> = {
-  // ── Conversation ──
   '最多添加 {n} 个附件': 'Up to {n} attachments',
   '每天 8 点': 'Every day at 8:00, ',
   '回复将发送到{channel}': 'Replies go to {channel}',
@@ -19,7 +18,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '未找到结果，请尝试输入消息中的原文': 'Nothing found. Try some other text from the message',
   '无文本': 'No text',
   '这台电脑': 'This computer',
-  // ── Decisions and tasks ──
   '已允许本任务内的同类操作': 'Actions like this are allowed for this task',
   '本任务内均允许': 'Allow for this task',
   '上一项': 'Previous',
@@ -59,7 +57,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '“{text}”结果汇报失败': '“{text}” was not reported',
   '“{text}”处理失败': '“{text}” was not handled',
   '“{text}”未能发送到{channel}': '“{text}” did not reach {channel}',
-  // ── Channels ──
   '移除{who}的使用权限？': 'Stop {who} from using {name}?',
   '移除后，{who}的私聊消息不再回复，群聊消息仅作为上下文。': 'It won’t answer {who} in private, and what they say in groups is only background.',
   '谁能用': 'Who can use it',
@@ -86,7 +83,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '状态读取失败': 'Couldn’t read the status',
   '{channel}的更多操作': 'More actions for {channel}',
   '电脑离线': 'The computer is offline',
-  // ── Computers ──
   '你正在接管，{name} 已暂停操作': 'You are in control. {name} has stopped',
   '删除“{name}”？': 'Delete “{name}”?',
   '{device} 上的该会话将被删除，且无法恢复。': 'This chat on {device} is deleted. This can’t be undone.',
@@ -115,7 +111,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '本机登录已过期，重新登录后恢复连接': 'This computer’s sign-in expired. Sign in again to reconnect',
   '请在桌面客户端中连接': 'Connect one from the desktop app',
   '上一操作未确认，请检查会话（{id}）': 'The last action wasn’t confirmed. Check the chat first ({id})',
-  // ── Reminders and schedules ──
   '无需提醒': 'Nothing to report',
   '已发送提醒': 'Reminded you',
   '已安排后台任务': 'Started a background task',
@@ -155,7 +150,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '今天 {time}': 'Today {time}',
   '明天': 'Tomorrow',
   '{n} 小时': '{n} h',
-  // ── Settings ──
   '请选择图片文件': 'That’s not an image',
   '无法读取该图片': 'This image can’t be read',
   '未找到': 'Nothing found',
@@ -173,7 +167,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '关闭设置': 'Close settings',
   '并发任务': 'At once',
   '可读写': 'Can read and write',
-  // ── Agent memory and workspace ──
   '已保存，下个任务生效': 'Saved. Used from the next task on',
   '{name} 的工作区': '{name}’s workspace',
   '工作区未配置，请联系管理员': 'The workspace isn’t set up. Ask your administrator',
@@ -256,7 +249,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '{who}删除': '{who}deleted it',
   '{who}修改': '{who}changed it',
   '，已撤销': ', undone',
-  // ── Account memory ──
   '内部': 'Internal',
   '敏感，只有你的对话会用': 'Sensitive. Only used in your own chats',
   '最近记录': 'Recent',
@@ -287,7 +279,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '记忆服务未启用，请联系管理员': 'Available once an administrator turns on memory',
   '长期保留未开启': 'Forgotten after each chat for now',
   '展开关于你': 'Expand About you',
-  // ── Errors ──
   '该任务已被修改，请重新打开后再试': 'This task was just changed. Reopen it to edit',
   '该定时任务不存在': 'This scheduled task no longer exists',
   '填写有效时区，例如 Asia/Shanghai': 'Enter a valid time zone, e.g. Asia/Shanghai',
@@ -310,7 +301,6 @@ export const UI_PERSONAL_DICT: Record<string, string> = {
   '服务暂时不可用': 'The service is unavailable right now',
   '网络连接失败': 'No network',
   '正在重新连接': 'Reconnecting',
-  // ── Learning ──
   '校验规则：': 'Check first against',
   '校验规则': 'Domain whose rules are checked first',
   '全部领域': 'all domains',

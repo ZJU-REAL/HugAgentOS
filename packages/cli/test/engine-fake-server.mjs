@@ -8,7 +8,7 @@ export const TOKEN = 'sk-jx-test-token';
 
 const ok = (data, code = 10000) => ({ code, message: 'Success', data, trace_id: 't', timestamp: 0 });
 
-export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
+export async function startFakeServer() {
   const state = {
     leases: new Map(),
     uploads: [],
@@ -27,6 +27,10 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
     offset += 1;
     res.write(`data: ${JSON.stringify({ server_ts: Date.now(), event_offset: offset, ...event })}\n\n`);
   };
+  const finish = (res) => {
+    sse(res, { type: 'end' });
+    res.end('data: [DONE]\n\n');
+  };
   const waitFor = (key) => new Promise((resolve) => state.waiters.set(key, resolve));
   const wake = (key, value) => { state.waiters.get(key)?.(value); state.waiters.delete(key); };
 
@@ -42,7 +46,7 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
       res.end(JSON.stringify(value));
     };
     if (url.pathname === '/health') return json(200, { status: 'ok' });
-    if (req.headers.authorization !== 'Bearer ' + token) return json(401, { detail: 'Not authenticated' });
+    if (req.headers.authorization !== 'Bearer ' + TOKEN) return json(401, { detail: 'Not authenticated' });
 
     const route = `${req.method} ${url.pathname}`;
     if(route==='POST /v1/file/upload') {
@@ -58,7 +62,6 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
       if (req.method === 'DELETE') { state.leases.delete(match[1]); return json(200, ok({released: true})); }
     }
     if (route === 'GET /v1/tool-approval') return json(200, ok({ mode: 'ask' }));
-    if (route === 'PUT /v1/tool-approval') return json(200, ok({ mode: body.mode }));
     if (route === 'POST /v1/projects/local/resolve') {
       return json(200, ok({ project_id: 'proj1', name: 'repo', local_path: body.path, created: false }));
     }
@@ -87,10 +90,6 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
     if (url.pathname === '/v1/chats/envelope/messages-bad') return json(200, { code: 20001, message: 'business refused', data: null });
     if (url.pathname === '/v1/chats/validation/fork') {
       return json(422, { detail: [{ loc: ['body', 'request_id'], msg: 'field required' }] });
-    }
-    if (url.pathname === '/v1/chats/proxy/compact') {
-      res.writeHead(502, { 'Content-Type': 'text/html' });
-      return res.end('<html>Bad Gateway</html>');
     }
     if ((match = url.pathname.match(/^\/v1\/chats\/([^/]+)\/compact$/))) {
       if (match[1] === 'missing') return json(404, { detail: 'Not Found' });
@@ -129,8 +128,7 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
       state.resumes.push({ runId: match[1], from: Number(url.searchParams.get('from')) });
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       sse(res, { type: 'content', delta: ' resumed' });
-      sse(res, { type: 'end' });
-      return res.end('data: [DONE]\n\n');
+      return finish(res);
     }
     if (route === 'POST /v1/agents/responses') return respond(body, res);
 
@@ -174,8 +172,7 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
     if (message === 'hang' || message === 'delayed-admission') {
       await waitFor('cancel');
       sse(res, { type: 'error', error: 'cancelled by user' });
-      sse(res, { type: 'end' });
-      return res.end('data: [DONE]\n\n');
+      return finish(res);
     }
     if (message === 'drop') {
       sse(res, { type: 'content', delta: 'partial' });
@@ -184,8 +181,7 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
     }
     if (message === 'fail') {
       sse(res, { type: 'error', error: 'model exploded' });
-      sse(res, { type: 'end' });
-      return res.end('data: [DONE]\n\n');
+      return finish(res);
     }
     if (message === 'approve') {
       sse(res, { type: 'tool_call_start', id: 't1', name: 'write_file' });
@@ -194,30 +190,23 @@ export async function startFakeServer({ token = TOKEN, port = 0 } = {}) {
       const decision = await waitFor('confirm');
       sse(res, { type: 'tool_result', id: 't1', output: decision.decision });
       sse(res, { type: 'content', delta: 'decision=' + decision.decision });
-      sse(res, { type: 'end' });
-      return res.end('data: [DONE]\n\n');
+      return finish(res);
     }
     if (message === 'question') {
       sse(res, { type: 'user_question', request_id: 'q1', questions: [{ id: 'a', question: 'Which?' }, { id: 'b', question: 'Why?' }] });
       await waitFor('answer');
       sse(res, { type: 'content', delta: 'answered' });
-      sse(res, { type: 'end' });
-      return res.end('data: [DONE]\n\n');
-    }
-    if (message === 'events') {
-      sse(res,{type:'plan_update',steps:[{title:'Verify',status:'completed'}]});
-      sse(res,{type:'context_usage',used_tokens:120,context_window:4096});
+      return finish(res);
     }
     sse(res, { type: 'thinking', delta: 'hmm' });
     sse(res, { type: 'content', delta: 'Hello' });
     sse(res, { type: 'tool_call', id: 't1', name: 'list_dir', input: { path: '.' } });
     sse(res, { type: 'tool_result', id: 't1', output: 'a b' });
     sse(res, { type: 'content', delta: ', world' });
-    sse(res, { type: 'end' });
-    res.end('data: [DONE]\n\n');
+    finish(res);
   }
 
-  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
   return {
     url,

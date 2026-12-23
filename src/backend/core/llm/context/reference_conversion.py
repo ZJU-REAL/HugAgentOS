@@ -11,7 +11,7 @@ from core.llm.constants import (
     VISIBILITY_MODEL,
 )
 
-def reference_items_from_execution_manifest(self, manifest: Any) -> list[ContextItem]:
+def reference_items_from_execution_manifest(manifest: Any) -> list[ContextItem]:
     if hasattr(manifest, "to_dict"):
         payload = manifest.to_dict()
     elif isinstance(manifest, Mapping):

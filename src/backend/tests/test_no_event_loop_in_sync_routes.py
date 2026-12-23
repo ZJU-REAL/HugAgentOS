@@ -1,22 +1,12 @@
-"""同步路由不得伸手去要事件循环。
+"""同步路由跑在线程池里，没有事件循环，不得调用 ``asyncio.create_task`` 之类（曾让两个功能在生产上长期失败）。
 
-这是 ``test_no_blocking_async_routes`` 的反向守卫，两条合起来才完整：那条要求「拿同步
-会话的路由必须是 ``def``」，于是路由体从此跑在 FastAPI 的线程池里，**没有事件循环**。
-任何在那里 ``asyncio.create_task(...)`` / ``get_running_loop()`` 的代码都会抛
-``RuntimeError: no running event loop``——而且只在运行时抛，代码看着完全正常。
-
-历史教训：把 455 个路由批量改成 ``def`` 的那次提交，顺手废掉了「立即执行」和「发起技能
-蒸馏」两个功能，两者都在生产上 100% 失败了很久没人发现——失败长得像业务失败，不像派发
-没成功。
-
-要跨请求存活的工作请落库交给队列工人（``orchestration/schedulers/_worker_base``）；
-确实在事件循环上的临时任务用 ``core.infra.background.spawn``。
+跨请求的工作落库交给队列工人；事件循环上的临时任务用 ``core.infra.background.spawn``。
 """
 
 import ast
-import pathlib
 
-HTTP_METHODS = {"get", "post", "put", "delete", "patch", "head", "options"}
+from tests.test_no_blocking_async_routes import BACKEND_ROOT, SCANNED_PACKAGES, _is_route
+
 LOOP_CALLS = {
     "create_task",
     "ensure_future",
@@ -24,18 +14,7 @@ LOOP_CALLS = {
     "get_running_loop",
     "run_coroutine_threadsafe",
 }
-BACKEND_ROOT = pathlib.Path(__file__).resolve().parents[1]
-SCANNED_PACKAGES = ("api", "edition_ee")
 SKIP_DIRS = {"__pycache__", "tests", "alembic"}
-
-
-def _is_route(node: ast.FunctionDef) -> bool:
-    return any(
-        isinstance(d, ast.Call)
-        and isinstance(d.func, ast.Attribute)
-        and d.func.attr in HTTP_METHODS
-        for d in node.decorator_list
-    )
 
 
 def _loop_reaches(node: ast.AST) -> list:

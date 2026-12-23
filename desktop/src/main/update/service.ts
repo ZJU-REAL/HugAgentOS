@@ -1,6 +1,5 @@
 // Background prefetch and the user's "检查更新…" flow (ask → progress → install).
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import type { UpdateDeps, UpdateService } from '../contracts/index.ts';
 import { updateStrings as t } from '../strings/update.ts';
 import { errorText } from '../util/errors.ts';
@@ -8,7 +7,7 @@ import { findUpdate, privateVerifiedCopy } from './check.ts';
 import { sweepStaleInstallers } from './cleanup.ts';
 import type { UpdateOffer } from './manifest.ts';
 import { parsePublicKey } from './minisign.ts';
-import { startMonitor } from './monitor.ts';
+import { abortableWait, startMonitor } from './monitor.ts';
 import { FetchError, fetchPackage, prune, staged, stagingKey, type FetchFn, type Mode } from './staging.ts';
 import * as state from './state.ts';
 
@@ -29,23 +28,12 @@ interface ServiceOptions {
   tempDir?: string;
 }
 
-async function defaultWait(ms: number, signal: AbortSignal): Promise<boolean> {
-  try {
-    await delay(ms, undefined, { signal, ref: false });
-    return true;
-  } catch (error) {
-    if (signal.aborted) return false;
-    throw error;
-  }
-}
-
 export function createService(deps: UpdateDeps, options: ServiceOptions = {}): UpdateService & {
   prefetch(): Promise<void>;
 } {
-  const kind = deps.bundleKind;
   const publicKey = options.publicKey ?? deps.brand.updaterPublicKey;
   const random = options.random ?? Math.random;
-  const wait = options.wait ?? defaultWait;
+  const wait = options.wait ?? abortableWait;
   const jitter = (max: number) => Math.floor(random() * max);
   const dir = join(deps.paths.cacheDir, 'updates');
   const title = t.dialogTitle(deps.brand.name);
@@ -55,7 +43,7 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
 
   const find = () => findUpdate({
     updateBase: deps.updateBase, target: deps.target, currentVersion: deps.brand.appVersion,
-    ...(options.fetch ? { fetch: options.fetch } : {}),
+    fetch: options.fetch,
   });
   const open = (offer: UpdateOffer) => {
     // An unusable updater public key counts as a missing updater configuration.
@@ -69,17 +57,13 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
     return key;
   };
   const fetchOffer = (offer: UpdateOffer, key: string, mode: Mode, progress?: (d: number, total: number | null) => void) =>
-    fetchPackage({
-      url: offer.url, signature: offer.signature, publicKey,
-      ...(options.fetch ? { fetch: options.fetch } : {}),
-    }, dir, key, mode, progress);
+    fetchPackage({ url: offer.url, signature: offer.signature, publicKey, fetch: options.fetch }, dir, key, mode, progress);
   // Once per process: later checks share the first sweep.
   let swept: Promise<void> | undefined;
   const sweep = () => (swept ??= sweepStaleInstallers(deps.brand.name, options.tempDir));
   const reportError = async (text: string) => {
     console.error(`[update] ${text}`);
-    const body = t.errorBody(current(), text);
-    await deps.shell.showError(title, body);
+    await deps.shell.showError(title, t.errorBody(current(), text));
   };
 
   /** Checks for a release and stages its package in the background. Never asks or installs. */
@@ -170,7 +154,7 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
       }
     }
     try {
-      const verified = await privateVerifiedCopy(pkg, offer, publicKey, deps.brand.name, kind, options.tempDir);
+      const verified = await privateVerifiedCopy(pkg, offer, publicKey, deps.brand.name, deps.bundleKind, options.tempDir);
       progress.set({ phase: 'done' });
       await deps.install(verified);
     } catch (error) {
@@ -212,9 +196,7 @@ export function createService(deps: UpdateDeps, options: ServiceOptions = {}): U
     prefetch,
     checkInteractive,
     start() {
-      stopMonitor ??= startMonitor({
-        base: deps.updateBase, check: prefetch, ...(options.fetch ? { fetch: options.fetch } : {}),
-      });
+      stopMonitor ??= startMonitor({ base: deps.updateBase, check: prefetch, fetch: options.fetch });
     },
     stop() {
       stopMonitor?.();

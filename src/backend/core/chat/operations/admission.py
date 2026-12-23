@@ -195,12 +195,11 @@ def _admit(
         ontology_pack_ids=settings.get("ontology_pack_ids") or None,
         approval_mode=settings.get("tool_approval_mode"),
     )
+    payload = request.model_dump(exclude_none=True)
     if user.api_key_project_id:
         from core.projects.api import make_project_api_scope
 
         context["project_api_scope"] = make_project_api_scope(user, request.chat_id)
-    payload = request.model_dump(exclude_none=True)
-    if user.api_key_project_id:
         payload["project_api_scope"] = make_project_api_scope(user, request.chat_id)
     # Authentication owns provenance; never accept a client-supplied origin.
     payload["request_origin"] = "api" if user.api_key_id else "cloud"

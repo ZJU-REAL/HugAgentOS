@@ -1,18 +1,15 @@
 """Who owns what inside an OpenSandbox sandbox: the one place that decides it.
 
 User code runs as the sandbox user (ubuntu, uid 1000), the same uid as the backend's
-appuser, so files on shared host mounts belong to both sides. Everything else that
-touches a sandbox runs as root: execd's file API, setup and reset commands, Docker
-creating mount points, and snapshots that keep whatever older code left behind. A
-directory root leaves in the user's area makes the next user command fail with EACCES.
+appuser, so files on shared host mounts belong to both sides. Everything else that touches a
+sandbox runs as root (execd's file API, setup and reset commands, Docker mount points,
+snapshots), and a directory root leaves in the user's area makes the next user command fail
+with EACCES. So nothing outside this module chowns, picks a uid or creates the layout.
 
-So nothing outside this module chowns, picks a uid or creates the layout. Ownership is
-settled whenever a sandbox is handed to a session (``prepare_command``: created,
-restored from a snapshot, attached, or reset for reuse). Under ``/workspace`` and the
-sandbox user's HOME, everything outside mounts and the layout's root-kept and fenced
-directories belongs to the sandbox user. Root writes in between claim their own paths
-(``claim_command``). User commands get their identity from ``as_user``, file-space
-copies from ``space_owner`` and object mounts from ``mount_owner_options``.
+Ownership is settled whenever a sandbox is handed to a session (``prepare_command``). Under
+``/workspace`` and the sandbox user's HOME, everything outside mounts and the layout's
+root-kept and fenced directories belongs to the sandbox user. Root writes in between claim
+their own paths (``claim_command``).
 """
 
 from __future__ import annotations

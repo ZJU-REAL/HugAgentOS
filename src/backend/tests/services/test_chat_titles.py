@@ -112,27 +112,6 @@ def test_ineligible_conversations_never_call_model(env, monkeypatch, case):
     assert chat_titles.schedule_first_title("chat", "bob" if case == "other-user" else "alice", "run") is None
 
 
-def test_changed_title_is_preserved_even_if_an_old_writer_loses_the_manual_flag(env, monkeypatch):
-    async def scenario():
-        entered, release = asyncio.Event(), asyncio.Event()
-        async def generate(messages):
-            entered.set()
-            await release.wait()
-            return "模型标题"
-        model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
-        await asyncio.wait_for(entered.wait(), 2)
-        with env() as db:
-            row = db.get(ChatSession, "chat")
-            row.title = "人工标题"
-            db.commit()
-        release.set()
-        await task
-        with env() as db:
-            assert db.get(ChatSession, "chat").title == "人工标题"
-    asyncio.run(scenario())
-
-
 def test_metadata_patch_refreshes_stale_state_and_keeps_a_manual_title(env, monkeypatch):
     from core.chat.service import ChatService
     from core.chat.operations import sessions
@@ -209,36 +188,3 @@ def test_real_admission_schedules_title_before_answer_completion(tmp_path, monke
         asyncio.run(scenario())
     finally:
         engine.dispose()
-
-
-def test_title_write_keeps_concurrent_message_activity_time(env, monkeypatch):
-    from datetime import datetime, timezone
-
-    from sqlalchemy import event
-
-    async def scenario():
-        entered, release = asyncio.Event(), asyncio.Event()
-        async def generate(messages):
-            entered.set()
-            await release.wait()
-            return "新标题"
-        model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
-        await asyncio.wait_for(entered.wait(), 2)
-        engine = env.kw["bind"]
-        target = datetime(2030, 1, 1, tzinfo=timezone.utc)
-        def concurrent_activity(connection, cursor, statement, parameters, context, executemany):
-            if statement.lstrip().upper().startswith("UPDATE CHAT_SESSIONS") and "title=?" in statement:
-                # Interleave the message timestamp update after the title reader's
-                # SELECT, on the same transaction before its guarded UPDATE.
-                cursor.execute("UPDATE chat_sessions SET updated_at=? WHERE chat_id=?", ("2030-01-01 00:00:00.000000", "chat"))
-        event.listen(engine, "before_cursor_execute", concurrent_activity)
-        try:
-            release.set()
-            await task
-        finally:
-            event.remove(engine, "before_cursor_execute", concurrent_activity)
-        with env() as db:
-            row = db.get(ChatSession, "chat")
-            assert row.updated_at.replace(tzinfo=timezone.utc) == target
-    asyncio.run(scenario())

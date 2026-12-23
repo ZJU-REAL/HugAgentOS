@@ -110,7 +110,6 @@ class WeixinAdapter:
         channel_type="weixin",
         max_message_len=2000,
         supports_markdown=False,
-        splits_long_messages=False,
         supports_long_conn=True,
         bind_mode="qr",
         credential_fields=(),
@@ -231,11 +230,9 @@ class WeixinAdapter:
             return SendResult.ok()
         return SendResult.fail("unknown", f"ret={data.get('ret')} {data.get('err_msg') or data}")
 
-    async def _send(self, conn: Any, inbound: InboundMsg, text: str) -> SendResult:
-        return await self._send_items(conn, inbound, [{"type": _MSG_TYPE_TEXT, "text_item": {"text": text}}])
-
     async def send_text(self, conn: Any, inbound: InboundMsg, text: str) -> SendResult:
-        return await self._send(conn, inbound, text)
+        item = {"type": _MSG_TYPE_TEXT, "text_item": {"text": text}}
+        return await self._send_items(conn, inbound, [item])
 
     async def push(self, conn: Any, inbound: InboundMsg, content: str) -> SendResult:
         return await push_chunked(lambda c: self.send_text(conn, inbound, c), content, self.caps.max_message_len)

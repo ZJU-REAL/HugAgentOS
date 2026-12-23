@@ -5,18 +5,13 @@
  * synthesized from run.status polls and the final chat.history message.
  */
 import { randomUUID } from 'node:crypto';
-import type { ChatEvent, ChatHistoryMessage, ChatSession } from '@hugagent/chat-sdk';
+import type { ChatEvent, ChatHistoryMessage, ChatPage, ChatSession } from '@hugagent/chat-sdk';
+import type { CloudCredentials } from '../config.js';
 import { HttpEngine, delay, latestSummaries, openOnce, pageSizeFor, toSummary } from './base.js';
 import type { ActiveRun, CompactSummary, DeliveryMode, Engine, EngineInfo, Mode, ModelOption, PermissionMode, SendOptions,
   SessionSummary } from './engine.js';
 import { CliError, HugAgentOSHttpError, SetupRequiredError, UnsupportedError } from './errors.js';
-import { HugAgentOSHttp, describeErrorBody, type Page, type RunStatus } from './http.js';
-
-interface RemoteOptions {
-  server: string;
-  apiKey: string;
-  fetch?: typeof fetch;
-}
+import { HugAgentOSHttp, describeErrorBody, type RunStatus } from './http.js';
 
 function hostOf(server: string): string {
   try {
@@ -37,13 +32,13 @@ function rejected(error: unknown, server: string): unknown {
 export class RemoteEngine extends HttpEngine {
   readonly info: EngineInfo;
 
-  constructor(private readonly options: RemoteOptions) {
+  constructor(private readonly options: CloudCredentials) {
     super();
     this.info = { mode: 'cloud', label: 'cloud · ' + hostOf(options.server), server: options.server, canAccessCwd: false };
   }
 
   protected async open(): Promise<void> {
-    const http = new HugAgentOSHttp({ baseUrl: this.options.server, token: this.options.apiKey, fetch: this.options.fetch });
+    const http = new HugAgentOSHttp({ baseUrl: this.options.server, token: this.options.apiKey });
     try {
       // Any authenticated read proves the key before the first real request.
       await http.getToolApproval();
@@ -73,15 +68,11 @@ const LIVE_RUN = new Set(['pending', 'queued', 'running']);
 export class DeviceEngine implements Engine {
   readonly info: EngineInfo;
   private readonly http: HugAgentOSHttp;
-  private readonly opening = openOnce(() => this.open());
+  readonly connect = openOnce(() => this.open());
 
-  constructor(mode: Mode, private readonly options: RemoteOptions) {
-    this.http = new HugAgentOSHttp({ baseUrl: options.server, token: options.apiKey, fetch: options.fetch });
+  constructor(mode: Mode, private readonly options: CloudCredentials) {
+    this.http = new HugAgentOSHttp({ baseUrl: options.server, token: options.apiKey });
     this.info = { mode, label: `${mode} · via ${hostOf(options.server)}`, server: options.server, canAccessCwd: false };
-  }
-
-  connect(): Promise<void> {
-    return this.opening();
   }
 
   private async open(): Promise<void> {
@@ -93,7 +84,7 @@ export class DeviceEngine implements Engine {
     }
     const id = this.info.mode.slice('device:'.length);
     const list = Array.isArray(devices) ? devices
-      : devices && typeof devices === 'object' && Array.isArray((devices as Page<unknown>).items) ? (devices as Page<unknown>).items : null;
+      : devices && typeof devices === 'object' && Array.isArray((devices as ChatPage<unknown>).items) ? (devices as ChatPage<unknown>).items : null;
     if (list) {
       const ids = list.flatMap((device) => {
         const row = device && typeof device === 'object' ? device as Record<string, unknown> : {};
@@ -136,12 +127,12 @@ export class DeviceEngine implements Engine {
   }
 
   async listSessions(limit = 20): Promise<SessionSummary[]> {
-    const page = await this.op<Page<ChatSession>>('chat.list', { page: 1, page_size: pageSizeFor(limit) });
+    const page = await this.op<ChatPage<ChatSession>>('chat.list', { page: 1, page_size: pageSizeFor(limit) });
     return latestSummaries(page?.items ?? [], limit);
   }
 
   async history(chatId: string, limit = 50): Promise<ChatHistoryMessage[]> {
-    const page = await this.op<Page<ChatHistoryMessage>>('chat.history', {
+    const page = await this.op<ChatPage<ChatHistoryMessage>>('chat.history', {
       chat_id: chatId, page: 1, page_size: pageSizeFor(limit), order: 'desc',
     });
     return (page?.items ?? []).slice(0, limit).reverse();
@@ -172,7 +163,7 @@ export class DeviceEngine implements Engine {
     }
     const chat = chatId ?? status.chat_id;
     if (chat) {
-      const recent = await this.op<Page<ChatHistoryMessage>>('chat.history', { chat_id: chat, page: 1, page_size: 10, order: 'desc' }, signal);
+      const recent = await this.op<ChatPage<ChatHistoryMessage>>('chat.history', { chat_id: chat, page: 1, page_size: 10, order: 'desc' }, signal);
       const items = recent?.items ?? [];
       const answer = items.find((item) => item.role === 'assistant' && (!status.message_id || item.message_id === status.message_id))
         ?? items.find((item) => item.role === 'assistant');

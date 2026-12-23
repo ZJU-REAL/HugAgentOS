@@ -11,7 +11,6 @@ from typing import List, Optional
 logger = logging.getLogger(__name__)
 
 SHARED_LINK_NAME = ".skills_shared"
-_RESERVED_VIEW_NAMES = frozenset({SHARED_LINK_NAME})
 
 
 @dataclass(frozen=True)
@@ -105,7 +104,8 @@ def get_user_skills_root() -> Path:
 
 def _safe_dir_name(user_id: Optional[str]) -> str:
     value = (user_id or "").strip()
-    if not value or value in (".", "..") or value in _RESERVED_VIEW_NAMES or "/" in value or "\\" in value or value.startswith("."):
+    # A leading dot also covers "..", and SHARED_LINK_NAME.
+    if not value or "/" in value or "\\" in value or value.startswith("."):
         return ""
     return value
 

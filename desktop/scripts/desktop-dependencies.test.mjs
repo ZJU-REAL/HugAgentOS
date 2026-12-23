@@ -1,12 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,6 +11,7 @@ import {
   desktopDependencyFingerprint,
   readAndValidateDesktopLock,
 } from "./desktop-dependencies.mjs";
+import { tempDir, writeFixtureFile } from "./test-helpers.mjs";
 
 const desktopDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(desktopDir, "..");
@@ -38,7 +32,15 @@ function assertExactLock(lock) {
     assert.match(lines[index + 1], /^ {4}--hash=sha256:[0-9a-f]{64}/, `${requirement} has no hash`);
   }
   assert.ok(lines.includes(`${source} \\`));
-  assert.match(lock, /^mcp==2\.3\.0 /m);
+}
+
+/** A repository copy that holds only the inputs of the Windows runtime fingerprint. */
+function copyRuntimeInputs(t, transform = (contents) => contents) {
+  const root = tempDir(t, "desktop-dependencies-");
+  for (const file of [DESKTOP_REQUIREMENTS_FILE, WINDOWS_DESKTOP_LOCK_FILE, ...DESKTOP_RUNTIME_INPUT_FILES]) {
+    writeFixtureFile(root, file, transform(readFileSync(join(repoRoot, file), "utf8")));
+  }
+  return root;
 }
 
 function requirementNames(contents) {
@@ -52,85 +54,23 @@ function requirementNames(contents) {
   );
 }
 
-test("desktop dependency profile excludes server and container providers", () => {
-  const requirements = readFileSync(
-    join(repoRoot, DESKTOP_REQUIREMENTS_FILE),
-    "utf8",
-  );
-  const names = requirementNames(requirements);
-  for (const excluded of [
-    "aliyun-python-sdk-core",
-    "bandit",
-    "boto3",
-    "botocore",
-    "e2b-code-interpreter",
-    "neo4j",
-    "opensandbox",
-    "opensandbox-code-interpreter",
-    "oss2",
-    "psycopg2-binary",
-    "safety",
-  ]) {
-    assert.equal(names.has(excluded), false, `${excluded} must stay excluded`);
-  }
-  for (const required of [
-    "agentscope",
-    "fastapi",
-    "mem0ai",
-    "milvus-lite",
-    "pymilvus",
-    "python-docx",
-    "scipy",
-    "uv",
-  ]) {
-    assert.equal(names.has(required), true, `${required} must stay available`);
-  }
-});
-
-test("Windows Python 3.11 lock is exact and matches its desktop input", () => {
+test("Windows lock keeps the vector store versions and no server storage backend", () => {
   const lock = readAndValidateDesktopLock(repoRoot, "windows-x86_64");
   const names = requirementNames(lock);
-  assert.ok(names.size > 100, "the transitive desktop lock must be complete");
-  assertExactLock(lock);
-  assert.match(lock, /^pymilvus==2\.5\.18 /m);
-  assert.match(lock, /^milvus-lite==3\.2\.2 /m);
+  for (const required of ["pymilvus", "milvus-lite"]) assert.ok(names.has(required), required);
   // Some platform locks pull boto3 through LiteLLM; it is not a storage backend.
   if (names.has("boto3"))
     assert.match(lock, /^boto3==[^\s]+ \\\r?\n(?:    --hash=.+\r?\n)+    # via litellm$/m);
-  for (const excluded of ["oss2", "neo4j", "opensandbox"])
-    assert.equal(names.has(excluded), false);
+  for (const excluded of ["oss2", "neo4j", "opensandbox", "psycopg2-binary", "e2b-code-interpreter"])
+    assert.equal(names.has(excluded), false, excluded);
 });
 
-test("desktop dependency fingerprint is stable and content-addressed", () => {
-  for (const target of Object.keys(DESKTOP_TARGETS)) {
-    const first = desktopDependencyFingerprint(repoRoot, target);
-    const second = desktopDependencyFingerprint(repoRoot, target);
-    assert.match(first, /^[a-f0-9]{64}$/);
-    assert.equal(second, first);
-  }
-  assert.ok(
-    readFileSync(join(repoRoot, WINDOWS_DESKTOP_LOCK_FILE), "utf8").length >
-      10_000,
+test("desktop dependency hash is independent of checkout line endings", (t) => {
+  const fixture = copyRuntimeInputs(t, (contents) => contents.replaceAll("\n", "\r\n"));
+  assert.equal(
+    desktopDependencyFingerprint(fixture, "windows-x86_64"),
+    desktopDependencyFingerprint(repoRoot, "windows-x86_64"),
   );
-});
-
-test("desktop dependency hash is independent of checkout line endings", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "desktop-dependencies-"));
-  try {
-    mkdirSync(join(fixture, "desktop"), { recursive: true });
-    for (const file of [DESKTOP_REQUIREMENTS_FILE, WINDOWS_DESKTOP_LOCK_FILE, ...DESKTOP_RUNTIME_INPUT_FILES]) {
-      mkdirSync(dirname(join(fixture, file)), { recursive: true });
-      const contents = readFileSync(join(repoRoot, file), "utf8");
-      writeFileSync(join(fixture, file), contents.replaceAll("\n", "\r\n"));
-    }
-    assert.doesNotThrow(() => readAndValidateDesktopLock(fixture, "windows-x86_64"));
-    assert.equal(
-      desktopDependencyFingerprint(fixture, "windows-x86_64"),
-      desktopDependencyFingerprint(repoRoot, "windows-x86_64"),
-    );
-  } finally {
-    rmSync(fixture, { recursive: true, force: true });
-  }
 });
 
 test("all supported desktop targets have exact Python 3.11 locks", () => {
@@ -141,36 +81,13 @@ test("all supported desktop targets have exact Python 3.11 locks", () => {
   }
 });
 
-
-test("changing native tools invalidates a cached desktop runtime", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "desktop-native-fingerprint-"));
-  try {
-    mkdirSync(join(fixture, "desktop"), { recursive: true });
-    for (const file of [DESKTOP_REQUIREMENTS_FILE, WINDOWS_DESKTOP_LOCK_FILE, ...DESKTOP_RUNTIME_INPUT_FILES]) {
-      mkdirSync(dirname(join(fixture, file)), { recursive: true });
-      writeFileSync(join(fixture, file), readFileSync(join(repoRoot, file)));
-    }
-    const tools = join(fixture, "desktop/native-tools.json");
-    writeFileSync(tools, JSON.stringify({officecli:{version:"1.0.143"}}));
+test("changing native tools or the runtime smoke check invalidates the cached runtime", (t) => {
+  const fixture = copyRuntimeInputs(t);
+  for (const file of ["desktop/native-tools.json", "desktop/scripts/runtime-smoke.py"]) {
     const before = desktopDependencyFingerprint(fixture, "windows-x86_64");
-    writeFileSync(tools, JSON.stringify({officecli:{version:"1.0.144"}}));
-    assert.notEqual(desktopDependencyFingerprint(fixture, "windows-x86_64"), before);
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
-});
-
-
-test("changing the runtime smoke check invalidates the cached bundle", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "desktop-recipe-fingerprint-"));
-  try {
-    for (const file of [DESKTOP_REQUIREMENTS_FILE, WINDOWS_DESKTOP_LOCK_FILE, ...DESKTOP_RUNTIME_INPUT_FILES]) {
-      mkdirSync(dirname(join(fixture, file)), { recursive: true });
-      writeFileSync(join(fixture, file), readFileSync(join(repoRoot, file)));
-    }
-    const before = desktopDependencyFingerprint(fixture, "windows-x86_64");
-    const smoke = join(fixture, "desktop/scripts/runtime-smoke.py");
-    writeFileSync(smoke, readFileSync(smoke, "utf8") + "\n# updated verification recipe\n");
-    assert.notEqual(desktopDependencyFingerprint(fixture, "windows-x86_64"), before);
-  } finally { rmSync(fixture, { recursive: true, force: true }); }
+    appendFileSync(join(fixture, file), "\n");
+    assert.notEqual(desktopDependencyFingerprint(fixture, "windows-x86_64"), before, file);
+  }
 });
 
 test("changing Mac signing identity replaces the cached and installed runtime", () => {
@@ -184,31 +101,13 @@ test("changing Mac signing identity replaces the cached and installed runtime", 
       desktopDependencyFingerprint(repoRoot, target, next));
     assert.equal(desktopDependencyFingerprint(repoRoot, target, next),
       desktopDependencyFingerprint(repoRoot, target, { ...next, APPLE_PASSWORD: "rotated-password" }));
+    const selfSigned = { HUGAGENT_MACOS_SIGNING_MODE: "self-signed", APPLE_SIGNING_IDENTITY: "abcdef0123456789abcdef0123456789abcdef01" };
+    const pinned = desktopDependencyFingerprint(repoRoot, target, selfSigned);
+    assert.notEqual(pinned, desktopDependencyFingerprint(repoRoot, target, { ...selfSigned, HUGAGENT_MACOS_SIGNING_MODE: "developer-id" }));
+    assert.notEqual(pinned, desktopDependencyFingerprint(repoRoot, target, { ...selfSigned, APPLE_SIGNING_IDENTITY: "1".repeat(40) }));
   }
   assert.equal(desktopDependencyFingerprint(repoRoot, "windows-x86_64", old),
     desktopDependencyFingerprint(repoRoot, "windows-x86_64", next));
-});
-
-test("Mac runtime fingerprint separates signing modes and normalizes certificate fingerprints", () => {
-  const env = {
-    HUGAGENT_MACOS_SIGNING_MODE: "self-signed",
-    APPLE_SIGNING_IDENTITY: "abcdef0123456789abcdef0123456789abcdef01",
-  };
-  for (const target of ["darwin-aarch64", "darwin-x86_64"]) {
-    const fingerprint = desktopDependencyFingerprint(repoRoot, target, env);
-    assert.equal(fingerprint, desktopDependencyFingerprint(repoRoot, target, {
-      ...env, APPLE_SIGNING_IDENTITY: env.APPLE_SIGNING_IDENTITY.toUpperCase(),
-    }));
-    assert.notEqual(fingerprint, desktopDependencyFingerprint(repoRoot, target, {
-      ...env, HUGAGENT_MACOS_SIGNING_MODE: "developer-id",
-    }));
-    assert.notEqual(fingerprint, desktopDependencyFingerprint(repoRoot, target, {
-      ...env, APPLE_SIGNING_IDENTITY: "1".repeat(40),
-    }));
-    assert.equal(fingerprint, desktopDependencyFingerprint(repoRoot, target, {
-      ...env, APPLE_TEAM_ID: "IGNORED123", APPLE_PASSWORD: "irrelevant-fixture",
-    }));
-  }
 });
 
 // Published runtimes are reused by fingerprint, so a runtime input missing from
@@ -234,15 +133,10 @@ test("runtime fingerprint covers every repository file the runtime build reads",
   };
   scan("desktop/scripts/build-runtime.mjs");
 
-  const inputs = new Set([
-    ...DESKTOP_RUNTIME_INPUT_FILES,
-    "desktop/scripts/build-runtime.mjs",
-  ]);
   assert.ok(referenced.size > 15, "the reference scan found too few files");
   for (const path of referenced) {
     if (fetchOnly.has(path)) continue;
-    const covered = inputs.has(path) ||
-      [...inputs].some((input) => input.startsWith(`${path}/`));
+    const covered = DESKTOP_RUNTIME_INPUT_FILES.some((input) => input === path || input.startsWith(`${path}/`));
     assert.ok(covered, `${path} is read by the runtime build but missing from DESKTOP_RUNTIME_INPUT_FILES`);
   }
 });

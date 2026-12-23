@@ -1,4 +1,3 @@
-"""mcp curated responsibilities."""
 from __future__ import annotations
 from core.infra.time import utc_now
 from typing import List
@@ -21,87 +20,61 @@ def ensure_curated_market_items(db: Session) -> List[str]:
         # Soft-deleted rows deliberately count as existing: an administrator's
         # removal choice must survive application restarts.
         existing_item = db.query(McpMarketItem).filter(McpMarketItem.slug == slug).first()
-        if existing_item:
-            if existing_item.deleted_at is None:
-                existing_version = (
-                    db.query(McpMarketVersion)
-                    .filter(McpMarketVersion.version_id == existing_item.latest_version_id)
-                    .first()
-                )
-                if existing_version and existing_version.approved_by == "system-curated":
-                    schema = list(definition.get("auth_schema") or [])
-                    auth_config = mcp_validation.normalize_auth_config(definition.get("auth_config"), schema)
-                    notice = dict(existing_version.listing_notice or {})
-                    notice.update(
-                        {
-                            "discovery_mode": "per_install",
-                            "install_notice": str(definition.get("install_notice") or ""),
-                            "docs_url": str(definition.get("docs_url") or ""),
-                        }
-                    )
-                    display_name = str(definition["display_name"])
-                    description = str(definition.get("description") or "")
-                    user_intro = str(definition.get("user_intro") or "")
-                    icon = str(definition.get("icon") or "")
-                    changed = (
-                        list(existing_version.auth_schema or []) != schema
-                        or dict(existing_version.auth_config or {}) != auth_config
-                        or dict(existing_version.listing_notice or {}) != notice
-                        or existing_item.display_name != display_name
-                        or (existing_item.description or "") != description
-                        or (existing_item.user_intro or "") != user_intro
-                        or (existing_item.icon or "") != icon
-                    )
-                    if changed:
-                        existing_version.auth_schema = schema
-                        existing_version.auth_config = auth_config
-                        existing_version.listing_notice = notice
-                        previous_name = existing_item.display_name
-                        existing_item.display_name = display_name
-                        existing_item.description = description
-                        existing_item.user_intro = user_intro
-                        existing_item.icon = icon
-                        existing_item.updated_at = now
-                        server_ids = [
-                            row.server_id
-                            for row in db.query(McpMarketInstallation)
-                            .filter(McpMarketInstallation.slug == slug)
-                            .all()
-                        ]
-                        if server_ids:
-                            (
-                                db.query(AdminMcpServer)
-                                .filter(AdminMcpServer.server_id.in_(server_ids))
-                                .update({AdminMcpServer.icon: icon}, synchronize_session=False)
-                            )
-                            # Follow a market rename only where the installer kept the market name.
-                            (
-                                db.query(AdminMcpServer)
-                                .filter(
-                                    AdminMcpServer.server_id.in_(server_ids),
-                                    AdminMcpServer.display_name == previous_name,
-                                )
-                                .update({AdminMcpServer.display_name: display_name}, synchronize_session=False)
-                            )
-                        updated = True
+        if existing_item and existing_item.deleted_at is not None:
             continue
-        tools = list(definition.get("tools") or [])
-        listing_notice = {
+        schema = list(definition["auth_schema"])
+        auth_config = mcp_validation.normalize_auth_config(definition["auth_config"], schema)
+        notice = {
             "discovery_mode": "per_install",
             "install_notice": str(definition.get("install_notice") or ""),
-            "docs_url": str(definition.get("docs_url") or ""),
+            "docs_url": str(definition["docs_url"]),
         }
+        texts = {key: str(definition[key]) for key in ("display_name", "description", "user_intro", "icon")}
+        if existing_item:
+            existing_version = (
+                db.query(McpMarketVersion)
+                .filter(McpMarketVersion.version_id == existing_item.latest_version_id)
+                .first()
+            )
+            if not existing_version or existing_version.approved_by != "system-curated":
+                continue
+            notice = {**(existing_version.listing_notice or {}), **notice}
+            if (
+                list(existing_version.auth_schema or []) == schema
+                and dict(existing_version.auth_config or {}) == auth_config
+                and dict(existing_version.listing_notice or {}) == notice
+                and all((getattr(existing_item, key) or "") == value for key, value in texts.items())
+            ):
+                continue
+            existing_version.auth_schema = schema
+            existing_version.auth_config = auth_config
+            existing_version.listing_notice = notice
+            previous_name = existing_item.display_name
+            for key, value in texts.items():
+                setattr(existing_item, key, value)
+            existing_item.updated_at = now
+            server_ids = [
+                row.server_id
+                for row in db.query(McpMarketInstallation).filter(McpMarketInstallation.slug == slug).all()
+            ]
+            if server_ids:
+                servers = db.query(AdminMcpServer).filter(AdminMcpServer.server_id.in_(server_ids))
+                servers.update({AdminMcpServer.icon: texts["icon"]}, synchronize_session=False)
+                # Follow a market rename only where the installer kept the market name.
+                servers.filter(AdminMcpServer.display_name == previous_name).update(
+                    {AdminMcpServer.display_name: texts["display_name"]}, synchronize_session=False
+                )
+            updated = True
+            continue
+        tools = list(definition["tools"])
         version_id = f"mcpver_curated_{slug}"
-        item = McpMarketItem(
+        db.add(McpMarketItem(
             slug=slug,
-            display_name=str(definition["display_name"]),
-            description=str(definition.get("description") or ""),
-            user_intro=str(definition.get("user_intro") or ""),
-            category=mcp_validation.validate_category(str(definition.get("category") or "通用工具")),
-            tags=list(definition.get("tags") or []),
-            icon=str(definition.get("icon") or ""),
+            **texts,
+            category=mcp_validation.validate_category(str(definition["category"])),
+            tags=list(definition["tags"]),
             publisher_id=None,
-            publisher_name=str(definition.get("publisher_name") or "HugAgentOS"),
+            publisher_name=str(definition["publisher_name"]),
             source="admin",
             latest_version_id=version_id,
             status="active",
@@ -109,29 +82,23 @@ def ensure_curated_market_items(db: Session) -> List[str]:
             last_verified_at=None,
             created_at=now,
             updated_at=now,
-        )
-        db.add(item)
-        db.add(
-            McpMarketVersion(
-                version_id=version_id,
-                slug=slug,
-                version=mcp_validation.normalize_version(str(definition.get("version") or "1.0.0")),
-                transport=str(definition.get("transport") or "streamable_http"),
-                url=str(definition["url"]),
-                auth_schema=list(definition.get("auth_schema") or []),
-                auth_config=mcp_validation.normalize_auth_config(
-                    definition.get("auth_config"),
-                    list(definition.get("auth_schema") or []),
-                ),
-                tools_json=tools,
-                tool_hash=tool_snapshot_hash(tools),
-                listing_notice=listing_notice,
-                source_server_id=None,
-                approved_by="system-curated",
-                approved_at=now,
-                created_at=now,
-            )
-        )
+        ))
+        db.add(McpMarketVersion(
+            version_id=version_id,
+            slug=slug,
+            version=mcp_validation.normalize_version(str(definition["version"])),
+            transport=str(definition["transport"]),
+            url=str(definition["url"]),
+            auth_schema=schema,
+            auth_config=auth_config,
+            tools_json=tools,
+            tool_hash=tool_snapshot_hash(tools),
+            listing_notice=notice,
+            source_server_id=None,
+            approved_by="system-curated",
+            approved_at=now,
+            created_at=now,
+        ))
         seeded.append(slug)
     if not seeded and not updated:
         return []

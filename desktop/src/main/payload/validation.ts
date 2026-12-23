@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { readFile, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { PayloadTarget } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attempt, attemptAsync } from '../util/errors.ts';
 import { safeRelative, validateIdentifier } from './archive.ts';
 import { type Layout, runtimeReleaseDir, sourceReleaseDir } from './layout.ts';
@@ -97,7 +97,7 @@ export async function ensureFreeSpace(
   if (available < required) throw new Error(S.diskSpaceShort(gb(required), gb(available)));
 }
 
-function isFile(file: string): boolean {
+export function isFile(file: string): boolean {
   try {
     return statSync(file).isFile();
   } catch {
@@ -146,5 +146,3 @@ export function resolveRelease(layout: Layout, active: ActiveRelease): ResolvedR
     smokeTest: path.join(runtimeDir, safeRelative(active.smoke_test, 'runtime smoke test')),
   };
 }
-
-export { isFile };

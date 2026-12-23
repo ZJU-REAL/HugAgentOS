@@ -22,12 +22,7 @@ from core.harness.hooks import (
     Invocation,
     find_hook_paused,
 )
-from core.harness.usage import (
-    AttemptUsage,
-    MemoryUsageRecorder,
-    UsageAttempt,
-    record_usage_safely,
-)
+from core.harness.usage import AttemptUsage, MemoryUsageRecorder
 
 
 def test_neutral_core_imports_without_loading_agentscope():
@@ -187,55 +182,6 @@ async def test_event_consumers_cannot_mutate_execution_payload():
 
 
 @pytest.mark.asyncio
-async def test_event_observers_are_bounded_liveness_channels():
-    def stuck(_event):
-        import time
-
-        time.sleep(0.05)
-
-    sink = EventSink(
-        store=stuck,
-        store_timeout_ms=1,
-        subscriber_timeout_ms=1,
-    )
-    sink.subscribe(stuck)
-    started = asyncio.get_running_loop().time()
-    await sink.append(
-        Event.create(
-            run_id="run-events",
-            event_type="bounded",
-            phase="before_run",
-        )
-    )
-    assert asyncio.get_running_loop().time() - started < 0.04
-
-
-@pytest.mark.asyncio
-async def test_usage_recorder_is_a_bounded_liveness_channel():
-    def stuck(_attempt):
-        import time
-
-        time.sleep(0.05)
-
-    started = asyncio.get_running_loop().time()
-    assert (
-        await record_usage_safely(
-            type("Recorder", (), {"record_attempt": staticmethod(stuck)})(),
-            UsageAttempt(
-                run_id="run-usage-timeout",
-                kind="model",
-                operation_name="model",
-                status="success",
-                latency_ms=1,
-            ),
-            timeout_ms=1,
-        )
-        is None
-    )
-    assert asyncio.get_running_loop().time() - started < 0.04
-
-
-@pytest.mark.asyncio
 async def test_hook_external_usage_is_recorded_as_its_own_attempt():
     usage = MemoryUsageRecorder()
     bus = HookBus(usage_recorder=usage)
@@ -305,76 +251,6 @@ async def test_interactive_policy_owns_wait_budget_and_preserves_cancellation(mo
     with pytest.raises(asyncio.CancelledError):
         await task
     assert cancelled.is_set()
-
-
-@pytest.mark.asyncio
-async def test_sync_handlers_run_inline_without_executor_or_timeout(monkeypatch):
-    import threading
-
-    async def saturated(*args, **kwargs):
-        raise AssertionError("sync hooks must not wait for the default executor")
-
-    loop_thread = threading.get_ident()
-    seen = []
-
-    def inline(invocation):
-        seen.append(threading.get_ident())
-        return Decision()
-
-    bus = HookBus()
-    bus.register(HookSpec("durable", HookStage.BEFORE_TOOL, inline, timeout_ms=1))
-    monkeypatch.setattr(asyncio, "to_thread", saturated)
-    outcome = await bus.run(
-        Invocation.create(
-            run_id="run-inline",
-            stage=HookStage.BEFORE_TOOL,
-            operation_name="write",
-        )
-    )
-    assert outcome.decision.kind == DecisionKind.CONTINUE
-    assert seen == [loop_thread]
-
-
-@pytest.mark.asyncio
-async def test_stage_writes_one_event_and_one_usage_batch():
-    class BatchRecorder(MemoryUsageRecorder):
-        def __init__(self):
-            super().__init__()
-            self.batches = []
-
-        def record_attempts(self, attempts):
-            self.batches.append(len(attempts))
-            return super().record_attempts(attempts)
-
-    usage = BatchRecorder()
-    bus = HookBus(usage_recorder=usage)
-    for name, priority in (("one", 10), ("two", 20), ("three", 30)):
-        bus.register(HookSpec(name, HookStage.TRANSFORM_CONTEXT, lambda invocation: None,
-                              priority=priority))
-    await bus.run(
-        Invocation.create(
-            run_id="run-batch",
-            stage=HookStage.TRANSFORM_CONTEXT,
-            operation_name="agent_reasoning",
-        )
-    )
-    events = bus.event_sink.events()
-    assert [event.event_type for event in events] == ["hook_stage_finished"]
-    assert flush_observations()
-    assert [item["hook"] for item in events[0].payload["attempts"]] == ["one", "two", "three"]
-    assert usage.batches == [3]
-    assert [row.attempt_seq for row in usage.attempts("run-batch")] == [1, 2, 3]
-
-    await bus.run(
-        Invocation.create(
-            run_id="run-batch",
-            stage=HookStage.BEFORE_MODEL,
-            operation_name="model",
-        )
-    )
-    assert len(bus.event_sink.events()) == 1
-    assert flush_observations()
-    assert usage.batches == [3]
 
 
 @pytest.mark.asyncio

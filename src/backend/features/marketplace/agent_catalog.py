@@ -1,7 +1,6 @@
 """Sub-agent marketplace catalog: bundled and approved community agents, categories and detail."""
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import KIND_AGENT
@@ -11,16 +10,11 @@ from features.marketplace.constants import AGENT_MARKETPLACE_CATEGORIES
 from features.marketplace.models import AgentMarketSubmission
 from sqlalchemy.orm import Session
 
-logger = logging.getLogger(__name__)
 AGENT_JSON = "agent.json"
 
 
 def read_bundle(slug: str) -> Optional[Dict[str, Any]]:
     return wf.read_json_bundle(constants.AGENT_MARKET_DIR, slug, AGENT_JSON, "name", "agent market bundle")
-
-
-def approved_submissions(db: Session) -> List[AgentMarketSubmission]:
-    return wf.approved_submissions(db, AgentMarketSubmission)
 
 
 def get_approved_submission(db: Session, slug: str) -> Optional[AgentMarketSubmission]:
@@ -36,7 +30,7 @@ def list_marketplace_agents(
             if child.is_dir() and (b := read_bundle(child.name)):
                 items.append(agent_metadata.bundle_public_meta(b))
     items.sort(key=lambda x: (0 if x["featured"] else 1, x["slug"]))
-    items.extend(agent_metadata.submission_public_meta(s) for s in approved_submissions(db))
+    items.extend(agent_metadata.submission_public_meta(s) for s in wf.approved_submissions(db, AgentMarketSubmission))
     return ml.annotate_and_filter(db, KIND_AGENT, items, id_key="slug", include_disabled=include_disabled, viewer_user_id=viewer_user_id)
 
 

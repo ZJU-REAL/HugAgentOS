@@ -29,7 +29,6 @@ interface Props {
   pending?: boolean;
 }
 
-/** One message, in the same look as the HugAgentOS chat. */
 export function PersonalMessageRow({ row, pending }: Props) {
   const body = useRef<HTMLDivElement>(null);
   async function copy() {

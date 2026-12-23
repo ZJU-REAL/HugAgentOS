@@ -68,9 +68,8 @@ def resolve_desktop_progressive_plugins(
             continue
         if row.payload.get("owner_user_id") not in (None, "", user_id):
             continue
-        if hybrid and row.profile_id == LOCAL_PROFILE:
-            if row.payload.get("owner_user_id") != user_id:
-                continue
+        if hybrid and row.profile_id == LOCAL_PROFILE and row.payload.get("owner_user_id") != user_id:
+            continue
         from features.desktop.capabilities.local_plugin_runtime import enabled_for
         if not enabled_for(row, user_id):
             continue

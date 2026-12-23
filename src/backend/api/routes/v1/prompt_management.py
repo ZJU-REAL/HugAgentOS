@@ -30,9 +30,6 @@ logger = logging.getLogger(__name__)
 CONSOLE_TOKEN_EDITOR = "控制台令牌"
 
 
-# ── Helpers ─────────────────────────────────────────────────────────────────
-
-
 async def prompt_editor(
     granted: str = Depends(require_config),
     user: Optional[UserContext] = Depends(require_auth(False)),
@@ -63,16 +60,14 @@ def _part_id(part: Dict[str, Any]) -> str:
 
 def _serialize_part(p: Dict[str, Any], *, fallback_id: str = "", extra: Dict[str, Any] | None = None) -> Dict[str, Any]:
     pid = p.get("part_id") or fallback_id
-    out = {
+    return {
         "part_id": p.get("part_id"),
         "content": p.get("content") or "",
         "display_name": p.get("display_name") or (pid or "").split("/")[-1],
         "sort_order": int(p.get("sort_order") or 0),
         "is_enabled": bool(p.get("is_enabled", True)),
+        **(extra or {}),
     }
-    if extra:
-        out.update(extra)
-    return out
 
 
 def _sorted_active_parts(db: Session) -> tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -144,9 +139,6 @@ def _version_not_found(kind: str, version_id: str) -> HTTPException:
     return HTTPException(status_code=404, detail=f"version not found: {kind}/{version_id}")
 
 
-# ── Request schemas ─────────────────────────────────────────────────────────
-
-
 class PartUpsertRequest(BaseModel):
     content: str = Field(..., description="Markdown content")
     display_name: str = Field(..., description="Display name")
@@ -198,9 +190,6 @@ class DesktopPreviewRequest(BaseModel):
     parts: Optional[List[PromptPartPayload]] = None
 
 
-# ── Preview helpers ─────────────────────────────────────────────────────────
-
-
 def _tool_name_from_schema(schema: Dict[str, Any]) -> str:
     func = schema.get("function") if isinstance(schema, dict) else None
     return str(func.get("name") or "") if isinstance(func, dict) else ""
@@ -230,7 +219,7 @@ def _render_tool_schema_appendix(tool_schemas: List[Dict[str, Any]]) -> str:
 
 
 def _active_prompt_versions(db: Session):
-    active = prompt_versions_module.get_active_version("system", db=db)
+    active = _active_system_version(db)
     code_active = prompt_versions_module.get_active_version("code_exec", db=db)
     code_seg = prompt_rendering_module.render_kind_segment("code_exec", db) if code_capability_enabled() else ""
     return active, code_active, code_seg
@@ -290,7 +279,7 @@ async def _runtime_prompt_preview(*, approval_mode: Optional[str] = None) -> Opt
 
 
 def _static_prompt_preview(db: Session) -> Dict[str, Any]:
-    active = prompt_versions_module.get_active_version("system", db=db)
+    active = _active_system_version(db)
     if active and active.get("parts"):
         raw_parts = active["parts"]
         base: Dict[str, Any] = {"active_version": f"{active['kind']}/{active['id']}"}
@@ -318,9 +307,6 @@ def _static_prompt_preview(db: Session) -> Dict[str, Any]:
         "tool_schema_count": 0, "tool_names": [], "tool_schemas": [], "preview_mode": "static_fallback",
     })
     return base
-
-
-# ── System part routes ──────────────────────────────────────────────────────
 
 
 @router.get("/parts", dependencies=[Depends(require_config)], summary="提示词分段列表")
@@ -465,9 +451,6 @@ async def preview_prompt():
     return success_response(data=runtime if runtime else await run_in_session(_static_prompt_preview))
 
 
-# ── Version pool routes (row-backed, multi-kind) ───────────────────
-
-
 @router.get("/kinds", dependencies=[Depends(require_config)], summary="提示词 kind（tab）清单")
 def list_prompt_kinds(db: Session = Depends(get_db)):
     return success_response(data={"kinds": prompt_kinds_module.all_kinds(db)})
@@ -519,7 +502,7 @@ def create_pool_version(
         raise HTTPException(status_code=400, detail="id is required when creating a version")
     if prompt_versions_module.get_version(req.kind, req.id, db=db) is not None:
         raise HTTPException(status_code=409, detail=f"version already exists: {req.kind}/{req.id}")
-    parts = [p.model_dump() for p in (req.parts or [])] if req.parts is not None else None
+    parts = [p.model_dump() for p in req.parts] if req.parts is not None else None
     try:
         saved = prompt_versions_module.upsert_version(
             req.kind, req.id, name=req.name, description=req.description,
@@ -539,7 +522,7 @@ def update_pool_version(
 ):
     if req.revision is None and prompt_versions_module.get_version(kind, version_id, db=db) is None:
         raise _version_not_found(kind, version_id)
-    parts = [p.model_dump() for p in (req.parts or [])] if req.parts is not None else None
+    parts = [p.model_dump() for p in req.parts] if req.parts is not None else None
     base = req.base.model_dump() if req.base is not None else None
     try:
         report = prompt_versions_module.save_version(

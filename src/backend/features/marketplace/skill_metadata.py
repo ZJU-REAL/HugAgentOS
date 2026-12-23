@@ -1,19 +1,14 @@
-"""skill metadata responsibilities."""
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills.registry import split_frontmatter
-from core.infra.exceptions import BadRequestError
 from features.marketplace import constants, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
 from features.marketplace.models import MarketplaceSubmission
 from sqlalchemy.orm import Session
-
-logger = logging.getLogger(__name__)
 
 
 def _skill_meta(
@@ -64,10 +59,6 @@ def submission_public_meta(sub: MarketplaceSubmission) -> Dict[str, Any]:
     )
 
 
-def approved_submissions(db: Session) -> List[MarketplaceSubmission]:
-    return wf.approved_submissions(db, MarketplaceSubmission)
-
-
 def default_skill_public_meta(slug: str) -> Optional[Dict[str, Any]]:
     cfg = constants.DEFAULT_SKILL_MARKET.get(slug)
     md = constants.DEFAULT_SKILLS_DIR / slug / SKILL_MD_NAME
@@ -88,15 +79,8 @@ def default_skill_public_meta(slug: str) -> Optional[Dict[str, Any]]:
     )
 
 
-def default_skill_metas() -> List[Dict[str, Any]]:
-    return [m for s in constants.DEFAULT_SKILL_MARKET if (m := default_skill_public_meta(s))]
-
-
 def validate_category(category: str) -> str:
-    category = (category or "").strip()
-    if category not in MARKETPLACE_CATEGORIES:
-        raise BadRequestError(message=f"请从固定分类中选择：{'、'.join(MARKETPLACE_CATEGORIES)}")
-    return category
+    return wf.validate_category(category, MARKETPLACE_CATEGORIES)
 
 
 def get_approved_submission(db: Session, slug: str) -> Optional[MarketplaceSubmission]:

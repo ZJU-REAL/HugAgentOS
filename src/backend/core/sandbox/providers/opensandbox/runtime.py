@@ -32,6 +32,16 @@ def raise_sandbox_http_error(
         raise SandboxError(f"{action}: HTTP {resp.status_code}{detail}")
 
 
+async def run_as_root(sbx: Any, cmd: str, timeout_s: int) -> Any:
+    """Run a bounded maintenance command under execd's own identity, which is root."""
+    from opensandbox.models.execd import RunCommandOpts
+
+    return await asyncio.wait_for(
+        sbx.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=timeout_s))),
+        timeout=timeout_s + 5,
+    )
+
+
 async def write_file(sbx: Any, path: str, content: Any, layout: Any) -> None:
     """Write a file into the sandbox, then hand the paths it created back to the run user.
 
@@ -47,12 +57,7 @@ async def write_file(sbx: Any, path: str, content: Any, layout: Any) -> None:
     if not cmd:
         return
     try:
-        from opensandbox.models.execd import RunCommandOpts
-
-        await asyncio.wait_for(
-            sbx.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=5))),
-            timeout=10,
-        )
+        await run_as_root(sbx, cmd, 5)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[opensandbox] 归还 %s 的属主失败（继续，下次交付时修正）: %r", path, exc)
 

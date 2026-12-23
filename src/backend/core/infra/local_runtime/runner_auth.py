@@ -3,23 +3,15 @@
 The sidecar executes arbitrary commands as the signed-in user. In the Docker
 profile it only listens inside the compose network; in the desktop local profile
 it listens on loopback, where **every process on the machine can reach it** —
-including a command the agent itself just launched inside the OS sandbox, since
-loopback stays reachable there. Without a secret, that command can call
-``/processes/start`` again with no confinement attached and walk straight out of the
-sandbox it was placed in.
+including a command the agent itself just launched inside the OS sandbox. Without
+a secret, that command can call ``/processes/start`` again with no confinement
+attached and walk straight out of its sandbox.
 
-So the backend and the sidecar share one token:
-
-* ``SANDBOX_RUNNER_TOKEN`` in the environment configures it (both processes read
-  the same variable, which is how the Docker profile wires it);
-* the desktop profile has no shared configuration file to put it in, so the
-  backend mints one per launch in :func:`ensure_token` and hands it to the
-  sidecar it spawns.
-
-The sidecar rejects any request without it. A sidecar started with no token at
-all is only reachable from inside its own private network, which is the Docker
-profile's boundary — :func:`ensure_token` makes that case impossible on the
-desktop, where there is no such boundary.
+So both share ``SANDBOX_RUNNER_TOKEN`` and the sidecar rejects any request without it.
+The Docker profile configures it in the environment; the desktop has no shared
+configuration file, so the backend mints one per launch in :func:`ensure_token` and
+hands it to the sidecar it spawns. A sidecar started with no token at all is only
+acceptable inside a private network, the Docker profile's boundary.
 """
 
 from __future__ import annotations
@@ -40,9 +32,7 @@ def token() -> str:
 def ensure_token() -> str:
     """Return the token, minting one for this launch if none is configured.
 
-    Called on the path that spawns the sidecar itself: the value returned here
-    is what goes into the child's environment, so both ends agree without any
-    on-disk state.
+    The spawn path puts it in the child's environment, so both ends agree without on-disk state.
     """
     global _token
     if not _token:

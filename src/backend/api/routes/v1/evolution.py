@@ -1,12 +1,10 @@
 """Per-turn evolution settlement API (GCE ticket 06).
 
-Deliberately tiny and read-only.  The SSE push is the fast path for a live
-client; this is the durable one — a client that reloaded, or that disconnected
-before settlement finished, asks here instead.
+The SSE push is the fast path for a live client; this is the durable one, for a client that
+reloaded or disconnected before settlement finished.
 
-There is no write endpoint. Nothing about the evolution loop can be advanced
-from the chat surface; all approval and release actions live behind the
-enterprise console so that a chat client can never promote anything.
+Nothing here can approve or release for others: those actions live behind the enterprise
+console, so a chat client can never promote anything.
 """
 
 from typing import Optional
@@ -164,19 +162,14 @@ async def update_prefs_api(
 
     patch = {k: v for k, v in body.model_dump().items() if v is not None}
 
-    # Turning evolution *on* requires the dependencies it needs to work.
-    # Allowing it without them produces a switch that reads "on" while the
-    # thing it enables silently does almost nothing — and the user has no way
-    # to tell that apart from "my conversations just aren't producing patterns".
-    # Turning it off is never blocked.
+    # Turning evolution *on* requires its dependencies: otherwise the switch reads "on" while
+    # almost nothing happens, and the user cannot tell why. Turning it off is never blocked.
     if patch.get("enabled") is True:
         from core.evolution.cycle.readiness import check_readiness
 
         readiness = await asyncio.to_thread(check_readiness)
         if not readiness.ready:
-            missing = "、".join(
-                r.label for r in readiness.requirements if not r.ok
-            )
+            missing = "、".join(r.label for r in readiness.requirements if not r.ok)
             raise BadRequestError(
                 f"当前部署缺少能力进化所需的依赖（{missing}），开启后不会产生任何进化结果。"
                 "请先完成配置。"

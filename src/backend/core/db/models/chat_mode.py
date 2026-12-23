@@ -1,22 +1,16 @@
 """对话模式（chat mode）表。
 
-一个「模式」= 一段对话的**装配契约**：这段对话能用哪些 MCP 工具 / 技能 / 插件、
-配哪段专属提示词、默认想多深。它比"这一轮要不要多思考"高一层，所以在前端摆在
-输入框外面常驻（见 ``components/chat/ChatModeSwitch.tsx``）。
-
-两类行，靠 ``owner_user_id`` 区分：
+一个「模式」= 一段对话的**装配契约**：能用哪些 MCP 工具 / 技能 / 插件、配哪段专属提示词、
+默认想多深（前端见 ``components/chat/ChatModeSwitch.tsx``）。两类行靠 ``owner_user_id`` 区分：
 
 * **官方模式**（``owner_user_id IS NULL``）——全员可见，只有 Config 台能改。内置的
-  「标准模式」「极速模式」是其中两条，``is_builtin`` 置位、不可删。
+  「标准模式」「极速模式」``is_builtin`` 置位、不可删。
 * **私有模式**（``owner_user_id`` = 建者）——只有本人能看见能用。
 
-两类模式的提示词都写在 ``prompt_text`` 上。``prompt_kind`` 只留给内置的极速模式：
-它的正文历史上就在提示词版本池的 ``turbo`` 里，继续读那儿以保持兼容。**新模式不要
-用 kind**——版本池的 kind 是前端写死的一组 tab，加不了新项，靠它扩展会走不通。
-
-历史包袱：极速模式原来存在 SystemConfig 的 ``turbo.*`` 键上，由
-``alembic`` 迁移一次性搬进本表的内置行，之后 ``turbo.*`` 不再是真源。
+提示词写在 ``prompt_text`` 上。``prompt_kind`` 只留给内置极速模式（正文在提示词版本池的
+``turbo`` 里），新模式不要用。极速模式的旧配置键 ``turbo.*`` 已由迁移搬进本表，不再是真源。
 """
+
 from core.db.utc_datetime import UTCDateTime
 from core.infra.time import utc_now
 
@@ -67,10 +61,9 @@ class ChatMode(Base):
     agent_ids = Column(JSONType, nullable=False, default=list)
     #: 是否允许用户本轮显式呼唤（/技能、@子智能体、插件）临时装配到这个模式里。
     manual_invoke_enabled = Column(Boolean, nullable=False, default=True)
-    #: 收窄模式（restricted）下是否保留沙箱代码执行与文件工具（bash / 读写文件 /
-    #: 产物进出等原生内置工具）。历史上"收窄=一律无代码"是极速模式的私货，泛化成
-    #: 模式表后要让建模式的人自己选。``all`` 作用域不看这个位（本就全量装配，仍受
-    #: 全局 ``sandbox.code_capability_enable`` 总开关约束）。
+    #: 收窄模式（restricted）下是否保留沙箱代码执行与文件工具（bash / 读写文件 / 产物进出等
+    #: 原生内置工具）。``all`` 作用域不看这个位（全量装配，仍受全局
+    #: ``sandbox.code_capability_enable`` 总开关约束）。
     code_exec_enabled = Column(Boolean, nullable=False, default=False)
     #: ReAct 迭代硬上限；NULL = 不额外收紧，走全局默认。
     max_iters = Column(Integer, nullable=True)
@@ -82,8 +75,7 @@ class ChatMode(Base):
     effort_locked = Column(Boolean, nullable=False, default=False)
 
     # ── 提示词 ──
-    #: 遗留字段：只有内置极速模式用它（值 ``turbo``），指向提示词版本池里那段正文。
-    #: 版本池的 kind 是前端写死的枚举，新模式扩不了，所以新建的一律走 prompt_text。
+    #: 遗留字段：只有内置极速模式用它（值 ``turbo``），指向提示词版本池里那段正文；新建的一律走 prompt_text。
     prompt_kind = Column(String(64), nullable=True)
     #: 这个模式的专属提示词正文。非空时优先于 prompt_kind。
     prompt_text = Column(Text, nullable=True)

@@ -1,4 +1,4 @@
-import {randomUUID} from './uuid';
+import {randomUUID} from '../utils/uuid';
 /** Resource requests are bound to a host-created instance, never plugin-supplied identity. */
 export interface ResourceBinding {
   applicationKey: string;

@@ -39,27 +39,14 @@ function publish(release, archiveBytes, manifestOverrides = {}) {
   }));
 }
 
-test("published runtime names are content addressed and reject unsafe identities", () => {
-  assert.deepEqual(publishedRuntimeNames(target, fingerprint), {
-    archive: `runtime-${target}-${fingerprint}.tar.gz`,
-    manifest: `runtime-${target}-${fingerprint}.json`,
-  });
-  assert.throws(() => publishedRuntimeNames("../x", fingerprint));
-  assert.throws(() => publishedRuntimeNames(target, "abc"));
-});
-
-test("a published runtime becomes the build cache with identical bytes", (t) => {
-  const paths = fixture(t);
-  publish(paths.release, "runtime-bytes");
-  assert.equal(fetchPublishedRuntime({ source: paths.release, target, fingerprint, ...paths }), true);
-  assert.equal(readFileSync(paths.archivePath, "utf8"), "runtime-bytes");
-  assert.equal(JSON.parse(readFileSync(paths.manifestPath, "utf8")).dependency_fingerprint, fingerprint);
-});
-
-test("an unpublished fingerprint or an unset source falls back to building", (t) => {
+test("a published runtime becomes the build cache; an unpublished one falls back to building", (t) => {
   const paths = fixture(t);
   assert.equal(fetchPublishedRuntime({ source: paths.release, target, fingerprint, ...paths }), false);
   assert.equal(fetchPublishedRuntime({ source: "", target, fingerprint, ...paths }), false);
+  publish(paths.release, "runtime-bytes");
+  assert.equal(fetchPublishedRuntime({ source: paths.release, target, fingerprint, ...paths }), true);
+  assert.equal(readFileSync(paths.archivePath, "utf8"), "runtime-bytes");
+  assert.throws(() => publishedRuntimeNames("../x", fingerprint));
 });
 
 test("a corrupt or mismatched published runtime fails without touching the cache", (t) => {

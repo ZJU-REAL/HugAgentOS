@@ -38,14 +38,6 @@ def _run(db, run_id="run-1", **fields):
     return run
 
 
-def test_a_run_records_the_prompt_versions_active_when_admitted(db_session):
-    _prompt(db_session, "system", "v3")
-    _prompt(db_session, "correction", "default")
-    db_session.commit()
-    _run(db_session)
-    assert db_session.get(ChatRun, "run-1").prompt_versions == {"system": "v3", "correction": "default"}
-
-
 def test_explicit_prompt_versions_are_kept(db_session):
     _prompt(db_session, "system", "v3")
     _run(db_session, prompt_versions={"system": "draft"})

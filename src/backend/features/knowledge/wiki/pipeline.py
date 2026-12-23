@@ -135,8 +135,7 @@ def _collect_link_targets(db: Session, kb_id: str, batch_items: Sequence[Candida
     return targets
 
 def _source_contexts(works: Sequence[_DocumentWork]) -> str:
-    lines = [f"- 《{work.title}》" for work in works[:20]]
-    return "\n".join(lines)
+    return "\n".join(f"- 《{work.title}》" for work in works[:20])
 
 def run_ingest(
     db: Session,
@@ -162,7 +161,7 @@ def run_ingest(
     result.documents = len(works)
     for work in works:
         work.candidates = _existing_candidates_for(db, kb_id, work.document_id)
-    # ── Map：抽取 + 引文（并发，不碰 session） ──────────────────────────────
+    # Map 段并发执行，不碰 session
     _report("抽取实体与引文", 0, len(works))
     try:
         with ThreadPoolExecutor(max_workers=config.map_parallel) as pool:
@@ -190,11 +189,10 @@ def run_ingest(
             item_sources.setdefault(item.slug, []).append(work.document_id)
     if not batch_items:
         return result
-    # ── 去重：与既有页比对合并 ──────────────────────────────────────────────
     if not result.quota_exceeded:
         try:
             existing_pages = all_pages(db, kb_id, page_types=("entity", "concept"))
-            merges = resolve_duplicates(list(batch_items.values()), existing_pages, config=config, budget=budget)
+            merges = resolve_duplicates(list(batch_items.values()), existing_pages, budget=budget)
             if merges:
                 merged_items = apply_merges(list(batch_items.values()), merges)
                 # 来源映射跟着合并走，否则被并掉的条目会丢掉血缘
@@ -209,7 +207,6 @@ def run_ingest(
     existing_pages_by_slug = get_pages(db, kb_id, list(batch_items.keys()))
     existing_contents = {slug: (page.content or "") for slug, page in existing_pages_by_slug.items()}
     existing_folder_ids = {slug: (page.folder_id or "") for slug, page in existing_pages_by_slug.items()}
-    # ── 目录规划：只给尚未归档的页分配 ──────────────────────────────────────
     assignments: Dict[str, List[str]] = {}
     if not result.quota_exceeded:
         from features.knowledge.wiki.taxonomy import plan_taxonomy
@@ -218,7 +215,6 @@ def run_ingest(
             assignments = plan_taxonomy(db, kb_id, unfiled, config=config, budget=budget)
         except WikiQuotaExceeded:
             result.quota_exceeded = True
-    # ── Reduce：写页 ────────────────────────────────────────────────────────
     link_targets = _collect_link_targets(db, kb_id, list(batch_items.values()))
     chunk_index = {c.chunk_id: c for work in works for c in work.chunks}
     contexts = _source_contexts(works)
@@ -266,7 +262,6 @@ def run_ingest(
         )
     result.pages_written = len(payloads)
     db.commit()
-    # ── 文档摘要页 ──────────────────────────────────────────────────────────
     if not result.quota_exceeded:
         result.summaries_written = _write_summaries(
             db, kb_id, works, link_targets, config=config, budget=budget, report=_report

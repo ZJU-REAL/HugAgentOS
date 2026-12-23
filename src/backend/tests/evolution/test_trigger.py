@@ -1,118 +1,87 @@
-"""Automatic cycle triggering.
-
-The point of these is the *negative* cases: the trigger must decline far more
-often than it fires, and every decline must carry a reason an operator can read.
-"""
-from core.evolution.cycle import loop as loop_module
+"""Automatic cycle triggering: enough new evidence, debounced, one at a time, never raising."""
 
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from core.evolution.cycle import loop as loop_module
 from core.evolution.cycle import trigger as T
+
+_NOW = datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture(autouse=True)
-def _clean():
+def episode_count(monkeypatch):
+    def set_count(total):
+        monkeypatch.setattr(T, "_episode_count", lambda: total)
+
     T.reset_for_tests()
-    yield
+    yield set_count
     T.reset_for_tests()
 
 
-def _now():
-    return datetime(2026, 7, 30, 12, 0, tzinfo=timezone.utc)
-
-
-def test_insufficient_new_evidence_declines(monkeypatch):
-    """Below MIN_SUPPORT new episodes a cycle provably finds nothing."""
-    monkeypatch.setattr(T, "_episode_count", lambda: 3)
-    due, reason = T.should_trigger(now=_now())
-    assert due is False
-    assert "insufficient_new_evidence" in reason
-
-
-def test_enough_new_evidence_fires(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 12)
-    due, reason = T.should_trigger(now=_now())
-    assert due is True and "12_new_episodes" in reason
-
-
-def test_debounce_blocks_a_burst(monkeypatch):
-    """A burst of conversations must not queue a cycle per turn."""
-    monkeypatch.setattr(T, "_episode_count", lambda: 50)
-    T._mark_started(50, now=_now())
-    T._mark_finished()
-    due, reason = T.should_trigger(now=_now() + timedelta(seconds=5))
-    assert due is False and reason.startswith("debounce")
-
-
-def test_debounce_expires(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 100)
-    T._mark_started(50, now=_now())
-    T._mark_finished()
-    later = _now() + timedelta(seconds=T.DEBOUNCE_SECONDS + 1)
-    due, _ = T.should_trigger(now=later)
-    assert due is True
-
-
-def test_only_new_episodes_count(monkeypatch):
-    """After a cycle, the same corpus must not re-trigger — otherwise the
-    system would loop on evidence it has already mined."""
-    monkeypatch.setattr(T, "_episode_count", lambda: 50)
-    T._mark_started(50, now=_now())
-    T._mark_finished()
-    later = _now() + timedelta(seconds=T.DEBOUNCE_SECONDS + 1)
-    due, reason = T.should_trigger(now=later)
-    assert due is False and "insufficient_new_evidence:0" in reason
-
-
-def test_a_running_cycle_blocks_another(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 100)
-    T._mark_started(0)
-    try:
-        due, reason = T.should_trigger(now=_now())
-        assert due is False and reason == "cycle_already_running"
-    finally:
+@pytest.mark.parametrize(
+    ("total", "last_cycle", "due", "reason"),
+    [
+        pytest.param(3, None, False, "insufficient_new_evidence", id="too_few_episodes"),
+        pytest.param(12, None, True, "12_new_episodes", id="enough_episodes"),
+        pytest.param(100, (50, 5), False, "debounce", id="burst"),
+        pytest.param(100, (50, T.DEBOUNCE_SECONDS + 1), True, "50_new", id="debounce_expired"),
+        # The same corpus must not re-trigger after a cycle.
+        pytest.param(
+            50,
+            (50, T.DEBOUNCE_SECONDS + 1),
+            False,
+            "insufficient_new_evidence:0",
+            id="only_new_episodes_count",
+        ),
+    ],
+)
+def test_when_a_cycle_is_due(episode_count, total, last_cycle, due, reason):
+    episode_count(total)
+    if last_cycle:
+        seen, seconds_ago = last_cycle
+        T._mark_started(seen, now=_NOW - timedelta(seconds=seconds_ago))
         T._mark_finished()
+    got, why = T.should_trigger(now=_NOW)
+    assert got is due and reason in why
 
 
-def test_disabled_declines(monkeypatch):
+def test_a_running_cycle_blocks_another(episode_count):
+    episode_count(100)
+    T._mark_started(0)
+    assert T.should_trigger(now=_NOW) == (False, "cycle_already_running")
+
+
+def test_disabled_or_unreadable_state_declines(episode_count, monkeypatch):
+    def db_down():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(T, "_episode_count", db_down)
+    assert T.should_trigger(now=_NOW) == (False, "count_unavailable")
+    episode_count(999)
     monkeypatch.setattr(T, "AUTO_TRIGGER_ENABLED", False)
-    monkeypatch.setattr(T, "_episode_count", lambda: 999)
-    due, reason = T.should_trigger(now=_now())
-    assert due is False and reason == "auto_trigger_disabled"
+    assert T.should_trigger(now=_NOW) == (False, "auto_trigger_disabled")
 
 
-def test_a_database_failure_declines_rather_than_raising(monkeypatch):
-    """The trigger runs after the user has their answer; it must stay silent."""
-    monkeypatch.setattr(
-        T, "_episode_count", lambda: (_ for _ in ()).throw(RuntimeError("db down"))
-    )
-    due, reason = T.should_trigger(now=_now())
-    assert due is False and reason == "count_unavailable"
+def test_cycle_failure_is_swallowed_and_releases_the_lock(episode_count, monkeypatch):
+    started = []
 
+    def fail(**_kwargs):
+        started.append(1)
+        raise RuntimeError("boom")
 
-def test_run_cycle_returns_none_when_not_due(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 1)
-    assert T.run_cycle_if_due() is None
-
-
-def test_cycle_failure_is_swallowed_and_releases_the_lock(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 50)
-    import core.evolution.cycle.loop as L
-
-    monkeypatch.setattr(
-        loop_module, 'run_evolution_cycle', lambda **kw: (_ for _ in ()).throw(RuntimeError("boom"))
-    )
-    assert T.run_cycle_if_due() is None
-    # The in-flight flag must not stay stuck, or nothing would ever run again.
+    monkeypatch.setattr(loop_module, "run_evolution_cycle", fail)
+    episode_count(1)
+    assert T.run_cycle_if_due() is None and started == []
+    episode_count(50)
+    assert T.run_cycle_if_due() is None and started == [1]
     assert T.process_state().running is False
 
 
-def test_status_explains_why_it_has_not_run(monkeypatch):
-    monkeypatch.setattr(T, "_episode_count", lambda: 2)
+def test_status_explains_why_it_has_not_run(episode_count):
+    episode_count(2)
     state = T.status()
     assert state["due"] is False
-    # Silence is the wrong answer to "why hasn't it run?".
     assert "insufficient_new_evidence" in state["reason"]
     assert state["min_new_episodes"] == T.MIN_NEW_EPISODES

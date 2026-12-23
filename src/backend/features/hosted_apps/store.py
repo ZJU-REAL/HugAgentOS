@@ -108,8 +108,9 @@ def require_store(engine: Engine) -> None:
         raise HTTPException(503, "Application database requires provisioning or upgrade; run application_hosting_setup")
 
 
-def owned_application(connection, app_id: str, user_id: str) -> dict:
-    app = connection.execute(select(applications).where(applications.c.id == app_id, applications.c.user_id == user_id)).mappings().first()
+def owned_application(connection, app_id: str, user_id: str, *, for_update: bool = False) -> dict:
+    query = select(applications).where(applications.c.id == app_id, applications.c.user_id == user_id)
+    app = connection.execute(query.with_for_update() if for_update else query).mappings().first()
     if app is None:
         raise HTTPException(404, "Application not found")
     return dict(app)

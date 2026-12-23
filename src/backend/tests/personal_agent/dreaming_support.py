@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from agentscope.message import TextBlock, ToolCallBlock
 
 import personal_agent.workspace.files as _pa_files
 from core.db.models import ChatMessage
@@ -45,7 +46,7 @@ def index_text(pages):
 
 @pytest.fixture
 def agent(sessions, monkeypatch, tmp_path):
-    """(agent id, factory); the wiki is seeded and the factory does not autoflush, like production."""
+    """The agent's id; the wiki is seeded and the factory does not autoflush, like production."""
     monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
     sessions.configure(autoflush=False)
     with sessions() as db:
@@ -58,7 +59,7 @@ def agent(sessions, monkeypatch, tmp_path):
 def conversation(sessions, text, reply, steps=None):
     """A finished turn whose reply carries a written, undreamed journal receipt; returns the reply's source id."""
     with sessions() as db:
-        user = admit(AgentContext(db, "owner"), text, "dream-" + uuid.uuid4().hex)
+        admit(AgentContext(db, "owner"), text, "dream-" + uuid.uuid4().hex)
     with sessions() as db:
         row = db.get(PersonalAgent, _agent_id(db))
         message = ChatMessageRepository(db).create({
@@ -87,20 +88,21 @@ def write(sessions, ident, rel, text, *, writer=WRITER_SYSTEM, source_id=None):
         db.commit()
 
 
+def dreams(ident):
+    """The report the runs leave for the owner."""
+    return (_pa_files.local_workspace(ident) / "DREAMS.md").read_text()
+
+
 def run_view(sessions):
     with sessions() as db:
         return runs.view(db, AgentContext(db, "owner").identity.agent(), NOW)
 
 
-# ---------------------------------------------------------------- the scripted model
-
 def call(name, **args):
-    from agentscope.message import ToolCallBlock
     return ToolCallBlock(id="call_" + uuid.uuid4().hex[:8], name=name, input=json.dumps(args, ensure_ascii=False))
 
 
 def say(text):
-    from agentscope.message import TextBlock
     return TextBlock(text=text)
 
 

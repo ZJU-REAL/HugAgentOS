@@ -1,10 +1,10 @@
 """Small cached previews of images in a space, for grid views.
 
-The caller has already resolved the grant and stat'ed the object, so a thumbnail is served
-under exactly the same permission rules as the original download. Thumbnails are cached on
-local disk, keyed by the object's identity (key, etag/version, size, modification time) and
-the requested width, so a changed file never reuses an old preview.
+The caller has already resolved the grant and stat'ed the object, so a thumbnail follows the
+original's permission rules. Cached on local disk under the object's identity (key,
+etag/version, size, modification time) and width, so a changed file never reuses a preview.
 """
+
 from __future__ import annotations
 
 import hashlib

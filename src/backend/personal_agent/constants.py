@@ -11,8 +11,6 @@ change a name freely, never a value without a migration.
 import re
 from pathlib import Path
 
-# ---------------------------------------------------------------- vocabularies: states, kinds, events, keys
-
 # Module name and the Worker's agent profile (access, extension, ChatRun.profile in the database).
 MODULE_NAME = "personal_agent"
 # Agent profile of the agent's own turn, the Router (conversation.router.turn, extension).
@@ -155,8 +153,6 @@ DEFAULT_NAME = "Hugo"
 # End of the per-turn context block the Router prepends to a message (router.context, router.turn).
 CONTEXT_CLOSE = "\n</turn_context>"
 
-# ---------------------------------------------------------------- limits and timeouts
-
 # One file the agent receives, sends or moves in or out of its computer: the documented
 # "20 MiB per file" (channel_bridge, delivery, tasks.attachments, tasks.service, computer.sandbox).
 FILE_MAX_BYTES = 20 * 1024 * 1024
@@ -224,8 +220,6 @@ READ_MAX_BYTES = 1024 * 1024
 # Workspace tree listing: default page and the most one request may ask for (workspace.files, api.workspace).
 TREE_MAX_ENTRIES = 2000
 TREE_LIMIT_MAX = 20000
-
-# ---------------------------------------------------------------- paths and file names
 
 # Root of the permanent workspace inside the computer (workspace, api, tools, identity.capabilities).
 WORKSPACE = "/workspace"
@@ -300,8 +294,6 @@ MEMORY_FILE = "MEMORY.md"
 DREAMS_FILE = "DREAMS.md"
 # Platform-written daily records, journal/YYYY-MM-DD.md.
 JOURNAL_DIR = "journal"
-
-# ---------------------------------------------------------------- patterns
 
 # A source a memory fact came from: conv-, chan- or task-<id> (memory.sources, memory.lint, memory.store).
 SOURCE_ID = re.compile(r"^(conv|chan|task)-([A-Za-z0-9_.:-]{1,120})$")

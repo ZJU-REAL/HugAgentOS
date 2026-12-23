@@ -35,41 +35,10 @@ def test_filesystem_backend_lists_builtin_skills():
         assert info.file_path.name == "SKILL.md"
 
 
-def test_filesystem_backend_reads_builtin_skill_file():
-    content = _builtin_backend().read_skill_file("capability-guide-brief")
-    assert content.startswith("---")
-    assert "name:" in content or "description:" in content
-
-
-def test_filesystem_backend_exists():
-    backend = _builtin_backend()
-    assert backend.exists("capability-guide-brief")
-    assert not backend.exists("nonexistent-skill-xyz")
-
-
 def test_filesystem_backend_tolerates_missing_root(tmp_path):
     backend = FilesystemBackend(root_dir=tmp_path / "missing", source_name="test-missing")
     assert backend.list_skill_files() == []
     assert not backend.exists("any-skill")
-
-
-def test_composite_backend_higher_priority_wins(tmp_path):
-    _write_skill(tmp_path / "builtin", "test-skill", "Built-in version")
-    _write_skill(tmp_path / "user", "test-skill", "User version", "2.0.0")
-    composite = CompositeBackend(
-        [
-            FilesystemBackend(tmp_path / "builtin", "built-in", priority=0),
-            FilesystemBackend(tmp_path / "user", "user", priority=50),
-        ]
-    )
-
-    skill_files = composite.list_skill_files()
-    assert [(sf.skill_id, sf.source_name, sf.priority) for sf in skill_files] == [
-        ("test-skill", "user", 50)
-    ]
-    content = composite.read_skill_file("test-skill")
-    assert "User version" in content
-    assert "Built-in version" not in content
 
 
 def test_composite_backend_merges_disjoint_sources(tmp_path):

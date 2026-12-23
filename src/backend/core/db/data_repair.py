@@ -5,8 +5,13 @@
 
 from __future__ import annotations
 
+import json
+from copy import deepcopy
+from datetime import datetime, timezone
+
 import sqlalchemy as sa
 
+from core.db._sqlite_ddl import table_names
 from core.db.model_steps_upgrade import canonicalize_stored_model_steps
 
 # 站点会话的建站 / 编辑规则曾由前端拼在用户消息尾部一起上行，于是原样落进
@@ -18,11 +23,9 @@ _SITE_HINT_MARKERS = (
 
 
 def strip_site_mode_hint_from_user_messages(conn: sa.engine.Connection) -> int:
-    """删掉历史用户消息尾部残留的站点规则，返回订正条数。
+    """删掉历史用户消息尾部残留的站点规则（现由 site-builder 技能提供），返回订正条数。
 
-    规则由站点插件的 site-builder 技能提供，留在消息里
-    对模型没有用处，只会在刷新页面时显示成用户自己说过的话。只截掉规则那一段，
-    用户自己打的字原样保留。
+    只截掉规则那一段，用户自己打的字原样保留。
     """
     rows = conn.execute(
         sa.text(
@@ -50,10 +53,9 @@ def strip_site_mode_hint_from_user_messages(conn: sa.engine.Connection) -> int:
     return repaired
 
 
-def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
-    """Retire site-only parts once; preserve other versions and custom project text."""
-    from copy import deepcopy
-
+def edit_desktop_prompt_versions(conn: sa.engine.Connection, edit) -> int:
+    """Run ``edit(version)`` on every saved desktop prompt version and store the document
+    when any call reports a change. Returns the sum of what ``edit`` returned."""
     blocks = sa.table(
         "content_blocks", sa.column("id", sa.String), sa.column("payload", sa.JSON)
     )
@@ -63,6 +65,18 @@ def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
     if not isinstance(payload, dict):
         return 0
     updated = deepcopy(payload)
+    changed = sum(
+        edit(version) for version in updated.get("versions", []) if version.get("kind") == "desktop"
+    )
+    if changed:
+        conn.execute(
+            blocks.update().where(blocks.c.id == "prompt_versions").values(payload=updated)
+        )
+    return changed
+
+
+def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
+    """Retire site-only parts once; preserve other versions and custom project text."""
     retired = {"site_mode", "site_records", "site_lookup_failed"}
     # Exact legacy stock paragraph only; never rewrite administrator prose.
     legacy_project_line = (
@@ -74,12 +88,10 @@ def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
         legacy_project_line,
         "越出授权目录的操作与危险命令受本机权限策略约束；文件工具修改前的快照可用于回滚。",
     }
-    repaired = 0
-    for version in updated.get("versions", []):
-        if version.get("kind") != "desktop":
-            continue
-        original = deepcopy(version.get("parts", []))
-        parts = [part for part in original if part.get("part_id") not in retired]
+
+    def edit(version) -> bool:
+        original = version.get("parts", [])
+        parts = [part for part in deepcopy(original) if part.get("part_id") not in retired]
         for part in parts:
             if part.get("part_id") != "project":
                 continue
@@ -88,14 +100,12 @@ def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
                 line for line in content.splitlines(keepends=True)
                 if line.strip() not in legacy_project_lines
             )
-        if parts != version.get("parts", []):
-            version["parts"] = parts
-            repaired += 1
-    if repaired:
-        conn.execute(
-            blocks.update().where(blocks.c.id == "prompt_versions").values(payload=updated)
-        )
-    return repaired
+        if parts == original:
+            return False
+        version["parts"] = parts
+        return True
+
+    return edit_desktop_prompt_versions(conn, edit)
 
 
 # Where capability bits are stored: (table, key column, JSON column, grant-only).
@@ -103,6 +113,25 @@ def remove_desktop_site_prompt_parts(conn: sa.engine.Connection) -> int:
 _CAPABILITY_STORES = (
     ("users_shadow", "user_id", "metadata", False),
 )
+
+
+def _rewrite_capabilities(conn: sa.engine.Connection, change, stores=_CAPABILITY_STORES) -> int:
+    """Store ``change(bits, grant_only)`` for every row where it returns a dict.
+
+    Tables this edition lacks (CE has no teams or roles) are skipped. Returns rows changed.
+    """
+    tables = table_names(conn)
+    changed = 0
+    for table, key, column, grant_only in stores:
+        if table not in tables:
+            continue
+        target = sa.table(table, sa.column(key), sa.column(column, sa.JSON))
+        for row_key, raw in conn.execute(sa.select(target.c[key], target.c[column])).fetchall():
+            bits = change(json.loads(raw) if isinstance(raw, str) else raw, grant_only)
+            if bits is not None:
+                conn.execute(target.update().where(target.c[key] == row_key).values({column: bits}))
+                changed += 1
+    return changed
 
 
 def copy_permission_bit(conn: sa.engine.Connection, source: str, target_bit: str) -> int:
@@ -115,31 +144,21 @@ def copy_permission_bits(conn: sa.engine.Connection, pairs) -> int:
 
     For each ``(source, target_bit)`` pair: wherever ``source`` was configured (personal,
     team or role) and ``target_bit`` is not yet set, ``target_bit`` gets the same value, so
-    nobody gains or loses access on upgrade. Each table is read once for all pairs. Missing
-    tables (CE has no teams or roles) are skipped. Returns rows changed.
+    nobody gains or loses access on upgrade. Returns rows changed.
     """
-    import json
 
-    tables = set(sa.inspect(conn).get_table_names())
-    changed = 0
-    for table, key, column, grant_only in _CAPABILITY_STORES:
-        if table not in tables:
-            continue
-        target = sa.table(table, sa.column(key), sa.column(column, sa.JSON))
-        for row_key, raw in conn.execute(sa.select(target.c[key], target.c[column])).fetchall():
-            value = json.loads(raw) if isinstance(raw, str) else raw
-            if not isinstance(value, dict):
+    def copy(value, grant_only):
+        if not isinstance(value, dict):
+            return None
+        added = {}
+        for source, target_bit in pairs:
+            bit = value.get(source)
+            if target_bit in value or not isinstance(bit, bool) or (grant_only and not bit):
                 continue
-            added = {}
-            for source, target_bit in pairs:
-                bit = value.get(source)
-                if target_bit in value or not isinstance(bit, bool) or (grant_only and not bit):
-                    continue
-                added[target_bit] = bit
-            if added:
-                conn.execute(target.update().where(target.c[key] == row_key).values({column: {**value, **added}}))
-                changed += 1
-    return changed
+            added[target_bit] = bit
+        return {**value, **added} if added else None
+
+    return _rewrite_capabilities(conn, copy)
 
 
 def merge_permission_bit(conn: sa.engine.Connection, source: str, target_bit: str) -> int:
@@ -147,27 +166,18 @@ def merge_permission_bit(conn: sa.engine.Connection, source: str, target_bit: st
 
     Wherever ``source`` is granted (personal, team or role), ``target_bit`` becomes
     granted too, so nobody who had ``source`` loses access; then ``source`` is removed
-    from every layer. Missing tables (CE has no teams or roles) are skipped. Returns rows
-    changed.
+    from every layer. Returns rows changed.
     """
-    import json
 
-    tables = set(sa.inspect(conn).get_table_names())
-    changed = 0
-    for table, key, column, _grant_only in _CAPABILITY_STORES:
-        if table not in tables:
-            continue
-        target = sa.table(table, sa.column(key), sa.column(column, sa.JSON))
-        for row_key, raw in conn.execute(sa.select(target.c[key], target.c[column])).fetchall():
-            value = json.loads(raw) if isinstance(raw, str) else raw
-            if not isinstance(value, dict) or source not in value:
-                continue
-            merged = {k: v for k, v in value.items() if k != source}
-            if value[source] is True:
-                merged[target_bit] = True
-            conn.execute(target.update().where(target.c[key] == row_key).values({column: merged}))
-            changed += 1
-    return changed
+    def merge(value, _grant_only):
+        if not isinstance(value, dict) or source not in value:
+            return None
+        merged = {k: v for k, v in value.items() if k != source}
+        if value[source] is True:
+            merged[target_bit] = True
+        return merged
+
+    return _rewrite_capabilities(conn, merge)
 
 
 def grant_bit_to_all_roles(conn: sa.engine.Connection, bit: str) -> int:
@@ -175,26 +185,14 @@ def grant_bit_to_all_roles(conn: sa.engine.Connection, bit: str) -> int:
 
     A user configured "by role" gets only what their roles grant, so a new bit whose
     system default is on would otherwise switch off for them on upgrade. Roles that
-    already carry the key are left alone. Missing table (CE) is skipped.
+    already carry the key are left alone.
     """
-    import json
 
-    if "roles" not in set(sa.inspect(conn).get_table_names()):
-        return 0
-    roles = sa.table("roles", sa.column("role_id"), sa.column("permissions", sa.JSON))
-    changed = 0
-    for role_id, raw in conn.execute(sa.select(roles.c.role_id, roles.c.permissions)).fetchall():
-        value = json.loads(raw) if isinstance(raw, str) else raw
+    def grant(value, _grant_only):
         value = value if isinstance(value, dict) else {}
-        if bit in value:
-            continue
-        conn.execute(
-            roles.update()
-            .where(roles.c.role_id == role_id)
-            .values(permissions={**value, bit: True})
-        )
-        changed += 1
-    return changed
+        return None if bit in value else {**value, bit: True}
+
+    return _rewrite_capabilities(conn, grant, (("roles", "role_id", "permissions", True),))
 
 
 def copy_lab_permission_to_sites(conn: sa.engine.Connection) -> int:
@@ -220,18 +218,13 @@ _ONCE_STEPS = (
 
 
 def run_data_repairs_once(conn: sa.engine.Connection) -> bool:
-    """Run the SQLite twins of alembic data migrations (``_ONCE_STEPS``) not yet run here.
+    """Run the ``_ONCE_STEPS`` not yet run on this SQLite database (which skips alembic).
 
-    SQLite databases skip alembic.
-
-    Each step runs exactly once, recorded by a ``content_blocks`` marker: copying a
-    permission bit on every start would undo an administrator who later sets it back to
-    "follow", and a stored-data rewrite needs doing only once.
-    Returns True when any step ran.
+    Each step is recorded by a ``content_blocks`` marker: copying a permission bit on every
+    start would undo an administrator who later sets it back to "follow". Returns True when
+    any step ran.
     """
-    from datetime import datetime, timezone
-
-    tables = set(sa.inspect(conn).get_table_names())
+    tables = table_names(conn)
     if "content_blocks" not in tables or "users_shadow" not in tables:
         return False
     blocks = sa.table(

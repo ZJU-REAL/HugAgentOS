@@ -36,20 +36,12 @@ export default function AppCenterPanel() {
 }
 
 function AppTile({ entry, onOpen }: { entry: ApplicationEntry; onOpen: () => void }) {
-  const { count, background } = useApplicationActivity(entry.key);
+  const activity = useActivity();
+  const count = activity.badges[entry.key]?.count || 0;
+  const background = activity.background.some(row => row.applicationKey === entry.key);
   // Only an application on this computer, or one still running, says where it is.
   const place = [entry.item.binding?.executionScope === 'local' && t('本机'), background && t('正在运行')].filter(Boolean).join(t('，'));
-  return <Tile data-application-open={entry.key} aria-label={activityAccessibleName(entry.title, count, background)} onClick={onOpen}
+  return <Tile data-application-open={entry.key} aria-label={[entry.title, count > 0 && `${count} ${t('未读')}`, background && t('后台运行中')].filter(Boolean).join(' · ')} onClick={onOpen}
     icon={<ApplicationIcon icon={entry.icon} builtinIcon={entry.builtinIcon} />} count={count}
     title={entry.title} description={entry.description} meta={place || undefined} />;
-}
-
-function activityAccessibleName(title: string, count: number, background = false) {
-  return title + (count > 0 ? ' · ' + count + ' ' + t('未读') : '') +
-    (background ? ' · ' + t('后台运行中') : '');
-}
-function useApplicationActivity(applicationKey: string, legacyCount = 0) {
-  const projection = useActivity();
-  return {count: Math.max(legacyCount, projection.badges[applicationKey]?.count || 0),
-    background: projection.background.some(row => row.applicationKey === applicationKey)};
 }

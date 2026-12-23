@@ -5,12 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from core.capabilities.plugins.runtime import sticky_selection as plugin_sticky_selection
+
 logger = logging.getLogger(__name__)
 
 _ACTIVATED_KEY = "activated_plugins"
-
-
-from core.capabilities.plugins.runtime import sticky_selection as plugin_sticky_selection
 
 
 def load_activated_plugin_slugs(
@@ -19,10 +18,9 @@ def load_activated_plugin_slugs(
 ) -> List[str]:
     """Read sticky activation tokens (installation ids; legacy slugs accepted).
 
-    The historical function name is kept because it is internal and widely
-    referenced, but newly written values are exact ``InstalledPlugin.install_id``
-    strings. Existing chat rows containing slugs remain readable so an
-    already-loaded plugin does not disappear mid-conversation after upgrade.
+    Newly written values are exact ``InstalledPlugin.install_id`` strings. Older
+    chat rows hold slugs, which stay readable so an already-loaded plugin does
+    not disappear mid-conversation.
 
     ``load_extra_data`` returns the chat's ``ChatSession.extra_data`` from the
     caller's per-turn read; without it the row is read here. A failed read
@@ -71,14 +69,10 @@ def record_plugin_activation(
                 return
             data = dict(row.extra_data or {})
             current = [s for s in (data.get(_ACTIVATED_KEY) or []) if isinstance(s, str)]
-            added = False
-            for install_id in install_ids:
-                if install_id and install_id not in current:
-                    current.append(install_id)
-                    added = True
+            added = [i for i in dict.fromkeys(install_ids) if i and i not in current]
             if not added:
                 return
-            data[_ACTIVATED_KEY] = current
+            data[_ACTIVATED_KEY] = current + added
             row.extra_data = data
             flag_modified(row, "extra_data")
             db.commit()

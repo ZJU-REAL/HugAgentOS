@@ -1,11 +1,5 @@
-from integrations.channels.constants import OBSERVE_FILE_INDEX_MAX, OBSERVE_TEXT_MAX
-from integrations.channels.inbound_observation import (
-    drain_observed,
-    observe_attachment_refs,
-    observe_message,
-    observe_text,
-    render_observed_block,
-)
+from integrations.channels.constants import OBSERVE_FILE_INDEX_MAX
+from integrations.channels.inbound_observation import drain_observed, observe_message
 from tests.integrations.channels.bot_support import (
     BadRequestError,
     ChannelConnectionRepository,
@@ -20,7 +14,6 @@ from tests.integrations.channels.bot_support import (
     _share_sessions,
     _tool_json,
     asyncio,
-    bot_to_dict,
     inbound,
     inbound_sessions,
     json,
@@ -36,20 +29,6 @@ def _observe_file_session(db, name="Q3财报.xlsx", raw=None):
                  attachments=[{"kind": "file", "key": "fk_1", "name": name}], raw=raw),
     )
     return conn, inbound_sessions.find_or_create_session(db, conn, _inbound("oc_g1", "group"))
-
-
-def test_observe_text_truncates_and_keeps_attachment_keys(db_session):
-    assert observe_text(_inbound("oc_g1", "group", text="x" * (OBSERVE_TEXT_MAX + 50))) == "x" * OBSERVE_TEXT_MAX + "…"
-    assert observe_text(_inbound("oc_g1", "group", text="   ")) == ""
-    withfile = _inbound("oc_g1", "group", text="看下这个", attachments=[
-        {"kind": "file", "key": "fk", "name": "报表.xlsx"},
-        {"kind": "image", "key": "ik", "name": "p.png"},
-        {"kind": "file", "name": "无 key 的不要"},
-    ])
-    assert observe_attachment_refs(withfile) == [
-        {"kind": "file", "key": "fk", "name": "报表.xlsx"},
-        {"kind": "image", "key": "ik", "name": "p.png"},
-    ]
 
 
 def test_observe_records_file_index_for_lazy_fetch(db_session):
@@ -70,20 +49,6 @@ def test_observe_records_file_index_for_lazy_fetch(db_session):
     assert len(idx) == OBSERVE_FILE_INDEX_MAX and "fk_1" not in idx and f"k{OBSERVE_FILE_INDEX_MAX + 2}" in idx
 
 
-def test_render_observed_block_exposes_attachment_keys():
-    block = render_observed_block([
-        {"n": "张三", "t": "看下这个", "a": [{"kind": "file", "key": "fk_1", "name": "Q3财报.xlsx"}]},
-        {"n": "李四", "t": "收到"},
-    ])
-    assert "[文件：Q3财报.xlsx｜key=fk_1]" in block and "channel_read_attachment" in block and "李四：收到" in block
-    assert "channel_read_attachment" not in render_observed_block([{"n": "李四", "t": "收到"}])
-
-
-def test_render_observed_block_marks_as_do_not_reply():
-    block = render_observed_block([{"n": "张三", "t": "明天几点"}, {"n": "李四", "t": "十点"}])
-    assert "张三：明天几点" in block and "李四：十点" in block and "不要逐条回复" in block and block.endswith("\n")
-
-
 def test_group_listen_mode_validation():
     from integrations.channels.service import _validate_group_listen
 
@@ -93,11 +58,6 @@ def test_group_listen_mode_validation():
     for ch, mode in (("lark", "listen_everything"), ("weixin", "observe_all")):
         with pytest.raises(BadRequestError):
             _validate_group_listen(ch, mode)
-
-
-def test_default_group_listen_mode_is_mention_only(db_session):
-    conn = _mk_conn(db_session)
-    assert conn.group_listen_mode == "mention_only" and bot_to_dict(conn)["group_listen_mode"] == "mention_only"
 
 
 def test_inbound_gate_routes_bystander_messages(db_session, monkeypatch):

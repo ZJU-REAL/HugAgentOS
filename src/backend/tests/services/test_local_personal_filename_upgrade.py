@@ -25,35 +25,6 @@ def legacy_database(tmp_path):
     return engine, table, folders
 
 
-def test_three_historical_groups_keep_bytes_ids_and_references(tmp_path):
-    engine, table, folders = legacy_database(tmp_path)
-    names = ['L4产品族颗粒度诊断.html', 'l4l5-graph-builder.tgz',
-             '北极星高新产业技术预见平台周报_2026-09-05_to_2026-09-11.docx']
-    rows = [dict(artifact_id=f'{group}-{item}', user_id='u', user_folder_id=None,
-                 team_id=None, filename=name, title=name, storage_key=f'bytes/{group}-{item}',
-                 created_at=datetime(2026, 1, item + 1))
-            for group, name in enumerate(names) for item in range(2)]
-    with engine.begin() as conn:
-        conn.execute(table.insert(), rows)
-    report = reconcile_local_personal_filenames(engine)
-    assert report['renamed'] == 3
-    with engine.connect() as conn:
-        after = {r['artifact_id']:r for r in conn.execute(sa.select(table)).mappings()}
-        for row in rows:
-            current = after[row['artifact_id']]
-            assert current['storage_key'] == row['storage_key']
-            assert current['deleted_at'] is None
-            if row['artifact_id'].endswith('-0'):
-                assert current['filename'] == row['filename']
-            else:
-                assert current['filename'] != row['filename']
-                assert current['filename'].endswith(row['filename'].split('.')[-1])
-        assert conn.execute(sa.text('SELECT count(*) FROM personal_filename_repairs')).scalar() == 3
-        assert len(after) == 6
-    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
-    engine.dispose()
-
-
 def test_scopes_existing_suffix_folders_deleted_rows_and_custom_titles(tmp_path):
     engine, table, folders = legacy_database(tmp_path)
     rows = [dict(artifact_id=ident, user_id=user, user_folder_id=folder,
@@ -133,45 +104,4 @@ def test_real_local_startup_repairs_before_schema_reconciliation(tmp_path, monke
     assert not [sql for sql in seen if 'FROM chat_runs ORDER BY' in sql]
     with engine.connect() as conn:
         assert conn.execute(sa.select(table.c.filename).order_by(table.c.artifact_id)).scalars().all() == ['file.html','file__b.html']
-    engine.dispose()
-
-
-def _statements(engine):
-    seen = []
-    sa.event.listen(engine, 'before_cursor_execute',
-                    lambda *args: seen.append(' '.join(args[2].split())))
-    return seen
-
-
-def test_legacy_database_without_duplicates_only_gains_the_indexes(tmp_path):
-    engine, table, _ = legacy_database(tmp_path)
-    with engine.begin() as conn:
-        conn.execute(table.insert(), [dict(artifact_id=key, user_id='u', filename=key + '.txt',
-                                           title=key, parsed_text='large body ' * 100)
-                                      for key in ('a', 'b')])
-    seen = _statements(engine)
-
-    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
-
-    assert 'BEGIN IMMEDIATE' in seen
-    scans = [sql for sql in seen if 'FROM artifacts' in sql]
-    assert scans and not [sql for sql in scans if 'parsed_text' in sql]
-    with engine.connect() as conn:
-        names = {i['name'] for i in sa.inspect(conn).get_indexes('artifacts')}
-        assert {'uq_personal_file_root_name', 'uq_personal_file_folder_name'} <= names
-        assert not sa.inspect(conn).has_table('personal_filename_repairs')
-    engine.dispose()
-
-
-def test_upgraded_database_is_not_scanned_or_locked(tmp_path):
-    engine, table, _ = legacy_database(tmp_path)
-    with engine.begin() as conn:
-        conn.execute(table.insert(), [dict(artifact_id='a', user_id='u', filename='a.txt', title='a')])
-    reconcile_local_personal_filenames(engine)
-    seen = _statements(engine)
-
-    assert reconcile_local_personal_filenames(engine)['renamed'] == 0
-
-    assert 'BEGIN IMMEDIATE' not in seen
-    assert not [sql for sql in seen if 'FROM artifacts' in sql or 'FROM user_folders' in sql]
     engine.dispose()

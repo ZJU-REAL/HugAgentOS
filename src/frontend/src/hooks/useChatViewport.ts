@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { distanceFromBottom, hasActiveSelectionIn, nextFollowState, scrollElementToBottom } from '../utils/scroll';
 export function useChatViewport(currentChatId: string, hasMessages: boolean, chatSurface: boolean) {
-  // ── Refs ──
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const chatListRef = useRef<HTMLDivElement | null>(null);
@@ -16,7 +15,6 @@ export function useChatViewport(currentChatId: string, hasMessages: boolean, cha
   // 鼠标在消息区按下到抬起之间：用户正在拖选（此刻选区可能还是空的），先停跟随。
   const isSelectingRef = useRef(false);
 
-  // Track whether the user has scrolled up on purpose
   useEffect(() => {
     const content = contentEl;
     if (!content) return;

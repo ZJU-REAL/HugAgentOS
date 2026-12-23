@@ -1,8 +1,4 @@
-"""混合架构 P2：桌面壳 → 本机后端身份桥接（features.desktop.auth.bridge）。
-
-桥接语义：秘密匹配 + 用户头合法 → 按云端 user_center_id get-or-create 本机
-shadow 用户并授予 CE 管理能力；任何不满足都静默 None（回落常规认证）。
-"""
+"""桌面壳 → 本机后端身份桥接：任何不满足都静默 None（回落常规认证）。"""
 
 from __future__ import annotations
 
@@ -34,22 +30,18 @@ def _bridge_req(secret: str = "s3cret", user_header: str | None = None, **user_o
     return SimpleNamespace(headers=headers)
 
 
-def test_disabled_without_env(db_session, monkeypatch):
-    monkeypatch.delenv(BRIDGE_SECRET_ENV, raising=False)
-    assert desktop_bridge.resolve_bridge_user(_bridge_req("whatever", user_header=""), db_session) is None
-
-
 @pytest.mark.parametrize(
-    "secret,user_header",
+    "configured,secret,user_header",
     [
-        ("wrong", None),
-        ("s3cr\u00e9t", None),
-        ("s3cret", "not-base64!!"),
+        ("", "", None),
+        ("s3cret", "wrong", None),
+        ("s3cret", "s3cr\u00e9t", None),
+        ("s3cret", "s3cret", "not-base64!!"),
     ],
-    ids=["secret_mismatch", "non_ascii_secret", "malformed_user_header"],
+    ids=["disabled", "secret_mismatch", "non_ascii_secret", "malformed_user_header"],
 )
-def test_invalid_bridge_headers_fall_through(db_session, monkeypatch, secret, user_header):
-    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
+def test_invalid_bridge_headers_fall_through(db_session, monkeypatch, configured, secret, user_header):
+    monkeypatch.setenv(BRIDGE_SECRET_ENV, configured)
     assert desktop_bridge.resolve_bridge_user(_bridge_req(secret, user_header=user_header), db_session) is None
 
 
@@ -66,29 +58,6 @@ def test_bridge_seeds_cloud_user_with_admin_caps(db_session, monkeypatch):
     assert meta.get("desktop_bridge_admin") is True
     assert meta.get("auth_source") == "desktop_bridge"
     assert "must_change_password" not in meta and "onboarding_required" not in meta
-
-
-def test_bridge_is_idempotent_same_identity(db_session, monkeypatch):
-    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
-    req = _bridge_req()
-    first = desktop_bridge.resolve_bridge_user(req, db_session)
-    second = desktop_bridge.resolve_bridge_user(req, db_session)
-    assert first is not None and second is not None and first.user_id == second.user_id
-    assert db_session.query(UserShadow).filter(UserShadow.user_center_id == "cloud_user_42").count() == 1
-
-
-def test_expired_cloud_authorization_preserves_shell_verified_local_identity(db_session, monkeypatch, tmp_path):
-    monkeypatch.setenv(BRIDGE_SECRET_ENV, "s3cret")
-    monkeypatch.setenv("HUGAGENT_CAPS_ROOT", str(tmp_path / "caps"))
-    monkeypatch.setattr(bridge_identity, "get_state", lambda: None)
-    monkeypatch.setattr(
-        bridge_identity, "get_identity_state",
-        lambda: {"user_center_id": "u42", "shell_user_center_id": "cloud_user_42"},
-    )
-    request = _bridge_req()
-    assert desktop_bridge.resolve_bridge_user(request, db_session).user_center_id == "cloud_user_42"
-    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: None)
-    assert desktop_bridge.resolve_bridge_user(request, db_session) is None
 
 
 def test_shell_user_center_id_mirrors_the_desktop_shell_namespace():
@@ -109,6 +78,8 @@ def test_bridge_user_must_match_the_namespaced_identity(db_session, monkeypatch,
     namespaced = _bridge_req(user_center_id="cloud:hugagent.quant-chi.com:443:u42")
     assert desktop_bridge.resolve_bridge_user(namespaced, db_session).user_center_id == "cloud:hugagent.quant-chi.com:443:u42"
     assert desktop_bridge.resolve_bridge_user(_bridge_req(user_center_id="u42"), db_session) is None
+    monkeypatch.setattr(bridge_identity, "get_identity_state", lambda: None)
+    assert desktop_bridge.resolve_bridge_user(namespaced, db_session) is None
 
 
 def test_unchanged_bridge_authentication_does_not_write(db_session, monkeypatch):
@@ -126,6 +97,7 @@ def test_unchanged_bridge_authentication_does_not_write(db_session, monkeypatch)
         for _ in range(3):
             assert desktop_bridge.resolve_bridge_user(req, db_session).user_id == first.user_id
         assert writes == []
+        assert db_session.query(UserShadow).filter(UserShadow.user_center_id == "cloud_user_42").count() == 1
     finally:
         event.remove(db_session.bind, "before_cursor_execute", record)
 

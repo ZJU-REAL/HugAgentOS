@@ -1,76 +1,19 @@
-from core.files.artifacts import refs as artifact_routes
+from core.files.artifacts.refs import extract_file_refs
 
 
-def test_extract_file_refs_supports_artifacts_array():
-    refs = artifact_routes.extract_file_refs({
-        "stdout": "done",
-        "artifacts": [
-            {
-                "file_id": "pdf_1",
-                "name": "resume.pdf",
-                "url": "/files/pdf_1",
-                "mime_type": "application/pdf",
-                "size": 1024,
-            },
-            {
-                "file_id": "img_1",
-                "name": "cover.png",
-                "url": "/files/img_1",
-                "mime_type": "image/png",
-                "size": 256,
-            },
-        ],
-    })
-
-    assert refs == [
-        {
-            "file_id": "pdf_1",
-            "name": "resume.pdf",
-            "mime_type": "application/pdf",
-            "size": 1024,
-            "url": "/files/pdf_1",
-            "storage_key": None,
-        },
-        {
-            "file_id": "img_1",
-            "name": "cover.png",
-            "mime_type": "image/png",
-            "size": 256,
-            "url": "/files/img_1",
-            "storage_key": None,
-        },
-    ]
+def _artifact(file_id, name, mime_type, size):
+    return {
+        "file_id": file_id,
+        "name": name,
+        "url": f"/files/{file_id}",
+        "mime_type": mime_type,
+        "size": size,
+    }
 
 
-def test_extract_file_refs_supports_nested_result_and_dedupes():
-    refs = artifact_routes.extract_file_refs({
-        "result": {
-            "artifacts": [
-                {
-                    "file_id": "pdf_1",
-                    "name": "resume.pdf",
-                    "url": "/files/pdf_1",
-                    "mime_type": "application/pdf",
-                    "size": 1024,
-                },
-                {
-                    "file_id": "pdf_1",
-                    "name": "resume.pdf",
-                    "url": "/files/pdf_1",
-                    "mime_type": "application/pdf",
-                    "size": 1024,
-                },
-            ]
-        }
-    })
-
-    assert refs == [
-        {
-            "file_id": "pdf_1",
-            "name": "resume.pdf",
-            "mime_type": "application/pdf",
-            "size": 1024,
-            "url": "/files/pdf_1",
-            "storage_key": None,
-        }
-    ]
+def test_extract_file_refs_reads_flat_and_nested_artifacts_once():
+    pdf = _artifact("pdf_1", "resume.pdf", "application/pdf", 1024)
+    image = _artifact("img_1", "cover.png", "image/png", 256)
+    refs = [{**item, "storage_key": None} for item in (pdf, image)]
+    assert extract_file_refs({"stdout": "done", "artifacts": [pdf, image]}) == refs
+    assert extract_file_refs({"result": {"artifacts": [pdf, pdf]}}) == refs[:1]

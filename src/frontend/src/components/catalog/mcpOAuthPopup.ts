@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { message } from 'antd';
 import { t } from '../../i18n';
 import { cancelMcpMarketOAuth, getMcpMarketOAuthStatus } from '../../api';
@@ -37,20 +37,22 @@ export async function runMcpOAuthPopup(
   return status.result || {};
 }
 
+export function abortMcpOAuth(attemptRef: RefObject<McpOAuthAttempt | null>) {
+  const attempt = attemptRef.current;
+  attemptRef.current = null;
+  if (!attempt) return;
+  attempt.cancelled = true;
+  attempt.popup?.close();
+  if (attempt.flowId) void cancelMcpMarketOAuth(attempt.flowId).catch(() => undefined);
+}
+
 export function useMcpOAuthFlow() {
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
   const [loginUrl, setLoginUrl] = useState('');
   const attemptRef = useRef<McpOAuthAttempt | null>(null);
 
-  const abort = useCallback(() => {
-    const attempt = attemptRef.current;
-    attemptRef.current = null;
-    if (!attempt) return;
-    attempt.cancelled = true;
-    attempt.popup?.close();
-    if (attempt.flowId) void cancelMcpMarketOAuth(attempt.flowId).catch(() => undefined);
-  }, []);
+  const abort = useCallback(() => abortMcpOAuth(attemptRef), []);
   useEffect(() => abort, [abort]);
 
   const execute = useCallback(async <T,>(

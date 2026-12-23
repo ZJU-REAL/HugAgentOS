@@ -17,14 +17,11 @@ from core.infra.time import utc_now
 
 import hashlib
 import logging
-from typing import Iterable, List, Optional
+from typing import List, Optional
 
 from core.db.engine import SessionLocal
 from core.db.models import MemoryRefShadow
-from core.memory.retrieval_types import (
-    MemoryRetrievalResult,
-    RetrievedMemory,
-)
+from core.memory.retrieval_types import MemoryRetrievalResult
 from core.memory.constants import LAYER_GRAPH
 
 logger = logging.getLogger(__name__)
@@ -157,16 +154,3 @@ def resolve_ref(
     except Exception as exc:
         logger.debug("[memory-ref] resolve failed: %s", exc)
         return None
-
-
-def refs_for_items(items: Iterable[RetrievedMemory], *, user_id: str) -> List[str]:
-    """Ref ids for already-retrieved items, without touching the database."""
-    return [
-        build_ref_id(
-            layer=item.layer,
-            user_id=user_id,
-            workspace_id=item.workspace_id,
-            content_hash=item.content_hash,
-        )
-        for item in items
-    ]

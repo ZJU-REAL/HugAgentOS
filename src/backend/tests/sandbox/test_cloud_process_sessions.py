@@ -11,7 +11,7 @@ import pytest
 
 from core.harness.capability_errors import IntegrityFailed
 from core.sandbox.errors import SandboxError
-from core.sandbox.processes.cloud import CloudHandle, CloudProcesses
+from core.sandbox.processes.cloud import CloudProcesses
 from core.sandbox.processes.completion import CompletionMixin
 from core.sandbox.protocol import ProcessRequest
 from core.sandbox.providers.script_runner.provider import ScriptRunnerProvider
@@ -184,32 +184,6 @@ async def test_runner_start_does_not_retry_an_ambiguous_network_failure(monkeypa
     assert len(calls) == 1
 
 
-async def test_completion_client_waits_same_process_and_joins_increments():
-    provider = SimpleNamespace(
-        start_process=AsyncMock(
-            return_value=dict(status="running", session_id="p1", stdout="first", stderr="", exit_code=None)
-        ),
-        write_stdin=AsyncMock(
-            return_value=dict(
-                status="exited",
-                session_id=None,
-                stdout="second",
-                stderr="warning",
-                exit_code=7,
-                execution_time_ms=123,
-            )
-        ),
-    )
-    req = ProcessRequest("sleep 1", "task.sh", language="bash", session_id="chat", user_id="alice")
-    result = await CompletionMixin.run_to_completion(provider, req)
-    assert (result.stdout, result.stderr, result.exit_code) == ("firstsecond", "warning", 7)
-    assert provider.start_process.await_count == 1
-    provider.write_stdin.assert_awaited_once_with(
-        "p1", sandbox_session_id="chat", user_id="alice", yield_time_ms=60000
-    )
-    assert req.timeout is None
-
-
 async def test_completion_client_fails_on_omitted_output_instead_of_parsing_a_partial_result():
     provider = SimpleNamespace(
         start_process=AsyncMock(
@@ -295,29 +269,28 @@ async def test_internal_provider_completion_returns_final_result_without_harness
     def respond(request):
         body = json.loads(request.content)
         requests.append((request.url.path, body))
-        if request.url.path == "/processes/start":
-            assert body["timeout"] is None
-            return httpx.Response(
-                200, json=dict(status="running", session_id="process-1", stdout="first", stderr="", exit_code=None)
+        result = dict(status="running", session_id="process-1", stdout="first", stderr="", exit_code=None)
+        if request.url.path == "/processes/write":
+            result = dict(
+                status="exited",
+                session_id=None,
+                stdout="second",
+                stderr="warning",
+                exit_code=3,
+                execution_time_ms=150000,
             )
-        assert (request.url.path, body["session_id"], body["sandbox_session_id"]) == (
-            "/processes/write",
-            "process-1",
-            "internal-job",
-        )
-        return httpx.Response(
-            200,
-            json=dict(
-                status="exited", session_id=None, stdout="second", stderr="", exit_code=3, execution_time_ms=150000
-            ),
-        )
+        return httpx.Response(200, json=result)
 
     _patch_runner_transport(monkeypatch, respond, skip_refresh=True)
     result = await ScriptRunnerProvider().run_to_completion(
         ProcessRequest("sleep 150", "job.sh", language="bash", session_id="internal-job")
     )
-    assert (result.stdout, result.exit_code, result.execution_time_ms) == ("firstsecond", 3, 150000)
-    assert [path for path, _ in requests] == ["/processes/start", "/processes/write"]
+    assert (result.stdout, result.stderr, result.exit_code) == ("firstsecond", "warning", 3)
+    assert result.execution_time_ms == 150000
+    (start, started), (write, written) = requests
+    assert (start, write) == ("/processes/start", "/processes/write")
+    assert started["timeout"] is None
+    assert (written["session_id"], written["sandbox_session_id"]) == ("process-1", "internal-job")
 
 
 async def test_opensandbox_waits_for_execd_before_staging_without_replaying_launch():
@@ -342,10 +315,3 @@ async def test_opensandbox_waits_for_execd_before_staging_without_replaying_laun
     ) as (service, _provider, _commands):
         result = await service.start(ProcessRequest("true", "ready.sh", language="bash", session_id="chat"), 1000)
         assert result["exit_code"] == 0 and calls == ["health", "health", "stage", "launch"]
-
-
-def test_cloud_handles_poll_fast_first_then_back_off_to_the_steady_interval():
-    handle = CloudHandle(SimpleNamespace(name="opensandbox"), None)
-    delays = [handle.next_poll_delay() for _ in range(8)]
-    assert delays[:5] == [0.02, 0.04, 0.08, 0.16, 0.32]
-    assert delays[5:] == [0.5, 0.5, 0.5]

@@ -8,7 +8,7 @@ import logging
 import os
 import threading
 from contextlib import contextmanager
-from typing import Iterable, Optional
+from typing import Iterable
 
 from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills.store import files as skill_files

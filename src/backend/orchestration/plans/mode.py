@@ -693,8 +693,6 @@ async def astream_execute_plan(
                                 cancelled = True
                                 break
                             yield {"type": "heartbeat"}
-                        except asyncio.CancelledError:
-                            raise
 
                     if cancelled:
                         step_text = "步骤执行被取消"

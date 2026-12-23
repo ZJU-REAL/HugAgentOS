@@ -17,12 +17,9 @@ from core.sandbox.constants import SANDBOX_HOME
 from core.sandbox.errors import SandboxError
 from core.sandbox.processes.sessions import ProcessSessionError, ProcessSessions
 
-# Environment variables used when running bash via sandbox.commands.run (execd).
-# execd does not source /opt/opensandbox/code-interpreter-env.sh; PATH then only contains the
-# system bin paths, so python resolves to a "system python" like /usr/bin/python3 that has no
-# pandas/docx etc. installed. We explicitly provide a PATH matching where packages are
-# installed for PY_BIN=3.14.2 in Dockerfile.opensandbox, plus the node/go/java toolchains.
-# 3.14.2 is the pip install target in the Dockerfile.
+# execd does not source /opt/opensandbox/code-interpreter-env.sh, so its PATH would resolve
+# python to the system one without pandas/docx etc. This PATH matches where
+# Dockerfile.opensandbox installs packages (PY_BIN=3.14.2) and the node/go/java toolchains.
 _EXECD_BASH_ENVS: dict[str, str] = {
     "PATH": (
         "/opt/python/current/bin:"
@@ -39,16 +36,19 @@ _EXECD_BASH_ENVS: dict[str, str] = {
     "PLAYWRIGHT_BROWSERS_PATH": "/ms-playwright",
 }
 
-
 # No process outlives its command, officecli's resident included: write each edit to disk at once.
 _COMMAND_ENVS = {"OFFICECLI_RESIDENT_FLUSH": "each"}
 
 
-def _module_owned(session_id) -> bool:
+def _command_envs(session_id) -> dict[str, str]:
     """A module's dedicated sandbox never receives the platform's extra credentials."""
     from core.harness.registry import sandbox_route
+    from core.sandbox.credential_dispatch import credential_environment
+    from core.sandbox.providers.account_env import _firecrawl_extra_envs
 
-    return sandbox_route(str(session_id or "")) is not None
+    if sandbox_route(str(session_id or "")) is not None:
+        return {**_COMMAND_ENVS, "EXECD_ACCESS_TOKEN": ""}
+    return {**_COMMAND_ENVS, **credential_environment(), **_firecrawl_extra_envs()}
 
 
 class CloudProcesses:
@@ -78,8 +78,6 @@ class CloudProcesses:
                 )
             except ProcessSessionError as exc:
                 raise SandboxError(str(exc)) from exc
-            except asyncio.CancelledError:
-                raise
             except Exception as exc:
                 raise SandboxError(
                     f"Command start failed; do not automatically rerun if launch state is uncertain: {exc}"
@@ -111,8 +109,6 @@ class CloudProcesses:
 
     async def _spawn(self, req):
         from core.sandbox.workspace.paths import WORKSPACE
-        from core.sandbox.providers.account_env import _firecrawl_extra_envs
-        from core.sandbox.credential_dispatch import credential_environment
 
         provider = self.provider
         interpreters = {"bash": "bash", "python": "python3 -u", "javascript": "node"}
@@ -162,7 +158,7 @@ class CloudProcesses:
                     background=True,
                     timeout=None if req.timeout is None else timedelta(seconds=req.timeout),
                     working_directory=WORKSPACE,
-                    envs=({**_EXECD_BASH_ENVS, **_COMMAND_ENVS, "EXECD_ACCESS_TOKEN": ""} if _module_owned(req.session_id) else {**_EXECD_BASH_ENVS, **_COMMAND_ENVS, **credential_environment(), **_firecrawl_extra_envs()}),
+                    envs={**_EXECD_BASH_ENVS, **_command_envs(req.session_id)},
                 )
                 # As a subreaper the command keeps everything it starts, however detached,
                 # until it ends; whatever is left then reaches PID 1 and is killed there.
@@ -186,11 +182,7 @@ class CloudProcesses:
                 background=True,
                 cwd=WORKSPACE,
                 user="root",
-                envs=(
-                    {**_COMMAND_ENVS, "EXECD_ACCESS_TOKEN": ""}
-                    if _module_owned(req.session_id)
-                    else {**_COMMAND_ENVS, **credential_environment(), **_firecrawl_extra_envs()}
-                ),
+                envs=_command_envs(req.session_id),
                 stdin=False,
                 timeout=0,
                 request_timeout=provider._request_timeout_s,

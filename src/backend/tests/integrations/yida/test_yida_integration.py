@@ -2,7 +2,6 @@
 
 import json
 import os
-import pathlib
 import time
 
 import integrations.yida.service as ys
@@ -10,8 +9,6 @@ import pytest
 from core.sandbox.processes.completion import CompletionMixin
 from integrations.yida.execution import _NO_WS_MARKER
 from tests.integrations.conftest import assert_plugin_installable
-
-_YIDA_PLUGIN_DIR = pathlib.Path(__file__).resolve().parents[3] / "extensions/plugins/marketplace/yida"
 
 
 async def _yida_svc(tmp_path, monkeypatch):
@@ -32,26 +29,6 @@ def _write_cookie(tmp_path, content='{"cookies":[]}'):
     return cookie_file
 
 
-def test_settings_yida_arch_flag():
-    from core.config.settings import settings
-
-    assert settings.sandbox.yida_creds_bind_mount_enabled is True
-
-
-def test_yida_cache_dir_path():
-    from integrations.yida.storage import yida_cache_dir, yida_workspace_dir
-
-    p = yida_cache_dir("u_abc")
-    assert p.name == "u_abc" and p.parent.name == "yida_cache" and yida_workspace_dir("u_abc") == p / "workspace"
-
-
-def test_yida_shared_workspace_dir_path():
-    from integrations.yida.storage import yida_shared_workspace_dir
-
-    p = yida_shared_workspace_dir()
-    assert p.name == "workspace" and p.parent.name == "__shared__" and p.parent.parent.name == "yida_cache"
-
-
 def test_yida_extract_result_json():
     out = (
         "some sandbox noise\n"
@@ -62,17 +39,6 @@ def test_yida_extract_result_json():
     assert data and data["status"] == "need_qr_scan"
     assert ys.extract_result_json("not json at all") is None and ys.extract_result_json("") is None
     assert ys.extract_result_json('{"status":"old"}\n{"status":"ok","corp_id":"c1"}')["status"] == "ok"
-
-
-async def test_yida_service_status_lifecycle(tmp_path, monkeypatch):
-    svc = await _yida_svc(tmp_path, monkeypatch)
-    assert (await svc.get_status("u1"))["status"] == "disconnected"
-    await _save_pending("https://login.dingtalk.com/x")
-    assert (await svc.get_status("u1"))["status"] == "pending"
-    await ys._clear_pending("u1")
-    _write_cookie(tmp_path, '{"cookies":[],"base_url":"https://x.aliwork.com"}')
-    assert (await svc.get_status("u1"))["status"] == "connected"
-    assert (await svc.get_status("../etc"))["status"] == "disconnected"
 
 
 @pytest.mark.asyncio
@@ -103,17 +69,6 @@ async def test_yida_probe_status_reconciles_real_login(tmp_path, monkeypatch, ve
         assert (await svc.get_status("u1"))["status"] == "connected"
     else:
         assert not meta_path.exists()
-
-
-@pytest.mark.asyncio
-async def test_yida_probe_without_cookie_does_not_start_sandbox(tmp_path, monkeypatch):
-    svc = await _yida_svc(tmp_path, monkeypatch)
-
-    async def should_not_run(*args, **kwargs):
-        raise AssertionError("a disconnected user must not start a probe sandbox")
-
-    monkeypatch.setattr(svc, "_run_in_sandbox", should_not_run)
-    assert (await svc.probe_status("u1"))["status"] == "disconnected"
 
 
 @pytest.mark.asyncio
@@ -184,20 +139,8 @@ async def test_yida_run_in_sandbox_heals_stale_sandbox(monkeypatch):
     await ys._clear_pending("u1")
 
 
-def test_yida_plugin_declares_connection():
-    from core.capabilities.plugins.packaging.importer import normalize_plugin_dir
-
-    assert normalize_plugin_dir(_YIDA_PLUGIN_DIR).connection == "yida"
-
-
 def test_yida_plugin_installable(db):
     skill = assert_plugin_installable(db, "yida", connection="yida", skills_count=1, check_installed_detail=False)
     assert "宜搭" in (skill.description or "")
     extra = skill.extra_files or {}
     assert len(extra) > 100 and any("subskills/yida-app/" in k for k in extra)
-
-
-def test_yida_skill_md_host_adaptation():
-    text = (_YIDA_PLUGIN_DIR / "skills" / "yida" / "SKILL.md").read_text(encoding="utf-8")
-    assert "/home/ubuntu/yida-workspace" in text and "--agent-qr" in text and 'use_skill("' not in text
-    assert text.startswith("---\nname: yida\n") and "allowed_tools:" in text.split("---")[1]

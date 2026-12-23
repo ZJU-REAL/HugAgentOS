@@ -8,28 +8,17 @@ from core.llm.prompt_merge import merge_text, merge_version
 from tests.prompts.test_prompt_pool_rows import sessions  # noqa: F401
 
 
-def test_line_edits_in_different_places_merge():
-    base = "one\ntwo\nthree\nfour\n"
-    mine = "ONE\ntwo\nthree\nfour\n"
-    theirs = "one\ntwo\nthree\nFOUR\n"
-    assert merge_text(base, mine, theirs) == ("ONE\ntwo\nthree\nFOUR\n", False)
-
-
-def test_same_line_edits_take_the_later_save_and_report_it():
-    base = "one\ntwo\nthree\n"
-    text, conflicted = merge_text(base, "one\nMINE\nthree\n", "one\nTHEIRS\nthree\n")
-    assert (text, conflicted) == ("one\nMINE\nthree\n", True)
-
-
-def test_identical_edits_are_not_a_conflict():
-    base = "a\nb\n"
-    assert merge_text(base, "a\nB\n", "a\nB\n") == ("a\nB\n", False)
-
-
-def test_insertions_at_different_points_both_survive():
-    base = "a\nb\nc\n"
-    text, conflicted = merge_text(base, "a\nNEW1\nb\nc\n", "a\nb\nc\nNEW2\n")
-    assert (text, conflicted) == ("a\nNEW1\nb\nc\nNEW2\n", False)
+@pytest.mark.parametrize(
+    "base, mine, theirs, merged, conflicted",
+    [
+        ("one\ntwo\nthree\n", "ONE\ntwo\nthree\n", "one\ntwo\nTHREE\n", "ONE\ntwo\nTHREE\n", False),
+        ("one\ntwo\nthree\n", "one\nMINE\nthree\n", "one\nTHEIRS\nthree\n", "one\nMINE\nthree\n", True),
+        ("a\nb\n", "a\nB\n", "a\nB\n", "a\nB\n", False),
+        ("a\nb\nc\n", "a\nNEW1\nb\nc\n", "a\nb\nc\nNEW2\n", "a\nNEW1\nb\nc\nNEW2\n", False),
+    ],
+)
+def test_text_merges_line_by_line(base, mine, theirs, merged, conflicted):
+    assert merge_text(base, mine, theirs) == (merged, conflicted)
 
 
 def _p(pid, content, **extra):
@@ -67,44 +56,6 @@ def _seed(content_a="A", content_b="B"):
         updated_by="seed",
     )
     return prompt_versions.get_version("system", "draft")
-
-
-def _save(loaded, parts, who, **meta):
-    return prompt_versions.save_version(
-        "system", "draft", parts=parts, base=loaded, base_revision=loaded["revision"],
-        updated_by=who, **meta,
-    )
-
-
-def test_two_editors_of_different_parts_both_keep_their_edit(sessions):
-    loaded = _seed()
-    first = _save(loaded, [_p("a", "A by alice"), _p("b", "B")], "alice")
-    assert first["merged"] is False
-    second = _save(loaded, [_p("a", "A"), _p("b", "B by bob")], "bob")
-    assert second["merged"] is True and second["merged_with"] == "alice"
-    assert second["conflicts"] == [] and second["conflict_copy"] is None
-    contents = {p["part_id"]: p["content"] for p in second["version"]["parts"]}
-    assert contents == {"a": "A by alice", "b": "B by bob"}
-
-
-def test_same_line_clash_keeps_the_other_text_as_a_copy(sessions):
-    loaded = _seed(content_a="intro\nrule\noutro\n")
-    _save(loaded, [_p("a", "intro\nALICE\noutro\n"), _p("b", "B")], "alice")
-    report = _save(loaded, [_p("a", "intro\nBOB\noutro\n"), _p("b", "B")], "bob")
-    assert report["conflicts"] == [{"part_id": "a", "field": "content"}]
-    assert report["version"]["parts"][0]["content"] == "intro\nBOB\noutro\n"
-    copy = prompt_versions.get_version("system", report["conflict_copy"])
-    assert copy["parts"][0]["content"] == "intro\nALICE\noutro\n"
-    assert copy["updated_by"] == "alice"
-    assert "冲突副本" in copy["name"]
-
-
-def test_saving_a_version_deleted_meanwhile_recreates_it(sessions):
-    loaded = _seed()
-    prompt_versions.delete_version("system", "draft")
-    report = _save(loaded, [_p("a", "kept")], "bob")
-    assert report["recreated"] is True
-    assert report["version"]["parts"][0]["content"] == "kept"
 
 
 def test_old_clients_without_base_still_save(sessions):

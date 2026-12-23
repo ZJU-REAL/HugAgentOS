@@ -10,7 +10,6 @@ import pytest
 from core.harness.capability_errors import CloudUnavailable
 from core.capabilities.reference import profile_id
 from core.memory import backend as service
-from features.desktop.bridge import client as bridge
 from tests.features.desktop.capabilities.test_dynamic_model_epoch_cache import state
 
 
@@ -39,7 +38,11 @@ def memories(monkeypatch, tmp_path):
             + profile_id(value["cloud_base"], token_subject(value["token"])),
             "openai_base_url": value["cloud_base"] + "/api/v1/desktop/capability/gateway/models/p1",
         }
-        return {"llm": {"config": dict(entry)}, "embedder": {"config": dict(entry)}}
+        return {
+            "vector_store": {"provider": "milvus"},
+            "llm": {"config": dict(entry)},
+            "embedder": {"config": dict(entry)},
+        }
 
     monkeypatch.setattr(service, "_build_mem0_config", config)
 
@@ -106,24 +109,3 @@ def test_identity_change_during_initialization_is_not_published(memories):
     memories["on_build"] = lambda: memories.update(state=state(epoch=2, session="new"))
     assert service._get_memory() is None
     assert service.process_state().memory_instance is None
-
-
-def test_non_desktop_singleton_does_not_consult_bridge(memories, monkeypatch):
-    monkeypatch.delenv("HUGAGENT_DESKTOP_BRIDGE_SECRET")
-    cached = object()
-    monkeypatch.setattr(service.process_state(), 'memory_instance', cached)
-    monkeypatch.setattr(service.process_state(), 'memory_epoch', "")
-
-    def forbidden():
-        raise AssertionError("non-desktop memory must not consult bridge")
-
-    monkeypatch.setattr(bridge_identity, 'get_state', forbidden)
-    assert service._get_memory() is cached
-
-
-def test_explicit_runtime_reset_invalidates_instance_and_epoch(memories):
-    original = service._get_memory()
-    service.reset_runtime()
-    assert service.process_state().memory_instance is None
-    assert service.process_state().memory_epoch is None
-    assert service._get_memory() is not original

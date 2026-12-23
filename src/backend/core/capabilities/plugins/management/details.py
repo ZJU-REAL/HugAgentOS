@@ -30,10 +30,8 @@ def get_market_skill_exclusions(db: Optional[Session], slug: str) -> set:
 def get_plugin_detail(slug: str, db: Optional[Session] = None) -> Dict[str, Any]:
     """Marketplace plugin detail (after normalize: component list + required secrets + drop preview).
 
-    Filesystem preset bundle first; falls back to the DB marketplace package
-    (admin-uploaded and published) when not found. Skills the admin removed
-    from the marketplace (``PluginMarketSkillExclusion``) are not shown in the
-    detail.
+    Skills the admin removed from the marketplace (``PluginMarketSkillExclusion``)
+    are not shown in the detail.
     """
     np = _normalize_market_plugin(slug, db)
     detail = normalized_to_detail(np, excluded=get_market_skill_exclusions(db, slug))
@@ -44,11 +42,9 @@ def get_plugin_detail(slug: str, db: Optional[Session] = None) -> Dict[str, Any]
 def exclude_market_skill(
     db: Session, slug: str, skill_name: str, *, created_by: Optional[str] = None
 ) -> Dict[str, Any]:
-    """ "Remove" a skill from a marketplace plugin: record one exclusion (idempotent).
+    """Drop a skill from a plugin's marketplace list/detail/install (idempotent).
 
-    Validates the skill actually belongs to this plugin (guards against
-    typos); afterwards the marketplace list/detail/install no longer include
-    it. Installed instances are untouched.
+    Installed instances are untouched.
     """
     raw_names = {s.name for s in _normalize_market_plugin(slug, db).skills}
     if skill_name not in raw_names:
@@ -59,7 +55,7 @@ def exclude_market_skill(
 
 
 def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
-    """Preview component for a not-yet-installed builtin/external skill: includes body instructions + file list for pre-install inspection."""
+    """Preview of a not-yet-installed skill: body instructions + file list for pre-install inspection."""
     from core.capabilities.skills.registry import split_frontmatter
 
     desc = ""
@@ -73,7 +69,6 @@ def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
     except Exception as fallback_error:  # noqa: BLE001
         from core.infra.failures import record_best_effort_failure
         record_best_effort_failure('core.capabilities.plugins.management.details:_skill_component_preview', fallback_error)
-    files = sorted(k for k in (sk.extra_files or {}).keys() if k != SECRETS_FILENAME)
     return {
         "skill_id": sk.name,
         "name": sk.name,
@@ -82,7 +77,7 @@ def _skill_component_preview(sk: NormalizedSkill) -> Dict[str, Any]:
         "tags": tags,
         "enabled": True,  # enabled by default after install (preview semantics)
         "instructions": _strip_frontmatter(sk.skill_content),
-        "files": files,
+        "files": sorted(k for k in sk.extra_files if k != SECRETS_FILENAME),
         "has_secrets": False,
     }
 
@@ -113,7 +108,7 @@ def normalized_to_detail(
                 "enabled": not m.needs_runtime,
                 "needs_runtime": m.needs_runtime,
                 "note": m.note,
-                "tools": list(getattr(m, "tools", None) or []),
+                "tools": list(m.tools),
             }
             for m in np.mcp
         ],

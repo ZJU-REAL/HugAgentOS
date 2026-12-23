@@ -1,4 +1,3 @@
-"""mcp installation responsibilities."""
 from __future__ import annotations
 
 import uuid
@@ -33,11 +32,7 @@ def _plan_installation(
     db: Session, slug: str, owner_user_id: Optional[str], installed_by: Optional[str],
     credentials: Optional[Dict[str, str]], auth_method: Optional[str], oauth_bundle: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    item = db.query(McpMarketItem).filter(
-        McpMarketItem.slug == slug, McpMarketItem.deleted_at.is_(None), McpMarketItem.status == "active",
-    ).first()
-    if not item:
-        raise ResourceNotFoundError("mcp_market_item", slug)
+    item = mcp_versions.require_installable_item(db, slug)
     if owner_user_id is not None:
         if slug in ml.get_disabled_ids(db, KIND_MCP):
             raise ResourceNotFoundError("mcp_market_item", slug)

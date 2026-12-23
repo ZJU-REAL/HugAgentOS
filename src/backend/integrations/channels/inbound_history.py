@@ -8,7 +8,7 @@ from core.db.models import ChatSession
 from core.db.threads import run_in_session
 from integrations.channels.models import ChannelConnection
 import logging
-from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H, HISTORY_MAX_FAILURES, HISTORY_MAX_MESSAGES, HISTORY_MAX_TOTAL_CHARS, HISTORY_TIMEOUT_S, OBSERVE_TEXT_MAX
+from integrations.channels.constants import HISTORY_COLDSTART_WINDOW_H, HISTORY_MAX_FAILURES, HISTORY_MAX_MESSAGES, HISTORY_MAX_TOTAL_CHARS, HISTORY_TIMEOUT_S
 logger = logging.getLogger(__name__)
 from integrations.channels import inbound_observation
 from integrations.channels import inbound_sessions
@@ -44,7 +44,7 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
     Runs on every @ in a group, driven by code rather than by the model choosing to call a
     tool. Incremental by construction: the cursor stored on the session is the lower bound, so
     a pull only ever returns messages we have not already taken. The first pull in a
-    conversation has no cursor and instead reaches back ``_HISTORY_COLDSTART_WINDOW_H`` hours
+    conversation has no cursor and instead reaches back ``HISTORY_COLDSTART_WINDOW_H`` hours
     — that is the cold start, and it is also what makes content from *before the bot joined*
     reachable at all.
 
@@ -84,7 +84,7 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
         )
         # Adapters may return either order; the buffer must read chronologically. Items
         # without a timestamp keep their relative position rather than sinking to the front.
-        items = sorted(items or [], key=lambda it: int(getattr(it, "ts_ms", 0) or 0))
+        items = sorted(items or [], key=lambda it: int(it.ts_ms or 0))
     except Exception:  # noqa: BLE001 — includes timeout; history is a bonus, never a blocker
         logger.warning(
             "[channels] 群历史拉取失败 channel_id=%s conv=%s",
@@ -105,37 +105,23 @@ async def pull_history(adapter, conn: ChannelConnection, msg: InboundMsg, chat_i
     #                 over what was actually recorded, so the next pull resumes exactly there
     #                 and no message is skipped.
     for it in (reversed(items) if cold_start else items):
-        mid = getattr(it, "message_id", "") or ""
+        mid = it.message_id or ""
         # Dedup on two fronts: the cursor boundary is inclusive on some platforms, and a
         # message may also have already arrived via push. Either way it must not be recorded
         # twice — that is what made repeated pulls wasteful.
         if mid and (mid in seen_ids or inbound_sessions.already_handled(f"hist:{mid}")):
             continue
-        text = (getattr(it, "text", "") or "").strip()
-        if len(text) > OBSERVE_TEXT_MAX:
-            text = text[:OBSERVE_TEXT_MAX] + "…"
-        refs = [
-            {"kind": a.get("kind") or "file", "key": a.get("key") or "", "name": a.get("name") or ""}
-            for a in (getattr(it, "attachments", None) or [])
-            if a.get("key")
-        ]
-        if not text and not refs:
+        entry, files = inbound_observation.observation(it.sender_name or "用户", it)
+        if entry is None:
             continue
-        if len(text) > budget:            # total budget exhausted → stop, keep the cursor honest
+        if len(entry["t"]) > budget:  # total budget exhausted → stop, keep the cursor honest
             break
-        budget -= len(text)
-        entry: Dict[str, Any] = {"n": getattr(it, "sender_name", "") or "用户", "t": text}
-        if refs:
-            entry["a"] = refs
-            for ref in refs:
-                file_index[ref["key"]] = {
-                    "name": ref["name"], "kind": ref["kind"],
-                    "message_id": mid, "raw": dict(getattr(it, "raw", None) or {}),
-                }
+        budget -= len(entry["t"])
+        file_index.update(files)
         records.append(entry)
         if mid:
             seen_ids.add(mid)
-        newest = max(newest, int(getattr(it, "ts_ms", 0) or 0))
+        newest = max(newest, int(it.ts_ms or 0))
 
     if cold_start:
         # Collected newest→oldest above; the buffer is read as a transcript, so flip it back.

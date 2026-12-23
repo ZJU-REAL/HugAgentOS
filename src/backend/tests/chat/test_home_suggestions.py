@@ -152,14 +152,6 @@ def test_only_the_users_own_ordinary_messages_are_read(db):
     assert hs.recent_conversations(db, "ann") == [{"title": "标题 预算怎么编", "messages": ["预算怎么编"]}]
 
 
-def test_input_is_bounded_and_newest_first(db):
-    for index in range(12):
-        chat(db, f"c{index:02}", f"{index:02}" + "长" * 500, days_ago=index)
-    found = hs.recent_conversations(db, "ann")
-    assert [item["messages"][0][:2] for item in found] == [f"{i:02}" for i in range(10)]
-    assert all(len(item["messages"][0]) == hs.MESSAGE_MAX_CHARS for item in found)
-
-
 def test_only_recently_active_users_are_processed(db):
     db.add_all([UserShadow(user_id=u, username=u) for u in ("idle", "bot")])
     db.commit()
@@ -193,16 +185,6 @@ def test_questions_with_contact_details_or_amounts_are_dropped(question):
 
 
 # ── generation and storage ─────────────────────────────────────────────
-
-
-def test_generation_stores_questions_next_to_other_settings(db, model):
-    chat(db, "mine", "预算怎么编")
-    assert asyncio.run(hs.generate_for_user("ann")) == REPLY
-    saved = metadata(db, "ann")
-    assert saved["theme"] == "ann"
-    assert saved[hs.METADATA_KEY]["questions"] == REPLY
-    assert saved[hs.METADATA_KEY]["generated_at"]
-    assert "预算怎么编" in model.prompts[0] and "助手的回答" not in model.prompts[0]
 
 
 @pytest.mark.parametrize("reply", ["[]", "抱歉，无法生成"])

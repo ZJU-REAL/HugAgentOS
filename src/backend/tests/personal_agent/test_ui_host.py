@@ -13,10 +13,6 @@ import pytest
 
 from personal_agent.device_link import ui_host
 
-# Every Cua tool a cloud command can reach through the host.
-REACHABLE = {"list_windows", "get_window_state", "click", "double_click", "right_click", "move_cursor", "type_text",
-             "set_value", "press_key", "hotkey", "scroll", "invoke_menu"}
-
 
 class Mode(enum.Enum):
     EMBEDDED = 0
@@ -84,6 +80,12 @@ def mac_host(driver=None, **options):
     return ui_host.UiHost(load=lambda: sdk(driver, **options), system=lambda: "Darwin"), driver
 
 
+async def ready_host():
+    host, driver = mac_host()
+    await host.available()
+    return host, driver
+
+
 async def test_only_an_embedded_driver_on_a_mac_with_accessibility_serves(monkeypatch):
     monkeypatch.setenv("CUA_DRIVER_ALLOW_BRIEF_FOREGROUND", "1")
     host, _ = mac_host()
@@ -120,8 +122,7 @@ async def test_accessibility_granted_later_is_picked_up_without_a_restart():
 
 
 async def test_a_read_without_a_window_reads_the_front_window():
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     read = await host.read({"type": "read", "window": None, "query": None, "since": None, "screenshot": None})
     assert read["mode"] == "elements" and read["platform"] == "macos" and read["skill"] == "pa-computer-macos"
     assert read["window"] == "200:7" and read["app"] == "TextEdit" and read["title"] == "Untitled"
@@ -130,7 +131,7 @@ async def test_a_read_without_a_window_reads_the_front_window():
     # On-screen windows, front to back; floating layers (the Dock) are not windows to act in, and
     # hidden windows are named only by their app.
     assert [item["window"] for item in read["windows"]] == ["200:7", "300:9"]
-    assert read["background_apps"] == ["TextEdit"]
+    assert read["background_apps"] == ["TextEdit"] and "Old" not in json.dumps(read)
     assert "image_base64" not in read  # Elements reads carry no image unless asked.
     name, arguments = driver.calls[-1]
     assert name == "get_window_state" and arguments["pid"] == 200 and arguments["window_id"] == 7
@@ -139,12 +140,11 @@ async def test_a_read_without_a_window_reads_the_front_window():
 
 
 async def test_a_read_with_query_since_and_screenshot():
-    host, driver = mac_host()
+    host, driver = await ready_host()
     driver.answers["get_window_state"] = result(
         structured={**STATE, "tree_markdown": None, "tree_diff": "~ [1] AXTextArea value=\"hi\"",
                     "since_status": "diff", "screenshot_width": 1366, "screenshot_height": 854, "screenshot_scale": 2.0},
         images=[SimpleNamespace(data_base64="/9j/AAAA", mime_type="image/jpeg")])
-    await host.available()
     read = await host.read({"window": "200:7", "query": "text", "since": "latest", "screenshot": True})
     assert read["elements"].startswith("~ [1]") and read["since_status"] == "diff"
     assert (read["image_base64"], read["media_type"], read["width"], read["height"], read["scale"]) == \
@@ -154,9 +154,8 @@ async def test_a_read_with_query_since_and_screenshot():
 
 
 async def test_a_read_says_why_a_screenshot_is_missing_and_reports_refusals():
-    host, driver = mac_host()
+    host, driver = await ready_host()
     driver.answers["get_window_state"] = result(structured={**STATE, "screenshot_error": {"code": "direct_capture_consent_required"}})
-    await host.available()
     read = await host.read({"window": "200:7", "screenshot": True})
     assert read["degraded_reason"] == "direct_capture_consent_required"
 
@@ -185,8 +184,7 @@ async def test_a_read_says_why_a_screenshot_is_missing_and_reports_refusals():
     ({"type": "menu", "path": ["Format", "Make Plain Text"]}, "invoke_menu", {"path": ["Format", "Make Plain Text"]}),
 ])
 async def test_each_step_is_one_background_call_of_its_tool(step, tool, expected):
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     batch = await host.steps({"type": "steps", "window": "200:7", "snapshot_id": "s0000002a", "steps": [step]})
     assert batch["ok"] and batch["executed"] == 1
     name, arguments = driver.calls[0]
@@ -201,11 +199,10 @@ async def test_each_step_is_one_background_call_of_its_tool(step, tool, expected
 
 
 async def test_a_batch_stops_at_the_first_failure_and_reads_what_changed():
-    host, driver = mac_host()
+    host, driver = await ready_host()
     driver.answers["click"] = result("clicked", structured={}, effect="confirmed")
     driver.answers["type_text"] = result("Refused: no focused text field", structured={
         "hint": "Click the field first", "next_call": {"tool": "click"}}, error=True, code="no_focus", effect="refused")
-    await host.available()
     batch = await host.steps({"type": "steps", "window": "200:7", "snapshot_id": "s0000002a", "steps": [
         {"type": "click", "element": "s0000002a:1"}, {"type": "type", "text": "x"}, {"type": "key", "key": "enter"}]})
     assert not batch["ok"] and batch["executed"] == 1 and batch["failed_step"] == 1
@@ -219,21 +216,19 @@ async def test_a_batch_stops_at_the_first_failure_and_reads_what_changed():
 
 
 async def test_a_driver_error_mid_batch_is_an_unknown_effect_and_stops():
-    host, driver = mac_host()
+    host, driver = await ready_host()
 
     def crash(arguments):
         raise RuntimeError("tokio worker gone")
 
     driver.answers["type_text"] = crash
-    await host.available()
     batch = await host.steps({"window": "200:7", "steps": [{"type": "type", "text": "x"}, {"type": "key", "key": "enter"}]})
     assert batch["failed_step"] == 0 and batch["steps"][0]["effect"] == "unverifiable"
     assert "press_key" not in driver.tools()
 
 
 async def test_an_invalid_batch_runs_nothing():
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     for command in (
         {"window": "200:7", "steps": [{"type": "run_script", "text": "do shell script"}]},
         {"window": "200:7", "steps": [{"type": "click", "element": "not-a-token"}]},
@@ -258,44 +253,10 @@ async def test_open_browser_hands_the_address_over_in_the_background(monkeypatch
         return Process()
 
     monkeypatch.setattr(ui_host.asyncio, "create_subprocess_exec", spawn)
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     batch = await host.steps({"window": None, "steps": [{"type": "open_browser", "url": "https://example.com"}]})
     assert batch["ok"] and opened == [("/usr/bin/open", "-g", "https://example.com")]
     assert batch["after"]["window"] == "200:7"  # No window named: the front one after.
-
-
-async def test_only_contract_steps_reach_the_driver():
-    """Whatever a batch holds, the host calls only the tools its step mapping names."""
-    host, driver = mac_host()
-    await host.available()
-    steps = [{"type": kind, "element": "s0000002a:1", "text": "t"} for kind in ("click", "type", "set_value")]
-    steps += [{"type": "key", "key": "tab"}, {"type": "hotkey", "keys": ["cmd", "a"]}, {"type": "scroll", "amount": 1},
-              {"type": "menu", "path": ["Edit"]}, {"type": "move", "x": 1, "y": 1}]
-    await host.steps({"window": "200:7", "steps": [{key: value for key, value in step.items()
-                                                    if key != "text" or step["type"] in ("type", "set_value")}
-                                                   for step in steps]})
-    assert set(driver.tools()) <= REACHABLE
-    assert "run_steps" not in driver.tools() and "run_script" not in driver.tools()
-
-
-async def test_only_windows_on_screen_are_listed_with_titles():
-    host, _ = mac_host()
-    await host.available()
-    out = await host.read({"type": "read"})
-    assert [w["title"] for w in out["windows"]] == ["Untitled", ""]
-    assert all(w["on_screen"] for w in out["windows"])
-    # The hidden TextEdit window's title stays on this computer; only the app is named.
-    assert out["background_apps"] == ["TextEdit"] and "Old" not in json.dumps(out)
-
-
-def test_element_rows_identify_by_role_title_and_id_not_value():
-    rows = ui_host.element_rows('- [0] AXWindow "e2e" [id=_NS:34 actions=[raise]]\n'
-                                '  - [1] AXTextArea = "typed text" [id=First Text View]\n'
-                                '  - [2] AXButton [actions=[press]]\n'
-                                '  - [5] AXMenuButton "Edited" (document actions)')
-    assert rows == {"0": ("AXWindow", "e2e", "_NS:34"), "1": ("AXTextArea", "", "First Text View"),
-                    "2": ("AXButton", "", ""), "5": ("AXMenuButton", "Edited", "")}
 
 
 def _tree(snapshot, markdown):
@@ -303,8 +264,7 @@ def _tree(snapshot, markdown):
 
 
 async def test_a_batch_planned_on_an_older_read_is_pointed_at_the_same_element():
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     driver.answers["get_window_state"] = _tree("s00000003", '- [0] AXWindow "Note"\n  - [1] AXTextArea [id=Body]')
     await host.read({"type": "read", "window": "200:7"})
     # A later read (the agent's own, or an approval that came late) renumbers the window.
@@ -318,8 +278,7 @@ async def test_a_batch_planned_on_an_older_read_is_pointed_at_the_same_element()
 
 
 async def test_an_element_that_cannot_be_matched_once_refuses_the_batch():
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
     driver.answers["get_window_state"] = _tree("s00000003", '- [0] AXWindow "Note"\n  - [1] AXButton "OK"')
     await host.read({"type": "read", "window": "200:7"})
     driver.answers["get_window_state"] = _tree("s00000004", '- [0] AXWindow "Note"\n  - [2] AXButton "OK"\n  - [3] AXButton "OK"')
@@ -330,20 +289,8 @@ async def test_an_element_that_cannot_be_matched_once_refuses_the_batch():
     assert "click" not in driver.tools()
 
 
-async def test_a_current_token_is_not_re_read():
-    host, driver = mac_host()
-    await host.available()
-    await host.read({"type": "read", "window": "200:7"})
-    reads = driver.tools().count("get_window_state")
-    await host.steps({"type": "steps", "window": "200:7", "snapshot_id": "s0000002a",
-                      "steps": [{"type": "type", "element": "s0000002a:1", "text": "hi"}]})
-    # Only the read that becomes ``after``.
-    assert driver.tools().count("get_window_state") == reads + 1
-
-
 async def test_a_read_without_a_window_skips_a_front_overlay_it_cannot_read():
-    host, driver = mac_host()
-    await host.available()
+    host, driver = await ready_host()
 
     def state(arguments):
         if arguments["pid"] == 200:

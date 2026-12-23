@@ -7,7 +7,7 @@ import { extractAssetRefs, type KBAssetRef } from '../../kb/kbAssets';
 import { API_BASE } from '../../../utils/apiBase';
 import { PREVIEW_LEN } from '../../../constants/tools';
 
-type SetDetailModal = (modal: { title: string; body: React.ReactNode } | null) => void;
+export type SetDetailModal = (modal: { title: string; body: React.ReactNode } | null) => void;
 type HitItem = Record<string, unknown>;
 
 function renderKbHits(out: unknown, setDetailModal: SetDetailModal, mode: 'dataset' | 'local'): React.ReactNode {

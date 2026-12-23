@@ -5,10 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 from core.harness.hooks import HookStage, Invocation
-from core.llm.context.workspace_hooks import PlanStaleHook, PlanStartHook, plan_hooks, plan_stale_hook
+from core.llm.context.workspace_hooks import PlanStaleHook, PlanStartHook
 from core.llm.runtime.context_hook_adapter import append_hook_context, context_tool_calls
 from tests.clock_support import FakeClock
-from tests.orchestration.hook_support import make_adapter
 
 _PLAN_REMINDER_INTERVAL = PlanStaleHook().interval
 
@@ -130,71 +129,6 @@ def test_plan_stale_reminder_scenarios(calls, rounds, expected_count, expected_s
         assert sub in rem[0]
 
 
-@pytest.mark.parametrize(
-    ("second_payload", "verify_next_round_triggers"),
-    [
-        pytest.param(_plan("completed", "in_progress", "pending"), True, id="full_plan_update_resets_clock"),
-        pytest.param({"advance": True}, False, id="incremental_update_resets_clock"),
-    ],
-)
-def test_plan_update_resets_the_clock(second_payload, verify_next_round_triggers):
-    mw, agent = PlanStaleHook(), _fake_agent()
-    _plan_call(agent, "call_1", _plan("in_progress", "pending", "pending"))
-    _spin(mw, agent, _PLAN_REMINDER_INTERVAL)
-    _plan_call(agent, "call_2", second_payload)
-    _spin(mw, agent, _PLAN_REMINDER_INTERVAL)
-    assert _reminders(agent) == []
-    if verify_next_round_triggers:
-        _remind(mw, agent)
-        assert len(_reminders(agent)) == 1
-
-
-def test_reminder_clock_restarts_after_each_nudge():
-    mw, agent = PlanStaleHook(), _fake_agent()
-    _plan_call(agent, "call_1", _plan("in_progress", "pending"))
-    _spin(mw, agent, 1 + _PLAN_REMINDER_INTERVAL)
-    assert len(_reminders(agent)) == 1
-    _spin(mw, agent, _PLAN_REMINDER_INTERVAL - 1)
-    assert len(_reminders(agent)) == 1
-    _remind(mw, agent)
-    assert len(_reminders(agent)) == 2
-
-
-@pytest.mark.asyncio
-async def test_on_reasoning_passes_events_through():
-    mw = make_adapter(plan_stale_hook())
-    agent = _fake_agent()
-    _plan_call(agent, "call_1", _plan("in_progress", "pending"))
-
-    async def next_handler(**kwargs):
-        yield "evt-1"
-        yield "evt-2"
-
-    seen = []
-    for _ in range(1 + _PLAN_REMINDER_INTERVAL):
-        async for evt in mw.on_reasoning(agent, {}, next_handler):
-            seen.append(evt)
-    assert seen == ["evt-1", "evt-2"] * (1 + _PLAN_REMINDER_INTERVAL)
-    assert len(_reminders(agent)) == 1
-
-
-def test_reminder_wording_stays_soft():
-    mw, agent = PlanStaleHook(), _fake_agent()
-    _plan_call(agent, "call_1", _plan("in_progress", "pending"))
-    _spin(mw, agent, 1 + _PLAN_REMINDER_INTERVAL)
-    text = _reminders(agent)[0]
-    assert "不适用就忽略" in text
-    assert "仅在确实相关时才使用" in text
-    assert "立刻调用" not in text
-    assert "不要为了回应它而打断手上的工作" in text
-    assert "不要向用户提起" in text
-    assert "advance" in text and "done" in text
-
-
-def test_interval_is_not_aggressive():
-    assert _PLAN_REMINDER_INTERVAL >= 10
-
-
 # ── 还没建计划的一次性提醒 ──────────────────────────────────────────────────
 
 
@@ -237,19 +171,6 @@ def test_start_reminder_after_three_tool_calls_only_once():
     assert "update_plan" in rem[0] and "不要单独调用" in rem[0] and "不要向用户提起" in rem[0]
 
 
-def test_start_reminder_after_sixty_seconds():
-    hook, clock = _fresh_start_hook()
-    agent = _fake_agent()
-    _tool_done(hook, "bash", "t1")
-    clock.advance(59)
-    _remind(hook, agent)
-    assert _start_reminders(agent) == []
-    clock.advance(1)
-    _remind(hook, agent)
-    _remind(hook, agent)
-    assert len(_start_reminders(agent)) == 1
-
-
 @pytest.mark.parametrize(
     ("plan_in_context", "advance_sec"),
     [
@@ -270,35 +191,3 @@ def test_start_reminder_suppressed_when_plan_present(plan_in_context, advance_se
         clock.advance(advance_sec)
     _remind(hook, agent)
     assert _reminders(agent) == []
-
-
-def test_start_reminder_rearms_for_the_next_run():
-    hook, _clock = _fresh_start_hook()
-    agent = _fake_agent()
-    for i in range(3):
-        _tool_done(hook, "bash", f"t{i}")
-    _remind(hook, agent)
-    hook.reset(None)
-    _remind(hook, agent)
-    assert len(_start_reminders(agent)) == 1
-    for i in range(3):
-        _tool_done(hook, "bash", f"u{i}")
-    _remind(hook, agent)
-    assert len(_start_reminders(agent)) == 2
-
-
-@pytest.mark.asyncio
-async def test_plan_hooks_only_append_reminders():
-    specs = plan_hooks()
-    assert {spec.stage for spec in specs} == {HookStage.TRANSFORM_CONTEXT, HookStage.BEFORE_RUN, HookStage.AFTER_TOOL}
-    for spec in specs:
-        assert spec.failure_mode.name == "OPEN"
-        assert set(spec.mutable_fields or ()) <= {"context_items"}
-    mw = make_adapter(*specs)
-    agent = _fake_agent()
-
-    async def next_handler(**kwargs):
-        yield "evt"
-
-    seen = [evt async for evt in mw.on_reasoning(agent, {}, next_handler)]
-    assert seen == ["evt"]

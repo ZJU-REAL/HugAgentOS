@@ -1,7 +1,7 @@
 // POSIX managed children: own process group, SIGTERM → 3 s → SIGKILL to the whole group.
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { ManagedChild, SpawnOptions } from '../contracts/index.ts';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { errorText } from '../util/errors.ts';
 
 const STOP_GRACE_MS = 3_000;

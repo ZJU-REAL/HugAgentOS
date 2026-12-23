@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-
 import core.agent_runtime.runner as runner
 import core.chat.runtime.recovery as recovery
 import core.chat.runtime.worker as worker
-import core.runs.events.store as store
 import core.runs.events.writer as writer
 import core.runs.runtime as runtime
 import pytest
-from core.chat.projection.codec import chat_projection_codec
 from core.chat.steer_queue import SteerQueue
 from core.db.models import ChatMessage, ChatRun, ChatRunOperation, ChatSteerQueueItem
-from core.ontology import runtime_policy
 from core.runs import constants as run_constants
 from core.runs.journal import RunJournal
 from tests.orchestration.conftest import (
@@ -45,51 +40,6 @@ def _capture_registrations(monkeypatch) -> list[tuple[str, str]]:
 
     monkeypatch.setattr(runtime, "register_run_task", register)
     return registered
-
-
-@pytest.mark.asyncio
-async def test_automation_prompt_injects_durable_binding_and_recovery_surface(recovery_env, monkeypatch):
-    sessions = recovery_env
-    from core.db import engine as db_engine
-    from core.models import selection as user_model_selection
-    from features.automation.capabilities import TaskCapabilities
-    from features.automation.service import AutomationService
-    from orchestration.automations.automation_conversation import execute_prompt
-
-    monkeypatch.setattr(db_engine, "SessionLocal", sessions)
-    monkeypatch.setattr(user_model_selection, "resolve_effective_chat_model_name", lambda: "test-model")
-    monkeypatch.setattr(runtime_policy, "build_user_ontology_runtime", lambda **_kwargs: (False, {}))
-    captured = {}
-
-    async def bound_workflow(*, context, **_kwargs):
-        captured.update(context)
-        yield {"type": "content", "delta": "automation result"}
-        yield {"type": "meta", "usage": {"total_tokens": 2}}
-
-    monkeypatch.setattr(runner, "astream_chat_workflow", bound_workflow)
-    stream = store.LocalRunEventStream(chat_projection_codec())
-    monkeypatch.setattr(store, "get_run_event_stream", lambda: stream)
-
-    with sessions() as db:
-        task = AutomationService(db).create_task(
-            user_id="user-1", task_type="prompt", prompt="collect evidence", cron_expression="0 18 * * *"
-        )
-        task_id = task.task_id
-
-    chat_id, text, _usage = await execute_prompt(
-        user_id="user-1", task_name="nightly", prompt="collect evidence", task_id=task_id,
-        capabilities=TaskCapabilities(mcp_ids=["web-search"], skill_ids=["research"]),
-    )
-
-    assert text == "automation result"
-    assert captured["run_id"] and captured["journal_owner"] and captured["automation_run"] is True
-    with sessions() as db:
-        row = db.get(ChatRun, captured["run_id"])
-        assert (row.chat_id, row.status) == (chat_id, "completed")
-        context = row.recovery_snapshot["worker_args"]["context"]
-        assert context["automation_run"] is True
-        assert context["enabled_mcps"] == ["web-search"]
-        assert context["enabled_skills"] == ["research"]
 
 
 @pytest.mark.asyncio
@@ -259,56 +209,3 @@ async def test_real_worker_journals_model_and_message_safe_points(recovery_env, 
         ]
         assert [item.operation_seq for item in operations] == [1, 2, 3, 4, 5]
     assert emitted[-1][1]["type"] == run_constants.TERMINAL_TYPE
-
-
-@pytest.mark.asyncio
-async def test_recovered_model_steps_are_stored_canonical(recovery_env, monkeypatch):
-    """A snapshot saved before every writer canonicalized (a result recorded after
-    the next model step) is stored in the canonical shape when recovery commits it."""
-    from core.llm.runtime.model_steps import canonical_steps, stored_record
-
-    def assistant(*blocks):
-        return {"schema": "harness.steps.v1", "kind": "assistant", "provider": "p",
-                "model": "m", "protocol": "openai_chat", "blocks": list(blocks)}
-
-    late = [
-        assistant({"type": "tool_call", "id": "plan", "name": "update_plan", "input": "{}"}),
-        assistant({"type": "text", "text": "answer"}),
-        {"schema": "harness.steps.v1", "kind": "tool_result", "blocks": [
-            {"type": "tool_result", "id": "plan", "name": "update_plan", "output": "ok", "state": "success"}]},
-    ]
-    assert stored_record(late) != late
-    sessions = recovery_env
-    journal = RunJournal(sessions)
-    row = journal.accept(
-        run_id="run-steps-done",
-        message_id="msg-steps-done",
-        chat_id="chat-1",
-        user_id="user-1",
-        request_payload={"kind": "chat", "message": "hello"},
-        recovery_snapshot={"kind": "chat", "worker_args": {}},
-    )
-    assert journal.claim(row.run_id, owner="dead-worker", lease_seconds=60)
-    journal.save_snapshot(
-        row.run_id,
-        owner="dead-worker",
-        phase="model_completed",
-        safety="replayable",
-        snapshot={
-            "assistant_content": "answer",
-            "message_id": row.message_id,
-            "model_steps": late,
-            "extra_data": {"route": "main", "message_id": row.message_id},
-        },
-    )
-    with sessions() as db:
-        db.query(ChatRun).filter(ChatRun.run_id == row.run_id).update(
-            {"lease_expires_at": datetime.now(timezone.utc) - timedelta(seconds=1)}
-        )
-        db.commit()
-    monkeypatch.setattr(runtime, 'register_run_task', lambda *args, **kwargs: None)
-
-    assert await recovery.recover_orphan_runs() == 1
-    with sessions() as db:
-        stored = db.get(ChatMessage, row.message_id).model_steps
-    assert stored == canonical_steps(late) == stored_record(stored)

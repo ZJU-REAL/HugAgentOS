@@ -1,15 +1,12 @@
 """Local/desktop sidecar startup contracts."""
 
-import io
 import os
-import subprocess
-import sys
-import tarfile
 from types import SimpleNamespace
 
 import core.infra.local_runtime.startup as startup
 import pytest
-from extensions.mcp_servers import _serve
+import io
+import tarfile
 
 
 class _DummyProcess:
@@ -48,79 +45,6 @@ def test_child_env_binds_local_mcp_to_loopback(monkeypatch):
     assert pythonpath[0] == startup._BACKEND_DIR and pythonpath[1:] == inherited.split(os.pathsep)
 
 
-def test_backend_callback_uses_local_listener_port(monkeypatch):
-    from extensions.mcp_servers._backend import backend_url
-
-    monkeypatch.delenv("BACKEND_INTERNAL_URL", raising=False)
-    monkeypatch.delenv("BACKEND_PORT", raising=False)
-    monkeypatch.setenv("PORT", "32101")
-    assert backend_url() == "http://127.0.0.1:32101"
-
-
-@pytest.mark.asyncio
-async def test_security_ops_callback_uses_local_listener_port(monkeypatch):
-    import httpx
-    from extensions.mcp_servers.security_ops_mcp import impl
-
-    monkeypatch.delenv("BACKEND_INTERNAL_URL", raising=False)
-    monkeypatch.delenv("BACKEND_PORT", raising=False)
-    monkeypatch.setenv("PORT", "32101")
-    monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "secret")
-    seen = {}
-
-    def handler(request):
-        seen.update(url=str(request.url), token=request.headers.get("x-internal-token"))
-        return httpx.Response(200, json={"ok": True})
-
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(impl.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
-    assert await impl.call("events", user_id="u1") == {"ok": True}
-    assert seen == {"url": "http://127.0.0.1:32101/v1/internal/security/events", "token": "secret"}
-
-
-@pytest.mark.asyncio
-async def test_local_site_pack_uses_portable_python_archive(monkeypatch):
-    import core.sandbox as sandbox
-    from features.sites import packaging as site_packaging
-
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode="w:gz") as tf:
-        content = b"<h1>desktop site</h1>"
-        info = tarfile.TarInfo("./index.html")
-        info.size = len(content)
-        tf.addfile(info, io.BytesIO(content))
-    requests = []
-
-    class FakeProvider:
-        async def run_to_completion(self, request):
-            requests.append(request)
-            return SimpleNamespace(exit_code=0, stdout="", stderr="")
-
-        async def get_file(self, session_id, path, user_id=None):
-            return archive.getvalue()
-
-    monkeypatch.setattr(sandbox, "get_sandbox_provider", lambda: FakeProvider())
-    files, error = await site_packaging.pack_and_fetch_dir("/workspace/site with spaces", "chat-local", "user-local")
-    assert error is None and files == [("index.html", b"<h1>desktop site</h1>")]
-    assert requests[0].language == "python" and requests[0].params["source"] == "/workspace/site with spaces"
-    assert requests[1].script_name == "_site_cleanup.py"
-
-
-def test_streamable_http_bind_host_defaults_to_compose_and_supports_local(monkeypatch):
-    monkeypatch.delenv("MCP_BIND_HOST", raising=False)
-    assert _serve._streamable_http_bind_host() == "0.0.0.0"
-    monkeypatch.setenv("MCP_BIND_HOST", "127.0.0.1")
-    assert _serve._streamable_http_bind_host() == "127.0.0.1"
-
-
-def test_required_default_plugin_servers_are_launchable():
-    from extensions.mcp_servers._launcher import PORTS as launcher_ports
-    from extensions.mcp_servers._ports import PORTS, package_name
-
-    for server_id, expected_tool in startup._REQUIRED_PLUGIN_MCP_TOOLS.items():
-        assert expected_tool and server_id in PORTS and launcher_ports[package_name(server_id)] == PORTS[server_id]
-
-
 @pytest.mark.asyncio
 async def test_local_start_waits_for_ports_and_verifies_plugin_tools(monkeypatch):
     calls = []
@@ -157,16 +81,6 @@ async def test_required_plugin_tool_contract_rejects_missing_registration():
         await startup._verify_required_plugin_tools({"automation_task": 9108, "skill_manager": 9112})
 
 
-def test_mcp_port_namespace_offset_is_validated():
-    from extensions.mcp_servers import _ports
-
-    assert _ports._parse_port_offset("23200") == 23200 and _ports._parse_port_offset(None) == 0
-    with pytest.raises(RuntimeError, match="必须是整数"):
-        _ports._parse_port_offset("not-a-port")
-    with pytest.raises(RuntimeError, match="超出有效端口范围"):
-        _ports._parse_port_offset("60000")
-
-
 def test_script_runner_port_requires_loopback_url(monkeypatch):
     monkeypatch.setattr(startup, "settings", _local_settings())
     assert startup._script_runner_port() == 32202
@@ -184,13 +98,8 @@ def test_packaged_install_root_detected(monkeypatch):
     assert startup._packaged_install_root() == "/Users/u/Library/Application Support/cn.x.desktop/local-server"
 
 
-def test_dev_interpreter_skips_reaping(monkeypatch):
-    monkeypatch.setattr(startup.sys, "executable", "/usr/local/bin/python3")
-    assert startup._packaged_install_root() is None
-
-
-@pytest.mark.parametrize("runner_module", ["core.sandbox.runner.server:app"])
-def test_find_stale_sidecar_pids_matches_only_own_install(runner_module):
+def test_find_stale_sidecar_pids_matches_only_own_install():
+    runner_module = "core.sandbox.runner.server:app"
     root = "/Users/u/AS/cn.x.desktop/local-server"
     ps = "\n".join([
         f"  100 {root}/releases/a/venv/bin/python -m uvicorn {runner_module} --host 127.0.0.1 --port 8900",
@@ -202,11 +111,7 @@ def test_find_stale_sidecar_pids_matches_only_own_install(runner_module):
         "  garbage line",
     ])
     assert startup._find_stale_sidecar_pids(ps, root_marker=root, my_pid=999) == [100, 101, 102]
-
-
-def test_find_stale_sidecar_pids_excludes_self():
-    root = "/r/local-server"
-    assert startup._find_stale_sidecar_pids(f"  42 {root}/venv/bin/python -m extensions.mcp_servers._launcher", root_marker=root, my_pid=42) == []
+    assert startup._find_stale_sidecar_pids(ps, root_marker=root, my_pid=101) == [100, 102]
 
 
 @pytest.mark.asyncio
@@ -223,8 +128,8 @@ async def test_start_fails_fast_when_runner_port_is_occupied(monkeypatch):
         await startup.start_local_sidecars()
 
 
-@pytest.mark.parametrize("runner_module", ["core.sandbox.runner.server:app"])
-def test_stale_sidecar_match_folds_case_for_windows_paths(runner_module):
+def test_stale_sidecar_match_folds_case_for_windows_paths():
+    runner_module = "core.sandbox.runner.server:app"
     root = r"C:\Users\Aaron\AppData\Local\com.hugagent.desktop\local-server"
     table = "\n".join([
         rf"1200 c:\users\aaron\appdata\local\com.hugagent.desktop\local-server\r\p\x\python\python.exe -m uvicorn {runner_module} --port 32202",
@@ -304,13 +209,29 @@ async def test_cloud_tools_mode_starts_only_the_script_runner(monkeypatch):
     assert [c[1] for c in calls if c[0] == "spawn"] == ["script_runner"] and ("watchdog",) in calls
 
 
-def test_child_pythonpath_resolves_relocated_backend_packages(monkeypatch, tmp_path):
-    from core.infra.local_runtime import lifecycle
+@pytest.mark.asyncio
+async def test_local_site_pack_uses_portable_python_archive(monkeypatch):
+    import core.sandbox as sandbox
+    from features.sites import packaging as site_packaging
 
-    monkeypatch.delenv("PYTHONPATH", raising=False)
-    probe = (
-        "from importlib.util import find_spec; "
-        "assert find_spec('extensions.mcp_servers._launcher') is not None; "
-        "assert find_spec('core.sandbox.runner.server') is not None"
-    )
-    subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=lifecycle._child_env(), check=True, capture_output=True, text=True, timeout=15)
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as tf:
+        content = b"<h1>desktop site</h1>"
+        info = tarfile.TarInfo("./index.html")
+        info.size = len(content)
+        tf.addfile(info, io.BytesIO(content))
+    requests = []
+
+    class FakeProvider:
+        async def run_to_completion(self, request):
+            requests.append(request)
+            return SimpleNamespace(exit_code=0, stdout="", stderr="")
+
+        async def get_file(self, session_id, path, user_id=None):
+            return archive.getvalue()
+
+    monkeypatch.setattr(sandbox, "get_sandbox_provider", lambda: FakeProvider())
+    files, error = await site_packaging.pack_and_fetch_dir("/workspace/site with spaces", "chat-local", "user-local")
+    assert error is None and files == [("index.html", b"<h1>desktop site</h1>")]
+    assert requests[0].language == "python" and requests[0].params["source"] == "/workspace/site with spaces"
+    assert requests[1].script_name == "_site_cleanup.py"

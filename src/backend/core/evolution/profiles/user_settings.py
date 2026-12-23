@@ -3,12 +3,12 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 from core.db.engine import SessionLocal
 import logging
-from core.evolution.constants import PRIVACY_PRIVATE, PRIVACY_TENANT
+from core.evolution.constants import PREFS_KEY, PRIVACY_PRIVATE, PRIVACY_TENANT
 
 SETTING_KEY = "evolution_contribution_enabled"
 
-
 logger = logging.getLogger(__name__)
+
 
 def is_contribution_enabled(metadata: Optional[Dict[str, Any]]) -> bool:
     """Whether this user's episodes may feed the evolution loop.
@@ -20,7 +20,6 @@ def is_contribution_enabled(metadata: Optional[Dict[str, Any]]) -> bool:
     *within the tenant*: nothing here enables cross-tenant sharing.
     """
     from core.evolution.profiles.prefs import normalise
-    from core.evolution.constants import PREFS_KEY
 
     if not metadata:
         return False

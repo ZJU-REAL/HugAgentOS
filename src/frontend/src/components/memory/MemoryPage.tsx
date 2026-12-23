@@ -28,7 +28,6 @@ export function MemoryPage() {
   return learning ? <Page title={t('学习设置')}><Suggestions /><LearningSettings /></Page> : null;
 }
 
-/** 记下的做法、关于你的档案和图谱。 */
 function Memories({ learning }: { learning: boolean }) {
   const { memoryItems, memoryLoading, memoryProfile, memoryGraph, memoryGraphEnabled, memoryEnabled, memoryServiceAvailable,
     loadMemoryAllLayers, loadMemorySettings, loadMemories, loadMemoryProfile, loadMemoryGraph, removeMemory, toggleMemory } = useSettingsStore(useShallow(s => ({
@@ -41,7 +40,6 @@ function Memories({ learning }: { learning: boolean }) {
   const [view, setView] = useState<'list' | 'graph' | 'profile' | 'learning'>('list');
   const [query, setQuery] = useState('');
   useEffect(() => { void loadMemorySettings(); void loadMemoryAllLayers(); }, [loadMemorySettings, loadMemoryAllLayers]);
-  // The graph is only read once its view is opened.
   const graphOpen = view === 'graph';
   useEffect(() => { if (graphOpen) void loadMemoryGraph(); }, [graphOpen, loadMemoryGraph]);
   const entries = useMemo(() => profileEntries(memoryProfile?.content_md || ''), [memoryProfile?.content_md]);

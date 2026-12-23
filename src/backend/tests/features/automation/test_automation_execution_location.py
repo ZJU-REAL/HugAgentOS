@@ -14,6 +14,10 @@ from sqlalchemy import create_engine
 from tests.db_support import session_factory, share_factory
 
 
+async def _authorize():
+    return None
+
+
 @pytest.fixture
 def local_project(tmp_path, monkeypatch):
     monkeypatch.setattr("core.config.local_mode.local_mode_enabled", lambda: True)
@@ -22,7 +26,6 @@ def local_project(tmp_path, monkeypatch):
     engine = create_engine(f"sqlite:///{tmp_path / 'local.sqlite'}")
     Base.metadata.create_all(engine)
     factory = session_factory(engine)
-    import core.db.engine as engine_module
     share_factory(monkeypatch, factory)
     with factory() as db:
         db.add(Project(project_id="local-project", owner_user_id="owner", kind="local",
@@ -39,9 +42,8 @@ def desktop_identity(local_project, monkeypatch):
     import json
     import time
 
-    from features.desktop.capabilities import registry, skills
+    from features.desktop.capabilities import registry
     from core.db.models import UserShadow
-    from features.desktop.bridge import client as bridge
 
     factory, _ = local_project
     monkeypatch.setattr(registry, "SessionLocal", factory)
@@ -95,6 +97,10 @@ def test_local_task_captures_project_and_revalidates_binding(local_project, monk
             task_execution_context(db, task)
 
 
+
+
+
+
 @pytest.mark.asyncio
 async def test_scheduler_restores_project_into_real_run_context(local_project, monkeypatch):
     factory, path = local_project
@@ -131,55 +137,6 @@ async def test_scheduler_restores_project_into_real_run_context(local_project, m
         assert db.get(ChatSession, chat_id).project_id == "local-project"
 
 
-@pytest.mark.asyncio
-async def test_local_conversation_creation_uses_authorized_project(local_project, desktop_identity):
-    import json
-    from types import SimpleNamespace
-
-    from core.db.models import ChatSession
-    from features.automation.tool_routing import creation_arguments, local_automation_result
-    from core.runs.journal import RunJournal
-    from core.harness.tool_effect_context import CURRENT_TOOL_EFFECT
-    from core.runs.tool_effects.journal import ToolEffectJournal
-    factory, _ = local_project
-    with factory() as db:
-        db.add(ChatSession(chat_id="bound-chat", user_id="owner", title="report", project_id="local-project"))
-        db.commit()
-    journal = RunJournal(factory)
-    journal.accept(run_id="bound-run", message_id="bound-msg", chat_id="bound-chat",
-                   user_id="owner", request_payload={}, recovery_snapshot={})
-    assert journal.claim("bound-run", owner="worker", lease_seconds=300)
-    args = creation_arguments({"cron_expression": "0 18 * * *", "prompt": "report"}, "owner", "bound-chat")
-    assert args["execution_location"] == "local" and args["project_id"] == "local-project"
-    intent = ToolEffectJournal(factory).begin_intent(run_id="bound-run", owner="worker",
-        claim_owner="call", tool_call_id="call", tool_name="create_scheduled_task",
-        args=args, recovery_policy="reconcile").intent
-    async def authorize():
-        return None
-    token = CURRENT_TOOL_EFFECT.set(SimpleNamespace(effect_id=intent.effect_id, run_id="bound-run"))
-    try:
-        result = await local_automation_result("automation", "create_scheduled_task",
-                    {**args, "tool_effect_id": intent.effect_id}, {"x-chat-id": "bound-chat"}, authorize=authorize)
-        data = json.loads(result.content[0].text)
-        assert data["ok"] and data["task"]["execution_location"] == "local"
-        assert data["task"]["project_id"] == "local-project"
-        async def revoked():
-            raise ValueError("authorization revoked")
-        with pytest.raises(ValueError, match="revoked"):
-            await local_automation_result("automation", "delete_scheduled_task",
-                {"task_ref": data["task"]["task_id"], "execution_location": "local"},
-                {"x-chat-id": "bound-chat"}, authorize=revoked)
-        with factory() as db:
-            from features.automation.models import ScheduledTask
-            assert db.get(ScheduledTask, data["task"]["task_id"]) is not None
-        desktop_identity("account-b", "cloud-other")
-        with pytest.raises(ValueError, match="账号"):
-            await local_automation_result("automation", "create_scheduled_task",
-                    {**args, "tool_effect_id": intent.effect_id}, {"x-chat-id": "bound-chat"}, authorize=authorize)
-    finally:
-        CURRENT_TOOL_EFFECT.reset(token)
-
-
 def test_public_urls_are_not_host_paths():
     from features.automation.execution import references_host_path
     assert not references_host_path("Summarize https://example.com/news")
@@ -199,10 +156,11 @@ def local_chat(local_project, desktop_identity):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["switch", "logout", "server"])
-async def test_local_task_rejects_identity_change_during_authorization(local_chat, change):
+@pytest.mark.parametrize("change", ["switch", "logout", "server", "queued"])
+async def test_local_task_rejects_identity_change_before_execution(local_chat, change, monkeypatch):
+    import asyncio
+
     from core.harness.capability_errors import CloudUnavailable
-    from features.desktop.bridge import client as bridge
     from features.automation.tool_routing import local_automation_result
     from extensions.mcp_servers.automation_task_mcp import impl
 
@@ -211,8 +169,18 @@ async def test_local_task_rejects_identity_change_during_authorization(local_cha
             local_chat("account-b", "cloud-other")
         elif change == "server":
             local_chat(cloud_base="https://other.example.com")
-        else:
+        elif change == "logout":
             bridge_client_state.state = None
+
+    if change == "queued":
+        # The account switches after authorization, while the call waits for a thread.
+        original = asyncio.to_thread
+
+        async def queued_dispatch(function, *args, **kwargs):
+            local_chat("account-b", "cloud-other")
+            return await original(function, *args, **kwargs)
+
+        monkeypatch.setattr(asyncio, "to_thread", queued_dispatch)
 
     with pytest.raises(CloudUnavailable):
         await local_automation_result(
@@ -254,13 +222,10 @@ async def test_mapped_account_can_manage_local_tasks(local_chat):
 
     from features.automation.tool_routing import local_automation_result
 
-    async def authorize():
-        return None
-
     async def call(tool, **arguments):
         result = await local_automation_result(
             "automation", tool, {"execution_location": "local", **arguments},
-            {"x-chat-id": "local-chat"}, authorize=authorize)
+            {"x-chat-id": "local-chat"}, authorize=_authorize)
         data = json.loads(result.content[0].text)
         assert data["ok"], data
         return data
@@ -276,31 +241,6 @@ async def test_mapped_account_can_manage_local_tasks(local_chat):
     assert (await call("list_scheduled_tasks"))["count"] == 0
 
 
-@pytest.mark.asyncio
-async def test_local_task_rejects_account_switch_before_queued_dispatch(local_chat, monkeypatch):
-    import asyncio
-
-    from core.harness.capability_errors import CloudUnavailable
-    from features.automation.tool_routing import local_automation_result
-    from extensions.mcp_servers.automation_task_mcp import impl
-
-    original = asyncio.to_thread
-
-    async def queued_dispatch(function, *args, **kwargs):
-        local_chat("account-b", "cloud-other")
-        return await original(function, *args, **kwargs)
-
-    monkeypatch.setattr(asyncio, "to_thread", queued_dispatch)
-
-    async def authorize():
-        return None
-
-    with pytest.raises(CloudUnavailable):
-        await local_automation_result(
-            "automation", "create_scheduled_task",
-            {"cron_expression": "0 * * * *", "prompt": "report"},
-            {"x-chat-id": "local-chat"}, authorize=authorize)
-    assert impl.list_tasks(user_id="owner")["count"] == 0
 
 @pytest.mark.asyncio
 async def test_scheduled_loop_passes_authorized_local_project_to_executor(local_project, monkeypatch):

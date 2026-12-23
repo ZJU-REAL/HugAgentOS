@@ -42,10 +42,7 @@ async def execute(user, operation, args, origin=None):
 
 
 def _execute_in_session(db, user, operation, args, origin):
-    from core.chat.operations import history
-    from core.chat.operations import runs as run_views
-    from core.chat.operations import schemas as models
-    from core.chat.operations import sessions
+    from core.chat.operations import history, runs as run_views, schemas as models, sessions
 
     if operation == "chat.list":
         result = sessions.list_chats(

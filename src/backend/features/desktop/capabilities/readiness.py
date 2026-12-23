@@ -11,7 +11,7 @@ from contextvars import copy_context
 from features.desktop.capabilities import registry, store
 from features.desktop.capabilities.dependency import Context, Inspector, allowed_model_ids, skill_definition
 from core.harness.capability_errors import CapabilityError
-from core.capabilities.constants import LOCAL_PROFILE
+from core.capabilities.constants import BUILTIN_PROFILE, LOCAL_PROFILE
 
 def context_for_user(user_id, *, available_mcp=()):
     try:
@@ -31,8 +31,7 @@ def context_for_user(user_id, *, available_mcp=()):
         available_mcp=set(available_mcp),
         available_models=models,
         available_kb=kbs,
-        # One read for the whole page: each item and every component it declares
-        # used to be looked up on a session of its own.
+        # One read for the whole page instead of one session per item and component.
         installations={
             row.install_id: row for row in registry.list_installations(include_removed=True)
         },
@@ -182,7 +181,6 @@ class _BindingInspector(Inspector):
                 parts = key.split(":", 2)
                 if len(parts) != 3 or parts[0] != kind:
                     return None, None, None
-                from core.capabilities.constants import BUILTIN_PROFILE
                 if parts[1] not in (LOCAL_PROFILE, BUILTIN_PROFILE) and (
                     parts[1] != skill_account.current_account_profile()
                     or not skill_account.account_authorized_for(self.context.user_id)

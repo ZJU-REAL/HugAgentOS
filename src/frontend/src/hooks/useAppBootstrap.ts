@@ -59,7 +59,6 @@ export function useAppBootstrap(chatSurface: boolean) {
     }
   };
 
-  // Dynamically apply page title + favicon from config
   useEffect(() => {
     const pt = pageConfig.branding.page_title;
     if (pt && typeof document !== 'undefined') document.title = pt;

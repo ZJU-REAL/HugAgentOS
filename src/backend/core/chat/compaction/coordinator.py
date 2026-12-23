@@ -172,9 +172,7 @@ class CompactionCoordinator:
             history, inputs = hooked["history"], hooked["budget"]
             inputs["messages"] = history
             if "system_prompt" not in inputs:
-                from core.chat.compaction.summary import _load_base_system_prompt
-
-                inputs["system_prompt"] = await run_db(_load_base_system_prompt)
+                inputs["system_prompt"] = await run_db(summary_model._load_base_system_prompt)
 
             estimate = budget.estimate_context_budget(**inputs)
             active_tokens = estimate["total_estimated_tokens"]

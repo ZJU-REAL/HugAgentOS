@@ -1,4 +1,4 @@
-"""Site hosting service — publishing / hosted file retrieval / management for chat-built sites."""
+"""Publishing and hosted file retrieval of chat-built sites."""
 
 from __future__ import annotations
 
@@ -108,8 +108,7 @@ class SiteService(SiteManagementMixin):
                 description=description, scope_id=site_scope_ref(site), build_info=build_info,
             )
 
-        _, total = self.repo.list_by_user(user_id, page=1, page_size=1)
-        if total >= MAX_SITES_PER_USER:
+        if self.repo.count_by_user(user_id) >= MAX_SITES_PER_USER:
             raise BadRequestError(f"站点数量已达上限（{MAX_SITES_PER_USER} 个），请先删除不用的站点")
         if project_id:
             from core.auth.edition import resolve_project_permission

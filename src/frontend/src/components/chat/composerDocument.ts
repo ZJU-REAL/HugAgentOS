@@ -2,7 +2,7 @@ import type { Editor, JSONContent } from '@tiptap/core';
 import type { ComposerDraft } from '../../stores/composerStore';
 import type { ChatCommand } from '../../utils/projectCommands';
 import type { ReferencableChat } from '../../types';
-import { insertChipAtStart, removeChipsOfType } from './composerEditorDom';
+import { insertRichChip, removeRichChips } from './composerRichText';
 
 const CAPABILITIES = [
   ['mention', 'activeMention', '@'], ['skill', 'activeSkill', '/'],
@@ -32,24 +32,24 @@ export function snapshotComposer(editor: Editor): Partial<ComposerDraft> {
 export function restoreComposer(editor: Editor, draft: ComposerDraft) {
   if (draft.document) editor.chain().setContent(draft.document, { emitUpdate: false }).setMeta('addToHistory', false).run();
   else editor.chain().setContent(draft.input, { contentType: 'markdown', emitUpdate: false }).setMeta('addToHistory', false).run();
-  const element = editor.view.dom as HTMLElement;
+  const insertAtStart = (chip: string, prefix: string, chipName: string, value: unknown) => insertRichChip(editor, { chip, prefix, chipName, value }, true);
   const stored = snapshotComposer(editor);
   const reconcile = (type: string, current: unknown, target: unknown, insert: () => void) => {
     if (JSON.stringify(current) === JSON.stringify(target)) return;
-    removeChipsOfType(element, type);
+    removeRichChips(editor, type);
     insert();
   };
   for (const [type, field, prefix] of CAPABILITIES) {
     const value = draft[field];
     reconcile(type, stored[field], value, () => {
-      if (value) insertChipAtStart(element, prefix, value.name, 'jx-editorChip--' + type, type, value);
+      if (value) insertAtStart(type, prefix, value.name, value);
     });
   }
   reconcile('command', stored.activeCommand, draft.activeCommand, () => {
-    if (draft.activeCommand) insertChipAtStart(element, '/', draft.activeCommand.label, 'jx-editorChip--command', 'command', draft.activeCommand);
+    if (draft.activeCommand) insertAtStart('command', '/', draft.activeCommand.label, draft.activeCommand);
   });
   reconcile('chat', stored.referencedChats, draft.referencedChats, () => {
-    for (const chat of [...draft.referencedChats].reverse()) insertChipAtStart(element, '', chat.title, 'jx-editorChip--chat', 'chat', chat);
+    for (const chat of [...draft.referencedChats].reverse()) insertAtStart('chat', '', chat.title, chat);
   });
 }
 export function sameDocument(a: JSONContent | null, b: JSONContent | null): boolean {

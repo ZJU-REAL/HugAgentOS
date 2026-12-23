@@ -40,12 +40,14 @@ class RedisEphemeralState:
     async def keys(self, prefix: str) -> list[str]:
         return [key async for key in get_redis().scan_iter(match=prefix + "*", count=128)]
 
-    async def _watch_and_apply(self, key: str, expected: str, apply) -> bool:
+    async def _watch_and_apply(self, expected: dict[str, Optional[str]], apply) -> bool:
         async with get_redis().pipeline() as pipe:
             try:
-                await pipe.watch(key)
-                if await pipe.get(key) != expected:
-                    return False
+                if expected:
+                    await pipe.watch(*expected)
+                    for k, v in expected.items():
+                        if await pipe.get(k) != v:
+                            return False
                 pipe.multi()
                 apply(pipe)
                 await pipe.execute()
@@ -55,10 +57,10 @@ class RedisEphemeralState:
 
     async def compare_exchange(self, key: str, expected: str, value: str, *, ttl: int) -> bool:
         expiry = _seconds(ttl)
-        return await self._watch_and_apply(key, expected, lambda p: p.set(key, value, ex=expiry))
+        return await self._watch_and_apply({key: expected}, lambda p: p.set(key, value, ex=expiry))
 
     async def release(self, key: str, token: str) -> bool:
-        return await self._watch_and_apply(key, token, lambda p: p.delete(key))
+        return await self._watch_and_apply({key: token}, lambda p: p.delete(key))
 
     async def get(self, key: str) -> Optional[str]:
         return await get_redis().get(key)
@@ -70,32 +72,17 @@ class RedisEphemeralState:
         self, expected: dict[str, Optional[str]], values: dict[str, str], *, remove: tuple[str, ...] = (), ttl: int,
     ) -> bool:
         expiry = _seconds(ttl)
-        async with get_redis().pipeline() as pipe:
-            try:
-                if expected:
-                    await pipe.watch(*expected)
-                    for k, v in expected.items():
-                        if await pipe.get(k) != v:
-                            return False
-                pipe.multi()
-                for k, v in values.items():
-                    pipe.set(k, v, ex=expiry)
-                if remove:
-                    pipe.delete(*remove)
-                await pipe.execute()
-                return True
-            except WatchError:
-                return False
+
+        def apply(pipe):
+            for k, v in values.items():
+                pipe.set(k, v, ex=expiry)
+            if remove:
+                pipe.delete(*remove)
+
+        return await self._watch_and_apply(expected, apply)
 
     async def take(self, key: str) -> Optional[str]:
-        redis = get_redis()
-        try:
-            return await redis.getdel(key)
-        except AttributeError:  # pragma: no cover
-            value = await redis.get(key)
-            if value is not None:
-                await redis.delete(key)
-            return value
+        return await get_redis().getdel(key)
 
     async def drop(self, *keys: str) -> None:
         if keys:
@@ -114,7 +101,7 @@ class RedisEphemeralState:
         ttl_ms = _seconds(ttl) * 1000
         if await get_redis().set(key, token, px=ttl_ms, nx=True):
             return True
-        return await self._watch_and_apply(key, token, lambda p: p.pexpire(key, ttl_ms))
+        return await self._watch_and_apply({key: token}, lambda p: p.pexpire(key, ttl_ms))
 
 
 class LocalEphemeralState:

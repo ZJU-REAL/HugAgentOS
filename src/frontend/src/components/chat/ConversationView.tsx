@@ -17,6 +17,7 @@ import { isForkedHistory } from '../../utils/forkHistory';
 import { t } from '../../i18n';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
+import type { ComposerActions, InputAreaProps } from './composerTypes';
 import { FileConfirmBar } from './FileConfirmBar';
 import { DesignPickerCard } from './DesignPickerCard';
 import { AskUserQuestionComposer } from './AskUserQuestionComposer';
@@ -36,12 +37,10 @@ const SCROLL_BTN_EXIT = { opacity: 0, y: 6, transition: { duration: 0.12, ease: 
 const SCROLL_BTN_TRANSITION = { duration: 0.2, ease: EASE.brandOut };
 const PLAN_STATUS: Record<string, StripStep['status']> = { running: 'running', success: 'done', failed: 'failed' };
 
-interface ConversationViewProps {
+interface ConversationViewProps extends ComposerActions, Pick<InputAreaProps, 'placeholder' | 'disableMention'> {
   chatId: string;
   variant: ConversationVariant;
   isPaneHidden?: boolean;
-  inputRef: React.RefObject<HTMLTextAreaElement | null>;
-  fileInputRef: React.RefObject<HTMLInputElement | null>;
   onViewportMount?: (element: HTMLDivElement | null) => void;
   chatListRef: React.RefObject<HTMLDivElement | null>;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
@@ -51,26 +50,15 @@ interface ConversationViewProps {
   overlay?: ReactNode;
   composerOverride?: ReactNode;
   emptyState?: ReactNode;
-  placeholder?: string;
-  disableMention?: boolean;
   className?: string;
-  send: (text?: string) => void;
-  abort?: () => void;
-  activateQueuedMessage?: (chatId: string) => Promise<void>;
-  discardQueuedMessage?: (chatId: string) => Promise<void>;
-  continueLoop?: (chatId: string) => void;
   regenerate?: (messageIndex: number) => void;
   editAndResend?: (messageIndex: number, newContent: string) => void;
   exportChatRecord: (id: string) => Promise<void>;
-  handleFileSelect: (e: React.ChangeEvent<HTMLInputElement>, ref: React.RefObject<HTMLInputElement | null>, draftKey?: string) => void;
-  removeFile: (index: number, draftKey?: string) => void;
 }
 
 export function ConversationView({
-  chatId, variant, send, abort, activateQueuedMessage, discardQueuedMessage, continueLoop, exportChatRecord,
-  handleFileSelect, removeFile, regenerate, editAndResend,
-  inputRef, fileInputRef, chatListRef, messagesEndRef, onViewportMount, isPaneHidden = false,
-  header, listLead, footerLead, overlay, composerOverride, emptyState, placeholder, disableMention, className,
+  chatId, variant, send, exportChatRecord, regenerate, editAndResend, chatListRef, messagesEndRef, onViewportMount, isPaneHidden = false,
+  header, listLead, footerLead, overlay, composerOverride, emptyState, className, ...composer
 }: ConversationViewProps) {
   const publicChat = usePublicChat();
   const compact = variant === 'compact';
@@ -186,10 +174,7 @@ export function ConversationView({
             {!publicChat && !sending && <PlanApproval chatId={chatId} send={stableSend} />}
             {composerOverride ?? (hasPendingUserQuestion ? <AskUserQuestionComposer /> : (
               <ChatSlot name="composer">
-                <InputArea chatId={chatId} compact={compact} inputRef={inputRef} fileInputRef={fileInputRef} send={stableSend}
-                  abort={abort} activateQueuedMessage={activateQueuedMessage} discardQueuedMessage={discardQueuedMessage}
-                  continueLoop={continueLoop} handleFileSelect={handleFileSelect} removeFile={removeFile}
-                  placeholder={placeholder} disableMention={disableMention} />
+                <InputArea chatId={chatId} compact={compact} send={stableSend} {...composer} />
               </ChatSlot>
             ))}
           </div>

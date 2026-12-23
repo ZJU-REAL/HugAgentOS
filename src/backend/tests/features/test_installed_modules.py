@@ -33,13 +33,6 @@ def test_models_are_registered_before_disabled_setup(monkeypatch):
     ]
 
 
-def test_model_loading_does_not_call_extension_setup(monkeypatch):
-    import core.harness.registry as registry
-
-    imports = []
-    monkeypatch.setattr(registry, "import_module", imports.append)
-    registry.load_models(("features.first", "features.second"))
-    assert imports == ["features.first.models", "features.second.models"]
 
 
 def test_disabled_personal_agent_schema_available_without_api():

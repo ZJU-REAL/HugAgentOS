@@ -16,6 +16,7 @@ EXPECTED = {
     "api/proxy.py": "a0f22b64dd5e9f2a045d4d8e6a66a2b118cd9addb934550224945f48b67e317e",
     "services/docker/docker_service.py": "0cf2ab543c44705a7118e08135f945f732699f74a76946f419d1a91460fbcf9f",
 }
+_SERVICE = "services/docker/docker_service.py"
 LOOKUP = '''    def _owns_sandbox(self, container):
         """Resolve the actual Docker network namespace before checking ownership."""
         networks = container.attrs.get("NetworkSettings", {}).get("Networks", {})
@@ -83,6 +84,11 @@ def replace_once(source: str, old: str, new: str) -> str:
     return source.replace(old, new, 1)
 
 
+def add_imports(source: str, lines: str) -> str:
+    """Insert lines after the first import of docker_service.py."""
+    return replace_once(source, "import inspect\n", "import inspect\n" + lines)
+
+
 def patched_sources(root: Path) -> dict[str, str]:
     sources = {}
     for name, digest in EXPECTED.items():
@@ -93,31 +99,22 @@ def patched_sources(root: Path) -> dict[str, str]:
             )
         sources[name] = data.decode()
 
-    name = "services/docker/docker_service.py"
-    source = sources[name]
+    source = sources[_SERVICE]
     start = source.index("    def _get_container_by_sandbox_id(")
     end = source.index("    def _schedule_expiration(", start)
-    sources[name] = replace_once(
-        source[:start] + LOOKUP + source[end:],
-        "import inspect\n",
-        "import inspect\nfrom docker.errors import NotFound\n",
-    )
+    source = add_imports(source[:start] + LOOKUP + source[end:], "from docker.errors import NotFound\n")
 
     # Creation includes synchronous Docker and FUSE calls. Keep them off the
     # controller event loop, including volume validation and network setup.
-    name = "services/docker/docker_service.py"
-    source = sources[name]
-    source = replace_once(source, "import inspect\n",
-        "import inspect\nfrom starlette.concurrency import run_in_threadpool\n")
+    source = add_imports(source, "from starlette.concurrency import run_in_threadpool\n")
     source = replace_once(source,
         "    async def create_sandbox(self, request: CreateSandboxRequest) -> CreateSandboxResponse:\n",
         "    async def create_sandbox(self, request: CreateSandboxRequest) -> CreateSandboxResponse:\n"
         "        return await run_in_threadpool(self._create_sandbox_sync, request)\n\n"
         "    def _create_sandbox_sync(self, request: CreateSandboxRequest) -> CreateSandboxResponse:\n")
     # Every container enumeration in this process tolerates concurrent removal.
-    source = replace_once(source, "import inspect\n",
-        "import inspect\nfrom .inventory import install as install_inventory\ninstall_inventory()\n")
-    sources[name] = source
+    sources[_SERVICE] = add_imports(source,
+        "from .inventory import install as install_inventory\ninstall_inventory()\n")
 
     name = "api/lifecycle.py"
     source = sources[name]
@@ -160,13 +157,10 @@ def patched_sources(root: Path) -> dict[str, str]:
     patch_durable_expirations(sources)
     patch_namespace_mounts(sources)
 
-    name = "services/docker/docker_service.py"
-    sources[name] = replace_once(sources[name], "import inspect\n",
-        "import inspect\nfrom .object_mounts import install as install_object_mounts\ninstall_object_mounts()\n")
-    name = "services/docker/docker_service.py"
-    sources[name] = replace_once(sources[name], "import inspect\n",
-        "import inspect\nfrom .mount_recovery import EPOCH as MOUNT_EPOCH\n")
-    sources[name] = replace_once(sources[name],
+    source = add_imports(sources[_SERVICE],
+        "from .mount_recovery import EPOCH as MOUNT_EPOCH\n"
+        "from .object_mounts import install as install_object_mounts\ninstall_object_mounts()\n")
+    sources[_SERVICE] = replace_once(source,
         '        entrypoint = container.attrs.get("Config", {}).get("Cmd") or []',
         '        metadata = {**(metadata or {}), "hugagent-mount-epoch": MOUNT_EPOCH}\n'
         '        entrypoint = container.attrs.get("Config", {}).get("Cmd") or []')
@@ -183,10 +177,9 @@ async def ensure_space_mounts(sandbox_id: str, request: RecoveryRequest):
 
 
 def patch_namespace_mounts(sources):
-    name = "services/docker/docker_service.py"
-    source = sources[name]
-    source = replace_once(source, "import inspect\n",
-        "import inspect\nfrom .object_mounts import MANIFEST, mount_manifest\n"
+    source = sources[_SERVICE]
+    source = add_imports(source,
+        "from .object_mounts import MANIFEST, mount_manifest\n"
         "from .mount_recovery import initialize_mounts, cleanup_helpers\n")
     source = replace_once(source, "        self._restore_existing_sandboxes()",
         "        self._restore_existing_sandboxes()\n        cleanup_helpers(self)")
@@ -206,14 +199,12 @@ def patch_namespace_mounts(sources):
         "                self._cleanup_windows_oem_volume(sandbox_id, None)",
         "                remove_helper(self, sandbox_id)\n"
         "                self._cleanup_windows_oem_volume(sandbox_id, None)")
-    sources[name] = source
+    sources[_SERVICE] = source
 
 
 def patch_durable_expirations(sources):
-    name = "services/docker/docker_service.py"
-    source = sources[name]
-    source = replace_once(source, "import inspect\n",
-        "import inspect\nfrom .expirations import ExpirationStore\n")
+    source = sources[_SERVICE]
+    source = add_imports(source, "from .expirations import ExpirationStore\n")
     source = replace_once(source, "        self._restore_existing_sandboxes()",
         "        self._expiration_store = ExpirationStore()\n"
         "        self._restore_existing_sandboxes()")
@@ -256,16 +247,14 @@ def patch_durable_expirations(sources):
     start = source.index("        # Persist the new timeout in memory;")
     end = source.index("        return RenewSandboxExpirationResponse", start)
     source = source[:start] + "        self._schedule_expiration(sandbox_id, new_expiration)\n\n" + source[end:]
-    sources[name] = source
+    sources[_SERVICE] = source
 
 
 def patch_shared_lifecycle(sources):
     # Keep project/controller ownership and later mount recovery; restore the
     # upstream configured network and host-port endpoint implementation unchanged.
-    name = "services/docker/docker_service.py"
-    source = sources[name]
-    source = replace_once(source, "import inspect\n",
-        "import inspect\nfrom .mount_recovery import remove_helper\n")
+    source = sources[_SERVICE]
+    source = add_imports(source, "from .mount_recovery import remove_helper\n")
     start = source.index("    def _restore_existing_sandboxes(")
     end = source.index("    def _container_to_sandbox(", start)
     block = replace_once(source[start:end],
@@ -288,7 +277,7 @@ def patch_shared_lifecycle(sources):
         "        self._release_ossfs_mounts(mount_keys)\n",
         "        remove_helper(self, sandbox_id)\n"
         "        self._release_ossfs_mounts(mount_keys)\n")
-    sources[name] = source[:start] + block + source[end:]
+    sources[_SERVICE] = source[:start] + block + source[end:]
 
 
 def apply(root: Path) -> None:

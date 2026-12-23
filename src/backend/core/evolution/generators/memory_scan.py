@@ -61,16 +61,15 @@ class ScanFinding:
         }
 
 
-def _parse_time(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+def parse_time(value: Any) -> Optional[datetime]:
     if isinstance(value, str) and value:
         try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
             return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    return None
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
 def to_records(raw_items: Sequence[Dict[str, Any]]) -> List[MemoryRecord]:
@@ -87,7 +86,7 @@ def to_records(raw_items: Sequence[Dict[str, Any]]) -> List[MemoryRecord]:
             content=text, content_hash=content_hash(text),
             workspace_id=str(meta.get("workspace_id") or "default"),
             memory_type=str(meta.get("memory_type") or "procedural"),
-            created_at=_parse_time(raw.get("created_at") or raw.get("updated_at")),
+            created_at=parse_time(raw.get("created_at") or raw.get("updated_at")),
             metadata=meta,
         ))
     return records
@@ -182,14 +181,13 @@ def scan_records(
 async def scan_user_memories(
     user_id: str,
     *,
-    workspace_id: Optional[str] = None,
     retrieved_refs: Optional[Dict[str, int]] = None,
     limit: int = 500,
 ) -> Tuple[List[MemoryRecord], List[ScanFinding]]:
     """Load one subject's store and scan it."""
     from core.memory.service import get_all_memories
 
-    records = to_records(await get_all_memories(user_id, workspace_id=workspace_id, top_k=limit))
+    records = to_records(await get_all_memories(user_id, top_k=limit))
     return records, scan_records(records, user_id=user_id, retrieved_refs=retrieved_refs)
 
 

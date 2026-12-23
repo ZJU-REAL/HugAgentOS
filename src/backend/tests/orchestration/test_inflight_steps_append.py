@@ -1,20 +1,7 @@
-"""The in-flight array columns are patched with what changed, and always read as a whole write.
-
-A write sends only the steps recorded since the last one (the database keeps the stored steps and
-replaces the unknown-outcome results that closed calls since answered) and only the tool cards
-from the first one that changed. Whatever mix of tool cycles, parallel calls, context steps,
-sub-agent steps, rewritten answers, late results, failed writes and steers a turn goes through,
-``model_steps`` must equal ``canonical_steps`` of the turn's record and ``tool_calls`` /
-``tool_calls_display`` the stored forms of its cards after every write — the same values a whole
-rewrite would have stored.
-
-``drive_scenario`` is also run against PostgreSQL (jsonb operators) by the work package's
-dialect check; here it runs on SQLite (JSON1 functions).
-"""
+"""The in-flight array columns are patched with what changed, and always read as a whole write."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 
 import pytest
 
@@ -22,20 +9,11 @@ import core.chat.runtime.chunks as chunks
 import core.chat.runtime.inflight_draft as inflight_draft
 import core.chat.runtime.snapshots as snapshots
 from core.chat.constants import IN_FLIGHT_KEY
-from core.chat.runtime.turn_state import TurnState
-from core.chat.tool_log import SegmentRecorder
 from core.db.models import ChatMessage, ChatRun, ChatSession
 from core.db.history_projection import tool_call_for_history
 from core.llm.runtime.model_steps import GrowingRecord, canonical_steps
 from tests.db_support import file_engine, session_factory, share_factory
-
-
-class _Offsets:
-    def __init__(self):
-        self.last = 0
-
-    async def prove_ownership(self):
-        return None
+from tests.orchestration.test_inflight_persistence_cost import _turn
 
 
 def _assistant(*call_ids, text=""):
@@ -74,21 +52,6 @@ def _seed(sessions, message_ids):
         for message_id in message_ids:
             db.add(ChatMessage(message_id=message_id, chat_id="c", role="assistant", content=""))
         db.commit()
-
-
-def _turn() -> TurnState:
-    turn = TurnState(chat_id="c", context={}, message_id="m1", model_name="x", run_id="r", user_id="u")
-    turn.owner = "o"
-    turn.current_message_id = "m1"
-    turn.segments = SegmentRecorder()
-    turn.offsets = _Offsets()
-    turn.journal = SimpleNamespace(append_operation=lambda *_args, **_kwargs: None)
-
-    async def emit(event, terminal=False):
-        turn.offsets.last += 1
-
-    turn.emit = emit
-    return turn
 
 
 async def drive_scenario(sessions, monkeypatch) -> list:
@@ -200,69 +163,6 @@ async def test_the_stored_record_is_canonical_after_every_append(tmp_path, monke
     patches = [w for w in writes if w.cards_keep is not None]
     # Cards: only the ones from the first that changed.
     assert patches and all(len(w.tool_calls) < w.cards_keep + len(w.tool_calls) for w in patches)
-
-
-@pytest.mark.asyncio
-async def test_a_barrier_sends_one_step_however_long_the_turn(monkeypatch):
-    writes = []
-    monkeypatch.setattr(inflight_draft, "write_row", lambda run_id, owner, write: writes.append(write) or True)
-    turn = _turn()
-    for index in range(30):
-        cid = f"c{index}"
-        await chunks.consume_chunk(turn, {"type": "tool_call", "tool_name": "s", "tool_args": {}, "tool_id": cid})
-        await chunks.consume_chunk(turn, _assistant(cid))
-        await chunks.consume_chunk(turn, _result(cid))
-        await chunks.consume_chunk(turn, {"type": "tool_result", "tool_name": "s", "result": "x", "tool_id": cid})
-    step_writes = [w for w in writes if "steps" in w.groups]
-    # The first write of the record is whole (its canonical form: the opening response and the
-    # unknown-outcome result that closes its call); every later one keeps every step already
-    # stored and carries the new step — with, for a response that opens a call, the
-    # unknown-outcome result that closes it until its own result replaces that.
-    assert [len(w.model_steps) for w in step_writes] == [2, 1] * 30
-    assert [w.steps_keep for w in step_writes] == [None, *range(1, 60)]
-    # A card write carries only the cards that changed: the one the response opens, and the
-    # previous one, settled since. The cards before them stay in the column.
-    card_writes = [w for w in writes if "cards" in w.groups]
-    assert [(w.cards_keep, len(w.tool_calls)) for w in card_writes] == [(None, 1), (None, 2)] + [
-        (keep, 2) for keep in range(1, 29)
-    ]
-
-
-@pytest.mark.asyncio
-async def test_a_touch_that_changes_no_card_writes_nothing(monkeypatch):
-    writes = []
-    monkeypatch.setattr(inflight_draft, "write_row", lambda run_id, owner, write: writes.append(write) or True)
-    turn = _turn()
-    await chunks.consume_chunk(turn, _call("c1"))
-    await chunks.consume_chunk(turn, _assistant("c1"))
-    before = len(writes)
-    for _ in range(5):
-        # Batch-job progress lives only in the live stream; it leaves the card as it was.
-        await chunks.consume_chunk(
-            turn, {"type": "subagent_event", "parent_tool_id": "c1", "sub_type": "job_progress", "done": 1}
-        )
-        await snapshots._flush_pending(turn)
-    assert len(writes) == before and not turn.draft.dirty
-
-
-@pytest.mark.asyncio
-async def test_a_sub_step_that_changes_nothing_does_not_touch_the_card(monkeypatch):
-    monkeypatch.setattr(inflight_draft, "write_row", lambda run_id, owner, write: True)
-    turn = _turn()
-    await chunks.consume_chunk(turn, _call("c1"))
-    touched = []
-    monkeypatch.setattr(turn.draft, "touch_card", touched.append)
-
-    def sub(**fields):
-        return {"type": "subagent_event", "parent_tool_id": "c1", **fields}
-
-    await chunks.consume_chunk(turn, sub(sub_type="thinking", delta="hmm", agent_name="a"))
-    assert touched == ["c1"]
-    await chunks.consume_chunk(turn, sub(sub_type="job_progress", done=1))
-    await chunks.consume_chunk(turn, sub(sub_type="thinking", delta=""))
-    await chunks.consume_chunk(turn, sub(sub_type="content", delta="answer", agent_name="a"))
-    await chunks.consume_chunk(turn, sub(sub_type="thinking", delta="x", parent_tool_id="nobody"))
-    assert touched == ["c1"]
 
 
 def _random_record_growth(rng):

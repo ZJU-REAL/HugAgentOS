@@ -2,6 +2,7 @@
 
 import base64
 from functools import lru_cache
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -40,10 +41,14 @@ def windows_icon(path: str) -> str | None:
         pass
     return None
 
+def xdg_data_roots() -> list[Path]:
+    home = os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))
+    shared = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":")
+    return [Path(root) for root in (home, *shared)]
+
 @lru_cache(maxsize=128)
 def desktop_icon(entry_path: str) -> str | None:
     import configparser
-    import os
     parser = configparser.ConfigParser(interpolation=None)
     try:
         parser.read(entry_path, encoding="utf-8")
@@ -52,14 +57,7 @@ def desktop_icon(entry_path: str) -> str | None:
             return None
         candidates = [Path(name)] if Path(name).is_absolute() else []
         if Path(name).name == name:
-            roots = [Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))]
-            roots.extend(
-                Path(root)
-                for root in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(
-                    ":"
-                )
-            )
-            for root in roots:
+            for root in xdg_data_roots():
                 candidates.extend(
                     root / "icons/hicolor" / size / "apps" / (name + ".png")
                     for size in ("16x16", "24x24", "32x32", "48x48")

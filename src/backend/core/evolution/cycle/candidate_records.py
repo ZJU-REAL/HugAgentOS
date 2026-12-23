@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from core.db.engine import SessionLocal
 from core.db.models.evolution import EvolutionCandidate
 from core.evolution.constants import DRAFT, PATTERN_REPEATED_FAILURE
 from core.evolution.cycle import patterns
-from core.evolution.evidence.credit import CreditFeatures
-from core.evolution.ir import EvolutionIR, new_candidate_id
+from core.evolution.evidence.credit import CreditDecision, CreditFeatures
+from core.evolution.ir import EvolutionIR, InvariantViolation, new_candidate_id, validate_ir
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +101,31 @@ def persist_candidate(
     except Exception as exc:  # noqa: BLE001
         logger.warning("%s persisting candidate failed: %s", log_tag, exc)
         return None
+
+
+def submit_candidate(
+    ir: EvolutionIR,
+    *,
+    decision: CreditDecision,
+    proposer: str,
+    label: str,
+    entry: Dict[str, Any],
+    created_extra: Optional[Dict[str, Any]] = None,
+    dry_run: bool = False,
+    base_tools: Optional[Sequence[str]] = None,
+    allowed_scopes: Optional[Sequence[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Validate and store one engine candidate; returns its report entry, or nothing when refused."""
+    credit = decision.to_dict()
+    try:
+        validate_ir(ir, credit_decision=credit, base_tools=base_tools, allowed_scopes=allowed_scopes)
+    except InvariantViolation as violation:
+        logger.info("[evolution-loop] %s rejected: %s", label, violation.code)
+        return []
+    if dry_run:
+        return [{"dry_run": True, **entry}]
+    candidate_id = persist_candidate(ir, credit=credit, proposer=proposer, evidence_refs=ir.evidence_refs)
+    return [{"candidate_id": candidate_id, **entry, **(created_extra or {})}] if candidate_id else []
 
 
 def cross_user_mining_available() -> bool:

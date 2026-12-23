@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re as _re
 from typing import Any, Optional
 
@@ -14,7 +13,7 @@ from agentscope.tool._response import ToolChunk
 from core.llm.factory.tools.definitions import function_tool
 from core.llm.tools._common import resolve_sandbox_session
 from core.llm.tools._tool_helpers import resp_json as _resp_json
-from .sandbox_artifact_tools import register_sandbox_get_artifact, register_sandbox_put_artifact
+from .sandbox_artifact_tools import _sandbox_enabled, register_sandbox_get_artifact, register_sandbox_put_artifact
 
 logger = logging.getLogger(__name__)
 _PAT_URL_RE = _re.compile(r"PAT_AUTHORIZATION_URL=(\S+)")
@@ -37,7 +36,7 @@ def register_bash(
     scope: Any = None, source_run_id: Optional[str] = None,
 ) -> None:
     """Register the generic ``Bash`` tool and companion process-control tools."""
-    if os.getenv("SANDBOX_TOOLS_ENABLED", "true").lower() != "true":
+    if not _sandbox_enabled():
         return
 
     _sess = resolve_sandbox_session(sandbox_session_id, chat_id)
@@ -52,8 +51,7 @@ def register_bash(
         from core.files.edition import project_directory
         from core.llm.ports import command_execution
         from core.sandbox import (
-            ProcessRequest as _ProcessRequest, SandboxConnectError as _SandboxConnectError,
-            SandboxError as _SandboxError, SandboxTimeoutError as _SandboxTimeoutError,
+            ProcessRequest as _ProcessRequest, SandboxError as _SandboxError,
             get_sandbox_provider as _get_provider,
         )
         from core.sandbox.permissions.dispatch_models import (
@@ -110,7 +108,7 @@ def register_bash(
             )
         except HTTPException as exc:
             return _resp_json({"error": exc.detail, "status": exc.status_code})
-        except (_SandboxTimeoutError, _SandboxConnectError, _SandboxError) as exc:
+        except _SandboxError as exc:
             return _resp_json({"error": str(exc), "exit_code": -1})
 
         return _resp_json(payload) if payload.get("status") == "running" else await finish(payload)

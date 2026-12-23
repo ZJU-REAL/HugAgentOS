@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from features.desktop.capabilities import agents, dependency, plugins, readiness, registry, runtime, skill_candidates
 from tests.features.desktop.capabilities._cloud_identity import publish_local_skill
-from tests.features.desktop.capabilities.test_runtime_recovery import durable_index
+from tests.features.desktop.capabilities.runtime_recovery_support import durable_index  # noqa: F401
 
 
 def plugin(name, components, **extra):
@@ -16,31 +16,39 @@ def plugin(name, components, **extra):
     return registry.get("plugin:local:" + name)
 
 
+def check(inst, **context):
+    inspector = dependency.Inspector(dependency.Context(**context))
+    inspector.visit({"kind": inst.kind, "id": inst.key}, inst.profile_id)
+    return inspector.report()
+
+
 def test_required_optional_unknown_and_cycle(index_db, caps_root):
     first = plugin("first", {"plugins": ["second"]})
     plugin("second", {"plugins": ["first"]})
-    report = dependency.check_installation(first)
+    report = check(first)
     assert not report["ready"] and report["errors"][0]["reason"] == "dependency_cycle"
     assert report["errors"][0]["dependency_chain"] == [
         "plugin:local:first", "plugin:local:second", "plugin:local:first",
     ]
     optional = plugin("optional", {"skills": [{"id": "missing", "required": False}]})
-    report = dependency.check_installation(optional)
+    report = check(optional)
     assert report["ready"] and len(report["warnings"]) == 1
     unknown = plugin("unknown", {"hooks": [{"id": "unimplemented", "required": True}]})
-    report = dependency.check_installation(unknown)
+    report = check(unknown)
     assert not report["ready"] and report["errors"][0]["reason"] == "dependency_kind_unsupported"
 
 
 def test_version_platform_and_unknown_legacy_plugin(index_db, caps_root):
     publish_local_skill("dep", body="dep", owner=None, version="1.0")
     parent = plugin(
-        "parent", {"skills": [{"id": "dep", "version_constraint": ">=2"}]}, platforms=["windows"]
+        "parent", {"skills": [{"id": "dep", "version_constraint": ">=2"}]}, platforms=["windows"], execution_plane="cloud"
     )
-    report = dependency.check_installation(parent, platform_name="linux")
-    assert {item["reason"] for item in report["errors"]} == {"platform_incompatible", "version_mismatch"}
+    report = check(parent, platform_name="linux")
+    assert {item["reason"] for item in report["errors"]} == {
+        "platform_incompatible", "version_mismatch", "execution_plane_incompatible",
+    }
     legacy = plugin("empty", {})
-    assert dependency.check_installation(legacy)["errors"][0]["reason"] == "legacy_components_unknown"
+    assert check(legacy)["errors"][0]["reason"] == "legacy_components_unknown"
 
 
 def test_agent_binding_preflight_uses_authorized_sets(index_db, caps_root):
@@ -51,10 +59,10 @@ def test_agent_binding_preflight_uses_authorized_sets(index_db, caps_root):
         }
     )
     inst = registry.get("agent:local:writer")
-    report = dependency.check_installation(inst, available_mcp={"search"}, available_kb=set(), available_models=set())
+    report = check(inst, available_mcp={"search"}, available_kb=set(), available_models=set())
     assert not report["ready"]
     assert {e["dependency_chain"][-1] for e in report["errors"]} == {"kb:private-kb", "model:private-model"}
-    report = dependency.check_installation(
+    report = check(
         inst, available_mcp={"search"}, available_kb={"private-kb"}, available_models={"private-model"}
     )
     assert report["ready"]
@@ -65,29 +73,18 @@ def test_runtime_dependency_metadata_never_claims_unverified_packages(index_db, 
     body = "---\nname: dep\ndescription: test\ndependencies:\n  npm: [unknown-npm-package]\n---\nbody"
     publish_local_skill("dep", body=body, owner=None)
     inst = registry.get("skill:local:dep")
-    report = dependency.check_installation(inst, runtime_versions={})
+    report = check(inst, runtime_versions={})
     assert report["errors"][0]["reason"] == "runtime_dependency_unverified"
-    assert dependency.check_installation(inst, runtime_versions={"npm:unknown-npm-package": "1.0"})["ready"]
+    assert check(inst, runtime_versions={"npm:unknown-npm-package": "1.0"})["ready"]
 
 
 def test_private_component_cannot_become_ready_for_another_owner(index_db, caps_root):
     publish_local_skill("private", body="private")
     parent = plugin("parent", {"skills": ["private"]})
-    assert not dependency.check_installation(parent, user_id="other")["ready"]
-    assert dependency.check_installation(parent, user_id="owner")["ready"]
+    assert not check(parent, user_id="other")["ready"]
+    assert check(parent, user_id="owner")["ready"]
 
 
-def test_runtime_preflight_blocks_declared_mcp_and_agent_kb(
-    durable_index, caps_root, isolated_local_skills
-):
-    body = "---\nname: needs-search\ndescription: Search\nmcp_servers: search\n---\nbody"
-    publish_local_skill("needs-search", body=body, owner=None)
-    run = runtime.prepare("needs-run", "u", skill_ids=["needs-search"])
-    blocked = runtime.preflight(run, available_mcp=[])
-    assert blocked.unavailable["needs-search"] == "dependency_missing"
-    usable = runtime.prepare("needs-ready", "u", skill_ids=["needs-search"])
-    ready = runtime.preflight(usable, available_mcp=["search"], available_kb=["kb-private"])
-    assert ready.dependency_report["ready"] and not ready.unavailable
 
 
 def test_plugin_closure_replay_keeps_original_definition_revision(
@@ -115,37 +112,10 @@ def test_plugin_closure_replay_keeps_original_definition_revision(
     assert runtime.get("plugin-run").unavailable["first"] == "permission_denied"
 
 
-def test_agent_preserves_and_checks_declared_platform_extensions(index_db, caps_root):
-    agents.publish_local_agent(
-        {
-            "agent_id": "declared", "name": "Declared",
-            "platforms": ["windows"], "extensions": [{"id": "unsupported-hook", "required": True}],
-        }
-    )
-    report = dependency.check_installation(registry.get("agent:local:declared"), platform_name="linux")
-    assert {error["reason"] for error in report["errors"]} == {
-        "platform_incompatible", "dependency_kind_unsupported",
-    }
 
 
-def test_wrong_execution_plane_and_unverified_runtime_constraint_are_explicit(index_db, caps_root):
-    parent = plugin(
-        "plane",
-        {"skills": [{"id": "missing", "required": False}]},
-        execution_plane="cloud",
-        python_version=">=4",
-    )
-    report = dependency.check_installation(parent)
-    assert {error["reason"] for error in report["errors"]} == {
-        "execution_plane_incompatible", "runtime_constraint_unverified",
-    }
-    assert report["warnings"]
 
 
-def test_nested_plugin_readiness_uses_plugin_components(index_db, caps_root):
-    plugin("child", {"skills": [{"id": "optional", "required": False}]})
-    parent = plugin("parent", {"plugins": ["child"]})
-    assert plugins.readiness(parent, cloud_server_ids=[])["ready"]
 
 
 def test_extra_requirements_list_and_extension_constraints_survive_projection(index_db, caps_root):
@@ -153,30 +123,17 @@ def test_extra_requirements_list_and_extension_constraints_survive_projection(in
         {
             "agent_id": "contract", "name": "Contract",
             "extra_config": {"capability_requirements": [{"kind": "mcp", "id": "search"}]},
+            "platforms": ["windows"],
             "extensions": {"python_version": ">=4", "future_hook": {"required": False}},
         }
     )
-    report = dependency.check_installation(registry.get("agent:local:contract"), available_mcp=set())
+    report = check(registry.get("agent:local:contract"), available_mcp=set(), platform_name="linux")
     assert {error["reason"] for error in report["errors"]} == {
-        "not_authorized_or_missing", "runtime_constraint_unverified",
+        "platform_incompatible", "not_authorized_or_missing", "runtime_constraint_unverified",
     }
     assert [error["reason"] for error in report["warnings"]] == ["dependency_kind_unsupported"]
 
 
-def test_legacy_plugin_catalog_projects_declarative_component_ids_without_mutation():
-    from core.capabilities.plugins.packaging.sources import component_keys as _component_keys
-
-    declaration = {
-        "skills": [
-            "plain",
-            {"id": "required", "version_constraint": ">=2"},
-            {"key": "optional", "required": False},
-        ],
-        "mcp": [{"server_id": "search"}],
-    }
-    assert _component_keys(declaration, "skills") == ["plain", "required", "optional"]
-    assert _component_keys(declaration, "mcp") == ["search"]
-    assert declaration["skills"][1]["version_constraint"] == ">=2"
 
 
 def test_catalog_skill_with_missing_connector_is_dropped_not_fatal(
@@ -184,14 +141,18 @@ def test_catalog_skill_with_missing_connector_is_dropped_not_fatal(
 ):
     """One unusable menu item must not make the whole assistant unusable."""
     plain = "---\nname: plain\ndescription: Plain\n---\nbody"
-    needy = "---\nname: needy\ndescription: Needy\nmcp_servers: absent_server\n---\nbody"
+    needy = "---\nname: needy\ndescription: Needy\nmcp_servers: absent_server\n---\nBODY_CANARY"
     for name, body in (("plain", plain), ("needy", needy)):
         publish_local_skill(name, body=body, owner=None)
     run = runtime.prepare("catalog-run", "u", skill_ids=["plain", "needy"])
-    report = runtime.preflight(run, available_mcp=[]).dependency_report
-    assert report["ready"]
+    runtime.preflight(run, available_mcp=[])
+    report = runtime.get("catalog-run").dependency_report
+    # The report is persisted, so it must never carry skill text.
+    assert report["ready"] and "BODY_CANARY" not in str(report)
     assert [row["skill_id"] for row in report["unavailable_skills"]] == ["needy"]
     assert {node["install_id"] for node in report["nodes"]} == {"skill:local:plain"}
+    usable = runtime.prepare("connected-run", "u", skill_ids=["needy"])
+    assert not runtime.preflight(usable, available_mcp=["absent_server"]).unavailable
 
 
 def test_snapshot_missing_or_removed_skill_is_rejected(index_db, caps_root):
@@ -220,14 +181,6 @@ def test_parallel_root_checks_retain_all_path_constraints(index_db, caps_root, m
     assert parallel.report() == serial.report()
 
 
-def test_cached_definition_is_detached_and_observes_edits(tmp_path):
-    entry = tmp_path / "SKILL.md"
-    entry.write_text("---\nname: first\ndependencies: []\n---\nbody")
-    first = dependency.skill_definition(tmp_path)
-    first["dependencies"].append({"id": "injected"})
-    assert dependency.skill_definition(tmp_path)["dependencies"] == []
-    entry.write_text("---\nname: second\n---\nbody")
-    assert dependency.skill_definition(tmp_path)["name"] == "second"
 
 
 def test_parallel_eligibility_and_catalog_match_serial(

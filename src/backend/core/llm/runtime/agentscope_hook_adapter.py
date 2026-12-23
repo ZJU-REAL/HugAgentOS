@@ -13,11 +13,12 @@ from core.harness.events import Event, EventSink, thaw_value
 from core.harness.hooks import Deferred, HookBus, HookStage, Invocation
 from core.harness.ledger import DurableEventStore, HarnessUsageLedger
 from core.llm.runtime.context_hook_adapter import (
-    append_hook_context, apply_reasoning_hooks, attachment_input, begin_context_turn,
+    append_hook_context, apply_reasoning_hooks, attachment_input,
     context_tool_calls, finish_context_hooks, record_hook_context,
 )
 from core.llm.runtime.model_selection_adapter import apply_model_selection, model_selection_input
 from core.llm.runtime.model_steps import _plain, record_assistant_step
+from core.llm.runtime.turn_state import reset_artifact_read_state
 from core.models.reasoning_replay import stamp_reasoning_origin
 
 
@@ -169,7 +170,7 @@ class AgentScopeHookAdapter(MiddlewareBase):
                 data={"metadata": {"framework": "agentscope"}, "runtime": model_selection_input(agent)},
             )
             apply_model_selection(agent, selected)
-            begin_context_turn()
+            reset_artifact_read_state()
             state = getattr(agent, "state", None)
             context = getattr(state, "context", None)
             inputs = input_kwargs.get("inputs")

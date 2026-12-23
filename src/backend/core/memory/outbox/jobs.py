@@ -1,7 +1,6 @@
 """Durable memory outbox: per-kind memory effects and checkpointing."""
 from __future__ import annotations
 
-import logging
 import uuid
 from dataclasses import replace
 from typing import Any, Optional, cast
@@ -11,8 +10,6 @@ from core.db.threads import run_db
 from core.memory.context import MemoryContext
 from core.memory.extractors.router import ExtractorType
 from core.memory.outbox import common
-
-logger = logging.getLogger(__name__)
 
 
 async def _update_settlement_entry(ctx: MemoryContext, target_id: str, text: str) -> None:

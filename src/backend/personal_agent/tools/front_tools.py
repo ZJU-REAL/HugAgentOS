@@ -39,10 +39,8 @@ def proactive_note(payload, now=None):
 def register_front_tools(toolkit, request, loader=None):
     from personal_agent.conversation.router import kinds
     from personal_agent.scheduling import proactive_tasks
-    from personal_agent.conversation.router.kinds import speaker_role
     from personal_agent.conversation.router.turn import current_turn, owned
-    from personal_agent.workspace.files import read_file
-    from personal_agent.workspace.files import write_file
+    from personal_agent.workspace.files import read_file, relative, write_file
     from personal_agent.scheduling.schedules import listing
     from personal_agent.context import AgentContext
     from personal_agent.memory import store
@@ -164,7 +162,7 @@ def register_front_tools(toolkit, request, loader=None):
             rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == current.chat_id,
                 ChatMessage.role.in_(["user", "assistant", EVENT_ROLE]), ChatMessage.content.ilike("%" + query[:200] + "%"))
                 .order_by(ChatMessage.chat_seq.desc()).limit(max(1, min(30, limit)))).all()
-            return response([{"role": speaker_role(m), "at": m.created_at, "content": m.content[:3000]} for m in rows])
+            return response([{"role": kinds.speaker_role(m), "at": m.created_at, "content": m.content[:3000]} for m in rows])
 
     def attended():
         """Refuse a change of memory, persona or the list in a turn nobody attends: what a proactive
@@ -225,7 +223,6 @@ def register_front_tools(toolkit, request, loader=None):
         """Replace one exact, unique passage of a memory page (memory/<type>-<name>.md), USER.md,
         MEMORY.md or a persona file. Read the file first. A fact line you add or change ends with
         [src: <本轮来源 id> | as-of: <YYYY-MM-DD>]; correct an outdated fact as "was X until <date>"."""
-        from personal_agent.workspace.files import relative
         attended()
         if store.is_memory(relative(path)):
             return remember(lambda db, agent, sid: store.edit(db, agent, path, old_string, new_string,
@@ -244,7 +241,6 @@ def register_front_tools(toolkit, request, loader=None):
         frontmatter and fact lines that memory/_schema.md describes. Also creates or replaces USER.md,
         MEMORY.md or a persona file. Search first and update the page that exists instead of making
         another. memory/_index.md, memory/_schema.md and journal/ are written by the platform."""
-        from personal_agent.workspace.files import relative
         attended()
         target = WORKSPACE + "/" + relative(path)
         if store.is_memory(relative(path)):

@@ -126,19 +126,14 @@ def convert_xls_to_xlsx(file_bytes: bytes, suffix: str = ".xls") -> bytes:
 
 def parse_csv(file_bytes: bytes) -> str:
     """Parse CSV bytes → markdown table."""
-    # Decode with encoding detection
     text = text_parser.parse_txt(file_bytes)
 
-    # Sniff dialect
     try:
-        sample = text[:8192]
-        dialect = csv.Sniffer().sniff(sample)
+        dialect = csv.Sniffer().sniff(text[:8192])
     except csv.Error:
         dialect = csv.excel
 
-    reader = csv.reader(io.StringIO(text), dialect)
-    rows = list(reader)
-
+    rows = list(csv.reader(io.StringIO(text), dialect))
     if not rows:
         raise RuntimeError("CSV 文件无有效数据")
 
@@ -147,10 +142,7 @@ def parse_csv(file_bytes: bytes) -> str:
     for row in rows[1:]:
         if all(c.strip() == "" for c in row):
             continue
-        # Pad or trim to match header length
-        padded = [c.strip() for c in row]
-        while len(padded) < len(header):
-            padded.append("")
-        data_rows.append(padded[:len(header)])
+        cells = [c.strip() for c in row] + [""] * (len(header) - len(row))
+        data_rows.append(cells[:len(header)])
 
     return rows_to_markdown(header, data_rows)

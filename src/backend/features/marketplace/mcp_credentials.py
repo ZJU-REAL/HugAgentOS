@@ -1,4 +1,3 @@
-"""mcp credentials responsibilities."""
 from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
@@ -27,14 +26,9 @@ def admin_credential_source(
 ) -> Optional[AdminMcpServer]:
     if item.source != "admin" or not version.source_server_id:
         return None
-    return (
-        db.query(AdminMcpServer)
-        .filter(
-            AdminMcpServer.server_id == version.source_server_id,
-            AdminMcpServer.owner_user_id.is_(None),
-        )
-        .first()
-    )
+    return db.query(AdminMcpServer).filter(
+        AdminMcpServer.server_id == version.source_server_id, AdminMcpServer.owner_user_id.is_(None),
+    ).first()
 
 
 def admin_managed_credential_headers(
@@ -46,11 +40,9 @@ def admin_managed_credential_headers(
 ) -> Dict[str, str]:
     """Return an admin publisher's credentials without exposing them to marketplace APIs.
 
-    Marketplace versions remain credential-free.  For an admin-published MCP,
-    the original global/source ``AdminMcpServer`` is the encrypted credential
-    authority.  If it still has every required field for the selected token
-    method, user installations may copy those values into their own encrypted
-    server row without asking the user to enter the same token again.
+    Marketplace versions stay credential-free; the source ``AdminMcpServer`` is the encrypted
+    authority. When it has every required field of the selected token method, user
+    installations may copy those values into their own encrypted server row.
     """
     auth_config = mcp_validation.normalize_auth_config(version.auth_config, list(version.auth_schema or []))
     if auth_config["credential_mode"] == "installer":

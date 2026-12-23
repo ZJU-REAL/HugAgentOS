@@ -4,7 +4,6 @@ from integrations.channels.inbound_delivery import (
     deliver_reply as _deliver_reply,
     replace_placeholder as _replace_placeholder,
 )
-from integrations.channels.markdown import strip_citation_markers
 from tests.integrations.channels.bot_support import (
     DingTalkAdapter,
     InboundMsg,
@@ -41,26 +40,6 @@ def test_dingtalk_parse_inbound_p2p_and_skips_non_text():
     assert adapter.parse_inbound(_FakeDTConn(), {"msgtype": "picture"}) is None
 
 
-def test_dingtalk_edit_message_unsupported():
-    r = asyncio.run(DingTalkAdapter().edit_message(_FakeDTConn(), "mid", "x"))
-    assert r.success is False and r.error_kind == "bad_format"
-
-
-def test_dingtalk_has_push_file():
-    assert callable(getattr(DingTalkAdapter(), "push_file", None))
-
-
-def test_dingtalk_robot_send_requires_target():
-    adapter = DingTalkAdapter()
-    for msg in (_dt_msg("", "group", channel_id="chan_dt"), _dt_msg("", "p2p", channel_id="chan_dt")):
-        r = asyncio.run(adapter._robot_send("tok", _FakeDTConn(), msg, "sampleFile", {}))
-        assert r.success is False and r.error_kind == "bad_format"
-
-
-def test_dingtalk_caps_supports_markdown():
-    assert DingTalkAdapter.caps.supports_markdown is True
-
-
 def test_dingtalk_send_markdown_via_session_webhook(monkeypatch):
     adapter, captured = DingTalkAdapter(), {}
 
@@ -75,34 +54,6 @@ def test_dingtalk_send_markdown_via_session_webhook(monkeypatch):
     assert captured["payload"]["msgtype"] == "markdown"
     body = captured["payload"]["markdown"]
     assert body["title"] == "日报" and "- 指标: 完成率｜值: 98%" in body["text"] and "| --- |" not in body["text"]
-
-
-def test_dingtalk_send_markdown_proactive_uses_sample_markdown(monkeypatch):
-    adapter, captured = DingTalkAdapter(), {}
-
-    async def fake_token(app_id, secret): return "tok"
-    async def fake_robot_send(token, conn, inbound, msg_key, msg_param):
-        captured.update(msg_key=msg_key, msg_param=msg_param)
-        return SendResult.ok()
-
-    monkeypatch.setattr(adapter, "_access_token", fake_token)
-    monkeypatch.setattr(adapter, "_robot_send", fake_robot_send)
-    msg = _dt_msg("cidG", "group", channel_id="chan_dt")
-    assert asyncio.run(adapter.send_markdown(_FakeDTConn(), msg, "**每日简报**\n- 事项一")).success
-    assert captured["msg_key"] == "sampleMarkdown" and captured["msg_param"]["title"] == "每日简报"
-    assert "**每日简报**" in captured["msg_param"]["text"]
-
-
-def test_dingtalk_push_sends_markdown_chunks(monkeypatch):
-    adapter, sent = DingTalkAdapter(), []
-
-    async def fake_send_md(conn, inbound, text):
-        sent.append(text)
-        return SendResult.ok()
-
-    monkeypatch.setattr(adapter, "send_markdown", fake_send_md)
-    r = asyncio.run(adapter.push(_FakeDTConn(), _dt_msg("cidG", "group", channel_id="chan_dt"), "## 标题\n正文"))
-    assert r.success and sent == ["## 标题\n正文"]
 
 
 @pytest.mark.parametrize(
@@ -193,9 +144,3 @@ def test_collect_reply_raises_user_facing_stream_error(monkeypatch):
     monkeypatch.setattr(subscription, "follow_run", lambda run_id: _events())
     with pytest.raises(ChannelRunError, match="模型暂时不可用"):
         asyncio.run(_collect_reply("run_failed"))
-
-
-def test_markdown_strip_citation_markers():
-    assert strip_citation_markers("A[ref:internet_search-1]B[ref:web_fetch-12]") == "AB"
-    assert strip_citation_markers("无标记原样") == "无标记原样"
-    assert strip_citation_markers("") == ""

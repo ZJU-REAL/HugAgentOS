@@ -15,10 +15,9 @@ from features.workbench.constants import WORKSPACE_CAPABILITIES
 
 
 # install_id -> (owner scope, private copy of the stored contributions, their validation).
-# Validation is a pure function of the stored contributions, so it runs again only when they
-# change (upgrade, builtin refresh). Entries live as long as their installation: a full listing
-# drops the entries of its owner scopes (the user's own and the global installations) that it
-# no longer lists, so uninstalled and reinstalled install_ids do not accumulate.
+# Validation is a pure function of the contributions, so it reruns only when they change. A full
+# listing drops the entries of its owner scopes that it no longer lists, so uninstalled
+# install_ids do not accumulate.
 _checked = {}
 
 

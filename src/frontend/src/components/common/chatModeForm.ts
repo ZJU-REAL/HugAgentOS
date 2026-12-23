@@ -3,9 +3,6 @@ import { useEffect, useState } from 'react';
 import { t } from '../../i18n';
 import { CHAT_MODE_EFFORT_OPTIONS } from '../../constants/chat';
 
-/** Data helpers shared by the two chat-mode editors (see ChatModeFormFields). */
-
-interface MarketPickItem { id: string; name?: string; description?: string }
 export type ChatModeEffort = 'fast' | 'medium' | 'high' | 'max';
 export type ChatModeOption = { value: string; label: string };
 
@@ -32,16 +29,15 @@ const toOption = (r: CapabilityItem): ChatModeOption => ({
   value: r.id,
   label: `${r.name || r.id}${r.disabled_globally ? t('（全局已停用）') : ''}`,
 });
-const toPick = (i: CapabilityItem): MarketPickItem => ({ id: i.id, name: i.name, description: i.description });
 
 export interface ChatModeCapabilities {
   mcp: ChatModeOption[];
   skills: ChatModeOption[];
   plugins: ChatModeOption[];
   agents: ChatModeOption[];
-  marketSkills: MarketPickItem[];
-  marketAgents: MarketPickItem[];
-  marketPlugins: MarketPickItem[];
+  marketSkills: CapabilityItem[];
+  marketAgents: CapabilityItem[];
+  marketPlugins: CapabilityItem[];
   promptKinds: ChatModeOption[];
 }
 
@@ -71,9 +67,9 @@ export function useChatModeCapabilities(
         skills: (d.skills || []).map(toOption),
         plugins: (d.plugins || []).map(toOption),
         agents: (d.agents || []).map(toOption),
-        marketSkills: (d.market_skills || []).map(toPick),
-        marketAgents: (d.market_agents || []).map(toPick),
-        marketPlugins: (d.market_plugins || []).map(toPick),
+        marketSkills: d.market_skills || [],
+        marketAgents: d.market_agents || [],
+        marketPlugins: d.market_plugins || [],
         promptKinds: (d.prompt_kinds || []).map((k) => ({ value: k.key, label: k.label })),
       });
     }).catch(() => undefined);

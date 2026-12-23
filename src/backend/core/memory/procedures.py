@@ -11,6 +11,7 @@ from typing import Optional
 from core.infra.time import utc_now
 from core.memory.context import Confidentiality
 from core.memory.executor import run_effect
+from core.memory.queries import _extract_results
 from core.memory.ttl_sweeper import memory_entry_expired
 
 from . import backend
@@ -33,11 +34,6 @@ def _scope_filters(ctx) -> dict:
     return filters
 
 
-def _extract_list(result) -> list:
-    items = result.get("results", []) if isinstance(result, dict) else result
-    return items if isinstance(items, list) else []
-
-
 async def find_similar_procedure(ctx, content: str, *, min_score: Optional[float] = None) -> Optional[dict]:
     """Search L2 for an existing procedure near-duplicate to ``content``."""
     if not backend.settings.memory.enabled or not content or not ctx or not ctx.user_id:
@@ -55,7 +51,7 @@ async def find_similar_procedure(ctx, content: str, *, min_score: Optional[float
         return None
 
     best: Optional[dict] = None
-    for m in _extract_list(result):
+    for m in _extract_results(result):
         if not isinstance(m, dict) or memory_entry_expired(m):
             continue
         meta = m.get("metadata") or {}
@@ -128,7 +124,7 @@ async def find_procedure_by_effect_id(ctx, effect_id: str, *, strict: bool = Fal
             raise RuntimeError("procedure idempotency lookup failed") from exc
         logger.debug("[MemoryService] effect lookup failed: %s", exc)
         return None
-    for item in [*_extract_list(exact_result), *_extract_list(result)]:
+    for item in [*_extract_results(exact_result), *_extract_results(result)]:
         if not isinstance(item, dict):
             continue
         meta = item.get("metadata") or {}
@@ -203,16 +199,12 @@ async def save_procedure_entry(
     """Write one procedure verbatim into L2 vector store and return its memory id."""
     if not backend.settings.memory.enabled or not content or not ctx or not ctx.user_id:
         return None
-    try:
-        from core.memory.pipeline import milvus_breaker
-    except Exception:
-        milvus_breaker = None  # type: ignore[assignment]
+    from core.memory.pipeline import milvus_breaker
 
     loop = asyncio.get_running_loop()
     memory = await loop.run_in_executor(None, backend._get_memory)
     if memory is None:
-        if milvus_breaker is not None:
-            milvus_breaker.record_failure()
+        milvus_breaker.record_failure()
         return None
 
     metadata = {
@@ -235,8 +227,7 @@ async def save_procedure_entry(
     for attempt in range(2):
         try:
             result = await run_effect(lambda: memory.add(messages, user_id=mem0_user_id, metadata=metadata, infer=False))
-            if milvus_breaker is not None:
-                milvus_breaker.record_success()
+            milvus_breaker.record_success()
             memory_id = _added_memory_id(result)
             logger.debug("[MemoryService] procedure saved user=%s ws=%s id=%s", ctx.user_id, ctx.workspace_id, memory_id)
             return memory_id
@@ -248,7 +239,7 @@ async def save_procedure_entry(
                 if memory is not None:
                     continue
             logger.warning("[MemoryService] save_procedure_entry failed: %s", exc)
-            if milvus_breaker is not None and backend._is_connection_error(exc):
+            if backend._is_connection_error(exc):
                 milvus_breaker.record_failure()
             return None
     return None
@@ -256,7 +247,7 @@ async def save_procedure_entry(
 
 def _added_memory_id(result) -> Optional[str]:
     """Pull the created id out of mem0's ``add()`` return value."""
-    for row in _extract_list(result):
+    for row in _extract_results(result):
         if not isinstance(row, dict) or str(row.get("event") or "ADD").upper() == "DELETE":
             continue
         if memory_id := (row.get("id") or row.get("memory_id")):

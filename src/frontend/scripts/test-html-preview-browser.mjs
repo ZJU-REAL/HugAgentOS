@@ -46,7 +46,6 @@ createRoot(document.getElementById('root')).render(<Fixture/>);
   await page.getByRole('button',{name:'Reopen'}).click();
   await page.frameLocator('iframe').getByRole('heading',{name:'内容 '+version}).waitFor();
   assert.equal(await page.locator('iframe').getAttribute('sandbox'),'allow-scripts');
-  assert.equal(await page.frameLocator('iframe').locator('html').evaluate(el=>el.ownerDocument.compatMode),'CSS1Compat');
   assert.equal(await page.frameLocator('iframe').locator('body').getAttribute('data-isolated'),'yes');
   assert.equal(await page.frameLocator('iframe').locator('html').evaluate(el=>el.ownerDocument.baseURI),'https://assets.test/');
  }

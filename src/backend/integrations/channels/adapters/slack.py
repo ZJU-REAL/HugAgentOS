@@ -56,7 +56,6 @@ class SlackAdapter:
         channel_type="slack",
         max_message_len=3900,
         supports_markdown=True,
-        splits_long_messages=False,
         supports_long_conn=True,
         supports_group_observe=True,
         bind_mode="credentials",
@@ -66,11 +65,8 @@ class SlackAdapter:
     _bot_user_cache: Dict[str, str] = {}
 
     @staticmethod
-    def _cfg(conn: Any, key: str) -> str:
-        return decrypt_config_field(conn, key)
-
-    def _bot_token(self, conn: Any) -> str:
-        return self._cfg(conn, "app_secret")
+    def _bot_token(conn: Any) -> str:
+        return decrypt_config_field(conn, "app_secret")
 
     async def _call(
         self,
@@ -99,7 +95,9 @@ class SlackAdapter:
             raise RuntimeError("缺少 App ID / Bot Token")
         if not token.startswith("xoxb-"):
             raise RuntimeError("Bot Token 应以 xoxb- 开头（OAuth & Permissions → Bot User OAuth Token）")
-        if conn.transport == "long_conn" and not self._cfg(conn, "app_token").startswith("xapp-"):
+        if conn.transport == "long_conn" and not decrypt_config_field(
+            conn, "app_token"
+        ).startswith("xapp-"):
             raise RuntimeError("Socket Mode 需要以 xapp- 开头的 App-Level Token（Basic Information → App-Level Tokens）")
         auth = await self._call(conn, "auth.test", json={})
         if not auth.get("ok"):
@@ -124,7 +122,7 @@ class SlackAdapter:
     def make_ws_client(self, conn: Any, on_message: Callable[[InboundMsg], None]) -> Any:
         from integrations.channels.adapters.slack_socket import SlackSocketClient
 
-        app_token = self._cfg(conn, "app_token")
+        app_token = decrypt_config_field(conn, "app_token")
         if not app_token:
             raise RuntimeError("缺少 App-Level Token，Socket Mode 不可用")
         return SlackSocketClient(self, conn, app_token, on_message)
@@ -132,7 +130,7 @@ class SlackAdapter:
     def verify_webhook(self, conn: Any, headers: Dict[str, str], body: bytes) -> bool:
         if conn.transport == "long_conn":
             return True
-        secret = self._cfg(conn, "signing_secret")
+        secret = decrypt_config_field(conn, "signing_secret")
         ts = headers.get("x-slack-request-timestamp") or ""
         sig = headers.get("x-slack-signature") or ""
         if not secret or not ts.isdigit() or abs(time.time() - int(ts)) > _SIGNATURE_MAX_AGE:

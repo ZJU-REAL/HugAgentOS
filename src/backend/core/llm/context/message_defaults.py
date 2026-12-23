@@ -38,69 +38,51 @@ def message_role(raw_role: str) -> str:
     return role if role in _MESSAGE_ROLES else "user"
 
 
-_THINKING = MappingProxyType({
-    "kind": KIND_THINKING,
-    "origin": "assistant:reasoning",
-    "trust": "assistant",
-    "priority": 400,
-    "token_budget": 0,
-    "truncation_policy": POLICY_NEVER,
-    "render_role": "assistant",
-})
-_TOOL_CALL = MappingProxyType({
-    "kind": KIND_TOOL_CALL,
-    "origin": "agent:tool_call",
-    "trust": "assistant",
-    "priority": 700,
-    "token_budget": 0,
-    "truncation_policy": POLICY_NEVER,
-    "render_role": "assistant",
-})
-_TOOL_RESULT = MappingProxyType({
-    "kind": KIND_TOOL_RESULT,
-    "origin": "tool:result",
-    "trust": "tool",
-    "priority": 700,
-    "token_budget": 20_000,
-    "truncation_policy": POLICY_HEAD_TAIL,
-    "render_role": "assistant",
-})
-_DATA = MappingProxyType({
-    "kind": KIND_ATTACHMENT,
-    "origin": "user:attachment",
-    "trust": "user",
-    "priority": 650,
-    "token_budget": 4_000,
-    "truncation_policy": POLICY_DROP,
-    "render_role": "user",
-})
-_SYSTEM = MappingProxyType({
-    "kind": KIND_SYSTEM_RULE,
-    "origin": "platform:system_prompt",
-    "trust": "platform",
-    "priority": 1_000,
-    "token_budget": 100_000,
-    "truncation_policy": POLICY_NEVER,
-    "render_role": "system",
-})
-_ASSISTANT = MappingProxyType({
-    "kind": KIND_ASSISTANT,
-    "origin": "assistant:history",
-    "trust": "assistant",
-    "priority": 400,
-    "token_budget": 0,
-    "truncation_policy": POLICY_NEVER,
-    "render_role": "assistant",
-})
-_USER = MappingProxyType({
-    "kind": KIND_USER_INPUT,
-    "origin": "user:chat",
-    "trust": "user",
-    "priority": 500,
-    "token_budget": 100_000,
-    "truncation_policy": POLICY_HEAD_TAIL,
-    "render_role": "user",
-})
+def content_blocks(content: Any) -> list[Any]:
+    """A persisted row's ``content`` as a block list."""
+    if isinstance(content, list):
+        return content
+    return [{"type": "text", "text": content}] if content else []
+
+
+def _policy(
+    kind: str, origin: str, trust: str, *,
+    priority: int, token_budget: int, truncation_policy: str, render_role: str,
+) -> Mapping[str, Any]:
+    return MappingProxyType(dict(
+        kind=kind, origin=origin, trust=trust, priority=priority, token_budget=token_budget,
+        truncation_policy=truncation_policy, render_role=render_role,
+    ))
+
+
+_THINKING = _policy(
+    KIND_THINKING, "assistant:reasoning", "assistant",
+    priority=400, token_budget=0, truncation_policy=POLICY_NEVER, render_role="assistant",
+)
+_TOOL_CALL = _policy(
+    KIND_TOOL_CALL, "agent:tool_call", "assistant",
+    priority=700, token_budget=0, truncation_policy=POLICY_NEVER, render_role="assistant",
+)
+_TOOL_RESULT = _policy(
+    KIND_TOOL_RESULT, "tool:result", "tool",
+    priority=700, token_budget=20_000, truncation_policy=POLICY_HEAD_TAIL, render_role="assistant",
+)
+_DATA = _policy(
+    KIND_ATTACHMENT, "user:attachment", "user",
+    priority=650, token_budget=4_000, truncation_policy=POLICY_DROP, render_role="user",
+)
+_SYSTEM = _policy(
+    KIND_SYSTEM_RULE, "platform:system_prompt", "platform",
+    priority=1_000, token_budget=100_000, truncation_policy=POLICY_NEVER, render_role="system",
+)
+_ASSISTANT = _policy(
+    KIND_ASSISTANT, "assistant:history", "assistant",
+    priority=400, token_budget=0, truncation_policy=POLICY_NEVER, render_role="assistant",
+)
+_USER = _policy(
+    KIND_USER_INPUT, "user:chat", "user",
+    priority=500, token_budget=100_000, truncation_policy=POLICY_HEAD_TAIL, render_role="user",
+)
 
 
 def defaults(role: str, block_type: str) -> Mapping[str, Any]:

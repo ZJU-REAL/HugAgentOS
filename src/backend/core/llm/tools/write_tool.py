@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shlex
 from typing import Optional
 
 from agentscope.tool import Toolkit, ToolResponse
@@ -14,7 +15,7 @@ from core.sandbox.workspace.resolution import basename, is_myspace_physical, par
 from ._common import (
     make_unified_diff as _make_unified_diff, pin_artifact_to_workspace, read_sandbox_or_local_file,
     register_file_artifact, resolve_authorized_path, resolve_sandbox_session, resp_json,
-    sandbox_exec_bash, shell_quote, write_sandbox_or_local_file,
+    sandbox_exec_bash, write_sandbox_or_local_file,
 )
 from ._mutation_queue import file_mutation_lock
 
@@ -30,7 +31,7 @@ def register_write(
 
     async def Write(file_path: str, content: str, register_as_artifact: bool = False) -> "ToolResponse":  # type: ignore[name-defined]
         from core.config.local_mode import local_mode_enabled as _local_on
-        from core.sandbox import SandboxConnectError as _SCE, SandboxError as _SE, get_sandbox_provider as _get_provider
+        from core.sandbox import SandboxError as _SE, get_sandbox_provider as _get_provider
         from core.sandbox.permissions.dispatch_models import PermissionEnforcementError
 
         physical, err_resp = await resolve_authorized_path(
@@ -55,15 +56,12 @@ def register_write(
         _is_local = _local_on()
         async with file_mutation_lock(physical):
             provider = _get_provider()
-            existing: Optional[bytes] = None
             try:
                 existing = await read_sandbox_or_local_file(provider, _sess, physical, user_id=user_id, is_local=_is_local)
             except (FileNotFoundError, _SE):
                 existing = None
             except PermissionEnforcementError as exc:
                 return resp_json({"error": str(exc), "blocked": True})
-            except _SCE as exc:
-                return resp_json({"error": f"沙盒连接失败: {exc}"})
             except OSError as exc:
                 return resp_json({"error": f"读取现有文件失败: {exc}"})
 
@@ -77,7 +75,7 @@ def register_write(
 
             pd = parent_dir(physical)
             if pd and pd != WORKSPACE and provider.name != "script_runner":
-                mk_exit, _, mk_err = await sandbox_exec_bash(f"mkdir -p {shell_quote(pd)}", chat_id=_sess, user_id=user_id, timeout=10)
+                mk_exit, _, mk_err = await sandbox_exec_bash(f"mkdir -p {shlex.quote(pd)}", chat_id=_sess, user_id=user_id, timeout=10)
                 if mk_exit != 0:
                     return resp_json({"error": f"创建父目录 {pd} 失败: {mk_err}"})
 
@@ -103,7 +101,7 @@ def register_write(
                     })
             else:
                 artifact_ref = register_file_artifact(
-                    user_id=user_id, chat_id=chat_id, filename=basename(physical), content=new_bytes, scope=scope,
+                    user_id=user_id, chat_id=chat_id, filename=basename(physical), content=new_bytes,
                 )
         if artifact_ref:
             pin_artifact_to_workspace(artifact_ref)
@@ -112,12 +110,10 @@ def register_write(
             "ok": True, "type": "update" if is_update else "create", "file_path": file_path,
             "physical_path": physical, "size": len(new_bytes), **space_metadata(physical, user_id),
         }
-        if is_update and original_text is not None:
+        if original_text is not None:
             payload["diff"] = _make_unified_diff(file_path, original_text, content)
         if artifact_ref:
             payload.update({"artifact": artifact_ref, "artifacts": [artifact_ref], "file_id": artifact_ref.get("file_id")})
-            if artifact_ref.get("in_place_update"):
-                payload["note"] = "已就地更新 my-space 中的同名 artifact（file_id 不变，Canvas/下载链接保持有效）。"
         return resp_json(payload)
 
     Write.__doc__ = (

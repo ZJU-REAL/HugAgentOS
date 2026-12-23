@@ -31,10 +31,8 @@ from sqlalchemy.orm import relationship
 from core.db.engine import Base
 from core.db.models.column_types import JSONType
 
-
-# Aware "now" (``utc_now``), never ``datetime.utcnow``: a naive value written to
-# ``UTCDateTime(timezone=True)`` is read by PostgreSQL in the session time zone,
-# so on ``TZ=Asia/Shanghai`` hosts a just-submitted job showed "running 8 hours".
+# Aware "now", never ``datetime.utcnow``: PostgreSQL reads a naive value in the session time
+# zone, so on ``TZ=Asia/Shanghai`` hosts a just-submitted job showed "running 8 hours".
 _utcnow = utc_now
 
 

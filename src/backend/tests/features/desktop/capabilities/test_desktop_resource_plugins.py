@@ -3,38 +3,23 @@
 import json
 from pathlib import Path
 from types import SimpleNamespace
+
+import core.config.settings as config
+import httpx
 import pytest
+from core.llm.factory.tools.mcp_config import inject_runtime_headers
+from core.llm.mcp.invocation import verify
 from fastapi import HTTPException
+from features.desktop.bridge import resource_plugins as resources
+from features.desktop.capabilities import dependency, device_catalog, store
+from features.desktop.capability.entities import _plugin_files
+from features.knowledge import edition as external_provider
 
 ROOT = Path(__file__).parents[4] / "extensions/plugins/marketplace/browser-automation"
 
 
-def test_export_includes_exact_worker_and_canvas(monkeypatch):
-    from features.desktop.bridge import resource_plugins as resources
-
-    monkeypatch.setattr(resources, "package_root", lambda installed: ROOT)
-    files, native = resources.package_files(
-        {
-            "ui_contributions": {"contributes": {"modules": [{"resource": {"entry": "runtime"}}]}},
-            "import_report": {
-                "imported": [{"type": "mcp", "name": "browser_runtime", "id": "account-browser"}]
-            },
-        }
-    )
-    assert native == {"account-browser": "browser_runtime"}
-    assert (
-        files["package/runtime/browser_worker/server.py"]
-        == (ROOT / "runtime/browser_worker/server.py").read_text()
-    )
-    assert "package/web/browser/index.html" in files
-    assert all(not name.startswith("package/skills/") for name in files)
-
-
 @pytest.fixture
 def synced(monkeypatch, tmp_path):
-    from features.desktop.capabilities import device_catalog, store, dependency
-    from features.desktop.bridge import resource_plugins as resources
-
     root = tmp_path / "revision"
     (root / "package/runtime").mkdir(parents=True)
     definition = {
@@ -59,9 +44,6 @@ def synced(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(store, "get", lambda *args: SimpleNamespace(path=root))
     monkeypatch.setattr(dependency, "component_hash", lambda comp: "verified")
-    import importlib
-
-    config = importlib.import_module("core.config.settings")
     monkeypatch.setattr(
         config,
         "settings",
@@ -69,14 +51,14 @@ def synced(monkeypatch, tmp_path):
             deploy=SimpleNamespace(is_local=True), server=SimpleNamespace(mcp_host="127.0.0.1")
         ),
     )
-    return resources, inst, root
+    return inst, root
 
 
 def test_binding_uses_local_endpoint_and_exact_installation(synced):
-    resources, inst, root = synced
-    cfg = resources.local_config(
-        {"server_id": "account-browser", "tools": []}, "device-user", "account"
-    )
+    inst, _ = synced
+    server = {"server_id": "account-browser", "tools": [{"name": "browser_open"}]}
+    cfg = resources.local_config(server, "device-user", "account")
+    assert cfg["enable_tools"] == ["browser_open"]
     assert cfg["owner_user_id"] == "device-user"
     assert cfg["plugin_install_id"] == inst.install_id
     assert cfg["execution_scope"] == "local"
@@ -92,9 +74,7 @@ def test_binding_uses_local_endpoint_and_exact_installation(synced):
 
 @pytest.mark.parametrize("failure", ["missing", "hash", "disabled"])
 def test_broken_local_resource_never_falls_back_to_cloud(synced, monkeypatch, failure):
-    from features.desktop.capabilities import dependency
-
-    resources, inst, root = synced
+    inst, root = synced
     if failure == "missing":
         (root / "package/runtime").rmdir()
     if failure == "hash":
@@ -106,20 +86,14 @@ def test_broken_local_resource_never_falls_back_to_cloud(synced, monkeypatch, fa
 
 
 def test_runtime_proof_preserves_device_user_chat_and_cloud_installation(synced, monkeypatch):
-    from core.llm.factory.tools.mcp_config import inject_runtime_headers as _inject_runtime_headers
-    from core.llm.mcp.invocation import verify
-    from features.knowledge import edition as external_provider
-
-    resources, inst, _ = synced
+    inst, _ = synced
     monkeypatch.setenv("BACKEND_INTERNAL_TOKEN", "isolated-resource-proof")
     monkeypatch.setattr(external_provider, "runtime_request_context", lambda ids: ({}, {}))
     cfg = resources.local_config({"server_id": "account-browser"}, "device-user", "account")
-    headers = _inject_runtime_headers(
+    headers = inject_runtime_headers(
         {"account-browser": cfg}, current_user_id="device-user", chat_id="device-chat"
     )["account-browser"]["headers"]
     # Real HTTP headers are case insensitive, unlike an ordinary dict.
-    import httpx
-
     claims = verify(httpx.Headers(headers), "browser_runtime")
     assert (claims["user"], claims["chat"], claims["plugin"]) == (
         "device-user",
@@ -129,9 +103,6 @@ def test_runtime_proof_preserves_device_user_chat_and_cloud_installation(synced,
 
 
 def test_uploaded_definition_gets_resource_assets_too(monkeypatch):
-    from features.desktop.bridge import resource_plugins as resources
-    from features.desktop.capability.entities import _plugin_files
-
     monkeypatch.setattr(resources, "package_root", lambda installed: ROOT)
     installed = {
         "install_id": "browser@user",
@@ -148,32 +119,13 @@ def test_uploaded_definition_gets_resource_assets_too(monkeypatch):
         "account-browser": "browser_runtime"
     }
     assert json.loads(files["plugin.json"])["name"] == "Customized browser"
-    assert "package/runtime/browser_worker/server.py" in files
+    worker = "runtime/browser_worker/server.py"
+    assert files["package/" + worker] == (ROOT / worker).read_text()
+    assert "package/web/browser/index.html" in files
+    assert all(not name.startswith("package/skills/") for name in files)
 
 
 def test_unrelated_uploaded_plugin_is_byte_for_byte_unchanged():
-    from features.desktop.capability.entities import _plugin_files
-
     files = {"plugin.json": '{"name":"Untouched"}\n', "notes.txt": "owned content"}
-    assert (
-        _plugin_files(
-            {
-                "install_id": "unrelated@user",
-                "slug": "unrelated",
-                "name": "Untouched",
-                "_uploaded_files": files,
-            }
-        )
-        == files
-    )
-
-
-def test_native_client_keeps_the_cloud_authorized_tool_scope(synced):
-
-    resources, _, _ = synced
-    cfg = resources.local_config(
-        {"server_id": "account-browser", "tools": [{"name": "browser_open"}]},
-        "device-user",
-        "account",
-    )
-    assert cfg["enable_tools"] == ["browser_open"]
+    installed = {"install_id": "unrelated@user", "slug": "unrelated", "name": "Untouched"}
+    assert _plugin_files({**installed, "_uploaded_files": files}) == files

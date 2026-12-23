@@ -1,8 +1,4 @@
-"""Unit tests for core.files.artifacts.reader.
-
-Covers caching hit/miss, ownership check, parse error path. DB is mocked
-via an in-memory SQLite fixture from conftest.db_session pattern.
-"""
+"""Cached artifact text: hit, miss, ownership and parse errors."""
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -115,11 +111,6 @@ def test_fetch_parsed_text_parse_error_records(monkeypatch):
     assert ar.fetch_parsed_text("ua_test123") == ""
     assert row.parse_error is not None
     assert "StorageError" in row.parse_error
-
-
-def test_fetch_parsed_text_empty_file_id():
-    assert ar.fetch_parsed_text("") == ""
-    assert ar.fetch_parsed_text(None) == ""  # type: ignore[arg-type]
 
 
 def test_load_artifact_meta_returns_shape(monkeypatch):

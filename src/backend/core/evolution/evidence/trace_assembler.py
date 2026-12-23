@@ -146,21 +146,3 @@ def assemble_episode(
     attach_episode(message_id, episode_id)
     logger.info("[assembler] episode %s assembled (run=%s events=%d)", episode_id, run_id, event_count)
     return episode_id
-
-
-def is_replay_eligible(episode: EvolutionEpisode) -> bool:
-    """Whether an episode may be used for counterfactual replay."""
-    return not replay_rejection_reason(episode)
-
-
-def replay_rejection_reason(episode: EvolutionEpisode) -> str:
-    """Human-readable rejection code for replay eligibility, or empty string if eligible."""
-    if episode is None:
-        return "episode_not_found"
-    if getattr(episode, "backfilled", False):
-        return "backfilled_episode_has_no_asset_snapshot"
-    if getattr(episode, "bundle_partial", True):
-        return "asset_bundle_incomplete"
-    if not getattr(episode, "asset_bundle_id", None):
-        return "asset_bundle_missing"
-    return ""

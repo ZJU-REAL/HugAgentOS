@@ -1,14 +1,11 @@
-"""Centralized application settings.
-
-All environment variables are read here once at import time.
-Other modules should ``from core.config.settings import settings`` instead
-of calling ``os.getenv()`` directly.
-"""
+"""Environment files and typed environment readers behind ``core.config.settings``."""
 
 from __future__ import annotations
 
 import os
+from dataclasses import field
 from pathlib import Path
+from typing import Any
 
 from dotenv import dotenv_values
 
@@ -26,13 +23,7 @@ def deployment_environment(default: str = "dev") -> str:
 
 
 def _load_env_files() -> None:
-    """Load repo-level env files without overriding real process env vars.
-
-    Precedence:
-    1. Existing process environment
-    2. Env-specific file such as .env.dev
-    3. Base .env
-    """
+    """Load repo-level env files; process env vars win over ``.env.<name>``, which wins over ``.env``."""
     if os.getenv("PYTHON_DOTENV_DISABLED", "").strip().lower() in {"1", "true", "t", "yes", "y"}:
         return
     base_env_path = _REPO_ROOT / ".env"
@@ -89,3 +80,24 @@ def _float(val: str, default: float = 0.0) -> float:
         return float(val)
     except (ValueError, TypeError):
         return default
+
+
+# Dataclass fields that read one variable each time a settings object is created.
+def str_setting(name: str, default: str = "", *, strip: bool = False) -> Any:
+    return field(default_factory=lambda: _env(name, default).strip() if strip else _env(name, default))
+
+
+def bool_setting(name: str, default: bool) -> Any:
+    return field(default_factory=lambda: _bool(_env(name, str(default))))
+
+
+def int_setting(name: str, default: int, *, minimum: int | None = None) -> Any:
+    def read() -> int:
+        value = _int(_env(name, str(default)), default)
+        return value if minimum is None else max(minimum, value)
+
+    return field(default_factory=read)
+
+
+def float_setting(name: str, default: float) -> Any:
+    return field(default_factory=lambda: _float(_env(name, str(default)), default))

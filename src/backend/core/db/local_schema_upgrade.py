@@ -10,7 +10,7 @@ import logging
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from core.db._sqlite_ddl import (
@@ -22,18 +22,16 @@ from core.db._sqlite_ddl import (
 logger = logging.getLogger(__name__)
 
 
+_CHAT_SEQUENCE_COLUMNS = (
+    ("chat_sessions", "next_message_seq", "BIGINT NOT NULL DEFAULT 1"),
+    ("chat_messages", "chat_seq", "BIGINT"),
+)
 _SEQUENCE_KEY = "uq_chat_messages_chat_seq"
 # Partial index holding only messages without a sequence (declared on ChatMessage). SQLite
 # keeps it current for every writer, including a rollback release that never heard of it, so
 # it is empty in steady state and makes "is anything left to repair?" one index lookup
 # instead of a scan of every message.
 _UNSEQUENCED = "ix_chat_messages_unsequenced"
-
-
-def _chat_message_index_names(connection) -> set[str]:
-    inspector = inspect(connection)
-    names = {item.get("name") for item in inspector.get_unique_constraints("chat_messages")}
-    return names | {item.get("name") for item in inspector.get_indexes("chat_messages")}
 
 
 def _create_unsequenced_index(connection) -> None:
@@ -53,7 +51,7 @@ def _chat_sequences_need_repair(connection, report: dict[str, list[str]]) -> boo
     the full repair: a database built by ``create_all`` or by an earlier release then pays
     one index build, not a rewrite of every chat's cursor.
     """
-    names = _chat_message_index_names(connection)
+    names = index_and_unique_names(connection, "chat_messages")
     if _SEQUENCE_KEY not in names:
         return True
     if _UNSEQUENCED not in names:
@@ -66,45 +64,26 @@ def _chat_sequences_need_repair(connection, report: dict[str, list[str]]) -> boo
     ).first() is not None
 
 
+def _sorted_report(report: dict[str, list[str]]) -> dict[str, list[str]]:
+    for values in report.values():
+        values.sort()
+    return report
+
+
 def reconcile_local_chat_sequences(bind: Engine) -> dict[str, list[str]]:
     """Add and backfill durable chat sequence columns for legacy local DBs.
 
-    ``chat_messages.chat_seq`` intentionally remains physically nullable.  The
-    current ORM always allocates it, while nullable storage lets an older
-    rollback target continue inserting messages.  Every newer startup repairs
-    any NULL rows before serving traffic and a unique index protects assigned
-    values.  In the steady state (nothing unsequenced) a start reads one empty
+    ``chat_messages.chat_seq`` stays physically nullable so an older rollback target can keep
+    inserting messages; the ORM always allocates it, and every newer startup repairs NULL rows
+    before serving traffic. In the steady state (nothing unsequenced) a start reads one empty
     partial index and writes nothing.
     """
-
     report: dict[str, list[str]] = {"columns": [], "backfills": [], "indexes": []}
     with bind.begin() as connection:
-        inspector = inspect(connection)
-        tables = set(inspector.get_table_names())
+        tables = table_names(connection)
         if not {"chat_sessions", "chat_messages"}.issubset(tables):
             return report
-
-        session_columns = {
-            item["name"] for item in inspector.get_columns("chat_sessions")
-        }
-        if "next_message_seq" not in session_columns:
-            connection.exec_driver_sql(
-                "ALTER TABLE chat_sessions "
-                "ADD COLUMN next_message_seq BIGINT NOT NULL DEFAULT 1"
-            )
-            report["columns"].append("chat_sessions.next_message_seq")
-
-        inspector = inspect(connection)
-        message_columns = {
-            item["name"] for item in inspector.get_columns("chat_messages")
-        }
-        if "chat_seq" not in message_columns:
-            # See the docstring: nullable is deliberate for installer rollback
-            # compatibility with releases that know nothing about chat_seq.
-            connection.exec_driver_sql(
-                "ALTER TABLE chat_messages ADD COLUMN chat_seq BIGINT"
-            )
-            report["columns"].append("chat_messages.chat_seq")
+        report["columns"].extend(ensure_columns(connection, _CHAT_SEQUENCE_COLUMNS, tables=tables))
 
         if not report["columns"] and not _chat_sequences_need_repair(connection, report):
             return report
@@ -167,7 +146,7 @@ def reconcile_local_chat_sequences(bind: Engine) -> dict[str, list[str]]:
             "), 1) END"
         )
 
-        names = _chat_message_index_names(connection)
+        names = index_and_unique_names(connection, "chat_messages")
         if _SEQUENCE_KEY not in names:
             connection.exec_driver_sql(
                 f"CREATE UNIQUE INDEX {_SEQUENCE_KEY} ON chat_messages (chat_id, chat_seq)"
@@ -177,9 +156,7 @@ def reconcile_local_chat_sequences(bind: Engine) -> dict[str, list[str]]:
             _create_unsequenced_index(connection)
             report["indexes"].append(_UNSEQUENCED)
 
-    for values in report.values():
-        values.sort()
-    return report
+    return _sorted_report(report)
 
 
 _TASK_NUMBER_COLUMNS = (
@@ -190,12 +167,6 @@ _TASK_NUMBER_COLUMNS = (
     ("subagent_call_logs", "child_seq", "INTEGER NOT NULL DEFAULT 0"),
 )
 _TASK_NO_UNIQUE = "uq_chat_runs_task_no"
-
-
-def _sorted_report(report: dict[str, list[str]]) -> dict[str, list[str]]:
-    for values in report.values():
-        values.sort()
-    return report
 
 
 def _task_numbers_pending(connection, tables: set[str]) -> bool:

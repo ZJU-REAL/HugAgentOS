@@ -52,14 +52,13 @@ def seed_user_from_shared_app(user_id: str) -> bool:
     User token files are never touched (those belong to each individual)."""
     import shutil
 
-    from integrations.lark.storage import lark_app_home_dir
-    from integrations.lark.storage import lark_home_dir
+    from integrations.lark.storage import lark_app_home_dir, lark_home_dir
 
     app_home = lark_app_home_dir()
     user_home = lark_home_dir(user_id)
     user_cfg = user_home / APP_CFG_SUB
     if user_cfg.exists():
-        return True  # base already present
+        return True
     src_cfg = app_home / APP_CFG_SUB
     if not src_cfg.exists():
         return False
@@ -87,11 +86,8 @@ async def ensure_app_config(user_id: str) -> Optional[str]:
     Config** (``config init --app-secret-stdin``); with neither → return a
     hint message (the front end guides the admin to initialize).
     """
-    # 1) Shared app (admin one-click initialization)
-    if app_configured():
-        if seed_user_from_shared_app(user_id):
-            return None
-    # 2) app_id/secret hand-entered in System Config (fallback)
+    if app_configured() and seed_user_from_shared_app(user_id):
+        return None
     app_id, app_secret = lark_app_config()
     if app_id and app_secret:
         shown, _, _ = await lark_process.run_lark(user_id, ["config", "show"], timeout=15)
@@ -173,7 +169,6 @@ async def app_init_flow() -> None:
         logger.warning("[lark] app init stream failed: %s", exc)
     finally:
         lark_state.APP_INIT_TASK = None
-    # Completion check: does the shared HOME now have the app configuration
     aid = app_configured()
     if aid:
         lark_state.app_init_state.update({

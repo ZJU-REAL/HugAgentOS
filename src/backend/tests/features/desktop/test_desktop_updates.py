@@ -10,6 +10,12 @@ from fastapi.testclient import TestClient
 from features.desktop.api.desktop import router
 
 
+def release_app():
+    app = FastAPI()
+    app.include_router(router)
+    return app
+
+
 def test_single_manifest_serves_only_the_requested_platform(tmp_path, monkeypatch):
     # Without an index the server reads one multi-platform latest.json (e.g. a CE GitHub release's).
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(tmp_path))
@@ -19,9 +25,7 @@ def test_single_manifest_serves_only_the_requested_platform(tmp_path, monkeypatc
             "darwin-aarch64": {"url": "https://cdn.example/client.app.tar.gz", "signature": "mac"},
         }
     }))
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(release_app()) as client:
         manifest = client.get("/v1/desktop/latest.json?target=windows&arch=x86_64").json()
         assert manifest["platforms"] == {"windows-x86_64": {
             "url": "http://testserver/api/v1/desktop/download/client.exe", "signature": "signature",
@@ -82,9 +86,7 @@ def publish(directory, bundle, version, target):
 def test_staggered_publication_preserves_platforms(tmp_path, monkeypatch):
     directory, bundle = tmp_path / "release", tmp_path / "bundle"
     monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(release_app()) as client:
         def release(target):
             os_name, arch = target.split("-", 1)
             r = client.get("/v1/desktop/latest.json", params={"target": os_name, "arch": arch})
@@ -114,25 +116,6 @@ def test_staggered_publication_preserves_platforms(tmp_path, monkeypatch):
     assert set(json.loads((directory / "release-index.json").read_text())) == {"latest", "versions"}
 
 
-def test_single_manifest_is_carried_into_the_index_without_relabelling_windows(tmp_path, monkeypatch):
-    directory, bundle = tmp_path / "release", tmp_path / "bundle"
-    directory.mkdir()
-    single = {"version": "0.5.64", "platforms": {
-        "windows-x86_64": {"url": "single.exe", "signature": "single-signature"}
-    }}
-    (directory / "latest.json").write_text(json.dumps(single))
-    (directory / "single.exe").write_bytes(b"windows-0.5.64")
-    monkeypatch.setenv("DESKTOP_RELEASE_DIR", str(directory))
-    result = publish(directory, bundle, "0.5.69", "darwin-aarch64")
-    assert result.returncode == 0, result.stderr
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as client:
-        assert client.get("/v1/desktop/latest.json?target=windows&arch=x86_64").json()["version"] == "0.5.64"
-        assert client.get("/v1/desktop/latest.json?target=darwin&arch=aarch64").json()["version"] == "0.5.69"
-        assert client.get("/v1/desktop/latest.json?target=darwin&arch=x86_64").status_code == 204
-
-
 def test_failed_or_conflicting_publication_keeps_the_available_release(tmp_path, monkeypatch):
     directory, bundle = tmp_path / "release", tmp_path / "bundle"
     assert publish(directory, bundle, "0.5.69", "darwin-aarch64").returncode == 0
@@ -159,9 +142,7 @@ def test_uos_package_shares_the_index_and_keeps_its_signed_name(tmp_path, monkey
         "--bundle", str(bundle), "--plan",
     ], capture_output=True, text=True)
     assert plan.returncode == 0, plan.stderr
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(release_app()) as client:
         manifest = client.get("/v1/desktop/latest.json?target=linux&arch=aarch64").json()
         spec = manifest["platforms"]["linux-aarch64"]
         name = spec["url"].rsplit("/", 1)[-1]
@@ -211,9 +192,7 @@ def test_slim_update_publishes_its_runtime_and_offline_installer(tmp_path, monke
     # Build reuse (published-runtime.mjs) fetches exactly these two names.
     assert (directory / f"{runtime_name}.tar.gz").read_bytes() == b"runtime"
     assert json.loads((directory / f"{runtime_name}.json").read_text())["dependency_fingerprint"] == "f" * 64
-    app = FastAPI()
-    app.include_router(router)
-    with TestClient(app) as client:
+    with TestClient(release_app()) as client:
         spec = client.get("/v1/desktop/latest.json?target=windows&arch=x86_64").json()[
             "platforms"]["windows-x86_64"]
         assert spec["url"].endswith("-update-setup.exe")

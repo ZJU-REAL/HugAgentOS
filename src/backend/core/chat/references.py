@@ -78,11 +78,11 @@ def _latest_seq(db: Session, chat_id: str) -> int:
     return int(db.query(func.max(ChatMessage.chat_seq)).filter(ChatMessage.chat_id == chat_id).scalar() or 0)
 
 
-def _visible_messages(db: Session, chat_id: str, *, offset: int = 0, limit: Optional[int] = None):
+def _visible_messages(db: Session, chat_id: str, *, offset: int, limit: int):
     stmt = db.query(ChatMessage).filter(ChatMessage.chat_id == chat_id, ChatMessage.role != "system").order_by(ChatMessage.chat_seq)
     if offset:
-        stmt = stmt.offset(max(0, int(offset)))
-    return stmt.limit(limit).all() if limit is not None else stmt.all()
+        stmt = stmt.offset(offset)
+    return stmt.limit(limit).all()
 
 
 def _visible_count(db: Session, chat_id: str) -> int:
@@ -122,20 +122,17 @@ def session_card(db: Session, chat_id: str, user_id: str) -> Optional[Dict[str, 
     if pair is None:
         return None
     session, _ = pair
-    overview = _cached_digest(session, _latest_seq(db, chat_id))
-    overview_kind = "summary" if overview else ""
+    overview, overview_kind = _cached_digest(session, _latest_seq(db, chat_id)), "summary"
     if not overview:
         ckpt = chat_service.get_latest_compaction_checkpoint(chat_id)
         if ckpt is not None and (ckpt.content or "").strip():
-            overview, overview_kind = ckpt.content, "summary"
+            overview = ckpt.content
     if not overview:
         overview, overview_kind = _excerpt_overview(db, chat_id), "excerpt"
-    last_active = session.last_message_at or session.updated_at
     return {
-        "chat_id": session.chat_id, "title": session.title, "project_id": session.project_id,
+        **session_brief(session),
         "message_count": _visible_count(db, chat_id),
-        "last_active_at": _iso(last_active), "last_active_display": _display_time(last_active),
-        "overview": _clip(overview, OVERVIEW_MAX_CHARS), "overview_kind": overview_kind or "excerpt",
+        "overview": _clip(overview, OVERVIEW_MAX_CHARS), "overview_kind": overview_kind,
     }
 
 

@@ -20,7 +20,6 @@ export interface LibraryRow {
   error?: boolean;
   /** 悬停时出现的按钮，例如「安装」 */
   action?: ReactNode;
-  /** 悬停时出现的 ⋯ 菜单 */
   menu?: MenuProps['items'];
 }
 

@@ -43,6 +43,7 @@ ROWS = [
     row("x_doc", doc="doc_deleted"),
     row("x_nodoc", doc="doc_never"),
     row("x_stale", parent="p_old"),
+    row("a_asset_old", row_type="image", parent="a_asset_old"),
     row("busy_0", doc="doc_busy", parent="p_not_written_yet"),
 ]
 EXPECTED = {
@@ -51,6 +52,7 @@ EXPECTED = {
     "x_doc": "document_deleted_or_missing",
     "x_nodoc": "document_deleted_or_missing",
     "x_stale": "stale_chunk",
+    "a_asset_old": "stale_asset",
 }
 
 
@@ -60,12 +62,6 @@ def test_classifier_flags_only_rows_postgres_no_longer_backs(factory):
     assert orphans == EXPECTED
 
 
-def test_stale_image_row_is_flagged(factory):
-    orphans = vector_maintenance.OrphanClassifier(factory).classify(
-        [row("a_asset_old", row_type="image", parent="a_asset_old")]
-    )
-
-    assert orphans == {"a_asset_old": "stale_asset"}
 
 
 class FakeIterator:
@@ -129,35 +125,30 @@ def server(monkeypatch):
     monkeypatch.setattr(vector_client, "invalidate_collection_cache", lambda: None)
 
 
-def test_purge_dry_run_deletes_nothing(factory, server):
+def _migrate(client, factory, *, apply=True, drop_legacy=False):
+    return vector_maintenance.migrate(
+        client, vector_maintenance.OrphanClassifier(factory),
+        apply=apply, drop_legacy=drop_legacy, keep_orphans=False,
+    )
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_purge_deletes_exactly_the_orphans_and_only_when_applied(factory, server, apply):
     client = FakeMilvus({CURRENT: ROWS})
 
     report = vector_maintenance.purge_orphans(
-        client, CURRENT, vector_maintenance.OrphanClassifier(factory), apply=False
+        client, CURRENT, vector_maintenance.OrphanClassifier(factory), apply=apply
     )
 
     assert report["orphan_rows"] == len(EXPECTED)
     assert report["scanned_rows"] == len(ROWS)
-    assert client.deleted_ids == []
-
-
-def test_purge_apply_deletes_exactly_the_orphans(factory, server):
-    client = FakeMilvus({CURRENT: ROWS})
-
-    vector_maintenance.purge_orphans(
-        client, CURRENT, vector_maintenance.OrphanClassifier(factory), apply=True
-    )
-
-    assert set(client.deleted_ids) == set(EXPECTED)
+    assert set(client.deleted_ids) == (set(EXPECTED) if apply else set())
 
 
 def test_migrate_copies_live_rows_then_renames(factory, server):
     client = FakeMilvus({LEGACY: ROWS})
 
-    report = vector_maintenance.migrate(
-        client, vector_maintenance.OrphanClassifier(factory),
-        apply=True, drop_legacy=False, keep_orphans=False,
-    )
+    report = _migrate(client, factory)
 
     assert client.renamed == (CURRENT + vector_maintenance.STAGING_SUFFIX, CURRENT)
     assert {r["chunk_id"] for r in client.data[CURRENT]} == {r["chunk_id"] for r in ROWS} - set(EXPECTED)
@@ -171,10 +162,7 @@ def test_migrate_copies_live_rows_then_renames(factory, server):
 def test_migrate_dry_run_touches_nothing(factory, server):
     client = FakeMilvus({LEGACY: ROWS})
 
-    report = vector_maintenance.migrate(
-        client, vector_maintenance.OrphanClassifier(factory),
-        apply=False, drop_legacy=True, keep_orphans=False,
-    )
+    report = _migrate(client, factory, apply=False, drop_legacy=True)
 
     assert set(client.data) == {LEGACY}
     assert report["rows_to_copy"] == len(ROWS) - len(EXPECTED)
@@ -185,10 +173,7 @@ def test_migrate_aborts_without_rename_when_counts_differ(factory, server):
     client.lose_rows = 1
 
     with pytest.raises(SystemExit, match="untouched"):
-        vector_maintenance.migrate(
-            client, vector_maintenance.OrphanClassifier(factory),
-            apply=True, drop_legacy=True, keep_orphans=False,
-        )
+        _migrate(client, factory, drop_legacy=True)
 
     assert client.renamed is None
     assert CURRENT not in client.data
@@ -199,7 +184,4 @@ def test_migrate_refuses_when_already_migrated(factory, server):
     client = FakeMilvus({LEGACY: ROWS, CURRENT: []})
 
     with pytest.raises(SystemExit, match="already migrated"):
-        vector_maintenance.migrate(
-            client, vector_maintenance.OrphanClassifier(factory),
-            apply=True, drop_legacy=False, keep_orphans=False,
-        )
+        _migrate(client, factory)

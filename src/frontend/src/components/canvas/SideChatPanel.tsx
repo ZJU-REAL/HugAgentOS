@@ -42,8 +42,8 @@ function SideChatBody({ target }: { target: SideChatPanelTarget }) {
   const streaming = useChatStreamingActions();
   const reducedMotion = useReducedMotion();
   // The canvas sliding open is its own animation; the content only enters on its own when
-  // the tab opens inside an already open canvas.
-  const [enters] = useState(() => !canvasOpenedRecently());
+  // the tab opens inside a canvas that has been open for a moment.
+  const [enters] = useState(() => Date.now() - openedAt >= 120);
   const quote = useSideChatStore((s) => s.byParent[parentChatId]?.items.find((item) => item.chat_id === chatId)?.quote);
   const hasMessages = useChatStore((s) => (s.store.chats[chatId]?.messages.length ?? 0) > 0);
   const onServer = useChatStore((s) => s.backendSessionIds.has(chatId));
@@ -124,11 +124,3 @@ let openedAt = useCanvasStore.getState().isOpen ? 0 : -Infinity;
 useCanvasStore.subscribe((state, previous) => {
   if (state.isOpen && !previous.isOpen) openedAt = Date.now();
 });
-
-/**
- * Whether the canvas itself is opening right now. Content inside a tab then rides the panel's
- * own open animation instead of playing a second one of its own.
- */
-function canvasOpenedRecently(windowMs = 120): boolean {
-  return Date.now() - openedAt < windowMs;
-}

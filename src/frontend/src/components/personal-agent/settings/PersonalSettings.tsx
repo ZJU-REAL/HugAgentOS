@@ -35,7 +35,6 @@ function timezones(current?: string) {
   return [...new Set([current, ...all].filter(Boolean) as string[])].map(value => ({ value, label: value.replace(/_/g, ' ') }));
 }
 
-/** The agent's settings, reminders and memory, in the place of its conversation. */
 export function PersonalSettings({ tab, onTab, monitor, agent, name, onClose, onChange, onChannels, onTalk }: PersonalSettingsProps) {
   // The memory view puts its own tabs at the right end of the top bar.
   const [tools, setTools] = useState<HTMLElement | null>(null);

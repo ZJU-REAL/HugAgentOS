@@ -7,18 +7,17 @@ import json
 import os
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.db.threads import run_db
 from core.infra.logging import get_logger
 from orchestration.loops.constants import CONTINUE, DONE, NEED_HUMAN
 from orchestration.loops.planner import plan_requirements, replan_remaining, scout_workspace
 from orchestration.loops.requirements import GoalSpec, decompose_requirements, extract_acceptance_criteria
-from orchestration.loops.reviewer import loop_tool_result_limit, review_requirement
+from orchestration.loops.reviewer import EmitFn, emit_quietly as _emit, loop_tool_result_limit, review_requirement
 
 logger = get_logger(__name__)
 
-EmitFn = Callable[[Dict[str, Any]], Awaitable[None]]
 CancelFn = Callable[[], bool]
 SteeringFn = Callable[[], List[str]]
 
@@ -433,14 +432,6 @@ async def _make_handoff(worker_text: str, evidence: str, git_diff: str) -> str:
     return f"{out}\n\n【本轮改动 git diff --stat】\n{git_diff}" if git_diff else out
 
 
-async def _emit(emit: Optional[EmitFn], event: Dict[str, Any]) -> None:
-    if emit:
-        try:
-            await emit(event)
-        except Exception:  # noqa: BLE001
-            pass
-
-
 # ── Main loop driver ──────────────────────────────────────────────────────────
 
 
@@ -484,7 +475,6 @@ async def run_autonomous_loop(
     history: List[Dict[str, Any]] = []
     handoff = feedback = ""
     tokens_spent = seq = consecutive_infra = 0
-    final_score: Optional[float] = None
     criteria: List[str] = list(goal_spec.acceptance_criteria or [])
 
     async def _persist_ledger(led: Dict[str, Any]) -> None:
@@ -507,14 +497,13 @@ async def run_autonomous_loop(
         )
 
     async def _call_review(req: Dict[str, Any], worker_summary: str, machine_evidence: str, phase: str, *, second_pass: bool = False):
-        extra = {"second_pass": True} if second_pass else {}
         return await review_requirement(
             objective=goal_spec.objective, requirement_desc=req["description"],
             acceptance_criteria=criteria, worker_summary=worker_summary,
             machine_evidence=machine_evidence, session_id=session, user_id=user_id,
             project_ctx=project_ctx, chat_id=chat_id, model_name=evaluator_model or model_name,
-            requirement_id=req["id"], emit=emit, capability_scope=_loop_scope(loop_id, phase, seq, req["id"]),
-            **extra,
+            second_pass=second_pass, requirement_id=req["id"], emit=emit,
+            capability_scope=_loop_scope(loop_id, phase, seq, req["id"]),
         )
 
     await _emit(emit, {"type": "loop_started", "loop_id": loop_id, "objective": goal_spec.objective, "budget": budget.snapshot()})
@@ -786,9 +775,8 @@ async def run_autonomous_loop(
                 logger.warning("[loop %s] wrapup iteration failed: %s", loop_id, exc)
 
     await _persist_ledger(ledger)
-    if final_score is None and ledger["requirements"]:
-        reqs = ledger["requirements"]
-        final_score = round(sum(1 for r in reqs if r.get("passes")) / len(reqs), 4)
+    reqs = ledger["requirements"]
+    final_score = round(sum(1 for r in reqs if r.get("passes")) / len(reqs), 4) if reqs else None
 
     wall = time.monotonic() - t0
     result = LoopResult(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shlex
 from typing import Optional
 
 from agentscope.tool import Toolkit, ToolResponse
@@ -14,7 +15,6 @@ from ._common import (
     resolve_sandbox_session,
     resp_json,
     sandbox_exec_bash,
-    shell_quote,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,7 +41,7 @@ def _build_grep_command(
     if case_insensitive:
         args.append("-i")
     if glob:
-        args += ["--glob" if binary == "rg" else "--include", shell_quote(glob)]
+        args += ["--glob" if binary == "rg" else "--include", shlex.quote(glob)]
     if output_mode == "files_with_matches":
         args.append("-l")
     elif output_mode == "count":
@@ -53,7 +53,7 @@ def _build_grep_command(
             args += ["-B", str(int(context_before))]
         if context_after > 0:
             args += ["-A", str(int(context_after))]
-    args += ["-e", shell_quote(pattern), shell_quote(path)]
+    args += ["-e", shlex.quote(pattern), shlex.quote(path)]
     return " ".join(args) + f" 2>/dev/null | head -{head + 1}"
 
 
@@ -109,8 +109,7 @@ def register_grep(
             user_id=user_id,
             timeout=5,
         )
-        binary = (probe_out or "").strip() if probe_exit == 0 else "grep"
-        binary = binary or "grep"
+        binary = (probe_out.strip() if probe_exit == 0 else "") or "grep"
 
         cmd = _build_grep_command(
             binary,
@@ -132,8 +131,7 @@ def register_grep(
 
         raw_lines = [ln for ln in stdout.splitlines() if ln]
         truncated = len(raw_lines) > head
-        if truncated:
-            raw_lines = raw_lines[:head]
+        raw_lines = raw_lines[:head]
         return resp_json(
             {
                 "ok": True,

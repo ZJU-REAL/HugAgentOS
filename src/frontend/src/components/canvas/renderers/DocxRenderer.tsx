@@ -7,8 +7,6 @@ import { useReportCanvasPages } from '../canvasDocument';
 import { useCanvasZoomTarget } from '../canvasZoom';
 import { previewErrorMessage } from './previewError';
 
-/** Margin around the pages; must match `.jx-canvas-docx .docx-wrapper` padding. */
-const PAGE_GUTTER = 0;
 /** 'fit' never blows a page up past this on a very wide (fullscreen) pane. */
 const MAX_FIT_SCALE = 1.2;
 
@@ -22,7 +20,6 @@ export function DocxRenderer({ url, maxBytes }: { url: string; maxBytes: number 
   const { tabId, zoom, reportFitScale } = useCanvasZoomTarget(!error);
 
   useEffect(() => {
-    let cancelled = false;
     const controller = new AbortController();
     (async () => {
       try {
@@ -33,7 +30,7 @@ export function DocxRenderer({ url, maxBytes }: { url: string; maxBytes: number 
         const blob = await readLimitedBlob(resp, maxBytes);
         const { renderAsync } = await import('docx-preview');
         const container = containerRef.current;
-        if (cancelled || !container) return;
+        if (controller.signal.aborted || !container) return;
         container.innerHTML = '';
         // Real page geometry (width, margins, height, page breaks) so the
         // preview reads like the Word page; scaling happens on the wrapper.
@@ -44,15 +41,12 @@ export function DocxRenderer({ url, maxBytes }: { url: string; maxBytes: number 
           breakPages: true,
         });
       } catch (error: unknown) {
-        if (!cancelled) setError(previewErrorMessage(error, t('文档解析失败')));
+        if (!controller.signal.aborted) setError(previewErrorMessage(error, t('文档解析失败')));
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
+    return () => controller.abort();
   }, [maxBytes, url]);
 
   // Track the scroll viewport (the canvas body), not the content, so
@@ -67,7 +61,7 @@ export function DocxRenderer({ url, maxBytes }: { url: string; maxBytes: number 
   }, []);
 
   const fitScale = pageWidth && paneWidth
-    ? Math.min(MAX_FIT_SCALE, paneWidth / (pageWidth + PAGE_GUTTER * 2))
+    ? Math.min(MAX_FIT_SCALE, paneWidth / pageWidth)
     : 1;
   const scale = zoom === 'fit' ? fitScale : zoom;
 

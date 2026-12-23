@@ -55,19 +55,6 @@ def ensure_columns(
     return added
 
 
-def ensure_unique_index(
-    connection: Connection,
-    table: str,
-    index_name: str,
-    columns_sql: str,
-) -> bool:
-    """Create a unique index if no index or unique constraint shares ``index_name``."""
-    if index_name in index_and_unique_names(connection, table):
-        return False
-    connection.exec_driver_sql(f"CREATE UNIQUE INDEX {index_name} ON {table} ({columns_sql})")
-    return True
-
-
 def patch_sqlite_table_ddl(
     connection: Connection,
     table: str,

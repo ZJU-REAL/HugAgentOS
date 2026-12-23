@@ -98,11 +98,8 @@ def _apply_intent(manifest: Dict[str, Any], state: Dict[str, Any]) -> List[str]:
             payload={"scope": entry["scope"], "mcp_server_ids": list(entry["mcp_server_ids"])},
             initial_enabled=bool(entry["enabled"]),
         )
-        if not inst.ready:
-            needs_prepare.append(inst.install_id)
-        elif before is not None and before.content_hash != entry["content_hash"]:
-            needs_prepare.append(inst.install_id)
-        elif inst.payload.get("update_available"):
+        changed = before is not None and before.content_hash != entry["content_hash"]
+        if not inst.ready or changed or inst.payload.get("update_available"):
             needs_prepare.append(inst.install_id)
     for sid, inst in existing.items():
         # 清单是全集，不在里面就是账号里没有了——停用过的仍在清单内，不会走到这。
@@ -181,7 +178,6 @@ def prepare_one(state: Dict[str, Any], install_id: str) -> Dict[str, Any]:
     ).to_dict()
 
 def prepare(state: Dict[str, Any], install_ids: List[str]) -> List[Dict[str, Any]]:
-    """Prepare several installations; one failure never blocks the others."""
     from concurrent.futures import ThreadPoolExecutor
     from contextvars import copy_context
     import time
@@ -241,8 +237,6 @@ def restore_manifest(manifest: Dict[str, Any]) -> None:
         _manifest = manifest
 
 def synced_manifest() -> Optional[Dict[str, Any]]:
-    """Read the accepted skill snapshot without reconciling or downloading."""
-    import copy
     with _lock:
         return copy.deepcopy(_manifest)
 

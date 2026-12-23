@@ -163,7 +163,6 @@ def plan_route(db: Session, context: Dict[str, Any], question: str) -> RoutePlan
         plan.candidates = load_candidates(db, user_id, options, explicit_invocation=has_explicit_invocation(context))
     except Exception:  # noqa: BLE001
         logger.warning("[intent_router] 读取候选模式失败", exc_info=True)
-        plan.candidates = []
     plan.fallback_slug = _effective_fallback(options, plan.candidates)
 
     def decide(slug: str, source: str, cause: Optional[str] = None, reason: str = "") -> RoutePlan:

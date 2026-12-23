@@ -63,8 +63,7 @@ def _admission(task_ids, owner):
     return attach
 
 def prepare(rows, owner):
-    from core.llm.constants import KIND_REMINDER, POLICY_NEVER, SESSION_CONTEXT_META_KEY
-    from core.llm.context.items import make_text_context_item, session_context_metadata
+    from core.sandbox.commands.context import completion_metadata
     first = rows[0]
     with store.SessionLocal() as db:
         chat = db.get(ChatSession, first["chat_id"])
@@ -80,12 +79,10 @@ def prepare(rows, owner):
             return None
         context = source.recovery_snapshot["worker_args"]["context"]
         prompt = notice_text(rows)
-        item = make_text_context_item(prompt, item_id="harness:command_completion",
-            kind=KIND_REMINDER, origin="harness:command_completion", trust="system",
-            created_seq=0, priority=950, token_budget=4000, truncation_policy=POLICY_NEVER)
         accepted = ChatSequencer(db).accept_main_run(chat_id=chat.chat_id, user_id=first["user_id"],
             user_content=prompt, user_extra_data={"hidden_in_chat": True,
-                "system_wake": "command_finish", SESSION_CONTEXT_META_KEY: session_context_metadata(item)},
+                "system_wake": "command_finish",
+                **completion_metadata(prompt, "harness:command_completion")},
             request_payload={"kind": "chat", "wake_reason": "command_finish",
                 "chat_id": chat.chat_id,
                 "chat_mode": context["chat_mode"],

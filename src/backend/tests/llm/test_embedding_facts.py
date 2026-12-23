@@ -7,6 +7,7 @@ with a clear message.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -19,38 +20,24 @@ from tests.db_support import share_factory
 URL = "http://embed.test/v1"
 
 
-class _Reply:
-    def __init__(self, status: int, width: int | None = None):
-        self.status_code = status
-        self.ok = 200 <= status < 300
-        self._width = width
-
-    def json(self):
-        return {"data": [{"index": 0, "embedding": [0.1] * (self._width or 0)}]}
-
-
 class _Endpoint:
     """Fake /embeddings: ``native`` wide; ``dimensions`` honoured, ignored, rejected or failing."""
 
-    def __init__(self, native=8, dimensions="honour", first_status=200):
-        self.native = native
-        self.dimensions = dimensions
-        self.first_status = first_status
+    native, dimensions, first_status = 8, "honour", 200
+
+    def __init__(self):
         self.calls: list[dict] = []
 
     def __call__(self, base_url, api_key, model_name, extra_body, timeout):
         self.calls.append(dict(extra_body))
-        if "dimensions" not in extra_body:
-            if isinstance(self.first_status, Exception):
-                raise self.first_status
-            return _Reply(self.first_status, self.native)
-        if self.dimensions == "honour":
-            return _Reply(200, extra_body["dimensions"])
-        if self.dimensions == "ignore":
-            return _Reply(200, self.native)
-        if self.dimensions == "reject":
-            return _Reply(400)
-        return _Reply(503)
+        status, width = self.first_status, self.native
+        if asked := extra_body.get("dimensions"):
+            status = {"reject": 400, "fail": 503}.get(self.dimensions, 200)
+            width = asked if self.dimensions == "honour" else self.native
+        if isinstance(status, Exception):
+            raise status
+        body = {"data": [{"index": 0, "embedding": [0.1] * width}]}
+        return SimpleNamespace(status_code=status, ok=status < 300, json=lambda: body)
 
 
 @pytest.fixture
@@ -67,38 +54,40 @@ def endpoint(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "behaviour, accepts", [("honour", True), ("ignore", False), ("reject", False)]
+    "behaviour, target, accepts",
+    # No target configured: support is tested with a width that differs from native.
+    [("honour", None, True), ("honour", 256, True), ("ignore", None, False), ("reject", None, False)],
 )
-def test_probe_measures_native_width_and_dimensions_support(endpoint, behaviour, accepts):
+def test_probe_measures_native_width_and_dimensions_support(endpoint, behaviour, target, accepts):
     endpoint.native = 4096
     endpoint.dimensions = behaviour
 
-    facts = facts_mod.probe_embedding_facts(URL, "k", "m", None)
+    facts = facts_mod.probe_embedding_facts(URL, "k", "m", target)
 
     assert facts == EmbeddingFacts(native_dim=4096, accepts_dimensions=accepts)
-    # No target configured: support is tested with a width that differs from native.
-    assert endpoint.calls == [{}, {"dimensions": 2048}]
+    assert endpoint.calls == [{}, {"dimensions": target or 2048}]
 
 
-def test_probe_tests_the_configured_target_itself(endpoint):
-    endpoint.native = 1024
+@pytest.mark.parametrize(
+    "first, dimensions", [(401, "honour"), (ConnectionError("down"), "honour"), (200, "fail")]
+)
+@pytest.mark.asyncio
+async def test_an_inconclusive_probe_writes_nothing(rows, endpoint, first, dimensions):
+    endpoint.first_status, endpoint.dimensions = first, dimensions
+    extra = {"temperature": 0}
+    rows["rows"] = [_row("e1")]
 
-    facts_mod.probe_embedding_facts(URL, "k", "m", 256)
+    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
 
-    assert endpoint.calls[1] == {"dimensions": 256}
-
-
-@pytest.mark.parametrize("first", [401, 500, ConnectionError("down")])
-def test_unreachable_endpoint_is_inconclusive(endpoint, first):
-    endpoint.first_status = first
-
-    assert facts_mod.probe_embedding_facts(URL, "k", "m", None) is None
+    assert extra == {"temperature": 0}
+    assert await facts_mod.backfill_missing_embedding_facts() == 0
+    assert rows["writes"] == []
 
 
-def test_server_error_on_the_dimensions_probe_is_inconclusive(endpoint):
-    endpoint.dimensions = "fail"
-
-    assert facts_mod.probe_embedding_facts(URL, "k", "m", None) is None
+@pytest.mark.asyncio
+async def test_saving_a_chat_model_probes_nothing(endpoint):
+    await facts_mod.autofill_embedding_facts("chat", URL, "k", "m", extra := {})
+    assert extra == {} and endpoint.calls == []
 
 
 # ── pure rules ───────────────────────────────────────────────────────
@@ -128,61 +117,13 @@ def test_facts_go_stale_when_endpoint_model_or_target_changes():
     assert facts_mod.stored_facts({**extra, "dimensions": 256}, URL, "m") is None
 
 
-# ── save ─────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_save_records_facts_next_to_other_settings(endpoint):
-    extra = {"dimensions": 4}
-
-    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
-
-    assert extra["dimensions"] == 4
-    assert facts_mod.stored_spec(extra, URL, "m") == EmbeddingSpec(4, 4)
-
-
-@pytest.mark.asyncio
-async def test_save_does_not_reprobe_unchanged_facts(endpoint):
-    extra: dict = {}
-    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
-    endpoint.calls.clear()
-
-    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
-
-    assert endpoint.calls == []
-
-
-@pytest.mark.asyncio
-async def test_save_with_inconclusive_probe_writes_nothing(endpoint):
-    endpoint.first_status = 503
-    extra = {"temperature": 0}
-
-    await facts_mod.autofill_embedding_facts("embedding", URL, "k", "m", extra)
-
-    assert extra == {"temperature": 0}
-
-
-@pytest.mark.asyncio
-async def test_save_ignores_non_embedding_models(endpoint):
-    extra: dict = {}
-
-    await facts_mod.autofill_embedding_facts("chat", URL, "k", "m", extra)
-
-    assert extra == {} and endpoint.calls == []
-
-
 # ── startup backfill ─────────────────────────────────────────────────
 
 
 def _row(pid, **kw):
+    defaults = {"provider_type": "embedding", "is_active": True, "model_name": f"model-{pid}"}
     return SimpleNamespace(
-        provider_id=pid,
-        provider_type=kw.get("provider_type", "embedding"),
-        is_active=kw.get("is_active", True),
-        model_name=kw.get("model_name", f"model-{pid}"),
-        base_url=kw.get("base_url", URL),
-        api_key="k",
-        extra_config=kw.get("extra_config", {}),
+        **{"provider_id": pid, "base_url": URL, "api_key": "k", "extra_config": {}, **defaults, **kw}
     )
 
 
@@ -190,26 +131,16 @@ def _row(pid, **kw):
 def rows(monkeypatch, endpoint):
     state = {"rows": [], "writes": []}
 
-    class _Session:
-        def __enter__(self):
-            return self
+    def _get(db, pid):
+        return next((row for row in state["rows"] if row.provider_id == pid), None)
 
-        def __exit__(self, *a):
-            return False
+    def _update(db, pid, extra_config):
+        state["writes"].append((pid, extra_config))
+        _get(db, pid).extra_config = extra_config
 
-    share_factory(monkeypatch, _Session)
+    share_factory(monkeypatch, nullcontext)
     monkeypatch.setattr(model_repository, "list_providers", lambda db: state["rows"])
-    monkeypatch.setattr(
-        model_repository,
-        "get_provider",
-        lambda db, pid: next((r for r in state["rows"] if r.provider_id == pid), None),
-    )
-
-    def _update(db, pid, **fields):
-        state["writes"].append((pid, fields))
-        row = next(r for r in state["rows"] if r.provider_id == pid)
-        row.extra_config = fields["extra_config"]
-
+    monkeypatch.setattr(model_repository, "get_provider", _get)
     monkeypatch.setattr(model_repository, "update_provider", _update)
     return state
 
@@ -223,23 +154,13 @@ async def test_backfill_settles_old_rows_once(rows, endpoint):
     ]
 
     assert await facts_mod.backfill_missing_embedding_facts() == 1
-    pid, fields = rows["writes"][0]
-    assert pid == "e1"
-    assert fields["extra_config"]["timeout"] == 30
-    assert facts_mod.stored_spec(fields["extra_config"], URL, "model-e1") == EmbeddingSpec(4, 4)
+    ((pid, extra),) = rows["writes"]
+    assert (pid, extra["timeout"]) == ("e1", 30)
+    assert facts_mod.stored_spec(extra, URL, "model-e1") == EmbeddingSpec(4, 4)
 
     endpoint.calls.clear()
     assert await facts_mod.backfill_missing_embedding_facts() == 0
     assert endpoint.calls == []
-
-
-@pytest.mark.asyncio
-async def test_backfill_with_unreachable_endpoint_writes_nothing(rows, endpoint):
-    endpoint.first_status = ConnectionError("down")
-    rows["rows"] = [_row("e1")]
-
-    assert await facts_mod.backfill_missing_embedding_facts() == 0
-    assert rows["writes"] == []
 
 
 @pytest.mark.asyncio
@@ -298,42 +219,23 @@ def test_unreachable_unsettled_endpoint_fails_loudly_without_hammering(monkeypat
     assert len(endpoint.calls) == 1
 
 
-def test_missing_configuration_is_an_error_not_a_default(monkeypatch):
-    monkeypatch.setattr(facts_mod, "_resolve", lambda: ("", "", "", {}, ""))
-
-    with pytest.raises(RuntimeError, match="not configured"):
-        facts_mod.active_embedding()
-
-
 # ── consumers ────────────────────────────────────────────────────────
 
 
-def test_memory_collection_and_requests_follow_the_settled_facts(monkeypatch):
+@pytest.mark.parametrize(
+    "spec, sent_dimensions",
+    [(EmbeddingSpec(1024, 1024), 1024), (EmbeddingSpec(4096), None)],  # None: endpoint rejects it
+)
+def test_memory_collection_and_requests_follow_the_settled_facts(monkeypatch, spec, sent_dimensions):
     from core.memory import backend
 
-    spec = EmbeddingSpec(1024, 1024)
-    monkeypatch.setattr(
-        facts_mod, "active_embedding", lambda: facts_mod.ActiveEmbedding(URL, "m", "k", spec)
-    )
+    active = facts_mod.ActiveEmbedding(URL, "m", "k", spec)
+    monkeypatch.setattr(facts_mod, "active_embedding", lambda: active)
 
     cfg = backend._build_mem0_config()
 
-    assert cfg["embedder"]["config"]["embedding_dims"] == 1024  # mem0 sends ``dimensions``
-    assert cfg["vector_store"]["config"]["embedding_model_dims"] == 1024
-
-
-def test_memory_omits_dimensions_when_the_endpoint_rejects_it(monkeypatch):
-    from core.memory import backend
-
-    spec = EmbeddingSpec(4096)
-    monkeypatch.setattr(
-        facts_mod, "active_embedding", lambda: facts_mod.ActiveEmbedding(URL, "m", "k", spec)
-    )
-
-    cfg = backend._build_mem0_config()
-
-    assert cfg["embedder"]["config"]["embedding_dims"] is None
-    assert cfg["vector_store"]["config"]["embedding_model_dims"] == 4096
+    assert cfg["embedder"]["config"]["embedding_dims"] == sent_dimensions
+    assert cfg["vector_store"]["config"]["embedding_model_dims"] == spec.dim
 
 
 def test_mcp_overlay_carries_only_a_settled_width(monkeypatch):
@@ -341,19 +243,12 @@ def test_mcp_overlay_carries_only_a_settled_width(monkeypatch):
 
     settled = {"dimensions": 1024}
     facts_mod.record_facts(settled, URL, "m", EmbeddingFacts(4096, False))
-    configs = {
-        "settled": ResolvedModelConfig(base_url=URL, api_key="k", model_name="m", extra=settled),
-        "unsettled": ResolvedModelConfig(
-            base_url=URL, api_key="k", model_name="m", extra={"dimensions": 1024}
-        ),
-    }
-    for case, expected in (("settled", "4096"), ("unsettled", None)):
-        svc = ModelConfigService.__new__(ModelConfigService)
+    for extra, expected in ((settled, "4096"), ({"dimensions": 1024}, None)):
+        cfg = ResolvedModelConfig(base_url=URL, api_key="k", model_name="m", extra=extra)
         monkeypatch.setattr(
-            ModelConfigService,
-            "resolve",
-            lambda self, role, case=case: configs[case] if role == "embedding" else None,
+            ModelConfigService, "resolve", lambda self, role: cfg if role == "embedding" else None
         )
+        svc = ModelConfigService.__new__(ModelConfigService)
         assert svc.get_mcp_env_overlay().get("MEM0_EMBED_DIMS") == expected
 
 

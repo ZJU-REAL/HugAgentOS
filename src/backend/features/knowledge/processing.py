@@ -1,4 +1,3 @@
-"""processing responsibilities."""
 from __future__ import annotations
 from core.infra.time import utc_now
 from typing import Optional
@@ -12,8 +11,7 @@ def update_document_status(document_id: str, status: str, error: Optional[str] =
         from sqlalchemy.orm.attributes import flag_modified
         from core.db.engine import SessionLocal
         from features.knowledge.models import KBDocument
-        db = SessionLocal()
-        try:
+        with SessionLocal() as db:
             doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).first()
             if doc:
                 doc.indexing_status = status
@@ -31,8 +29,6 @@ def update_document_status(document_id: str, status: str, error: Optional[str] =
                 doc.extra_data = meta
                 flag_modified(doc, "extra_data")
                 db.commit()
-        finally:
-            db.close()
     except Exception as exc:
         logger.warning("Failed to update document status: %s", exc)
 
@@ -60,8 +56,7 @@ def vectorise_document_background(
             build_question_rows, delete_document_vectors, insert_rows,
         )
         from features.knowledge.vector_fields import truncate_utf8
-        from features.knowledge.constants import TAGS_FIELD_MAX_BYTES
-        from features.knowledge.constants import TITLE_FIELD_MAX_BYTES
+        from features.knowledge.constants import TAGS_FIELD_MAX_BYTES, TITLE_FIELD_MAX_BYTES
         from core.db.engine import SessionLocal
         from features.knowledge.models import KBChunk
         # 调用方手上都有 KBSpace，能传就传：批量上传时每篇再开一次 session 去
@@ -126,7 +121,6 @@ def vectorise_document_background(
         # (parent_chunk_id, chunk_index, questions) — embedded and written for the
         # whole document at once instead of one Milvus round trip set per chunk.
         question_entries: list[tuple[str, int, list[str]]] = []
-        vec_idx = 0
         db = SessionLocal()
         try:
             for pc_idx, pc in enumerate(parent_chunks):
@@ -152,43 +146,25 @@ def vectorise_document_background(
                     continue
                 if chunk_questions:
                     question_entries.append((pc.parent_id, pc_idx, chunk_questions))
-                if parent_child:
-                    for child in pc.children:
-                        tags_for_bm25 = chunk_tags if chunk_tags else []
-                        sparse_text = build_sparse_text(child.content, tags_for_bm25)
-                        milvus_rows.append({
-                            "chunk_id":        child.child_id,
-                            "parent_chunk_id": pc.parent_id,
-                            "row_type":        "chunk",
-                            "user_id":         user_id,
-                            "kb_id":           kb_id,
-                            "document_id":     document_id,
-                            "title":           truncate_utf8(title, TITLE_FIELD_MAX_BYTES),
-                            "content":         truncate_utf8(child.content),
-                            "tags_text":       truncate_utf8(" ".join(tags_for_bm25), TAGS_FIELD_MAX_BYTES),
-                            "chunk_index":     child.index,
-                            "dense_embedding": dense_vecs[vec_idx],
-                            "sparse_text":     sparse_text,
-                        })
-                        vec_idx += 1
-                else:
-                    tags_for_bm25 = chunk_tags if chunk_tags else []
-                    sparse_text = build_sparse_text(pc.content, tags_for_bm25)
+                pieces = (
+                    [(child.child_id, child.content, child.index) for child in pc.children]
+                    if parent_child else [(pc.parent_id, pc.content, pc_idx)]
+                )
+                for chunk_id, content, index in pieces:
                     milvus_rows.append({
-                        "chunk_id":        pc.parent_id,
+                        "chunk_id":        chunk_id,
                         "parent_chunk_id": pc.parent_id,
                         "row_type":        "chunk",
                         "user_id":         user_id,
                         "kb_id":           kb_id,
                         "document_id":     document_id,
                         "title":           truncate_utf8(title, TITLE_FIELD_MAX_BYTES),
-                        "content":         truncate_utf8(pc.content),
-                        "tags_text":       truncate_utf8(" ".join(tags_for_bm25), TAGS_FIELD_MAX_BYTES),
-                        "chunk_index":     pc_idx,
-                        "dense_embedding": dense_vecs[vec_idx],
-                        "sparse_text":     sparse_text,
+                        "content":         truncate_utf8(content),
+                        "tags_text":       truncate_utf8(" ".join(chunk_tags), TAGS_FIELD_MAX_BYTES),
+                        "chunk_index":     index,
+                        "dense_embedding": dense_vecs[len(milvus_rows)],  # one vector per row, in order
+                        "sparse_text":     build_sparse_text(content, chunk_tags),
                     })
-                    vec_idx += 1
             db.commit()
             logger.info("Saved %d KBChunk records for document %s", len(parent_chunks), document_id)
         except Exception:
@@ -204,9 +180,7 @@ def vectorise_document_background(
             logger.info("Inserted %d chunk vectors to Milvus for document %s", len(milvus_rows), document_id)
         if question_entries:
             try:
-                flat_questions = [q for _, _, qs in question_entries for q in qs]
-                question_vecs = embed_batch(flat_questions)
-                vec_iter = iter(question_vecs)
+                vec_iter = iter(embed_batch([q for _, _, qs in question_entries for q in qs]))
                 question_rows: list[dict] = []
                 for parent_id, chunk_index, qs in question_entries:
                     question_rows.extend(build_question_rows(

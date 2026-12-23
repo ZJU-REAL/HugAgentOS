@@ -1,9 +1,8 @@
 import { create } from 'zustand';
-import type { Catalog, KbTabKey, PanelKey } from '../types';
+import type { Catalog, PanelKey } from '../types';
 import { getCatalog, updateCatalogItem } from '../api';
 import { navigateTo, pathForPanel } from '../routing/navigation';
 import { onLocalPlaneReady } from './localReadyHub';
-import { pathForKbTab } from '../routing/subPages';
 import { defaultCatalog } from '../constants/catalog';
 
 /**
@@ -18,19 +17,11 @@ interface CatalogState {
   /** 每进入一次顶层面板 +1。它不是「当前在哪个面板」的副本，而是「又进了一次」这个动作，
    *  各页据此重放入场动画 / 重新拉列表。 */
   panelEntryNonce: number;
-  /** Search query within catalog management */
-  manageQuery: string;
-  /** Selected catalog item id */
   selectedId: string | null;
-
-  setCatalog: (catalog: Catalog) => void;
-  setCatalogLoading: (v: boolean) => void;
   /** 切换面板 = 跳到该面板的地址；`sub` 是要直接落到的二级页（如能力中心的类别）。
    *  二级页必须随这一次跳转一起给出——先跳类别再跳面板会把类别冲掉。 */
   setPanel: (panel: PanelKey, sub?: string) => void;
-  setManageQuery: (query: string) => void;
   setSelectedId: (id: string | null) => void;
-  setKbTab: (tab: KbTabKey) => void;
 
   /** Fetch catalog from backend (the only source of enabled state). */
   fetchCatalog: () => Promise<void>;
@@ -44,25 +35,12 @@ export const useCatalogStore = create<CatalogState>((set, get) => ({
   catalog: structuredClone(defaultCatalog),
   catalogLoading: true,
   panelEntryNonce: 0,
-  manageQuery: '',
   selectedId: null,
-
-  setCatalog: (catalog) => set({ catalog }),
-  setCatalogLoading: (v) => set({ catalogLoading: v }),
   setPanel: (panel, sub) => {
-    set((state) => ({
-      panelEntryNonce: state.panelEntryNonce + 1,
-      selectedId: null,
-      manageQuery: '',
-    }));
+    set((state) => ({ panelEntryNonce: state.panelEntryNonce + 1, selectedId: null }));
     navigateTo(pathForPanel(panel, sub));
   },
-  setManageQuery: (query) => set({ manageQuery: query }),
   setSelectedId: (id) => set({ selectedId: id }),
-  setKbTab: (tab) => {
-    set({ manageQuery: '' });
-    navigateTo(pathForKbTab(tab));
-  },
 
   fetchCatalog: async () => {
     try {

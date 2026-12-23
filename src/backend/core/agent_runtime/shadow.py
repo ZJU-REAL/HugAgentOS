@@ -92,6 +92,8 @@ class ShadowResult:
     duration_ms: int
     # {tool_name, args, source: 'replayed'|'live'|'blocked'}
     tool_calls: list[dict] = field(default_factory=list)
+    # Token usage of the turn. Nothing else records it: the run leaves no usage rows.
+    usage: dict = field(default_factory=dict)
 
 
 # ── Recording ───────────────────────────────────────────────────────────────
@@ -221,12 +223,18 @@ class ShadowToolPolicy:
     the draft); a recorded non-read-only call is still replayed, with a note.
     """
 
-    def __init__(self, recorded: list[RecordedCall], overridden_skills: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        recorded: list[RecordedCall],
+        overridden_skills: Iterable[str] = (),
+        read_only_tools: Iterable[str] = (),
+    ) -> None:
         self._recorded: dict[str, list[RecordedCall]] = defaultdict(list)
         for call in recorded:
             self._recorded[_args_key(call.tool_name, call.args)].append(call)
         self._used: dict[str, int] = defaultdict(int)
         self._skills = [str(s) for s in overridden_skills or ()]
+        self._read_only_tools = frozenset(read_only_tools or ())
         self._skill_dirs: Optional[list[tuple[str, str]]] = None
         self.journal: list[dict] = []
         self.unverifiable: list[str] = []
@@ -248,7 +256,7 @@ class ShadowToolPolicy:
         return calls[index]
 
     async def _read_only(self, toolkit: Any, name: str, args: dict) -> bool:
-        if name in READ_ONLY_BUILTIN_TOOLS or name in RUN_LOCAL_TOOLS:
+        if name in READ_ONLY_BUILTIN_TOOLS or name in RUN_LOCAL_TOOLS or name in self._read_only_tools:
             return True
         try:
             tool = await toolkit.get_tool(name)
@@ -382,19 +390,26 @@ async def run_shadow(
     recorded_calls: list[RecordedCall],
     timeout_s: int = 1800,
     base_context: Optional[dict] = None,
+    read_only_tools: Iterable[str] = (),
 ) -> ShadowResult:
     """Answer ``question`` again as ``user_id`` with the drafts in place; never raises.
 
     ``base_context`` is the original run's runtime context (``load_run_context``); without
     it the user's current default capabilities are used. ``skill_ids`` are made available
-    to the run in either case.
+    to the run in either case. ``read_only_tools`` names tools the caller knows only read
+    although their server does not declare it (they run live instead of being skipped).
     """
     from core.agent_runtime.runner import astream_chat_workflow
     from core.db.threads import run_in_session
     from core.harness.run_overrides import RunOverrides, use_run_overrides
 
     started = time.monotonic()
-    policy = ShadowToolPolicy(list(recorded_calls or []), overridden_skills=list(skill_overrides or {}))
+    policy = ShadowToolPolicy(
+        list(recorded_calls or []),
+        overridden_skills=list(skill_overrides or {}),
+        read_only_tools=read_only_tools,
+    )
+    usage: dict = {}
     overrides = RunOverrides(
         skills=dict(skill_overrides or {}),
         prompts=dict(prompt_overrides or {}),
@@ -415,6 +430,7 @@ async def run_shadow(
             reason=reason,
             duration_ms=int((time.monotonic() - started) * 1000),
             tool_calls=list(policy.journal),
+            usage=dict(usage),
         )
 
     if not str(question or "").strip():
@@ -431,8 +447,12 @@ async def run_shadow(
                     user_message=question,
                     context=context,
                 ):
-                    if isinstance(event, dict) and event.get("type") == "content":
+                    if not isinstance(event, dict):
+                        continue
+                    if event.get("type") == "content":
                         pieces.append(str(event.get("delta") or ""))
+                    elif event.get("type") == "meta":
+                        usage.update(event.get("usage") or {})
     except TimeoutError:
         return result("failed", "".join(pieces), f"复跑超过 {timeout_s} 秒未完成")
     except BaseException as exc:  # noqa: BLE001 - a shadow run reports, it never raises

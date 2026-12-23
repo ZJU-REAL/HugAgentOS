@@ -67,6 +67,10 @@ def store(tmp_path, monkeypatch):
     engine.dispose()
 
 
+def fields(name):
+    return dict(skill_content=SKILL.format(name=name, desc="d"), display_name=name, description="d", is_enabled=True)
+
+
 def add(store, skill_id, *, owner=None, files=None, desc="example", ready="ready", column_desc=None):
     from core.capabilities.skills.store import write
 
@@ -151,8 +155,7 @@ def test_rollback_publishes_nothing(store):
     from core.capabilities.skills.store import write
 
     with store.session() as db:
-        write.put(db, "never", owner=None, fields=dict(skill_content=SKILL.format(name="never", desc="d"),
-                  display_name="never", description="d", is_enabled=True))
+        write.put(db, "never", owner=None, fields=fields("never"))
         db.flush()
         db.rollback()
     store.drain()
@@ -164,19 +167,16 @@ def test_savepoints_publish_only_with_the_outer_commit(store):
 
     with store.session() as db:  # a savepoint commits, the outer transaction rolls back
         nested = db.begin_nested()
-        write.put(db, "inner", owner=None, fields=dict(skill_content=SKILL.format(name="inner", desc="d"),
-                  display_name="inner", description="d", is_enabled=True))
+        write.put(db, "inner", owner=None, fields=fields("inner"))
         nested.commit()
         db.rollback()
     store.drain()
     assert marker(store, "inner") is None
     with store.session() as db:  # a savepoint rolls back, the outer transaction commits
-        write.put(db, "outer", owner=None, fields=dict(skill_content=SKILL.format(name="outer", desc="d"),
-                  display_name="outer", description="d", is_enabled=True))
+        write.put(db, "outer", owner=None, fields=fields("outer"))
         db.flush()
         nested = db.begin_nested()
-        write.put(db, "dropped", owner=None, fields=dict(skill_content=SKILL.format(name="dropped", desc="d"),
-                  display_name="dropped", description="d", is_enabled=True))
+        write.put(db, "dropped", owner=None, fields=fields("dropped"))
         nested.rollback()
         db.commit()
     store.drain()
@@ -276,7 +276,6 @@ def test_registration_lists_from_metadata_without_touching_files(store, monkeypa
 
 
 def test_view_text_file_serves_published_files_only_to_entitled_users(store, monkeypatch):
-    from agentscope.tool import Toolkit
     from core.capabilities.skills.loader import MultiSourceSkillLoader
     from core.llm.tools.skill_tool import register_sandboxed_view_text_file
 

@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from features.knowledge.models import KBWikiFolder, KBWikiPage
 from features.knowledge.constants import WIKI_CATEGORY_MAX_DEPTH, WIKI_EDIT_SOURCE_PIPELINE, WIKI_PAGE_TYPE_ENTITY
+from features.knowledge.wiki.local_projection import base_query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -43,8 +44,6 @@ def clean_category_path(parts: Optional[Sequence[Any]]) -> List[str]:
             if len(cleaned) >= WIKI_CATEGORY_MAX_DEPTH:
                 return cleaned
     return cleaned
-
-# ── 目录 ────────────────────────────────────────────────────────────────────
 
 def walk_folder_path(
     db: Session, kb_id: str, path: Sequence[str], *, create: bool
@@ -158,8 +157,7 @@ def prune_empty_folders(db: Session, kb_id: str) -> int:
     folders = load_folder_tree(db, kb_id)
     if not folders:
         return 0
-    direct = page_counts_by_folder(db, kb_id)
-    totals = subtree_counts(folders, direct)
+    totals = subtree_counts(folders, page_counts_by_folder(db, kb_id))
     # 递归页数为 0 的目录，其整条子树都是空的，可以一次性全部收走
     removed = 0
     for folder in folders:
@@ -170,35 +168,16 @@ def prune_empty_folders(db: Session, kb_id: str) -> int:
         db.flush()
     return removed
 
-# ── 页面 ────────────────────────────────────────────────────────────────────
-
 def get_page(db: Session, kb_id: str, slug: str) -> Optional[KBWikiPage]:
-    return (
-        db.query(KBWikiPage)
-        .filter(
-            KBWikiPage.kb_id == kb_id,
-            KBWikiPage.slug == slug,
-            KBWikiPage.deleted_at.is_(None),
-        )
-        .one_or_none()
-    )
+    return base_query(db, kb_id).filter(KBWikiPage.slug == slug).one_or_none()
 
 def get_pages(db: Session, kb_id: str, slugs: Sequence[str]) -> Dict[str, KBWikiPage]:
     if not slugs:
         return {}
-    rows = (
-        db.query(KBWikiPage)
-        .filter(
-            KBWikiPage.kb_id == kb_id,
-            KBWikiPage.slug.in_(list(slugs)),
-            KBWikiPage.deleted_at.is_(None),
-        )
-        .all()
-    )
-    return {row.slug: row for row in rows}
+    return {row.slug: row for row in base_query(db, kb_id).filter(KBWikiPage.slug.in_(list(slugs)))}
 
 def all_pages(db: Session, kb_id: str, page_types: Optional[Sequence[str]] = None) -> List[KBWikiPage]:
-    query = db.query(KBWikiPage).filter(KBWikiPage.kb_id == kb_id, KBWikiPage.deleted_at.is_(None))
+    query = base_query(db, kb_id)
     if page_types:
         query = query.filter(KBWikiPage.page_type.in_(list(page_types)))
     return query.order_by(KBWikiPage.page_type, KBWikiPage.title).all()
@@ -217,8 +196,6 @@ def upsert_page(
     chunk_refs: Optional[Sequence[str]] = None,
     out_links: Optional[Sequence[str]] = None,
     category_path: Optional[Sequence[str]] = None,
-    edit_source: str = WIKI_EDIT_SOURCE_PIPELINE,
-    editor_id: str = "",
 ) -> KBWikiPage:
     """写入或更新一个页面。"""
     page = get_page(db, kb_id, slug)
@@ -233,8 +210,8 @@ def upsert_page(
     page.source_refs = _merge_unique(page.source_refs, source_refs)
     page.chunk_refs = _merge_unique(page.chunk_refs, chunk_refs)
     page.out_links = list(dict.fromkeys(out_links or []))
-    page.last_edit_source = edit_source
-    page.last_editor_id = editor_id or ""
+    page.last_edit_source = WIKI_EDIT_SOURCE_PIPELINE
+    page.last_editor_id = ""
     page.version = int(page.version or 0) + 1
     page.updated_at = utc_now()
     if category_path is not None:
@@ -254,8 +231,7 @@ def archive_page(db: Session, page: KBWikiPage) -> None:
 
 def pages_citing_document(db: Session, kb_id: str, document_id: str) -> List[KBWikiPage]:
     """取材自某文档的全部页面。"""
-    rows = (db.query(KBWikiPage).filter(KBWikiPage.kb_id == kb_id, KBWikiPage.deleted_at.is_(None)).all())
-    return [row for row in rows if document_id in (row.source_refs or [])]
+    return [row for row in base_query(db, kb_id) if document_id in (row.source_refs or [])]
 
 def _merge_unique(existing: Any, incoming: Optional[Iterable[str]]) -> List[str]:
     merged = list(existing or [])

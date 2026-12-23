@@ -24,7 +24,7 @@ async def test_init_expansion_reaches_model_without_rewriting_history(command, w
     captured = []
     request_texts = []
     state = SimpleNamespace(
-        user_id="init-test", chat_id="init-stream-test", context=[],
+        user_id="init-test", chat_id="init-stream-test", context=[], pending_mcp_progress=[],
         apply_request_context=lambda ctx, text: request_texts.append(text),
     )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from typing import Any, Dict, List, Optional
 
 from core.capabilities.constants import SKILL_MD_NAME
@@ -94,11 +95,9 @@ class MultiSourceSkillLoader:
                     metadata = load_skill_metadata_from_str(skill_info.content, skill_info.skill_id)
                 else:
                     metadata = _load_skill_metadata_from_file(skill_info.file_path)
-                meta = AgentSkillMetadata(
+                meta = replace(
+                    metadata,
                     id=script_discovery.bound_skill_id(skill_info, metadata.id),
-                    name=metadata.name, description=metadata.description, version=metadata.version,
-                    tags=metadata.tags, allowed_tools=metadata.allowed_tools,
-                    mcp_server_ids=metadata.mcp_server_ids,
                     skill_path=f"{skill_info.source_name}:{skill_info.file_path}",
                 )
                 metadata_map[meta.id] = meta
@@ -160,17 +159,14 @@ class MultiSourceSkillLoader:
                 except Exception as e:
                     logger.warning("Failed to parse _scripts.json for skill '%s': %s", skill_id, e)
             if not executable_scripts:
-                auto_scripts = script_discovery.auto_detect_scripts(ef, skill_info)
-                if auto_scripts:
-                    executable_scripts = auto_scripts
-                    logger.info("Auto-detected %d script(s) for skill '%s': %s", len(auto_scripts), skill_id, [s["name"] for s in auto_scripts])
+                executable_scripts = script_discovery.auto_detect_scripts(ef, skill_info)
+                if executable_scripts:
+                    logger.info("Auto-detected %d script(s) for skill '%s': %s", len(executable_scripts), skill_id, [s["name"] for s in executable_scripts])
 
-            return AgentSkillSpec(
+            return replace(
+                spec,
                 id=script_discovery.bound_skill_id(skill_info, spec.id),
-                name=spec.name, description=spec.description, version=spec.version,
-                instructions=spec.instructions, inputs=spec.inputs, outputs=spec.outputs,
-                tags=spec.tags, allowed_tools=spec.allowed_tools, mcp_server_ids=spec.mcp_server_ids,
-                extra_files=extra_file_names, base_dir=base_dir, examples=spec.examples,
+                extra_files=extra_file_names, base_dir=base_dir,
                 executable_scripts=executable_scripts,
                 skill_path=f"{skill_info.source_name}:{skill_info.file_path}",
             )

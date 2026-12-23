@@ -5,6 +5,7 @@ import time
 from core.db.engine import SessionLocal
 from personal_agent.context import AgentContext
 from personal_agent.constants import COMPUTER_APPROVAL_KINDS
+from personal_agent.tasks.views import task_view
 
 def fingerprint(action):
     return hashlib.sha256(json.dumps(action, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -102,12 +103,9 @@ def receipt(task_id, uid, digest, result):
     with SessionLocal() as db:
         task = AgentContext(db, uid).tasks.get(task_id, lock=True)
         state = dict(task.checkpoint or {})
-        results = dict(state.get("action_receipts", {}))
-        results[digest] = result
-        payloads = dict(state.get("approved_action_payloads", {}))
-        payloads.pop(digest, None)
-        state["approved_action_payloads"] = payloads
-        state["action_receipts"] = results
+        payloads = state.get("approved_action_payloads", {})
+        state["approved_action_payloads"] = {key: value for key, value in payloads.items() if key != digest}
+        state["action_receipts"] = {**state.get("action_receipts", {}), digest: result}
         task.checkpoint = state
         db.commit()
 
@@ -131,16 +129,14 @@ def approve(service, ident, approval_id, accept, scope="once"):
             state["approved_scopes"] = list(dict.fromkeys([*state.get("approved_scopes", []), key]))
     else:
         # The model reads the rejection and chooses another way. It must not repeat the action.
-        receipts = dict(state.get("action_receipts", {}))
-        receipts[approval_id] = {"status": "rejected", "message": "用户拒绝了此操作。不要重复此操作。请改用其他方法，或说明无法完成。"}
-        state["action_receipts"] = receipts
+        state["action_receipts"] = {**state.get("action_receipts", {}), approval_id: {
+            "status": "rejected", "message": "用户拒绝了此操作。不要重复此操作。请改用其他方法，或说明无法完成。"}}
         # Readable for the next model run, and matched for retries with a new request key.
         state["rejected_actions"] = [*state.get("rejected_actions", []), {"action": intent(pending["action"])}][-20:]
     if running: state["decided_during_run"] = True
     else: task.requeue()
     task.checkpoint = state
     service.db.commit()
-    from personal_agent.tasks.views import task_view
     return task_view(task)
 
 def wait_for_user(task_id, uid, reason):
@@ -174,5 +170,4 @@ def reconcile(service, ident, action_id, outcome):
     state["action_receipts"] = results
     task.checkpoint = state
     service.db.commit()
-    from personal_agent.tasks.views import task_view
     return task_view(task)

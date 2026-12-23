@@ -1,22 +1,14 @@
 """Files for Personal Agent."""
 import hashlib
-
 import os
-
 import posixpath
-
 import stat
-
 import threading
-
 import time
-
 from contextlib import contextmanager
-
 from pathlib import Path
 
 from core.config.personal_agent_settings import personal_agent_settings
-
 from personal_agent.memory import layout
 from personal_agent.constants import (
     CONTEXT_FILES, DREAMS_FILE, EDIT_MAX_BYTES, FILE_ROLES, HEARTBEAT_FILE, JOURNAL_DIR, MEMORY_SCHEMA_FILE,
@@ -32,6 +24,14 @@ def local_workspace(ident):
     if not root or not Path(root).is_absolute():
         raise WorkspaceUnavailable("Personal workspace volume is not configured")
     return Path(root) / ident / "workspace"
+
+def create_workspace(ident):
+    """The workspace root, created when it is not there yet."""
+    root = local_workspace(ident)
+    root.mkdir(parents=True, exist_ok=True)
+    try: os.chmod(root, 0o700)
+    except OSError: pass
+    return root
 
 def relative(path):
     """A normalized workspace-relative path. Accepts "/workspace/x" or "x"."""

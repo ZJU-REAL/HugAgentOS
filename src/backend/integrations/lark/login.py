@@ -1,7 +1,6 @@
 """Lark device-flow login: liveness probe, background completion task, connection updates."""
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any, Dict
 
@@ -31,9 +30,7 @@ async def build_connected_update(user_id: str) -> Dict[str, Any]:
     ident = lark_parsing.parse_lark_identity(who)
     return {
         "status": "connected",
-        "lark_open_id": ident.get("lark_open_id"),
-        "lark_name": ident.get("lark_name"),
-        "tenant_key": ident.get("tenant_key"),
+        **ident,
         **CLEAR_LOGIN,
         "last_verified_at": utc_now(),
         "last_error": None,
@@ -86,27 +83,18 @@ async def device_complete_flow(user_id: str, device_code: str) -> None:
             # inconclusive status keeps the old lenient behaviour so unfamiliar CLI
             # output shapes do not start failing valid logins.
             st_state = lark_parsing.parse_user_identity_state(st)
-            if st_state is False:
-                verdict = "error"
-            elif st_state is True or lark_parsing.is_authenticated(st) or rc == 0:
+            if st_state is not False and (lark_parsing.is_authenticated(st) or rc == 0):
                 await run_db(update_connection, user_id, await build_connected_update(user_id))
                 return
-            else:
-                verdict = "error"
+            verdict = "error"
         if verdict == "error":
             tail = ((err or out or "").strip())[-300:]
-            await run_db(update_connection, user_id, {
-                "status": "error", **CLEAR_LOGIN,
-                "last_error": f"扫码授权未完成或已过期，请重试。{('详情: ' + tail) if tail else ''}",
-            })
-            return
-        # pending reaching here (timed out unauthorized) → set error so the user can retry
-        await run_db(update_connection, user_id, {
-            "status": "error", **CLEAR_LOGIN,
-            "last_error": "扫码授权超时，请重新发起连接。",
-        })
-    except asyncio.CancelledError:
-        raise
+            message = f"扫码授权未完成或已过期，请重试。{('详情: ' + tail) if tail else ''}"
+        else:  # still pending after the CLI timed out → error, so the user can retry
+            message = "扫码授权超时，请重新发起连接。"
+        await run_db(
+            update_connection, user_id, {"status": "error", **CLEAR_LOGIN, "last_error": message}
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning("[lark] device complete failed user=%s: %s", user_id, exc)
         await run_db(update_connection, user_id, {"status": "error", "last_error": f"登录异常: {exc}"})

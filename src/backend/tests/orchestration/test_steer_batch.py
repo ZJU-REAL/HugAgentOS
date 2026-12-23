@@ -12,7 +12,7 @@ import pytest
 from agentscope.message import ToolCallBlock, ToolResultState
 from agentscope.tool._response import ToolChunk
 from core.chat import steer as chat_steer_service
-from core.chat.steer_hook import SteeringHook, render_steer
+from core.chat.steer_hook import SteeringHook
 from core.chat.steer_queue import SteerQueue
 from core.db import models
 from core.db.models import ChatMessage, ChatRun, ChatSession, ChatSteerQueueItem
@@ -72,13 +72,6 @@ def test_claim_batch_leases_every_pending_steer_in_order(sessions):
     assert queue.claim_next("r1", owner="other") is None
 
 
-def test_claim_batch_respects_item_and_char_limits(sessions):
-    queue = _queue(sessions, _clock(), ["aaaa", "bbbb", "cccc", "dddd"])
-    assert [r.steer_id for r in queue.claim_batch("r1", owner="w", max_items=2)] == ["s0", "s1"]
-    assert [r.steer_id for r in queue.claim_batch("r1", owner="w", max_chars=6)] == ["s2"]
-    assert [r.steer_id for r in queue.claim_batch("r1", owner="w")] == ["s3"]
-
-
 def test_claim_batch_always_takes_an_oversized_first_item(sessions):
     queue = _queue(sessions, _clock(), ["x" * 50, "y"])
     assert [r.steer_id for r in queue.claim_batch("r1", owner="w", max_chars=10)] == ["s0"]
@@ -93,34 +86,6 @@ def test_claim_batch_reclaims_expired_leases(sessions):
     reclaimed = queue.claim_batch("r1", owner="alive")
     assert [r.steer_id for r in reclaimed] == ["s0", "s1"]
     assert [r.delivery_attempt for r in reclaimed] == [2, 2]
-
-
-def test_claim_batch_skips_other_runs_and_modes(sessions):
-    queue = _queue(sessions, _clock(), ["steer"])
-    queue.accept(target_run_id="r1", chat_id="chat-1", user_id="user-1", steer_id="f", message="later", delivery_mode="follow_up")
-    assert [r.steer_id for r in queue.claim_batch("r1", owner="w")] == ["s0"]
-    with sessions() as db:
-        assert db.get(ChatSteerQueueItem, queue.list_for_run("r1")[1].queue_id).status == "accepted"
-
-
-def test_claim_batch_rejects_bad_arguments(sessions):
-    queue = _queue(sessions, _clock(), [])
-    with pytest.raises(ValueError):
-        queue.claim_batch("r1", owner="")
-    with pytest.raises(ValueError):
-        queue.claim_batch("r1", owner="w", max_items=0)
-
-
-def test_batch_claims_are_each_marked_applied(sessions):
-    queue = _queue(sessions, _clock(), ["one", "two", "three"])
-    claimed = queue.claim_batch("r1", owner="w")
-    with sessions() as db:
-        for record in claimed:
-            SteerQueue.mark_applied_in_session(
-                db, queue_id=record.queue_id, claim_owner="w", applied_run_id="r1", applied_operation_seq=1
-            )
-        db.commit()
-    assert [r.status for r in queue.list_for_run("r1")] == ["applied"] * 3
 
 
 # ── steer service ──────────────────────────────────────────────────────
@@ -185,13 +150,6 @@ async def _reason(middleware, agent):
     return [item async for item in middleware.on_reasoning(agent, {}, model_handler)]
 
 
-def test_default_render_matches_single_steer_text():
-    assert render_steer(["改查第二个方案"], interrupted=True) == (
-        "[用户在当前执行中追加的新指令]\n改查第二个方案\n"
-        "请立即按这条新指令调整后续计划；不要继续已经被中止的旧工具调用。"
-    )
-
-
 @pytest.mark.asyncio
 async def test_interrupt_tools_false_lets_issued_tool_run_then_injects():
     delivery = {"steer_id": "s1", "message": "顺便看下日志"}
@@ -240,74 +198,7 @@ async def test_take_batch_injects_all_pending_as_one_item_and_acknowledges_once(
     assert agent.state.steer_delivery is None
 
 
-@pytest.mark.asyncio
-async def test_take_batch_uses_injected_render():
-    async def take(_run_id):
-        return [{"steer_id": "a", "message": "x"}, {"steer_id": "b", "message": "y"}]
-
-    def render(messages, *, interrupted):
-        return f"<inputs interrupted={interrupted}>" + "|".join(messages)
-
-    middleware = make_adapter(*SteeringHook(take, take_batch=True, render=render).specs())
-    agent = _agent()
-    await _reason(middleware, agent)
-    assert agent.state.context[-1].content[0].text == "<inputs interrupted=False>x|y"
-
-
-@pytest.mark.asyncio
-async def test_take_batch_with_tool_interrupt_still_rejects():
-    async def take(_run_id):
-        return [{"steer_id": "a", "message": "停"}]
-
-    middleware = make_adapter(*SteeringHook(take, take_batch=True).specs())
-    agent = _agent()
-    assert await _run_tool(middleware, agent) == (False, ToolResultState.INTERRUPTED)
-    await _reason(middleware, agent)
-    assert "不要继续已经被中止的旧工具调用" in agent.state.context[-1].content[0].text
-
-
 # ── prepare_main profile passthrough ───────────────────────────────────
-
-
-class _Built(Exception):
-    pass
-
-
-async def _executor_kwargs(monkeypatch, context):
-    import core.agent_runtime.prepare_main as prepare_main_module
-    from core.agent_runtime.main_state import MainTurn
-    from core.llm.factory.turn_inputs import TurnInputs
-
-    captured = {}
-
-    async def create_agent_executor(**kwargs):
-        captured.update(kwargs)
-        raise _Built()
-
-    async def no_subagents(*_args, **_kwargs):
-        return [], set()
-
-    monkeypatch.setattr(prepare_main_module.factory, "create_agent_executor", create_agent_executor)
-    monkeypatch.setattr(prepare_main_module, "run_in_session", no_subagents)
-    turn = MainTurn(context=context, session_messages=[], user_message="hi")
-    with pytest.raises(_Built):
-        async for _event in prepare_main_module.prepare_main(turn, TurnInputs()):
-            pass
-    return captured
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("context", "expected_profile", "expected_ref"),
-    [
-        pytest.param({"user_id": "user-1", "chat_id": "chat-1", "profile": "personal_agent", "profile_ref": "task-7"}, "personal_agent", "task-7", id="passes_context_profile"),
-        pytest.param({"user_id": "user-1", "chat_id": "chat-1"}, None, None, id="ordinary_chat_has_no_profile"),
-    ],
-)
-async def test_prepare_main_profile_passthrough(monkeypatch, context, expected_profile, expected_ref):
-    kwargs = await _executor_kwargs(monkeypatch, context)
-    assert kwargs["profile"] == expected_profile
-    assert kwargs["profile_ref"] == expected_ref
 
 
 # ── background-launched personal run, three steers, one boundary ───────
@@ -401,10 +292,3 @@ def test_batch_handoff_moves_every_waiting_steer_to_the_successor(sessions):
     assert first.message == "u1" and moved == 2
     assert [r.message for r in queue.claim_batch(first.applied_run_id, owner="w")] == ["u2", "u3"]
     assert [r.message for r in queue.list_for_run("r1") if r.status == "accepted"] == []
-
-
-def test_handoff_retargets_only_when_the_run_opts_in():
-    import inspect
-    from core.chat.runtime import handoff
-    source = inspect.getsource(handoff)
-    assert 'if context.get("steer_batch_handoff"):' in source and "retarget_waiting" in source

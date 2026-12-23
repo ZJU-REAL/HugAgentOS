@@ -120,16 +120,10 @@ def register_read(
                 "hint": f"文件超过 {MAX_TEXT_BYTES} 字节，请用 Bash 的 head/tail/sed切片，或用 offset/limit 参数分段读取。",
             })
 
-        try:
-            text = content_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            text = content_bytes.decode("utf-8", errors="replace")
-
-        all_lines = text.splitlines()
+        all_lines = content_bytes.decode("utf-8", errors="replace").splitlines()
         total_lines = len(all_lines)
-        req_offset, req_limit = max(0, int(offset or 0)), int(limit or 0)
-        start = max(1, req_offset or 1) if (req_offset > 0 or req_limit > 0) else 1
-        eff_limit = min(req_limit or DEFAULT_LIMIT, MAX_LIMIT)
+        start = max(1, int(offset or 0))
+        eff_limit = min(int(limit or 0) or DEFAULT_LIMIT, MAX_LIMIT)
         end = min(start + eff_limit - 1, total_lines)
         truncated = end < total_lines
 

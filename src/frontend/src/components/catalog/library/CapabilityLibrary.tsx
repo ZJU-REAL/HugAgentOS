@@ -40,7 +40,6 @@ interface CapabilityLibraryProps {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  /** 清单为空时显示的内容 */
   empty?: ReactNode;
   /** 右侧详情，通常是 LibraryDetail */
   children?: ReactNode;
@@ -107,13 +106,11 @@ interface LibraryDetailProps {
   title: ReactNode;
   /** 标题后面的按钮，主按钮在前 */
   actions?: ReactNode;
-  /** ⋯ 菜单 */
   menu?: MenuProps['items'];
   /** 第二层内容（变更记录、某个工具）返回上一层 */
   onBack?: () => void;
   /** 内容是表格时放宽 */
   wide?: boolean;
-  /** 固定在底部的输入框 */
   footer?: ReactNode;
   children?: ReactNode;
 }
@@ -142,12 +139,10 @@ export function LibraryFacts({ items }: { items: Array<{ label: string; value?: 
   return <dl className="jx-libFacts">{shown.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>;
 }
 
-/** 详情里的一段：小标题加内容。 */
 export function LibrarySection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return <section className="jx-libSection"><h2>{title}</h2>{children}</section>;
 }
 
-/** 说明正文（Markdown）。 */
 export function LibraryProse({ markdown }: { markdown?: string | null }) {
   return markdown?.trim() ? <MarkdownHtml className="jx-md jx-libProse" markdown={markdown} /> : null;
 }

@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
+await mkdir(join(root, '.scratch/workbench-02'), {recursive: true});
 const sandbox = await mkdtemp(join(root, '.scratch/workbench-02/consumer-'));
 const output = execFileSync('npm', ['pack', '--json', '--pack-destination', sandbox], {
   cwd: root + 'packages/workbench-protocol', encoding: 'utf8',
@@ -37,5 +38,4 @@ const registered: RegisteredApplication = {id:'reports',target:{kind:'builtin',c
 console.log(app, module, registered);
 `);
 execFileSync(process.execPath, [root + 'packages/workbench-protocol/node_modules/typescript/bin/tsc', '--strict', '--noEmit', '--module', 'NodeNext', '--target', 'ES2022', 'consumer.ts'], {cwd: sandbox, stdio: 'inherit'});
-await writeFile(join(root, '.scratch/workbench-02/install-result.json'), JSON.stringify({sandbox, filename: packed.filename, shasum: packed.shasum, size: packed.size}, null, 2));
 console.log('independent tarball install and TypeScript exports passed');

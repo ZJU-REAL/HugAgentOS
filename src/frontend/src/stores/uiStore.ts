@@ -62,7 +62,6 @@ interface UIState {
   pendingDesignPick: Record<string, DesignPickInfo | undefined>;
   pendingUserQuestions: Record<string, UserQuestionRequest[]>;
   setSiderCollapsed: (v: boolean) => void;
-  toggleSider: () => void;
   openSearchModal: () => void;
   closeSearchModal: () => void;
   setSearchKeyword: (keyword: string) => void;
@@ -86,7 +85,6 @@ interface UIState {
   enqueuePendingUserQuestion: (chatId: string, request: UserQuestionRequest) => void;
   resolvePendingUserQuestion: (chatId: string, requestId: string) => void;
   hydratePendingUserQuestionQueue: (chatId: string, requests: UserQuestionRequest[]) => void;
-  hydratePendingUserQuestions: (list: Array<{ chatId: string; request: UserQuestionRequest }>) => void;
 }
 
 const confirmIdOf = (x: FileConfirmInfo) => x.confirmId;
@@ -102,7 +100,6 @@ export const useUIStore = create<UIState>((set) => ({
   pendingConfirm: {}, pendingDesignPick: {}, pendingUserQuestions: {},
 
   setSiderCollapsed: (siderCollapsed) => set({ siderCollapsed }),
-  toggleSider: () => set((s) => ({ siderCollapsed: !s.siderCollapsed })),
   openSearchModal: () => set({ searchModalOpen: true }),
   closeSearchModal: () => set(SEARCH_DEFAULTS),
   setSearchKeyword: (searchKeyword) => set({ searchKeyword }),
@@ -163,15 +160,5 @@ export const useUIStore = create<UIState>((set) => ({
   hydratePendingUserQuestionQueue: (chatId, requests) => set((s) => {
     const next = replaceQueueInMap(s.pendingUserQuestions, chatId, (requests || []).filter((r) => validQuestion(chatId, r)), questionIdOf);
     return next ? { pendingUserQuestions: next } : s;
-  }),
-  hydratePendingUserQuestions: (list) => set((s) => {
-    const next = { ...s.pendingUserQuestions }; let changed = false;
-    for (const { chatId, request } of list) {
-      if (!validQuestion(chatId, request)) continue;
-      const q = next[chatId] ?? [];
-      if (q.some((x) => x.requestId === request.requestId)) continue;
-      next[chatId] = [...q, request]; changed = true;
-    }
-    return changed ? { pendingUserQuestions: next } : s;
   }),
 }));

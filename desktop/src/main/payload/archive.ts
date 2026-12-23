@@ -4,7 +4,7 @@ import { open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import extractZipArchive from 'extract-zip';
 import * as tar from 'tar';
-import { localServerStrings as S } from '../strings/index.ts';
+import { localServerStrings as S } from '../strings/local-server.ts';
 import { attemptAsync, errorText } from '../util/errors.ts';
 
 function parts(value: string): string[] {

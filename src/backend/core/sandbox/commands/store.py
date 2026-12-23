@@ -240,10 +240,7 @@ def save_recovery(task_id, owner, result, reference):
 def chat_available(task_id):
     with SessionLocal() as db:
         row = db.get(CommandTask, task_id)
-        if row is None:
-            return False
-        return can_edit(db, row.chat_id, row.user_id)
-
+        return row is not None and can_edit(db, row.chat_id, row.user_id)
 
 def has_pending(chat_id, user_id):
     with SessionLocal() as db:

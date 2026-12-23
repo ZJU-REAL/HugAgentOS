@@ -73,7 +73,6 @@ function PromptLibrary({ token, fetchFn, tabs, switchItem }: Required<Pick<Promp
 
 interface PromptDetailProps { token: string; fetchFn: typeof promptFetch; kind: PromptKind; title: string; switchItem?: NonNullable<MenuProps['items']>[number] }
 
-/** 一个分类：选版本，原地改片段，保存或启用。 */
 function PromptDetail({ token, fetchFn, kind, title, switchItem }: PromptDetailProps) {
   const [versions, setVersions] = useState<PromptVersion[]>([]);
   const [saved, setSaved] = useState<PromptVersionDetail | null>(null);

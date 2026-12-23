@@ -5,13 +5,12 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-from datetime import timedelta
 from typing import Any
 
 from core.config.settings import settings
 from core.sandbox.protocol import ProcessRequest
 from core.sandbox.providers.opensandbox.models import SandboxSessionRecord as _Session
-from core.sandbox.providers.opensandbox.runtime import _join_logs, logger, write_file
+from core.sandbox.providers.opensandbox.runtime import _join_logs, logger, run_as_root, write_file
 from core.sandbox.workspace.identity import safe_user_id
 from core.sandbox.workspace.paths import WORKSPACE
 
@@ -82,12 +81,7 @@ class _OpenSandboxExecMixin:
         cmd = prepare_command(self._workspace_layout(req.user_id))
 
         try:
-            from opensandbox.models.execd import RunCommandOpts
-
-            result = await asyncio.wait_for(
-                sess.sandbox.commands.run(cmd, opts=RunCommandOpts(timeout=timedelta(seconds=_SETUP_TIMEOUT_S))),
-                timeout=_SETUP_TIMEOUT_S + 5,
-            )
+            result = await run_as_root(sess.sandbox, cmd, _SETUP_TIMEOUT_S)
             exit_code = int(getattr(result, "exit_code", 0) or 0)
             logs = getattr(result, "logs", None)
             if exit_code == 0:

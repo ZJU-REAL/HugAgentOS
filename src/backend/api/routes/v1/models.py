@@ -37,9 +37,6 @@ logger = logging.getLogger(__name__)
 router.include_router(reasoning_router)
 
 
-# ── Request / response schemas ────────────────────────────────────────────────
-
-
 class _ProviderConnBase(BaseModel):
     provider: str = "openai_compatible"
     base_url: str = ""
@@ -96,9 +93,6 @@ class ImportRequest(BaseModel):
     providers: List[Dict[str, Any]] = Field(default_factory=list)
     role_assignments: List[Dict[str, Any]] = Field(default_factory=list)
     overwrite: bool = True
-
-
-# ── Helpers ───────────────────────────────────────────────────────────────────
 
 
 def _invalidate_model_caches() -> None:
@@ -159,7 +153,7 @@ def _upsert_pricing(
         return
     from core.db.models import ModelPricing
 
-    row = db.query(ModelPricing).filter(ModelPricing.model_name == model_name).first()
+    row = _get_pricing(db, model_name)
     if row is None:
         db.add(ModelPricing(
             pricing_id=f"mp_{uuid.uuid4().hex[:16]}", model_name=model_name, display_name=display_name,
@@ -199,10 +193,9 @@ async def _autofill_context_length(
     """Fill an empty ``context_length`` in place by asking the upstream, on save."""
     if not isinstance(extra_config, dict) or provider_type != "chat":
         return
-    if extra_config.get("context_length"):
-        extra_config.pop("context_length_source", None)
-        return
     extra_config.pop("context_length_source", None)
+    if extra_config.get("context_length"):
+        return
     from core.models.providers.context_probe import discover_context_length
 
     result = await discover_context_length(
@@ -226,10 +219,9 @@ async def _autofill_api_protocol(
 
     if not get_spec(provider).speaks_responses:
         return
-    if extra_config.get("api_protocol"):
-        extra_config.pop("api_protocol_source", None)
-        return
     extra_config.pop("api_protocol_source", None)
+    if extra_config.get("api_protocol"):
+        return
     from core.models.constants import PROBE_VERSION
     from core.models.providers.protocol_probe import detect_api_protocol
 
@@ -369,9 +361,6 @@ def _is_desktop_shell(request: Request) -> bool:
     return is_desktop_shell_control(request.headers.get("authorization", ""), request.headers.get("origin"))
 
 
-# ── Public capabilities & schema endpoints ────────────────────────────────────
-
-
 @router.get("/capabilities", summary="主模型能力（公开端点，供前端开关）")
 def get_main_capabilities(
     db: Session = Depends(get_db),
@@ -408,9 +397,6 @@ def get_main_capabilities(
 async def list_provider_schemas(_: None = Depends(require_system_settings)):
     from core.models.providers.registry import to_frontend_schema
     return success_response(data=to_frontend_schema())
-
-
-# ── Provider endpoints ────────────────────────────────────────────────────────
 
 
 @router.get("/providers", summary="列出所有模型供应商")
@@ -557,9 +543,6 @@ def delete_provider_endpoint(
     return success_response(data={"deleted": provider_id})
 
 
-# ── Connectivity testing ──────────────────────────────────────────────────────
-
-
 @router.post("/providers/{provider_id}/test", summary="测试已保存供应商连通性")
 async def test_saved_provider(provider_id: str, _: None = Depends(require_system_settings)):
     provider = await run_in_session(get_provider, provider_id)
@@ -598,9 +581,6 @@ async def detect_context_length(body: DetectContextRequest, _: None = Depends(re
         api_key=api_key, model_name=body.model_name, allow_error_probe=body.allow_error_probe,
     )
     return success_response(data=result.to_dict())
-
-
-# ── Role assignment endpoints ─────────────────────────────────────────────────
 
 
 @router.get("/roles", summary="列出所有角色及当前分配")
@@ -647,9 +627,6 @@ def unassign_role_endpoint(role_key: str, _: None = Depends(require_system_setti
     unassign_role(db, role_key)
     _invalidate_model_caches()
     return success_response(data={"role_key": role_key, "provider_id": None})
-
-
-# ── Export / Import ───────────────────────────────────────────────────────────
 
 
 async def _require_model_export_access(

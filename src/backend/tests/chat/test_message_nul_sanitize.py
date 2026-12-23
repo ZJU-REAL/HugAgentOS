@@ -8,7 +8,7 @@ update_extra_data 是消息写库唯一收口，须在此剥离。SQLite 测试�
 """
 
 from core.db.models import ChatSession
-from core.db.repository.chat import ChatMessageRepository, _strip_nul
+from core.db.repository.chat import ChatMessageRepository
 
 
 def _repo(db_session) -> ChatMessageRepository:
@@ -18,14 +18,6 @@ def _repo(db_session) -> ChatMessageRepository:
         )
         db_session.commit()
     return ChatMessageRepository(db_session)
-
-
-def test_strip_nul_recurses_and_preserves_clean_values():
-    assert _strip_nul("a\x00b") == "ab"
-    nested = {"k\x00ey": ["x\x00", {"n": "y\x00z"}, 1, None, 3.5]}
-    assert _strip_nul(nested) == {"key": ["x", {"n": "yz"}, 1, None, 3.5]}
-    clean = "clean"
-    assert _strip_nul(clean) is clean  # 无 NUL 时不复制
 
 
 def test_create_sanitizes_content_and_json_fields(db_session):

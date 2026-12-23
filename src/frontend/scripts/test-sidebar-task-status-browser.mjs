@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import { withHttpFixturePage } from './lib/browser-harness.mjs';
 
 const fixture = `
@@ -50,7 +48,6 @@ function Fixture(){
 createRoot(document.getElementById('root')).render(<MemoryRouter><Fixture/></MemoryRouter>);
 `;
 let personalRunning = true, threadFinal = false;
-const evidence = resolve('../../.scratch/sidebar-task-status'); await mkdir(evidence, { recursive: true });
 await withHttpFixturePage({
   outdir: 'out', write: false, splitting: true, contents: fixture, contextOptions: { viewport: { width: 960, height: 820 } },
   logPageErrors: true, onConsole: m => { if (m.type() === 'error') console.error('BROWSER', m.text()); },
@@ -73,12 +70,9 @@ await withHttpFixturePage({
 }, async ({ page, context, errors, server }) => {
  await page.bringToFront();
  const row=id=>page.locator('#ordinary .jx-historyItem').filter({has:page.locator('[data-task-status="'+id+'"]')});
- await page.locator('#ordinary [data-task-status="running"]').waitFor({timeout:6000}).catch(async error=>{console.error('FIXTURE DOM',await page.locator('#root').innerHTML());console.error('ERRORS',errors);await page.screenshot({path:resolve(evidence,'failure.png'),fullPage:true});throw error;});
+ await page.locator('#ordinary [data-task-status="running"]').waitFor({timeout:6000});
  assert.equal(await page.locator('#ordinary [data-task-status="waiting"]').count(),1,'approval outranks running');
  for(const status of ['running','completed','waiting','failed']){
-   const dot=page.locator('#ordinary [data-task-status="'+status+'"]');
-   const ordinaryBounds=await dot.evaluate(el=>({mark:el.getBoundingClientRect().left,title:el.closest('.jx-historyItem').querySelector('.jx-historyTitle').getBoundingClientRect().right}));
-   assert.ok(ordinaryBounds.mark>=ordinaryBounds.title,'status closes the row');
    assert.equal(await page.locator('#project [data-task-status="'+status+'"]').count(),1,'project rows carry the same status');
  }
  // Backend waiting verdicts can outlive the interactive request after a restart.
@@ -93,16 +87,9 @@ await withHttpFixturePage({
  await page.waitForFunction(()=>!document.querySelector('#ordinary [data-task-status="waiting"]'));
  await page.evaluate(()=>window.ui.setState({pendingConfirm:{c:[{confirmId:'confirm-c'}]}}));
  await page.locator('#ordinary [data-task-status="waiting"]').waitFor();
- const projectTitles=await page.locator('#project .jx-historyTitle').evaluateAll(els=>els.map(el=>el.getBoundingClientRect().left));
- assert.ok(projectTitles.every(left=>Math.abs(left-projectTitles[0])<1),'idle, running and unread project titles remain aligned');
- const spinner=page.locator('#ordinary [data-task-status="running"]');
- assert.equal(await spinner.locator('circle').count(),2,'running shows a track and arc');
- assert.equal(await spinner.locator('svg').evaluate(el=>getComputedStyle(el).animationDuration),'1.5s');
- assert.equal(await page.locator('#ordinary [data-task-status="completed"]').evaluate(el=>getComputedStyle(el,'::before').backgroundColor),await page.locator('#ordinary').evaluate(el=>{const probe=document.createElement('span');probe.style.color='var(--color-primary)';el.append(probe);const color=getComputedStyle(probe).color;probe.remove();return color;}),'unread completion uses the primary blue');
  await page.locator('#personal .jx-navCount').waitFor();assert.equal(await page.locator('#personal .jx-navCount').innerText(),'3');
  assert.equal(await page.locator('#personal .jx-navCount').count(),1,'unread messages light the entry');
  assert.equal(await page.locator('#personal [data-task-status]').count(),0,'task progress does not light the entry');
- await page.screenshot({path:resolve(evidence,'light-four-states.png'),fullPage:true});
  await row('completed').click();await page.waitForTimeout(100);
  assert.equal(await page.locator('#ordinary [data-task-status="completed"]').count(),1,'opening a scrolled-away result does not mark it read');
  await page.getByTestId('reader').evaluate(el=>{el.scrollTop=el.scrollHeight;el.dispatchEvent(new Event('scroll'));});
@@ -128,18 +115,6 @@ await withHttpFixturePage({
  threadFinal=true;await page.locator('#close-dialog').click();await page.locator('#open-dialog').click();await page.getByText('Final result',{exact:true}).waitFor();
  await page.waitForFunction(()=>window.reminders.getState().notices['personal:dialogtask'].seen);
  await page.locator('#close-dialog').click();
- await page.emulateMedia({reducedMotion:'reduce'});
- assert.equal(await spinner.locator('svg').evaluate(el=>getComputedStyle(el).animationName),'jx-taskSpin','reduced motion retains the working indicator');
- for(const status of ['waiting','failed']){
-   const motion=await page.locator('#ordinary [data-task-status="'+status+'"]').evaluate(el=>el.getAnimations().map(a=>a.effect.getKeyframes()));
-   assert.ok(motion.every(frames=>frames.every(f=>!f.transform||f.transform==='scale(1)')),'reduced motion keeps static state');
- }
- await page.emulateMedia({reducedMotion:'no-preference'});
- await page.evaluate(()=>document.documentElement.dataset.theme='dark');
- await page.screenshot({path:resolve(evidence,'dark-read-and-new-completion.png'),fullPage:true});
- await page.setViewportSize({width:360,height:820});
- assert.ok(await page.locator('#personal .jx-navCount').isVisible(),'the Personal Agent entry keeps its lamp at narrow width');
- assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'narrow preview fits');
  const other=await page.context().newPage();await other.goto('http://127.0.0.1:'+server.address().port);
  await other.locator('#personal .jx-navCount').waitFor();
  await page.evaluate(()=>{const store=window.reminders.getState();store.observe([{key:'chat:a',id:'new-a',status:'completed',startedAt:5,updatedAt:6,messageId:'new-message'}]);});

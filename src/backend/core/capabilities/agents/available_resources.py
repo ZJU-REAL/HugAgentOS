@@ -2,53 +2,46 @@
 from __future__ import annotations
 from typing import Any, Dict, List, Optional
 import logging
+from sqlalchemy import or_
+
 logger = logging.getLogger(__name__)
 
-def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[str, Any]:
-    """Return MCP servers, skills, plugins, and KB spaces bindable to agents.
 
-    Plugin-sourced skills/MCP are removed from the skills/mcp_servers lists
-    and instead bound as a whole via the ``plugins`` list (plugin =
-    installable/removable unit, expanded at runtime into its skills+tools).
-    owner_user_id is used to include that user's private plugins and MCPs.
+def _visible_to(model, owner_user_id: Optional[str]):
+    """Shared rows, plus the owner's private ones."""
+    if not owner_user_id:
+        return model.owner_user_id.is_(None)
+    return or_(model.owner_user_id.is_(None), model.owner_user_id == owner_user_id)
+
+
+def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[str, Any]:
+    """Resources an agent may bind; plugins are bound whole, never as loose skills or MCPs.
 
     The MCP list intentionally contains capabilities the user has personally
-    switched off.  A sub-agent binding is an explicit, narrower capability
-    grant and therefore may opt into one of those tools without turning it
-    on for the user's main agent.  Deployment-global MCPs disabled by an
-    administrator remain unavailable.
+    switched off: a sub-agent binding is an explicit, narrower grant and may opt
+    into one of them without turning it on for the user's main agent.
+    Deployment-global MCPs disabled by an administrator remain unavailable.
     """
     from core.db.models import AdminMcpServer, InstalledPlugin
-    from sqlalchemy import or_
-    # ── Plugin list + their component id sets (used to strip plugin capabilities from the loose skills/tools) ──
-    # Query the ORM directly for component_ids (authoritative): global plugins + current user's private plugins.
+
     try:
-        pq = self.db.query(InstalledPlugin)
-        if owner_user_id:
-            pq = pq.filter(
-                or_(
-                    InstalledPlugin.owner_user_id == owner_user_id,
-                    InstalledPlugin.owner_user_id.is_(None),
-                )
-            )
-        else:
-            pq = pq.filter(InstalledPlugin.owner_user_id.is_(None))
-        plugin_rows = pq.order_by(InstalledPlugin.created_at.desc()).all()
+        plugin_rows = (
+            self.db.query(InstalledPlugin)
+            .filter(_visible_to(InstalledPlugin, owner_user_id))
+            .order_by(InstalledPlugin.created_at.desc())
+            .all()
+        )
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to list installed plugins: %s", exc)
         plugin_rows = []
 
     plugin_skill_ids: set = set()
     plugin_mcp_ids: set = set()
-    # The same plugin may exist both as a global version (install_id=slug@global)
-    # and as the user's private version (slug@<uid>) — same name → duplicate
-    # display (the user sees two "定时任务管理" entries). Dedupe by slug and
-    # show only one: prefer the user's private version (its components carry
-    # the user's fingerprint and match their sandbox credentials); fall back
-    # to the global version when there is no private one.
-    # Note: plugin_skill_ids / plugin_mcp_ids still accumulate from **all**
-    # rows (including the deduped-away one), so the loose skill/MCP lists
-    # can fully exclude both versions' components.
+    # A plugin may exist both globally (install_id=slug@global) and privately
+    # (slug@<uid>). List one per slug, preferring the private version: its
+    # components carry the user's fingerprint and match their sandbox credentials.
+    # plugin_skill_ids / plugin_mcp_ids still accumulate from **all** rows, so the
+    # loose lists exclude both versions' components.
     _plugin_by_slug: Dict[str, Dict[str, Any]] = {}
     for p in plugin_rows:
         cids = p.component_ids or {}
@@ -83,9 +76,8 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to load built-in plugin MCP ids: %s", exc)
 
-    # Resolve the user's personal on/off layer once so each MCP option can
-    # explain whether it is already enabled for the main agent.  This flag
-    # is display metadata only; disabled options remain bindable here.
+    # Whether each MCP is already enabled for the main agent. Display metadata only;
+    # disabled options remain bindable here.
     enabled_mcp_ids: Optional[set[str]] = None
     if owner_user_id:
         try:
@@ -99,30 +91,12 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
         except Exception as exc:  # noqa: BLE001
             logger.debug("Failed to resolve user MCP enablement: %s", exc)
 
-    # ── MCP tools (exclude plugin-sourced + owner isolation) ──
-    # Owner isolation: private entries (owner_user_id non-null) are visible
-    # only to their owner. Otherwise private copies produced by other users
-    # installing the same plugin (e.g. automation-automation_task-<their
-    # fingerprint>) would all leak into this user's bindable list →
-    # duplicates of "定时任务" etc. Empty owner = globally shared entry,
-    # visible to everyone.
-    _mcp_owner_ok = (
-        or_(
-            AdminMcpServer.owner_user_id.is_(None),
-            AdminMcpServer.owner_user_id == owner_user_id,
-        )
-        if owner_user_id
-        else AdminMcpServer.owner_user_id.is_(None)
-    )
     mcp_servers = (
         self.db.query(AdminMcpServer)
         .filter(
-            _mcp_owner_ok,
-            # Authoritative exclusion: any plugin-sourced MCP (source_plugin
-            # nonnull) never enters the loose list — it is bound as a whole via
-            # the plugins list instead. More robust than checking only
-            # plugin_mcp_ids (doesn't depend on the plugin row still
-            # existing/being visible), and also blocks orphaned plugin MCP rows.
+            # Other users' private rows (their copies of the same plugins) must not leak in.
+            _visible_to(AdminMcpServer, owner_user_id),
+            # Unlike plugin_mcp_ids alone, this also excludes orphaned plugin rows.
             AdminMcpServer.source_plugin.is_(None),
         )
         .order_by(AdminMcpServer.sort_order)
@@ -184,53 +158,35 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to load catalog MCP resources: %s", exc)
 
-    # ── Skills: DB-managed + filesystem-discovered (both exclude plugin-sourced + owner isolation) ──
-    # ⚠️ Critical: the filesystem loader (load_all_metadata) scans **all**
-    # materialized skills on disk — including other users' private skills
-    # and plugin skills materialized by other users' plugin installs.
-    # Excluding via plugin_skill_ids alone (components of plugins visible to
-    # the current user only) would miss some, letting other users' plugin
-    # skills sneak into "bindable skills". So compute two **authoritative**
-    # exclusion sets directly from AdminSkill and filter both sources
-    # uniformly:
-    #   - all_plugin_skill_ids: any plugin-sourced skill (source_plugin non-null, any owner);
-    #   - foreign_private_skill_ids: other users' private skills (owner_user_id non-null and ≠ current user).
+    # The filesystem loader sees **every** materialized skill, including other users'
+    # private skills and those their plugins installed, which plugin_skill_ids (plugins
+    # visible to this user) misses. Exclude both kinds from AdminSkill directly.
     from core.db.models import AdminSkill
 
-    all_plugin_skill_ids: set = set()
-    foreign_private_skill_ids: set = set()
+    excluded_skill_ids = set(plugin_skill_ids)
     try:
         for row in self.db.query(
             AdminSkill.skill_id, AdminSkill.source_plugin, AdminSkill.owner_user_id
         ).all():
-            if row.source_plugin:
-                all_plugin_skill_ids.add(row.skill_id)
-            if row.owner_user_id and row.owner_user_id != owner_user_id:
-                foreign_private_skill_ids.add(row.skill_id)
+            if row.source_plugin or (row.owner_user_id and row.owner_user_id != owner_user_id):
+                excluded_skill_ids.add(row.skill_id)
     except Exception as exc:
         logger.debug("Failed to precompute skill exclusion sets: %s", exc)
 
-    _excluded_skill_ids = plugin_skill_ids | all_plugin_skill_ids | foreign_private_skill_ids
-
     skill_list: List[Dict[str, Any]] = []
     try:
-        _skill_owner_ok = (
-            or_(AdminSkill.owner_user_id.is_(None), AdminSkill.owner_user_id == owner_user_id)
-            if owner_user_id
-            else AdminSkill.owner_user_id.is_(None)
-        )
         db_skills = (
             self.db.query(AdminSkill)
             .filter(
                 AdminSkill.is_enabled == True,
-                _skill_owner_ok,
+                _visible_to(AdminSkill, owner_user_id),
             )
             .order_by(AdminSkill.updated_at.desc())
             .all()
         )
         seen_ids = set()
         for s in db_skills:
-            if s.skill_id in _excluded_skill_ids:
+            if s.skill_id in excluded_skill_ids:
                 continue
             skill_list.append(
                 {"id": s.skill_id, "name": s.display_name, "description": s.description or ""}
@@ -244,7 +200,7 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
 
         loader = get_skill_loader()
         for sid, meta in loader.load_all_metadata().items():
-            if sid not in seen_ids and sid not in _excluded_skill_ids:
+            if sid not in seen_ids and sid not in excluded_skill_ids:
                 skill_list.append(
                     {
                         "id": sid,
@@ -255,7 +211,6 @@ def list_available_resources(self, owner_user_id: Optional[str] = None) -> Dict[
     except Exception as exc:
         logger.debug("Failed to load filesystem skills: %s", exc)
 
-    # KB spaces
     kb_list: List[Dict[str, Any]] = []
     try:
         from core.harness.registry.catalog_options import catalog_options

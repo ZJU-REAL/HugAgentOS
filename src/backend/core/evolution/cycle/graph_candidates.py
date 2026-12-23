@@ -4,14 +4,12 @@ import hashlib
 from typing import Any, Dict, List
 from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
 from core.evolution.constants import ASSET_MEMORY, RISK_MEDIUM
-from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
+from core.evolution.ir import EvolutionIR, Rollback
 import logging
-from core.evolution.cycle import candidate_records
-from core.evolution.cycle import composition_candidates
-from core.evolution.cycle import memory_candidates
-from core.evolution.cycle import prompt_candidates
+from core.evolution.cycle import candidate_records, composition_candidates, memory_candidates, prompt_candidates
 
 logger = logging.getLogger(__name__)
+
 
 def graph_evolution_candidates(
     views: List[Dict[str, Any]], *, dry_run: bool
@@ -69,9 +67,10 @@ def graph_evolution_candidates(
             "manual_proposed": len(manual),
         }
         if manual:
+            reasons = "；".join(str(op.get("reason") or "") for op in manual[:3])
             decision = aggregate_finding(
                 target=ASSET_MEMORY,
-                explanation="；".join(str(op.get("reason") or "") for op in manual[:3]),
+                explanation=reasons,
                 confidence=confidence_from_evidence(len(manual), saturates_at=6),
                 evidence_count=len(manual),
             )
@@ -82,10 +81,7 @@ def graph_evolution_candidates(
                     target_asset_id=asset_id,
                     base_version="current",
                     operation="update",
-                    hypothesis=(
-                        f"图谱有 {len(manual)} 处语义变更需要人工裁决："
-                        + "；".join(str(op.get("reason") or "") for op in manual[:3])
-                    ),
+                    hypothesis=f"图谱有 {len(manual)} 处语义变更需要人工裁决：{reasons}",
                     changes=[{"user_id": user_id, "graph_ops": manual}],
                     evidence_refs=[
                         str(op.get("relation_id") or "") for op in manual if op.get("relation_id")
@@ -95,25 +91,16 @@ def graph_evolution_candidates(
                     rollback=Rollback(version_id="current", triggers=["manual"]),
                     evaluation_plan={"replay_set": "personal", "primary_metric": "task_success"},
                 )
-                try:
-                    validate_ir(
-                        ir,
-                        credit_decision=decision.to_dict(),
-                        allowed_scopes=["user", "workspace"],
-                    )
-                except InvariantViolation as violation:
-                    logger.info(
-                        "[evolution-loop] graph candidate rejected: %s", violation.code
-                    )
-                else:
-                    candidate_id = candidate_records.persist_candidate(
-                        ir,
-                        credit=decision.to_dict(),
-                        proposer="graph_engine",
-                        evidence_refs=list(ir.evidence_refs),
-                    )
-                    if candidate_id:
-                        entry["candidate_id"] = candidate_id
+                submitted = candidate_records.submit_candidate(
+                    ir,
+                    decision=decision,
+                    proposer="graph_engine",
+                    label="graph candidate",
+                    entry={},
+                    allowed_scopes=["user", "workspace"],
+                )
+                if submitted:
+                    entry.update(submitted[0])
         created.append(entry)
     return created
 
@@ -121,9 +108,8 @@ def graph_evolution_candidates(
 def run_other_engines(views: List[Dict[str, Any]], *, dry_run: bool) -> Dict[str, Any]:
     """Memory, decremental, intent, orchestration, prompt and graph — each with an exit.
 
-    Independently guarded: a failure in one engine must not cost the others
-    their findings, because they answer different questions and an operator
-    needs whichever ones succeeded.
+    Independently guarded: a failure in one engine must not cost the others their
+    findings.
     """
     from core.evolution.cycle.cycle_extras import run_extras
 
@@ -149,9 +135,8 @@ def run_other_engines(views: List[Dict[str, Any]], *, dry_run: bool) -> Dict[str
     # serialised into the console, so it must not carry them.
     memory_report = dict(extras.get("memory") or {})
     memory_report.pop("ops", None)
+    memory_report["scan_findings"] = [
+        f.to_dict() if hasattr(f, "to_dict") else f for f in scan_findings[:50]
+    ]
     extras["memory"] = memory_report
-    extras["memory"]["scan_findings"] = [
-        f.to_dict() if hasattr(f, "to_dict") else f for f in scan_findings
-    ][:50]
-
     return {"extras": extras, "engine_candidates": produced}

@@ -2,13 +2,13 @@
 // show() resolves once the page loaded and rejects after 15 s.
 import { BrowserWindow } from 'electron';
 import type { Shell } from '../app/types.ts';
+import type { UpdateProgressState } from '../contracts/index.ts';
 import { isUpdateProgressUrl } from '../navigation/policy.ts';
 import { fmt, uiStrings } from '../strings/ui.ts';
 import { errorText } from '../util/errors.ts';
 import { fixedWindowOptions, windowSpecs } from './specs.ts';
-import { progressScript, type UpdateProgressState } from './update-progress-page.ts';
+import { progressScript } from './update-progress-page.ts';
 import { dialogWebPreferences } from './web-prefs.ts';
-import { UPDATE_PROGRESS } from '../constants.ts';
 
 const LOAD_TIMEOUT_MS = 15_000;
 
@@ -56,7 +56,5 @@ export function createUpdateProgress(shell: () => Shell) {
       win = null;
       if (view) destroy(view);
     },
-    window: () => (win && !win.isDestroyed() ? win : null),
-    label: UPDATE_PROGRESS,
   };
 }

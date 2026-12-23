@@ -22,34 +22,12 @@ def legacy(index_db, caps_root, monkeypatch):
 
 @pytest.mark.parametrize("projected", [False, True])
 def test_old_local_manager_upgrades_and_remains_usable(legacy, projected):
-    from core.capabilities.plugins.packaging.sources import make_skill_id as _make_skill_id, make_server_id as _make_server_id
+    from core.capabilities.plugins.packaging.sources import make_server_id as _make_server_id
     from core.config.settings import settings
     from extensions.mcp_servers._ports import PORTS
 
-    sid = _make_skill_id("skill-manager", "skill-creator", "owner")
-    mid = _make_server_id("skill-manager", "skill_manager", "owner")
     with legacy() as db:
-        db.add(
-            InstalledPlugin(
-                install_id="skill-manager@owner",
-                slug="skill-manager",
-                name="Skill manager",
-                version="1.0.0",
-                source="builtin",
-                owner_user_id="owner",
-                component_ids={"skills": [sid], "mcp": [mid]},
-            )
-        )
-        db.add(
-            AdminSkill(
-                skill_id=sid,
-                display_name="Creator",
-                description="Old",
-                skill_content=f"---\nname: {sid}\ndescription: Old creator\n---\nregister_skill",
-                source_plugin="skill-manager",
-                owner_user_id="owner",
-            )
-        )
+        mid = _make_server_id("skill-manager", "skill_manager", "owner")
         db.add(
             AdminMcpServer(
                 server_id=mid,
@@ -60,7 +38,7 @@ def test_old_local_manager_upgrades_and_remains_usable(legacy, projected):
                 owner_user_id="owner",
             )
         )
-        db.commit()
+        sid = _legacy_plugin_with_child(db, "skill-manager", "owner", mcp=[mid], child="skill-creator")
     if projected:
         from features.desktop.capabilities.plugins import publish_local_plugin
         publish_local_plugin({"slug": "skill-manager", "name": "Skill manager",
@@ -84,7 +62,7 @@ def test_old_local_manager_upgrades_and_remains_usable(legacy, projected):
         from core.infra.crypto import decrypt_secret
 
         restored = json.loads(decrypt_secret(backup.payload["encrypted"]))
-        assert restored["skills"][0]["skill_content"].endswith("register_skill")
+        assert restored["skills"][0]["skill_content"].endswith("Body")
     from features.desktop.local.plugins import service as local_plugin_service
 
     current = local_plugin_service.get("owner", entry["install_id"])
@@ -120,6 +98,17 @@ def test_personal_skill_migrates_once_without_resurrection(legacy):
         )
 
 
+def test_local_plugin_migration_finishes_before_catalog_snapshots():
+    from api import lifecycle
+    steps = list(lifecycle._startup_steps())
+    by_name = {step.__name__: (index, gate, roles, scope)
+               for index, (step, _, gate, roles, scope) in enumerate(steps)}
+    index, gate, roles, scope = by_name["_startup_migrate_local_capabilities"]
+    assert gate and roles == lifecycle._ALL_ROLES and scope is lifecycle._SINGLETON
+    assert by_name["_startup_seed_default_plugins"][0] < index
+    assert index < by_name["_startup_backfill_tool_schemas"][0]
+
+
 def test_invalid_legacy_package_rolls_back_rows_and_registry(legacy):
     with legacy() as db:
         db.add(
@@ -150,83 +139,18 @@ def test_invalid_legacy_package_rolls_back_rows_and_registry(legacy):
     assert not registry.list_installations(kind="plugin")
 
 
-def test_local_plugin_migration_finishes_before_catalog_snapshots():
-    from api import lifecycle
-    steps = list(lifecycle._startup_steps())
-    by_name = {step.__name__: (index, gate, roles, scope)
-               for index, (step, _, gate, roles, scope) in enumerate(steps)}
-    index, gate, roles, scope = by_name["_startup_migrate_local_capabilities"]
-    assert gate and roles == lifecycle._ALL_ROLES and scope is lifecycle._SINGLETON
-    assert by_name["_startup_seed_default_plugins"][0] < index
-    assert index < by_name["_startup_backfill_tool_schemas"][0]
-
-
-def test_global_default_projection_publishes_components_before_deleting_source(legacy):
-    from core.config.settings import settings
-    from extensions.mcp_servers._ports import PORTS
-    from features.desktop.capabilities.plugins import publish_local_plugin
-    from features.desktop.capabilities.local_plugin_runtime import configs
-
-    mid, sid = "skill-manager-skill_manager", "skill-manager-skill-creator"
-    with legacy() as db:
-        db.add(InstalledPlugin(install_id="skill-manager@global", slug="skill-manager",
-                               name="Skill manager", version="1.0.0", source="builtin",
-                               component_ids={"skills": [sid], "mcp": [mid]}))
-        db.add(AdminSkill(skill_id=sid, display_name="Creator", description="Old",
-                          skill_content=f"---\nname: {sid}\ndescription: Old\n---\nBody",
-                          source_plugin="skill-manager"))
-        db.add(AdminMcpServer(server_id=mid, display_name="Manager", transport="streamable_http",
-                              url=f"http://{settings.server.mcp_host}:{PORTS['skill_manager']}/mcp/",
-                              source_plugin="skill-manager"))
-        db.commit()
-    publish_local_plugin({"slug": "skill-manager", "install_id": "skill-manager@global",
-                          "components": {"skills": [sid], "mcp": [mid]}}, owner_user_id=None)
-    assert migration.migrate() == 1
-    inst = registry.get("plugin:local:skill-manager")
-    assert inst.payload["shared_installation"] is True
-    assert inst.payload["from_db"] is False
-    assert registry.get("skill:local:" + sid).ready
-    assert mid in configs("local-admin")
-    assert migration.migrate() == 0
-    with legacy() as db:
-        assert not db.query(InstalledPlugin).count()
-        assert not db.query(AdminMcpServer).count()
-
-
-def _legacy_plugin_with_child(db, slug, owner):
+def _legacy_plugin_with_child(db, slug, owner, mcp=(), child="designer"):
     from core.capabilities.plugins.packaging.sources import make_skill_id as _make_skill_id
 
-    sid = _make_skill_id(slug, "designer", owner)
+    sid = _make_skill_id(slug, child, owner)
     db.add(InstalledPlugin(install_id=f"{slug}@{owner}", slug=slug, name=slug, version="1.0.0",
                            source="builtin", owner_user_id=owner,
-                           component_ids={"skills": [sid], "mcp": []}))
+                           component_ids={"skills": [sid], "mcp": list(mcp)}))
     db.add(AdminSkill(skill_id=sid, display_name="Designer", description="Old",
                       skill_content=f"---\nname: {sid}\ndescription: Designer\n---\nBody",
                       source_plugin=slug, owner_user_id=owner))
     db.commit()
     return sid
-
-
-@pytest.mark.parametrize("owner_on_row", ["owner", None])
-def test_removed_projection_placeholder_does_not_block_plugin_migration(legacy, owner_on_row):
-    from core.capabilities.reference import local_ref
-
-    with legacy() as db:
-        sid = _legacy_plugin_with_child(db, "agent-manager", "owner")
-    # Hybrid projections skip plugin children and prune the old standalone placeholder.
-    registry.upsert(profile_id="local", ref=local_ref("skill", sid), source="local",
-                    payload={"from_db": True, "owner_user_id": owner_on_row})
-    iid = "skill:local:" + sid
-    registry.mark_removed(iid)
-    assert registry.get(iid).state == "removed" and registry.get(iid).source_plugin is None
-
-    assert migration.migrate() == 1
-    child = registry.get(iid)
-    assert child.ready
-    assert child.payload["owner_user_id"] == "owner"
-    assert child.payload["from_db"] is False
-    plugin = registry.get("plugin:local:" + child.source_plugin)
-    assert plugin.ready and plugin.payload["owner_user_id"] == "owner"
 
 
 @pytest.mark.parametrize("row_owner,state", [

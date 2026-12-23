@@ -48,8 +48,7 @@ def routes(route_class, json_write):
     write = [Depends(json_write)]
 
     @router.get("/me/activity")
-    async def projection(response: Response, user: UserContext = Depends(require_auth())):
-        response.headers["Cache-Control"] = "private, no-store"
+    async def projection(user: UserContext = Depends(require_auth())):
         await background.reconcile(user.user_id)
         return success_response(data=await run_in_session(activity.projection, user.user_id))
 
@@ -58,8 +57,7 @@ def routes(route_class, json_write):
         return success_response(data=activity.register(db, user.user_id, key, instance_id, body.binding, body.moduleId))
 
     @router.get(path + "/consent")
-    def grants(key: str, instance_id: str, response: Response, user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
-        response.headers["Cache-Control"] = "private, no-store"
+    def grants(key: str, instance_id: str, user: UserContext = Depends(require_auth()), db: Session = Depends(get_db)):
         value, row, _ = activity.authorize(db, user.user_id, key, instance_id)
         grant = value["grants"].get(key, {})
         caps = grant.get("capabilities", []) if grant.get("binding") == row["binding"] else []

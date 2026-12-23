@@ -57,15 +57,14 @@ export function usePersonalAgentNotifications() {
       window.removeEventListener('hugagent:personal-agent-updated',wake);};
   },[available,scope]);
 }
-export function usePersonalTaskIndicator(){
-  // The permanent agent entry lights up only for unread messages; task progress stays in the panel.
+/** The permanent agent entry lights up only for unread messages; task progress stays in the panel. */
+export function usePersonalUnread(){
+  const available=useAuthStore(s=>s.authUser?.can_use_personal_agent===true);
   const unread=useTaskNotificationStore(s=>s.personalUnread);
-  return {lit:unread>0,unread};
+  return available?unread:0;
 }
 
 export function usePersonalAgentStatusText(){
-  const available=useAuthStore(s=>s.authUser?.can_use_personal_agent===true);
-  const state=usePersonalTaskIndicator();
-  if(!available||!state.lit)return '';
-  return t('{count} 条未读消息',{count:state.unread});
+  const unread=usePersonalUnread();
+  return unread>0?t('{count} 条未读消息',{count:unread}):'';
 }

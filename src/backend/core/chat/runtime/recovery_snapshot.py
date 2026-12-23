@@ -36,28 +36,20 @@ async def _commit_recovered_chat_snapshot(decision: RecoveryDecision) -> Optiona
     from core.runs.api_recovery import validate_recovery_context
     from sqlalchemy.exc import SQLAlchemyError
 
+    def _validated(db, context):
+        return validate_recovery_context(
+            db,
+            recovered_run,
+            context,
+            user_id=decision.user_id,
+            chat_id=decision.chat_id,
+        )
+
     try:
-        def _restore_context(db):
-            restored_context = validate_recovery_context(
-                db,
-                recovered_run,
-                snapshot.get("context"),
-                user_id=decision.user_id,
-                chat_id=decision.chat_id,
-            )
-            return restored_context
-        restored_context = await run_in_session(_restore_context)
+        restored_context = await run_in_session(_validated, snapshot.get("context"))
         worker_args = snapshot.get("worker_args")
         if isinstance(worker_args, dict) and "context" in worker_args:
-            def _check_worker_context(db):
-                validate_recovery_context(
-                    db,
-                    recovered_run,
-                    worker_args["context"],
-                    user_id=decision.user_id,
-                    chat_id=decision.chat_id,
-                )
-            await run_in_session(_check_worker_context)
+            await run_in_session(_validated, worker_args["context"])
     except (ValueError, SQLAlchemyError):
         paused = await run_db(
             journal.needs_attention,
@@ -127,7 +119,6 @@ async def _commit_recovered_chat_snapshot(decision: RecoveryDecision) -> Optiona
                     scope=project_scope_from_context(restored_context),
                     commit=False,
                 )
-            worker_args = snapshot.get("worker_args")
             recovery_args = worker_args if isinstance(worker_args, dict) else {}
             context_snapshot = snapshot.get("context")
             prepared = handoff._commit_queued_handoff_in_session(

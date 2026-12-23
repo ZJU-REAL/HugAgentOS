@@ -82,8 +82,8 @@ async def start_job(
             budget=budget,
             start_params={**(start_params or {}), "interpreter": interpreter},
         )
-        jid = job.job_id
-        return jid
+        return job.job_id
+
     jid = await run_in_session(_create_job)
     return await _launch(jid, user_id, sandbox_launch=sandbox_launch)
 
@@ -154,11 +154,8 @@ async def reap_orphan_jobs():
             managed = await process.recover(row)
             supervisor.attach(managed)
         except Exception as exc:
-            phase = row["meta"]["execution"].get("phase")
-            if phase == "preparing":
-                state.save_execution(jid, attempt, phase="not_started")
-            else:
-                state.save_execution(jid, attempt, phase="unknown")
+            preparing = row["meta"]["execution"].get("phase") == "preparing"
+            state.save_execution(jid, attempt, phase="not_started" if preparing else "unknown")
             state.finish(
                 jid,
                 attempt,

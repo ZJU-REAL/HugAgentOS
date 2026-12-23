@@ -1,24 +1,19 @@
-"""Memory evolution operations (GCE ticket 21).
+"""Memory evolution operations.
 
-Memory should not only accumulate: findings propose reweights and merges as
-``MemoryOp`` values. Automation ceiling: low-risk confidence adjustments may
-apply automatically. Deletion, cross-user sharing and anything touching
-sensitive material require a human.
+Findings propose reweights and merges as ``MemoryOp`` values. Low-risk confidence
+adjustments may apply automatically; deletion, cross-user sharing and anything
+touching sensitive material require a human.
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Sequence, Tuple
 from core.evolution.constants import SCOPE_USER
 from core.memory.constants import OP_REWEIGHT
 
-logger = logging.getLogger(__name__)
-
-# Operations safe to apply without review. Everything else escalates — the
-# asymmetry is deliberate: a wrong reweight is recoverable, a wrong deletion or
-# a cross-user leak is not.
+# Operations safe to apply without review: a wrong reweight is recoverable, a wrong
+# deletion or a cross-user leak is not.
 AUTO_APPLICABLE = frozenset({OP_REWEIGHT})
 
 
@@ -38,9 +33,7 @@ class MemoryOp:
     @property
     def requires_human(self) -> bool:
         """Whether this op must be reviewed before it can take effect."""
-        if self.operation not in AUTO_APPLICABLE:
-            return True
-        return bool(self.sensitive or self.cross_user)
+        return self.operation not in AUTO_APPLICABLE or self.sensitive or self.cross_user
 
     def to_dict(self) -> Dict[str, Any]:
         return {

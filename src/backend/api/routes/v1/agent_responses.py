@@ -8,14 +8,12 @@ import core.runs.runtime as runtime
 import core.chat.service as chat_services_ChatService_module
 from core.auth.backend import UserContext, get_current_user
 from core.chat.schemas import ChatRequest, ChatResponse
-from core.infra.logging import get_logger
 from core.infra.responses import sse_response
 from core.chat.operations.admission import start_response_run as _start_response_run
 from core.db.threads import run_in_session
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-logger = get_logger(__name__)
 router = APIRouter(prefix="/v1/agents", tags=["AgentResponses"])
 
 

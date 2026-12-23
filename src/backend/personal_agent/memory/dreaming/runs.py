@@ -144,7 +144,6 @@ def _due(db, agent, data, now):
         if count: return "scheduled"
         # Nothing to dream: the slot is spent without a run.
         agent.config = {**agent.config, "dreaming_state": {**(agent.config.get("dreaming_state") or {}), "slot": slot}}
-        return None
     return None
 
 

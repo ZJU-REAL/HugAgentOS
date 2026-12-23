@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { installDomGlobals, recordFetch } from './lib/ts-test-helpers';
 import { COMPACTION_REFRESH_DELAYS_MS, refreshContextAfterCompaction } from '../src/hooks/chatStream/runtime';
 import { useChatStore } from '../src/stores';
+
+installDomGlobals();
 
 const chatId = 'poll-audit';
 const runStarted = 1000;
@@ -24,22 +27,10 @@ const responses = [
   { context_usage: usage(100, 3000), context_compaction: checkpoint('post', 3000), compaction_progress: progress('completed') },
 ];
 useChatStore.setState({ currentUserId: null, contextUsages: {}, contextCompactions: {}, contextUsageEpochs: {} });
-const originalFetch = globalThis.fetch;
-const originalDelays = [...COMPACTION_REFRESH_DELAYS_MS];
-let requests = 0;
-globalThis.fetch = async () => {
-  const data = responses[requests++];
-  assert.ok(data, 'polling must stop after the target phase completes');
-  return new Response(JSON.stringify({ code: 0, data }), { status: 200 });
-};
+const requests = recordFetch(() => responses[requests.length - 1] ?? {});
 COMPACTION_REFRESH_DELAYS_MS.fill(0);
-try {
-  await refreshContextAfterCompaction(chatId, '', runStarted, 'answer', 'post_turn');
-  assert.equal(requests, 3, 'mid-turn checkpoint cannot end post-turn polling');
-  assert.equal(useChatStore.getState().contextUsages[chatId].usedTokens, 100);
-  assert.equal(useChatStore.getState().contextCompactions[chatId].checkpointId, 'post');
-  console.log('compaction refresh phase race test passed');
-} finally {
-  globalThis.fetch = originalFetch;
-  COMPACTION_REFRESH_DELAYS_MS.splice(0, COMPACTION_REFRESH_DELAYS_MS.length, ...originalDelays);
-}
+await refreshContextAfterCompaction(chatId, '', runStarted, 'answer', 'post_turn');
+assert.equal(requests.length, 3, 'only the completed post-turn phase ends polling');
+assert.equal(useChatStore.getState().contextUsages[chatId].usedTokens, 100);
+assert.equal(useChatStore.getState().contextCompactions[chatId].checkpointId, 'post');
+console.log('compaction refresh phase race test passed');

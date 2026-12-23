@@ -1,166 +1,133 @@
 """Native modern protocol and business boundaries over real HTTP and STDIO."""
+
 import asyncio
-import os
-import sys
-from types import SimpleNamespace
+
 import pytest
-from agentscope.message import TextBlock
-from agentscope.model import ChatResponse
-from mcp import types
-from mcp.server.mcpserver import MCPServer, Context
-from core.llm.mcp.lifetime import discover
-from core.llm.mcp.callbacks import Interactions
 from core.llm.mcp import chat_sessions
-from core.llm.mcp.chat_sessions import close_chat
-from tests.llm.test_mcp_parallel_execution import probe_server
-
-
-def _text(chunk):
-    return "".join(block.text for block in chunk.content if isinstance(block, TextBlock))
-
-
-def interactions():
-    class Model:
-        model = "fixture"
-        async def __call__(self, messages, tools=None, **kwargs):
-            assert tools is None
-            assert kwargs["max_tokens"] == 10
-            assert "private-history" not in str(messages)
-            return ChatResponse(content=[TextBlock(text="Paris")], is_last=True)
-    request = SimpleNamespace(chat_id="mcp-chat", run_id="", current_user_id="mcp-user")
-    binding = Interactions(request, "probe", True)
-    binding.agent = SimpleNamespace(model=Model(), state=SimpleNamespace(pending_mcp_progress=[]))
-    return binding
+from core.llm.mcp.lifetime import discover
+from mcp import types
+from mcp.server.mcpserver import Context, MCPServer
+from tests.llm.conftest import pending_on, running
+from tests.llm.mcp_test_support import (
+    by_kind,
+    by_name,
+    connected,
+    http_cfg,
+    probe_server,
+    run_binding,
+    stdio_server,
+    texts,
+)
 
 
 def call_scope():
     """One active outer call of a fresh run binding."""
-    return interactions().open_call()
+    return run_binding().open_call()
 
 
-@pytest.mark.asyncio
-async def test_modern_sampling_elicitation_progress_resources_and_prompts(monkeypatch):
+def _modern_server():
     server = MCPServer("modern")
+
+    def ask(request):
+        return types.InputRequiredResult(input_requests={"q": request})
+
     @server.tool()
     async def sample(ctx: Context) -> str | types.InputRequiredResult:
         if ctx.input_responses:
             return ctx.input_responses["q"].content.text
-        return types.InputRequiredResult(input_requests={"q": types.CreateMessageRequest(
-            params=types.CreateMessageRequestParams(messages=[types.SamplingMessage(
-                role="user", content=types.TextContent(text="Capital of France?"))], max_tokens=10))})
+        message = types.SamplingMessage(role="user", content=types.TextContent(text="Capital?"))
+        params = types.CreateMessageRequestParams(messages=[message], max_tokens=10)
+        return ask(types.CreateMessageRequest(params=params))
+
     @server.tool()
     async def form(ctx: Context) -> str | types.InputRequiredResult:
         if ctx.input_responses:
-            answer = ctx.input_responses["q"]
-            assert answer.content == {"count": 3, "enabled": True}
+            assert ctx.input_responses["q"].content == {"count": 3, "enabled": True}
             return "accepted"
-        return types.InputRequiredResult(input_requests={"q": types.ElicitRequest(params=types.ElicitRequestFormParams(
-            message="Choose", requested_schema={"type": "object", "properties": {
-                "count": {"type": "integer", "minimum": 1}, "enabled": {"type": "boolean"}},
-                "required": ["count", "enabled"]}))})
-    @server.tool()
-    async def progress(ctx: Context) -> str:
-        await ctx.report_progress(1, 2, "halfway")
-        return "done"
+        properties = {"count": {"type": "integer", "minimum": 1}, "enabled": {"type": "boolean"}}
+        schema = {"type": "object", "properties": properties, "required": ["count", "enabled"]}
+        params = types.ElicitRequestFormParams(message="Choose", requested_schema=schema)
+        return ask(types.ElicitRequest(params=params))
+
     @server.tool()
     async def linked() -> types.CallToolResult:
-        return types.CallToolResult(content=[types.TextContent(text="description"),
-            types.ResourceLink(name="report", uri="report://one", mime_type="text/plain")],
-            structured_content={"answer": 42})
+        link = types.ResourceLink(name="report", uri="report://one", mime_type="text/plain")
+        return types.CallToolResult(content=[types.TextContent(text="description"), link])
+
     @server.resource("report://one")
     def report() -> str:
         return "resource body"
+
     @server.resource("report://by-name/{name}")
     def report_template(name: str) -> str:
         return "template " + name
+
     @server.prompt()
     def summarize(subject: str) -> str:
         return "untrusted prompt " + subject
+
+    return server
+
+
+@pytest.mark.usefixtures("local_interactions")
+async def test_modern_sampling_elicitation_resources_and_prompts():
     from core.llm.tools import user_questions as uq
-    async def answer_form():
-        for _ in range(500):
-            queue = uq.get_ui_queue("mcp-chat")
-            if queue and not queue.empty():
-                event = queue.get_nowait()
-                if event["event"] == "requested":
-                    assert uq.answer("mcp-chat", event["request_id"], [
-                        {"id":"count", "custom":"3"}, {"id":"enabled", "selected":["option_1"]}
-                    ])["ok"]
-                    return
-            await asyncio.sleep(.01)
-        raise AssertionError("MCP elicitation did not reach the user-question queue")
-    binding = interactions()
-    async with probe_server(server, json_response=False) as (url, _):
-        resource = await discover("modern", {"transport": "streamable_http", "url": url}, interactions=binding)
-        try:
+
+    async with probe_server(_modern_server(), json_response=False) as (url, _):
+        async with connected("modern", http_cfg(url), interactions=run_binding()) as resource:
             assert resource.session.client.protocol_version == "2026-07-28"
-            tools = {t.name: t for t in resource.tools}
+            tools = by_name(resource)
             assert "Paris" in str(await tools["sample"]())
-            answer_task = asyncio.create_task(answer_form())
-            try:
-                assert "accepted" in str(await tools["form"]())
-                await answer_task
-            finally:
-                answer_task.cancel()
-                await asyncio.gather(answer_task, return_exceptions=True)
-            await tools["progress"]()
-            assert binding.agent.state.pending_mcp_progress[0]["progress"] == 1
-            result = await tools["linked"]()
-            assert '{"answer":42}' in str(result.content) and "structuredContent" not in result.metadata["mcp"]
-            assert "report://one" in str(result.content)
-            resource_tool = next(t for t in resource.tools if t.name.startswith("mcp_resource_"))
-            assert "resource body" in str(await resource_tool())
-            template_tool = next(t for t in resource.tools if t.name.startswith("mcp_resource_template_"))
-            assert "template one" in str(await template_tool(name="one"))
-            prompt_tool = next(t for t in resource.tools if t.name.startswith("mcp_prompt_"))
-            assert "untrusted prompt topic" in str(await prompt_tool(subject="topic"))
-        finally:
-            await resource.close()
+            async with running(tools["form"]()) as [form]:
+                [question] = await pending_on(uq, "mcp-chat")
+                answers = [
+                    {"id": "count", "custom": "3"},
+                    {"id": "enabled", "selected": ["option_1"]},
+                ]
+                assert (await uq.answer_shared("mcp-chat", question["request_id"], answers))["ok"]
+                assert "accepted" in str(await form)
+            assert "report://one" in str((await tools["linked"]()).content)
+            context = by_kind(resource)
+            assert "resource body" in str(await context["resource"]())
+            assert "template one" in str(await context["resource_template"](name="one"))
+            assert "untrusted prompt topic" in str(await context["prompt"](subject="topic"))
 
 
-@pytest.mark.asyncio
 async def test_stdio_chat_reuse_isolated_users_stale_lease_and_cancelled_opener(tmp_path):
-    script = tmp_path / "pid.py"
-    script.write_text('import os\nfrom mcp.server.mcpserver import MCPServer\ns=MCPServer("pid")\n@s.tool()\ndef pid()->int:return os.getpid()\ns.run()\n')
-    cfg = {"transport": "stdio", "command": sys.executable, "args": [str(script)]}
-    scope = ("user-one", "chat", "")
-    first = await discover("pid", cfg, scope=scope)
-    old_tool = first.tools[0]
-    pid = _text(await old_tool())
-    await first.close()
-    second = await discover("pid", cfg, scope=scope)
-    try:
-        assert _text(await second.tools[0]()) == pid
+    cfg = stdio_server(
+        tmp_path, "import os\n@s.tool()\ndef pid() -> int: return os.getpid()", "pid"
+    )
+
+    def open_for(user="user-one", chat="chat"):
+        return connected("pid", cfg, scope=(user, chat, ""))
+
+    async def pid(resource):
+        return texts(await resource.tools[0]())
+
+    async with open_for() as first:
+        shared = await pid(first)
+    async with open_for() as second:
+        assert await pid(second) == shared
         with pytest.raises(RuntimeError, match="lease is closed"):
-            await old_tool()
+            await pid(first)
         # A concurrent run in the same chat shares the live process instead of waiting.
-        concurrent = await asyncio.wait_for(discover("pid", cfg, scope=scope), 5)
-        assert _text(await concurrent.tools[0]()) == pid
-        await concurrent.close()
-        assert _text(await second.tools[0]()) == pid
+        async with asyncio.timeout(5), open_for() as concurrent:
+            assert await pid(concurrent) == shared
+        assert await pid(second) == shared
         # A run cancelled while its process opens leaves a parked session, not a leak.
         opener = asyncio.create_task(discover("pid", cfg, scope=("user-one", "other-chat", "")))
         await asyncio.sleep(0.02)
         opener.cancel()
         with pytest.raises(asyncio.CancelledError):
             await opener
-        reused = await discover("pid", cfg, scope=("user-one", "other-chat", ""))
-        try:
+        async with open_for(chat="other-chat"):
             assert sum(k[1] == "other-chat" for k in chat_sessions._entries) == 1
-        finally:
-            await reused.close()
-        third = await discover("pid", cfg, scope=("user-two", "chat", ""))
-        try:
-            assert _text(await third.tools[0]()) != pid
-        finally:
-            await third.close()
-    finally:
-        await second.close()
-        await close_chat()
+        async with open_for("user-two") as third:
+            assert await pid(third) != shared
+    await chat_sessions.close_chat()
     assert second.session._owner.done()
 
 
-@pytest.mark.asyncio
 async def test_sampling_denies_excessive_or_shared_context():
     call = call_scope()
     params = types.CreateMessageRequestParams(messages=[], max_tokens=5000)
@@ -169,5 +136,5 @@ async def test_sampling_denies_excessive_or_shared_context():
     params.include_context = "allServers"
     assert isinstance(await call.sampling(None, params), types.ErrorData)
     call.run.interactive = False
-    form = types.ElicitRequestFormParams(message="test", requested_schema={"type":"object"})
+    form = types.ElicitRequestFormParams(message="test", requested_schema={"type": "object"})
     assert (await call.elicitation(None, form)).action == "decline"

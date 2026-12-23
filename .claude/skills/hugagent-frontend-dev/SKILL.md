@@ -349,7 +349,6 @@ npm run lint:desktop   # 桌面相关文件的 lint 基线
 | 聊天宽度 / 容器布局 | `npm run test:chat-width-browser` · `npm run test:container-layout-browser` |
 | 流式 / 续播 | `npm run test:chat-stream` · `npm run test:stream-resume` · `npm run test:stream-reconnect-browser` |
 | 工作台 | `npm run test:workbench-browser` · `npm run test:workbench-registry` |
-| 排版 / 动效 | `scripts/test-typography-browser.mjs` · `scripts/test-reference-motion-browser.mjs` |
 
 纯样式改动：浅色、深色各截一张图人工复核；涉及动效再开系统"减弱动效"看一遍。未实测的项不要说通过。
 

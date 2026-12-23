@@ -50,7 +50,6 @@ class Artifact(ArtifactEditionFields, Base):
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     deleted_at = Column(UTCDateTime(timezone=True))
 
-    # Relationships
     user = relationship("UserShadow", back_populates="artifacts")
     session = relationship("ChatSession", back_populates="artifacts")
 

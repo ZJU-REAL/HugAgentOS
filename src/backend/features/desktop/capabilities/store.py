@@ -8,7 +8,7 @@ import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
 from core.capabilities import archive as archive
 from core.harness.capability_errors import IntegrityFailed
@@ -48,28 +48,22 @@ def _publish(kind: str, profile: str, key: str, revision: str, staging: Path) ->
         os.replace(staging, final)
     return StoredComponent(kind, profile, key, revision, final)
 
-def _staging_dir(kind: str) -> Path:
-    return staging_root(kind) / uuid.uuid4().hex
-
-def write_from_zip(kind: str, profile: str, key: str, revision: str, data: bytes) -> StoredComponent:
-    staging = _staging_dir(kind)
+def _write(kind: str, profile: str, key: str, revision: str, unpack: Callable[[Path], object]) -> StoredComponent:
+    staging = staging_root(kind) / uuid.uuid4().hex
     try:
-        archive.extract_zip(data, staging)
+        unpack(staging)
         return _publish(kind, profile, key, revision, staging)
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+
+def write_from_zip(kind: str, profile: str, key: str, revision: str, data: bytes) -> StoredComponent:
+    return _write(kind, profile, key, revision, lambda staging: archive.extract_zip(data, staging))
 
 def write_from_files(
     kind: str, profile: str, key: str, revision: str, files: Dict[str, bytes | str]
 ) -> StoredComponent:
-    staging = _staging_dir(kind)
-    try:
-        archive.write_files(staging, files)
-        return _publish(kind, profile, key, revision, staging)
-    except Exception:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
+    return _write(kind, profile, key, revision, lambda staging: archive.write_files(staging, files))
 
 def get(kind: str, profile: str, key: str, revision: str) -> Optional[StoredComponent]:
     path = component_dir(kind, profile, key, revision)

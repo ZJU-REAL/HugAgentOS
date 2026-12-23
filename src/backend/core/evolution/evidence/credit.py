@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Tuple
 
 from core.evolution.constants import (
     ASSET_MEMORY, ASSET_MODEL, ASSET_ONTOLOGY, ASSET_PROMPT, ASSET_SKILL, T_ORCHESTRATION,
 )
-
-logger = logging.getLogger(__name__)
 
 T_RETRIEVAL = "retrieval"
 T_ENVIRONMENT = "environment"
@@ -154,10 +151,6 @@ def _score_targets(f: CreditFeatures) -> Dict[str, float]:
     return scores
 
 
-def _explain(selected: str, f: CreditFeatures) -> str:
-    return _REASONS.get(selected, "")
-
-
 def aggregate_finding(*, target: str, explanation: str, confidence: float, evidence_count: int) -> CreditDecision:
     """Build a CreditDecision for an aggregate observation across many runs."""
     return CreditDecision(
@@ -179,7 +172,7 @@ def assign_credit(features: CreditFeatures) -> CreditDecision:
     scores = _score_targets(features)
     ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
     top, top_score = ranked[0]
-    second, second_score = ranked[1] if len(ranked) > 1 else (T_NO_UPDATE, 0.0)
+    second, second_score = ranked[1]
     breadth = min(1.0, features.evidence_count() / 3.0)
     confidence = round(min(1.0, top_score) * (0.7 + 0.3 * breadth) * max(0.75, features.outcome_confidence or 0.75), 4)
     also = [name for name, value in ranked[1:4] if value >= 0.15]
@@ -197,5 +190,5 @@ def assign_credit(features: CreditFeatures) -> CreditDecision:
         )
     return CreditDecision(
         selected=top, scores=scores, confidence=confidence,
-        explanation=_explain(top, features), also_implicated=also, features=feat_dict,
+        explanation=_REASONS[top], also_implicated=also, features=feat_dict,
     )

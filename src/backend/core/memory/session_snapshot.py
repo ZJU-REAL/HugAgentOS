@@ -5,8 +5,6 @@ turn that has memory enabled and then replayed verbatim for the rest of the
 chat. It is injected at the head of the message list, ahead of the whole
 conversation, so rebuilding it per turn moves the prefix-cache boundary to the
 very front and forces the model to re-prefill the entire context on every turn.
-Measured on a 325k-token chat: 54s to first token on each turn's first model
-call, against 17s for the second call in the same turn, which kept the prefix.
 
 Stored on ``ChatSession.extra_data`` next to the other chat-sticky runtime
 state (see ``core.llm.runtime.session_capabilities``). The snapshot records the memory

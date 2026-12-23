@@ -25,8 +25,6 @@ from core.infra.loop_local import loop_local
 from core.infra.task_lifecycle import settle_task
 from core.llm.constants import SUBAGENT_MAX_CONCURRENT
 from core.llm.subagents import sessions as subagent_sessions
-
-
 from core.llm.subagents.execution import _map_subagent_event, _shared_ontology_runtime, _sub_steps, run_subagent
 from core.llm.subagents.prompts import _get_tools_desc as get_tools_desc, build_explicit_subagent_command_hint, build_subagent_mention_hint, build_subagent_prompt_section
 
@@ -135,12 +133,9 @@ def register_subagent_tool(
         _tool_count = {"n": 0}
         _emit: Optional[Callable[[Dict[str, Any]], None]] = None
         if bool(chat_id) and _subagent_stream.is_active(chat_id):
-            try:
-                from core.harness.tool_call_context import CURRENT_TOOL_CALL_ID
+            from core.harness.tool_call_context import CURRENT_TOOL_CALL_ID
 
-                parent_tool_id = CURRENT_TOOL_CALL_ID.get("") or ""
-            except Exception:  # noqa: BLE001
-                parent_tool_id = ""
+            parent_tool_id = CURRENT_TOOL_CALL_ID.get("") or ""
             sub_run_id = uuid.uuid4().hex[:12]
 
             def _emit(sub: Dict[str, Any]) -> None:
@@ -218,11 +213,8 @@ def register_subagent_tool(
             )
             ok, text, sub_pinned, final_messages = await asyncio.shield(_child)
 
-            # Feed the files the sub-agent pinned to its workspace back into the main
-            # context's workspace: the sub-agent has its own workspace ContextVar, while
-            # the main conversation's wrap-up (meta artifacts + persistence) reads the main
-            # context's pinned list — without the feed-back, deliverable files produced by
-            # the sub-agent never show up in the main conversation.
+            # The sub-agent has its own workspace ContextVar; re-pin its files here or the
+            # main conversation's wrap-up never sees them.
             if sub_pinned:
                 try:
                     from core.llm.runtime import workspace as _ws

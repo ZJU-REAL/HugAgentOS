@@ -30,7 +30,7 @@ def register_edit(
         file_path: str, old_string: str, new_string: str, replace_all: bool = False,
     ) -> "ToolResponse":  # type: ignore[name-defined]
         from core.config.local_mode import local_mode_enabled as _local_on
-        from core.sandbox import SandboxConnectError as _SCE, SandboxError as _SE, get_sandbox_provider as _get_provider
+        from core.sandbox import SandboxError as _SE, get_sandbox_provider as _get_provider
         from core.sandbox.permissions.dispatch_models import PermissionEnforcementError
 
         physical, err_resp = await resolve_authorized_path(
@@ -49,7 +49,7 @@ def register_edit(
                 current_bytes = await read_sandbox_or_local_file(provider, _sess, physical, user_id=user_id, is_local=_is_local)
             except PermissionEnforcementError as exc:
                 return resp_json({"error": str(exc), "blocked": True})
-            except (_SE, _SCE, OSError) as exc:
+            except (_SE, OSError) as exc:
                 return resp_json({"error": f"读取文件失败: {exc}"})
             try:
                 current_raw = current_bytes.decode("utf-8")

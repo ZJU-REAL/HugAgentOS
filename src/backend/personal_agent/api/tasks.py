@@ -4,10 +4,8 @@ from fastapi import APIRouter, Depends, Query
 
 from core.infra.responses import success_response
 
-from personal_agent.api.schemas import Approval
-from personal_agent.api.schemas import Reconciliation
-from personal_agent.api.dependencies import service
-from personal_agent.api.dependencies import perform
+from personal_agent.api.schemas import Approval, Reconciliation
+from personal_agent.api.dependencies import perform, service
 
 router = APIRouter()
 

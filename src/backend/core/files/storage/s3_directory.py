@@ -1,5 +1,5 @@
 """S3 directory operations shared by S3-compatible services."""
-from core.files.storage.entries import DirectoryPage, StorageEntry, page_limit, validate_key
+from core.files.storage.entries import DirectoryPage, StorageEntry, page_limit, require_empty, validate_key
 
 def error_code(exc) -> str:
     return str(getattr(exc, "response", {}).get("Error", {}).get("Code"))
@@ -56,12 +56,5 @@ class S3DirectoryOperations:
 
     def remove_directory(self, prefix):
         prefix = validate_key(prefix, directory=True)
-        cursor = None
-        while True:
-            page = self.list_directory(prefix, cursor=cursor, limit=2)
-            if page.entries:
-                raise OSError("Directory is not empty")
-            if not page.next_cursor:
-                break
-            cursor = page.next_cursor
+        require_empty(self, prefix)
         self.s3_client.delete_object(Bucket=self.bucket, Key=prefix)

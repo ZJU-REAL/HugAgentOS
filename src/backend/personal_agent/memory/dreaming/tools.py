@@ -94,8 +94,6 @@ class Toolbox:
         except (ToolError, PermissionError, ValueError, LookupError, OSError, re.error) as exc:
             return "错误：" + str(exc), False
 
-    # ------------------------------------------------------------------ paths
-
     def _memory_path(self, path):
         rel = files.relative(path)
         if rel.split("/")[0] != MEMORY_DIR or "/" in rel[len(MEMORY_DIR) + 1:]:
@@ -106,8 +104,6 @@ class Toolbox:
         pattern = pattern.lstrip("/")
         if pattern.startswith("workspace/"): pattern = pattern[len("workspace/"):]
         return {rel: text for rel, text in store.wiki(self.ident).items() if fnmatch.fnmatch(rel, pattern)}
-
-    # ------------------------------------------------------------------ tools
 
     def read(self, path, offset=1, limit=READ_LINES):
         key = path.lstrip("/")

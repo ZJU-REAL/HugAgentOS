@@ -1,17 +1,16 @@
 import { isSideChat } from '../../utils/sideChat';
 import { usePublicChat } from '../../public-chat/PublicChatContext';
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Checkbox } from 'antd';
+import { Button, Checkbox } from 'antd';
 import { FileAttachmentCard } from '../file';
 import { ToolMessageContext, type ToolMessageIdentity } from '../tool/ToolMessageContext';
 import { EvolutionCard } from './EvolutionCard';
-import { Button } from 'antd';
 import { failureText } from '../../hooks/turnFailure';
 import { useChatStreamingActions } from '../../hooks/chatStreamingContext';
 import { useCatalogStore } from '../../stores/catalogStore';
 import { useAuthStore } from '../../stores/authStore';
 import { MessageBody } from './MessageBody';
-import { MessageActions } from './MessageActions';
+import { MessageActions, type MessageActionsProps } from './MessageActions';
 import { collectMessageArtifacts } from '../../utils/messageArtifacts';
 import { DeliveredFiles, type ArtifactRef } from './DeliveredFiles';
 import { MessageInheritedCards } from './MessageInheritedCards';
@@ -23,24 +22,12 @@ import { isForkedHistory } from '../../utils/forkHistory';
 import { completeMessageEntrance, hasMessageEntrance } from '../../utils/messageIdentity';
 import { t } from '../../i18n';
 import { API_BASE } from '../../utils/apiBase';
-interface MessageBubbleProps {
-  m: ChatMessage;
-  messageIndex: number;
-  currentChatId: string;
-  exportChatRecord: (id: string) => Promise<void>;
-  regenerate?: (messageIndex: number) => void;
-  editAndResend?: (messageIndex: number, newContent: string) => void;
-}
 
 /**
- * 一条消息气泡。
- *
- * `memo` 不是锦上添花：不包的话，模型每吐一个字（store 一变）整条对话的**每一条**
- * 气泡都要重新渲染一遍，长对话里这笔开销随消息数线性上涨。生效的前提有两个，都已
- * 在上下文里做掉了——回调由 ChatArea 用 useStableCallback 稳住身份，store 逐项订阅
- * 且 messages 只订到本条为止。
+ * 必须 `memo`：否则模型每吐一个字，整条对话的每一条气泡都要重新渲染。
+ * 前提是回调由 ConversationView 用 useStableCallback 稳住身份，且这里的 store 逐项订阅。
  */
-export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, exportChatRecord, regenerate, editAndResend }: MessageBubbleProps) {
+export const MessageBubble = memo(function MessageBubble({ m, messageIndex, currentChatId, exportChatRecord, regenerate, editAndResend }: MessageActionsProps) {
   const publicChat = usePublicChat();
   // 「本轮新增记忆」 is display only: hiding it never stops memory from being written.
   const showMemoryNotice = useShowMemoryNotice();
@@ -73,8 +60,6 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
   );
 
   return (
-    // 工具卡要知道自己属于哪条消息，才能在展开时按需取回完整结果
-    // （历史列表只下发梗概）。挂在这里一次，省得逐层透传 chatId/messageId。
     <ToolMessageContext.Provider value={toolMessageIdentity}>
     <div
       className={`jx-msg ${m.role === 'user' ? 'user' : 'assistant'}${isFresh ? ' jx-msg--fresh' : ''}`}
@@ -91,7 +76,6 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
         className="jx-msgContent"
         ref={contentRef}
       >
-        {/* User attachments */}
         {m.role === 'user' && m.attachments && m.attachments.length > 0 && (
           <div className="jx-userAttachments">
             {m.attachments.map((att, idx) => (
@@ -113,10 +97,9 @@ export const MessageBubble = memo(function MessageBubble({ m, messageIndex, curr
         )}
 
         {!editing && !onlyFailure && <MessageBody m={m} messageIndex={messageIndex} currentChatId={currentChatId} />}
-        {/* Artifact cards */}
         {m.role === 'assistant' && <MessageArtifacts m={m} currentChatId={currentChatId} />}
 
-        {m.error && !m.isStreaming && !editing && !inherited && <TurnFailure m={m} messageIndex={messageIndex} chatId={currentChatId}
+        {m.error && !m.isStreaming && !editing && !inherited && <TurnFailure m={m} messageIndex={messageIndex} currentChatId={currentChatId}
           regenerate={publicChat ? undefined : regenerate} editAndResend={editAndResend} />}
 
         {/* 操作栏（含整轮耗时）紧跟回答本身，推荐追问等附加卡片排在它下面 */}
@@ -147,16 +130,8 @@ function MessageArtifacts({ m, currentChatId }: { m: ChatMessage; currentChatId:
     return <DeliveredFiles artifacts={artifacts} chatId={currentChatId} />;
 }
 
-interface TurnFailureProps {
-  m: ChatMessage;
-  messageIndex: number;
-  chatId: string;
-  regenerate?: (messageIndex: number) => void;
-  editAndResend?: (messageIndex: number, newContent: string) => void;
-}
-
 /** 没有回答完或没有发出去：原因写在那条消息的位置，后面跟一个能解决它的按钮。 */
-function TurnFailure({ m, messageIndex, chatId, regenerate, editAndResend }: TurnFailureProps) {
+function TurnFailure({ m, messageIndex, currentChatId: chatId, regenerate, editAndResend }: Omit<MessageActionsProps, 'exportChatRecord'>) {
   const streaming = useChatStreamingActions();
   const sending = useChatStore((s) => s.sendingChatIds.has(chatId));
   if (!m.error) return null;

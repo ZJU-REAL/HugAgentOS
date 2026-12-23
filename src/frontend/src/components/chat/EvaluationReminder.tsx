@@ -22,7 +22,7 @@ function readDismissed(key: string | null): boolean {
  * 右下角浮动的「N 个回答待评价」，点开列出最近几段对话。没有要评的就不出现。
  * `chat`：对话里贴在输入框上方右侧；`welcome`：新对话页右下角。
  */
-export function EvaluationReminder({ placement = 'chat' }: { placement?: 'chat' | 'welcome' }) {
+export function EvaluationReminder({ placement }: { placement: 'chat' | 'welcome' }) {
   const enabled = useAuthStore((s) => s.authUser?.can_use_evaluation === true);
   const dismissKey = userScopedKey(DISMISS_KEY, useAuthStore((s) => s.authUser?.user_id));
   const items = useEvaluationStore((s) => s.pendingItems);

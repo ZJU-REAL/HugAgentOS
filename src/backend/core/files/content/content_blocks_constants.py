@@ -76,10 +76,8 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
             "title": f"{BRAND_NAME} — 后台管理",
             "subtitle": "后台管理",
         },
-        # Unified branding + per-page labels for the admin platform (content
-        # management / system config / API docs) — product_name drives the header
-        # brand and browser tab title of all three admin pages, replacing the old
-        # admin_header.
+        # Branding + per-page labels of the admin pages (content management / system config / API
+        # docs); product_name drives their header brand and browser tab title.
         "admin_platform": {
             "product_name": BRAND_NAME,
             "content_label": "内容管理",
@@ -88,9 +86,9 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
             # Browser tab icon of the admin pages; empty = follow branding.favicon_url.
             "favicon_url": "",
         },
-        # 旧的单一排布（新装出厂值，与前端 DEFAULT_SIDEBAR_ITEMS / DEFAULT_MENU_ITEMS 一致），
-        # 现在只供工作台布局策略桥接与 backfill_navigation_entries 使用。侧边栏读取
-        # navigation.layouts.{modern,classic}，缺省时由前端 DEFAULT_LAYOUT_NAVIGATION 补齐。
+        # 单一排布（与前端 DEFAULT_SIDEBAR_ITEMS / DEFAULT_MENU_ITEMS 一致）只供工作台布局策略桥接与
+        # backfill_navigation_entries 使用；侧边栏读 navigation.layouts.{modern,classic}，
+        # 缺省由前端 DEFAULT_LAYOUT_NAVIGATION 补齐。
         "sidebar_items": ["ability_center", "automation", "sites", "my_space"],
         "menu_items": ["settings", "app_center", "projects", "lab"],
     },
@@ -109,9 +107,8 @@ DEFAULT_PAGE_CONFIG: dict[str, Any] = {
         "recommend_banner_text": "",
     },
     "auth": {
-        # Whether the login page shows the "register" entry (tab + register subpage).
-        # When off, the login page keeps only login, and backend register submissions
-        # are rejected outright (not just hidden on the frontend).
+        # The login page's "register" entry; when off, backend register submissions are rejected
+        # outright, not just hidden on the frontend.
         "allow_register": True,
     },
     # 会话设置. Read by the frontend only (utils/pageConfigDefaults.ts keeps the same default).

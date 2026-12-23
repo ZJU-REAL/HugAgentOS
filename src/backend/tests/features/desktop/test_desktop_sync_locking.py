@@ -2,8 +2,6 @@
 from features.desktop.bridge import client_state as bridge_client_state
 from features.desktop.bridge import identity as bridge_identity
 
-import base64
-import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,6 +16,7 @@ from core.db.models import ContentBlock, UserShadow, ChatSession
 from features.desktop.models import DeviceCapabilityInstallation
 from features.desktop.models import DesktopOutbox
 from features.desktop.observability.sync import install_capture
+from tests.features.desktop.capabilities._cloud_identity import signed_token
 
 
 @pytest.mark.parametrize("observed", [False, True])
@@ -38,14 +37,9 @@ def test_sqlite_writer_commits_while_capability_publication_holds_account_lock(
         model.__table__.create(engine)
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(registry, "SessionLocal", factory)
-    claims = (
-        base64.urlsafe_b64encode(json.dumps({"u": "alice", "c": "center", "d": "device"}).encode())
-        .decode()
-        .rstrip("=")
-    )
     state = {
         "cloud_base": "https://cloud.example",
-        "token": f"dcap2.{claims}.sig",
+        "token": signed_token(u="alice", c="center", d="device"),
         "expires_at": 9999999999,
     }
     monkeypatch.setattr(bridge_client_state, 'state', state)
@@ -106,7 +100,6 @@ def test_sqlite_writer_commits_while_capability_publication_holds_account_lock(
 async def test_desktop_authentication_does_not_block_the_event_loop(monkeypatch):
     import asyncio
     from core.auth import backend
-    from features.desktop.auth import bridge as desktop_bridge
     from starlette.requests import Request
 
     released = threading.Event()

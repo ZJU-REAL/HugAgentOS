@@ -92,11 +92,9 @@ async def _run_workflow(
     # 本轮的墙钟起点。认领这一轮的 worker 手里就有它；只有接管别人未完成的
     # 那一轮时才需要回库里取（见 _run_started_at_ms）。
     claimed_at: _typing.Optional[_datetime.datetime] = None
-    initial_claimed = False
     if not recovering:
         claimed_at = await run_db(ownership._claim_run_execution, turn.run_id)
-        initial_claimed = claimed_at is not None
-        if not initial_claimed:
+        if claimed_at is None:
             await run_db(ownership._acknowledge_never_started_terminal_writer, turn.run_id)
             return
 
@@ -109,7 +107,7 @@ async def _run_workflow(
         lease_seconds=run_constants.RUN_LEASE_SECONDS,
     ):
         logger.info("chat_run_claim_skipped", run_id=turn.run_id, owner=turn.owner)
-        if initial_claimed:
+        if claimed_at is not None:
             await run_db(ownership._acknowledge_terminal_writer, turn.run_id)
         return
     try:
@@ -132,44 +130,26 @@ async def _run_workflow(
         ownership.lease_heartbeat(turn.run_id, turn.owner, worker_task, lease_lost),
         name=f"chat_run_lease:{turn.run_id}",
     )
-    # 本轮回答总耗时起点 —— 持久化进 extra_data.duration_ms，历史加载后「用时」不再消失
+    # 本轮回答总耗时（extra_data.duration_ms）的起点
     turn.run_started_monotonic = time.monotonic()
 
     turn.offsets = writer.EventOffsets(
         turn.journal, turn.run_id, turn.owner, lease_lost=lease_lost
     )
-
     turn.emit = turn.offsets.emit
 
     from core.llm.runtime import workspace as _workspace_mod
 
-    turn.full_response = ""
     # A steer starts a new visible assistant segment in the same backend run.
     # Each segment gets its own message id so persisted history stays in the
     # same chronological order the user saw while streaming.
     turn.current_message_id = turn.message_id
     turn.current_chat_seq = assistant_chat_seq
     turn.latest_user_message = raw_user_message
-    turn.metadata: _typing.Dict[str, _typing.Any] = {}
-    turn.compaction_budget_inputs: _typing.Dict[str, _typing.Any] = {}
-    turn.tool_calls_log: list = []
     _workspace_mod.init_state()
-    # 结构化 reasoning 通道（deepseek 系 reasoning_content/reasoning）的思考增量。
-    # 落进独立的 thinking 列，不再拼进 full_response —— 拼进正文会把正文顶出
-    # content 的 10 万字上限，截断切掉闭合标签后整段思考会漏成正文。
-    # 每个思考块记录它出现时的正文偏移，历史重建按此原位还原。
-    turn.thinking_parts: _typing.List[str] = []
-    turn.thinking_log: _typing.List[_typing.Dict[str, _typing.Any]] = []
-    # 模型回放用的规范记录：每个模型响应、每个工具结果按发生顺序各记一条
-    # （core/llm/runtime/model_steps.py）。上面的正文 / 思考 / 工具卡是给界面看的投影，
-    # 下一轮发给模型的历史从这一份恢复。
-    turn.model_steps: _typing.List[_typing.Dict[str, _typing.Any]] = []
     # 正文 / 思考 / 工具卡片的先后，在它们产生的那一刻就记下来，落进
     # metadata.segments；刷新后照着渲染，不做任何反推。
     turn.segments = SegmentRecorder()
-    # 本轮已开的思考块；跨轮（工具调用边界）置 None 强制另起一块。不设边界的话，
-    # 正文一旦出现，后面每一轮的思考都会并进同一块里无限膨胀。
-    turn.round_block: _typing.Optional[_typing.Dict[str, _typing.Any]] = None
 
     # In-flight persistence. The assistant row was created at admission and is
     # refreshed with this turn's display state — right away at tool boundaries,
@@ -232,10 +212,8 @@ async def _run_workflow(
         turn.context["message_id"] = turn.message_id
         turn.context["journal_owner"] = turn.owner
 
-        # Stamp the message id onto tool logging for this run. The plumbing
-        # already existed but had no caller, so every tool call was written with
-        # an empty message_id — which silently broke the join the evidence plane
-        # depends on, and left every episode with no tool sequence to learn from.
+        # Stamp the message id onto tool logging for this run: the evidence plane
+        # joins an episode to its tool sequence on it.
         try:
             from core.harness.log_context import set_current_message_id
 
@@ -372,23 +350,16 @@ async def _run_workflow(
             # Whatever the turn produced before failing stays in the row, with
             # the error beside it. Runs in the failed-terminal transaction so a
             # fenced worker can never leave a late message behind.
-            services_ChatService_module.ChatService(db).upsert_message(
-                chat_id=turn.chat_id,
-                role="assistant",
-                content=turn.full_response,
-                model=turn.model_name,
-                thinking=snapshots._thinking_payload(turn),
-                tool_calls=turn.tool_calls_log if turn.tool_calls_log else None,
+            snapshots._upsert_assistant(
+                services_ChatService_module.ChatService(db),
+                turn,
                 model_steps=snapshots._model_steps_payload(turn),
-                message_id=turn.current_message_id,
-                chat_seq=turn.current_chat_seq,
                 error={"error": failure_text, "timestamp": clock._utcnow().isoformat()},
                 extra_data=snapshots._turn_extra(
                     turn,
                     duration_ms=int((time.monotonic() - turn.run_started_monotonic) * 1000),
                     segments=turn.segments.payload(),
                 ),
-                commit=False,
             )
 
         failed = await run_db(

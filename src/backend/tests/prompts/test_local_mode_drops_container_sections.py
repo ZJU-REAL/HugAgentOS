@@ -10,7 +10,6 @@ import pytest
 @pytest.mark.parametrize("local", [True, False])
 def test_container_sections_only_ship_off_desktop(monkeypatch, local):
     import core.config.local_mode as local_mode
-    from core.llm import prompt_versions as pvs
 
     monkeypatch.setattr(local_mode, "local_mode_enabled", lambda: local)
     monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt', lambda *a, **k: None)
@@ -30,10 +29,3 @@ def test_real_paths_are_not_rewritten_in_local_mode(monkeypatch, tmp_path):
 
     real = str(tmp_path / ".sessions" / "abc" / "sites" / "demo")
     assert to_physical_path(real, "u1", session_id="chat-1") == real
-
-
-def test_workspace_alias_is_gone():
-    """路径别名已删除。"""
-    from core.sandbox.workspace import resolution as _paths
-
-    assert not hasattr(_paths, "canonicalize_ws_path")

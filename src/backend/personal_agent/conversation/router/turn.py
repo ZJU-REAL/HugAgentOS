@@ -128,8 +128,6 @@ def with_source(extra, source_id):
     return extra + "\n\n" + line
 
 
-# ---------------------------------------------------------------- running a turn
-
 def prepare(db, turn_id, owner):
     """Load what the turn needs and open its reply. None when the turn ended elsewhere."""
     row = db.scalar(select(PersonalFrontTurn).where(PersonalFrontTurn.id == turn_id).with_for_update())
@@ -147,8 +145,7 @@ def prepare(db, turn_id, owner):
     query = "\n\n".join(trigger.message.content for trigger in bound if trigger.type.from_user) or bound[0].message.content
     db.commit()
     return {"turn": turn, "reply": reply, "uid": agent.user_id, "chat_id": turn.chat_id, "box": agent.sandbox_session_id,
-        "config": dict(agent.config or {}), "query": query[:4000], "history": context.history(db, turn.message_ids, [reply.id]),
-        "attempts": turn.attempts}
+        "config": dict(agent.config or {}), "query": query[:4000], "history": context.history(db, turn.message_ids, [reply.id])}
 
 
 async def converse(plan, binding):
@@ -156,10 +153,7 @@ async def converse(plan, binding):
     from core.llm.factory import create_agent_executor
     from core.llm.runtime.streaming import StreamingAgent
     from personal_agent.identity.capabilities import front_mcp_ids, runtime_config
-    def _agent_config(db):
-        config = runtime_config(db, plan["uid"], plan["config"])
-        return config
-    config = await run_in_session(_agent_config)
+    config = await run_in_session(runtime_config, plan["uid"], plan["config"])
     reply, turn = plan["reply"], plan["turn"]
     effort = config.get("thinking_effort", "fast")
     instance, clients = await create_agent_executor(user_query=plan["query"], current_user_id=plan["uid"],
@@ -277,6 +271,7 @@ def with_note(reply, message, text, note):
 
 def finish(turn, reply, failed=False):
     """Close the reply, settle every Trigger and end the Turn in one transaction. False when the turn was lost."""
+    from core.infra.time import utc_now
     from personal_agent.scheduling import heartbeat
     outcome, refs, told_text, summary_of = None, [], None, None
     with SessionLocal() as db:
@@ -332,9 +327,8 @@ def finish(turn, reply, failed=False):
             if reported and not outcome: outcome = "nothing"
         else:
             text = reply.content
-            if failed and not turn.messages: text = fallback(db, turn, ids)
-            elif failed: text = text + "\n\n" + TURN_FAILED_REPLY if text else fallback(db, turn, ids)
-            elif not text: text = fallback(db, turn, ids)
+            if not text or (failed and not turn.messages): text = fallback(db, turn, ids)
+            elif failed: text += "\n\n" + TURN_FAILED_REPLY
             if alone:
                 # Nothing of what the turn wrote is sent, only the platform's sentence.
                 text, reply.current.segments[:] = PROACTIVE_RESTORED_NOTE, [{"type": "text", "text": PROACTIVE_RESTORED_NOTE}]
@@ -354,7 +348,6 @@ def finish(turn, reply, failed=False):
             if restored and PROACTIVE_RESTORED_NOTE not in text:
                 text = with_note(reply, message, text, PROACTIVE_RESTORED_NOTE)
                 if summary_of is not None: summary_of = text
-            from core.infra.time import utc_now
             db.get(ChatSession, message.chat_id).last_message_at = utc_now()
             message.extra_data = {**message.extra_data, "streaming": False, "activity": None}
             # Each delivered segment answers the inputs before it (see ReplyStream.groups).
@@ -366,7 +359,6 @@ def finish(turn, reply, failed=False):
             inbox.status = "failed" if failed else "done"
             inbox.decision = {**(inbox.decision or {}), "work_item_ids": links.get(trigger.message_id, []), "quiet": bool(turn.quiet),
                               **({"outcome": outcome} if outcome else {})}
-        from core.infra.time import utc_now
         row.status, row.owner, row.lease_until, row.finished_at = ("failed" if failed else "done"), None, None, utc_now()
         if summary_of is not None:
             # The last step before the commit: the note is given once, so nothing that can still fail
@@ -397,8 +389,6 @@ def settle(db, turn, batch, message, links, failed):
     from personal_agent.channels.im_actions import mark_placeholder_recall
     for trigger in batch: trigger.type.settle(db, trigger, message, links.get(trigger.message_id, []))
     users = [trigger for trigger in batch if trigger.type.from_user]
-    # The answer goes to the last message that came from IM (a web message needs no delivery);
-    # without one, to the first event that has an IM conversation.
     im = [trigger for trigger in users if trigger.message and (trigger.message.extra_data or {}).get("channel_origin")]
     target = (im or users)[-1:]
     for trigger in users:
@@ -420,7 +410,7 @@ async def run_turn(turn_id, owner, execute=None):
     if plan is None: return
     turn, reply = plan["turn"], plan["reply"]
     # A heartbeat check gets one attempt; the next check comes soon.
-    if plan["attempts"] > (1 if turn.only is kinds.KINDS["heartbeat"] else MAX_ATTEMPTS):
+    if turn.attempts > (1 if turn.only is kinds.KINDS["heartbeat"] else MAX_ATTEMPTS):
         # The turn was interrupted repeatedly: do not run it again, tell the user.
         await asyncio.to_thread(finish, turn, reply, True)
         return
@@ -431,9 +421,7 @@ async def run_turn(turn_id, owner, execute=None):
         await asyncio.to_thread(finish, turn, reply)
     except TurnLost:
         log.info("Personal turn %s moved to another worker", turn.id)
-    except asyncio.CancelledError:
-        # Shutdown: the lease expires and another worker runs the turn again.
-        raise
+    # Not CancelledError (shutdown): the lease expires and another worker runs the turn again.
     except Exception as exc:
         log.warning("Personal turn failed: %s (%s)", turn.id, type(exc).__name__)
         await asyncio.to_thread(finish, turn, reply, True)

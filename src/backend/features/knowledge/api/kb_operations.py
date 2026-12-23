@@ -100,15 +100,15 @@ async def preview_chunks_response(
     if not file.filename:
         raise BadRequestError(message="Filename is required", data={"field": "file"})
     _, mime_type = validate_kb_file(file.filename, content)
-    from features.knowledge.kb_parser import parse_and_chunk
+    from features.knowledge.kb_parser import parse_and_chunk_rich
     from features.knowledge.parser_chunks import parse_separators_form
     from features.knowledge.parser_tokens import count_tokens as _count_tokens
     embed_fn = None
     if chunk_method == "embedding_semantic":
         from core.models.embedding import embed_batch
         embed_fn = embed_batch
-    parent_chunks = await run_in_threadpool(
-        parse_and_chunk,
+    parent_chunks, _ = await run_in_threadpool(
+        parse_and_chunk_rich,
         content,
         mime_type,
         chunk_method=chunk_method,
@@ -118,6 +118,7 @@ async def preview_chunks_response(
         embed_fn=embed_fn,
         separators=parse_separators_form(separators),
         child_separators=parse_separators_form(child_separators),
+        with_assets=False,
     )
     total_children = sum(len(pc.children) for pc in parent_chunks) if parent_child_indexing else 0
     chunks_preview = [

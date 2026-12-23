@@ -1,13 +1,10 @@
 import type { EditionResourceFields } from '../editionModelTypes';
 
-// ── My Space types ─────────────────────────────────────────────────────────
-
 export type MySpaceTab = 'assets' | 'kb' | 'favorites' | 'shares' | 'agent';
 
 /** 知识库分档：公共库 / 私有库 */
 export type KbTabKey = 'public' | 'private';
 
-// ── Automation types ────────────────────────────────────────────
 export type AutomationTaskType = 'prompt' | 'loop';
 
 export type AutomationStatus = 'active' | 'paused' | 'disabled' | 'completed' | 'expired';

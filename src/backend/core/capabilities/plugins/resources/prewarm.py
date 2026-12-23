@@ -9,7 +9,7 @@ import httpx
 
 from core.db.threads import run_in_session
 from fastapi import HTTPException
-from core.capabilities.plugins.resources import installation, service, store
+from core.capabilities.plugins.resources import installation, owners, service, store
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +17,7 @@ logger = logging.getLogger(__name__)
 def candidates(db, user_id):
     from core.harness.registry import device_catalog
     if device_catalog.active():
-        from core.harness.registry.device_catalog import plugin_entries
-        sources = [(entry["slug"], entry["install_id"]) for entry in plugin_entries(user_id)
+        sources = [(entry["slug"], entry["install_id"]) for entry in device_catalog.plugin_entries(user_id)
                    if entry["enabled"] and entry["callable"]]
     else:
         from core.capabilities.plugins.runtime.models import visible_installations
@@ -37,21 +36,19 @@ def schedule(provider, chat_id, user_id, sandbox_id):
         return
     key = (chat_id, user_id, str(sandbox_id))
     loop = asyncio.get_running_loop()
-    with process_state().guard:
-        if process_state().shutdown or chat_id in process_state().closing or key in process_state().jobs:
+    state = process_state()
+    with state.guard:
+        if state.shutdown or chat_id in state.closing or key in state.jobs:
             return
         # Bound completed admission markers; router providers notify repeatedly.
-        if len(process_state().jobs) >= 1024:
-            for old in [old for old, job in process_state().jobs.items() if job.done()][:256]:
-                process_state().jobs.pop(old, None)
-        process_state().jobs[key] = loop.create_task(_run(provider, chat_id, user_id, str(sandbox_id)))
+        if len(state.jobs) >= 1024:
+            for old in [old for old, job in state.jobs.items() if job.done()][:256]:
+                state.jobs.pop(old, None)
+        state.jobs[key] = loop.create_task(_run(provider, chat_id, user_id, str(sandbox_id)))
 
 def _prewarm_targets(db, chat_id, user_id):
     """``(slug, module_id, install_id)`` of every prewarmed module the chat's owner has."""
-    from core.db.models import ChatSession
-
-    chat = db.get(ChatSession, chat_id)
-    if chat is None or chat.user_id != user_id or chat.deleted_at is not None:
+    if not owners.owns_chat(db, chat_id, user_id):
         return []
     return [(selected.slug, module["id"], selected.install_id) for selected, module in candidates(db, user_id)]
 
@@ -75,15 +72,16 @@ async def _cancel(task):
 
 @asynccontextmanager
 async def closing(chat_id):
-    with process_state().guard:
-        process_state().closing[chat_id] = process_state().closing.get(chat_id, 0) + 1
+    state = process_state()
+    with state.guard:
+        state.closing[chat_id] = state.closing.get(chat_id, 0) + 1
     try:
         yield
     finally:
-        with process_state().guard:
-            process_state().closing[chat_id] -= 1
-            if process_state().closing[chat_id] == 0:
-                process_state().closing.pop(chat_id)
+        with state.guard:
+            state.closing[chat_id] -= 1
+            if state.closing[chat_id] == 0:
+                state.closing.pop(chat_id)
 
 def resume():
     with process_state().guard:
@@ -160,10 +158,10 @@ async def _stop(chat_id):
 
 @dataclass
 class PrewarmState:
-    guard: object = field(default_factory=lambda: threading.Lock())
-    jobs: object = field(default_factory=lambda: {})
-    closing: object = field(default_factory=lambda: {})
-    shutdown: object = False
+    guard: object = field(default_factory=threading.Lock)
+    jobs: dict = field(default_factory=dict)
+    closing: dict = field(default_factory=dict)
+    shutdown: bool = False
 
 
 _STATE = PrewarmState()

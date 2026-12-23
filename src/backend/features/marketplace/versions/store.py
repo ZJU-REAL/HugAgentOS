@@ -145,7 +145,7 @@ def _store_snapshot(db, history, payload) -> str:
     return ident
 
 
-def save(db, kind, slug, snapshot, current, expected, target=None):
+def save(db, kind, slug, snapshot, expected, target=None):
     """Atomically compare source + pointer; immutable snapshots and active content."""
     from features.marketplace.versions.archive import fail
     from features.marketplace.versions.sources import activate, capture, connector_snapshot, lock_source, source_detail

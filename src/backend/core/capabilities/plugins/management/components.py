@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import re
 from typing import Any, Dict, List, Optional
 
@@ -12,7 +11,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from core.capabilities.mcp import user_grants
 from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.importer import _rewrite_path_vars
-from core.capabilities.plugins.packaging.models import NormalizedSkill
+from core.capabilities.plugins.packaging.models import NormalizedMcp, NormalizedSkill
 from core.capabilities.skills.binary_files import is_binary_value
 from core.capabilities.skills.deps.detector import detect_dependencies
 from core.capabilities.skills.installation import (
@@ -25,8 +24,6 @@ from core.db.models import AdminMcpServer
 from core.harness.registry.build_governance import ensure_ontology_build_valid
 from core.infra.exceptions import BadRequestError
 from core.infra.time import utc_now
-
-logger = logging.getLogger(__name__)
 
 
 def merge_tool_metadata(stored: Any, manifest: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -51,8 +48,6 @@ def merge_tool_metadata(stored: Any, manifest: List[Dict[str, Any]]) -> List[Dic
 
 
 def _rewrite_sibling_refs(text: str, sibling_ids: Dict[str, str]) -> str:
-    if not text or not sibling_ids:
-        return text
     for name in sorted(sibling_ids, key=len, reverse=True):
         text = re.sub(r"\.\./" + re.escape(name) + r"(?![\w-])", "../" + sibling_ids[name], text)
     return text
@@ -72,16 +67,12 @@ def apply_skill(
 ) -> str:
     skill_id = plugin_sources.make_skill_id(slug, sk.name, owner_user_id)
     sandbox_dir = f"/workspace/skills/{skill_id}"
-    content = _rewrite_path_vars(sk.skill_content, skill_sandbox_dir=sandbox_dir)
-    extra_files = {
-        k: (v if is_binary_value(v) else _rewrite_path_vars(str(v), skill_sandbox_dir=sandbox_dir))
-        for k, v in sk.extra_files.items()
-    }
-    if sibling_ids:
-        content = _rewrite_sibling_refs(content, sibling_ids)
-        for k, v in list(extra_files.items()):
-            if not is_binary_value(v):
-                extra_files[k] = _rewrite_sibling_refs(str(v), sibling_ids)
+
+    def rewrite(text: str) -> str:
+        return _rewrite_sibling_refs(_rewrite_path_vars(text, skill_sandbox_dir=sandbox_dir), sibling_ids or {})
+
+    content = rewrite(sk.skill_content)
+    extra_files = {k: v if is_binary_value(v) else rewrite(str(v)) for k, v in sk.extra_files.items()}
 
     try:
         display_name = load_skill_metadata_from_str(content, skill_id).name
@@ -115,7 +106,7 @@ def apply_skill(
 
 def _apply_mcp(
     db: Session,
-    mc,
+    mc: NormalizedMcp,
     *,
     slug: str,
     owner_user_id: Optional[str],
@@ -123,7 +114,7 @@ def _apply_mcp(
     validate_ontology_build: bool,
 ) -> str:
     server_id = plugin_sources.make_server_id(slug, mc.name, owner_user_id)
-    tools_meta = [item for item in list(getattr(mc, "tools", None) or []) if isinstance(item, dict)]
+    tools_meta = list(mc.tools)
     if validate_ontology_build:
         ensure_ontology_build_valid(
             db, asset_type="tool", name=mc.display_name or mc.name,
@@ -143,7 +134,7 @@ def _apply_mcp(
         is_enabled=bool(enabled) and not mc.needs_runtime,
         owner_user_id=owner_user_id, source_plugin=slug, updated_at=now,
     )
-    if getattr(mc, "cwd", None):
+    if mc.cwd:
         fields["extra_config"] = {"cwd": mc.cwd}
     if existing is not None:
         fields["tools_json"] = merge_tool_metadata(existing.tools_json, tools_meta)

@@ -20,8 +20,8 @@ PERSONAL_MIN_SUPPORT = 3
 
 def load_personal_episodes(user_id: str, *, limit: int = 300) -> List[Dict[str, Any]]:
     """Load this user's episodes, flattened for pattern mining."""
-    from core.db.models.evolution import EvolutionEpisode, EvolutionTraceEvent
-    from core.evolution.cycle.episode_views import view_for as _view_for
+    from core.db.models.evolution import EvolutionEpisode
+    from core.evolution.cycle.episode_views import views_for_episodes
 
     if not user_id:
         return []
@@ -34,18 +34,7 @@ def load_personal_episodes(user_id: str, *, limit: int = 300) -> List[Dict[str, 
                 .limit(limit)
                 .all()
             )
-            if not episodes:
-                return []
-            events = (
-                db.query(EvolutionTraceEvent)
-                .filter(EvolutionTraceEvent.episode_id.in_([e.episode_id for e in episodes]))
-                .order_by(EvolutionTraceEvent.seq.asc())
-                .all()
-            )
-            by_episode: Dict[str, List[Any]] = {}
-            for ev in events:
-                by_episode.setdefault(ev.episode_id, []).append(ev)
-            return [_view_for(ep, by_episode.get(ep.episode_id, [])) for ep in episodes]
+            return views_for_episodes(db, episodes)
     except Exception as exc:
         logger.warning("[personal-evo] loading episodes failed for %s: %s", user_id, exc)
         return []
@@ -63,7 +52,7 @@ def _discover(views: List[Dict[str, Any]]) -> List[patterns.Pattern]:
 def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False) -> Dict[str, Any]:
     """Run one background evolution pass over a single user's evidence; never raises."""
     from core.evolution.assessment.sop_judge import adjudicate_sequence_sop
-    from core.evolution.cycle.candidate_records import persist_candidate as _persist_candidate, run_async as _run_async
+    from core.evolution.cycle.candidate_records import persist_candidate, run_async
     from core.evolution.cycle.readiness import check_readiness
     from core.evolution.profiles.prefs import resolve_prefs
 
@@ -115,7 +104,7 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
 
         covered = {str(e) for e in (proposal.payload.get("episode_ids") or [])}
         tool_seq = proposal.payload.get("tool_sequence", [])
-        verdict = _run_async(adjudicate_sequence_sop(
+        verdict = run_async(adjudicate_sequence_sop(
             representative=str(proposal.payload.get("intent") or ""),
             objectives=[str(v.get("objective") or "") for v in views if str(v.get("episode_id") or "") in covered],
             tool_sequence=[str(t) for t in tool_seq],
@@ -152,7 +141,7 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
         if dry_run:
             report["candidates"].append({"dry_run": True, "signature": proposal.signature})
             continue
-        if candidate_id := _persist_candidate(
+        if candidate_id := persist_candidate(
             ir, credit=stored_credit, proposer=f"personal:{user_id}",
             evidence_refs=proposal.payload.get("episode_ids", []),
         ):
@@ -164,20 +153,16 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
 
 
 def _personal_other_engines(user_id: str, views: List[Dict[str, Any]], *, dry_run: bool) -> Dict[str, Any]:
-    from core.evolution.cycle.composition_candidates import decremental_candidates as _decremental_candidates
+    from core.evolution.cycle.composition_candidates import decremental_candidates
     from core.evolution.cycle.cycle_extras import run_extras
-    from core.evolution.cycle.memory_candidates import (
-        intent_skill_candidates as _intent_skill_candidates,
-        memory_candidates as _memory_candidates,
-        memory_scan_findings as _memory_scan_findings,
-    )
+    from core.evolution.cycle.memory_candidates import intent_skill_candidates, memory_candidates, memory_scan_findings
 
-    extras = run_extras(views, scan_findings=_memory_scan_findings(views))
+    extras = run_extras(views, scan_findings=memory_scan_findings(views))
     produced: List[Dict[str, Any]] = []
     for name, fn in (
-        ("memory", lambda: _memory_candidates(extras, views, dry_run=dry_run)),
-        ("intent", lambda: _intent_skill_candidates(extras, views, dry_run=dry_run)),
-        ("decremental", lambda: _decremental_candidates(extras, dry_run=dry_run)),
+        ("memory", lambda: memory_candidates(extras, views, dry_run=dry_run)),
+        ("intent", lambda: intent_skill_candidates(extras, views, dry_run=dry_run)),
+        ("decremental", lambda: decremental_candidates(extras, dry_run=dry_run)),
     ):
         try:
             produced.extend(fn())

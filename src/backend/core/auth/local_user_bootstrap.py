@@ -3,10 +3,23 @@ from __future__ import annotations
 from core.infra.time import utc_now
 from typing import Optional
 from sqlalchemy.orm import Session
+from core.auth.local_user_policy import completed_onboarding_version
 from core.auth.password import hash_password, verify_password
 from core.config.settings import settings
 from core.db.models import LocalUser, UserShadow
 from core.auth.constants import CE_DEFAULT_ADMIN_CAPABILITIES, CE_DEFAULT_ADMIN_PASSWORD, CE_DEFAULT_ADMIN_USERNAME, CE_ONBOARDING_VERSION
+
+def _add_admin_account(db: Session, user_id: str) -> LocalUser:
+    local = LocalUser(
+        user_id=user_id,
+        password_hash=hash_password(CE_DEFAULT_ADMIN_PASSWORD),
+        nickname="Administrator",
+        status="active",
+        password_updated_at=None,
+    )
+    db.add(local)
+    return local
+
 
 def ensure_ce_default_admin(db: Session) -> tuple[Optional[str], bool]:
     """Ensure a fresh CE instance has an ``admin/admin`` local administrator.
@@ -41,36 +54,18 @@ def ensure_ce_default_admin(db: Session) -> tuple[Optional[str], bool]:
         )
         db.add(shadow)
         db.flush()
-        local = LocalUser(
-            user_id=user_id,
-            password_hash=hash_password(CE_DEFAULT_ADMIN_PASSWORD),
-            nickname="Administrator",
-            status="active",
-            password_updated_at=None,
-        )
-        db.add(local)
+        _add_admin_account(db, user_id)
         created = True
     else:
         local = db.query(LocalUser).filter(LocalUser.user_id == shadow.user_id).first()
         if local is None:
-            local = LocalUser(
-                user_id=shadow.user_id,
-                password_hash=hash_password(CE_DEFAULT_ADMIN_PASSWORD),
-                nickname="Administrator",
-                status="active",
-                password_updated_at=None,
-            )
-            db.add(local)
+            local = _add_admin_account(db, shadow.user_id)
             created = True
 
         meta = dict(shadow.extra_data or {})
         meta.update(CE_DEFAULT_ADMIN_CAPABILITIES)
         meta.setdefault("auth_source", "local")
-        try:
-            completed_version = int(meta.get("onboarding_completed_version") or 0)
-        except (TypeError, ValueError):
-            completed_version = 0
-        if completed_version < CE_ONBOARDING_VERSION:
+        if completed_onboarding_version(meta) < CE_ONBOARDING_VERSION:
             meta["onboarding_required"] = True
         else:
             meta.pop("onboarding_required", None)

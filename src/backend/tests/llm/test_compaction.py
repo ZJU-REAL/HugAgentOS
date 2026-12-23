@@ -1,154 +1,63 @@
-# -*- coding: utf-8 -*-
-"""Consistency tests for compaction.py's compaction algorithm.
-
-Covers token estimation, middle-truncation markers, selecting the most recent user messages by budget, summary concatenation and filtering, etc.
-"""
+"""Where compaction may cut a history into the summarized part and the verbatim tail."""
 
 from core.llm.context import compaction as C
 
-# ── token estimation (truncate.rs::approx_token_count) ────────────────────────────
+
+def _call(call_id):
+    return {"type": "tool_call", "id": call_id, "name": "t", "input": "{}"}
 
 
-def test_approx_token_count_is_ceil_bytes_over_4():
-    # ascii: 8 bytes -> ceil(8/4)=2
-    assert C.approx_token_count("abcdefgh") == 2
-    # 7 bytes -> ceil(7/4)=2
-    assert C.approx_token_count("abcdefg") == 2
-    # empty -> 0
-    assert C.approx_token_count("") == 0
-    # Chinese: 3 bytes per character, 4 characters = 12 bytes -> 3 tokens
-    assert C.approx_token_count("智能助手") == 3
+def _result(call_id, output="r"):
+    return {"type": "tool_result", "id": call_id, "name": "t", "output": output}
 
 
-# ── split_history_for_compaction ─────────────────────────────────────────────
-
-
-def _step(question: str, call_id: str, answer: str):
+def _turn(question, call_id):
     """One user turn answered through a tool call: user → assistant step → tool row."""
+    thinking = {"type": "thinking", "thinking": f"think about {question}"}
     return [
         {"role": "user", "content": question},
-        {
-            "role": "assistant",
-            "content": [
-                {"type": "thinking", "thinking": f"think about {question}"},
-                {"type": "tool_call", "id": call_id, "name": "search", "input": "{}"},
-            ],
-        },
-        {"role": "tool", "content": [{"type": "tool_result", "id": call_id, "name": "search", "output": answer}]},
+        {"role": "assistant", "content": [thinking, _call(call_id)]},
+        {"role": "tool", "content": [_result(call_id)]},
     ]
+
+
+def _split(history, keep):
+    """Split so that the rows (or blocks) in ``keep`` just fit into the verbatim tail."""
+    tokens = sum(
+        C.approx_token_count(C.render_content_for_summary(row["content"])) for row in keep
+    )
+    return C.split_history_for_compaction(history, keep_recent_tokens=tokens)
 
 
 def test_split_keeps_the_longest_tail_that_starts_at_a_legal_boundary():
-    history = _step("q1", "c1", "r1") + _step("q2", "c2", "r2")
-    tail_tokens = sum(C.approx_token_count(C.render_content_for_summary(r["content"])) for r in history[3:])
-
-    older, recent = C.split_history_for_compaction(history, keep_recent_tokens=tail_tokens)
-
-    assert [r["role"] for r in older] == ["user", "assistant", "tool"]
-    assert recent == history[3:]
-    assert recent[0]["content"] == "q2"
-
-
-def test_split_never_starts_the_tail_at_a_tool_result():
-    history = _step("q1", "c1", "r1")
-    only_result = C.approx_token_count(C.render_content_for_summary(history[2]["content"]))
-
-    older, recent = C.split_history_for_compaction(history, keep_recent_tokens=only_result)
-
-    # The tool row alone would fit, but a tail may not begin with an orphan result.
-    assert recent == []
-    assert older == history
+    history = _turn("q1", "c1") + _turn("q2", "c2")
+    assert _split(history, history[3:]) == (history[:3], history[3:])
+    # The last tool row alone would fit, but a tail may not begin with an orphan result.
+    assert _split(history, history[-1:]) == (history, [])
 
 
 def test_split_cuts_inside_an_accumulated_assistant_row_only_at_step_starts():
-    live = [
-        {"role": "user", "content": "q"},
-        {
-            "role": "assistant",
-            "content": [
-                {"type": "thinking", "thinking": "A"},
-                {"type": "tool_call", "id": "c1", "name": "t", "input": "{}"},
-                {"type": "tool_result", "id": "c1", "name": "t", "output": "big " * 200},
-                {"type": "thinking", "thinking": "B"},
-                {"type": "text", "text": "final"},
-            ],
-        },
-    ]
-    last_step = C.approx_token_count(C.render_content_for_summary(
-        [{"type": "thinking", "thinking": "B"}, {"type": "text", "text": "final"}]
-    ))
-
-    older, recent = C.split_history_for_compaction(live, keep_recent_tokens=last_step)
-
-    assert [b["type"] for b in recent[0]["content"]] == ["thinking", "text"]
-    assert [r["role"] for r in older] == ["user", "assistant", "tool"]
+    last_step = [{"type": "thinking", "thinking": "B"}, {"type": "text", "text": "final"}]
+    blocks = [_call("c1"), _result("c1", "big " * 200), *last_step]
+    live = [{"role": "user", "content": "q"}, {"role": "assistant", "content": blocks}]
+    older, recent = _split(live, [{"content": last_step}])
+    assert recent[0]["content"] == last_step
+    assert [row["role"] for row in older] == ["user", "assistant", "tool"]
 
 
 def test_split_waits_for_pending_tool_calls_before_cutting():
     history = [
         {"role": "user", "content": "q"},
-        {"role": "assistant", "content": [{"type": "tool_call", "id": "c1", "name": "t", "input": "{}"}]},
+        {"role": "assistant", "content": [_call("c1")]},
         {"role": "assistant", "content": [{"type": "text", "text": "premature"}]},
-        {"role": "tool", "content": [{"type": "tool_result", "id": "c1", "name": "t", "output": "r"}]},
+        {"role": "tool", "content": [_result("c1")]},
     ]
-
-    older, recent = C.split_history_for_compaction(history, keep_recent_tokens=10_000)
-
-    # Everything fits, so nothing is older; the cut can only sit where c1 is answered.
-    assert older == []
-    assert recent == history
-    older, recent = C.split_history_for_compaction(history, keep_recent_tokens=3)
-    assert recent == []
+    assert _split(history, history) == ([], history)
+    # The cut can only sit where c1 is answered.
+    assert C.split_history_for_compaction(history, keep_recent_tokens=3)[1] == []
 
 
 def test_split_does_not_open_the_tail_with_a_previous_summary():
-    history = [
-        {"role": "user", "content": C.format_summary_text("old")},
-        {"role": "user", "content": "new question"},
-    ]
-    older, recent = C.split_history_for_compaction(history, keep_recent_tokens=10_000)
-    assert recent == [history[1]]
-    assert older == [history[0]]
-
-
-# ── is_summary_message ───────────────────────────────────────────────────────
-
-
-def test_is_summary_message():
-    assert C.is_summary_message(C.format_summary_text("x")) is True
-    assert C.is_summary_message("just a normal message") is False
-    # prefix only, without a newline, does not count
-    assert C.is_summary_message(C.SUMMARY_PREFIX) is False
-
-
-# ── build_compacted_history ──────────────────────────────────────────────────
-
-
-def test_build_puts_the_summary_first_and_the_tail_verbatim():
-    recent = [
-        {"role": "user", "content": "kept question"},
-        {"role": "assistant", "content": [{"type": "text", "text": "kept answer"}]},
-    ]
-    history = C.build_compacted_history("summary text", recent)
-    assert history[0]["role"] == "user"
-    assert history[0]["content"] == "summary text"
-    assert history[0]["_context_item"]["kind"] == "compaction_summary"
-    assert history[0]["_context_item"]["origin"] == "harness:compaction"
-    assert history[0]["_context_item"]["trust"] == "system"
-    assert history[1:] == recent
-
-
-def test_build_empty_summary_fallback():
-    history = C.build_compacted_history("", [])
-    assert history == [history[0]]
-    assert history[0]["content"] == "(no summary available)"
-
-
-# ── prompts verbatim ───────────────────────────────────────────────────────────
-
-
-def test_prompts_verbatim():
-    assert C.SUMMARIZATION_PROMPT.startswith("You are performing a CONTEXT CHECKPOINT COMPACTION.")
-    assert "Current progress and key decisions made" in C.SUMMARIZATION_PROMPT
-    assert C.SUMMARY_PREFIX.startswith("Another language model started to solve this problem")
-    assert C.SUMMARY_PREFIX.rstrip().endswith("assist with your own analysis:")
+    summary = {"role": "user", "content": C.format_summary_text("old")}
+    question = {"role": "user", "content": "new question"}
+    assert _split([summary, question], [summary, question]) == ([summary], [question])

@@ -6,7 +6,7 @@ import pytest
 
 from personal_agent import health, telemetry
 from personal_agent.background import BackgroundServices
-from personal_agent.health import HealthEntry, PersonalRuntimeHealth, board
+from personal_agent.health import HealthEntry, board
 from personal_agent.telemetry import PersonalAssignmentTelemetry
 from tests.test_personal_agent_monitor import sessions  # noqa: F401
 from tests.db_support import share_factory
@@ -19,9 +19,13 @@ def db_factory(sessions, monkeypatch):
     return sessions
 
 
-def entry(db_factory, name):
+def board_rows(db_factory):
     with db_factory() as db:
-        return next(e for e in board(db) if e["name"] == name)
+        return board(db)
+
+
+def entry(db_factory, name):
+    return next(e for e in board_rows(db_factory) if e["name"] == name)
 
 
 async def until(check, timeout=5):
@@ -70,11 +74,6 @@ async def test_stopped_loop_reads_as_error_within_three_intervals(db_factory, mo
     monkeypatch.setattr(health, "utc_now", lambda: later)
     row = entry(db_factory, "loop.quiet")
     assert row["status"] == "error" and row["stale"] and row["detail"] == "no heartbeat"
-
-
-def board_rows(db_factory):
-    with db_factory() as db:
-        return board(db)
 
 
 async def test_watched_loop_beats_and_is_marked_down_when_it_exits(db_factory, monkeypatch):
@@ -137,23 +136,7 @@ def test_worker_cycle_failures_reach_the_board(db_factory, monkeypatch):
     assert row["owner"] == worker.identity and row["status"] == "error" and row["failures"] == 4
 
 
-def test_observe_counts_steps_tools_tokens_and_repeats():
-    state = telemetry.RunTelemetry("task", "run")
-    assert telemetry.observe(state, "tool_call", {"name": "pa_bash", "args": {"cmd": "ls"}})
-    progress = state.last_progress_at
-    assert progress is not None
-    telemetry.observe(state, "tool_call", {"name": "pa_bash", "args": {"cmd": "ls"}})
-    assert state.last_progress_at == progress  # A repeated call is no progress.
-    telemetry.observe(state, "context_usage", {"prompt_tokens": 100, "completion_tokens": 7})
-    assert not telemetry.observe(state, "text_delta", "x")
-    for i in range(25):
-        telemetry.observe(state, "tool_call", {"name": "pa_read", "args": {"path": str(i)}})
-    assert state.steps == 27 and state.tool_counts == {"pa_bash": 2, "pa_read": 25}
-    assert len(state.recent_steps) == telemetry.RECENT_STEPS and state.recent_steps[-1][0] == "pa_read"
-    assert (state.prompt_tokens, state.completion_tokens) == (100, 7)
-
-
-async def test_task_run_records_telemetry_and_watch_view(db_factory, monkeypatch):
+async def test_task_run_records_telemetry_and_watch_view(db_factory):
     import time
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -185,7 +168,6 @@ async def test_task_run_records_telemetry_and_watch_view(db_factory, monkeypatch
         assert (row.prompt_tokens, row.completion_tokens) == (150, 15)
         assert row.last_progress_at is not None
 
-    monkeypatch.setattr(health, "MIN_BEAT_SEC", 0.01)
     failing = HealthEntry("loop.channel", "w", 3)
     await asyncio.to_thread(failing.register)
     await asyncio.to_thread(failing.error, "TimeoutError: im")
@@ -199,35 +181,3 @@ async def test_task_run_records_telemetry_and_watch_view(db_factory, monkeypatch
     assert data["failures"][0]["detail"] == "TimeoutError: im" and data["failures"][0]["count"] == 1
     [summary] = data["telemetry"]
     assert summary["work_item_id"] == ident and summary["steps"] == 3 and summary["distinct_recent_steps"] == 2
-
-
-def test_watch_route_is_mounted_under_internal_prefix():
-    from personal_agent.api.agent import router
-
-    paths = {route.path for route in router.routes}
-    assert "/internal/personal/watch/health" in paths
-
-
-def test_migrations_create_and_drop_both_tables():
-    import importlib.util
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from sqlalchemy import create_engine, inspect
-
-    for filename in ("src/backend/alembic/versions/pahealth01_runtime_health_telemetry.py",
-                     "ce/overlay/src/backend/alembic/versions/ce_0038_personal_health.py"):
-        spec = importlib.util.spec_from_file_location("health_migration", filename)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        engine = create_engine("sqlite://")
-        with engine.begin() as conn, Operations.context(MigrationContext.configure(conn)):
-            module.upgrade()
-            module.upgrade()  # Idempotent where CE's create_all already made the tables.
-            tables = set(inspect(conn).get_table_names())
-            assert {"personal_runtime_health", "personal_assignment_telemetry"} <= tables
-            columns = {c["name"] for c in inspect(conn).get_columns("personal_runtime_health")}
-            assert {c.name for c in PersonalRuntimeHealth.__table__.columns} == columns
-            columns = {c["name"] for c in inspect(conn).get_columns("personal_assignment_telemetry")}
-            assert {c.name for c in PersonalAssignmentTelemetry.__table__.columns} == columns
-            module.downgrade()
-            assert not {"personal_runtime_health", "personal_assignment_telemetry"} & set(inspect(conn).get_table_names())

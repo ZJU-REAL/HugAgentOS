@@ -1,9 +1,4 @@
-"""Cloud ``pin_to_workspace`` deliverables also land in the user's file space.
-
-My Space lists the space directory in object storage. Before, a pin only wrote an
-Artifact row (the chat snapshot at ``artifacts/<id>``), so the delivered file never
-appeared in My Space although uploads did.
-"""
+"""Cloud ``pin_to_workspace`` deliverables also land in the user's file space."""
 from core.db.models import Artifact
 from core.files.artifacts.service import copy_deliverables_to_space, persist_artifacts
 from core.files.spaces.files import SpaceFiles

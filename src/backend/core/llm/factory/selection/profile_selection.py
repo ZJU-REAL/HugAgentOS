@@ -48,36 +48,19 @@ async def profile_selection(
         # skill distilled from one family from being in view during another —
         # the leak that text annotations were measured to be unable to close.
         allowed = set(profile.skill_ids)
-        skill_ids_for_bindings = [
-            sid for sid in (skill_ids_for_bindings or []) if sid in allowed
-        ] or list(profile.skill_ids)
-        if request.enabled_skill_ids is not None:
-            request.enabled_skill_ids = [sid for sid in request.enabled_skill_ids if sid in allowed]
         # A learned/default orchestration profile may narrow ambient skills,
         # but it must not erase chat-sticky or currently explicit capabilities.
-        skill_ids_for_bindings = list(
-            dict.fromkeys(
-                [
-                    *skill_ids_for_bindings,
-                    *sticky.plugin_skill_ids,
-                    *sticky.direct_skill_ids,
-                    *required.plugin_skill_ids,
-                    *([required.skill_id] if required.skill_id else []),
-                ]
-            )
-        )
+        kept = [
+            *sticky.plugin_skill_ids,
+            *sticky.direct_skill_ids,
+            *required.plugin_skill_ids,
+            *([required.skill_id] if required.skill_id else []),
+        ]
+        ambient = [sid for sid in skill_ids_for_bindings or [] if sid in allowed]
+        skill_ids_for_bindings = list(dict.fromkeys([*(ambient or profile.skill_ids), *kept]))
         if request.enabled_skill_ids is not None:
-            request.enabled_skill_ids = list(
-                dict.fromkeys(
-                    [
-                        *request.enabled_skill_ids,
-                        *sticky.plugin_skill_ids,
-                        *sticky.direct_skill_ids,
-                        *required.plugin_skill_ids,
-                        *([required.skill_id] if required.skill_id else []),
-                    ]
-                )
-            )
+            enabled = [sid for sid in request.enabled_skill_ids if sid in allowed]
+            request.enabled_skill_ids = list(dict.fromkeys([*enabled, *kept]))
 
     # ── Skill availability evidence (GCE ticket 10) ─────────────────────────
     # Which skills were available to the model this turn. Skill *loading* keeps
@@ -132,13 +115,12 @@ async def profile_selection(
     if profile.tool_allowlist is not None and not request.turbo_mode:
         allowed_tools = set(profile.tool_allowlist)
         current_mcp = await factory_capabilities.mcp_ids_or_defaults(request)
-        request.enabled_mcp_ids = [mcp_id for mcp_id in current_mcp if mcp_id in allowed_tools]
         # A user-selected connector must not disappear silently behind a learned
         # profile. It remains subject to the real server/ownership gate below.
         request.enabled_mcp_ids = list(
             dict.fromkeys(
                 [
-                    *request.enabled_mcp_ids,
+                    *(mcp_id for mcp_id in current_mcp if mcp_id in allowed_tools),
                     *sticky.plugin_mcp_ids,
                     *sticky.direct_mcp_ids,
                     *required.connector_ids,

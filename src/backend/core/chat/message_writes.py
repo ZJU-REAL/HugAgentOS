@@ -108,7 +108,7 @@ def upsert_message(
             if manifest.get("phase") == "mid_turn" and type(captured) is int and captured > checkpoint_ms:
                 self._invalidate_compaction_lineage_for_rewrite(chat_id, rewritten_seq=int(existing.chat_seq or 0))
     msg = self.message_repo.update(message_id, patch, commit=commit)
-    _touch_session(self, chat_id, inc_count=False, commit=commit)
+    _touch_session(self, chat_id, commit=commit)
     return msg or existing
 
 

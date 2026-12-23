@@ -8,11 +8,10 @@ collection is:
   truncation). qwen3-style endpoints reject the parameter outright; others
   silently ignore it. Either way the answer is "no" and the parameter is omitted.
 
-Both are probed when the model is saved (``autofill_embedding_facts``), at startup
-for rows saved before this existed (``backfill_missing_embedding_facts``), and — as a
-last resort when both of those could not reach the endpoint — once on first use,
-persisted, so the request path afterwards only reads them. A probe that cannot reach
-a conclusion writes nothing; there is no default width to fall back to.
+Both are probed when the model is saved (``autofill_embedding_facts``), at startup for
+rows still missing them (``backfill_missing_embedding_facts``) and, as a last resort,
+once on first use; the request path otherwise only reads them. An inconclusive probe
+writes nothing; there is no default width to fall back to.
 
 The facts are keyed by ``(base_url, model_name, target dimension)``: changing any of
 them makes the stored facts stale and they are probed again. The target dimension is
@@ -353,12 +352,11 @@ def _resolve() -> tuple[str, str, str, dict, str]:
         from core.infra.failures import record_best_effort_failure
 
         record_best_effort_failure("core.models.embedding_facts:_resolve", fallback_error)
-    extra = {_TARGET_KEY: os.getenv("MEM0_EMBED_DIMS", "")}
     return (
         os.getenv("MEM0_EMBED_URL", "").rstrip("/"),
         os.getenv("MEM0_EMBED_MODEL", ""),
         os.getenv("MEM0_EMBED_API_KEY", ""),
-        extra,
+        {_TARGET_KEY: os.getenv("MEM0_EMBED_DIMS", "")},
         "",
     )
 
@@ -367,6 +365,9 @@ def _settle_now(base_url: str, api_key: str, model: str, extra: dict, provider_i
     """First-use fallback when neither save nor startup could settle the facts."""
     target = target_dimension(extra)
     key = _fingerprint(base_url, model, target)
+    unavailable = EmbeddingFactsUnavailable(
+        f"向量模型 {model} 的输出维度尚未探明且暂时无法连接，请检查向量模型配置后重试。"
+    )
     state = process_state()
     with state.lock:
         known = state.facts.get(key)
@@ -374,15 +375,11 @@ def _settle_now(base_url: str, api_key: str, model: str, extra: dict, provider_i
             return known
         failed = state.failed_at.get(key)
         if failed is not None and time.monotonic() - failed < DIM_PROBE_RETRY_SECONDS:
-            raise EmbeddingFactsUnavailable(
-                f"向量模型 {model} 的输出维度尚未探明且暂时无法连接，请检查向量模型配置后重试。"
-            )
+            raise unavailable
         facts = probe_embedding_facts(base_url, api_key, model, target)
         if facts is None:
             state.failed_at[key] = time.monotonic()
-            raise EmbeddingFactsUnavailable(
-                f"向量模型 {model} 的输出维度尚未探明且暂时无法连接，请检查向量模型配置后重试。"
-            )
+            raise unavailable
         state.failed_at.pop(key, None)
         state.facts[key] = facts
     _log_settled(model, facts, target, "settled on first use")

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DUR } from '../../utils/motionTokens';
 import { ShimmerText } from './ShimmerText';
 /** The outgoing label is dropped once its exit (--motion-duration-fast) has played. */
@@ -17,11 +17,7 @@ interface RollingTextProps {
   className?: string;
 }
 
-/**
- * A one-line label that rolls up when its text changes: the old label leaves
- * upwards while the new one rises in, so switching from one tool to the next
- * reads as a hand-over rather than a cut.
- */
+/** A one-line label that rolls up when its text changes: the old label leaves upwards while the new one rises in. */
 export function RollingText({ text, shimmer = false, animate = true, smoothWidth = false, rollFrom, className }: RollingTextProps) {
   const [shown, setShown] = useState(() => (animate && rollFrom ? rollFrom : text));
   const [generation, setGeneration] = useState(0);
@@ -74,28 +70,11 @@ export function RollingText({ text, shimmer = false, animate = true, smoothWidth
           {leaving.text}
         </span>
       )}
-      <RollItem
-        key={generation}
-        ref={currentRef}
-        text={shown}
-        shimmer={shimmer}
-        entering={animate && generation > 0}
-      />
-    </span>
-  );
-}
-
-function RollItem({ text, shimmer, entering, ref }: {
-  text: string;
-  shimmer: boolean;
-  entering: boolean;
-  ref: Ref<HTMLSpanElement>;
-}) {
-  // The roll moves the outer span and the scan paints the inner one: one
-  // element per animation, so neither overrides the other's `animation`.
-  return (
-    <span ref={ref} className={`jx-rollText-item${entering ? ' jx-rollText-item--in' : ''}`}>
-      <ShimmerText text={text} active={shimmer} className="jx-rollText-text" activeClassName="is-shimmer" />
+      {/* The roll moves the outer span and the scan paints the inner one: one
+        * element per animation, so neither overrides the other's `animation`. */}
+      <span key={generation} ref={currentRef} className={`jx-rollText-item${animate && generation > 0 ? ' jx-rollText-item--in' : ''}`}>
+        <ShimmerText text={shown} active={shimmer} className="jx-rollText-text" activeClassName="is-shimmer" />
+      </span>
     </span>
   );
 }

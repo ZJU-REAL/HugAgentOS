@@ -30,9 +30,6 @@ export const QUICKASK = 'quickask';
 /** 关闭确认窗口的 label。 消费方：windows/close-confirm。 */
 export const CLOSE_CONFIRM = 'close-confirm';
 
-/** 更新进度窗口的 label；windows/specs.ts 里 windowSpecs 的键与它相同。 消费方：windows/update-progress。 */
-export const UPDATE_PROGRESS = 'hug_updater_progress';
-
 /** WebSocket 帧操作码：文本（RFC 6455）。 消费方：browser-host/server、proxy/events。 */
 export const OP_TEXT = 0x1;
 

@@ -2,12 +2,17 @@
 import hashlib
 import io
 import os
+import re
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 from core.db.models.plugin_resource import PluginResourcePackage
 
 MAX_PACKAGE = 50 * 1024 * 1024
+
+def _cache_dir():
+    return Path(os.getenv("PLUGIN_ASSET_CACHE_DIR") or Path(tempfile.gettempdir()) / "hugagent-plugin-assets")
 
 def pack(root):
     content = io.BytesIO()
@@ -26,8 +31,7 @@ def pack(root):
             info.external_attr = 0o100644 << 16
             archive.writestr(info, path.read_bytes())
     payload = content.getvalue()
-    revision = hashlib.sha256(payload).hexdigest()
-    return revision, payload
+    return hashlib.sha256(payload).hexdigest(), payload
 
 def retain(db, root, prepared=None):
     revision, payload = prepared or pack(root)
@@ -40,8 +44,7 @@ def materialize(db, revision):
     row = db.get(PluginResourcePackage, revision)
     if row is None or hashlib.sha256(row.archive).hexdigest() != revision:
         raise ValueError("package_assets_unavailable")
-    cache = Path(os.getenv("PLUGIN_ASSET_CACHE_DIR") or
-                 str(Path(tempfile.gettempdir()) / "hugagent-plugin-assets"))
+    cache = _cache_dir()
     target = cache / revision
     if target.is_dir():
         return target
@@ -63,12 +66,9 @@ def materialize(db, revision):
 
 def forget_cache(revision):
     """Delete only an exact managed SHA-256 cache child after archive collection."""
-    import re
-    import shutil
     if not re.fullmatch(r"[a-f0-9]{64}", revision):
         return
-    cache = Path(os.getenv("PLUGIN_ASSET_CACHE_DIR") or
-                 str(Path(tempfile.gettempdir()) / "hugagent-plugin-assets")).resolve()
+    cache = _cache_dir().resolve()
     target = cache / revision
     if target.is_symlink() or target.resolve().parent != cache:
         raise ValueError("invalid_package_cache_path")

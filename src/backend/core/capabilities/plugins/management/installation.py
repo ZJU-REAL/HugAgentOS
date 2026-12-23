@@ -60,7 +60,6 @@ def apply_normalized(
     de_skills = set(np.default_enabled.get("skills") or [])
     de_mcp = set(np.default_enabled.get("mcp") or [])
 
-    # Skills the admin removed from the marketplace: excluded at install time (applies uniformly to builtin/uploaded packages)
     excluded = plugin_details.get_market_skill_exclusions(db, np.slug)
     install_skills = [sk for sk in np.skills if sk.name not in excluded]
 
@@ -128,16 +127,6 @@ def apply_normalized(
     stale_server_ids = set(plugin_sources.component_keys(previous_component_ids, "mcp")) - set(
         server_ids
     )
-    owner_skill_filter = (
-        AdminSkill.owner_user_id == owner_user_id
-        if owner_user_id is not None
-        else AdminSkill.owner_user_id.is_(None)
-    )
-    owner_mcp_filter = (
-        AdminMcpServer.owner_user_id == owner_user_id
-        if owner_user_id is not None
-        else AdminMcpServer.owner_user_id.is_(None)
-    )
     removed_skill_ids: List[str] = []
     if stale_skill_ids:
         removed_skill_ids = skill_store.delete(
@@ -147,7 +136,7 @@ def apply_normalized(
             .filter(
                 AdminSkill.skill_id.in_(stale_skill_ids),
                 AdminSkill.source_plugin == np.slug,
-                owner_skill_filter,
+                AdminSkill.owner_user_id == owner_user_id,  # None renders IS NULL
             )
             .all(),
         )
@@ -158,7 +147,7 @@ def apply_normalized(
             .filter(
                 AdminMcpServer.server_id.in_(stale_server_ids),
                 AdminMcpServer.source_plugin == np.slug,
-                owner_mcp_filter,
+                AdminMcpServer.owner_user_id == owner_user_id,
             )
             .delete(synchronize_session=False)
         )
@@ -253,35 +242,25 @@ def install_plugin(
     from core.harness.registry.package_sources import package_source
 
     plugin_details.get_plugin_detail(slug, db)
-    source_archive = package_source("marketplace").archive(db, slug)
-    if source_archive is not None:
-        with extract_plugin_zip(source_archive) as root:
-            return import_plugin(
-                db, root, owner_user_id=owner_user_id, secrets=secrets or {}, created_by=created_by
-            )
-    plugin_dir = plugin_sources.resolve_plugin_dir(slug)
-    if plugin_dir is not None:
-        np = normalize_plugin_dir(plugin_dir)
-        return apply_normalized(
-            db,
-            np,
-            owner_user_id=owner_user_id,
-            secrets=secrets or {},
-            source="builtin",
-            created_by=created_by,
-        )
-    # DB-published marketplace package: extract the original zip and go through the same path as import
-    row = plugin_packages.market_row(db, slug)
-    if row is not None:
-        with extract_plugin_zip(base64.b64decode(row.package_b64)) as plugin_root:
-            return import_plugin(
+    raw = package_source("marketplace").archive(db, slug)
+    if raw is None:
+        plugin_dir = plugin_sources.resolve_plugin_dir(slug)
+        if plugin_dir is not None:
+            return apply_normalized(
                 db,
-                plugin_root,
+                normalize_plugin_dir(plugin_dir),
                 owner_user_id=owner_user_id,
                 secrets=secrets or {},
+                source="builtin",
                 created_by=created_by,
             )
-    raise ResourceNotFoundError("plugin", slug)
+        row = plugin_packages.market_row(db, slug)
+        if row is None:
+            raise ResourceNotFoundError("plugin", slug)
+        raw = base64.b64decode(row.package_b64)
+    return import_plugin_from_zip(
+        db, raw, owner_user_id=owner_user_id, secrets=secrets, created_by=created_by
+    )
 
 
 def ensure_default_plugins_bootstrapped(db: Session) -> bool:
@@ -294,24 +273,12 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
 
     Returns ``True`` only when this call completes the first bootstrap.
     """
-    marker = (
-        db.query(ContentBlock)
-        .filter(ContentBlock.id == DEFAULT_BOOTSTRAP_MARKER_ID)
-        .first()
-    )
-    if marker is not None:
+    if db.get(ContentBlock, DEFAULT_BOOTSTRAP_MARKER_ID) is not None:
         return False
 
-    installed: List[str] = []
     try:
         for slug in DEFAULT_BOOTSTRAP_PLUGIN_SLUGS:
-            install_plugin(
-                db,
-                slug,
-                owner_user_id=None,
-                created_by="system_bootstrap",
-            )
-            installed.append(slug)
+            install_plugin(db, slug, owner_user_id=None, created_by="system_bootstrap")
     except Exception:
         db.rollback()
         raise
@@ -319,7 +286,7 @@ def ensure_default_plugins_bootstrapped(db: Session) -> bool:
     db.add(
         ContentBlock(
             id=DEFAULT_BOOTSTRAP_MARKER_ID,
-            payload={"version": 1, "plugins": installed},
+            payload={"version": 1, "plugins": list(DEFAULT_BOOTSTRAP_PLUGIN_SLUGS)},
             updated_by="system_bootstrap",
         )
     )

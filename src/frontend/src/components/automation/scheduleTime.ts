@@ -17,11 +17,8 @@ export interface ScheduleValue {
 }
 
 /**
- * 单次执行时间是否落在过去——提交前校验用，导出给创建 / 编辑两处复用。
- *
- * 注意不能拿 parseOnceCron 的结果去比：它已经把过期日期顺延到明年，永远是未来。
- * 这里要判断的恰恰是「本年度的那个时刻已经过去了」，因为此时 cron 要等一年才会再匹配，
- * 用户以为是马上执行、实际却是明年的今天。
+ * 单次执行时间是否已经过去。不能拿 parseOnceCron 的结果去比：它把过期日期顺延到明年，永远是未来；
+ * 而过期的 cron 要等一年才会再匹配，用户以为是马上执行。
  */
 export function isOnceScheduleExpired(value: ScheduleValue, zone?: string): boolean {
   if (value.schedule_type !== 'once') return false;

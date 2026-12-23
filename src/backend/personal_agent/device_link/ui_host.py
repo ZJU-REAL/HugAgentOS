@@ -45,7 +45,6 @@ OPEN = "/usr/bin/open"
 KEPT_SNAPSHOTS = 16
 
 
-
 def _sdk():
     import cua_driver
 

@@ -6,7 +6,7 @@ import { DockButton, DockGroup } from '../file/viewer';
 import { IconButton } from '../ui';
 import { useCanvasPane } from './useCanvasPane';
 import {
-  clampZoom, resolveZoom, stepZoom, useCanvasZoom, useCanvasZoomable, useCanvasZoomStore,
+  resolveZoom, stepZoom, useCanvasZoom, useCanvasZoomable, useCanvasZoomStore,
 } from './canvasZoom';
 
 /**
@@ -17,7 +17,6 @@ import {
  * zoom keeps working everywhere else, including the other pane of a split.
  */
 export function CanvasZoomControl({ expanded = false, hidden = false }: { expanded?: boolean; hidden?: boolean }) {
-  // 经 useCanvasPane 取页签：面板退出动画期间保持关闭前的页签，缩放不会中途跳变
   const tabId = useCanvasPane((s) => s.activeTabId);
   const zoomable = useCanvasZoomable(tabId);
   const zoom = useCanvasZoom(tabId);
@@ -36,7 +35,7 @@ export function CanvasZoomControl({ expanded = false, hidden = false }: { expand
       // Trackpad pinch arrives as small ctrl+wheel deltas; scale continuously.
       const delta = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
       // Store the unrounded scale: rounding each step would swallow slow pinches.
-      useCanvasZoomStore.getState().setZoom(tabId, clampZoom(resolveZoom(tabId) * Math.exp(-delta * 0.0025)));
+      useCanvasZoomStore.getState().setZoom(tabId, resolveZoom(tabId) * Math.exp(-delta * 0.0025));
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;

@@ -42,7 +42,7 @@ def session_title_map(db: Session, chat_ids: List[str]) -> Dict[str, str]:
 
 
 def serialize_log(row, titles: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    title = (titles or {}).get(getattr(row, "chat_id", None)) if titles is not None else None
+    title = (titles or {}).get(getattr(row, "chat_id", None))
     return row_to_dict(row, session_title=title)
 
 
@@ -83,8 +83,7 @@ def collect_subagent_subtree_ids(
         q = db.query(SubAgentCallLog.id).filter(
             SubAgentCallLog.parent_subagent_log_id.in_(frontier)
         )
-        if user_id is not None:
-            q = q.filter(SubAgentCallLog.user_id == user_id)
+        q = apply_filters(q, {SubAgentCallLog.user_id: user_id})
         next_ids = [r.id for r in q.all()]
         if not next_ids:
             break
@@ -101,8 +100,7 @@ def build_subagent_detail(
     detail = serialize_log(row, titles)
 
     steps_q = db.query(SubAgentCallLog).filter(SubAgentCallLog.parent_subagent_log_id == row.id)
-    if user_id is not None:
-        steps_q = steps_q.filter(SubAgentCallLog.user_id == user_id)
+    steps_q = apply_filters(steps_q, {SubAgentCallLog.user_id: user_id})
     detail["child_steps"] = [
         serialize_log(s) for s in steps_q.order_by(SubAgentCallLog.step_index).all()
     ]
@@ -110,8 +108,7 @@ def build_subagent_detail(
     subtree_ids = collect_subagent_subtree_ids(db, row.id, user_id=user_id)
     for key, model in (("tool_calls", ToolCallLog), ("skill_calls", SkillCallLog)):
         q = db.query(model).filter(model.subagent_log_id.in_(subtree_ids))
-        if user_id is not None:
-            q = q.filter(model.user_id == user_id)
+        q = apply_filters(q, {model.user_id: user_id})
         detail[key] = [serialize_log(item) for item in q.order_by(model.created_at).all()]
     return detail
 

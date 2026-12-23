@@ -147,13 +147,13 @@ def get(install_id_: str, db: Optional[Session] = None) -> Optional[registry_typ
         row = s.get(DeviceCapabilityInstallation, install_id_)
         return registry_types.to_installation(row) if row else None
 
-def get_many(install_ids, db: Optional[Session] = None) -> Dict[str, registry_types.Installation]:
+def get_many(install_ids) -> Dict[str, registry_types.Installation]:
     """Whole-closure lookup in one query."""
     ids = [str(i) for i in dict.fromkeys(install_ids)]
     if not ids:
         return {}
     found: Dict[str, registry_types.Installation] = {}
-    with _session(db) as s:
+    with _session() as s:
         for start in range(0, len(ids), 400):
             rows = (
                 s.query(DeviceCapabilityInstallation)
@@ -169,9 +169,8 @@ def list_installations(
     profile_id: Optional[str] = None,
     profiles: Optional[List[str]] = None,
     include_removed: bool = False,
-    db: Optional[Session] = None,
 ) -> List[registry_types.Installation]:
-    with _session(db) as s:
+    with _session() as s:
         q = s.query(DeviceCapabilityInstallation)
         if kind:
             q = q.filter(DeviceCapabilityInstallation.kind == kind)
@@ -184,9 +183,9 @@ def list_installations(
         rows = q.order_by(DeviceCapabilityInstallation.kind, DeviceCapabilityInstallation.key).all()
         return [registry_types.to_installation(r) for r in rows]
 
-def source_token(*, kind: str, profile_id: str, db: Optional[Session] = None) -> tuple:
+def source_token(*, kind: str, profile_id: str) -> tuple:
     """A constant-cost value that moves whenever resolution input for ``kind`` changed."""
-    with _session(db) as s:
+    with _session() as s:
         installations = (
             s.query(
                 func.count(DeviceCapabilityInstallation.install_id),
@@ -273,11 +272,9 @@ def delete(install_id_: str, db: Optional[Session] = None) -> bool:
         s.flush()
         return True
 
-# ── name preferences ───────────────────────────────────────────────────
-
-def preferences(kind: str, db: Optional[Session] = None, *, user_id: Optional[str] = None) -> Dict[str, str]:
+def preferences(kind: str, *, user_id: Optional[str] = None) -> Dict[str, str]:
     """Choices for one local user; an absent user means device defaults only."""
-    with _session(db) as s:
+    with _session() as s:
         rows = s.query(DeviceCapabilityNamePreference).filter(
             DeviceCapabilityNamePreference.kind == kind,
             DeviceCapabilityNamePreference.chosen_by == user_id,
@@ -291,10 +288,9 @@ def set_preference(
     chosen_install_id: str,
     *,
     chosen_by: Optional[str] = None,
-    db: Optional[Session] = None,
 ) -> None:
     pid = preference_id(kind, runtime_name, chosen_by)
-    with _session(db) as s:
+    with _session() as s:
         row = s.get(DeviceCapabilityNamePreference, pid)
         if row is None:
             row = DeviceCapabilityNamePreference(preference_id=pid, kind=kind, runtime_name=runtime_name)
@@ -303,10 +299,8 @@ def set_preference(
         row.chosen_by = chosen_by
         s.flush()
 
-def clear_preference(
-    kind: str, runtime_name: str, db: Optional[Session] = None, *, user_id: Optional[str] = None
-) -> bool:
-    with _session(db) as s:
+def clear_preference(kind: str, runtime_name: str, *, user_id: Optional[str] = None) -> bool:
+    with _session() as s:
         rows = (
             s.query(DeviceCapabilityNamePreference)
             .filter(
@@ -320,8 +314,6 @@ def clear_preference(
             s.delete(row)
         s.flush()
         return bool(rows)
-
-# ── components (plugin ownership) ──────────────────────────────────────
 
 def set_components(owner_install_id: str, components: Dict[str, bool], db: Optional[Session] = None) -> None:
     """Replace the ownership edges of a plugin: {component_install_id: required}."""
@@ -348,9 +340,9 @@ def components_of(owner_install_id: str, db: Optional[Session] = None) -> Dict[s
         )
         return {r.component_install_id: bool(r.required) for r in rows}
 
-def component_edges(db: Optional[Session] = None) -> Dict[str, List[str]]:
+def component_edges() -> Dict[str, List[str]]:
     """Every ownership edge: {owner_install_id: [component_install_id, ...]}."""
-    with _session(db) as s:
+    with _session() as s:
         out: Dict[str, List[str]] = {}
         for owner, cid in s.query(
             DeviceCapabilityComponent.owner_install_id,
@@ -359,11 +351,9 @@ def component_edges(db: Optional[Session] = None) -> Dict[str, List[str]]:
             out.setdefault(owner, []).append(cid)
         return out
 
-# ── transactions ──────────────────────────────────────────────────────
-
-def begin_transaction(install_id_: str, target_generation: int, db: Optional[Session] = None) -> str:
+def begin_transaction(install_id_: str, target_generation: int) -> str:
     tx_id = uuid.uuid4().hex
-    with _session(db) as s:
+    with _session() as s:
         s.add(
             DeviceCapabilityTransaction(
                 tx_id=tx_id,
@@ -382,9 +372,8 @@ def advance_transaction(
     *,
     inventory: Optional[List[str]] = None,
     error: Optional[str] = None,
-    db: Optional[Session] = None,
 ) -> None:
-    with _session(db) as s:
+    with _session() as s:
         row = s.get(DeviceCapabilityTransaction, tx_id)
         if row is None:
             return
@@ -394,8 +383,8 @@ def advance_transaction(
         row.error = error
         s.flush()
 
-def open_transactions(db: Optional[Session] = None) -> List[Dict[str, Any]]:
-    with _session(db) as s:
+def open_transactions() -> List[Dict[str, Any]]:
+    with _session() as s:
         rows = s.query(DeviceCapabilityTransaction).filter(
             DeviceCapabilityTransaction.phase.in_(("staged", "published"))
         )

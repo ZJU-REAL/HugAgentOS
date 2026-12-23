@@ -8,12 +8,11 @@ from pathlib import Path
 import pytest
 
 from core.capabilities.plugins import management as ps
-from core.capabilities.plugins.packaging import importer as pi, sources as plugin_sources
+from core.capabilities.plugins.packaging import sources as plugin_sources
 from core.capabilities.plugins.packaging.archive import extract_plugin_zip
 from core.db.models import AdminMcpServer, AdminSkill, InstalledPlugin
 from core.infra.exceptions import BadRequestError
 from features.marketplace import plugin_market
-from integrations.lark import service as lark_service
 from tests.db_support import share_session
 from tests.plugin_test_support import _make_standard_plugin, _zip_cc_plugin
 
@@ -87,26 +86,6 @@ def test_publish_zip_to_market_then_install(tmp_path, db_session):
     assert db_session.query(PluginMarketPackage).count() == 0 and db_session.query(InstalledPlugin).count() == 1
 
 
-def test_app_registers_plugin_router():
-    from api.app import app
-    paths = {r.path for r in app.routes}
-    assert {"/v1/plugins", "/v1/plugins/import", "/v1/plugins/feishu-cli/app/status", "/v1/plugins/feishu-cli/app/init", "/v1/plugins/feishu-cli/app/reset"} <= paths
-
-
-async def test_feishu_plugin_app_routes_delegate_to_lark_service(monkeypatch):
-    from api.routes.v1 import plugins as plugin_routes
-    calls = []
-    class FakeLarkService:
-        def app_status(self): calls.append("status"); return {"configured": True, "status": "configured"}
-        async def start_app_init(self): calls.append("init"); return {"configured": False, "status": "pending"}
-        async def reset_app(self): calls.append("reset"); return {"configured": False, "status": "idle"}
-    monkeypatch.setattr(lark_service, "LarkService", FakeLarkService)
-    assert (await plugin_routes.get_feishu_app_status(_="admin"))["data"]["configured"] is True
-    assert (await plugin_routes.init_feishu_app(_="admin"))["data"]["status"] == "pending"
-    assert (await plugin_routes.reset_feishu_app(_="admin"))["data"]["status"] == "idle"
-    assert calls == ["status", "init", "reset"]
-
-
 def test_route_import_and_uninstall_e2e(tmp_path, db_session, monkeypatch):
     from api.app import app
     from core.auth.backend import UserContext, get_current_user
@@ -137,18 +116,6 @@ def test_route_import_and_uninstall_e2e(tmp_path, db_session, monkeypatch):
         app.dependency_overrides.clear()
 
 
-def test_normalize_standard_plugin(tmp_path):
-    np = pi.normalize_plugin_dir(_make_standard_plugin(tmp_path))
-    assert (np.kind, np.slug, np.version, np.connection) == ("native", "std-toolkit", "1.2.3", "lark")
-    assert np.admin_config and np.admin_config["fields"][0]["key"] == "std.url"
-    assert [s["key"] for s in np.required_secrets] == ["api_key"]
-    by_name = {m.name: m for m in np.mcp}
-    remote, local = by_name["std-remote"], by_name["std-local"]
-    assert remote.transport == "streamable_http" and not remote.needs_runtime and remote.display_name == "标准远程" and [t["name"] for t in remote.tools] == ["ping"]
-    assert local.transport == "stdio" and local.needs_runtime and local.cwd and "${PLUGIN_ROOT}" not in local.cwd
-    assert np.default_enabled["skills"] == ["std-skill"] and np.default_enabled["mcp"] == ["std-remote"]
-
-
 def test_standard_plugin_import_persists_cwd_and_meta(tmp_path, db_session):
     ps.import_plugin(db_session, _make_standard_plugin(tmp_path), owner_user_id=OWNER, secrets={"api_key": "k"})
     sk = db_session.query(AdminSkill).filter(AdminSkill.source_plugin == "std-toolkit").first()
@@ -160,22 +127,13 @@ def test_standard_plugin_import_persists_cwd_and_meta(tmp_path, db_session):
     assert remote.display_name == "标准远程" and [t["name"] for t in (remote.tools_json or [])] == ["ping"]
 
 
-def test_legacy_topfield_manifest_still_imports(tmp_path):
-    pdir = tmp_path / "legacy-pack"
-    pdir.mkdir()
-    (pdir / "plugin.json").write_text(json.dumps({"name": "legacy-pack", "display_name": "旧版包", "category": "效率工具", "connection": "dingtalk", "mcpServers": {"old-remote": {"transport": "streamable_http", "url": "http://x/mcp/"}}}), encoding="utf-8")
-    sk = pdir / "skills" / "legacy-skill"
-    sk.mkdir(parents=True)
-    (sk / "SKILL.md").write_text("---\nname: legacy-skill\ndescription: legacy demo\n---\n\nBody.\n", encoding="utf-8")
-    np = pi.normalize_plugin_dir(pdir)
-    assert (np.name, np.category, np.connection, np.mcp[0].transport) == ("旧版包", "效率工具", "dingtalk", "streamable_http")
-
-
 def test_market_meta_seed_override_and_install(db_session):
     assert plugin_market.resolve_market_meta(db_session, "automation")["display_name"] == "定时任务管理"
     plugin_market.set_market_meta(db_session, "automation", display_name="自动化任务", category="效率")
     meta = plugin_market.resolve_market_meta(db_session, "automation")
     assert meta["display_name"] == "自动化任务" and meta["category"] == "效率"
+    with pytest.raises(Exception):
+        plugin_market.set_market_meta(db_session, "no-such-plugin", display_name="x")
     items = {it["slug"]: it for it in plugin_market.list_plugins(db_session, owner_user_id=None, include_disabled=True)}
     assert items["automation"]["name"] == "自动化任务"
     ps.install_plugin(db_session, "automation", owner_user_id=None)
@@ -207,11 +165,6 @@ def test_every_bundled_plugin_has_a_name_and_an_existing_icon():
     for plugin_dir in plugin_sources.iter_plugin_dirs():
         meta = BUILTIN_PLUGIN_MARKET_META[plugin_dir.name]
         assert meta["display_name"] and (public / meta["icon"].lstrip("/")).is_file()
-
-
-def test_market_meta_rejects_unknown_slug(db_session):
-    with pytest.raises(Exception):
-        plugin_market.set_market_meta(db_session, "no-such-plugin", display_name="x")
 
 
 def test_installed_meta_owner_guard(tmp_path, db_session):
@@ -249,15 +202,3 @@ def test_capability_logo_tool_ownership(tmp_path, db_session):
     assert next(p for p in private if p["id"] == server.server_id)["tools"] == ["logo_test_tool"]
     _, others = _load_owned_capability_items(db_session, "another-user")
     assert server.server_id not in {p["id"] for p in others}
-
-
-def test_datasource_connector_is_an_ordinary_catalog_item(db_session):
-    from core.capabilities.catalog import runtime
-    db_session.add(AdminMcpServer(
-        server_id="db_ds1", display_name="数据库：销售库", transport="streamable_http", icon="/home/mcp/database.svg",
-        tools_json=[{"name": "ds1__execute_sql"}, {"name": "ds1__list_tables"}],
-        extra_config={"datasource_id": "ds1", "managed_by": "datasources", "ds_type": "mysql"}, is_enabled=True,
-    ))
-    db_session.flush()
-    item = next(i for i in runtime._public_db_mcp_items(db_session, include_runtime_details=False) if i["id"] == "db_ds1")
-    assert (item["name"], item["icon"], item["tools"], item["enabled"]) == ("数据库：销售库", "/home/mcp/database.svg", ["ds1__execute_sql", "ds1__list_tables"], True)

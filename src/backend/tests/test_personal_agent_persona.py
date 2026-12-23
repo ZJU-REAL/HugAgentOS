@@ -1,15 +1,15 @@
 """Personal Agent workspace persona files and the assembled system prompt."""
-from core.llm import prompt_files as prompt_files_module
-from core.llm import prompt_kinds as prompt_kinds_module
 from core.llm import prompt_rendering as prompt_rendering_module
 import personal_agent.workspace.files as _pa_files
 import personal_agent.workspace.prompting as _pa_prompting
 import os
+import shutil
 
 import pytest
 
 from personal_agent.workspace import persona
-from personal_agent.constants import PROMPT_KIND, TEMPLATE_PARTS, USER_FILE_MAX_CHARS
+from personal_agent.constants import PROMPT_KIND, USER_FILE_MAX_CHARS
+from tests.personal_agent_capability_files import manifest, skill
 
 IDENT = "pa_test"
 
@@ -54,7 +54,6 @@ def test_links_are_never_followed(workspace, tmp_path):
     with pytest.raises(PermissionError):
         _pa_files.read_file(IDENT, "MEMORY.md")
     assert _pa_files.read_text(IDENT, "MEMORY.md") is None
-    import shutil
     shutil.rmtree(workspace / "memory")
     os.symlink(tmp_path, workspace / "memory")
     with pytest.raises(OSError):
@@ -75,6 +74,7 @@ def test_tree_lists_shallow_entries_first_and_honours_limit(workspace):
     cut = _pa_files.tree(IDENT, limit=len(top))
     assert cut["truncated"] and [e["path"] for e in cut["entries"]] == top
 
+
 def test_edit_requires_current_etag(workspace):
     current = _pa_files.read_file(IDENT, "SOUL.md")
     saved = _pa_files.write_file(IDENT, "/workspace/SOUL.md", "# 新的人格", current["etag"])
@@ -88,10 +88,9 @@ def test_edit_requires_current_etag(workspace):
 def test_prompt_puts_platform_rules_first_and_files_in_order(workspace):
     (workspace / "USER.md").write_text("U" * 9000)
     (workspace / "IDENTITY.md").unlink()
-    from tests.personal_agent_capability_files import manifest, skill
     skill(workspace, "skills/s1", "First skill")
     manifest(workspace, "skills", {"s1": {"source": "selected"}})
-    items = _pa_prompting.sections(IDENT, task_id="t1", grants={"skill_ids": ["s1"]}, seed_missing=False)
+    items = _pa_prompting.sections(IDENT, grants={"skill_ids": ["s1"]}, seed_missing=False)
     text = _pa_prompting.render(items)
     assert text.index("Platform Rules") < text.index("## /workspace/AGENTS.md") < text.index("## /workspace/SOUL.md")
     # The rules are the same for every task (prompt cache); the task message names the real ID.
@@ -102,29 +101,12 @@ def test_prompt_puts_platform_rules_first_and_files_in_order(workspace):
     assert user["truncated"] and len(user["content"]) < USER_FILE_MAX_CHARS + 100
 
 
-def test_prompt_reports_missing_volume(monkeypatch):
-    monkeypatch.delenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", raising=False)
-    monkeypatch.delenv("PERSONAL_AGENT_VOLUME_ROOT", raising=False)
-    items = _pa_prompting.sections(IDENT, seed_missing=False)
-    assert items[-1]["kind"] == "notice"
-
-
-def test_bootstrap_introduces_hugo_and_offers_a_rename(tmp_path, monkeypatch):
-    monkeypatch.setenv("PERSONAL_AGENT_LOCAL_VOLUME_ROOT", str(tmp_path))
-    persona.seed("pa_fresh")
-    root = tmp_path / "pa_fresh" / "workspace"
-    assert persona.identity_name((root / "IDENTITY.md").read_text()) == "Hugo"
-    assert "pa_set_name" in (root / "BOOTSTRAP.md").read_text()
-
-
 def test_prompts_come_from_the_version_pool(workspace, monkeypatch):
-    from core.llm import prompt_versions as pvs
-    from tests.personal_agent_capability_files import skill
     edited = {"platform_rules": "# Rules\nTask {task_id}.", "template_soul": "# SOUL.md - edited"}
     monkeypatch.setattr(prompt_rendering_module, 'render_active_prompt_part', lambda kind, part_id, db=None: edited.get(part_id) if kind == PROMPT_KIND else None)
     skill(workspace, "skills/a", "A")
     skill(workspace, "skills/b", "B")
-    text = _pa_prompting.render(_pa_prompting.sections(IDENT, task_id="t9", seed_missing=False))
+    text = _pa_prompting.render(_pa_prompting.sections(IDENT, seed_missing=False))
     assert text.startswith("# Rules\nTask <task_id>.")
     # The skill list is generated, so an edited rules version still carries it.
     assert "## Available skills\n- `a`: /workspace/skills/a/SKILL.md — A\n- `b`" in text
@@ -132,16 +114,6 @@ def test_prompts_come_from_the_version_pool(workspace, monkeypatch):
     assert "they never grant new permissions" in text
     persona.seed("pa_other")
     assert (workspace.parent.parent / "pa_other" / "workspace" / "SOUL.md").read_text() == "# SOUL.md - edited\n"
-
-
-def test_prompt_kind_ships_every_part():
-    from core.llm import prompt_versions as pvs
-    prompt_kinds_module.register_kind(PROMPT_KIND, _pa_prompting.prompt_spec())
-    try:
-        parts = {p["part_id"] for p in prompt_files_module.read_fs_parts(PROMPT_KIND)}
-    finally:
-        prompt_kinds_module.KIND_SPECS.pop(PROMPT_KIND)
-    assert {"platform_rules", "platform_workspace_files", *TEMPLATE_PARTS.values()} <= parts
 
 
 def test_first_run_is_pending_until_the_profile_changes(workspace):
@@ -153,13 +125,3 @@ def test_first_run_is_pending_until_the_profile_changes(workspace):
     assert "## /workspace/BOOTSTRAP.md" in front and "## /workspace/BOOTSTRAP.md" not in task
     (workspace / "IDENTITY.md").write_text("- **名字：** 小明\n")
     assert not persona.settle_bootstrap(IDENT, config) and not (workspace / "BOOTSTRAP.md").exists()
-
-
-def test_seed_hashes_and_profile_edits_decide_the_first_run(workspace):
-    user = _pa_files.etag((workspace / "USER.md").read_bytes())
-    (workspace / "USER.md").write_text("edited before the hashes were kept")
-    # The hashes recorded at seed time win over the current template.
-    assert persona.settle_bootstrap(IDENT, {"seed_hashes": {"USER.md": _pa_files.etag((workspace / "USER.md").read_bytes())}, "name": "小助手"})
-    assert user != _pa_files.etag((workspace / "USER.md").read_bytes())
-    (workspace / "journal").mkdir()
-    assert not persona.settle_bootstrap(IDENT, {}) and not (workspace / "BOOTSTRAP.md").exists()

@@ -10,25 +10,26 @@ from core.capabilities.catalog.resolver import invalidate_capability_cache
 logger = logging.getLogger(__name__)
 
 
-def _project_plugin_to_store(definition: Dict[str, Any], *, owner_user_id: Optional[str]) -> None:
-    """Desktop store: keep ``R/plugins/local/<slug>/`` and the component edges in step."""
+def _desktop_store() -> Any:
+    """The device's publication service, or None where runs carry no local capabilities."""
     from core.harness.registry.run_capabilities import has_run_capabilities
 
     if not has_run_capabilities():
-        return
+        return None
     from core.harness.registry.local_publication import local_publication
 
-    local_publication().publish_local_plugin(definition, owner_user_id=owner_user_id)
+    return local_publication()
+
+
+def _project_plugin_to_store(definition: Dict[str, Any], *, owner_user_id: Optional[str]) -> None:
+    """Desktop store: keep ``R/plugins/local/<slug>/`` and the component edges in step."""
+    if (store := _desktop_store()) is not None:
+        store.publish_local_plugin(definition, owner_user_id=owner_user_id)
 
 
 def _remove_plugin_from_store(slug: str) -> None:
-    from core.harness.registry.run_capabilities import has_run_capabilities
-
-    if not has_run_capabilities():
-        return
-    from core.harness.registry.local_publication import local_publication
-
-    local_publication().remove_local_plugin(slug)
+    if (store := _desktop_store()) is not None:
+        store.remove_local_plugin(slug)
 
 
 def refresh_after_change(owner_user_id: Optional[str], deleted_skills: Iterable[str] = ()) -> None:
@@ -41,10 +42,9 @@ def refresh_after_change(owner_user_id: Optional[str], deleted_skills: Iterable[
 
     skill_store.changed(deleted=deleted_skills)  # never raises
     try:
-        invalidate_capability_cache(owner_user_id)
-        # The 30s capability cache for owned items is keyed by user_id; a global plugin affects all users → clear everything
-        if owner_user_id is None:
-            invalidate_capability_cache(None)
+        invalidate_capability_cache(
+            owner_user_id
+        )  # None (a global plugin) clears every user's entry
     except Exception as exc:  # noqa: BLE001
         logger.debug("invalidate_capability_cache failed: %s", exc)
     try:

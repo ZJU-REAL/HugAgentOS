@@ -8,8 +8,11 @@ import time
 import uuid
 from dataclasses import asdict
 
-from integrations.channels.models import ChannelConnection
-from integrations.channels.models import ChannelRelayDelivery, DesktopChannelBinding
+from integrations.channels.models import (
+    ChannelConnection,
+    ChannelRelayDelivery,
+    DesktopChannelBinding,
+)
 from core.infra.exceptions import AccessDeniedError, BadRequestError
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -176,7 +179,7 @@ class ChannelRelayService:
         )
         if running:
             return None
-        query = (
+        row = self.db.scalar(
             select(ChannelRelayDelivery)
             .where(
                 ChannelRelayDelivery.owner_id == owner,
@@ -188,7 +191,6 @@ class ChannelRelayService:
             .order_by(ChannelRelayDelivery.created_at)
             .limit(1)
         )
-        row = self.db.scalar(query)
         if row is None:
             return None
         conn = self.db.get(ChannelConnection, row.channel_id)

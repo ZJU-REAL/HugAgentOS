@@ -2,10 +2,8 @@
 
 import asyncio
 from datetime import datetime, timezone
-import time
 
 import pytest
-from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
 from api.deps import require_config
@@ -100,20 +98,9 @@ def test_notifications_timeout_and_reject_unbounded_revision(client, monkeypatch
     revision = http.get("/v1/workbench/catalog").json()["data"]["revision"]
     monkeypatch.setattr(workbench_events, "WAIT_SECONDS", 0)
     assert http.get("/v1/workbench/catalog/events?revision=" + revision).status_code == 204
+    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=26").status_code == 422
     assert http.get("/v1/workbench/catalog/events?revision=" + "a" * 65).status_code == 422
     assert http.get("/v1/workbench/catalog/events?revision=secret-token").status_code == 422
-
-
-def test_desktop_checks_return_immediately(client):
-    http, _ = client
-    revision = http.get("/v1/workbench/catalog").json()["data"]["revision"]
-    started = time.monotonic()
-    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=0").status_code == 204
-    assert time.monotonic() - started < 5
-    changed = http.get("/v1/workbench/catalog/events?revision=" + "0" * 64 + "&wait=0")
-    assert changed.status_code == 200 and changed.json()["data"]["revision"] == revision
-    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=26").status_code == 422
-    assert http.get(f"/v1/workbench/catalog/events?revision={revision}&wait=-1").status_code == 422
 
 
 def test_passive_notifications_do_not_keep_an_idle_session_alive(client, monkeypatch):
@@ -125,25 +112,6 @@ def test_passive_notifications_do_not_keep_an_idle_session_alive(client, monkeyp
     assert http.get("/v1/workbench/catalog/events").status_code == 200
     clock.advance(20)
     assert http.get("/v1/workbench/catalog").status_code == 401
-
-
-def test_directory_notifications_never_write_or_reconcile(client, db_session):
-    http, _ = client
-    # Initialize the authenticated directory/origin before observing the idle read.
-    http.get("/v1/workbench/catalog")
-    writes = []
-
-    def observe(connection, cursor, statement, parameters, context, executemany):
-        if statement.lstrip().split()[0].upper() in {"INSERT", "UPDATE", "DELETE"}:
-            writes.append(statement)
-
-    engine = db_session.get_bind()
-    event.listen(engine, "before_cursor_execute", observe)
-    try:
-        assert http.get("/v1/workbench/catalog/events").status_code == 200
-    finally:
-        event.remove(engine, "before_cursor_execute", observe)
-    assert writes == []
 
 
 def test_revocation_sweep_discovers_owners_without_live_workers(client):

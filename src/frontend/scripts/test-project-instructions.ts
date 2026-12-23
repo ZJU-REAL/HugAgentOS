@@ -1,94 +1,97 @@
 import assert from 'node:assert/strict';
+import { deferred, installDomGlobals, recordFetch } from './lib/ts-test-helpers';
 import { canInitializeProject, isProjectInitCommand } from '../src/utils/projectCommands';
 import { useProjectStore } from '../src/stores/projectStore';
 import type { ProjectDetail } from '../src/types';
 
+installDomGlobals();
 const allowed = { projectId: 'p1', permission: 'edit', busy: false, hasCapability: false, specialMode: false };
 assert.equal(canInitializeProject(allowed), true);
-for (const override of [
-  { projectId: null }, { permission: 'view' }, { permission: undefined },
-  { busy: true }, { hasCapability: true }, { specialMode: true },
-]) {
+for (const override of [{ projectId: null }, { permission: 'view' }, { busy: true }, { hasCapability: true }, { specialMode: true }]) {
   assert.equal(canInitializeProject({ ...allowed, ...override }), false);
 }
 for (const text of ['/init', '/初始化指令', ' /init ']) assert.equal(isProjectInitCommand(text), true);
-for (const text of ['普通消息', '/init more', 'Explain /init']) assert.equal(isProjectInitCommand(text), false);
+for (const text of ['/init more', 'Explain /init']) assert.equal(isProjectInitCommand(text), false);
 
-type Controls = { read: () => Promise<ProjectDetail>; write: (...args: unknown[]) => Promise<ProjectDetail>; files: () => Promise<unknown>; chats: () => Promise<unknown> };
-const controls = (globalThis as unknown as { projectTestApi: Controls }).projectTestApi;
-const project = (id: string, text: string, revision: string) => ({
-  project_id: id, instructions: text, instructions_revision: revision, permission: 'admin',
+const project = (id: string, instructions: string, instructions_revision: string) => ({
+  project_id: id, instructions, instructions_revision, permission: 'admin',
 } as ProjectDetail);
 const before = project('p1', 'Before', 'v1');
 const after = project('p1', 'Saved', 'v2');
-useProjectStore.setState({ currentProjectId: 'p1', currentProject: before });
-let resolvePoll!: (value: ProjectDetail) => void;
-controls.read = () => new Promise((resolve) => { resolvePoll = resolve; });
-const poll = useProjectStore.getState().refreshInstructions();
-controls.write = async (...args) => {
-  assert.deepEqual(args, ['p1', 'Saved', 'v1']);
-  return after;
-};
-controls.files = async () => { throw new Error('file inventory temporarily unavailable'); };
-await useProjectStore.getState().updateInstructions('Saved', 'v1');
-resolvePoll(before);
-await poll;
-assert.equal(useProjectStore.getState().currentProject?.instructions, 'Saved', 'slow polling must not undo a saved result');
-
-const switchPoll = useProjectStore.getState().refreshInstructions();
 const second = project('p2', 'Other project', 'v9');
-useProjectStore.setState({ currentProjectId: 'p2', currentProject: second });
-resolvePoll(after);
-await switchPoll;
-assert.equal(useProjectStore.getState().currentProject, second, 'late responses must not replace another project');
+const emptyFiles = { items: [], folders: [], total: 0, capacity_used: 0, capacity_limit: 1 };
+const failure = (status: number, message: string) => Response.json({ message }, { status });
 
-// Failed PATCH keeps the current instructions and propagates a visible conflict.
-controls.write = async () => { throw new Error('409 conflict'); };
-await assert.rejects(useProjectStore.getState().updateInstructions('Stale', 'v1'), /409 conflict/);
-assert.equal(useProjectStore.getState().currentProject, second);
-console.log('Project command eligibility and instruction-store acceptance passed.');
+const reads: ((value: ProjectDetail) => void)[] = [];
+let write: () => unknown = () => after;
+let files: () => unknown = () => emptyFiles;
+const requests = recordFetch(({ url, method }) => {
+  if (method === 'PATCH') return write();
+  if (url.includes('/files?')) return files();
+  if (url.includes('/chats?')) return { items: [] };
+  const read = deferred<ProjectDetail>();
+  reads.push(read.resolve);
+  return read.promise;
+});
+const store = () => useProjectStore.getState();
+const answer = async (value: ProjectDetail, pending: Promise<void>) => {
+  reads.at(-1)!(value);
+  await pending;
+};
 
+{
+  // A slow poll must not undo a saved result or replace another project.
+  useProjectStore.setState({ currentProjectId: 'p1', currentProject: before });
+  const poll = store().refreshInstructions();
+  await store().updateInstructions('Saved', 'v1');
+  assert.deepEqual(requests.find(({ method }) => method === 'PATCH')!.body, { instructions: 'Saved', instructions_revision: 'v1' });
+  await answer(before, poll);
+  assert.equal(store().currentProject?.instructions, 'Saved');
 
-// Re-entrant loads from navigation and the mounted detail page share one request.
-useProjectStore.getState().closeCurrentProject();
-let reads = 0, fileReads = 0;
-controls.read = () => { reads++; return new Promise(resolve => { resolvePoll = resolve; }); };
-controls.files = async () => { fileReads++; return { items: [], capacity_used: 0, capacity_limit: 1 }; };
-controls.chats = async () => ({ items: [] });
-const firstLoad = useProjectStore.getState().reloadProject('p1');
-const duplicateLoad = useProjectStore.getState().reloadProject('p1');
-assert.equal(firstLoad, duplicateLoad);
-assert.equal(reads, 1);
-resolvePoll(before);
-await firstLoad;
-assert.equal(fileReads, 1);
+  const switchPoll = store().refreshInstructions();
+  useProjectStore.setState({ currentProjectId: 'p2', currentProject: second });
+  await answer(after, switchPoll);
+  assert.equal(store().currentProject, second);
 
-// A late file response cannot leak files into the next project.
-let resolveFiles!: (value: unknown) => void;
-controls.files = () => new Promise(resolve => { resolveFiles = resolve; });
-const oldFiles = useProjectStore.getState().refreshFiles();
-const nextLoad = useProjectStore.getState().reloadProject('p2');
-resolveFiles({ items: [{ id: 'old-file' }] });
-await oldFiles;
-assert.equal(useProjectStore.getState().fileRoot, null);
-controls.files = async () => { throw new Error('files unavailable'); };
-resolvePoll(second);
-await nextLoad;
-assert.equal(useProjectStore.getState().currentProject, second);
-assert.equal(useProjectStore.getState().filesError, 'files unavailable');
-assert.equal(useProjectStore.getState().filesLoading, false);
+  // A failed save keeps the current instructions and surfaces the conflict.
+  write = () => failure(409, 'edited by someone else');
+  await assert.rejects(store().updateInstructions('Stale', 'v1'), /edited by someone else/);
+  assert.equal(store().currentProject, second);
+}
 
-// Closing invalidates a pending detail request, including reopening the same id.
-const closedLoad = useProjectStore.getState().reloadProject('p1');
-const resolveClosed = resolvePoll;
-useProjectStore.getState().closeCurrentProject();
-const reopenedLoad = useProjectStore.getState().reloadProject('p1');
-resolveClosed(after);
-await closedLoad;
-assert.equal(useProjectStore.getState().currentProject, null);
-controls.files = async () => ({ items: [], capacity_used: 0, capacity_limit: 0 });
-resolvePoll(before);
-await reopenedLoad;
-assert.equal(useProjectStore.getState().currentProject, before);
-assert.equal(useProjectStore.getState().capacityUsed, 0);
-console.log('Project load deduplication, stale responses and file-error isolation passed.');
+{
+  // Re-entrant loads from navigation and the mounted detail page share one request.
+  store().closeCurrentProject();
+  reads.length = 0;
+  const load = store().reloadProject('p1');
+  assert.equal(store().reloadProject('p1'), load);
+  assert.equal(reads.length, 1);
+  await answer(before, load);
+
+  // A late file response cannot leak files into the next project; a file error leaves it usable.
+  const late = deferred<unknown>();
+  files = () => late.promise;
+  const oldFiles = store().refreshFiles();
+  const nextLoad = store().reloadProject('p2');
+  late.resolve({ ...emptyFiles, items: [{ id: 'old-file' }] });
+  await oldFiles;
+  assert.equal(store().fileRoot, null);
+  files = () => failure(503, 'files unavailable');
+  await answer(second, nextLoad);
+  assert.equal(store().currentProject?.project_id, 'p2');
+  assert.equal(store().filesError, 'files unavailable');
+  assert.equal(store().filesLoading, false);
+
+  // Closing invalidates a pending detail request, including reopening the same id.
+  files = () => emptyFiles;
+  const closedLoad = store().reloadProject('p1');
+  const resolveClosed = reads.at(-1)!;
+  store().closeCurrentProject();
+  const reopenedLoad = store().reloadProject('p1');
+  resolveClosed(after);
+  await closedLoad;
+  assert.equal(store().currentProject, null);
+  await answer(before, reopenedLoad);
+  assert.equal(store().currentProject?.instructions, 'Before');
+}
+console.log('project instruction tests passed');

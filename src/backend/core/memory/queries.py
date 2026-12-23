@@ -10,7 +10,12 @@ from typing import Any, Callable, List, Optional
 
 from core.infra.time import as_utc, utc_now
 from core.memory.executor import run_effect
-from core.memory.retrieval_types import MemoryRetrievalResult, RetrievedRelation, build_memory_item
+from core.memory.retrieval_types import (
+    MemoryRetrievalResult,
+    RetrievedRelation,
+    _float_or,
+    build_memory_item,
+)
 from core.memory.ttl_sweeper import memory_entry_expired
 
 from . import backend
@@ -90,16 +95,13 @@ async def retrieve_memories_structured(
     """Search mem0 L2 + Neo4j L3 with filtering, time-decay, overlay, timeout, and circuit breaker."""
     if not backend.settings.memory.enabled or not user_id:
         return MemoryRetrievalResult.degraded_result("disabled")
-    try:
-        from core.memory.pipeline import milvus_breaker
-    except Exception:
-        milvus_breaker = None  # type: ignore[assignment]
+    from core.memory.pipeline import milvus_breaker
 
     async def _do_search() -> MemoryRetrievalResult:
         typed_relations = await _retrieve_graph_relations(
             user_id=user_id, workspace_id=workspace_id, query=query, limit=5,
         )
-        if milvus_breaker is not None and milvus_breaker.is_open():
+        if milvus_breaker.is_open():
             logger.info("[MemoryService] milvus breaker open, serving L3 only")
             return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="breaker_open")
 
@@ -145,16 +147,14 @@ async def retrieve_memories_structured(
                     recalled_count=recalled_count, filtered_count=filtered_count,
                 )
                 logger.info("[MemoryService] 检索: user=%s ws=%s 召回 %d → 过滤后 %d", user_id, workspace_id, recalled_count, filtered_count)
-                if milvus_breaker is not None:
-                    milvus_breaker.record_success()
+                milvus_breaker.record_success()
                 _record_retrieval_refs(result, user_id=user_id, workspace_id=workspace_id)
                 return result
             except Exception as exc:
                 if _should_reset_and_retry(attempt, exc):
                     continue
                 logger.warning("[MemoryService] 检索失败，降级为空: %s", exc)
-                if milvus_breaker is not None:
-                    milvus_breaker.record_failure()
+                milvus_breaker.record_failure()
                 return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="search_failed")
         return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="retry_exhausted")
 
@@ -164,8 +164,7 @@ async def retrieve_memories_structured(
         return await asyncio.wait_for(_do_search(), timeout=timeout_s)
     except asyncio.TimeoutError:
         logger.warning("[MemoryService] 检索超时 (%.1fs) user=%s ws=%s", timeout_s, user_id, workspace_id)
-        if milvus_breaker is not None:
-            milvus_breaker.record_failure()
+        milvus_breaker.record_failure()
         return MemoryRetrievalResult.degraded_result("timeout")
 
 
@@ -203,18 +202,11 @@ async def _retrieve_graph_relations(
             workspace_id=workspace_id,
             relation_id=str(row.get("relation_id") or ""),
             predicate=str(row.get("predicate") or ""),
-            confidence=_safe_float(row.get("confidence")),
+            confidence=_float_or(row.get("confidence"), 0.0),
         )
         for index, row in enumerate(rows, start=1)
         if isinstance(row, dict) and row.get("source") and row.get("target")
     )
-
-
-def _safe_float(value) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _apply_time_decay(item: dict, base_score: float) -> float:

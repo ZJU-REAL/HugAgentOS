@@ -1,43 +1,20 @@
-"""GCE ticket 10 — skill selection evidence.
-
-The point of this ticket is not the token saving; it is that "never selected"
-and "selected but unhelpful" become distinguishable. Those two demand opposite
-fixes — better routing versus a better skill — so skill attribution cannot start
-until the record exists.
-"""
+"""Skill selection evidence: rejected candidates are recorded with a reason."""
 
 from core.capabilities.skills import selection_record as SR
 
 
-def test_rejected_candidates_are_recorded_with_a_reason():
+def test_selection_records_ranks_and_why_the_rest_lost():
     selection = SR.build_selection(
-        all_candidate_ids=["a", "b", "c"], selected_ids=["a"], scores={"a": 0.9, "b": 0.4}
+        all_candidate_ids=["a", "b", "c", "d"],
+        selected_ids=["d", "a", "a"],
+        scores={"a": 0.9, "b": 0.4},
     )
-    rejected = {c.skill_id: c for c in selection.candidates if not c.selected}
-    assert set(rejected) == {"b", "c"}
-    # "b" was scored but lost the ranking; "c" was never in contention. The
-    # distinction is exactly the negative signal attribution needs.
-    assert rejected["b"].reason == SR.REASON_RANKED_OUT
-    assert rejected["c"].reason == SR.REASON_NOT_RELEVANT
-
-
-def test_selected_candidates_carry_rank():
-    selection = SR.build_selection(
-        all_candidate_ids=["a", "b"], selected_ids=["b", "a"]
-    )
-    ranks = {c.skill_id: c.rank for c in selection.candidates if c.selected}
-    assert ranks == {"b": 1, "a": 2}
-
-
-def test_event_payload_surfaces_rejections_explicitly():
-    payload = SR.build_selection(
-        all_candidate_ids=["a", "b", "c"], selected_ids=["a"]
-    ).to_event_payload()
-    assert payload["selected"] == ["a"]
+    by_id = {c.skill_id: c for c in selection.candidates}
+    assert selection.selected_ids == ["d", "a"]
+    assert (by_id["d"].rank, by_id["a"].rank) == (1, 2)
+    # "b" was scored but lost the ranking; "c" was never in contention.
+    assert by_id["b"].reason == SR.REASON_RANKED_OUT
+    assert by_id["c"].reason == SR.REASON_NOT_RELEVANT
+    payload = selection.to_event_payload()
+    assert payload["selected"] == ["d", "a"]
     assert sorted(payload["rejected"]) == ["b", "c"]
-
-
-def test_duplicate_selections_are_collapsed():
-    selection = SR.build_selection(all_candidate_ids=["a"], selected_ids=["a", "a"])
-    assert selection.selected_ids == ["a"]
-    assert len([c for c in selection.candidates if c.selected]) == 1

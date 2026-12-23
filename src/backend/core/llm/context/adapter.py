@@ -123,20 +123,13 @@ class AgentScopeContextAdapter:
                     pair_id = f"{raw_pair_id}#{occurrence}"
                     pending_tool_pairs.setdefault(raw_pair_id, []).append(pair_id)
                 elif block_type == "tool_result" and raw_pair_id:
-                    pending = pending_tool_pairs.get(raw_pair_id) or []
-                    if pending:
-                        pair_id = pending.pop(0)
-                    else:
-                        occurrence = orphan_results.get(raw_pair_id, 0) + 1
-                        orphan_results[raw_pair_id] = occurrence
-                        pair_id = f"{raw_pair_id}#orphan-result-{occurrence}"
-                item_id = str(
-                    (
-                        f"message:{message_index}:block:{block_index}:{block_type}:{pair_id}"
-                        if block_type in {"tool_call", "tool_result"}
-                        else explicit.get("item_id")
-                        or f"message:{message_index}:block:{block_index}"
+                    pair_id = provider_conversion.result_pair_id(
+                        raw_pair_id, pending_tool_pairs, orphan_results
                     )
+                item_id = str(
+                    f"message:{message_index}:block:{block_index}:{block_type}:{pair_id}"
+                    if block_type in {"tool_call", "tool_result"}
+                    else explicit.get("item_id") or f"message:{message_index}:block:{block_index}"
                 )
                 provenance = message_defaults.resolve_provenance(
                     explicit,
@@ -210,16 +203,9 @@ class AgentScopeContextAdapter:
         created_seq: int,
     ) -> list[ContextItem]:
         role = message_defaults.alias_role(str(message.get("role") or "user"))
-        content = message.get("content")
-        blocks = (
-            content
-            if isinstance(content, list)
-            else ([{"type": "text", "text": content}] if content else [])
-        )
+        blocks = message_defaults.content_blocks(message.get("content"))
         explicit = message.get(SESSION_CONTEXT_META_KEY)
-        metadata_entries = []
-        if isinstance(explicit, Mapping):
-            metadata_entries = [dict(explicit) for _ in blocks]
+        metadata_entries = [dict(explicit) for _ in blocks] if isinstance(explicit, Mapping) else []
         msg = Msg(
             name=str(message.get("name") or role),
             role=message_defaults.message_role(role),
@@ -326,11 +312,11 @@ class AgentScopeContextAdapter:
         self,
         messages: Sequence[Mapping[str, Any]],
     ) -> list[ContextItem]:
-        return provider_conversion.items_from_provider_messages(self, messages)
+        return provider_conversion.items_from_provider_messages(messages)
 
     @staticmethod
     def provider_messages_from_items(items: Iterable[ContextItem]) -> list[dict[str, Any]]:
         return provider_conversion.provider_messages_from_items(items)
 
     def reference_items_from_execution_manifest(self, manifest: Any) -> list[ContextItem]:
-        return reference_conversion.reference_items_from_execution_manifest(self, manifest)
+        return reference_conversion.reference_items_from_execution_manifest(manifest)

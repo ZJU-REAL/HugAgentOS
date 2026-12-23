@@ -120,7 +120,7 @@ button.jx-attachChip-name{cursor:pointer;}
 
 /* 工具条：按实际内容宽度决定是否只留图标（useCompactComposerToolbar） */
 .jx-composerToolbar{container:composer-toolbar/inline-size;width:100%;min-width:0;}
-.jx-composerBar{--jx-chip-h:28px;position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:6px 8px 8px;}
+.jx-composerBar{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0;padding:6px 8px 8px;}
 .jx-composerTools,.jx-composerPrimary{/* layout-ok: labels collapse to icons before anything is squeezed */display:flex;align-items:center;gap:2px;min-width:0;}
 .jx-composerTools{flex:1 1 auto;}
 .jx-composerPrimary{flex:none;margin-inline-start:auto;}
@@ -143,7 +143,6 @@ svg.lucide.jx-modelEffortCompactIcon{display:none;}
 .jx-composerBar[data-compact] .jx-composerChip:not(.jx-ctxGauge){padding-inline:6px;}
 .jx-composerBar[data-compact] .jx-composerTools{overflow-x:auto;scrollbar-width:none;}
 @media(pointer:coarse){
-  .jx-composerBar{--jx-chip-h:44px;}
   .jx-composerBar :is(.jx-composerChip,.jx-composerIcon,.jx-sendBtn){min-width:44px;min-height:44px;border-radius:22px;}
   .jx-composerBar :is(.jx-composerChip){justify-content:center;}
 }

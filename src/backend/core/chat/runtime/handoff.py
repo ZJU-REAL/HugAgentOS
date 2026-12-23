@@ -47,10 +47,6 @@ def _commit_queued_handoff_in_session(
     This includes a steer accepted after the source run crossed its final safe
     model/tool boundary. Such an instruction can no longer enter the source
     ReAct loop, so completion hands it to a successor instead of stranding it.
-
-    The successor's history is read back from the rows this transaction just
-    committed — the step record included — never rebuilt from the text the
-    source run happened to hold in memory.
     """
     from core.db.models.chat import reserve_chat_sequences
     from core.chat.steer_queue import SteerQueue
@@ -101,7 +97,8 @@ def _commit_queued_handoff_in_session(
             "handoff_root_run_id": root_run_id,
         }
     )
-    next_session_messages = _persisted_history(services_ChatService_module.ChatService(db), chat_id)
+    chat_service = services_ChatService_module.ChatService(db)
+    next_session_messages = _persisted_history(chat_service, chat_id)
     next_session_messages.append({"role": "user", "content": handoff.message})
     worker_args = {
         "session_messages": next_session_messages,
@@ -137,7 +134,7 @@ def _commit_queued_handoff_in_session(
         assistant_chat_seq=first_seq + 1,
         writer_slot="main",
     )
-    services_ChatService_module.ChatService(db).upsert_message(
+    chat_service.upsert_message(
         chat_id=chat_id,
         role="user",
         content=handoff.message,

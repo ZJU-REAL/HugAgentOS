@@ -41,13 +41,16 @@ class BackgroundServices:
         from personal_agent.conversation.router.scheduler import loop as turn_loop
         from personal_agent.workspace.file_memory import drain
         from personal_agent.computer.devices import announce_departures
+        from personal_agent.channels.channel_bridge import deliver_pending
+        from personal_agent.sessions.session_watch import report_finished
 
         loops = [
             self.watch("turn", turn_loop(self.owner)),
             self.schedule_loop(),
-            self.channel_loop(),
+            self.every(CHANNEL_INTERVAL_SEC, "channel", deliver_pending),
             self.prepare_schedules(),
-            self.session_watch_loop(),
+            # Report the end of HugAgentOS chat runs that tasks started.
+            self.every(SESSION_WATCH_INTERVAL_SEC, "session watch", lambda: asyncio.to_thread(report_finished)),
             self.maintenance_loop(),
             self.dreaming_loop(),
             self.every(FILE_MEMORY_INTERVAL_SEC, "file memory", lambda: asyncio.to_thread(drain)),
@@ -147,19 +150,6 @@ class BackgroundServices:
         except Exception as exc:
             log.warning("Personal schedule preparation failed (%s)", type(exc).__name__)
 
-    async def channel_loop(self):
-        from personal_agent.channels.channel_bridge import deliver_pending
-
-        await self.every(CHANNEL_INTERVAL_SEC, "channel", deliver_pending)
-
-    async def session_watch_loop(self):
-        """Report the end of HugAgentOS chat runs that tasks started."""
-        from personal_agent.sessions.session_watch import report_finished
-
-        await self.every(
-            SESSION_WATCH_INTERVAL_SEC, "session watch", lambda: asyncio.to_thread(report_finished)
-        )
-
     async def maintenance_loop(self):
         last_cleanup = 0.0
 
@@ -192,10 +182,7 @@ class BackgroundServices:
 
     async def maintain_computers(self):
         def _computer_bindings(db):
-            bindings = db.execute(
-                select(PersonalAgent.id, PersonalAgent.sandbox_session_id, PersonalAgent.user_id)
-            ).all()
-            return bindings
+            return db.execute(select(PersonalAgent.id, PersonalAgent.sandbox_session_id, PersonalAgent.user_id)).all()
         from personal_agent.computer.sandbox import (
             ProvisionInProgress, cached_computer_ids, forget_unbound_computers, get_personal_sandbox_provider,
         )

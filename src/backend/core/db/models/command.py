@@ -1,8 +1,8 @@
 """Durable ordinary-chat command executions and their terminal delivery state."""
-from datetime import datetime, timezone
 from sqlalchemy import Column, String, Text, Integer, Boolean, Float, JSON, ForeignKey, Index, CheckConstraint, UniqueConstraint
 from core.db.engine import Base
 from core.db.utc_datetime import UTCDateTime
+from core.infra.time import utc_now
 
 class CommandTask(Base):
     __tablename__ = "command_tasks"
@@ -33,7 +33,7 @@ class CommandTask(Base):
     notice_status = Column(String(20), nullable=False, default="none")
     notice_run_id = Column(String(64))
     created_at = Column(UTCDateTime(timezone=True), nullable=False,
-                        default=lambda: datetime.now(timezone.utc))
+                        default=utc_now)
     finished_at = Column(UTCDateTime(timezone=True))
     __table_args__ = (
         UniqueConstraint("sandbox_session_id", "user_id", "process_id", name="uq_command_owned_process"),

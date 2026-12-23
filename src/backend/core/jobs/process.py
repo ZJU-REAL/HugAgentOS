@@ -32,16 +32,20 @@ class Execution:
     # Base the runner reports to; a launch that never calls back invalidates it.
     callback_base: str = ""
 
-    async def poll(self, wait_ms=250):
+    async def _exchange(self, **kwargs):
+        """One stdin write or poll, while the process is still running."""
         sid = self.result.get("session_id")
         if sid and self.result.get("status") == "running":
             self.result = await self.provider.write_stdin(
                 sid,
                 sandbox_session_id=self.request.session_id,
                 user_id=self.request.user_id,
-                yield_time_ms=wait_ms,
+                **kwargs,
             )
         return self.result
+
+    async def poll(self, wait_ms=250):
+        return await self._exchange(yield_time_ms=wait_ms)
 
     async def stop(self):
         # Renew atomically before I/O: a stale monitor must never kill a new owner.
@@ -57,19 +61,11 @@ class Execution:
         )
 
     async def _stop(self):
-        sid = self.result.get("session_id")
-        if sid and self.result.get("status") == "running":
-            self.result = await self.provider.write_stdin(
-                sid,
-                sandbox_session_id=self.request.session_id,
-                user_id=self.request.user_id,
-                chars="\x03",
-                yield_time_ms=1000,
-            )
-            for _ in range(10):
-                if self.result.get("status") != "running":
-                    break
-                await self.poll(1000)
+        await self._exchange(chars="\x03", yield_time_ms=1000)
+        for _ in range(10):
+            if self.result.get("status") != "running":
+                break
+            await self.poll(1000)
         if self.result.get("status") != "exited" or self.result.get("error"):
             raise RuntimeError("无法确认原作业进程已停止，禁止自动重启")
         return state.save_execution(self.job_id, self.attempt_id, phase="exited")

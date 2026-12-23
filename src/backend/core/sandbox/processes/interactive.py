@@ -10,6 +10,7 @@ import zipfile
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
+from core.sandbox.processes.completion import interrupt_process
 from core.sandbox.protocol import ProcessRequest
 
 BOOTSTRAP = """
@@ -87,10 +88,7 @@ async def endpoint(provider, chat_id, user_id, port):
 
 
 async def launch(provider, installation, module, user_id, chat_id, config):
-    config = {
-        **config,
-        "_container_isolated": not provider.runs_on_host,
-    }
+    config = {**config, "_container_isolated": not provider.runs_on_host}
     runtime = module["resource"]
     source = (installation.package / runtime["entry"]).resolve()
     if not source.is_relative_to(installation.package.resolve()) or not source.is_dir():
@@ -132,12 +130,8 @@ async def launch(provider, installation, module, user_id, chat_id, config):
         # initial response so no child can lose its handle during launch.
         process = await start
         if process.get("session_id"):
-            await provider.write_stdin(
-                process["session_id"],
-                sandbox_session_id=chat_id,
-                user_id=user_id,
-                chars="\x03",
-                yield_time_ms=1000,
+            await interrupt_process(
+                provider, process["session_id"], session_id=chat_id, user_id=user_id
             )
         raise
     handle = process.get("session_id")
@@ -198,11 +192,5 @@ async def launch(provider, installation, module, user_id, chat_id, config):
             (stdout + errors)[-3000:].replace(config["token"], "[redacted]"),
         )
         if handle:
-            await provider.write_stdin(
-                handle,
-                sandbox_session_id=chat_id,
-                user_id=user_id,
-                chars="\x03",
-                yield_time_ms=1000,
-            )
+            await interrupt_process(provider, handle, session_id=chat_id, user_id=user_id)
         raise

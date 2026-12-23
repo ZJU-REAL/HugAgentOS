@@ -73,7 +73,6 @@ def update_catalog_item(
     """
     normalized_kind = _KIND_MAP[kind]
 
-    # Validate that at least one field is provided
     if request.enabled is None and request.config is None:
         raise BadRequestError(
             message="At least one field must be provided",
@@ -87,12 +86,7 @@ def update_catalog_item(
 
         if device_catalog.set_enabled(normalized_kind, id, request.enabled, user_id=str(user.user_id)):
             return success_response(
-                data={
-                    "kind": normalized_kind,
-                    "id": id,
-                    "enabled": request.enabled,
-                    "config": {},
-                },
+                data={"kind": normalized_kind, "id": id, "enabled": request.enabled, "config": {}},
                 message="Capability toggle saved on this device",
             )
 
@@ -120,18 +114,13 @@ def update_catalog_item(
             message="Knowledge base toggle accepted (runtime-only)",
         )
 
-    # Get runtime catalog to verify static and DB-managed public items.
     base_catalog = get_runtime_catalog(db, include_runtime_details=False)
-    kind_bucket = (
-        "skills"
-        if normalized_kind == "skill"
-        else "agents" if normalized_kind == "agent" else "mcp"
+    kind_bucket = {"skill": "skills", "agent": "agents"}.get(normalized_kind, "mcp")
+    base_item = next(
+        (item for item in base_catalog.get(kind_bucket, []) if item.get("id") == id), None
     )
-    base_items = base_catalog.get(kind_bucket, [])
-
-    item_exists = any(item.get("id") == id for item in base_items)
     # Private items (skill/mcp self-added by a user) are not in the global catalog, but their owner may still override enable/disable
-    if not item_exists and not _is_owned_capability(db, user.user_id, normalized_kind, id) and not (
+    if base_item is None and not _is_owned_capability(db, user.user_id, normalized_kind, id) and not (
         # Connectors packaged in a plugin installed on this device have no database row.
         normalized_kind == "mcp" and id in local_plugin_configs(str(user.user_id), enabled_only=False)
     ):
@@ -144,42 +133,25 @@ def update_catalog_item(
             },
         )
 
-    # Get current override or default values
     catalog_service = CatalogService(db)
     user_overrides = catalog_service.get_user_overrides(user.user_id, normalized_kind)
 
-    # Find current item config
-    current_enabled = True
-    current_config = {}
-    admin_disabled = False
-
-    # Get from base catalog
-    for item in base_items:
-        if item.get("id") == id:
-            current_enabled = item.get("enabled", True)
-            current_config = item.get("config", {})
-            admin_disabled = not bool(item.get("enabled", True))
-            break
+    current_enabled = (base_item or {}).get("enabled", True)
+    current_config = (base_item or {}).get("config", {})
 
     # Admin lock: if disabled at the catalog level, user cannot re-enable
-    if admin_disabled and request.enabled is True:
+    if not current_enabled and request.enabled is True:
         raise BadRequestError(
             message="此功能已被管理员禁用，无法启用", data={"kind": normalized_kind, "item_id": id}
         )
 
-    # Override with user settings if exists
-    override_key = (
-        "skills"
-        if normalized_kind == "skill"
-        else "agents" if normalized_kind == "agent" else "mcps"
-    )
+    override_key = "mcps" if kind_bucket == "mcp" else kind_bucket
     for override_item in user_overrides.get(override_key, []):
         if override_item.get("id") == id:
             current_enabled = override_item.get("enabled", current_enabled)
             current_config = override_item.get("config", current_config)
             break
 
-    # Apply updates
     new_enabled = request.enabled if request.enabled is not None else current_enabled
     new_config = current_config.copy()
     if request.config is not None:
@@ -188,13 +160,12 @@ def update_catalog_item(
             {k: v for k, v in request.config.items() if k != OVERRIDE_MARKET_INSTALLED}
         )
 
-    # Save override
     catalog_service.update_override(
         user_id=user.user_id,
         kind=normalized_kind,
         item_id=id,
         enabled=new_enabled,
-        config=new_config if new_config else None,
+        config=new_config or None,
     )
 
     from core.capabilities.catalog.resolver import invalidate_after_override

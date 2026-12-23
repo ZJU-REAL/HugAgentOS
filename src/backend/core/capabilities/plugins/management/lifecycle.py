@@ -25,7 +25,7 @@ def _load_plugin(
     row = db.query(InstalledPlugin).filter(InstalledPlugin.install_id == install_id).first()
     if row is None:
         raise ResourceNotFoundError("installed_plugin", install_id)
-    if (row.owner_user_id is not None and row.owner_user_id != owner_user_id) if allow_global else (row.owner_user_id != owner_user_id):
+    if row.owner_user_id != owner_user_id and not (allow_global and row.owner_user_id is None):
         raise BadRequestError(message=error_msg)
     return row
 
@@ -33,20 +33,20 @@ def _load_plugin(
 def uninstall_plugin(db: Session, install_id: str, *, owner_user_id: Optional[str]) -> Dict[str, Any]:
     row = _load_plugin(db, install_id, owner_user_id, "无权卸载该插件")
     slug = row.slug
-    owner_filter = lambda m: (m.owner_user_id == owner_user_id) if owner_user_id is not None else m.owner_user_id.is_(None)
+
+    def owned(model):
+        return model.source_plugin == slug, model.owner_user_id == owner_user_id  # None renders IS NULL
 
     removed_skill_ids = skill_store.delete(
         db,
         db.query(AdminSkill).options(load_only(AdminSkill.skill_id))
-        .filter(AdminSkill.source_plugin == slug, owner_filter(AdminSkill)).all(),
+        .filter(*owned(AdminSkill)).all(),
     )
     user_grants.forget(
         db,
-        [sid for (sid,) in db.query(AdminMcpServer.server_id).filter(AdminMcpServer.source_plugin == slug, owner_filter(AdminMcpServer))],
+        [sid for (sid,) in db.query(AdminMcpServer.server_id).filter(*owned(AdminMcpServer))],
     )
-    n_mcp = db.query(AdminMcpServer).filter(
-        AdminMcpServer.source_plugin == slug, owner_filter(AdminMcpServer),
-    ).delete(synchronize_session=False)
+    n_mcp = db.query(AdminMcpServer).filter(*owned(AdminMcpServer)).delete(synchronize_session=False)
 
     db.delete(row)
     db.commit()
@@ -113,10 +113,9 @@ def set_plugin_enabled_for_user(db: Session, install_id: str, *, enabled: bool, 
 
     set_enabled(db, row, enabled, user_id)
     svc, cids = CatalogService(db), row.component_ids or {}
-    for sid in plugin_sources.component_keys(cids, "skills"):
-        svc.update_override(user_id, "skill", sid, enabled)
-    for sid in plugin_sources.component_keys(cids, "mcp"):
-        svc.update_override(user_id, "mcp", sid, enabled)
+    for kind, group in (("skill", "skills"), ("mcp", "mcp")):
+        for component_id in plugin_sources.component_keys(cids, group):
+            svc.update_override(user_id, kind, component_id, enabled)
     plugin_projection.refresh_after_change(user_id)
     return {"install_id": install_id, "enabled": enabled}
 

@@ -49,12 +49,12 @@ def _indexes_in_place(bind):
 def reconcile_local_personal_filenames(bind):
     """Rename duplicate metadata atomically; never move bytes or change artifact IDs.
 
-    The oldest row keeps its name. A durable journal records every change; the
-    desktop installer's pre-upgrade database backup restores original names if
-    startup rolls back. SQLite's write lock spans repairs and index creation.
-    A database that already has both indexes cannot hold duplicates, so it is
-    left alone without a scan or a write lock.
+    The oldest row keeps its name. A durable journal records every change; the desktop
+    installer's pre-upgrade backup restores original names if startup rolls back. SQLite's
+    write lock spans repairs and index creation; a database that already has both indexes
+    cannot hold duplicates and is left alone without a scan or a write lock.
     """
+
     report = {'renamed': 0}
     if bind.dialect.name != 'sqlite' or _indexes_in_place(bind):
         return report

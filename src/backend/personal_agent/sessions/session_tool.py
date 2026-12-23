@@ -199,9 +199,9 @@ def _device_note(db, uid, target):
     return None if contract_matches(row) else UPDATE_NOTE
 
 
-async def call(uid, operation, args, target="web", task_id=None, wait=60):
+async def call(uid, operation, args, target="web", task_id=None):
     """Run one operation as the owner and wait for its answer. task_id binds it to a running task
-    and its approvals; without one, only reads are allowed. ``wait`` is kept for callers; the
+    and its approvals; without one, only reads are allowed. The
     operation's own deadline (60 s plus the receipt grace) ends the wait."""
     from personal_agent.computer.devices import list_devices
     from personal_agent.sessions.session_manager import dispatch, normalize_target
@@ -261,13 +261,10 @@ def build(uid, task_id=None, output_chars=SESSION_OUTPUT_CHARS):
     async def pa_hugagent(operation: str, args: dict | None = None, target: str = "web", wait_seconds: int = 0):
         try:
             # On the user's computer too: each status read goes through the device queue.
-            if writes and operation == "run.status" and wait_seconds > 0:
+            if writes and operation == "run.status":
                 result = await follow(uid, args or {}, target, task_id, wait_seconds)
             else:
                 result = await call(uid, operation, args, target, task_id)
-                status = (result.get("result") or {}).get("status") if isinstance(result.get("result"), dict) else None
-                if operation == "run.status" and task_id and status in TERMINAL_STATUSES:
-                    observed(task_id, uid, (args or {})["run_id"])
         except HTTPException as exc:
             result = refused(exc, exc.status_code)
         except (ValueError, LookupError, PermissionError) as exc:
