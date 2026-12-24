@@ -23,6 +23,7 @@ class EphemeralState(Protocol):
     async def compare_exchange(self, key: str, expected: str, value: str, *, ttl: int) -> bool: ...
     async def release(self, key: str, token: str) -> bool: ...
     async def get(self, key: str) -> Optional[str]: ...
+    async def get_many(self, keys: list[str]) -> dict[str, str]: ...
     async def put(self, key: str, value: str, *, ttl: int) -> None: ...
     async def mutate_if(
         self, expected: dict[str, Optional[str]], values: dict[str, str], *, remove: tuple[str, ...] = (), ttl: int,
@@ -64,6 +65,11 @@ class RedisEphemeralState:
 
     async def get(self, key: str) -> Optional[str]:
         return await get_redis().get(key)
+
+    async def get_many(self, keys: list[str]) -> dict[str, str]:
+        """The live entries among ``keys``, in one round trip."""
+        values = await get_redis().mget(keys) if keys else []
+        return {key: value for key, value in zip(keys, values) if value is not None}
 
     async def put(self, key: str, value: str, *, ttl: int) -> None:
         await get_redis().set(key, value, ex=_seconds(ttl))
@@ -156,6 +162,10 @@ class LocalEphemeralState:
 
     async def get(self, key: str) -> Optional[str]:
         return self._read(key)
+
+    async def get_many(self, keys: list[str]) -> dict[str, str]:
+        found = {key: self._read(key) for key in keys}
+        return {key: value for key, value in found.items() if value is not None}
 
     async def put(self, key: str, value: str, *, ttl: int) -> None:
         expiry = _seconds(ttl)

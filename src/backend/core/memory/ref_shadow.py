@@ -50,39 +50,38 @@ def record_retrieved_refs(
     if result.is_empty:
         return []
 
-    refs: List[str] = []
+    seen: List[MemoryRefShadow] = [
+        _shadow(
+            layer=item.layer,
+            user_id=user_id,
+            workspace_id=item.workspace_id or workspace_id,
+            content_hash=item.content_hash,
+            external_id=item.memory_id,
+            preview=sanitized_preview(item.content, max_chars=_PREVIEW_MAX),
+        )
+        for item in result.items
+    ] + [
+        _shadow(
+            layer=LAYER_GRAPH,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            content_hash=relation.content_hash,
+            # The graph store's stable relation id (grel_*). Without it
+            # an L3 evidence ref cannot be resolved back to the Neo4j
+            # edge it came from, which makes graph evidence unauditable.
+            external_id=relation.relation_id or None,
+            preview=sanitized_preview(
+                f"{relation.source} → {relation.relationship} → {relation.target}",
+                max_chars=_PREVIEW_MAX,
+            ),
+        )
+        for relation in result.relations
+        if relation.is_complete
+    ]
+    refs = [row.ref_id for row in seen]
     try:
         with SessionLocal() as db:
-            for item in result.items:
-                ref_id = _upsert(
-                    db,
-                    layer=item.layer,
-                    user_id=user_id,
-                    workspace_id=item.workspace_id or workspace_id,
-                    content_hash=item.content_hash,
-                    external_id=item.memory_id,
-                    preview=sanitized_preview(item.content, max_chars=_PREVIEW_MAX),
-                    episode_id=episode_id,
-                )
-                refs.append(ref_id)
-
-            for relation in result.relations:
-                if not relation.is_complete:
-                    continue
-                ref_id = _upsert(
-                    db,
-                    layer=LAYER_GRAPH,
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                    content_hash=relation.content_hash,
-                    # The graph store's stable relation id (grel_*). Without it
-                    # an L3 evidence ref cannot be resolved back to the Neo4j
-                    # edge it came from, which makes graph evidence unauditable.
-                    external_id=relation.relation_id or None,
-                    preview=sanitized_preview(f"{relation.source} → {relation.relationship} → {relation.target}", max_chars=_PREVIEW_MAX),
-                    episode_id=episode_id,
-                )
-                refs.append(ref_id)
+            _record_seen(db, seen, episode_id)
             db.commit()
     except Exception as exc:
         logger.debug("[memory-ref] shadow upsert failed, ignoring: %s", exc)
@@ -90,8 +89,7 @@ def record_retrieved_refs(
     return refs
 
 
-def _upsert(
-    db,
+def _shadow(
     *,
     layer: str,
     user_id: str,
@@ -99,42 +97,45 @@ def _upsert(
     content_hash: str,
     external_id: Optional[str],
     preview: str,
-    episode_id: Optional[str],
-) -> str:
-    ref_id = build_ref_id(
+) -> MemoryRefShadow:
+    """The row a memory gets the first time it is retrieved."""
+    return MemoryRefShadow(
+        ref_id=build_ref_id(
+            layer=layer, user_id=user_id, workspace_id=workspace_id, content_hash=content_hash
+        ),
         layer=layer,
         user_id=user_id,
-        workspace_id=workspace_id,
+        workspace_id=workspace_id or "default",
         content_hash=content_hash,
+        external_id=external_id,
+        content_preview=preview,
     )
-    now = utc_now()
-    row = db.query(MemoryRefShadow).filter(MemoryRefShadow.ref_id == ref_id).first()
-    if row is None:
-        db.add(
-            MemoryRefShadow(
-                ref_id=ref_id,
-                layer=layer,
-                user_id=user_id,
-                workspace_id=workspace_id or "default",
-                content_hash=content_hash,
-                external_id=external_id,
-                content_preview=preview,
-                first_seen_episode_id=episode_id,
-                first_seen_at=now,
-                last_seen_at=now,
-                seen_count=1,
-            )
-        )
-        return ref_id
 
-    row.last_seen_at = now
-    row.seen_count = (row.seen_count or 0) + 1
-    # Track id churn: the newest external id wins, but the ref itself is stable.
-    if external_id and row.external_id != external_id:
-        row.external_id = external_id
-    if episode_id and not row.first_seen_episode_id:
-        row.first_seen_episode_id = episode_id
-    return ref_id
+
+def _record_seen(db, seen: List[MemoryRefShadow], episode_id: Optional[str]) -> None:
+    """Insert the refs not stored yet and count one more sighting of the others."""
+    now = utc_now()
+    ids = {row.ref_id for row in seen}
+    known = {
+        row.ref_id: row
+        for row in db.query(MemoryRefShadow).filter(MemoryRefShadow.ref_id.in_(ids))
+    }
+    for new in seen:
+        row = known.get(new.ref_id)
+        if row is None:
+            new.first_seen_episode_id = episode_id
+            new.first_seen_at = new.last_seen_at = now
+            new.seen_count = 1
+            db.add(new)
+            known[new.ref_id] = new
+            continue
+        row.last_seen_at = now
+        row.seen_count = (row.seen_count or 0) + 1
+        # Track id churn: the newest external id wins, but the ref itself is stable.
+        if new.external_id and row.external_id != new.external_id:
+            row.external_id = new.external_id
+        if episode_id and not row.first_seen_episode_id:
+            row.first_seen_episode_id = episode_id
 
 
 def resolve_ref(

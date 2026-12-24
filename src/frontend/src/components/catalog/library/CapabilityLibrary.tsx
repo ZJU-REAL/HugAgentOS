@@ -23,7 +23,8 @@ function capRows(groups: LibraryGroup[], limit: number): { shown: LibraryGroup[]
 }
 
 interface CapabilityLibraryProps {
-  title: ReactNode;
+  /** 不传就没有清单标题行：标题、搜索和按钮由外层页面画（后台的 ConsoleLibrary） */
+  title?: ReactNode;
   /** 清单标题下面的分段切换，例如「已安装 / 市场」 */
   tabs?: ReactNode;
   /** 分类筛选等，放在分段切换下面 */
@@ -61,11 +62,11 @@ export function CapabilityLibrary({ title, tabs, filter, search, actions, notice
   const guarded: LibrarySelection = { ...selection, select: id => { if (id !== selection.id || !selection.open) leave(() => selection.select(id)); }, close: () => leave(selection.close) };
   return <div className={`jx-lib${selection.open ? ' is-detail' : ''}`}>
     <section className="jx-libList" aria-busy={waiting || undefined}>
-      <header className="jx-libHead">
+      {title !== undefined && <header className="jx-libHead">
         <h1>{title}</h1>
         {search && <SearchAction {...search} />}
         {actions}
-      </header>
+      </header>}
       {(tabs || filter) && <div className="jx-libTabs">{tabs}{filter}</div>}
       <div className="jx-libRows">
         {notice}

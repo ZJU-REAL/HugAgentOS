@@ -45,7 +45,7 @@ async def _run_wiki(action: str, fn, *args, **kwargs):
         raise BadRequestError(f"知识库 Wiki 服务暂不可用（{action}）")
 
 @router.get("/wiki/capability", summary="平台是否存在可用的 Wiki 知识库")
-async def wiki_capability(user: UserContext = Depends(get_current_user)):
+def wiki_capability(user: UserContext = Depends(get_current_user)):
     from features.knowledge.wiki_router import supports_wiki
     try:
         from features.knowledge.edition import get_provider_name

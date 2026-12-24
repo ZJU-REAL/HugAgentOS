@@ -225,23 +225,27 @@ def poll(db, ident, token):
     return result
 
 
-def take_operation(db, device, now):
-    """Mark the device's next session operation sent and return it, or None. The caller commits."""
-    if not device.sessions_enabled:
-        return None
+def waiting_operations(device, now):
+    """The operations the device may take: queued ones, and reads whose answer was lost."""
     lost_read = (
         (Operation.status == "sent")
         & Operation.operation.in_(sorted(READS))
         & ((Operation.claimed_at.is_(None)) | (Operation.claimed_at < now - REDELIVER_AFTER))
     )
+    return select(Operation).where(
+        Operation.device_id == device.id,
+        Operation.epoch == device.session_epoch,
+        (Operation.status == "queued") | lost_read,
+        Operation.deadline > now,
+    )
+
+
+def take_operation(db, device, now):
+    """Mark the device's next session operation sent and return it, or None. The caller commits."""
+    if not device.sessions_enabled:
+        return None
     row = db.scalar(
-        select(Operation)
-        .where(
-            Operation.device_id == device.id,
-            Operation.epoch == device.session_epoch,
-            (Operation.status == "queued") | lost_read,
-            Operation.deadline > now,
-        )
+        waiting_operations(device, now)
         .order_by(Operation.created_at)
         .with_for_update(skip_locked=True)
         .limit(1)

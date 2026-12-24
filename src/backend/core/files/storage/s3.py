@@ -11,6 +11,10 @@ from core.files.storage.s3_directory import S3DirectoryOperations, is_not_found
 
 logger = logging.getLogger(__name__)
 
+# Connections kept open per process. Request threads and parallel transfers share the one
+# client; beyond botocore's default of 10 every extra request would open a new connection.
+_POOL_CONNECTIONS = 50
+
 
 class S3StorageBackend(S3DirectoryOperations, StorageBackend):
     """S3-compatible object storage backend for production."""
@@ -37,6 +41,7 @@ class S3StorageBackend(S3DirectoryOperations, StorageBackend):
 
             config = Config(
                 signature_version="s3v4", retries={"max_attempts": 3, "mode": "standard"},
+                max_pool_connections=_POOL_CONNECTIONS,
                 request_checksum_calculation="when_required",
                 response_checksum_validation="when_required",
                 s3={"addressing_style": "path" if config_prefix == "S3" else "virtual",

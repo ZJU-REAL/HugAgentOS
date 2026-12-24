@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +31,7 @@ from core.llm.citations import allocator as allocator_module
 from core.llm.runtime import streaming as streaming_module
 from core.runs import tasks as run_tasks
 from core.runs.journal import RunJournal
+from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from tests.db_support import file_engine, memory_engine, session_factory, share_factory
 
@@ -59,6 +61,7 @@ class _FakeStreamPipeline:
     def __init__(self, redis: "FakeStreamRedis") -> None:
         self._redis = redis
         self._queued: list = []
+        self._immediate = False  # As in redis-py: after watch() commands run at once.
 
     async def __aenter__(self):
         return self
@@ -67,12 +70,17 @@ class _FakeStreamPipeline:
         return False
 
     async def watch(self, *_keys):
+        self._immediate = True
         return True
 
-    async def xrevrange(self, key, max="+", min="-", count=1):
-        return await self._redis.xrevrange(key, max=max, min=min, count=count)
+    def xrevrange(self, key, max="+", min="-", count=1):
+        if self._immediate:
+            return self._redis.xrevrange(key, max=max, min=min, count=count)
+        self._queued.append(("xrevrange", key, max, min, count))
+        return self
 
     def multi(self):
+        self._immediate = False
         self._queued.clear()
 
     def hgetall(self, key):
@@ -107,6 +115,8 @@ class _FakeStreamPipeline:
             elif kind == "xrange":
                 entries = list(self._redis.streams.get(op[1], []))
                 results.append(entries[: op[4]] if op[4] is not None else entries)
+            elif kind == "xrevrange":
+                results.append(await self._redis.xrevrange(op[1], max=op[2], min=op[3], count=op[4]))
             elif kind == "xadd":
                 results.append(await self._redis.xadd(op[1], op[2], maxlen=op[3], approximate=op[4]))
             elif kind == "expire":
@@ -400,14 +410,29 @@ def _fresh_callback_cache():
     jobs_callback._probed.clear()
 
 
+@pytest.fixture(scope="session")
+def _job_database_template(tmp_path_factory):
+    path = tmp_path_factory.mktemp("jobs") / "template.db"
+    file_engine(path).dispose()
+    return path
+
+
 @pytest.fixture
-def job_sessions(monkeypatch):
-    """In-memory job database with no owner loop, no monitored jobs and no chat wake-ups."""
+def job_sessions(monkeypatch, tmp_path, _job_database_template):
+    """Job database with no owner loop, no monitored jobs and no chat wake-ups.
+
+    A file, so every thread has its own connection as in production: monitors and
+    callbacks use the database at the same time, and on one shared connection a commit
+    or rollback of either would end the other's transaction.
+    """
 
     async def no_wake(*_args, **_kwargs):
         return None
 
-    engine = memory_engine()
+    path = shutil.copy(_job_database_template, tmp_path / "jobs.db")
+    engine = create_engine(
+        f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 30}
+    )
     sessions = sessionmaker(bind=engine)
     monkeypatch.setattr(jobs_state, "SessionLocal", sessions)
     share_factory(monkeypatch, sessions)

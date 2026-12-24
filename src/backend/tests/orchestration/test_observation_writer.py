@@ -119,3 +119,24 @@ async def test_published_events_reach_the_durable_store_in_order(tmp_path):
         ]
     engine.dispose()
     await asyncio.sleep(0)
+
+
+def test_a_lingering_writer_joins_a_burst_and_flush_ends_the_wait():
+    writer = ObservationWriter(linger_s=30)
+    batches = []
+
+    def write(sink, records):
+        batches.append(list(records))
+
+    for index in range(3):
+        writer.submit("sink", write, "run", [index])
+        time.sleep(0.02)
+    assert batches == []
+    started = time.monotonic()
+    assert writer.flush(5)
+    assert time.monotonic() - started < 5
+    assert batches == [[0, 1, 2]]
+    # The writer keeps working after a flush.
+    writer.submit("sink", write, "run", [3])
+    assert writer.flush(5)
+    assert batches == [[0, 1, 2], [3]]

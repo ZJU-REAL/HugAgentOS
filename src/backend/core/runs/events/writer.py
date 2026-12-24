@@ -13,6 +13,7 @@ import core.runs.ownership as ownership
 from core.llm.constants import HUMAN_INTERACTION_STREAM_TTL_SECONDS
 from core.runs import constants as run_constants
 import core.runs.journal as run_journal
+from core.db.threads import run_db
 from core.infra.logging import get_logger
 from core.runs.events.store import RunEventStream
 from core.runs.journal import RunJournal
@@ -150,9 +151,9 @@ async def _write_terminal_to_stream(
         term_event["_cancelled"] = True
     try:
         journal = ownership.journal()
-        error_offset = journal.allocate_event_offset(run_id, terminal=True)
+        error_offset = await run_db(journal.allocate_event_offset, run_id, terminal=True)
         await xadd_event(run_id, error_offset, err_event)
-        terminal_offset = journal.allocate_event_offset(run_id, terminal=True)
+        terminal_offset = await run_db(journal.allocate_event_offset, run_id, terminal=True)
         await xadd_event(run_id, terminal_offset, term_event)
         await expire_stream(run_id)
     except Exception as exc:

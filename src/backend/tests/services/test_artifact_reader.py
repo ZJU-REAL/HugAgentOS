@@ -1,5 +1,4 @@
 """Cached artifact text: hit, miss, ownership and parse errors."""
-from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -9,63 +8,43 @@ from core.files.artifacts import reader as ar
 from core.files.constants import SOURCE_AI_GENERATED, SOURCE_USER_UPLOAD
 from core.files.content import file_parser
 from core.infra.exceptions import StorageError
-from tests.db_support import share_factory
+from core.db.models import Artifact
+from core.infra.time import utc_now
 
 
 def _make_artifact_row(**overrides):
-    """Build a SimpleNamespace mimicking the Artifact ORM row."""
     defaults = dict(
         artifact_id="ua_test123",
         user_id="user_1",
-        chat_id="chat_1",
+        type="document",
+        title="doc.txt",
         filename="doc.txt",
         mime_type="text/plain",
         storage_key="uploads/user_1/doc.txt",
-        parsed_text=None,
-        summary=None,
-        parsed_at=None,
-        parse_error=None,
-        deleted_at=None,
+        storage_url="",
         size_bytes=100,
         extra_data={"source": "user_upload"},
     )
     defaults.update(overrides)
-    return SimpleNamespace(**defaults)
+    return Artifact(**defaults)
 
 
-class _FakeQuery:
-    def __init__(self, row):
-        self._row = row
+@pytest.fixture()
+def bind_row(memory_sessions):
+    """Store the row in a real database; returns a reader of its current state."""
+    def bind(row):
+        with memory_sessions() as db:
+            if row is not None:
+                db.add(row)
+                db.commit()
 
-    def filter(self, *args, **kwargs):
-        return self
+        def current(artifact_id="ua_test123"):
+            with memory_sessions() as db:
+                return db.get(Artifact, artifact_id)
 
-    def first(self):
-        return self._row
+        return current
 
-
-class _FakeSession:
-    def __init__(self, row):
-        self._row = row
-        self.committed = False
-
-    def query(self, _model):
-        return _FakeQuery(self._row)
-
-    def commit(self):
-        self.committed = True
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-def _bind_row(monkeypatch, row) -> _FakeSession:
-    sess = _FakeSession(row)
-    share_factory(monkeypatch, lambda: sess)
-    return sess
+    return bind
 
 
 @pytest.mark.parametrize(
@@ -74,46 +53,79 @@ def _bind_row(monkeypatch, row) -> _FakeSession:
         pytest.param({"parsed_text": "cached content"}, "ua_test123", None, "cached content", True, id="cache_hit"),
         pytest.param({"user_id": "owner_a", "parsed_text": "secret"}, "ua_test123", "attacker_b", "", False, id="permission_denied"),
         pytest.param({"user_id": "owner_a", "parsed_text": "ok content"}, "ua_test123", "owner_a", "ok content", False, id="permission_ok"),
-        pytest.param({"parsed_text": "content", "deleted_at": datetime.utcnow()}, "ua_test123", None, "", False, id="deleted_artifact"),
+        pytest.param({"parsed_text": "content", "deleted_at": utc_now()}, "ua_test123", None, "", False, id="deleted_artifact"),
         pytest.param(None, "ua_nonexistent", None, "", False, id="missing_artifact"),
     ],
 )
-def test_fetch_parsed_text_lookup_cases(monkeypatch, row_overrides, file_id, user_id, expected, check_uncommitted):
+def test_fetch_parsed_text_lookup_cases(bind_row, row_overrides, file_id, user_id, expected, check_uncommitted):
     row = None if row_overrides is None else _make_artifact_row(**row_overrides)
-    sess = _bind_row(monkeypatch, row)
+    current = bind_row(row)
+    written = current() and current().updated_at
     kwargs = {} if user_id is None else {"user_id": user_id}
     assert ar.fetch_parsed_text(file_id, **kwargs) == expected
     if check_uncommitted:
-        assert not sess.committed  # no DB write on hit
+        assert current().updated_at == written  # no DB write on hit
 
 
-def test_fetch_parsed_text_miss_triggers_parse_and_cache(monkeypatch):
-    row = _make_artifact_row(parsed_text=None, filename="a.txt")
-    sess = _bind_row(monkeypatch, row)
+def test_fetch_parsed_text_miss_triggers_parse_and_cache(monkeypatch, bind_row):
+    current = bind_row(_make_artifact_row(parsed_text=None, filename="a.txt"))
     monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"raw bytes"))
     monkeypatch.setattr(file_parser, "parse_file", lambda b, name: "parsed text content")
 
     assert ar.fetch_parsed_text("ua_test123") == "parsed text content"
+    row = current()
     assert row.parsed_text == "parsed text content"
     assert row.summary
     assert row.parsed_at is not None
-    assert sess.committed
 
 
-def test_fetch_parsed_text_parse_error_records(monkeypatch):
-    row = _make_artifact_row(parsed_text=None)
-    _bind_row(monkeypatch, row)
+def test_a_file_replaced_while_it_is_parsed_keeps_no_text_of_the_old_one(monkeypatch, bind_row, memory_sessions):
+    current = bind_row(_make_artifact_row())
+
+    def replaced_meanwhile(_data, _name):
+        with memory_sessions() as db:
+            db.get(Artifact, "ua_test123").storage_key = "file_versions/ua_test123/v2"
+            db.commit()
+        return "text of the old version"
+
+    monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=lambda key: b"raw"))
+    monkeypatch.setattr(file_parser, "parse_file", replaced_meanwhile)
+    ar.fetch_parsed_text("ua_test123")
+    assert current().parsed_text is None
+
+
+@pytest.mark.parametrize(
+    ("row_key", "expected"),
+    [
+        pytest.param("file_versions/gen1/v2", "file_versions/gen1/v2", id="edited_file"),
+        pytest.param("artifacts/gen1", "artifacts/gen1.png", id="placeholder_uses_the_registry"),
+        pytest.param(None, "artifacts/gen1.png", id="no_row_uses_the_registry"),
+    ],
+)
+def test_the_database_key_wins_over_the_record_of_the_files_creation(monkeypatch, bind_row, row_key, expected):
+    from core.files.artifacts import refs, store
+
+    monkeypatch.setattr(store, "get_artifact", lambda _id: {"storage_key": "artifacts/gen1.png", "name": "a.png"})
+    if row_key is not None:
+        bind_row(_make_artifact_row(artifact_id="gen1", storage_key=row_key))
+        assert refs.stored_artifact_key("gen1", row_key) == expected
+    else:
+        bind_row(None)
+    assert ar.resolve_artifact_storage("gen1")[0] == expected
+
+
+def test_fetch_parsed_text_parse_error_records(monkeypatch, bind_row):
+    current = bind_row(_make_artifact_row(parsed_text=None))
 
     def _raise(_key):
         raise StorageError("download", "disk err")
 
     monkeypatch.setattr(storage_mod, "get_storage", lambda: SimpleNamespace(download_bytes=_raise))
     assert ar.fetch_parsed_text("ua_test123") == ""
-    assert row.parse_error is not None
-    assert "StorageError" in row.parse_error
+    assert "StorageError" in current().parse_error
 
 
-def test_load_artifact_meta_returns_shape(monkeypatch):
+def test_load_artifact_meta_returns_shape(bind_row):
     row = _make_artifact_row(
         filename="data.xlsx",
         mime_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -121,7 +133,7 @@ def test_load_artifact_meta_returns_shape(monkeypatch):
         summary="Sheet 1: Employees",
         parsed_text="long parsed content",
     )
-    _bind_row(monkeypatch, row)
+    bind_row(row)
 
     meta = ar.load_artifact_meta("ua_test123")
     assert meta is not None
@@ -137,11 +149,11 @@ def test_load_artifact_meta_returns_shape(monkeypatch):
     ("row_overrides", "kwargs"),
     [
         pytest.param({"user_id": "owner_a"}, {"user_id": "attacker_b"}, id="permission_denied"),
-        pytest.param({"deleted_at": datetime.utcnow()}, {}, id="deleted"),
+        pytest.param({"deleted_at": utc_now()}, {}, id="deleted"),
     ],
 )
-def test_load_artifact_meta_unavailable(monkeypatch, row_overrides, kwargs):
-    _bind_row(monkeypatch, _make_artifact_row(**row_overrides))
+def test_load_artifact_meta_unavailable(bind_row, row_overrides, kwargs):
+    bind_row(_make_artifact_row(**row_overrides))
     assert ar.load_artifact_meta("ua_test123", **kwargs) is None
 
 

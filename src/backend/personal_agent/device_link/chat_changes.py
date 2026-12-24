@@ -141,6 +141,7 @@ def _bulk(state):
     """Bulk statements bypass the session's lists of changed rows: find the chats they will touch first."""
     from core.db.models import ChatMessage, ChatSession
     from core.db.models.chat_runs import ChatRun
+    from personal_agent.conversation.live import message_chats
 
     if not (state.is_update or state.is_delete) or state.bind_mapper is None:
         return
@@ -152,7 +153,10 @@ def _bulk(state):
     if state.is_update and values and values <= QUIET_COLUMNS:
         return
     try:
-        chats = set(state.session.execute(select(model.chat_id).where(where)).scalars())
+        if model is ChatMessage:
+            chats = message_chats(state.session, where)
+        else:
+            chats = set(state.session.execute(select(model.chat_id).where(where)).scalars())
     except Exception as exc:  # noqa: BLE001 - a missed report must never fail the write
         logger.warning("device_chat_changes_failed", error=type(exc).__name__)
         return

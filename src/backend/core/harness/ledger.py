@@ -41,14 +41,17 @@ def _insert_cursor_if_missing(db, model: type[Any], values: dict[str, Any]) -> N
 
 def _reserve(db, model: type[Any], run_id: str, column, count: int = 1) -> int:
     """Reserve ``count`` consecutive sequence numbers and return the last one."""
-    _insert_cursor_if_missing(db, model, {"run_id": run_id, column.key: 0})
-    value = db.execute(
+    advance = (
         update(model)
         .where(model.run_id == run_id)
         .values({column.key: column + count})
         .returning(column)
         .execution_options(synchronize_session=False)
-    ).scalar_one()
+    )
+    value = db.execute(advance).scalar_one_or_none()
+    if value is None:  # the run's first record
+        _insert_cursor_if_missing(db, model, {"run_id": run_id, column.key: 0})
+        value = db.execute(advance).scalar_one()
     return int(value)
 
 
@@ -56,8 +59,9 @@ def _previous_failed_attempt(db, attempt: UsageAttempt) -> int | None:
     """A tool effect's retry links to its latest failed physical attempt."""
     if attempt.kind != "tool" or not attempt.effect_id:
         return None
+    db.flush()  # an earlier attempt of this effect may be in the same batch
     previous = (
-        db.query(HarnessUsageAttempt)
+        db.query(HarnessUsageAttempt.attempt_seq)
         .filter(
             HarnessUsageAttempt.run_id == attempt.run_id,
             HarnessUsageAttempt.kind == attempt.kind,

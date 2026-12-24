@@ -51,7 +51,7 @@ CONFIG_GROUP_LABELS = {
 # Env var naming the desktop capabilities root; read by runtime_env, os_gate and features/desktop paths.
 CAPS_ROOT_ENV = "HUGAGENT_CAPS_ROOT"
 
-# Values that switch a default-on env flag off (core/config/runtime_settings scheduler switches).
+# Values that switch a default-on flag off (core/config/runtime_settings scheduler switches, SystemConfigService.is_on).
 SWITCH_OFF_VALUES = ("0", "false", "no", "off")
 
 # Timezone of the nightly schedulers' cron expressions and day locks (runtime_settings, orchestration/workers).

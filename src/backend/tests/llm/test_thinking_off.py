@@ -229,7 +229,7 @@ async def test_the_prompt_switch_is_applied_to_the_latest_user_message(monkeypat
         await model._call_api(
             "m", [Msg(name="x", role=role, content=[TextBlock(text=text)]) for role, text in history]
         )
-    marked = ["/no_think" in json.dumps(row["content"], ensure_ascii=False) for row in sent["messages"]]
+    marked = ["/no_think" in json.dumps(row["content"], ensure_ascii=False) for row in sent["extra_body"]["messages"]]
     assert marked == [False, False, True]
 
 

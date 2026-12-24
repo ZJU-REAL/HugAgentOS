@@ -7,7 +7,6 @@ import socket
 
 import pytest
 from api.routes.v1 import admin_mcp_servers as admin_mcp_routes
-from api.routes.v1.catalog import _load_owned_capability_items
 from core.capabilities.constants import KIND_MCP
 from core.capabilities.mcp import management
 from core.capabilities.mcp.management import (
@@ -26,6 +25,7 @@ from features.marketplace import (
     mcp_revalidation,
     mcp_submissions,
 )
+from features.marketplace.api.catalog_ownership import _load_owned_capability_items
 from features.marketplace.models import (
     McpMarketInstallation,
     McpMarketItem,
@@ -70,21 +70,31 @@ async def test_submit_snapshots_without_credentials_then_approve(db, monkeypatch
     source = _private_server(db)
     _patch_probe(monkeypatch)
     result = await submit_server(source)
-    submission = db.query(McpMarketSubmission).filter_by(submission_id=result["submission_id"]).one()
+    submission = (
+        db.query(McpMarketSubmission).filter_by(submission_id=result["submission_id"]).one()
+    )
     assert submission.status == "pending"
     assert submission.auth_schema == [
-        {"key": "Authorization", "label": "Authorization", "target": "header", "required": True, "secret": True}
+        {
+            "key": "Authorization",
+            "label": "Authorization",
+            "target": "header",
+            "required": True,
+            "secret": True,
+        }
     ]
     assert "publisher-secret" not in str(submission.auth_schema)
     assert submission.tools_json == _tools("search_documents")
 
-    reviewed = await mcp_submissions.review_submission(submission.submission_id, approve=True, reviewed_by="admin")
+    reviewed = await mcp_submissions.review_submission(
+        submission.submission_id, approve=True, reviewed_by="admin"
+    )
     assert reviewed["status"] == "approved"
     item = db.query(McpMarketItem).filter_by(slug=submission.slug).one()
     version = db.query(McpMarketVersion).filter_by(version_id=item.latest_version_id).one()
-    assert item.source == "community" and version.tool_hash == tool_snapshot_hash(_tools("search_documents"))
-
-
+    assert item.source == "community" and version.tool_hash == tool_snapshot_hash(
+        _tools("search_documents")
+    )
 
 
 @pytest.mark.asyncio
@@ -93,30 +103,41 @@ async def test_market_installed_private_server_cannot_submit_again(db):
     source = _private_server(db)
     db.add(
         McpMarketInstallation(
-            install_id="mcpins_no_resubmit", slug=item.slug, version_id=version.version_id,
-            server_id=source.server_id, owner_user_id="u1", status="active",
+            install_id="mcpins_no_resubmit",
+            slug=item.slug,
+            version_id=version.version_id,
+            server_id=source.server_id,
+            owner_user_id="u1",
+            status="active",
         )
     )
     db.commit()
     _, mcps = _load_owned_capability_items(db, "u1")
-    assert next(row for row in mcps if row["id"] == source.server_id)["marketplace_installed"] is True
+    assert (
+        next(row for row in mcps if row["id"] == source.server_id)["marketplace_installed"] is True
+    )
     with pytest.raises(BadRequestError, match="不能再次申请上架"):
         await submit_server(source)
 
 
 @pytest.mark.asyncio
 async def test_submission_strips_query_secret_into_install_schema(db, monkeypatch):
-    source = _private_server(db, url="https://mcp.example.test/mcp?key=publisher-secret&locale=zh-CN")
+    source = _private_server(
+        db, url="https://mcp.example.test/mcp?key=publisher-secret&locale=zh-CN"
+    )
     _patch_probe(monkeypatch)
     submitted = await submit_server(source)
     row = db.query(McpMarketSubmission).filter_by(submission_id=submitted["submission_id"]).one()
     assert row.url == "https://mcp.example.test/mcp?locale=zh-CN"
     assert row.auth_schema[-1] == {
-        "key": "QUERY_KEY", "label": "key", "target": "query", "name": "key", "required": True, "secret": True,
+        "key": "QUERY_KEY",
+        "label": "key",
+        "target": "query",
+        "name": "key",
+        "required": True,
+        "secret": True,
     }
     assert "publisher-secret" not in str(row.url) and "publisher-secret" not in str(row.auth_schema)
-
-
 
 
 @pytest.mark.asyncio
@@ -142,8 +163,13 @@ async def test_marketplace_first_admin_source_is_reused_on_global_install(db, mo
 @pytest.mark.asyncio
 async def test_user_install_reuses_admin_managed_credentials_without_exposing_them(db, monkeypatch):
     source, published = await _publish_admin_source(db, monkeypatch, "shared_market_source")
-    listed = mcp_listing.get_market_item(db, published["slug"], owner_user_id="u2", viewer_user_id="u2")
-    assert listed["credentials_managed_by_admin"] is True and listed["requires_user_credentials"] is False
+    listed = mcp_listing.get_market_item(
+        db, published["slug"], owner_user_id="u2", viewer_user_id="u2"
+    )
+    assert (
+        listed["credentials_managed_by_admin"] is True
+        and listed["requires_user_credentials"] is False
+    )
     assert "publisher-secret" not in json.dumps(listed)
 
     installed = await _install_market(published["slug"], "u2")
@@ -155,18 +181,19 @@ async def test_user_install_reuses_admin_managed_credentials_without_exposing_th
     assert source.is_enabled is False and source.extra_config["market_source_only"] is True
 
 
-
-
-
-
 @pytest.mark.asyncio
-async def test_market_edit_can_require_installer_credentials_without_reusing_source(db, monkeypatch):
+async def test_market_edit_can_require_installer_credentials_without_reusing_source(
+    db, monkeypatch
+):
     source, published = await _publish_admin_source(db, monkeypatch, "installer_auth_source")
     updated = mcp_administration.update_market_item(
         db, published["slug"], requires_auth=True, credential_mode="installer"
     )
     assert updated["requires_auth"] is True and updated["credentials_managed_by_admin"] is False
-    assert updated["requires_user_credentials"] is True and updated["auth_config"]["credential_mode"] == "installer"
+    assert (
+        updated["requires_user_credentials"] is True
+        and updated["auth_config"]["credential_mode"] == "installer"
+    )
     assert decrypt_mcp_headers(source.headers)["Authorization"] == "Bearer publisher-secret"
     with pytest.raises(BadRequestError, match="请填写安装凭据"):
         await _install_market(published["slug"], "u2")
@@ -176,10 +203,16 @@ async def test_market_edit_can_require_installer_credentials_without_reusing_sou
 async def test_market_edit_sets_admin_token_and_keeps_it_out_of_responses(db, monkeypatch):
     source, published = await _publish_admin_source(db, monkeypatch, "edited_admin_auth_source")
     updated = mcp_administration.update_market_item(
-        db, published["slug"], requires_auth=True, credential_mode="admin",
+        db,
+        published["slug"],
+        requires_auth=True,
+        credential_mode="admin",
         managed_credentials={"Authorization": "Bearer centrally-managed"},
     )
-    assert updated["credentials_managed_by_admin"] is True and updated["requires_user_credentials"] is False
+    assert (
+        updated["credentials_managed_by_admin"] is True
+        and updated["requires_user_credentials"] is False
+    )
     assert updated["auth_config"]["credential_mode"] == "admin"
     assert "centrally-managed" not in json.dumps(updated)
     db.refresh(source)
@@ -188,26 +221,30 @@ async def test_market_edit_sets_admin_token_and_keeps_it_out_of_responses(db, mo
 
     installed = await _install_market(published["slug"], "u2")
     private_server = db.query(AdminMcpServer).filter_by(server_id=installed["server_id"]).one()
-    assert decrypt_mcp_headers(private_server.headers)["Authorization"] == "Bearer centrally-managed"
-
-
-
-
-
-
+    assert (
+        decrypt_mcp_headers(private_server.headers)["Authorization"] == "Bearer centrally-managed"
+    )
 
 
 @pytest.mark.asyncio
 async def test_admin_token_given_at_creation_serves_users_without_being_shown(db, monkeypatch):
     _patch_probe(monkeypatch, tools=_tools("search_documents"))
-    monkeypatch.setattr(admin_mcp_routes, "_probe_connectivity", mcp_publishing.probe_mcp_connectivity)
+    monkeypatch.setattr(
+        admin_mcp_routes, "_probe_connectivity", mcp_publishing.probe_mcp_connectivity
+    )
     monkeypatch.setattr(admin_mcp_routes, "_refresh_caches", lambda: None)
     await admin_mcp_routes.create_mcp_server(
         admin_mcp_routes.McpServerCreateRequest(
-            server_id="admin_token_mcp", display_name="Admin Token MCP",
-            description="Uses one administrator token", transport="streamable_http",
-            url="https://mcp.example.test/mcp", publish_to_marketplace=True, market_requires_auth=True,
-            market_auth_type="token", market_auth_header="Authorization", market_auth_prefix="Bearer ",
+            server_id="admin_token_mcp",
+            display_name="Admin Token MCP",
+            description="Uses one administrator token",
+            transport="streamable_http",
+            url="https://mcp.example.test/mcp",
+            publish_to_marketplace=True,
+            market_requires_auth=True,
+            market_auth_type="token",
+            market_auth_header="Authorization",
+            market_auth_prefix="Bearer ",
             market_admin_token="central-secret",
         )
     )
@@ -215,24 +252,29 @@ async def test_admin_token_given_at_creation_serves_users_without_being_shown(db
     assert decrypt_mcp_headers(source.headers)["Authorization"] == "Bearer central-secret"
     assert "central-secret" not in str(source.headers)
     listed = mcp_listing.list_market_items(db, owner_user_id="u2", viewer_user_id="u2")["items"][0]
-    assert listed["credentials_managed_by_admin"] is True and listed["requires_user_credentials"] is False
+    assert (
+        listed["credentials_managed_by_admin"] is True
+        and listed["requires_user_credentials"] is False
+    )
     assert "central-secret" not in json.dumps(listed)
 
 
 @pytest.mark.asyncio
 async def test_move_existing_published_server_removes_global_installation(db, monkeypatch):
-    source, _ = await _publish_admin_source(db, monkeypatch, "published_global", link_as_installation=True)
+    source, _ = await _publish_admin_source(
+        db, monkeypatch, "published_global", link_as_installation=True
+    )
     assert db.query(McpMarketInstallation).count() == 1
     moved = await mcp_publishing.publish_admin_server(
         source.server_id,
-        mcp_publishing.Publication(category="信息检索", version="1.0.1", link_as_installation=False),
+        mcp_publishing.Publication(
+            category="信息检索", version="1.0.1", link_as_installation=False
+        ),
     )
     db.refresh(source)
     assert moved["installed"] is False and source.is_enabled is False
     assert source.extra_config["market_source_only"] is True
     assert db.query(McpMarketInstallation).count() == 0
-
-
 
 
 @pytest.mark.asyncio
@@ -251,8 +293,14 @@ async def test_install_uses_installers_own_encrypted_credentials(db, monkeypatch
 
     # Renaming the listing reaches installed copies and leaves their credentials alone.
     edited = mcp_administration.update_market_item(
-        db, "acme-search", display_name="Acme Knowledge", description="Updated", user_intro="## 用途",
-        category="通用工具", tags=["search", "knowledge", "search"], icon="/home/mcp/knowledge.svg",
+        db,
+        "acme-search",
+        display_name="Acme Knowledge",
+        description="Updated",
+        user_intro="## 用途",
+        category="通用工具",
+        tags=["search", "knowledge", "search"],
+        icon="/home/mcp/knowledge.svg",
     )
     assert edited["updated_installations"] == 2 and edited["tags"] == ["search", "knowledge"]
     db.refresh(first_server)
@@ -270,7 +318,9 @@ def _patch_install_side_effects(monkeypatch):
     _patch_probe(monkeypatch, skip_validate=True)
 
 
-_ENDPOINT_AUTH = [{"key": "ENDPOINT", "label": "Endpoint", "target": "url", "required": True, "secret": True}]
+_ENDPOINT_AUTH = [
+    {"key": "ENDPOINT", "label": "Endpoint", "target": "url", "required": True, "secret": True}
+]
 
 
 def _seed_admin_approved(db):
@@ -282,7 +332,9 @@ def _seed_admin_approved(db):
 async def test_curated_templates_seed_once_and_materialize_user_query_key(db, monkeypatch):
     assert {"amap-maps", "gitlab-official"} <= set(mcp_curated.ensure_curated_market_items(db))
     assert mcp_curated.ensure_curated_market_items(db) == []
-    gitlab_item = mcp_listing.get_market_item(db, "gitlab-official", owner_user_id="u2", viewer_user_id="u2")
+    gitlab_item = mcp_listing.get_market_item(
+        db, "gitlab-official", owner_user_id="u2", viewer_user_id="u2"
+    )
     assert gitlab_item["auth_config"]["default_method"] == "oauth2"
     assert gitlab_item["supports_admin_credentials"] is False
     assert [method["type"] for method in gitlab_item["auth_config"]["methods"]] == ["oauth2"]
@@ -292,9 +344,15 @@ async def test_curated_templates_seed_once_and_materialize_user_query_key(db, mo
     installed = await _install_market("amap-maps", "u2", {"AMAP_API_KEY": "user-amap-key"})
     server = db.query(AdminMcpServer).filter_by(server_id=installed["server_id"]).one()
     assert server.url == "https://mcp.amap.com/mcp" and "user-amap-key" not in str(server.headers)
-    runtime_url, runtime_headers = materialize_mcp_http_connection(server.url, decrypt_mcp_headers(server.headers))
+    runtime_url, runtime_headers = materialize_mcp_http_connection(
+        server.url, decrypt_mcp_headers(server.headers)
+    )
     assert runtime_url == "https://mcp.amap.com/mcp?key=user-amap-key" and runtime_headers == {}
-    assert server.tools_json == actual_tools and server.owner_user_id == "u2" and server.icon == "/home/brands/amap.png"
+    assert (
+        server.tools_json == actual_tools
+        and server.owner_user_id == "u2"
+        and server.icon == "/home/brands/amap.png"
+    )
 
 
 @pytest.mark.asyncio
@@ -358,11 +416,11 @@ async def test_review_rechecks_live_snapshot(db, monkeypatch):
     submitted = await submit_server(source)
     _patch_probe(monkeypatch, tools=_tools("changed_after_submission"))
     with pytest.raises(BadRequestError, match="重新提交"):
-        await mcp_submissions.review_submission(submitted["submission_id"], approve=True, reviewed_by="admin")
+        await mcp_submissions.review_submission(
+            submitted["submission_id"], approve=True, reviewed_by="admin"
+        )
     assert db.query(McpMarketSubmission).one().status == "pending"
     assert db.query(McpMarketItem).count() == 0
-
-
 
 
 @pytest.mark.asyncio
@@ -373,7 +431,9 @@ async def test_manual_admin_revalidation_accepts_drift_as_new_version(db, monkey
     result = await mcp_revalidation.revalidate_market_item("acme-search", accept_changes=True)
     assert result["status"] == "active" and result["snapshot_accepted"] is True
     assert result["previous_version"] == "1.0.0" and result["version"] == "1.0.1"
-    versions = {row.version: row for row in db.query(McpMarketVersion).filter_by(slug="acme-search").all()}
+    versions = {
+        row.version: row for row in db.query(McpMarketVersion).filter_by(slug="acme-search").all()
+    }
     assert set(versions) == {"1.0.0", "1.0.1"}
     assert versions["1.0.0"].tool_hash == old_version.tool_hash
     assert versions["1.0.1"].tool_hash == tool_snapshot_hash(changed_tools)
@@ -390,34 +450,53 @@ async def test_manual_admin_revalidation_accepts_drift_as_new_version(db, monkey
     ],
     ids=["periodic_never_auto_accepts", "manual_rejects_empty_snapshot"],
 )
-async def test_revalidation_rejects_unaccepted_or_empty_drift(db, monkeypatch, tools, accept_changes, reason_substr):
+async def test_revalidation_rejects_unaccepted_or_empty_drift(
+    db, monkeypatch, tools, accept_changes, reason_substr
+):
     _seed_admin_approved(db)
     _patch_probe(monkeypatch, tools=tools)
-    result = await mcp_revalidation.revalidate_market_item("acme-search", accept_changes=accept_changes)
+    result = await mcp_revalidation.revalidate_market_item(
+        "acme-search", accept_changes=accept_changes
+    )
     assert result["status"] == "changed"
     if reason_substr:
         assert reason_substr in result["status_reason"]
     assert db.query(McpMarketVersion).filter_by(slug="acme-search").count() == 1
 
 
-
-
 def test_curated_rename_reaches_listing_and_untouched_installs(db):
     mcp_curated.ensure_curated_market_items(db)
     item = db.query(McpMarketItem).filter_by(slug="notion-official").one()
     item.display_name = "Notion MCP"
-    for owner, server_id, name in (("u1", "srv_kept", "Notion MCP"), ("u2", "srv_renamed", "我的笔记")):
-        db.add(AdminMcpServer(server_id=server_id, display_name=name, transport="streamable_http", url="https://mcp.notion.com/mcp"))
-        db.add(McpMarketInstallation(
-            install_id=f"inst_{server_id}", slug="notion-official", version_id=item.latest_version_id,
-            server_id=server_id, owner_user_id=owner, installed_by=owner,
-        ))
+    for owner, server_id, name in (
+        ("u1", "srv_kept", "Notion MCP"),
+        ("u2", "srv_renamed", "我的笔记"),
+    ):
+        db.add(
+            AdminMcpServer(
+                server_id=server_id,
+                display_name=name,
+                transport="streamable_http",
+                url="https://mcp.notion.com/mcp",
+            )
+        )
+        db.add(
+            McpMarketInstallation(
+                install_id=f"inst_{server_id}",
+                slug="notion-official",
+                version_id=item.latest_version_id,
+                server_id=server_id,
+                owner_user_id=owner,
+                installed_by=owner,
+            )
+        )
     db.commit()
     mcp_curated.ensure_curated_market_items(db)
     db.refresh(item)
     assert item.display_name == "Notion"
     assert {row.server_id: row.display_name for row in db.query(AdminMcpServer).all()} == {
-        "srv_kept": "Notion", "srv_renamed": "我的笔记",
+        "srv_kept": "Notion",
+        "srv_renamed": "我的笔记",
     }
 
 
@@ -440,7 +519,10 @@ async def test_dns_failure_during_revalidation_keeps_listing_active(db, monkeypa
 def test_mcp_visibility_uses_shared_marketplace_scope(db):
     item, _ = _approved_market(db)
     listing.set_listing_visibility(
-        db, KIND_MCP, item.slug, visibility="scoped",
+        db,
+        KIND_MCP,
+        item.slug,
+        visibility="scoped",
         grants=[{"principal_type": "user", "principal_id": "u2"}],
     )
     visible = mcp_listing.list_market_items(db, owner_user_id="u2", viewer_user_id="u2")
@@ -455,10 +537,10 @@ async def test_delisted_item_blocks_user_install_but_not_admin_install(db, monke
     listing.set_listing_enabled(db, KIND_MCP, item.slug, False)
     with pytest.raises(ResourceNotFoundError):
         await _install_market(item.slug, "u2", {"Authorization": "Bearer u2"})
-    installed = await _install_market(item.slug, None, {"Authorization": "Bearer global"}, installed_by="admin")
+    installed = await _install_market(
+        item.slug, None, {"Authorization": "Bearer global"}, installed_by="admin"
+    )
     assert installed["action"] == "installed"
-
-
 
 
 @pytest.mark.asyncio

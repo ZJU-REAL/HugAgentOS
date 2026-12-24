@@ -43,7 +43,7 @@ class RetrievalMCP(MCPServer):
         tools = await super().list_tools()
         try:
             from extensions.mcp_servers.retrieve_dataset_content_mcp.wiki_impl import wiki_supported
-            if wiki_supported():
+            if await asyncio.to_thread(wiki_supported):
                 return tools
         except Exception as exc:
             _LOGGER.warning("wiki capability probe failed, hiding wiki tools: %s", exc)

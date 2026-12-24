@@ -71,6 +71,12 @@ if last ~= ARGV[1] then return false end
 return redis.call('XADD', KEYS[1], 'MAXLEN', '~', ARGV[3], '*', 'data', ARGV[2])
 """
 
+def _checkpoint_interval() -> int:
+    """A projection checkpoint is written at least once every this many event offsets,
+    always before the log can trim an event the last one does not hold."""
+    return min(64, max(1, MAXLEN // 2))
+
+
 def redis_stream_key(run_id: str) -> str:
     return _REDIS_KEY.format(run_id=run_id)
 
@@ -155,9 +161,8 @@ class RedisRunEventStream:
         if len(state["tools"]) > len(previous["tools"]):
             dirty.update(range(len(previous["tools"]), len(state["tools"])))
         history_dirty = history_dirty or event.get("type") in _RESET_TYPES
-        interval = min(64, max(1, MAXLEN // 2))
         distance = offset - previous.get("_checkpoint_offset", 0) if offset else count
-        checkpoint = distance >= interval or event.get("type") in {
+        checkpoint = distance >= _checkpoint_interval() or event.get("type") in {
             "run_started",
             "steer_applied",
             "__terminal__",
@@ -242,12 +247,18 @@ class RedisRunEventStream:
         raise RuntimeError(f"Run {run_id}: event append exceeded 8 transaction conflicts")
 
     async def capture(self, run_id: str) -> Tuple[Optional[Dict[str, Any]], str]:
-        async with get_redis().pipeline(transaction=True) as pipe:
-            pipe.hgetall(self._snapshot_key(run_id))
-            pipe.xrange(self._key(run_id), min="-", max="+")
-            raw, entries = await pipe.execute()
-        state = self.projection.decode_checkpoint(raw)
-        decoded = self._decode(entries)
+        """The projection up to the log's last entry, and that entry's cursor.
+
+        Checkpoint and log are read in one transaction. The events after the
+        checkpoint are the newest few entries, so only the log's tail is read,
+        whatever the run's length; the whole log is read only when that tail
+        does not reach back to the checkpoint.
+        """
+        # Every event after a checkpoint, with room to spare.
+        tail = 2 * _checkpoint_interval()
+        state, decoded, complete = await self._checkpoint_and_log(run_id, tail=tail)
+        if not complete:
+            state, decoded, _ = await self._checkpoint_and_log(run_id, tail=None)
         if state is not None:
             floor = state["event_offset"]
             state["_checkpoint_offset"] = floor
@@ -255,6 +266,30 @@ class RedisRunEventStream:
                 if int(event.get("_offset") or 0) > floor:
                     state = self.projection.fold_projection(state, event)
         return state, decoded[-1][0] if decoded else EVENT_CURSOR_START
+
+    async def _checkpoint_and_log(
+        self, run_id: str, *, tail: Optional[int]
+    ) -> Tuple[Optional[Dict[str, Any]], List[Entry], bool]:
+        """(checkpoint, log entries oldest first, whether every event after it is there)."""
+        async with get_redis().pipeline(transaction=True) as pipe:
+            pipe.hgetall(self._snapshot_key(run_id))
+            if tail is None:
+                pipe.xrange(self._key(run_id), min="-", max="+")
+            else:
+                pipe.xrevrange(self._key(run_id), max="+", min="-", count=tail)
+            raw, entries = await pipe.execute()
+        state = self.projection.decode_checkpoint(raw)
+        if tail is None:
+            return state, self._decode(entries), True
+        decoded = self._decode(reversed(entries or ()))
+        if len(entries or ()) < tail:
+            return state, decoded, True
+        # Offsets only grow along the log: one at or before the checkpoint proves the
+        # entries left out are older still. Without a checkpoint only the cursor is needed.
+        reached = bool(decoded) and (
+            state is None or 0 < int(decoded[0][1].get("_offset") or 0) <= state["event_offset"]
+        )
+        return state, decoded, reached
 
     async def read(self, run_id: str, *, after: str = EVENT_CURSOR_START, limit: Optional[int] = None) -> List[Entry]:
         return self._decode(await get_redis().xrange(

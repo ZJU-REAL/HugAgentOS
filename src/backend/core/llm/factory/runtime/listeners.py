@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from core.llm.factory.request import AgentRequest
 from core.llm.factory.runtime import evidence as factory_evidence_helpers
 
@@ -59,7 +61,8 @@ async def runtime_listeners(
         factory_evidence_helpers.cache_compaction_execution_surface(agent, system_prompt, surface)
         try:
             next_manifest = _manifest_for_surface(surface)
-            next_bundle = _bind_manifest(next_manifest)
+            # Resolving the bound assets' versions reads the database.
+            next_bundle = await asyncio.to_thread(_bind_manifest, next_manifest)
             agent.bind_execution_surface(next_manifest, bundle=next_bundle)
             _log.info(
                 "[manifest] generation=%s aggregate=%s",
@@ -69,7 +72,9 @@ async def runtime_listeners(
         except Exception as exc:  # evidence refresh must not fail the turn
             _log.warning("[manifest] surface generation refresh unavailable: %s", exc)
             try:
-                agent.bind_execution_surface(None, bundle=_bind_manifest(None))
+                agent.bind_execution_surface(
+                    None, bundle=await asyncio.to_thread(_bind_manifest, None)
+                )
             except Exception as fallback_error:  # pragma: no cover - last-resort availability path
                 from core.infra.failures import record_best_effort_failure
                 record_best_effort_failure('core.llm.factory.runtime.listeners:_publish_surface_generation', fallback_error)

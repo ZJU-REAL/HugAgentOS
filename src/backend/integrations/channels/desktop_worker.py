@@ -1,21 +1,24 @@
 """Desktop worker: authorized cloud channel I/O with the existing local chat runtime."""
 
 from __future__ import annotations
-from features.desktop.bridge import identity as bridge_identity
 
 import asyncio
 import hashlib
 import logging
 import platform
+import time
 
 import httpx
-from integrations.channels.protocol import ChannelCaps, HistoryItem, InboundMsg, SendResult
-from integrations.channels.models import ChannelConnection
 from core.db.models import ContentBlock, UserShadow
 from core.db.threads import run_db, run_in_session
 from core.infra.exceptions import AccessDeniedError, BadRequestError
 from features.desktop.auth import bridge as bridge_auth
+from features.desktop.bridge import identity as bridge_identity
+from integrations.channels.constants import DELIVERY_LEASE_S
+from integrations.channels.models import ChannelConnection
+from integrations.channels.protocol import ChannelCaps, HistoryItem, InboundMsg, SendResult
 from integrations.channels.relay_rpc import pack_bytes, unpack_bytes
+from integrations.http_client import tls_context
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
@@ -29,7 +32,7 @@ async def cloud_post(captured, path, payload):
     if not current:
         raise AccessDeniedError("桌面云端会话已失效")
     try:
-        async with httpx.AsyncClient(timeout=25) as client:
+        async with httpx.AsyncClient(timeout=25, verify=tls_context()) as client:
             response = await client.post(
                 current["cloud_base"] + "/api/v1/channels/desktop/" + path,
                 headers=bridge_identity.cloud_headers(current),
@@ -253,11 +256,21 @@ async def run_delivery(factory, captured, identity, owner, item):
     adapter = DesktopChannelAdapter(captured, item, local_id)
     with scoped_adapter(adapter):
         task = asyncio.create_task(handle_inbound(msg))
+        renewed = time.monotonic()
         try:
             while not task.done():
                 done, _ = await asyncio.wait({task}, timeout=8)
                 bridge_identity.require_current_account(captured)
-                await cloud_post(captured, item["delivery_id"] + "/renew", {"lease": item["lease"]})
+                try:
+                    await cloud_post(
+                        captured, item["delivery_id"] + "/renew", {"lease": item["lease"]}
+                    )
+                    renewed = time.monotonic()
+                except BadRequestError:
+                    # A lost request, not a lost lease (that is AccessDeniedError): the run goes on
+                    # for as long as the cloud still holds the lease renewed last.
+                    if not done and time.monotonic() - renewed > DELIVERY_LEASE_S - 10:
+                        raise
                 if done:
                     break
             await task

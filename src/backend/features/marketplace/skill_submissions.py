@@ -20,6 +20,7 @@ _WORKFLOW = wf.SubmissionWorkflow(
     model=MarketplaceSubmission, to_dict=skill_submission_data.submission_to_dict,
     resource_name="marketplace_submission", approved_withdraw_message="技能已上架，如需下架请联系管理员",
     validate_category=skill_metadata.validate_category, reviewed_log_event="marketplace_submission_reviewed",
+    list_options=skill_submission_data.list_options(),
 )
 
 

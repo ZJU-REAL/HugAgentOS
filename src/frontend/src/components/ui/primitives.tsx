@@ -11,10 +11,13 @@ const LOGOS = new Set(['alibabacloud', 'anthropic', 'azure', 'bedrock', 'deepsee
   'ollama', 'openai', 'qwen', 'siliconcloud', 'wechat', 'wecom', 'zhipu']);
 const MONO = new Set(['anthropic', 'minimax', 'ollama', 'openai']);
 
+// 彩色标志里有近黑色的部分，深色下要反相再转回原色相
+const INK = new Set(['kimi']);
+
 export function BrandLogo({ name, size = 20 }: { name: string; size?: number }) {
   if (name === 'slack') return <Hash size={size} aria-hidden="true" />;
   if (!LOGOS.has(name)) return <Box size={size} aria-hidden="true" />;
-  return <img className={`jx-brandLogo${MONO.has(name) ? ' is-mono' : ''}`} src={`/home/logos/${name}.svg`} width={size} height={size} alt="" />;
+  return <img className={`jx-brandLogo${MONO.has(name) ? ' is-mono' : INK.has(name) ? ' is-ink' : ''}`} src={`/home/logos/${name}.svg`} width={size} height={size} alt="" />;
 }
 
 const GLYPHS: Array<[RegExp, typeof File]> = [

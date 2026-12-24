@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 import core.db.engine as engine
 import core.db.models as models
+from core.db.threads import run_db
 import core.runs.ownership as ownership
 import core.runs.runtime as runtime
 from core.runs import constants as run_constants
@@ -57,7 +58,9 @@ async def start_plan_execute_run(
         "session_messages": session_messages,
         "model_name": effective_model_name,
     }
-    run = ownership.create_run_record(
+    # Serializes the chat history and may wait on the writer slot.
+    run = await run_db(
+        ownership.create_run_record,
         on_accept=on_accept,
         chat_id=chat_id,
         user_id=user_id,
@@ -140,7 +143,9 @@ async def start_plan_generate_run(
             "uploaded_files": list(uploaded_files or []),
         },
     }
-    run = ownership.create_run_record(
+    # Serializes the chat history and may wait on the writer slot.
+    run = await run_db(
+        ownership.create_run_record,
         chat_id=chat_id,
         user_id=user_id,
         request_payload=request_payload,

@@ -352,3 +352,39 @@ async def test_deleted_chat_keeps_monitor_until_stop_confirmed(command_db):
     assert "\x03" in calls and calls[-1] == ""
     assert store.snapshot(result["task_id"])["status"] == "cancelled"
     await runtime.shutdown()
+
+
+def _running(command_db, reference):
+    row = store.create(request(), "c", None, "owner")
+    store.attach(row["task_id"], "owner", {
+        "status": "running", "session_id": row["task_id"], "stdout": "first", "execution_time_ms": 1}, reference)
+    return row["task_id"]
+
+
+@pytest.mark.parametrize("reference", [None, {"execution_id": "e", "cursor": 4}])
+def test_an_observation_without_news_stores_what_a_full_one_does(command_db, monkeypatch, reference):
+    quiet, full = _running(command_db, reference), _running(command_db, reference)
+    observed = {"status": "running", "stdout": "", "stderr": "", "execution_time_ms": 900,
+                "stdin_supported": False, "execution_cursor": 4}
+    assert store._collect_quiet(quiet, "owner", observed)
+    monkeypatch.setattr(store, "_collect_quiet", lambda *_: False)
+    assert store.collect(full, "owner", observed)
+    unlike = ("task_id", "process_id", "created_at", "lease_until", "deadline_at")
+    rows = [{k: v for k, v in store.snapshot(tid).items() if k not in unlike} for tid in (quiet, full)]
+    assert rows[0] == rows[1] and rows[0]["result_metadata"]["execution_time_ms"] == 900
+
+
+@pytest.mark.parametrize("news", [{"stdout": "x"}, {"stderr": "x"}, {"status": "exited", "exit_code": 0},
+                                  {"error": "lost"}, {"execution_cursor": 5}, {"output_omitted_chars": 3}])
+def test_an_observation_with_news_is_recorded_in_full(command_db, news):
+    tid = _running(command_db, {"execution_id": "e", "cursor": 4})
+    assert not store._collect_quiet(tid, "owner", {"status": "running", "execution_cursor": 4, **news})
+
+
+def test_a_quiet_observation_does_not_revive_a_lost_lease(command_db):
+    tid = _running(command_db, None)
+    with pytest.raises(RuntimeError, match="lease lost"):
+        store.collect(tid, "another", {"status": "running"})
+    store.release_lease(tid, "owner")
+    with pytest.raises(RuntimeError, match="lease lost"):
+        store.collect(tid, "owner", {"status": "running"})

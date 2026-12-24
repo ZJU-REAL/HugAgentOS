@@ -96,5 +96,5 @@ export function useContextUsageView(draftKey?: string) {
         ? '供应商未返回 usage，当前为后端最终请求估算'
         : '暂无上游实测快照，仅估算当前可见内容；下一次模型调用后校准';
 
-  return { breakdown, window, level, pct, note, modelName: model?.display_name || contextUsage?.modelName };
+  return { breakdown, window, level, pct, note, modelName: model?.display_name };
 }

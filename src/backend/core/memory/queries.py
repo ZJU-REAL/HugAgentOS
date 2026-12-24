@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Callable, List, Optional
 
+from core.db.threads import run_db
 from core.infra.time import as_utc, utc_now
 from core.memory.executor import run_effect
 from core.memory.retrieval_types import (
@@ -45,7 +47,8 @@ async def _run_mem0_with_retry(
     strict: bool = False,
 ) -> Any:
     for attempt in range(2):
-        memory = backend._get_memory()
+        # The first call builds the store clients over the network.
+        memory = await run_db(backend._get_memory)
         if memory is None:
             if strict:
                 raise RuntimeError("memory store unavailable")
@@ -95,77 +98,110 @@ async def retrieve_memories_structured(
     """Search mem0 L2 + Neo4j L3 with filtering, time-decay, overlay, timeout, and circuit breaker."""
     if not backend.settings.memory.enabled or not user_id:
         return MemoryRetrievalResult.degraded_result("disabled")
-    from core.memory.pipeline import milvus_breaker
-
-    async def _do_search() -> MemoryRetrievalResult:
-        typed_relations = await _retrieve_graph_relations(
-            user_id=user_id, workspace_id=workspace_id, query=query, limit=5,
-        )
-        if milvus_breaker.is_open():
-            logger.info("[MemoryService] milvus breaker open, serving L3 only")
-            return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="breaker_open")
-
-        search_filters: dict = {"user_id": user_id, **({"workspace_id": workspace_id} if workspace_id else {})}
-        for attempt in range(2):
-            loop = asyncio.get_running_loop()
-            memory = await loop.run_in_executor(None, backend._get_memory)
-            if memory is None:
-                return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="store_unavailable")
-            try:
-                raw_res = await loop.run_in_executor(
-                    None, lambda: memory.search(query, filters=search_filters, top_k=limit),
-                )
-                items = _extract_results(raw_res)
-                filtered_items = []
-                for m in items:
-                    if not isinstance(m, dict) or memory_entry_expired(m):
-                        continue
-                    meta = m.get("metadata") or {}
-                    item_ws = meta.get("workspace_id")
-                    if item_ws and item_ws != workspace_id:
-                        continue
-                    item_conf = meta.get("confidentiality")
-                    if item_conf and item_conf not in allowed_levels:
-                        continue
-                    score = m.get("score", 1.0)
-                    if score < min_score:
-                        continue
-                    m["_adjusted_score"] = _apply_time_decay(m, score)
-                    filtered_items.append(m)
-
-                from core.memory.weights import apply_overlay
-
-                filtered_items = apply_overlay(filtered_items, user_id=user_id, workspace_id=workspace_id)
-                recalled_count, filtered_count = len(items), len(filtered_items)
-                typed_items = [
-                    typed
-                    for index, raw in enumerate(filtered_items[:5], start=1)
-                    if (typed := build_memory_item(raw, rank=index, default_workspace=workspace_id)) is not None
-                ]
-                result = MemoryRetrievalResult(
-                    items=tuple(typed_items), relations=typed_relations,
-                    recalled_count=recalled_count, filtered_count=filtered_count,
-                )
-                logger.info("[MemoryService] 检索: user=%s ws=%s 召回 %d → 过滤后 %d", user_id, workspace_id, recalled_count, filtered_count)
-                milvus_breaker.record_success()
-                _record_retrieval_refs(result, user_id=user_id, workspace_id=workspace_id)
-                return result
-            except Exception as exc:
-                if _should_reset_and_retry(attempt, exc):
-                    continue
-                logger.warning("[MemoryService] 检索失败，降级为空: %s", exc)
-                milvus_breaker.record_failure()
-                return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="search_failed")
-        return MemoryRetrievalResult(relations=typed_relations, degraded=True, degrade_reason="retry_exhausted")
-
+    search = _search_layers(
+        user_id, query, limit, min_score, workspace_id=workspace_id, allowed_levels=allowed_levels
+    )
     if timeout_s is None:
-        return await _do_search()
+        return await search
     try:
-        return await asyncio.wait_for(_do_search(), timeout=timeout_s)
+        return await asyncio.wait_for(search, timeout=timeout_s)
     except asyncio.TimeoutError:
+        from core.memory.pipeline import milvus_breaker
+
         logger.warning("[MemoryService] 检索超时 (%.1fs) user=%s ws=%s", timeout_s, user_id, workspace_id)
         milvus_breaker.record_failure()
         return MemoryRetrievalResult.degraded_result("timeout")
+
+
+async def _search_layers(
+    user_id: str, query: str, limit: int, min_score: float, *, workspace_id: str, allowed_levels: tuple,
+) -> MemoryRetrievalResult:
+    """Search L2 and L3 at the same time: the slower one is the whole wait."""
+    graph = asyncio.create_task(
+        _retrieve_graph_relations(user_id=user_id, workspace_id=workspace_id, query=query, limit=5)
+    )
+    try:
+        facts = await _search_facts(
+            user_id, query, limit, min_score, workspace_id=workspace_id, allowed_levels=allowed_levels
+        )
+        result = replace(facts, relations=await graph)
+    finally:
+        graph.cancel()
+    if not result.degraded:
+        await run_db(_record_retrieval_refs, result, user_id=user_id, workspace_id=workspace_id)
+    return result
+
+
+async def _search_facts(
+    user_id: str, query: str, limit: int, min_score: float, *, workspace_id: str, allowed_levels: tuple,
+) -> MemoryRetrievalResult:
+    """L2 facts of one retrieval; degraded when the vector store cannot answer."""
+    from core.memory.pipeline import milvus_breaker
+
+    if milvus_breaker.is_open():
+        logger.info("[MemoryService] milvus breaker open, serving L3 only")
+        return MemoryRetrievalResult.degraded_result("breaker_open")
+
+    search_filters: dict = {"user_id": user_id, **({"workspace_id": workspace_id} if workspace_id else {})}
+
+    def search_and_rank(memory) -> MemoryRetrievalResult:
+        raw = memory.search(query, filters=search_filters, top_k=limit)
+        return _rank_facts(
+            _extract_results(raw), user_id=user_id, workspace_id=workspace_id,
+            allowed_levels=allowed_levels, min_score=min_score,
+        )
+
+    loop = asyncio.get_running_loop()
+    for attempt in range(2):
+        memory = await loop.run_in_executor(None, backend._get_memory)
+        if memory is None:
+            return MemoryRetrievalResult.degraded_result("store_unavailable")
+        try:
+            result = await loop.run_in_executor(None, search_and_rank, memory)
+        except Exception as exc:
+            if _should_reset_and_retry(attempt, exc):
+                continue
+            logger.warning("[MemoryService] 检索失败，降级为空: %s", exc)
+            milvus_breaker.record_failure()
+            return MemoryRetrievalResult.degraded_result("search_failed")
+        milvus_breaker.record_success()
+        return result
+    return MemoryRetrievalResult.degraded_result("retry_exhausted")
+
+
+def _rank_facts(
+    items: list, *, user_id: str, workspace_id: str, allowed_levels: tuple, min_score: float,
+) -> MemoryRetrievalResult:
+    """Filter and weight what the store returned. Blocking: the overlay may be read from the database."""
+    from core.memory.weights import apply_overlay
+
+    kept = []
+    for m in items:
+        if not isinstance(m, dict) or memory_entry_expired(m):
+            continue
+        meta = m.get("metadata") or {}
+        item_ws = meta.get("workspace_id")
+        if item_ws and item_ws != workspace_id:
+            continue
+        item_conf = meta.get("confidentiality")
+        if item_conf and item_conf not in allowed_levels:
+            continue
+        score = m.get("score", 1.0)
+        if score < min_score:
+            continue
+        m["_adjusted_score"] = _apply_time_decay(m, score)
+        kept.append(m)
+    kept = apply_overlay(kept, user_id=user_id, workspace_id=workspace_id)
+    logger.info("[MemoryService] 检索: user=%s ws=%s 召回 %d → 过滤后 %d", user_id, workspace_id, len(items), len(kept))
+    return MemoryRetrievalResult(
+        items=tuple(
+            typed
+            for index, raw in enumerate(kept[:5], start=1)
+            if (typed := build_memory_item(raw, rank=index, default_workspace=workspace_id)) is not None
+        ),
+        recalled_count=len(items),
+        filtered_count=len(kept),
+    )
 
 
 def _record_retrieval_refs(result: MemoryRetrievalResult, *, user_id: str, workspace_id: str) -> None:

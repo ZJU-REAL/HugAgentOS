@@ -182,8 +182,9 @@ async def test_caller_cancellation_keeps_launch_owned(sandbox):
     caller.cancel()
     await asyncio.gather(caller, return_exceptions=True)
     sandbox.upload_gate.set()
-    for _ in range(50):
-        if jid in sandbox.commands:
+    # The process runs before its launch has handed it to a monitor; wait for the monitor.
+    for _ in range(500):
+        if jid in supervisor.process_state().entries:
             break
         await asyncio.sleep(0.01)
     sandbox.complete(jid)

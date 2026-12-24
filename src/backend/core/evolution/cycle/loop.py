@@ -5,9 +5,9 @@ import hashlib
 import logging
 from typing import Any, Dict, List, Optional
 
-from core.evolution.constants import ASSET_SKILL, PATTERN_SUCCESS_SUBSEQUENCE, RISK_HIGH
+from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE, RISK_HIGH
 from core.evolution.cycle import candidate_records, episode_views, graph_candidates, ordering, patterns, promotion
-from core.evolution.evidence.credit import aggregate_finding, assign_credit, confidence_from_evidence
+from core.evolution.evidence.credit import assign_credit
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,6 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
     constraints = ordering.extract_ordering_constraints(views)
     report["ordering_constraints"] = [c.to_dict() for c in constraints]
 
-    from core.evolution.assessment.sop_judge import adjudicate_sequence_sop
     from core.evolution.constants import STATUS_CREATED, STATUS_REJECTED
     from core.evolution.generators.skill_candidate_engine import SkillCandidateSpec, create_skill_candidate
 
@@ -72,12 +71,7 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
 
     for pattern in discovered:
         if pattern.kind == PATTERN_SUCCESS_SUBSEQUENCE and pattern.tool_sequence:
-            decision = aggregate_finding(
-                target=ASSET_SKILL,
-                explanation=f"{pattern.support} 个成功 Episode 复现同一 {len(pattern.tool_sequence)} 步工具序列（成功率 {pattern.success_rate:.0%}）",
-                confidence=confidence_from_evidence(pattern.support, saturates_at=10),
-                evidence_count=pattern.support,
-            )
+            decision = candidate_records.sequence_finding(pattern)
         else:
             decision = assign_credit(candidate_records.features_for(pattern))
         if not decision.may_produce_candidate:
@@ -97,19 +91,9 @@ def run_evolution_cycle(*, limit: int = 500, dry_run: bool = False) -> Dict[str,
         sequence = [str(t) for t in proposal.payload.get("tool_sequence", [])]
         supporting = [by_episode_id[e] for e in (proposal.payload.get("episode_ids") or []) if e in by_episode_id]
 
-        verdict = candidate_records.run_async(adjudicate_sequence_sop(
-            representative=str(proposal.payload.get("intent") or ""),
-            objectives=[str(v.get("objective") or "") for v in supporting],
-            tool_sequence=sequence,
-            occasions=int(proposal.payload.get("occasions") or 0),
-            support=proposal.support, success_rate=pattern.success_rate,
-        ))
-        if not verdict.worthy:
-            report["rejected"].append({
-                "signature": proposal.signature,
-                "code": "sop_judge_unavailable" if verdict.judge_unavailable else "sop_judge_refused",
-                "reason": verdict.reason,
-            })
+        verdict = candidate_records.judge_sequence(
+            pattern, proposal, [str(v.get("objective") or "") for v in supporting], report)
+        if verdict is None:
             continue
 
         spec = SkillCandidateSpec(

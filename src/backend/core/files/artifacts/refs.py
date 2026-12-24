@@ -38,6 +38,17 @@ def resolve_artifact_storage_key(file_id: str, storage_key: Optional[str] = None
     return storage_key
 
 
+def stored_artifact_key(file_id: str, storage_key: Optional[str]) -> Optional[str]:
+    """The key of a database row.
+
+    The row is authoritative: editing a file moves it to a new key and leaves the registry
+    record of its creation behind. Only an empty or placeholder key is looked up there.
+    """
+    if storage_key and storage_key != f"artifacts/{file_id}":
+        return storage_key
+    return resolve_artifact_storage_key(file_id, storage_key)
+
+
 def require_artifact_storage_key(
     file_id: str, storage_key: Optional[str] = None, *, filename: str = "", size: int = 0
 ) -> str:

@@ -6,7 +6,9 @@ from core.infra.time import utc_now
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from features.knowledge.constants import INDEX_QUEUE_SIGNAL
 from features.knowledge.models import KBDocument
+from core.infra.change_signal import announce_on_commit
 from core.infra.logging import get_logger
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -70,6 +72,8 @@ def enqueue(
     meta.pop("indexing_error", None)
     meta.pop("indexing_failed_at", None)
     _settle(doc, meta, STATUS_QUEUED)
+    # 提交后叫醒各进程的索引 worker；没收到也不丢，下一次轮询照样能看到
+    announce_on_commit(db, INDEX_QUEUE_SIGNAL)
     if commit:
         db.commit()
 
@@ -105,28 +109,38 @@ def release_stale(db: Session) -> int:
     return released
 
 def claim_next(db: Session, worker_id: str) -> Optional[Dict[str, Any]]:
-    """认领一篇排队中的文档，返回执行所需的快照（纯 dict，可跨线程用）。"""
-    candidate = (
+    """认领一篇排队中的文档，返回执行所需的快照（纯 dict，可跨线程用）；None 表示队列空了。"""
+    while True:
+        candidate = (
+            db.query(KBDocument.document_id)
+            .filter(KBDocument.indexing_status == STATUS_QUEUED, KBDocument.deleted_at.is_(None))
+            .order_by(KBDocument.uploaded_at)
+            .first()
+        )
+        if candidate is None:
+            return None
+        won = (
+            db.query(KBDocument)
+            .filter(
+                KBDocument.document_id == candidate.document_id,
+                KBDocument.indexing_status == STATUS_QUEUED,
+            )
+            .update({"indexing_status": STATUS_RUNNING}, synchronize_session=False)
+        )
+        db.commit()
+        # 被别的实例抢走、或这一篇已到重试上限，都接着看下一篇，不空等下一轮
+        snapshot = _start_attempt(db, candidate.document_id, worker_id) if won else None
+        if snapshot is not None:
+            return snapshot
+
+def _start_attempt(db: Session, document_id: str, worker_id: str) -> Optional[Dict[str, Any]]:
+    """给刚认领到的文档记一次尝试；文档已删除或尝试次数用尽时返回 None。"""
+    doc = (
         db.query(KBDocument)
-        .filter(KBDocument.indexing_status == STATUS_QUEUED, KBDocument.deleted_at.is_(None))
-        .order_by(KBDocument.uploaded_at)
+        .filter(KBDocument.document_id == document_id)
+        .populate_existing()
         .first()
     )
-    if candidate is None:
-        return None
-    document_id = candidate.document_id
-    won = (
-        db.query(KBDocument)
-        .filter(
-            KBDocument.document_id == document_id,
-            KBDocument.indexing_status == STATUS_QUEUED,
-        )
-        .update({"indexing_status": STATUS_RUNNING}, synchronize_session=False)
-    )
-    db.commit()
-    if not won:
-        return None  # 被别的实例抢走了，下一轮再来
-    doc = db.query(KBDocument).filter(KBDocument.document_id == document_id).first()
     if doc is None:  # 认领与删除撞上了
         return None
     meta = _meta(doc)
@@ -178,11 +192,16 @@ def heartbeat(db: Session, document_ids: Sequence[str]) -> None:
     if not document_ids:
         return
     stamp = utc_now().isoformat()
-    docs = db.query(KBDocument).filter(KBDocument.document_id.in_(list(document_ids))).all()
-    for doc in docs:
-        meta = _meta(doc)
-        meta[_F_HEARTBEAT] = stamp
-        _write_meta(doc, meta)
+    rows = (
+        db.query(KBDocument.document_id, KBDocument.extra_data)
+        .filter(KBDocument.document_id.in_(list(document_ids)), KBDocument.indexing_status == STATUS_RUNNING)
+        .all()
+    )
+    for document_id, extra_data in rows:
+        # 读与写之间这一篇可能刚好收场。带上状态条件，免得用旧内容盖掉它的失败原因
+        db.query(KBDocument).filter(
+            KBDocument.document_id == document_id, KBDocument.indexing_status == STATUS_RUNNING
+        ).update({"extra_data": {**(extra_data or {}), _F_HEARTBEAT: stamp}}, synchronize_session=False)
     db.commit()
 
 def give_up_or_requeue(db: Session, document_id: str, error: str) -> None:

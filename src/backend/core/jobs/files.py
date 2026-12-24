@@ -3,6 +3,8 @@
 import base64
 from typing import Tuple
 
+from core.db.threads import run_db
+
 
 def _job_directory(session_id: str, job_row_id: str) -> str:
     from core.sandbox.workspace.resolution import workspace_directory
@@ -96,7 +98,7 @@ async def read_runner_log(
 ) -> str:
     from .state import snapshot
 
-    row = snapshot(job_row_id)
+    row = await run_db(snapshot, job_row_id)
     if row["user_id"] != user_id or row["session_id"] != session_id:
         raise PermissionError("Job owner mismatch")
     directory = row["meta"].get("execution", {}).get("directory")

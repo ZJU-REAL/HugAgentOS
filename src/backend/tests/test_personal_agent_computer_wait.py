@@ -61,12 +61,12 @@ async def test_auto_resume_never_overrides_user_pause_or_unknown_effect(sessions
 
 async def test_action_not_dispatched_or_marked_unknown_while_desktop_busy(sessions, state, monkeypatch):
     from personal_agent.computer import computer
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
     from personal_agent.tasks import approvals
     from personal_agent.tasks.execution import current_execution
     current_execution.set(None)
     monkeypatch.setattr(ephemeral, "get_ephemeral_state", lambda: state)
-    patch_pa_db(monkeypatch, sessions, tools, approvals)
+    patch_pa_db(monkeypatch, sessions, tools, task_files, approvals)
     monkeypatch.setattr(computer, "LOCK_WAIT_ATTEMPTS", 1)
     monkeypatch.setattr(computer, "LOCK_POLL_SECONDS", 0)
     calls = []

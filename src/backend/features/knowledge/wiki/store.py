@@ -229,9 +229,17 @@ def archive_page(db: Session, page: KBWikiPage) -> None:
     page.deleted_at = utc_now()
     db.flush()
 
-def pages_citing_document(db: Session, kb_id: str, document_id: str) -> List[KBWikiPage]:
-    """取材自某文档的全部页面。"""
-    return [row for row in base_query(db, kb_id) if document_id in (row.source_refs or [])]
+def pages_citing_documents(db: Session, kb_id: str, document_ids: Sequence[str]) -> Dict[str, List[Any]]:
+    """``{document_id: 取材自它的页面}``，全库只读一遍，且不取正文——那是最大的一列。"""
+    citing: Dict[str, List[Any]] = {document_id: [] for document_id in document_ids}
+    rows = base_query(db, kb_id).with_entities(
+        KBWikiPage.slug, KBWikiPage.title, KBWikiPage.page_type,
+        KBWikiPage.summary, KBWikiPage.aliases, KBWikiPage.source_refs,
+    )
+    for row in rows:
+        for document_id in set(row.source_refs or []).intersection(citing):
+            citing[document_id].append(row)
+    return citing
 
 def _merge_unique(existing: Any, incoming: Optional[Iterable[str]]) -> List[str]:
     merged = list(existing or [])

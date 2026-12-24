@@ -35,13 +35,20 @@ def parent_fd(root, key, *, create=False):
         yield descriptor, name
 
 
-def read_bytes(root, key):
+@contextmanager
+def open_file(root, key):
+    """A regular file opened for reading, never through a link."""
     with parent_fd(root, key) as (parent, name):
         descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
         with os.fdopen(descriptor, "rb") as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise ValueError("Only regular files can be read")
-            return stream.read()
+            yield stream
+
+
+def read_bytes(root, key):
+    with open_file(root, key) as stream:
+        return stream.read()
 
 
 def write_stream(root, key, source):

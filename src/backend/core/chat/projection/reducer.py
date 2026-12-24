@@ -25,7 +25,7 @@ def _text(state, kind, content):
         return
     blocks = state["blocks"]
     if blocks and blocks[-1]["kind"] == kind:
-        blocks[-1]["content"] += content
+        blocks[-1] = {**blocks[-1], "content": blocks[-1]["content"] + content}
     else:
         blocks.append({"kind": kind, "content": content})
 
@@ -47,6 +47,8 @@ def _tool(state, event):
             }
         )
         state["blocks"].append({"kind": "tool", "index": index})
+    else:
+        tools[index] = dict(tools[index])
     return tools[index]
 
 
@@ -121,11 +123,15 @@ def _signal(state, event):
 
 
 def fold_projection(previous, event):
-    """Copy-on-write: concurrent appenders never mutate a published base."""
+    """Copy-on-write: concurrent appenders never mutate a published base.
+
+    The lists are copied here; a block or tool is copied where it is changed, so an
+    event costs the same whatever the number of cards the run already has.
+    """
     state = {
         **previous,
-        "blocks": [dict(b) for b in previous["blocks"]],
-        "tools": [dict(t) for t in previous["tools"]],
+        "blocks": list(previous["blocks"]),
+        "tools": list(previous["tools"]),
         "signals": dict(previous["signals"]),
         "history": list(previous["history"]),
         "citations": list(previous.get("citations", [])),
@@ -203,11 +209,14 @@ def fold_projection(previous, event):
     elif kind == "subagent_event" and event.get("sub_type") == "job_progress":
         _signal(state, event)
     elif kind == "subagent_event":
-        parent = next(
-            (t for t in state["tools"] if t.get("id") == event.get("parent_tool_id")), None
+        index = next(
+            (i for i, t in enumerate(state["tools"]) if t.get("id") == event.get("parent_tool_id")),
+            None,
         )
-        if parent is not None:
+        if index is not None:
+            parent = dict(state["tools"][index])
             parent["subSteps"] = [dict(step) for step in parent.get("subSteps", [])]
+            state["tools"][index] = parent
             _child(parent, event)
     elif kind == "__terminal__":
         state["terminal"] = True

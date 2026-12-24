@@ -11,6 +11,7 @@ the real files itself:
 """
 
 from __future__ import annotations
+from core.db.threads import run_db
 from core.harness import log_context
 
 import time
@@ -226,7 +227,7 @@ async def review_requirement(
 
         _spec = get_builtin_subagent("builtin.reviewer")
         agent, clients = await create_agent_executor(
-            user_agent=build_builtin_runtime_profile(_spec, None),
+            user_agent=await run_db(build_builtin_runtime_profile, _spec, None),
             current_user_id=user_id,
             model_name=model_name,
             # 评审模型可在「模型管理 → 角色分配 → 自主循环评审与规划」独立配置；

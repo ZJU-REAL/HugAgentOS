@@ -188,7 +188,7 @@ def test_market_meta_icon_validation(db_session):
 
 
 def test_capability_logo_tool_ownership(tmp_path, db_session):
-    from api.routes.v1.catalog import _load_owned_capability_items
+    from features.marketplace.api.catalog_ownership import _load_owned_capability_items
     from core.capabilities.catalog.runtime import _public_db_mcp_items
     ps.import_plugin_from_zip(db_session, _zip_cc_plugin(tmp_path), owner_user_id=None, secrets={"api_token": "test"})
     server = db_session.query(AdminMcpServer).filter(AdminMcpServer.source_plugin == "hello-toolkit").first()

@@ -64,7 +64,6 @@ class ChatSession(ChatSessionEditionFields, Base):
         *chat_session_edition_table_args(),
         CheckConstraint("length(title) >= 1", name="chat_sessions_title_length"),
         CheckConstraint("message_count >= 0", name="chat_sessions_message_count_check"),
-        Index("idx_chat_sessions_user_id", "user_id"),
         Index("idx_chat_sessions_updated_at", "updated_at"),
         Index("idx_chat_sessions_user_updated", "user_id", "updated_at"),
         Index(
@@ -86,7 +85,6 @@ class ChatSession(ChatSessionEditionFields, Base):
             "deleted_at",
             postgresql_where=Column("deleted_at").isnot(None),
         ),
-        Index("idx_chat_sessions_metadata_gin", "metadata", postgresql_using="gin"),
         Index("idx_chat_sessions_last_message_at", "last_message_at"),
         Index("idx_chat_sessions_parent_chat_id", "parent_chat_id"),
         Index(
@@ -155,9 +153,7 @@ class ChatMessage(Base):
         CheckConstraint(
             "length(content) <= 100000", name="chat_messages_content_length"
         ),
-        Index("idx_chat_messages_chat_id", "chat_id"),
         UniqueConstraint("chat_id", "chat_seq", name="uq_chat_messages_chat_seq"),
-        Index("idx_chat_messages_chat_seq", "chat_id", "chat_seq"),
         # SQLite (desktop) only: chat_seq stays physically nullable there so a rollback release
         # can still insert, and every start repairs what it left (core.db.local_schema_upgrade).
         # The index holds just those rows, so "anything to repair?" is one lookup. PostgreSQL's
@@ -171,12 +167,21 @@ class ChatMessage(Base):
         Index("idx_chat_messages_role", "chat_id", "role"),
         Index("idx_chat_messages_created_at", "created_at"),
         Index("idx_messages_usage", "role", "usage_is_history", "created_at", "message_id"),
+        # Work the Personal Agent loops poll for; see core.db.polling_indexes.
         Index(
-            "idx_chat_messages_tool_calls_gin",
-            "tool_calls",
-            postgresql_using="gin",
-            postgresql_where=Column("tool_calls").isnot(None),
-        ),
+            "ix_chat_messages_pa_journal", "created_at", "message_id",
+            postgresql_where=text("((metadata -> 'personal_file_memory') ->> 'status') = 'pending'"),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_chat_messages_pa_outbox", "chat_seq",
+            postgresql_where=text(
+                "((metadata -> 'channel_delivery') ->> 'status') IN ('pending', 'sending')"
+            ),
+        ).ddl_if(dialect="postgresql"),
+        Index(
+            "ix_chat_messages_pa_recall", "message_id",
+            postgresql_where=text("((metadata -> 'channel_placeholder') ->> 'status') = 'recall'"),
+        ).ddl_if(dialect="postgresql"),
     )
 
 

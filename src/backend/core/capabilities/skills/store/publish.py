@@ -13,6 +13,7 @@ from typing import Iterable
 from core.capabilities.constants import SKILL_MD_NAME
 from core.capabilities.skills.store import files as skill_files
 from core.capabilities.skills.store import layout, sources
+from core.files.storage.parallel import each
 
 logger = logging.getLogger(__name__)
 
@@ -77,10 +78,12 @@ def _locked(name: str, *, wait: bool = True):
 
 
 def read_marker(skill_id: str, storage=None, *, strict: bool = False) -> dict:
+    """What was published for a skill. ``strict`` tells a missing marker (empty) from an
+    unreadable one (raises); otherwise both are empty and one request answers."""
     storage = storage or _storage()
     key = layout.marker_key(skill_id)
     try:
-        if not storage.exists(key):
+        if strict and not storage.exists(key):
             return {}
         raw = storage.download_bytes(key)
     except Exception:  # noqa: BLE001
@@ -112,12 +115,12 @@ def _write_tree(storage, prefix: str, files: dict[str, bytes], old: dict[str, st
     for directory in new_dirs:
         if directory not in old_dirs:
             storage.make_directory(prefix + directory + "/")
-    for name in sorted(n for n in files if n != SKILL_MD_NAME) + [SKILL_MD_NAME]:
-        if old.get(name) != manifest[name]:
-            storage.upload_bytes(files[name], prefix + name)
-    for name in old:
-        if name not in files:
-            storage.delete(prefix + name)
+    changed = [name for name in files if old.get(name) != manifest[name]]
+    each(lambda name: storage.upload_bytes(files[name], prefix + name),
+         (name for name in changed if name != SKILL_MD_NAME))
+    if SKILL_MD_NAME in changed:  # last: it names the files uploaded before it
+        storage.upload_bytes(files[SKILL_MD_NAME], prefix + SKILL_MD_NAME)
+    each(lambda name: storage.delete(prefix + name), (name for name in old if name not in files))
     new_dir_set = set(new_dirs)
     for directory in reversed(skill_files.directories(old)):
         if directory not in new_dir_set:
@@ -133,8 +136,7 @@ def _remove_dir(storage, prefix: str) -> None:
 
 
 def _delete_tree(storage, prefix: str, manifest: dict[str, str]) -> None:
-    for name in manifest:
-        storage.delete(prefix + name)
+    each(lambda name: storage.delete(prefix + name), manifest)
     for directory in reversed(skill_files.directories(manifest)):
         _remove_dir(storage, prefix + directory + "/")
     _remove_dir(storage, prefix)
@@ -213,8 +215,6 @@ def _in_line(marker: dict, wanted: list) -> bool:
 
 
 def reconcile(*, wait: bool = False) -> int:
-    from concurrent.futures import ThreadPoolExecutor
-
     if not enabled():
         return 0
     with _locked(_RECONCILE_KEY, wait=wait) as got:
@@ -227,6 +227,4 @@ def reconcile(*, wait: bool = False) -> int:
             return skill_id not in published or not _in_line(read_marker(skill_id, storage), wanted.get(skill_id, []))
 
         ids = sorted(set(wanted) | published)
-        with ThreadPoolExecutor(max_workers=8, thread_name_prefix="skill-marker") as pool:
-            out_of_line = [sid for sid, bad in zip(ids, pool.map(stale, ids)) if bad]
-        return sync(out_of_line)
+        return sync(sid for sid, bad in zip(ids, each(stale, ids)) if bad)

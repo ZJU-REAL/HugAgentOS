@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -133,12 +133,14 @@ async def test_deepseek_search(api_key: str) -> dict:
     )
 
 
-def _untested(error: str) -> dict:
-    return {"success": False, "error": error, "latency_ms": 0}
+def _untested(error: str, **more: Any) -> dict:
+    return {"success": False, "error": error, "latency_ms": 0, **more}
 
 
 async def test_service_group(group_key: str) -> dict:
     """Run one connectivity test for a group (reading the current SystemConfigService config).
+
+    ``configured`` is False in the result when there is nothing to connect to.
 
     Supports knowledge_base / file_parser / internet_search; other groups return
     "unsupported". Shared by service_configs (EE) and me_system (CE).
@@ -166,13 +168,13 @@ async def test_service_group(group_key: str) -> dict:
             url = url or svc.get("knowledge_base.url")
             api_key = api_key or svc.get("knowledge_base.api_key")
         if not url:
-            return _untested("URL 未配置")
+            return _untested("URL 未配置", configured=False)
         return await test_external_knowledge(url, api_key or "")
 
     if group_key == "file_parser":
         url = svc.get("file_parser.api_url")
         if not url:
-            return _untested("URL 未配置")
+            return _untested("URL 未配置", configured=False)
         return await test_http_health(url)
 
     if group_key == "internet_search":
@@ -187,6 +189,6 @@ async def test_service_group(group_key: str) -> dict:
             return _untested(f"不支持的搜索引擎: {engine}")
         label, probe = engines[engine]
         api_key = svc.get(f"internet_search.{engine}_api_key")
-        return await probe(api_key) if api_key else _untested(f"{label} API Key 未配置")
+        return await probe(api_key) if api_key else _untested(f"{label} API Key 未配置", configured=False)
 
     return _untested("不支持的分组")

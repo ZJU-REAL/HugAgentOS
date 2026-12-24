@@ -121,6 +121,7 @@ export interface ModelPricingItem {
   pricing_id: string;
   model_name: string;
   display_name: string | null;
+  label: string;  // name to show: the pricing's own, else the model's display name
   input_price: number;
   output_price: number;
   currency: string;

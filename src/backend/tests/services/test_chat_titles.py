@@ -42,14 +42,14 @@ def test_first_question_starts_without_assistant_and_only_once(env, monkeypatch)
             await release.wait()
             return "季度销售分析"
         model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
+        task = await chat_titles.schedule_first_title("chat", "alice", "run")
         assert task is not None
         await asyncio.wait_for(entered.wait(), 2)
         with env() as db:
             row = db.get(ChatSession, "chat")
             assert row.title == "临时标题"
             assert row.extra_data["title_generation"]["status"] == "pending"
-        assert chat_titles.schedule_first_title("chat", "alice", "run") is None
+        assert await chat_titles.schedule_first_title("chat", "alice", "run") is None
         release.set()
         await task
         with env() as db:
@@ -68,7 +68,7 @@ def test_manual_rename_wins_even_if_model_is_in_flight(env, monkeypatch, manual_
             await release.wait()
             return "不能覆盖用户"
         model(monkeypatch, generate)
-        task = chat_titles.schedule_first_title("chat", "alice", "run")
+        task = await chat_titles.schedule_first_title("chat", "alice", "run")
         await asyncio.wait_for(entered.wait(), 2)
         with env() as db:
             row = db.get(ChatSession, "chat")
@@ -87,12 +87,12 @@ def test_failed_generation_keeps_fallback_and_does_not_retry(env, monkeypatch):
         async def generate(messages):
             raise RuntimeError("model unavailable")
         model(monkeypatch, generate)
-        await chat_titles.schedule_first_title("chat", "alice", "run")
+        await (await chat_titles.schedule_first_title("chat", "alice", "run"))
         with env() as db:
             row = db.get(ChatSession, "chat")
             assert row.title == "临时标题"
             assert row.extra_data["title_generation"]["status"] == "failed"
-        assert chat_titles.schedule_first_title("chat", "alice", "later") is None
+        assert await chat_titles.schedule_first_title("chat", "alice", "later") is None
     asyncio.run(scenario())
 
 
@@ -109,7 +109,8 @@ def test_ineligible_conversations_never_call_model(env, monkeypatch, case):
         elif case == "manual":
             row.extra_data = {"title_manually_set": True}
         db.commit()
-    assert chat_titles.schedule_first_title("chat", "bob" if case == "other-user" else "alice", "run") is None
+    owner = "bob" if case == "other-user" else "alice"
+    assert asyncio.run(chat_titles.schedule_first_title("chat", owner, "run")) is None
 
 
 def test_metadata_patch_refreshes_stale_state_and_keeps_a_manual_title(env, monkeypatch):

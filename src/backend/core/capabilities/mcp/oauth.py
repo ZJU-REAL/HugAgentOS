@@ -268,7 +268,7 @@ def _private_inputs(flow: "OAuthInstallFlow"):
 
 async def run_flow(flow: OAuthInstallFlow) -> None:
     """Drive one OAuth install; it may wait minutes for the user and holds no session."""
-    from core.db.threads import run_in_session
+    from core.db.threads import run_db, run_in_session
 
     try:
         if flow.grant_target is not None:
@@ -384,7 +384,7 @@ async def run_flow(flow: OAuthInstallFlow) -> None:
         await store_flow_status(flow)
         if flow.grant_target is not None:
             flow.result = await run_in_session(flow.grant_target.save, bundle, candidate.tools_json)
-            refresh_mcp_caches()
+            await run_db(refresh_mcp_caches)
         elif flow.private_target is not None:
             headers = dict(flow.private_target.get("headers") or {})
             headers[mcp_oauth_bundle_storage_key()] = oauth_storage.compact_json(bundle)

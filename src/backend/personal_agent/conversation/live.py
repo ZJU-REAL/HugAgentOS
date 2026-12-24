@@ -17,6 +17,7 @@ computer's heartbeat (only coming online or going offline is shown).
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import queue
 import threading
@@ -25,6 +26,8 @@ from typing import Any, AsyncIterator, Dict, Iterable, Optional
 
 from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BinaryExpression, BindParameter
 
 from core.infra.logging import get_logger
 from core.infra.redis import get_redis, redis_configured
@@ -173,15 +176,31 @@ def _really_changed(obj, quiet=_QUIET_COLUMNS) -> bool:
     return any(attr.key not in quiet and attr.history.has_changes() for attr in inspect(obj).attrs)
 
 
+@functools.cache
+def _feed_models() -> tuple:
+    """The classes _refs announces, besides messages and conversations."""
+    from integrations.channels.models import ChannelConnection
+    from personal_agent import models
+
+    return (models.PersonalDevice, models.PersonalAgent, models.PersonalSessionOperation, models.PersonalWorkItem,
+            models.PersonalFrontTurn, models.PersonalAssignment, models.PersonalMessageTask, ChannelConnection)
+
+
 def _refs(session: Session) -> set:
     """("user"|"agent"|"chat"|"message", id, topic) for every Personal Agent row this flush wrote."""
     from core.db.models import ChatMessage, ChatSession
     from integrations.channels.models import ChannelConnection
     from personal_agent import models
 
+    # This runs in every flush of the whole backend: sort out what the feed never carries first, by class
+    # and conversation. Comparing every column of a row is the expensive part.
+    def concerns(obj):
+        if isinstance(obj, (ChatMessage, ChatSession)): return (obj.chat_id or "").startswith(CHAT_PREFIX)
+        return isinstance(obj, _feed_models())
+
     refs = set()
     dirty = [(o, "dirty") for o in session.dirty
-             if _really_changed(o, _QUIET_CHANNEL_COLUMNS if isinstance(o, ChannelConnection) else _QUIET_COLUMNS)]
+             if concerns(o) and _really_changed(o, _QUIET_CHANNEL_COLUMNS if isinstance(o, ChannelConnection) else _QUIET_COLUMNS)]
     for obj, kind in [(o, "new") for o in session.new] + dirty + [(o, "deleted") for o in session.deleted]:
         if isinstance(obj, ChatMessage):
             chat = obj.chat_id or ""
@@ -273,6 +292,36 @@ def _bulk_owners():
 
 
 _BULK = None
+# The conversation of a message never changes. Every chat of the platform updates its streaming reply again
+# and again by its id: only the first of those updates looks the conversation up.
+_MESSAGE_CHATS: Dict[str, str] = {}
+
+
+def _single_message(where) -> Optional[str]:
+    """The id when the condition is exactly ``ChatMessage.message_id == <id>``."""
+    from core.db.models import ChatMessage
+
+    if not isinstance(where, BinaryExpression) or where.operator is not operators.eq:
+        return None
+    column = ChatMessage.__table__.c.message_id
+    if not isinstance(where.right, BindParameter) or not where.left.compare(column):
+        return None
+    return where.right.value if isinstance(where.right.value, str) else None
+
+
+def message_chats(session: Session, where) -> set:
+    """The conversations of the messages a bulk statement with this condition touches."""
+    from core.db.models import ChatMessage
+
+    message = _single_message(where)
+    if message in _MESSAGE_CHATS:
+        return {_MESSAGE_CHATS[message]}
+    chats = set(session.execute(select(ChatMessage.chat_id).where(where)).scalars())
+    if message and chats:
+        if len(_MESSAGE_CHATS) >= _OWNERS_MAX:
+            _MESSAGE_CHATS.clear()
+        (_MESSAGE_CHATS[message],) = chats
+    return chats
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -289,7 +338,13 @@ def _bulk(state):
         return
     columns, ref = found
     try:
-        rows = state.session.execute(select(*columns(state.bind_mapper.class_)).where(where)).all()
+        from core.db.models import ChatMessage
+
+        model = state.bind_mapper.class_
+        if model is ChatMessage:
+            rows = [(chat,) for chat in message_chats(state.session, where)]
+        else:
+            rows = state.session.execute(select(*columns(model)).where(where)).all()
         _keep(state.session, [made for made in map(ref, rows) if made])
     except Exception as exc:  # noqa: BLE001 - a missed signal must never fail the write
         logger.warning("pa_feed_bulk_failed", error=type(exc).__name__)

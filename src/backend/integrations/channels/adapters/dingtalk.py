@@ -55,7 +55,7 @@ class DingTalkAdapter(DingTalkHistory, DingTalkDelivery):
                 raise RuntimeError(f"钉钉 access_token 获取失败: {data}")
             return token, int(data.get("expireIn", 7000))
 
-        return await cached_token(self._token_cache, app_id, _fetch)
+        return await cached_token(self._token_cache, app_id, app_secret, _fetch)
 
     async def validate_credentials(self, conn: Any) -> Dict[str, Any]:
         secret = self._app_secret(conn)

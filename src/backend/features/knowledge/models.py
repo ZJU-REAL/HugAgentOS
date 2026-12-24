@@ -62,7 +62,6 @@ class KBDocument(Base):
     __table_args__ = (
         CheckConstraint("size_bytes > 0", name="kb_documents_size_check"),
         CheckConstraint("length(filename) >= 1", name="kb_documents_filename_length"),
-        Index("idx_kb_documents_kb_id", "kb_id"),
         Index("idx_kb_documents_uploaded_at", "uploaded_at"),
         Index("idx_kb_documents_kb_uploaded", "kb_id", "uploaded_at"),
         Index(
@@ -70,7 +69,6 @@ class KBDocument(Base):
             "deleted_at",
             postgresql_where=Column("deleted_at").isnot(None),
         ),
-        Index("idx_kb_documents_metadata_gin", "metadata", postgresql_using="gin"),
     )
 
 class KBChunk(Base):
@@ -91,7 +89,6 @@ class KBChunk(Base):
     updated_at = Column(UTCDateTime(timezone=True), default=utc_now, onupdate=utc_now)
     document = relationship("KBDocument", back_populates="chunks")
     __table_args__ = (
-        Index("idx_kb_chunks_kb_id", "kb_id"),
         Index("idx_kb_chunks_document_id", "document_id"),
         Index("idx_kb_chunks_kb_doc", "kb_id", "document_id"),
     )

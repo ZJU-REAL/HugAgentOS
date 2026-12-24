@@ -87,11 +87,11 @@ async def _generate(chat_id: str, user_id: str, run_id: str, question: str) -> N
         await run_db(_finish, chat_id, user_id, run_id, title)
 
 
-def schedule_first_title(chat_id: str, user_id: str, run_id: str) -> asyncio.Task | None:
-    """Return immediately after claiming a first-message title; never await the model."""
+async def schedule_first_title(chat_id: str, user_id: str, run_id: str) -> asyncio.Task | None:
+    """Return once a first-message title is claimed; never await the model."""
     if not get_summarizer().enabled:
         return None
-    question = _claim(chat_id, user_id, run_id)
+    question = await run_db(_claim, chat_id, user_id, run_id)
     if question is None:
         return None
     task = asyncio.create_task(_generate(chat_id, user_id, run_id, question), name=f"chat-title:{chat_id}")

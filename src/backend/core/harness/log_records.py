@@ -22,12 +22,15 @@ def write_tool_call_sync(record: Dict[str, Any]) -> None:
         args_safe, _ = log_context.truncate_json(args_safe, harness_constants.MAX_RESULT_BYTES)
         result_safe, result_trunc = log_context.truncate_json(record.get("tool_result"), harness_constants.MAX_RESULT_BYTES)
         username = log_context.fetch_username(db, record.get("user_id", ""), record.get("run_id"))
-        effect = None
-        intents = db.query(ToolEffectLedger).filter(ToolEffectLedger.event_type == "intent")
         effect_id = str(record.get("effect_id") or "")
+        linked = (effect_id, str(record.get("result_id") or ""))
+        effect = linked if all(linked) else None  # the dispatcher already named both
+        intents = db.query(ToolEffectLedger.effect_id, ToolEffectLedger.result_id).filter(
+            ToolEffectLedger.event_type == "intent"
+        )
         run_id = str(record.get("run_id") or "")
         tool_call_id = str(record.get("tool_call_id") or "")
-        if effect_id:
+        if effect is None and effect_id:
             effect = intents.filter(ToolEffectLedger.effect_id == effect_id).one_or_none()
         if effect is None and run_id and tool_call_id:
             effect = (
@@ -42,13 +45,13 @@ def write_tool_call_sync(record: Dict[str, Any]) -> None:
         # result id makes retries update the same row, while ToolEffectLedger
         # remains the append-only recovery authority.
         row_id = (
-            (effect.result_id if effect is not None else None)
+            (effect[1] if effect is not None else None)
             or record.get("result_id")
             or record.get("id")
             or log_context.new_id()
         )
         row = db.get(ToolCallLog, row_id) or ToolCallLog(id=row_id)
-        row.effect_id = effect.effect_id if effect is not None else record.get("effect_id")
+        row.effect_id = effect[0] if effect is not None else record.get("effect_id")
         row.trace_id = record.get("trace_id")
         row.chat_id = record.get("chat_id")
         row.message_id = record.get("message_id")

@@ -61,7 +61,7 @@ async def upload(request: Request, space: str, path: str, files: SpaceFiles = De
     from starlette.concurrency import run_in_threadpool
     from core.auth.capabilities import enforce_upload_limit, resolve_storage_limits
 
-    grant = files.grant(space, write=True)
+    grant = await run_in_threadpool(files.grant, space, write=True)
     # No fixed transfer cap: My Space uploads follow the configured "my_space_upload_limit_mb"
     # (role / team / user). It is resolved up front so an oversized body stops streaming early.
     limit_mb = None

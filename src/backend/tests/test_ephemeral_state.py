@@ -99,3 +99,12 @@ async def test_guarded_mutation_is_all_or_nothing(state):
         {"lease": "owner", "forward": "sandbox"}, {}, remove=("forward", "reverse"), ttl=60
     )
     assert (await state.get("forward"), await state.get("reverse")) == (None, None)
+
+
+async def test_get_many_returns_only_live_entries(state, clock):
+    await state.put("a", "1", ttl=5)
+    await state.put("b", "2", ttl=500)
+    assert await state.get_many(["a", "b", "missing"]) == {"a": "1", "b": "2"}
+    assert await state.get_many([]) == {}
+    clock.advance(10)
+    assert await state.get_many(["a", "b"]) == {"b": "2"}

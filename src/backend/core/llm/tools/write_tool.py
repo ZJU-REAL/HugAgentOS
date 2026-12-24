@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shlex
 from typing import Optional
@@ -92,7 +93,9 @@ def register_write(
                 from fastapi import HTTPException
 
                 try:
-                    ref = reference_local_file(physical, scope=scope, user_id=user_id, session_id=_sess)
+                    ref = await asyncio.to_thread(
+                        reference_local_file, physical, scope=scope, user_id=user_id, session_id=_sess,
+                    )
                     artifact_ref = {**{k: ref[k] for k in ("file_id", "name", "mime_type", "size")}, "url": f"/files/{ref['file_id']}"}
                 except (HTTPException, OSError, ValueError) as exc:
                     return resp_json({
@@ -100,8 +103,8 @@ def register_write(
                         "note": "文件已写入，但未交付。请将最终文件保存在当前会话或项目目录内后再 pin。",
                     })
             else:
-                artifact_ref = register_file_artifact(
-                    user_id=user_id, chat_id=chat_id, filename=basename(physical), content=new_bytes,
+                artifact_ref = await asyncio.to_thread(
+                    register_file_artifact, user_id=user_id, chat_id=chat_id, filename=basename(physical), content=new_bytes,
                 )
         if artifact_ref:
             pin_artifact_to_workspace(artifact_ref)

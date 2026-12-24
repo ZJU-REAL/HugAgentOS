@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from functools import lru_cache
+from weakref import WeakSet
 
 from fastapi import HTTPException
 from sqlalchemy import (
@@ -98,7 +99,15 @@ def initialize_local_store() -> None:
     initialize_store(application_engine())
 
 
+# Engines whose database was seen provisioned. Tables are only ever added, by the setup
+# command or at local startup, so a positive answer holds for the engine's life; a
+# negative one is asked again on the next request.
+_provisioned: WeakSet = WeakSet()
+
+
 def require_store(engine: Engine) -> None:
+    if engine in _provisioned:
+        return
     from features.hosted_apps.history import collection_history  # noqa: F401
     try:
         ready = all(inspect(engine).has_table(t.name) for t in (applications, application_sources, metadata.tables["hosted_collection_history"]))
@@ -106,6 +115,7 @@ def require_store(engine: Engine) -> None:
         raise HTTPException(503, "Application data service is unavailable")
     if not ready:
         raise HTTPException(503, "Application database requires provisioning or upgrade; run application_hosting_setup")
+    _provisioned.add(engine)
 
 
 def owned_application(connection, app_id: str, user_id: str, *, for_update: bool = False) -> dict:

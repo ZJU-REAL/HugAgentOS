@@ -9,7 +9,6 @@ dispatches wait for a slot.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import logging
 import time
 import uuid
@@ -19,7 +18,7 @@ from agentscope.message import TextBlock
 from agentscope.tool import Toolkit
 from agentscope.tool._response import ToolChunk
 
-from core.harness import log_writer
+from core.harness import log_writer, run_overrides
 from core.llm.factory.tools.definitions import function_tool
 from core.infra.loop_local import loop_local
 from core.infra.task_lifecycle import settle_task
@@ -192,7 +191,7 @@ def register_subagent_tool(
                 return _text_chunk("子智能体缺少可恢复的持久工具调用身份，已拒绝执行。", state="error")
 
             # An empty context, as a fresh thread would have: nothing of this run's
-            # context (tool-call id, workspace, run bindings) reaches the child. It
+            # context (tool-call id, workspace, run bindings) but its overrides reaches the child. It
             # waits for a concurrency slot inside its own task, so cancelling it
             # while it waits drops it before it starts.
             _child = asyncio.get_running_loop().create_task(
@@ -209,7 +208,7 @@ def register_subagent_tool(
                     resume_messages,
                 ),
                 name=f"subagent:{agent_id}",
-                context=contextvars.Context(),
+                context=run_overrides.child_context(),
             )
             ok, text, sub_pinned, final_messages = await asyncio.shield(_child)
 

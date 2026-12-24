@@ -10,6 +10,7 @@ from pathlib import Path
 from core.db.models.plugin_resource import PluginResourcePackage
 
 MAX_PACKAGE = 50 * 1024 * 1024
+_REVISION = re.compile(r"[a-f0-9]{64}")
 
 def _cache_dir():
     return Path(os.getenv("PLUGIN_ASSET_CACHE_DIR") or Path(tempfile.gettempdir()) / "hugagent-plugin-assets")
@@ -41,13 +42,21 @@ def retain(db, root, prepared=None):
     return revision
 
 def materialize(db, revision):
-    row = db.get(PluginResourcePackage, revision)
-    if row is None or hashlib.sha256(row.archive).hexdigest() != revision:
+    """The unpacked package of a retained revision.
+
+    The archive (up to 50 MB) is read and verified only to unpack it: the cached
+    directory appears whole, by a rename, from an archive that matched its revision.
+    """
+    stored = db.query(PluginResourcePackage.revision).filter_by(revision=revision).first()
+    if stored is None or not _REVISION.fullmatch(revision):
         raise ValueError("package_assets_unavailable")
     cache = _cache_dir()
     target = cache / revision
     if target.is_dir():
         return target
+    row = db.get(PluginResourcePackage, revision)
+    if row is None or hashlib.sha256(row.archive).hexdigest() != revision:
+        raise ValueError("package_assets_unavailable")
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as stage:
         root = Path(stage)
@@ -59,14 +68,16 @@ def materialize(db, revision):
                 archive.extract(item, root)
         try:
             root.rename(target)
-        except FileExistsError:
-            pass
+        except OSError:
+            # Another process unpacked the same revision first (ENOTEMPTY or EEXIST).
+            if not target.is_dir():
+                raise
     return target
 
 
 def forget_cache(revision):
     """Delete only an exact managed SHA-256 cache child after archive collection."""
-    if not re.fullmatch(r"[a-f0-9]{64}", revision):
+    if not _REVISION.fullmatch(revision):
         return
     cache = _cache_dir().resolve()
     target = cache / revision

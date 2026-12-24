@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+from sqlalchemy.orm import query_expression
 from core.db.models.column_types import JSONType
 
 class McpMarketItem(Base):
@@ -251,6 +252,8 @@ class MarketplaceSubmission(Base):
 
     skill_content = Column(Text, nullable=False)
     extra_files = Column(JSONType, default=dict)  # {path: content}
+    # Set only by list queries that skip extra_files (skill_submission_data.list_options).
+    listed_file_count = query_expression()
 
     status = Column(String(16), nullable=False, default="pending")
     review_note = Column(Text)

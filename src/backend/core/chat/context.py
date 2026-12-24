@@ -6,7 +6,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from core.auth.users import UserService
 from core.capabilities.catalog.resolver import resolve_all_runtime_enabled
@@ -255,7 +255,11 @@ def collect_historical_attachments(
             return []
         row_by_id = {
             r.artifact_id: r
-            for r in db.query(ArtifactModel).filter(ArtifactModel.artifact_id.in_(file_ids_in_order)).all()
+            # The files' extracted text stays in the database: only their summaries are listed.
+            for r in db.query(ArtifactModel)
+            .options(defer(ArtifactModel.parsed_text))
+            .filter(ArtifactModel.artifact_id.in_(file_ids_in_order))
+            .all()
         }
 
     items: List[Dict[str, Any]] = []

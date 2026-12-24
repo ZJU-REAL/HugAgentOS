@@ -110,6 +110,7 @@ def intent_skill_candidates(
 
     by_episode = {str(v.get("episode_id") or ""): v for v in views}
     created: List[Dict[str, Any]] = []
+    stores: Dict[str, List[Any]] = {}  # each user's procedures are read once, however many intents they share
 
     for finding in findings:
         cluster = finding.get("cluster") or {}
@@ -135,7 +136,7 @@ def intent_skill_candidates(
             hypothesis=reason,
             views=episodes,
             intent_cluster=cluster,
-            procedures=procedures_for_cluster(cluster, views),
+            procedures=procedures_for_cluster(cluster, views, stores),
             operation="new",
             base_version="v0",
             risk_tier=RISK_HIGH,
@@ -170,8 +171,10 @@ def intent_skill_candidates(
     return created
 
 
-def procedures_for_cluster(cluster: Dict[str, Any], views: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    """Return procedural memories retrieved during this intent's episodes."""
+def procedures_for_cluster(
+    cluster: Dict[str, Any], views: List[Dict[str, Any]], stores: Dict[str, List[Any]],
+) -> List[Dict[str, str]]:
+    """Procedural memories retrieved during this intent's episodes; ``stores`` keeps what was read per user."""
     from core.evolution.generators.memory_scan import procedural_records, to_records
     from core.memory.constants import LAYER_FACT
     from core.memory.ref_shadow import build_ref_id
@@ -190,13 +193,15 @@ def procedures_for_cluster(cluster: Dict[str, Any], views: List[Dict[str, Any]])
     procedures: List[Dict[str, str]] = []
     for user_id in users:
         try:
-            from core.memory.service import get_all_memories
+            if user_id not in stores:
+                from core.memory.service import get_all_memories
 
-            raw = candidate_records.run_async(get_all_memories(user_id, top_k=500))
+                raw = candidate_records.run_async(get_all_memories(user_id, top_k=500))
+                stores[user_id] = procedural_records(to_records(raw))
         except Exception as exc:  # noqa: BLE001
             logger.debug("[evolution-loop] procedure lookup failed for %s: %s", user_id, exc)
             continue
-        for record in procedural_records(to_records(raw)):
+        for record in stores[user_id]:
             ref = build_ref_id(
                 layer=LAYER_FACT, user_id=user_id, workspace_id=record.workspace_id, content_hash=record.content_hash
             )

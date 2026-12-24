@@ -26,8 +26,8 @@ def sessions(monkeypatch):
     with factory() as db:
         db.add_all([UserShadow(user_id=u, user_center_id=u, username=u) for u in ("owner", "other")]); db.commit()
     from personal_agent.conversation.router import context, reply, scheduler, steering, turn as router_turn
-    from personal_agent.tools import front_tools
-    patch_pa_db(monkeypatch, factory, context, reply, scheduler, steering, router_turn, front_tools)
+    from personal_agent.tools import front_access, front_memory
+    patch_pa_db(monkeypatch, factory, context, reply, scheduler, steering, router_turn, front_access, front_memory)
     from core.runs import journal as run_journal
 
     @asynccontextmanager

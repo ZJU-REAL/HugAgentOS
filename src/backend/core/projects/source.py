@@ -151,7 +151,7 @@ class ProjectSourceService:
         except ValueError as exc:
             raise HTTPException(400, "源码目录必须是项目内相对路径") from exc
         storage = get_storage()
-        result, size = [], 0
+        selected, size = [], 0
         for entry in project_entries(self.db, project, storage):
             if not entry["name"].startswith(prefix):
                 continue
@@ -162,8 +162,9 @@ class ProjectSourceService:
             size += entry["size_bytes"]
             if size > 30 * 1024 * 1024:
                 raise HTTPException(413, "项目源码超过大小限制")
-            result.append((name, storage.download_bytes(entry["storage_key"])))
-        return result
+            selected.append((name, entry["storage_key"]))
+        from core.files.storage.parallel import each
+        return each(lambda item: (item[0], storage.download_bytes(item[1])), selected)
 
     def read_bytes(self, project_id: str, actor: str, path: str) -> tuple[bytes, str]:
         from core.files.spaces.projects import source_key
@@ -189,7 +190,9 @@ class ProjectSourceService:
         *, revisions: dict[str, str] | None = None,
     ) -> list[dict]:
         from core.files.spaces.leases import space_lock
-        from core.files.spaces.projects import source_key, project_entries
+        from core.files.spaces.projects import project_entries, project_location, source_path
+        from core.files.spaces.tree import ensure_parents_of
+        from core.files.storage.parallel import each
         with space_lock(actor, engine=self.db.get_bind()):
             self.db.expire_all()
             project = self.authorized_project(project_id, actor, write=True)
@@ -198,19 +201,25 @@ class ProjectSourceService:
             total = sum(entry["size_bytes"] for entry in entries)
             known = {entry["storage_key"]: entry["size_bytes"] for entry in entries}
             prepared, seen = [], set()
-            from core.auth.capabilities import enforce_upload_limit
-            for path, data in files:
-                key = source_key(self.db, project, path)
-                from core.files.spaces.tree import ensure_parents
-                ensure_parents(storage, key)
+            root = project_location(self.db, project)[2]
+            keys = [root + source_path(path) for path, _ in files]
+            ensure_parents_of(storage, keys)
+
+            def is_directory(key):
                 existing = storage.stat_object(key)
-                if (existing and existing.is_directory) or storage.list_directory(key + "/", limit=1).entries:
-                    raise HTTPException(409, "源码路径已有文件夹")
+                return bool((existing and existing.is_directory)
+                            or storage.list_directory(key + "/", limit=1).entries)
+
+            if any(each(is_directory, dict.fromkeys(keys))):
+                raise HTTPException(409, "源码路径已有文件夹")
+            # Same per-file cap as the user's uploads (role / team / user permission).
+            from core.auth.capabilities import enforce_upload_limit
+            enforce_upload_limit(self.db, actor, "my_space_upload_limit_mb",
+                                 max((len(data) for _, data in files), default=0), "项目源码")
+            for key, (path, data) in zip(keys, files):
                 if key in seen:
                     raise HTTPException(400, "源码包包含重复路径")
                 seen.add(key)
-                # Same per-file cap as the user's uploads (role / team / user permission).
-                enforce_upload_limit(self.db, actor, "my_space_upload_limit_mb", len(data), "项目源码")
                 if path == "AGENTS.md":
                     from core.projects.instructions import _decode
                     _decode(data)
@@ -225,11 +234,14 @@ class ProjectSourceService:
                 if total > ProjectFileService.capacity_limit():
                     raise HTTPException(413, "项目空间容量不足")
                 prepared.append((path, key, data))
-            result = []
-            for path, key, data in prepared:
+
+            def upload(item):
+                path, key, data = item
                 url = storage.upload_bytes(data, key)
-                result.append({"path": path, "artifact_id": "",
-                    "revision": hashlib.sha256(data).hexdigest(),
-                    "storage_key": key, "download_url": url})
+                return {"path": path, "artifact_id": "",
+                        "revision": hashlib.sha256(data).hexdigest(),
+                        "storage_key": key, "download_url": url}
+
+            result = each(upload, prepared)
             self.db.commit()
             return result

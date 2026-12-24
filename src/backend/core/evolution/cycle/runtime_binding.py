@@ -138,9 +138,9 @@ def _ontology_refs() -> List[AssetRef]:
 
     with SessionLocal() as db:
         return [
-            AssetRef(kind=ASSET_ONTOLOGY, asset_id=str(pack.pack_id), version=str(active))
-            for pack in db.query(OntologyPack).all()
-            if (active := getattr(pack, "active_version_id", None))
+            AssetRef(kind=ASSET_ONTOLOGY, asset_id=str(pack_id), version=str(active))
+            for pack_id, active in db.query(OntologyPack.pack_id, OntologyPack.active_version_id)
+            if active
         ]
 
 

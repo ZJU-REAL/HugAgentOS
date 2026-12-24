@@ -7,10 +7,8 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from core.db.engine import SessionLocal
-from core.evolution import constants as evolution_constants
-from core.evolution.constants import ASSET_SKILL, PATTERN_SUCCESS_SUBSEQUENCE, RISK_LOW
+from core.evolution.constants import PATTERN_SUCCESS_SUBSEQUENCE, RISK_LOW
 from core.evolution.cycle import ordering, patterns, promotion
-from core.evolution.evidence.credit import aggregate_finding, confidence_from_evidence
 from core.evolution.ir import EvolutionIR, InvariantViolation, Rollback, validate_ir
 
 logger = logging.getLogger(__name__)
@@ -21,14 +19,14 @@ PERSONAL_MIN_SUPPORT = 3
 def load_personal_episodes(user_id: str, *, limit: int = 300) -> List[Dict[str, Any]]:
     """Load this user's episodes, flattened for pattern mining."""
     from core.db.models.evolution import EvolutionEpisode
-    from core.evolution.cycle.episode_views import views_for_episodes
+    from core.evolution.cycle.episode_views import episode_rows, views_for_episodes
 
     if not user_id:
         return []
     try:
         with SessionLocal() as db:
             episodes = (
-                db.query(EvolutionEpisode)
+                episode_rows(db)
                 .filter(EvolutionEpisode.user_id == user_id)
                 .order_by(EvolutionEpisode.created_at.desc())
                 .limit(limit)
@@ -40,19 +38,9 @@ def load_personal_episodes(user_id: str, *, limit: int = 300) -> List[Dict[str, 
         return []
 
 
-def _discover(views: List[Dict[str, Any]]) -> List[patterns.Pattern]:
-    original = evolution_constants.MIN_SUPPORT
-    try:
-        evolution_constants.MIN_SUPPORT = PERSONAL_MIN_SUPPORT
-        return patterns.discover_patterns(views)
-    finally:
-        evolution_constants.MIN_SUPPORT = original
-
-
 def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False) -> Dict[str, Any]:
     """Run one background evolution pass over a single user's evidence; never raises."""
-    from core.evolution.assessment.sop_judge import adjudicate_sequence_sop
-    from core.evolution.cycle.candidate_records import persist_candidate, run_async
+    from core.evolution.cycle.candidate_records import judge_sequence, persist_candidate, sequence_finding
     from core.evolution.cycle.readiness import check_readiness
     from core.evolution.profiles.prefs import resolve_prefs
 
@@ -76,7 +64,7 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
     if not views:
         return report
 
-    discovered = _discover(views)
+    discovered = patterns.discover_patterns(views, min_support=PERSONAL_MIN_SUPPORT)
     report["patterns"] = len(discovered)
     constraints = ordering.extract_ordering_constraints(views, min_support=PERSONAL_MIN_SUPPORT, min_contexts=1)
     report["ordering_constraints"] = [c.to_dict() for c in constraints]
@@ -85,12 +73,7 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
     for pattern in discovered:
         if pattern.kind != PATTERN_SUCCESS_SUBSEQUENCE or not pattern.tool_sequence:
             continue
-        decision = aggregate_finding(
-            target=ASSET_SKILL,
-            explanation=f"{pattern.support} 个成功 Episode 复现同一 {len(pattern.tool_sequence)} 步工具序列（成功率 {pattern.success_rate:.0%}），观察自本人历史会话",
-            confidence=confidence_from_evidence(pattern.support, saturates_at=10),
-            evidence_count=pattern.support,
-        )
+        decision = sequence_finding(pattern, observed_in="，观察自本人历史会话")
         if not decision.may_produce_candidate:
             report["no_update"] += 1
             continue
@@ -104,19 +87,10 @@ def run_personal_cycle(user_id: str, *, limit: int = 300, dry_run: bool = False)
 
         covered = {str(e) for e in (proposal.payload.get("episode_ids") or [])}
         tool_seq = proposal.payload.get("tool_sequence", [])
-        verdict = run_async(adjudicate_sequence_sop(
-            representative=str(proposal.payload.get("intent") or ""),
-            objectives=[str(v.get("objective") or "") for v in views if str(v.get("episode_id") or "") in covered],
-            tool_sequence=[str(t) for t in tool_seq],
-            occasions=int(proposal.payload.get("occasions") or 0),
-            support=proposal.support, success_rate=pattern.success_rate,
-        ))
-        if not verdict.worthy:
-            report["rejected"].append({
-                "signature": proposal.signature,
-                "code": "sop_judge_unavailable" if verdict.judge_unavailable else "sop_judge_refused",
-                "reason": verdict.reason,
-            })
+        verdict = judge_sequence(
+            pattern, proposal,
+            [str(v.get("objective") or "") for v in views if str(v.get("episode_id") or "") in covered], report)
+        if verdict is None:
             continue
 
         asset_id = "u" + hashlib.sha256(f"{user_id}|{proposal.signature}".encode("utf-8")).hexdigest()[:12]

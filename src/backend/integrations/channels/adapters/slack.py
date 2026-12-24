@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from core.config.settings import settings
+from integrations.http_client import tls_context
 from integrations.channels.adapters import slack_messages as sm
 from integrations.channels.adapters._common import (
     cached_bot_id,
@@ -285,7 +286,7 @@ class SlackAdapter:
             logger.warning("[slack] 拒绝下载非 Slack 文件地址 %s", url[:120])
             return None
         try:
-            async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=60, follow_redirects=True, verify=tls_context()) as client:
                 resp = await client.get(url, headers={"Authorization": f"Bearer {self._bot_token(conn)}"})
         except Exception:  # noqa: BLE001
             logger.exception("[slack] 文件下载失败")
@@ -309,7 +310,7 @@ class SlackAdapter:
             failed = self._result(ticket)
             if failed is not None:
                 return failed
-            async with httpx.AsyncClient(timeout=120) as client:
+            async with httpx.AsyncClient(timeout=120, verify=tls_context()) as client:
                 up = await client.post(
                     ticket["upload_url"],
                     content=content,

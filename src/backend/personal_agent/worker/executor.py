@@ -24,6 +24,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 
 from core.db.engine import SessionLocal
 from core.db.models import ChatMessage, ChatRun
@@ -50,6 +51,7 @@ STEP_INTERVAL_SEC = 1.0
 STEP_FAILURES = 5
 MAINTENANCE_INTERVAL_SEC = 60
 TASK_LEASE_SEC = 90
+_LEASE_RENEW_SEC = 15
 
 
 @dataclass
@@ -72,20 +74,23 @@ class Step:
 
 
 def latest_run(db, chat_id):
-    return db.scalar(select(ChatRun).where(ChatRun.chat_id == chat_id)
+    # Read every second for each running task: without the recovery snapshot, which holds a whole model context.
+    return db.scalar(select(ChatRun).options(defer(ChatRun.recovery_snapshot), defer(ChatRun.request_payload))
+                     .where(ChatRun.chat_id == chat_id)
                      .order_by(ChatRun.created_at.desc(), ChatRun.run_id.desc()).limit(1))
 
 
 def last_reply(db, asg):
     """The Worker's last non-empty reply in this Assignment."""
-    rows = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == asg.chat_id, ChatMessage.role == "assistant",
+    texts = db.scalars(select(ChatMessage.content).where(ChatMessage.chat_id == asg.chat_id, ChatMessage.role == "assistant",
         ChatMessage.created_at >= asg.created_at).order_by(ChatMessage.chat_seq.desc()).limit(20)).all()
-    return next((row.content for row in rows if (row.content or "").strip()), "")
+    return next((text for text in texts if (text or "").strip()), "")
 
 
 def commands_of(db, chat_id):
     return [{"task_id": row.task_id, "command": row.command, "status": row.status, "notice": row.notice_status}
-            for row in db.query(CommandTask).filter(CommandTask.chat_id == chat_id).all()]
+            for row in db.query(CommandTask.task_id, CommandTask.command, CommandTask.status, CommandTask.notice_status)
+            .filter(CommandTask.chat_id == chat_id).all()]
 
 
 def steer_id(message_id, run_id):
@@ -185,6 +190,10 @@ class Executor:
                     PersonalAssignment.status == "running", PersonalAssignment.lease_until > time.time())).all()
                 used, extra = sum(slot == "task" for slot in live), "follow_up" in live
                 limit = concurrency(agent.config)
+                if used >= limit and extra:
+                    # Not even a follow-up fits: the queue need not be read.
+                    db.commit()
+                    continue
                 queued = db.scalars(select(PersonalWorkItem).where(PersonalWorkItem.agent_id == agent.id,
                     PersonalWorkItem.status == "queued").order_by(PersonalWorkItem.created_at).limit(50)).all()
                 ran = set(db.scalars(select(PersonalAssignment.work_item_id).where(
@@ -301,7 +310,9 @@ class Executor:
                 return Step("stop", run_id=live.run_id if live else "",
                             commands=[c for c in commands_of(db, asg.chat_id) if c["status"] in COMMAND_LIVE_STATUSES], **base)
             now = time.time()
-            asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
+            # Looked at every second, renewed every _LEASE_RENEW_SEC: the rest of the looks write nothing.
+            if min(asg.lease_until or 0, task.lease_until or 0) < now + TASK_LEASE_SEC - _LEASE_RENEW_SEC:
+                asg.lease_until = task.lease_until = now + TASK_LEASE_SEC
             if run is not None and run.status in ("failed", "cancelled", "needs_attention"):
                 # Input steered into a run that died before its boundary is delivered again.
                 lost = settle.undelivered_steers(db, run.run_id)

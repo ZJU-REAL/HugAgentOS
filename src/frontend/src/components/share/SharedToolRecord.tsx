@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { SharedToolCallRow } from './SharedToolCallRow';
 import type { SharedToolCall, SharedToolRecord as ToolRecord } from './shareTypes';
 
-const shown = (call: SharedToolCall | undefined): call is SharedToolCall =>
+export const isShownToolCall = (call: SharedToolCall | undefined): call is SharedToolCall =>
   !!call && !!call.tool_name && call.scope !== 'ontology_revision';
 
 /**
@@ -19,7 +19,7 @@ export function renderSharedToolRecord(
   const segments = Array.isArray(record.segments) ? record.segments : [];
   if (!segments.some((seg) => seg.type === 'tool')) {
     return {
-      nodes: calls.filter(shown).map((call, index) => <SharedToolCallRow key={`tool-${index}`} call={call} />),
+      nodes: calls.filter(isShownToolCall).map((call, index) => <SharedToolCallRow key={`tool-${index}`} call={call} />),
       textIncluded: false,
     };
   }
@@ -30,7 +30,7 @@ export function renderSharedToolRecord(
       return;
     }
     const call = calls[seg.index];
-    if (shown(call)) nodes.push(<SharedToolCallRow key={`tool-${index}`} call={call} />);
+    if (isShownToolCall(call)) nodes.push(<SharedToolCallRow key={`tool-${index}`} call={call} />);
   });
   return { nodes, textIncluded: segments.some((seg) => seg.type === 'text' && seg.text.trim()) };
 }

@@ -16,6 +16,7 @@ import uuid
 from sqlalchemy import select
 
 from core.db.models import ChatMessage
+from personal_agent.conversation.conversations import light_messages
 from personal_agent.models import PersonalAgent, PersonalMessageTask, PersonalWorkItem
 from personal_agent.constants import COMPUTER_APPROVAL_KINDS
 
@@ -111,7 +112,7 @@ def replied_message(db, agent, chat_ids, platform_id):
         ChatMessage.extra_data["channel_delivery"]["message_id"].as_string() == platform_id).limit(1))
     if row is not None: return row
     # Later chunks of a long reply: only the first ID is queryable, so check recent rows.
-    for row in db.scalars(select(ChatMessage).where(*scope).order_by(ChatMessage.created_at.desc()).limit(300)):
+    for row in db.scalars(light_messages().where(*scope).order_by(ChatMessage.created_at.desc()).limit(300)):
         if platform_id in (((row.extra_data or {}).get("channel_delivery") or {}).get("message_ids") or []): return row
     return None
 
@@ -133,15 +134,18 @@ def _notice_matches(task, msg):
             and sender == msg.sender_id)
 
 def quoted(db, agent, chat_id, msg):
-    """The id of the agent's message that this IM message quotes, or None."""
-    target = replied_message(db, agent, [chat_id, agent.chat_id], getattr(msg, "reply_to_message_id", ""))
-    return target.message_id if target is not None else None
+    """The agent's message that this IM message quotes, or None."""
+    return replied_message(db, agent, [chat_id, agent.chat_id], getattr(msg, "reply_to_message_id", ""))
 
 def route(db, agent, chat_id, text, msg, from_owner=False):
+    """route_quoting() for a message whose quoted message was not looked up yet."""
+    return route_quoting(db, agent, text, msg, quoted(db, agent, chat_id, msg), from_owner)
+
+def route_quoting(db, agent, text, msg, target, from_owner=False):
     """How an IM message is admitted: (intent, task ids). auto lets the agent decide.
+    target is the agent's message it quotes (quoted()), or None.
 
     Only a private message from the owner (see owner_binding.admission) can answer an approval."""
-    target = replied_message(db, agent, [chat_id, agent.chat_id], getattr(msg, "reply_to_message_id", ""))
     task_id = linked_task(db, target.message_id) if target is not None else None
     word = approval_word(text)
     from personal_agent.scheduling import proactive_tasks

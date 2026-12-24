@@ -172,6 +172,21 @@ class ReasoningEchoChatFormatter(ReasoningReplayMixin, NoDiskToolMediaMixin, Ope
         return messages
 
 
+def _untyped_body(create):
+    """``chat.completions.create`` with messages and tools sent as given.
+
+    The SDK rebuilds typed parameters key by key on every call, on the event loop, which on
+    a long turn costs more than serialising the request. Ours are plain JSON already, so
+    they go through ``extra_body``, which the SDK merges into the same request body as is.
+    """
+
+    async def issue(*, messages, tools=None, extra_body=None, **params):
+        body = {"messages": messages, **({"tools": tools} if tools else {}), **(extra_body or {})}
+        return await create(messages=[], extra_body=body, **params)
+
+    return issue
+
+
 class OpenAICompatClientMixin:
     """Share request admission, usage accounting, and bounded stream retries."""
 
@@ -348,7 +363,7 @@ class OpenAICompatChatModel(
         audio_cfg = kwargs.get("audio")
         audio_fmt = audio_cfg.get("format", "wav") if isinstance(audio_cfg, dict) else "wav"
         return await self._issue_with_accounting(
-            client.chat.completions.create,
+            _untyped_body(client.chat.completions.create),
             kwargs,
             model_name,
             lambda started, raw: self._parse_completion_response(started, raw, audio_fmt),

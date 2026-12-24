@@ -2,7 +2,7 @@
 import os
 from typing import NamedTuple
 
-from core.files.spaces.projects import project_entries
+from core.files.spaces.projects import project_entries, project_entry
 from core.files.storage import get_storage
 
 
@@ -81,7 +81,7 @@ class ProjectFileService:
         ProjectSourceService(self.db).write_files(
             project.project_id, user_id, [(filename, file_bytes)],
         )
-        return next(item for item in self.list_files(project).items if item["name"] == filename)
+        return project_entry(self.db, project, get_storage(), filename)
 
     def delete(self, project_id, actor, path):
         from core.projects.source import ProjectSourceService

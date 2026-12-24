@@ -101,7 +101,7 @@ def register_pin_to_workspace(
                 continue
             processed_ids.add(fid)
             try:
-                item = get_artifact(fid)
+                item = await asyncio.to_thread(get_artifact, fid)
             except Exception as exc:
                 logger.warning("pin_to_workspace: get_artifact(%s) failed: %s", fid, exc)
                 item = None

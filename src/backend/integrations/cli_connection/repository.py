@@ -6,6 +6,7 @@ import logging
 from typing import Any, Dict, Generic, Optional, Type, TypeVar
 
 from core.infra.time import utc_now
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,15 @@ class UserConnectionRepository(Generic[T]):
             return record
         record = self.model(user_id=user_id, status="disconnected")
         self.db.add(record)
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError:
+            # Another first request of the same user created it in between.
+            self.db.rollback()
+            record = self.get(user_id)
+            if record is None:
+                raise
+            return record
         self.db.refresh(record)
         return record
 

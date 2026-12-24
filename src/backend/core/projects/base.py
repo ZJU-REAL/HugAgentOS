@@ -76,17 +76,10 @@ class BaseProjectService:
             stack.extend(children.get(folder_id, ()))
         return out
 
-    def _file_count(
-        self,
-        project: Project,
-        children: Optional[Dict[str, List[str]]] = None,
-    ) -> int:
-        """``children`` must be ``_folder_children(project.owner_user_id)`` when given."""
+    def _file_count(self, project: Project) -> int:
         if not project.linked_folder_id:
             return 0
-        folder_ids = self._subtree_ids(
-            project.linked_folder_id, project.owner_user_id, children
-        )
+        folder_ids = self._subtree_ids(project.linked_folder_id, project.owner_user_id)
         return int(
             self.db.query(func.count(Artifact.artifact_id))
             .filter(
@@ -97,6 +90,20 @@ class BaseProjectService:
             .scalar()
             or 0
         )
+
+    def _owned_file_counts(self, user_id: str) -> Dict[str, int]:
+        """Live files per folder of one user, so a project list does not count each project."""
+        return {
+            folder_id: int(count)
+            for folder_id, count in self.db.query(Artifact.user_folder_id, func.count(Artifact.artifact_id))
+            .filter(
+                Artifact.user_id == user_id,
+                Artifact.user_folder_id.isnot(None),
+                Artifact.deleted_at.is_(None),
+            )
+            .group_by(Artifact.user_folder_id)
+            .all()
+        }
 
     def list_visible(
         self,
@@ -166,14 +173,23 @@ class BaseProjectService:
             if folder_ids
             else {}
         )
-        # Every listed project is owned by user_id, so one children map serves them all.
+        # Every listed project is owned by user_id, so one map of folders and one of file
+        # counts serve them all.
         children = self._folder_children(user_id) if folder_ids else {}
+        counts = self._owned_file_counts(user_id) if folder_ids else {}
+
+        def file_count(project: Project) -> int:
+            if not project.linked_folder_id:
+                return 0
+            subtree = self._subtree_ids(project.linked_folder_id, user_id, children)
+            return sum(counts.get(folder_id, 0) for folder_id in subtree)
+
         return [
             personal_summary.summarize(
                 project,
                 favorite=project.project_id in favorite_ids,
                 folder_name=folder_names.get(project.linked_folder_id),
-                file_count=self._file_count(project, children),
+                file_count=file_count(project),
                 chat_count=chat_counts.get(project.project_id, 0),
             )
             for project in projects

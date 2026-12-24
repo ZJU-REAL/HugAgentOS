@@ -117,6 +117,7 @@ svg.lucide[width="24"]{width:16px;height:16px;stroke-width:1.6;flex:none;}
 /* 第三方产品标志 */
 .jx-brandLogo{display:block;flex:none;object-fit:contain;}
 [data-theme='dark'] .jx-brandLogo.is-mono{filter:brightness(0) invert(1);}
+[data-theme='dark'] .jx-brandLogo.is-ink{filter:invert(1) hue-rotate(180deg);}
 /* 分栏或画布旁边的窄列表：四周收紧，行直接贴近边缘 */
 @container pane (max-width:620px){
   .jx-page{--page-pad:16px 8px 24px;--page-gap:8px;}

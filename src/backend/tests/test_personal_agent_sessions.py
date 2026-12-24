@@ -111,11 +111,11 @@ async def test_task_grants_are_bound_to_run_owner_and_running_lease(db, monkeypa
     from fastapi import HTTPException
     from core.infra.ephemeral import LocalEphemeralState
     from personal_agent.sessions import session_auth
-    from personal_agent.tools import tools
+    from personal_agent.tools import task_files, tools
 
     store = LocalEphemeralState()
     monkeypatch.setattr(session_auth, "get_ephemeral_state", lambda: store)
-    patch_pa_db(monkeypatch, session_factory(db.bind), tools)
+    patch_pa_db(monkeypatch, session_factory(db.bind), tools, task_files)
     task = AgentContext(db, "owner").tasks.submit("Read sessions", "grant")["id"]
     row = start_run(db, task, lease=100)
     token = await session_auth.mint(task, "owner", 30)

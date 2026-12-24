@@ -79,7 +79,7 @@ class Harness:
         async def _criteria(**kw):
             return ["标准1"]
 
-        monkeypatch.setattr(al, "_run_worker_iteration", fake_worker)
+        monkeypatch.setattr(al, "run_worker_iteration", fake_worker)
         monkeypatch.setattr(al, "review_requirement", fake_review)
         monkeypatch.setattr(al, "_sbx_exec", fake_sbx)
         monkeypatch.setattr(al, "_git_worktree_changed", fake_worktree_changed)

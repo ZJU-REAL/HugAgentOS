@@ -136,3 +136,12 @@ def test_negative_transfer_reports_only_unrelated_measurable_drops():
     )
     assert [f.task_type for f in findings] == ["db_analysis"]
     assert findings[0].delta < 0
+
+
+def test_the_support_floor_belongs_to_the_caller():
+    """Personal cycles run beside the fleet's: their lower floor must never reach it."""
+    from core.evolution import constants
+
+    three = _episodes(3)
+    assert [p.support for p in patterns.discover_patterns(three, min_support=3)] == [3]
+    assert patterns.discover_patterns(three) == [] and constants.MIN_SUPPORT == 5

@@ -595,3 +595,16 @@ async def test_a_step_that_keeps_failing_fails_the_task(world):
     await world.executor.step(a_id)
     assert get(world, PersonalAssignment, a_id).status == "ended"
     assert get(world, PersonalWorkItem, task_id).status == "failed"
+
+
+async def test_a_watched_run_renews_its_lease_now_and_then(world):
+    from personal_agent.worker.executor import _LEASE_RENEW_SEC, TASK_LEASE_SEC
+    task_id, asg_id, _ = await launched(world)
+    leases = lambda: (get(world, PersonalAssignment, asg_id).lease_until, get(world, PersonalWorkItem, task_id).lease_until)
+    fresh = leases()
+    # Looked at every second: the lease moves only once _LEASE_RENEW_SEC of it are used.
+    assert world.executor.observe(asg_id).kind == "wait" and leases() == fresh
+    used = time.time() + TASK_LEASE_SEC - _LEASE_RENEW_SEC - 1
+    for model, ident in ((PersonalAssignment, asg_id), (PersonalWorkItem, task_id)): change(world, model, ident, lease_until=used)
+    assert world.executor.observe(asg_id).kind == "wait"
+    assert min(leases()) > used + _LEASE_RENEW_SEC - 1

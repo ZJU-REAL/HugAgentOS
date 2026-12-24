@@ -32,6 +32,8 @@ MAX_ATTEMPTS = 6
 RETRY_BASE_SEC, RETRY_MAX_SEC = 5, 300
 DELIVERY_LEASE_SEC = 180
 SEND_TIMEOUT_SEC = 60
+# Bots the outbox writes to side by side.
+_PARALLEL_BOTS = 8
 FILE_LINK = re.compile(r"(?<![A-Za-z0-9_:/.-])/(?:api/)?files/([A-Za-z0-9_-]+)(?![A-Za-z0-9_/-])")
 
 class OutputUnavailable(ValueError):
@@ -118,13 +120,15 @@ def _channel_chat(db, conn, msg):
     return chat_id, verdict
 
 def _admit_message(db, owner_id, chat_id, text, key, file_ids, origin, msg):
-    from personal_agent.channels.im_actions import quoted, route
+    from personal_agent.channels.im_actions import quoted, route_quoting
     from personal_agent.conversation.message_routing import admit
     svc = AgentContext(db, owner_id, chat_id)
     # A reply to one of the agent's messages, or an approval answer, needs no model to route.
-    intent, ids = route(db, svc.identity.agent(), chat_id, text, msg, from_owner=True)
+    agent = svc.identity.agent()
+    target = quoted(db, agent, chat_id, msg)
+    intent, ids = route_quoting(db, agent, text, msg, target, from_owner=True)
     # The quoted message goes along: when the agent decides (auto), it sees which task the reply is about.
-    admit(svc, text, key, file_ids, ids, intent, reply_to=quoted(db, svc.identity.agent(), chat_id, msg),
+    admit(svc, text, key, file_ids, ids, intent, reply_to=target.message_id if target is not None else None,
           extra={"origin": "channel", "channel_origin": origin})
 
 def _record_context(db, owner_id, chat_id, text, key, origin):
@@ -141,6 +145,16 @@ def _record_context(db, owner_id, chat_id, text, key, origin):
     message = svc.conversation.append(agent, "user", text, None, key)
     message.extra_data = {**message.extra_data, "origin": "channel", "context_only": True, "channel_origin": origin}
     db.commit()
+
+async def _acknowledge(conn, msg, adapter):
+    """Send the placeholder; its message ID, or None. The reply edits it in place, or recalls it (im_actions.send_first)."""
+    try:
+        send = getattr(adapter, "send_placeholder", None) or adapter.send_text
+        sent = await send(conn, msg, ACK_PLACEHOLDER)
+        return sent.message_id if sent.success else None
+    except Exception:  # noqa: BLE001 - a missing acknowledgement must not drop the message
+        log.debug("Personal channel acknowledgement failed", exc_info=True)
+        return None
 
 async def admit_inbound(conn, msg, adapter):
     """Store the IM message in the Personal Agent conversation. The worker answers it later."""
@@ -167,15 +181,11 @@ async def admit_inbound(conn, msg, adapter):
         await run_in_session(_record_context, conn.owner_user_id, chat_id,
                              (_speaker_label(msg) + "：" + text)[:20000], key[:100], origin)
         return
-    placeholder = None
-    try:
-        # The reply edits this placeholder in place, or recalls it (see im_actions.send_first).
-        send = getattr(adapter, "send_placeholder", None) or adapter.send_text
-        sent = await send(conn, msg, ACK_PLACEHOLDER)
-        placeholder = sent.message_id if sent.success else None
-    except Exception:  # noqa: BLE001 - a missing acknowledgement must not drop the message
-        log.debug("Personal channel acknowledgement failed", exc_info=True)
-    files = await _ingest_attachments(adapter, conn, conn.owner_user_id, chat_id, msg)
+    # Files download while the acknowledgement goes out; the message is admitted once both are known.
+    async with asyncio.TaskGroup() as group:
+        acknowledged = group.create_task(_acknowledge(conn, msg, adapter))
+        ingested = group.create_task(_ingest_attachments(adapter, conn, conn.owner_user_id, chat_id, msg))
+    placeholder, files = acknowledged.result(), ingested.result()
     text = (msg.text or "").strip() or ("[收到文件] " + "、".join(item.get("name", "") for item in files))
     if msg.chat_type == "group": text = _speaker_label(msg) + "：" + text
     # "owner" lets messages nobody asked for (home_origin) go only to a conversation the owner wrote in.
@@ -206,7 +216,7 @@ def home_origin(db, chat_id):
     ids = connected_ids(db, agent.user_id, enabled_only=True)
     if not ids or (channel and channel not in ids): return None
     # No bot chosen: the bot of the owner's latest direct chat.
-    rows = db.scalars(select(ChatMessage).join(ChatSession, ChatSession.chat_id == ChatMessage.chat_id).where(
+    rows = db.execute(select(ChatMessage.extra_data, ChatMessage.created_at).join(ChatSession, ChatSession.chat_id == ChatMessage.chat_id).where(
         ChatSession.user_id == agent.user_id, ChatMessage.role == "user",
         or_(ChatMessage.chat_id == chat_id, ChatSession.extra_data[CHANNEL_MARKER].as_string() == agent.id))
         .order_by(ChatMessage.created_at.desc(), ChatMessage.message_id.desc()).limit(200)).all()
@@ -341,15 +351,31 @@ async def deliver_pending(limit=20):
         with SessionLocal() as db:
             state = ChatMessage.extra_data["channel_delivery"]
             now = time.time()
-            return list(db.scalars(select(ChatMessage.message_id).where(
+            return list(db.execute(select(ChatMessage.message_id, state["origin"]["channel_id"].as_string()).where(
                 ChatMessage.chat_id.startswith("pa_chat_"), ChatMessage.role == "assistant",
                 or_(and_(state["status"].as_string() == "pending",
                          or_(state["due"].as_float().is_(None), state["due"].as_float() <= now)),
                     and_(state["status"].as_string() == "sending",
                          state["lease_until"].as_float() < now))
-            ).order_by(ChatMessage.chat_seq).limit(limit)))
+            ).order_by(ChatMessage.chat_seq).limit(limit)).all())
 
-    for ident in await asyncio.to_thread(pending):
+    # Messages of one bot go out one after another, in order; a slow or broken bot holds up no other.
+    bots = {}
+    for ident, channel_id in await asyncio.to_thread(pending): bots.setdefault(channel_id, []).append(ident)
+    gate = asyncio.Semaphore(_PARALLEL_BOTS)
+
+    async def deliver(idents):
+        async with gate: await _deliver_in_order(idents)
+
+    results = await asyncio.gather(*(deliver(idents) for idents in bots.values()), return_exceptions=True)
+    from personal_agent.channels.im_actions import recall_pending
+    await recall_pending()
+    # A bot whose loop broke ends the cycle as failed, after the others are done.
+    for result in results:
+        if isinstance(result, BaseException): raise result
+
+async def _deliver_in_order(idents):
+    for ident in idents:
         claimed = await asyncio.to_thread(claim_delivery, ident)
         if claimed is None: continue
         chat_id, text, delivery = claimed
@@ -419,8 +445,6 @@ async def deliver_pending(limit=20):
                 await record(status="pending" if again else "failed", **retry_at(delivery) if again else {})
             except DeliveryLost:
                 pass
-    from personal_agent.channels.im_actions import recall_pending
-    await recall_pending()
 
 def retry_at(delivery):
     """When a failed send is tried again: backoff doubles from RETRY_BASE_SEC."""

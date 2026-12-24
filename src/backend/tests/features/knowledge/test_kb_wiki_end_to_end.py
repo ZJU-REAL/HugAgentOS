@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 
 import pytest
 from sqlalchemy import create_engine
@@ -372,3 +373,40 @@ def test_a_dead_workers_knowledge_base_is_taken_over(wiki_db):
     session.commit()
     retaken = job_queue.claim_next_job(session, "worker-2")
     assert retaken is not None and retaken.job_id == claimed.job_id
+
+
+def test_one_long_document_uses_the_whole_map_budget(wiki_db, stub_llm, monkeypatch):
+    """引文标注按批并发，但在途调用不超过 map_parallel，结果与逐批执行一致。"""
+    from features.knowledge.wiki import cite
+
+    session, _ = wiki_db
+    lock, live, peak = threading.Lock(), [0], [0]
+    answer = cite.call_llm_json
+
+    def tracked(**kwargs):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.03)
+        with lock:
+            live[0] -= 1
+        return answer(**kwargs)
+
+    def lineage():
+        return {slug: list(page.chunk_refs or []) for slug, page in get_pages_by_slug(session).items()}
+
+    def ingest(parallel):
+        run_test_ingest(session, config=WikiConfig(map_parallel=parallel, reduce_parallel=1, citation_chunk_batch=1))
+        return lineage()
+
+    monkeypatch.setattr(cite, "call_llm_json", tracked)
+    serial = ingest(1)
+    assert peak[0] == 1
+    assert ingest(2) == serial
+    assert peak[0] == 2
+
+
+def get_pages_by_slug(session):
+    from features.knowledge.wiki.store import all_pages
+
+    return {page.slug: page for page in all_pages(session, KB_ID)}

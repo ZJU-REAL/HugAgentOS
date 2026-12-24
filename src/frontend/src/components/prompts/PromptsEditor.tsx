@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import { Button, Segmented, Select, message, type MenuProps } from 'antd';
 import { Check, Cloud, Copy, Download, Laptop, Layers, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { type RequestTarget } from '../../api';
@@ -19,10 +19,16 @@ import { LOCAL_TARGET_HEADER } from '../../constants/routes';
 
 const API = '/v1/admin/prompts';
 const MAIN_KINDS = ['system', 'turbo', 'desktop'];
-interface PromptsEditorProps { token: string; fetchFn?: typeof promptFetch; /** 清单标题下的分段切换 */ tabs?: ReactNode }
+interface PromptsEditorProps {
+  token: string; fetchFn?: typeof promptFetch;
+  /** 清单标题下的分段切换 */
+  tabs?: ReactNode;
+  /** 自带标题行的版面（后台），传了就不再画清单标题和 tabs */
+  library?: ComponentType<Omit<ComponentProps<typeof CapabilityLibrary>, 'title' | 'tabs'>>;
+}
 
 /** 整个编辑器连着一个后端：草稿、启用和导入导出都在同一处。桌面端可以在云端和本机之间切换。 */
-export function PromptsEditor({ token, fetchFn = promptFetch, tabs }: PromptsEditorProps) {
+export function PromptsEditor({ token, fetchFn = promptFetch, tabs, library }: PromptsEditorProps) {
   const dual = useDeploymentModeStore(state => state.provisionMode === 'dual');
   const activeLocal = useDeploymentModeStore(state => state.activeLocal);
   const [target, setTarget] = useState<RequestTarget>(() => activeLocal ? 'local' : 'cloud');
@@ -35,10 +41,10 @@ export function PromptsEditor({ token, fetchFn = promptFetch, tabs }: PromptsEdi
   const switchItem = dual ? { key: 'target', icon: next === 'local' ? <Laptop /> : <Cloud />, label: next === 'local' ? t('切换到本机') : t('切换到云端'), onClick: () => {
     confirmAction({ title: next === 'local' ? t('切换到本机？') : t('切换到云端？'), content: t('没保存的修改会丢失'), okText: t('切换'), onOk: () => setTarget(next) });
   } } : undefined;
-  return <PromptLibrary key={target} token={token} fetchFn={targetedFetch} tabs={tabs} switchItem={switchItem} />;
+  return <PromptLibrary key={target} token={token} fetchFn={targetedFetch} tabs={tabs} library={library} switchItem={switchItem} />;
 }
 
-function PromptLibrary({ token, fetchFn, tabs, switchItem }: Required<Pick<PromptsEditorProps, 'token' | 'fetchFn'>> & Pick<PromptsEditorProps, 'tabs'> & { switchItem?: NonNullable<MenuProps['items']>[number] }) {
+function PromptLibrary({ token, fetchFn, tabs, library: Library = CapabilityLibrary, switchItem }: Required<Pick<PromptsEditorProps, 'token' | 'fetchFn'>> & Pick<PromptsEditorProps, 'tabs' | 'library'> & { switchItem?: NonNullable<MenuProps['items']>[number] }) {
   const [kinds, setKinds] = useState<PromptKind[]>([]);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [query, setQuery] = useState('');
@@ -61,10 +67,10 @@ function PromptLibrary({ token, fetchFn, tabs, switchItem }: Required<Pick<Promp
   const selection = useLibrarySelection(groups);
   const kind = kinds.find(item => item.key === selection.id);
 
-  return <><CapabilityLibrary title={t('提示词')} tabs={tabs} search={{ value: query, onChange: setQuery, placeholder: t('搜索提示词') }} actions={<Button size="small" icon={<Plus />} onClick={() => setCreating(true)}>{t('新建')}</Button>}
+  return <><Library {...(Library === CapabilityLibrary ? { title: t('提示词'), tabs } : {})} search={{ value: query, onChange: setQuery, placeholder: t('搜索提示词') }} actions={<Button size={Library === CapabilityLibrary ? 'small' : undefined} icon={<Plus />} onClick={() => setCreating(true)}>{t('新建')}</Button>}
     groups={groups} selection={selection} loading={state === 'loading'} error={state === 'failed' ? t('提示词加载失败') : null} onRetry={() => void loadKinds()} empty={<Blank title={t('未找到“{name}”', { name: query })} />}>
     {kind && <PromptDetail key={kind.key} token={token} fetchFn={fetchFn} kind={kind} title={name(kind)} switchItem={switchItem} />}
-  </CapabilityLibrary>
+  </Library>
   {creating && <PromptDialogs open="kind" versions={[]} onClose={() => setCreating(false)} onSubmit={async values => {
     await fetchFn(token, `${API}/kinds`, { method: 'POST', body: JSON.stringify({ key: values.key.trim(), label: values.label.trim() }) });
     setCreating(false); await loadKinds(); selection.select(values.key.trim());

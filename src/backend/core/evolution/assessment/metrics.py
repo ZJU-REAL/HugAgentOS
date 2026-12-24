@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from core.evolution.constants import EV_MEMORY_RETRIEVED, EV_SKILL_SELECTED
+from sqlalchemy import case, func
 
 logger = logging.getLogger(__name__)
 
@@ -37,59 +38,46 @@ def compute_cycle(db, *, index: int) -> Optional[Dict[str, Any]]:
     from core.db.models.evolution import EvolutionCandidate, EvolutionEpisode, EvolutionTraceEvent
 
     start, end = _cycle_bounds(index)
-    episodes = (
-        db.query(EvolutionEpisode)
-        .filter(
-            EvolutionEpisode.created_at >= start,
-            EvolutionEpisode.created_at < end,
-        )
-        .all()
-    )
-    if len(episodes) < MIN_EPISODES_PER_CYCLE:
-        return None
+    def created_within(model):
+        return (model.created_at >= start, model.created_at < end)
 
-    episode_ids = [e.episode_id for e in episodes]
-    events = (
-        db.query(EvolutionTraceEvent)
-        .filter(EvolutionTraceEvent.episode_id.in_(episode_ids))
-        .all()
-    )
+    score = EvolutionEpisode.quality_score
+    episodes, graded, succeeded = db.query(
+        func.count(), func.count(score), func.count(case((score >= 0.65, 1))),
+    ).filter(*created_within(EvolutionEpisode)).one()
+    if episodes < MIN_EPISODES_PER_CYCLE:
+        return None
 
     skill_selected = 0
     skill_considered = 0
     memory_hits = 0
-    for event in events:
-        payload = event.payload or {}
-        if event.event_type == EV_SKILL_SELECTED:
+    for event_type, payload in (
+        db.query(EvolutionTraceEvent.event_type, EvolutionTraceEvent.payload)
+        .join(EvolutionEpisode, EvolutionEpisode.episode_id == EvolutionTraceEvent.episode_id)
+        .filter(EvolutionTraceEvent.event_type.in_((EV_SKILL_SELECTED, EV_MEMORY_RETRIEVED)),
+                *created_within(EvolutionEpisode))
+    ):
+        payload = payload or {}
+        if event_type == EV_SKILL_SELECTED:
             selected = payload.get("selected") or []
-            rejected = payload.get("rejected") or []
             skill_selected += len(selected)
-            skill_considered += len(selected) + len(rejected)
-        elif event.event_type == EV_MEMORY_RETRIEVED:
+            skill_considered += len(selected) + len(payload.get("rejected") or [])
+        else:
             memory_hits += int(payload.get("injected") or 0)
 
-    graded = [e for e in episodes if e.quality_score is not None]
-    succeeded = [e for e in graded if e.quality_score >= 0.65]
-
-    candidates = (
-        db.query(EvolutionCandidate)
-        .filter(
-            EvolutionCandidate.created_at >= start,
-            EvolutionCandidate.created_at < end,
-        )
-        .all()
-    )
-    manual = [c for c in candidates if c.approved_by]
+    candidates, manual = db.query(
+        func.count(), func.count(func.nullif(EvolutionCandidate.approved_by, "")),
+    ).filter(*created_within(EvolutionCandidate)).one()
 
     return {
         "cycle": index,
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "episodes": len(episodes),
+        "episodes": episodes,
         "skill_reuse_rate": _rate(skill_selected, skill_considered),
-        "memory_coverage": _rate(memory_hits, len(episodes)),
-        "orchestration_efficiency": _rate(len(succeeded), len(graded)),
-        "human_intervention_rate": _rate(len(manual), len(candidates)),
+        "memory_coverage": _rate(memory_hits, episodes),
+        "orchestration_efficiency": _rate(succeeded, graded),
+        "human_intervention_rate": _rate(manual, candidates),
     }
 
 

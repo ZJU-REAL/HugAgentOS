@@ -72,3 +72,33 @@ def test_outcome_serialises_every_signal():
     outcome = build_outcome(feedback_rating="dislike", tool_call_count=3, tool_error_count=3)
     names = {signal["name"] for signal in outcome.to_dict()["signals"]}
     assert {SIG_FEEDBACK, SIG_TOOL_ERRORS} <= names
+
+
+def test_backfill_ends_when_the_rest_cannot_be_assembled(monkeypatch):
+    """Messages that never become Episodes come back in every batch; they must not keep it running."""
+    from contextlib import nullcontext
+
+    from core.evolution import backfill
+
+    waiting = [(f"m{i}", "c1", None, i) for i in range(4)]
+    selections = []
+
+    def candidates(_db, *, since, until, limit):
+        selections.append(1)
+        assert len(selections) < 10
+        return waiting[:limit]
+
+    def assemble(*, message_id, **_kwargs):
+        if message_id not in ("m0", "m1"):
+            return None
+        waiting[:] = [row for row in waiting if row[0] != message_id]
+        return "ep_" + message_id
+
+    monkeypatch.setattr(backfill, "SessionLocal", lambda: nullcontext(None))
+    monkeypatch.setattr(backfill, "_candidate_messages", candidates)
+    monkeypatch.setattr(backfill, "_users_for", lambda _db, _chats: {})
+    monkeypatch.setattr(backfill, "_objective_for", lambda *_a: "")
+    monkeypatch.setattr(backfill, "tool_rows_for", lambda *_a: [])
+    monkeypatch.setattr(backfill, "assemble_episode", assemble)
+    stats = backfill.backfill_episodes(batch_size=2)
+    assert (stats["created"], stats["skipped"], stats["batches"]) == (2, 2, 2)

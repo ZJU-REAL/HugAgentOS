@@ -1,4 +1,5 @@
-.jx-console .ant-table-container, .jx-console .ant-descriptions-view{overflow-x: auto;}
+/* 只允许横向滚动：单写 overflow-x 时浏览器会把纵向也变成 auto，表格在页面滚动条旁边再冒出一条 */
+.jx-console .ant-table-container, .jx-console .ant-descriptions-view{overflow: auto hidden;}
 .jx-console .ant-card-head-wrapper{flex-wrap: wrap; row-gap: 8px;}
 .jx-console .ant-card-head-title{min-width: 0;}
 .jx-console .ant-card-extra{max-width: 100%; margin-inline-start: auto;}

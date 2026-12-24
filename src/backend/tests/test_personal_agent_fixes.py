@@ -7,7 +7,7 @@ import pytest
 from personal_agent.models import PersonalWorkItem
 from personal_agent.context import AgentContext
 from personal_agent.tasks import approvals
-from personal_agent.tools import tools
+from personal_agent.tools import task_files, tools
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import owned, personal_agent_on, sessions, start_run, task_tools  # noqa: F401  (shared fixtures)
 from tests.test_personal_agent_worker import launched, report, settle, world  # noqa: F401
@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 
 def test_task_scope_allows_same_action_class_but_never_email(sessions, monkeypatch):
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     with owned(sessions) as (db, service):
         row = start_run(db, service.tasks.submit("Use my computer", "one")["id"])
         click = {"kind": "computer.action", "target": "device:a", "action": {"type": "click", "x": 1, "y": 1}}
@@ -38,7 +38,7 @@ def test_task_scope_allows_same_action_class_but_never_email(sessions, monkeypat
 
 
 def test_rejected_action_returns_to_model_instead_of_cancelling(sessions, monkeypatch):
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     with owned(sessions) as (db, service):
         row = start_run(db, service.tasks.submit("Create chat", "one")["id"])
         action = {"kind": "hugagent.session", "target": "cloud", "operation": "chat.create", "args": {"title": "x"}}
@@ -73,7 +73,7 @@ def test_cli_hides_server_commands_without_server(capsys):
 
 
 def test_pending_approval_blocks_other_tools_until_user_decides(sessions, monkeypatch):
-    patch_pa_db(monkeypatch, sessions, tools)
+    patch_pa_db(monkeypatch, sessions, tools, task_files)
     with sessions() as db:
         row = start_run(db, AgentContext(db, "owner").tasks.submit("Use computer", "one")["id"])
         row.checkpoint = {"pending_approval": {"id": "a" * 64, "action": {"kind": "computer.action"}}}
@@ -140,7 +140,7 @@ def test_settings_are_validated(sessions):
 
 def test_schedule_is_not_duplicated_and_scheduled_run_cannot_schedule(sessions, monkeypatch):
     from personal_agent.scheduling import schedules
-    patch_pa_db(monkeypatch, sessions, tools)
+    patch_pa_db(monkeypatch, sessions, tools, task_files)
     with sessions() as db:
         AgentContext(db, "owner").identity.ensure()
         first = schedules.create(db, "owner", "Mail", "Check my mail", cron="0 8 * * *")
@@ -162,7 +162,7 @@ async def test_a_run_waiting_on_its_approval_does_not_also_ask_in_words(sessions
     """The run requested an approval and also reported blocked with "please approve". Deciding the
     approval while the run is ending answers that question: the task runs again instead of waiting
     for a reply (which would void the approval)."""
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     action = {"kind": "computer.steps", "target": "device:d1", "app": "TextEdit", "window": "1:2",
               "snapshot_id": "s00000001", "steps": [{"type": "type", "element": "s00000001:1", "text": "hi"}]}
     task_id, asg_id, run_id = await launched(world, "Type into the note", "one")
@@ -231,7 +231,7 @@ def test_interrupted_task_resumes_only_without_unconfirmed_effects(sessions, mon
 
 
 async def test_approval_while_run_is_ending_requeues_instead_of_completing(sessions, world, monkeypatch):
-    patch_pa_db(monkeypatch, sessions, approvals, tools)
+    patch_pa_db(monkeypatch, sessions, approvals, tools, task_files)
     action = {"kind": "computer.action", "target": "cloud", "action": {"type": "click", "x": 4, "y": 4}}
     task_id, asg_id, run_id = await launched(world, "Click the button", "one")
     # The tool asks, then the user approves while the model is still writing its reply.

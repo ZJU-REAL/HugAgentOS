@@ -10,7 +10,6 @@ from core.db.models import AdminSkill
 from core.infra.exceptions import ResourceNotFoundError
 from features.marketplace import constants, skill_metadata, submission_workflow as wf
 from features.marketplace.constants import MANIFEST_NAME, MARKETPLACE_CATEGORIES, REQUIRED_SECRETS_SNAPSHOT
-from features.marketplace.models import MarketplaceSubmission
 from sqlalchemy.orm import Session
 
 
@@ -26,7 +25,7 @@ def list_marketplace_skills(
     builtin = (skill_metadata.default_skill_public_meta(s) for s in constants.DEFAULT_SKILL_MARKET)
     items = [m for m in builtin if m] + items
     if db is not None:
-        items.extend(skill_metadata.submission_public_meta(s) for s in wf.approved_submissions(db, MarketplaceSubmission))
+        items.extend(skill_metadata.listed_submissions(db))
         from features.marketplace import edition as ml
         items = ml.annotate_and_filter(db, KIND_SKILL, items, id_key="slug", include_disabled=include_disabled, viewer_user_id=viewer_user_id)
     return items
@@ -90,7 +89,7 @@ def is_installed(db: Session, slug: str, owner_user_id: Optional[str]) -> bool:
     else:
         entry_name = m["entry_name"]
     install_id = package_installation.compute_install_id(entry_name, owner_user_id)
-    return _owner_skill_filter(db.query(AdminSkill).filter(AdminSkill.skill_id == install_id), owner_user_id).first() is not None
+    return _owner_skill_filter(db.query(AdminSkill.skill_id).filter(AdminSkill.skill_id == install_id), owner_user_id).first() is not None
 
 
 def annotate_installed(items: List[Dict[str, Any]], db: Session, owner_user_id: Optional[str]) -> List[Dict[str, Any]]:

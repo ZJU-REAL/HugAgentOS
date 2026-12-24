@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
 import httpx
+from integrations.http_client import tls_context
 from integrations.channels.adapters._common import decrypt_config_field, http_json, push_chunked
 from integrations.channels.protocol import ChannelCaps, InboundMsg, SendResult
 
@@ -132,7 +133,7 @@ class WeixinAdapter:
         if not isinstance(user_id, str) or not user_id.strip():
             return {"app_id": conn.app_id}
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
+            async with httpx.AsyncClient(timeout=10, verify=tls_context()) as client:
                 resp = await client.post(
                     f"{self._baseurl(conn)}/ilink/bot/getconfig",
                     headers=_bind_headers(token),
@@ -282,7 +283,7 @@ class WeixinAdapter:
             upload_url = f"{_CDN_BASE}/upload?encrypted_query_param={quote(upload_param)}&filekey={quote(filekey)}"
 
         try:
-            async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
+            async with httpx.AsyncClient(timeout=120, follow_redirects=True, verify=tls_context()) as client:
                 cdn_resp = await client.post(
                     upload_url, content=ciphertext, headers={"Content-Type": "application/octet-stream"}
                 )

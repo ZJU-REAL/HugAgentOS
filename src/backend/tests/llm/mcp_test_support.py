@@ -21,7 +21,9 @@ from tests.llm.conftest import CaptureModel
 @asynccontextmanager
 async def serve_app(app):
     """``app`` on a free local port, ready to accept requests."""
-    sock = socket.socket()
+    # asyncio enables TCP_NODELAY only on a socket that names its protocol; without it each
+    # request waits out a delayed ACK (~40 ms on Linux).
+    sock = socket.socket(proto=socket.IPPROTO_TCP)
     sock.bind(("127.0.0.1", 0))
     http = uvicorn.Server(uvicorn.Config(app, log_level="error"))
     task = asyncio.create_task(http.serve(sockets=[sock]))

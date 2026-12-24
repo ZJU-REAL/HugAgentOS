@@ -28,9 +28,9 @@ class ToolCallLog(Base):
     # this nullable key lets the existing audit UI join back to that fact.
     effect_id = Column(String(64), unique=True, index=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     tool_name = Column(String(128), nullable=False)
     tool_display_name = Column(String(255))
@@ -38,7 +38,7 @@ class ToolCallLog(Base):
     mcp_server = Column(String(64))
     # Sandbox instance id (only set for sandbox tools bash / sandbox_put_artifact / sandbox_get_artifact):
     # links "which tool call → which sandbox instance → which user" together, supporting audit filtering by sandbox.
-    sandbox_id = Column(String(128), index=True)
+    sandbox_id = Column(String(128))
     tool_args = Column(JSONType)
     tool_result = Column(JSONType)
     result_truncated = Column(Boolean, default=False, nullable=False)
@@ -240,9 +240,9 @@ class SubAgentCallLog(Base):
 
     id = Column(String(64), primary_key=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     subagent_id = Column(String(64))
     subagent_name = Column(String(128), nullable=False)
@@ -293,9 +293,9 @@ class SkillCallLog(Base):
 
     id = Column(String(64), primary_key=True)
     trace_id = Column(String(64))
-    chat_id = Column(String(64), index=True)
+    chat_id = Column(String(64))
     message_id = Column(String(64))
-    user_id = Column(String(64), index=True)
+    user_id = Column(String(64))
     user_name = Column(String(255))
     skill_id = Column(String(128), nullable=False)
     skill_name = Column(String(255))

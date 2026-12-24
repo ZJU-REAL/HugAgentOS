@@ -182,6 +182,22 @@ def commit_compaction_checkpoint(
     return message
 
 
+def has_pending_compaction_notice(self, chat_id: str) -> bool:
+    """Whether the latest checkpoint may still have its one-shot notice to show.
+
+    Asked before every turn, so it reads the flag and not the checkpoint, whose
+    metadata holds a whole replacement history. A chat without a compaction state
+    (legacy) answers yes and leaves the decision to the checkpoint itself.
+    """
+    row = (
+        self.db.query(ChatCompactionState.active_checkpoint_id, ChatMessage.extra_data["notice_pending"])
+        .outerjoin(ChatMessage, ChatMessage.message_id == ChatCompactionState.active_checkpoint_id)
+        .filter(ChatCompactionState.chat_id == chat_id)
+        .first()
+    )
+    return row is None or bool(row[0] and row[1])
+
+
 def get_latest_compaction_checkpoint(self, chat_id: str) -> Optional[ChatMessage]:
     """Return the chat's latest compaction checkpoint with an explicit watermark, or None."""
     state = self.db.get(ChatCompactionState, chat_id)

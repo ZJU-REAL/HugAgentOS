@@ -17,8 +17,13 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_index("idx_chat_runs_user_created", "chat_runs", ["user_id", "created_at"])
-    op.create_index("idx_chat_runs_user_status", "chat_runs", ["user_id", "status"])
+    # CE's initial create_all may already contain the current columns and indexes.
+    op.create_index(
+        "idx_chat_runs_user_created", "chat_runs", ["user_id", "created_at"], if_not_exists=True
+    )
+    op.create_index(
+        "idx_chat_runs_user_status", "chat_runs", ["user_id", "status"], if_not_exists=True
+    )
 
 
 def downgrade() -> None:

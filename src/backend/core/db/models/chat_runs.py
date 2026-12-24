@@ -84,7 +84,6 @@ class ChatRun(Base):
         UniqueConstraint("task_no", name="uq_chat_runs_task_no"),
         Index("idx_chat_runs_chat_status", "chat_id", "status"),
         Index("idx_chat_runs_status_lease", "status", "lease_expires_at"),
-        Index("idx_chat_runs_user_id", "user_id"),
         Index("idx_chat_runs_created_at", "created_at"),
         Index("idx_chat_runs_message_id", "message_id"),
         Index("idx_chat_runs_user_updated", "user_id", "updated_at"),
@@ -184,7 +183,6 @@ class ChatRunOperation(Base):
     __table_args__ = (
         UniqueConstraint("run_id", "operation_seq", name="uq_chat_run_operation_seq"),
         CheckConstraint("operation_seq > 0", name="chat_run_operations_seq_positive"),
-        Index("idx_chat_run_operations_run_seq", "run_id", "operation_seq"),
     )
 
 

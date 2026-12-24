@@ -149,7 +149,7 @@ class IdentityService:
                 config["capability_selection"] = {**capabilities.selection(config), **choices}
                 capabilities.reconcile(config, available)
             if beat is not None:
-                from personal_agent.scheduling.heartbeat import validate
+                from personal_agent.scheduling.proactive_state import validate
                 from personal_agent.channels.channel_bridge import connected_ids
                 channels = connected_ids(self.db, self.user_id) if beat.get("channel_id") else ()
                 # Merged under the row lock: the scheduler writes the state fields of the same object.

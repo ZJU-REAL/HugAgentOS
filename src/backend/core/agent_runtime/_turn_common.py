@@ -115,14 +115,19 @@ async def init_turn_memory_and_state(
 
 async def inject_turn_session_blocks(turn: Any, *, skip_identity: bool) -> None:
     """Inject frozen user-identity and session-memory blocks into ``turn.session_messages``."""
-    turn.session_messages = await memory_session.inject_session_blocks(
-        turn.session_messages,
-        identity_block=(
+
+    async def identity() -> str:
+        return (
             ""
             if skip_identity
             else await memory_identity.build_user_identity_block(turn.memory_user_id)
-        ),
-        memory_block=await memory_session.resolve_session_memory(turn.session_memory),
+        )
+
+    identity_block, memory_block = await asyncio.gather(
+        identity(), memory_session.resolve_session_memory(turn.session_memory)
+    )
+    turn.session_messages = await memory_session.inject_session_blocks(
+        turn.session_messages, identity_block=identity_block, memory_block=memory_block
     )
 
 
@@ -164,7 +169,7 @@ async def run_ontology_review_phase(
         "level": turn.ontology_runtime.get("review_level", "checkpoint"),
         **ontology_evidence._ontology_review_event_context(turn.ontology_runtime),
     }
-    repair_event_queue: asyncio.Queue[Dict[str, Any]] = asyncio.Queue()
+    repair_event_queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
 
     async def _remediate(payload: Dict[str, Any]) -> str:
         primary_usage = await turn.streaming_agent.aget_usage()
@@ -207,12 +212,10 @@ async def run_ontology_review_phase(
             remediate=_remediate,
         )
     )
+    # The review awaits every repair event it queues, so its end marker comes last.
+    review_task.add_done_callback(lambda _task: repair_event_queue.put_nowait(None))
     try:
-        while not review_task.done() or not repair_event_queue.empty():
-            try:
-                repair_event = await asyncio.wait_for(repair_event_queue.get(), timeout=0.1)
-            except asyncio.TimeoutError:
-                continue
+        while (repair_event := await repair_event_queue.get()) is not None:
             yield repair_event
         review = await review_task
     except (asyncio.CancelledError, GeneratorExit):

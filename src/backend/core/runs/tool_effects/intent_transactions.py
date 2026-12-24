@@ -8,6 +8,7 @@ from typing import Any, Mapping, Optional
 from core.db.models import ChatRun, ToolEffectLease, ToolEffectLedger
 from core.infra.time import as_utc
 from core.runs.constants import LIVE_STATUSES, RECOVERY_POLICIES
+from core.runs.journal_domain import RunLeaseLost, RunNotFound
 from core.runs.tool_effects import arguments, errors, types
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -202,28 +203,27 @@ def begin_intent(
         """The new intent's decision, or None when its key is already recorded."""
         nonlocal key
         with self._sessions() as db:
-            # A column read keeps the run row out of the identity map, so the
-            # locking read below sees the lease as it is committed now.
-            principal = (
-                db.query(ChatRun.user_id).filter(ChatRun.run_id == run_id).one_or_none()
-            )
-            if principal is None:
-                raise errors.ToolIntentCommitError(f"run does not exist: {run_id}")
+            try:
+                run = self._runs._locked_owned_run(db, run_id, owner)
+                lease_lost, user_id = None, run.user_id
+            except RunNotFound as exc:
+                raise errors.ToolIntentCommitError(f"run does not exist: {run_id}") from exc
+            except RunLeaseLost as exc:
+                lease_lost = exc
+                user_id = db.query(ChatRun.user_id).filter(ChatRun.run_id == run_id).scalar()
             key = arguments.resolved_idempotency_key(
                 run_id=run_id,
-                principal_scope=str(principal[0]),
+                principal_scope=str(user_id),
                 tool_name=tool_name,
                 tool_call_id=tool_call_id,
                 explicit_key=explicit_key,
             )
-            # A known key is answered from its own rows (a terminal replay does
-            # not need this run's lease), so look before locking, and again
-            # under the lock for a concurrent first use of the same key.
+            # Asked under the run lock, so a concurrent first use of the key is seen. A known
+            # key is answered from its own rows: a terminal replay does not need this lease.
             if _has_idempotency_key(db, key):
                 return None
-            run = self._runs._locked_owned_run(db, run_id, owner)
-            if _has_idempotency_key(db, key):
-                return None
+            if lease_lost is not None:
+                raise lease_lost
             effect_id = f"eff_{uuid.uuid4().hex}"
             result_id = f"toolres_{uuid.uuid4().hex}"
             receipt = self._runs._append_locked(
@@ -247,8 +247,11 @@ def begin_intent(
                 lease_expires_at=clock_now + timedelta(seconds=max(1, lease_seconds)), updated_at=clock_now,
             ))
             run.updated_at = clock_now
+            db.flush()
+            # Read before the commit expires the row, or it would be selected again.
+            intent = self._intent_from_row(row)
             db.commit()
-            return types.IntentDecision("execute", self._intent_from_row(row))
+            return types.IntentDecision("execute", intent)
 
     retries = _conflict_retries
     while True:

@@ -50,8 +50,12 @@ class SiteRepository:
         return True
 
     def increment_view(self, site_id: str) -> None:
-        """Atomic +1 (no refresh, to avoid an extra query on the hosting hot path)."""
+        """Atomic +1 (no refresh, to avoid an extra query on the hosting hot path).
+
+        A visit is not an edit: ``updated_at`` orders the owner's site list, so it is
+        pinned here instead of taking the column's onupdate.
+        """
         self.db.query(Site).filter(Site.site_id == site_id).update(
-            {Site.view_count: Site.view_count + 1}, synchronize_session=False
+            {Site.view_count: Site.view_count + 1, Site.updated_at: Site.updated_at}, synchronize_session=False
         )
         self.db.commit()

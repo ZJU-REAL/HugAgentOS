@@ -38,8 +38,9 @@ def _since(value):
 
 
 def genesis_query(agent, since, cursor):
+    from personal_agent.conversation.conversations import own_chat_ids
     receipt = ChatMessage.extra_data[FILE_MEMORY_KEY]
-    query = select(ChatMessage).where(receipt["agent_id"].as_string() == agent.id,
+    query = select(ChatMessage).where(ChatMessage.chat_id.in_(own_chat_ids(agent)), receipt["agent_id"].as_string() == agent.id,
                                       receipt["status"].as_string() == "written")
     if since is not None: query = query.where(ChatMessage.created_at >= since)
     if cursor:

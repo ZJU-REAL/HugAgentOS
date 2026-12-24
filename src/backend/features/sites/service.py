@@ -225,7 +225,8 @@ class SiteService(SiteManagementMixin):
         except OSError as exc:
             logger.warning("site %s 历史版本清理失败: %s", site_id, exc)
 
-    def resolve_site_file(self, site: Site, path: str) -> Optional[Tuple[bytes, str]]:
+    @staticmethod
+    def resolve_site_file(site: Site, path: str) -> Optional[Tuple[bytes, str]]:
         entry, raw = site.entry_file or "index.html", (path or "").strip()
         if not raw or raw == "/":
             candidates = [entry]

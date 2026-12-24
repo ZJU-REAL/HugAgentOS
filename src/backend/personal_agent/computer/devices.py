@@ -4,7 +4,7 @@ import hmac
 import secrets
 import time
 import uuid
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from core.db.engine import SessionLocal
 from core.db.threads import run_in_session
 from personal_agent.computer import receipts
@@ -21,6 +21,9 @@ LEGACY_DEADLINE = 30
 RECEIPT_GRACE = 1.0
 # Between wakes the row is read again anyway, so a lost wake costs at most this long.
 WAIT_SLICE = 5.0
+# An idle claim writes the device's last-seen time only when the stored one is this old. Far below
+# DEVICE_ONLINE_WINDOW_S, and the desktop's heartbeat (every 5 s) keeps it fresh anyway.
+_SEEN_FRESH_SECONDS = 6
 
 
 def deadline_for(action):
@@ -109,14 +112,19 @@ def prune_commands(db):
     db.commit()
 
 
+def queued_commands(device, now):
+    """The screen commands the device may still take."""
+    return select(PersonalDeviceCommand).where(PersonalDeviceCommand.device_id == device.id,
+        PersonalDeviceCommand.epoch == device.epoch, PersonalDeviceCommand.status == "queued",
+        PersonalDeviceCommand.deadline > now)
+
+
 def take_command(db, device):
     """Mark the device's next screen command sent and return it, or None. The caller commits.
     At most once: a sent command is never handed out again (screen input is not safe to repeat);
     the local receipt journal handles transport retries."""
     if not device.control_enabled: return None
-    row = db.scalar(select(PersonalDeviceCommand).where(PersonalDeviceCommand.device_id == device.id,
-        PersonalDeviceCommand.epoch == device.epoch, PersonalDeviceCommand.status == "queued",
-        PersonalDeviceCommand.deadline > time.time()).order_by(PersonalDeviceCommand.deadline).with_for_update(skip_locked=True).limit(1))
+    row = db.scalar(queued_commands(device, time.time()).order_by(PersonalDeviceCommand.deadline).with_for_update(skip_locked=True).limit(1))
     if row is None: return None
     task = db.get(PersonalWorkItem, row.work_item_id)
     if not task or task.status != "running" or task.run_id != row.run_id or not task.lease_until or task.lease_until < time.time():
@@ -135,12 +143,27 @@ def poll(db, ident, token):
     return result
 
 
+def _work_waits(db, device, kinds, now):
+    """Whether claim() may find something to hand out: the queries of take_command and take_operation, unlocked."""
+    from personal_agent.sessions import session_queue
+    waits = []
+    if "command" in kinds and device.control_enabled: waits.append(exists(queued_commands(device, now)))
+    if "session" in kinds and device.sessions_enabled: waits.append(exists(session_queue.waiting_operations(device, now)))
+    return bool(waits) and any(db.execute(select(*waits)).one())
+
+
 def claim(db, ident, token, kinds):
     """Protocol 2: the next screen command and session operation for the device's idle lanes,
     under one authentication and one transaction."""
     from personal_agent.sessions import session_queue
-    device = authenticate(db, ident, token, lock=True)
     now = time.time()
+    device = authenticate(db, ident, token)
+    if device.last_seen and now - device.last_seen < _SEEN_FRESH_SECONDS and not _work_waits(db, device, kinds, now):
+        # An idle desktop asks twice a second: that takes no row lock and writes nothing while its
+        # last report is fresh. Anything that waits is taken below, under the lock.
+        db.rollback()
+        return {"command": None, "operation": None}
+    device = authenticate(db, ident, token, lock=True)
     device.last_seen = now
     result = {"command": take_command(db, device) if "command" in kinds else None,
               "operation": session_queue.take_operation(db, device, now) if "session" in kinds else None}

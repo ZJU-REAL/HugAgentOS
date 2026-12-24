@@ -183,7 +183,7 @@ _PRESETS = {
     "qwen": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
     "ollama": ("http://127.0.0.1:11434/v1", "qwen2.5"),
 }
-DEFAULT_LOCAL_CONTEXT_LENGTH = 32768
+_DEFAULT_LOCAL_CONTEXT_LENGTH = 32768
 
 
 def _prompt(msg: str, default: str = "") -> str:
@@ -218,10 +218,10 @@ def configure_model(
     from core.models.constants import ROLE_DEFINITIONS
 
     if test:
-        from api.routes.v1.models import _test_connection
+        from core.models.endpoint_checks import check_connection
 
         result = asyncio.run(
-            _test_connection(
+            check_connection(
                 provider="openai_compatible", provider_type=provider_type,
                 base_url=base_url, api_key=api_key, model_name=model_name,
             )
@@ -232,7 +232,7 @@ def configure_model(
     with _db_session() as db:
         extra_config = {}
         if provider_type == "chat":
-            resolved = int(context_length or DEFAULT_LOCAL_CONTEXT_LENGTH)
+            resolved = int(context_length or _DEFAULT_LOCAL_CONTEXT_LENGTH)
             if resolved <= 0:
                 raise ValueError("context_length 必须是正整数")
             extra_config["context_length"] = resolved
@@ -482,7 +482,7 @@ def cmd_onboard(args) -> int:
         base_url = _prompt("  base_url", pb)
         model_name = _prompt("  模型名", pm)
         try:
-            context_length = int(_prompt("  上下文窗口（context_length）", str(DEFAULT_LOCAL_CONTEXT_LENGTH)))
+            context_length = int(_prompt("  上下文窗口（context_length）", str(_DEFAULT_LOCAL_CONTEXT_LENGTH)))
         except ValueError:
             print("✗ context_length 必须是正整数", file=sys.stderr)
             return 1
@@ -1007,7 +1007,7 @@ def build_parser() -> argparse.ArgumentParser:
     for flag in ("--username", "--password", "--model-base-url", "--model-api-key", "--model-name",
                  "--embed-api-key", "--embed-model", "--reranker-api-key", "--reranker-model"):
         po.add_argument(flag)
-    po.add_argument("--model-context-length", type=int, default=int(os.getenv("MODEL_CONTEXT_LENGTH", str(DEFAULT_LOCAL_CONTEXT_LENGTH))), help=f"主模型上下文窗口（默认 {DEFAULT_LOCAL_CONTEXT_LENGTH}）")
+    po.add_argument("--model-context-length", type=int, default=int(os.getenv("MODEL_CONTEXT_LENGTH", str(_DEFAULT_LOCAL_CONTEXT_LENGTH))), help=f"主模型上下文窗口（默认 {_DEFAULT_LOCAL_CONTEXT_LENGTH}）")
     po.add_argument("--embed-base-url", help="向量/索引模型端点（可选，用于知识库/记忆）")
     po.add_argument("--reranker-base-url", help="重排模型端点（可选，知识库检索增强）")
     po.add_argument("--plugins", help="要安装的插件：逗号分隔 slug / all / none / default（缺省交互选择）")
@@ -1040,7 +1040,7 @@ def main(argv: Optional[list] = None) -> int:
         args.func = cmd_serve if _is_initialized() else cmd_onboard
         defaults = {
             "username": None, "password": None, "model_base_url": None, "model_api_key": None,
-            "model_name": None, "model_context_length": DEFAULT_LOCAL_CONTEXT_LENGTH,
+            "model_name": None, "model_context_length": _DEFAULT_LOCAL_CONTEXT_LENGTH,
             "embed_base_url": None, "embed_api_key": None, "embed_model": None,
             "reranker_base_url": None, "reranker_api_key": None, "reranker_model": None,
             "plugins": None, "file_parser_url": None, "search_engine": None, "search_api_key": None,

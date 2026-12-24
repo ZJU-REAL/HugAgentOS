@@ -5,7 +5,7 @@ import personal_agent.workspace.files as _pa_files
 import pytest
 from personal_agent.context import AgentContext
 from personal_agent.models import PersonalWorkItem
-from personal_agent.tools import email, tools
+from personal_agent.tools import email, task_files, tools
 from personal_agent.workspace import persona
 from tests.personal_agent_db_support import patch_pa_db
 from tests.test_personal_agent import owned, personal_agent_on, sessions, start_run, task_tools  # noqa: F401
@@ -16,8 +16,9 @@ def task_kit(sessions, monkeypatch, provider, goal, key):
     """A running task of the owner whose tools reach provider as the computer: (task ID, tools by name)."""
     from personal_agent.tasks.execution import current_execution
     current_execution.set(None)
-    patch_pa_db(monkeypatch, sessions, tools, email)
-    monkeypatch.setattr(tools, "get_personal_sandbox_provider", lambda: provider)
+    patch_pa_db(monkeypatch, sessions, tools, task_files, email)
+    monkeypatch.setattr(task_files, "get_personal_sandbox_provider", lambda: provider)
+    monkeypatch.setattr("personal_agent.delivery.delivery.get_personal_sandbox_provider", lambda: provider)
     with sessions() as db:
         task_id = AgentContext(db, "owner").tasks.submit(goal, key)["id"]
         start_run(db, task_id)
